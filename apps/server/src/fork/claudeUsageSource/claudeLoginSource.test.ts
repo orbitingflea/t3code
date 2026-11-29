@@ -93,6 +93,8 @@ const unreadableKey = {
 
 const redeemClaudeReset = (claim: {
   usageSourceOnly?: boolean;
+  /** The user has not allowed T3 to read this login's usage history and sign-in. */
+  noUsageAccess?: boolean;
   unreadableLaterSource?: boolean;
   source?: Partial<Pick<UsageLimitSourceConfig, "enabled" | "managementKey">>;
   hub?: {
@@ -193,6 +195,7 @@ const redeemClaudeReset = (claim: {
         [instanceId]: {
           driver: ProviderDriverKind.make("claudeAgent"),
           enabled: true,
+          ...(claim.noUsageAccess ? {} : { usageAccess: "allowed" as const }),
           environment: [
             { name: "T3_CLAUDE_RESET_MARKER", value: marker, sensitive: false },
             ...(claim.usageSourceOnly
@@ -298,6 +301,34 @@ describe("Claude logins held by a usage source", () => {
         expect(viaHub).toContain("reset-quota");
       }
     }),
+  );
+
+  it.live.skipIf(windowsHost)("asks no usage source about a login without usage access", () =>
+    Effect.gen(function* () {
+      const { before, viaHub } = yield* redeemClaudeReset({
+        noUsageAccess: true,
+        hub: { accounts: [{ email: "test@example.com", organization_uuid: "fake-org" }] },
+      });
+      expect(viaHub).toEqual([]);
+      expect(before.usageLimits?.resetCredits).toBeUndefined();
+    }),
+  );
+
+  it.live.skipIf(windowsHost)(
+    "shows a source-only login without usage access as waiting for it, and redeems nothing",
+    () =>
+      Effect.gen(function* () {
+        const { before, outcome, direct, viaHub } = yield* redeemClaudeReset({
+          noUsageAccess: true,
+          usageSourceOnly: true,
+          hub: { accounts: [{ email: "test@example.com", organization_uuid: "fake-org" }] },
+        });
+        expect(before.usageLimits?.needsUsageAccess).toBe(true);
+        expect(before.usageLimits?.resetCredits).toBeUndefined();
+        expect(outcome).toMatchObject({ _tag: "Success", success: "noCredit" });
+        expect(direct).toEqual([]);
+        expect(viaHub).toEqual([]);
+      }),
   );
 
   it.live.skipIf(windowsHost)(

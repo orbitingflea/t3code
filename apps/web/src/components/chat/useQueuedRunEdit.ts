@@ -575,11 +575,7 @@ export function useQueuedRunEdit(input: {
     if (changedAfterSave) return;
     releaseDraftAttachments(newAttachments);
     clearEditDraft(editing.runId);
-<<<<<<< origin/main
-    if (ownsEditNow()) {
-=======
-    if (currentRouteThreadKeyRef.current === editKey) {
->>>>>>> upstream/main
+    if (currentRouteThreadKeyRef.current === editKey && ownsEditNow()) {
       promptRef.current = "";
       composerRef.current?.resetCursorState();
       focusComposerSoon();

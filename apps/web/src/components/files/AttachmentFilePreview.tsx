@@ -325,13 +325,9 @@ export function AttachmentFilePreview(props: {
       <DelimitedTablePreview
         name={props.name}
         text={content.text}
-<<<<<<< origin/main
-        delimiter={delimiter}
-        revealLine={props.rowLine?.(true) ?? null}
-=======
         truncated={content.truncated}
         delimiter={delimiter}
->>>>>>> upstream/main
+        revealLine={props.rowLine?.(true) ?? null}
       />
     ) : kind === "mermaid" && rendered ? (
       <Suspense fallback={<FileSurfaceLoading />}>

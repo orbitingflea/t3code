@@ -407,7 +407,7 @@ import { observeResize } from "~/lib/observeResize";
 import { ThreadVisitWatermark } from "./chat/ThreadVisitWatermark";
 import { ChatTerminalDrawers } from "./chat/ChatTerminalDrawers";
 import { ChatRightPanel } from "./chat/ChatRightPanel";
-<<<<<<< origin/main
+import type { RightPanelTabsHandle } from "./RightPanelTabs";
 import { useSplitRendered } from "../fork/rightPanelSplit/renderedSplit";
 import { unfocusedPaneSurface } from "../fork/rightPanelSplit/splitLayout.logic";
 import { useModeSurfaceActions } from "../fork/dashboard/dashboardSurface";
@@ -427,9 +427,6 @@ import {
   useChatWorkingReserve,
 } from "../fork/displayMode/chatWorkingIndicator.logic";
 import { timelineCitation } from "../fork/dashboard/dashboardCitation";
-=======
-import type { RightPanelTabsHandle } from "./RightPanelTabs";
->>>>>>> upstream/main
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow } from "./chat/ThreadNow";

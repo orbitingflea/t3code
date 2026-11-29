@@ -3,6 +3,7 @@ import {
   type PointerSensorOptions,
   TouchSensor,
   type TouchSensorOptions,
+  useDndMonitor,
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
@@ -72,7 +73,9 @@ function isTabControl(target: EventTarget | null, tab: EventTarget | null): bool
  */
 export function useTabPress(
   surface: RightPanelSurface,
-  onActivate: (surface: RightPanelSurface) => void,
+  onActivate: (surface: RightPanelSurface, extendSelection: boolean) => void,
+  /** A tab in a multi-tab selection activates on click, so a drag can take the selection along. */
+  selected = false,
 ) {
   const pane = useRightPanelPane();
   const pressActivated = useRef(false);
@@ -82,25 +85,44 @@ export function useTabPress(
       if (event.button !== 0 || (event.pointerType !== "mouse" && event.pointerType !== "pen")) {
         return;
       }
-      if (isTabControl(event.target, event.currentTarget)) return;
+      if (isTabControl(event.target, event.currentTarget) || selected) return;
       pressActivated.current = true;
       pane?.notePress(surface.id);
-      onActivate(surface);
+      onActivate(surface, event.shiftKey);
     },
     onMouseDown: (event: ReactMouseEvent<HTMLElement>) => {
       // An open rename input still ends on a press elsewhere on its tab.
       if (event.currentTarget.querySelector("input")) return;
-      if (event.button === 0 && !isTabControl(event.target, event.currentTarget)) {
-        event.preventDefault();
+      if (event.button !== 0 || isTabControl(event.target, event.currentTarget)) return;
+      event.preventDefault();
+      // A Shift press extends the selection, and its tab takes focus so Escape can clear it.
+      if (event.shiftKey) {
+        event.currentTarget
+          .querySelector<HTMLElement>("[data-tab-title]")
+          ?.focus({ focusVisible: false });
       }
     },
     onClick: (event: ReactMouseEvent<HTMLElement>) => {
       if (isTabControl(event.target, event.currentTarget)) return;
       const endsPress = pressActivated.current && event.detail !== 0;
       pressActivated.current = false;
-      if (!endsPress) onActivate(surface);
+      if (!endsPress) onActivate(surface, event.shiftKey);
     },
   };
+}
+
+/**
+ * Whether a strip drags a whole selection. The split view's one drag context moves a single tab,
+ * so its strips shift for that tab alone, and a drag there ends the strip's selection.
+ */
+export function useGroupTabDrag(): boolean {
+  return useRightPanelPane() === null;
+}
+
+/** A drag in the split view's one drag context moves one tab, so it ends a strip's selection. */
+export function EndSelectionOnDrag(props: { readonly onDragStart: () => void }) {
+  useDndMonitor({ onDragStart: props.onDragStart });
+  return null;
 }
 
 class TabPointerSensor extends PointerSensor {

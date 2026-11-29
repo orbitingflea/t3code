@@ -241,13 +241,13 @@ const CODEX_HUB: HubProvider = {
       : {}),
   }),
   read: Effect.fnUntraced(function* ({ account, call, checkedAt }) {
-<<<<<<< origin/main
-    const body = yield* call(`${CODEX_BASE}/usage`);
-    const usage = yield* decodeCodexUsage(body);
-=======
-    const [usage, available] = yield* Effect.all(
+    const [{ body, usage }, available] = yield* Effect.all(
       [
-        call(`${CODEX_BASE}/usage`).pipe(Effect.flatMap(decodeCodexUsage)),
+        call(`${CODEX_BASE}/usage`).pipe(
+          Effect.flatMap((body) =>
+            decodeCodexUsage(body).pipe(Effect.map((usage) => ({ body, usage }))),
+          ),
+        ),
         credits(call).pipe(
           Effect.timeoutOption(OPTIONAL_HUB_CALL_TIMEOUT),
           Effect.map(Option.getOrUndefined),
@@ -256,7 +256,6 @@ const CODEX_HUB: HubProvider = {
       ],
       { concurrency: 2 },
     );
->>>>>>> upstream/main
     const toWindow = (window: typeof CodexWindow.Type | null | undefined) =>
       window
         ? {

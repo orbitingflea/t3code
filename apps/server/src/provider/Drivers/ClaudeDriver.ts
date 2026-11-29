@@ -15,7 +15,10 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { HttpClient } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
-import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
+import {
+  makeUnavailableUsageLimits,
+  needsUsageAccessLimits,
+} from "@t3tools/provider-core/server/usageLimits";
 
 import { makeClaudeTextGeneration } from "../../textGeneration/ClaudeTextGeneration.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
@@ -34,6 +37,7 @@ import { makeClaudeScopedLimitNames, recordClaudeUsageResponse } from "../claude
 import * as ClaudeResetCredits from "../claudeResetCredits.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import { makeClaudeLoginSource } from "../../fork/claudeUsageSource/claudeLoginSource.ts";
+import { withUsageReadAt } from "../../fork/usageReadAt/usageReadAt.ts";
 import {
   checkClaudeProviderStatus,
   makePendingClaudeProvider,
@@ -236,7 +240,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const lastGoodCapabilities = yield* Ref.make<ClaudeCapabilitiesProbe | undefined>(undefined);
     const capabilitiesProbeCache = yield* Cache.makeWith(
       () =>
-        claudeSource.probe(effectiveConfig, processEnv, stateDir).pipe(
+        usageAccess.pipe(
+          Effect.flatMap((allowed) =>
+            claudeSource.probe(effectiveConfig, processEnv, stateDir, allowed),
+          ),
           Effect.flatMap((capabilities) =>
             readOrganizationId.pipe(
               Effect.map((workspaceId) => ({
@@ -313,13 +320,14 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
                 usageAccess.pipe(
                   Effect.flatMap((allowed) =>
                     allowed
-                      ? ClaudeResetCredits.readClaudeResetCredits(configDir, version)
+                      ? ClaudeResetCredits.readClaudeResetCredits(configDir, version).pipe(
+                          claudeSource.resetCredits,
+                        )
                       : Effect.undefined,
                   ),
                   Effect.provideService(HttpClient.HttpClient, httpClient),
                   Effect.provideService(FileSystem.FileSystem, fileSystem),
                   Effect.provideService(Path.Path, path),
-                  claudeSource.resetCredits,
                 ),
             ),
           ),
@@ -327,6 +335,19 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
             provider.auth.status === "unauthenticated"
               ? Cache.invalidateAll(capabilitiesProbeCache)
               : Effect.void,
+          ),
+          // A login read only through a usage source shows that it waits for usage access.
+          Effect.flatMap((provider) =>
+            usageAccess.pipe(
+              Effect.flatMap((allowed) =>
+                claudeSource.needsUsageAccess(allowed) && provider.usageLimits
+                  ? Effect.map(needsUsageAccessLimits, (usageLimits) => ({
+                      ...provider,
+                      usageLimits,
+                    }))
+                  : Effect.succeed(provider),
+              ),
+            ),
           ),
           Effect.map(stampIdentity),
         ),
@@ -344,16 +365,18 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       const current = yield* readCurrentSnapshot;
       const version = current?.version ?? undefined;
       const checkedAt = DateTime.formatIso(yield* DateTime.now);
-      const probed = yield* probeClaudeCapabilities(
-        effectiveConfig,
-        processEnv,
-        stateDir,
-        "usageOnly",
-      ).pipe(Effect.result);
+      const allowed = yield* usageAccess;
+      if (claudeSource.needsUsageAccess(allowed)) {
+        return { usageLimits: yield* needsUsageAccessLimits };
+      }
+      const probed = yield* claudeSource
+        .probeUsage(effectiveConfig, processEnv, stateDir, allowed)
+        .pipe(Effect.result);
       if (probed._tag === "Failure") {
         return makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" });
       }
-      const capabilities = probed.success;
+      const { credits: sourceCredits } = probed.success;
+      const capabilities: ClaudeCapabilitiesProbe = probed.success.capabilities;
       const usesSavedOAuth =
         Boolean(capabilities.subscriptionType) &&
         !capabilities.apiKeySource &&
@@ -379,7 +402,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       }
       if (!capabilities.usage) {
         return {
-          usageLimits: makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" }),
+          usageLimits: makeUnavailableUsageLimits({
+            checkedAt,
+            reason: "probeFailed",
+            ...capabilities.usageError,
+          }),
           ...(auth ? { auth } : {}),
         };
       }
@@ -390,10 +417,15 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       // Reset credits need Claude's sign-in token, which T3 reads only with usage access.
       const resetCredits =
         usesSavedOAuth && !usageLimits.unavailable && version && (yield* usageAccess)
-          ? yield* ClaudeResetCredits.readClaudeResetCredits(configDir, version)
+          ? yield* ClaudeResetCredits.readClaudeResetCredits(configDir, version).pipe(
+              claudeSource.resetCreditsFrom(sourceCredits),
+            )
           : undefined;
       return {
-        usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,
+        usageLimits: withUsageReadAt(
+          resetCredits ? { ...usageLimits, resetCredits } : usageLimits,
+          capabilities.usageReadAt,
+        ),
         ...(auth ? { auth } : {}),
       };
     }).pipe(
@@ -464,7 +496,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               : undefined;
         if (!grantId || !current.version) return "noCredit" as const;
         const version = current.version;
-        const viaSource = yield* claudeSource.claimRoute(grantId);
+        const viaSource = yield* claudeSource.claimRoute(grantId, yield* usageAccess);
         return yield* resetCreditCoordinator.redeem(
           configDir,
           (requestId) =>

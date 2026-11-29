@@ -277,11 +277,8 @@ interface RightPanelStoreState {
   closeSurfacesToRight: (ref: ScopedThreadRef, surfaceId: string) => void;
   closeAllSurfaces: (ref: ScopedThreadRef) => void;
   moveSurface: (ref: ScopedThreadRef, surfaceId: string, toIndex: number) => void;
-<<<<<<< origin/main
   updateSplit: (ref: ScopedThreadRef, change: SplitChange) => void;
-=======
   moveSurfaces: (ref: ScopedThreadRef, surfaceIds: readonly string[], targetId: string) => void;
->>>>>>> upstream/main
   reconcileBrowserSurfaces: (
     ref: ScopedThreadRef,
     tabIds: readonly string[],
@@ -1286,7 +1283,6 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return { ...current, surfaces };
           }),
         ),
-<<<<<<< origin/main
       updateSplit: (ref, change) =>
         set((state) =>
           (isUserSplitChange(change) ? userAction : automaticUpdate)(
@@ -1294,10 +1290,10 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             scopedThreadKey(ref),
             (current) => applySplitChange(current, change),
           ),
-=======
+        ),
       moveSurfaces: (ref, surfaceIds, targetId) =>
         set((state) =>
-          updateThread(state, scopedThreadKey(ref), (current) => {
+          updateThread(state, scopedThreadKey(ref), "automatic", (current) => {
             const movingIds = new Set(surfaceIds);
             if (movingIds.has(targetId)) return current;
             const firstIndex = current.surfaces.findIndex((surface) => movingIds.has(surface.id));
@@ -1311,7 +1307,6 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             surfaces.splice(insertIndex, 0, ...moving);
             return { ...current, surfaces };
           }),
->>>>>>> upstream/main
         ),
       reconcileBrowserSurfaces: (ref, tabIds, hiddenTabIds) =>
         set((state) =>
@@ -1487,9 +1482,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       }),
       migrate: migratePersistedRightPanelState,
-<<<<<<< origin/main
       merge: mergePersistedRightPanelState,
-=======
       onRehydrateStorage: () => (state) => {
         for (const thread of Object.values(state?.byThreadKey ?? {})) {
           for (const surface of thread.surfaces) {
@@ -1499,7 +1492,6 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           }
         }
       },
->>>>>>> upstream/main
     },
   ),
 );

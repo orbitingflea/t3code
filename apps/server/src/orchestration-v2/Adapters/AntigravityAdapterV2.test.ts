@@ -1820,19 +1820,10 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
       ? yield* makeAntigravityAdapterV2(adapterOptions)
       : yield* makeAcpAdapterV2({
           instanceId,
-<<<<<<< origin/main
-          flavor: makeAntigravityAcpAdapterFlavor({
-            ...adapterOptions,
-            digest: yield* Digest.Digest,
-            random: crypto,
-            fileSystem: yield* FileSystem.FileSystem,
-            path,
-            host: yield* ProviderHost.ProviderHost,
-          }),
-=======
           flavor: {
             ...makeAntigravityAcpAdapterFlavor({
               ...adapterOptions,
+              digest: yield* Digest.Digest,
               random: crypto,
               fileSystem: yield* FileSystem.FileSystem,
               path,
@@ -1848,7 +1839,6 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
                     ),
                 }),
           },
->>>>>>> upstream/main
           selfInvocation,
           ...(adapterOptions.continuationRequests === undefined
             ? {}

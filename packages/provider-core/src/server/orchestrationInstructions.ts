@@ -36,8 +36,11 @@ ${t3CodeOrchestrationSections().join("\n\n")}
 `;
 
 /** The sections for one provider: a delegate-only provider is sent to `delegate_task` for every child. */
-export const t3OrchestrationSections = (provider: string | undefined): ReadonlyArray<string> =>
-  orchestrationSectionsFor(T3_CODE_ORCHESTRATION_SECTIONS, provider);
+export const t3OrchestrationSections = (
+  provider: string | undefined,
+  nativeSubagents = true,
+): ReadonlyArray<string> =>
+  orchestrationSectionsFor(t3CodeOrchestrationSections(nativeSubagents), provider);
 
 export const t3OrchestrationInstructions = (provider: string | undefined): string =>
   `\n\n${t3OrchestrationSections(provider).join("\n\n")}\n`;
@@ -115,14 +118,10 @@ export function t3AcpPromptWithInstructions(input: {
       ? [
           T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim(),
           ...(input.state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
-<<<<<<< origin/main
           t3OrchestrationInstructions(input.provider).trim(),
-=======
-          T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
           ...(input.state.toolExposure === "deferred-proxy"
             ? [T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
             : []),
->>>>>>> upstream/main
           T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
         ]
       : []),

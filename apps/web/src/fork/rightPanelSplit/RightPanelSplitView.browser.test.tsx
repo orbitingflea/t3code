@@ -164,7 +164,8 @@ function Panel(props: {
           close(strip.slice(strip.findIndex((entry) => entry.id === surface.id) + 1))
         }
         onCloseAllSurfaces={close}
-        onMoveSurface={(surfaceId, toIndex) => store().moveSurface(ref, surfaceId, toIndex)}
+        onCloseSelectedSurfaces={close}
+        onMoveSurfaces={(surfaceIds, targetId) => store().moveSurfaces(ref, surfaceIds, targetId)}
         onCopyFilePath={noop}
         onAddBrowser={noop}
         onAddBrowserInProfile={noop}

@@ -3,12 +3,9 @@ import type {
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
 } from "@t3tools/contracts";
-<<<<<<< origin/main
 import { withRuntimeUpdateReadAt } from "./fork/usageReadAt.ts";
-=======
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
->>>>>>> upstream/main
 
 const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
   session: 0,

@@ -5,11 +5,7 @@ import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeI
 import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
-<<<<<<< origin/main
   t3OrchestrationSections,
-=======
-  t3CodeOrchestrationSections,
->>>>>>> upstream/main
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 
 /** Codex silently truncates additionalContext values over 1,000 tokens, counted as UTF-8 bytes / 4. */
@@ -52,11 +48,7 @@ export function buildCodexAdditionalContext(
   // Split values to fit per-entry caps; number keys because Codex emits them in key order.
   return {
     ...Object.fromEntries(
-<<<<<<< origin/main
-      t3OrchestrationSections("codex").map((section, index) => [
-=======
-      t3CodeOrchestrationSections(availability.nativeSubagents).map((section, index) => [
->>>>>>> upstream/main
+      t3OrchestrationSections("codex", availability.nativeSubagents).map((section, index) => [
         `t3_code_orchestration_${String(index + 1).padStart(2, "0")}`,
         { kind: "application" as const, value: section },
       ]),

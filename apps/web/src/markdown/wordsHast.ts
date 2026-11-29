@@ -1254,13 +1254,9 @@ export function wordsHast(written: string, options: WordsHastOptions): Root {
     // llm-math's `\(…\)` and `\[…\]`, which agents write as often as `$`.
     texDelimiters: options.math,
     autolinkBoundaries: true,
-<<<<<<< origin/main
-    ...forkRenderOptions(options),
-=======
     // CommonMark's flanking rules leave `**文本。**后续` unclosed; this lets CJK emphasis close.
     cjk: true,
-    singleTilde: !extensions.userMessage,
->>>>>>> upstream/main
+    ...forkRenderOptions(options),
     leadingWhitespace: extensions.leadingWhitespace === true,
     windowsPaths: true,
     codeMeta: true,
