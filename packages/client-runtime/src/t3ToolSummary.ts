@@ -884,7 +884,6 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "rewrite-to-user":
-    case "dashboard":
       label = forkToolSummaryLabel(action, selected.length, done);
       break;
     case "thread-list": {

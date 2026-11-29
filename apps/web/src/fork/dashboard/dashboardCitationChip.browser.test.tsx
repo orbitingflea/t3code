@@ -23,7 +23,8 @@ const quote = (messageId: string) => ({
 
 const cases = [
   { source: "a message", messageId: "message-1", navigable: true },
-  { source: "a Dashboard slot", messageId: "dashboard-slot-decide", navigable: false },
+  { source: "a Dashboard task", messageId: "dashboard-task-t-1", navigable: false },
+  { source: "a legacy Dashboard slot", messageId: "dashboard-slot-decide", navigable: false },
 ];
 
 describe("a quote chip", () => {

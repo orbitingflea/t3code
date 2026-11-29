@@ -159,18 +159,11 @@ const renderMarkdown = createMarkdownRenderer({
     (isWindowsDrivePathHref(url) || parseDashboardHref(url) ? url : safeUrl(url)),
 });
 
-/**
- * A slot's markdown: chat's syntax and file chips, rendered synchronously. `pairedText` is the
- * slot's other copy, current or read.
- */
-export function DashboardMarkdown(props: { readonly text: string; readonly pairedText?: string }) {
+/** A task's markdown: chat's syntax and file chips, rendered synchronously. */
+export function DashboardMarkdown(props: { readonly text: string }) {
   const scope = use(DashboardLinkScope);
   const hostFileOrigins = useHostFileOrigins(scope?.threadRef.environmentId ?? null);
-  const filePaths = slotFilePaths(
-    [props.text, props.pairedText ?? ""],
-    scope?.cwd,
-    hostFileOrigins,
-  );
+  const filePaths = slotFilePaths([props.text], scope?.cwd, hostFileOrigins);
   const entry = renderMarkdown.parse(props.text);
   renderMarkdown.remember(props.text, entry);
   return (

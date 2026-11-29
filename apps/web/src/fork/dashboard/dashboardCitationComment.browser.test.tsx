@@ -1,8 +1,8 @@
 import {
   type AssistantCitation,
-  DASHBOARD_SLOT_IDS,
   EnvironmentId,
   MessageId,
+  type TaskDashboardSnapshot,
   ThreadId,
 } from "@t3tools/contracts";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
@@ -19,7 +19,7 @@ import {
 import { RightPanelSheet } from "../../components/RightPanelSheet";
 import { findAssistantCitationSourceAnchor } from "../../lib/assistantTextSelection";
 import { act, render } from "../../../test/render";
-import { DashboardCards } from "./ThreadDashboardPanel";
+import { TaskDashboardBoard } from "./TaskDashboardPanel";
 
 const threadRef = {
   environmentId: EnvironmentId.make("environment"),
@@ -37,14 +37,22 @@ const quoteOf = (messageId: string): AssistantCitation => ({
   suffix: "",
 });
 
-const dashboard = {
-  threadId: threadRef.threadId,
-  slots: DASHBOARD_SLOT_IDS.map((slot) => ({
-    slot,
-    text: slot === "decide" ? "Pick A or B" : "",
-    updatedAt: null,
-    seenText: slot === "decide" ? "Pick A or B" : null,
-  })),
+const dashboard: TaskDashboardSnapshot = {
+  configured: true,
+  tasks: [
+    {
+      id: "t-1",
+      title: "Choose rollout plan",
+      state: "todo",
+      projects: ["core"],
+      threadKey: null,
+      status: null,
+      ask: null,
+      createdAt: "2026-11-29T01:00:00Z",
+      updatedAt: "2026-11-29T02:00:00Z",
+      body: "Pick A or B before deploy.",
+    },
+  ],
 };
 
 function Composer(props: {
@@ -55,7 +63,7 @@ function Composer(props: {
 }) {
   const [prompt, setPrompt] = useState(`See ${serializeAssistantCitation(props.quote)} `);
   const [cursor, setCursor] = useState(0);
-  const dashboardQuote = props.quote.messageId.startsWith("dashboard-slot-");
+  const dashboardQuote = props.quote.messageId.startsWith("dashboard-task-");
   const editor = (
     <ComposerPromptEditor
       editorRef={props.editorRef}
@@ -79,11 +87,11 @@ function Composer(props: {
       onPaste={() => {}}
     />
   );
-  const cards = (
-    <DashboardCards
+  const board = (
+    <TaskDashboardBoard
       threadRef={threadRef}
       dashboard={dashboard}
-      onMarkSeen={() => {}}
+      initialExpandedIds={["t-1"]}
       onCite={() => true}
     />
   );
@@ -104,17 +112,17 @@ function Composer(props: {
       {props.layout === "side panel, inert composer" ? <div inert>{editor}</div> : editor}
       {!dashboardQuote ? null : props.layout === "sheet" ? (
         <RightPanelSheet animationDurationMs={0} open onClose={props.onCloseSheet}>
-          {cards}
+          {board}
         </RightPanelSheet>
       ) : (
-        cards
+        board
       )}
     </>
   );
 }
 
 const focusIn = {
-  card: () => document.querySelector<HTMLElement>('[data-slot="decide"]')!,
+  card: () => document.querySelector<HTMLElement>('[data-task-id="t-1"]')!,
   composer: () => document.querySelector<HTMLElement>(".ProseMirror")!,
 };
 
@@ -138,8 +146,11 @@ async function renderComposer(
   /** Mounts a composer under `key`, so the quote is fresh, and opens its comment box. */
   const openComment = async (key: string) => {
     await screen.rerender(composer(key));
-    // The modal sheet moves focus into itself once it mounts, which would take it from the box.
-    if (layout === "sheet") await expect.element(page.getByRole("dialog")).toHaveFocus();
+    if (layout === "sheet") {
+      await vi.waitFor(() =>
+        expect(page.getByRole("dialog").element().contains(document.activeElement)).toBe(true),
+      );
+    }
     const sourceAnchor = await vi.waitFor(() => {
       const anchor = findAssistantCitationSourceAnchor(document, quote);
       expect(anchor).not.toBeNull();
@@ -162,22 +173,22 @@ async function renderComposer(
 describe("closing a fresh quote's comment box", () => {
   it.each([
     {
-      source: "a Dashboard slot in the side panel",
-      messageId: "dashboard-slot-decide",
+      source: "a Dashboard task in the side panel",
+      messageId: "dashboard-task-t-1",
       layout: "side panel",
       afterSave: "composer",
       afterEscape: "card",
     },
     {
-      source: "a Dashboard slot in the sheet",
-      messageId: "dashboard-slot-decide",
+      source: "a Dashboard task in the sheet",
+      messageId: "dashboard-task-t-1",
       layout: "sheet",
       afterSave: "card",
       afterEscape: "card",
     },
     {
-      source: "a Dashboard slot in the side panel while the composer is inert",
-      messageId: "dashboard-slot-decide",
+      source: "a Dashboard task in the side panel while the composer is inert",
+      messageId: "dashboard-task-t-1",
       layout: "side panel, inert composer",
       afterSave: "card",
       afterEscape: "card",
@@ -203,7 +214,6 @@ describe("closing a fresh quote's comment box", () => {
         await vi.waitFor(() => expect(document.activeElement).toBe(focusIn[afterSave]()));
         expect(screen.prompt()).toContain("comment=A%2C+please");
         if (afterSave === "composer") {
-          // The caret lands after the space that follows the chip.
           await userEvent.keyboard("xyz");
           await vi.waitFor(() =>
             expect(screen.prompt()).toContain(
@@ -224,10 +234,10 @@ describe("closing a fresh quote's comment box", () => {
 
 describe("saving a quote's comment and sending the message", () => {
   it.each([
-    { source: "a Dashboard slot in the side panel", layout: "side panel", focus: "composer" },
-    { source: "a Dashboard slot in the sheet", layout: "sheet", focus: "card" },
+    { source: "a Dashboard task in the side panel", layout: "side panel", focus: "composer" },
+    { source: "a Dashboard task in the sheet", layout: "sheet", focus: "card" },
   ] as const)("on $source gives focus to the $focus", async ({ layout, focus }) => {
-    await using screen = await renderComposer(quoteOf("dashboard-slot-decide"), layout);
+    await using screen = await renderComposer(quoteOf("dashboard-task-t-1"), layout);
 
     await screen.openComment("send");
     await userEvent.keyboard("A, please{Control>}{Enter}{/Control}");

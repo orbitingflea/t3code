@@ -89,8 +89,7 @@ export type T3McpToolSummaryAction =
   | "html-preview"
   | "html-render"
   | "send-to-user"
-  | "rewrite-to-user"
-  | "dashboard";
+  | "rewrite-to-user";
 
 export interface T3McpToolDefinition {
   readonly displayName: string;
@@ -448,8 +447,6 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["Rewrite", "Rewriting", "Rewrote", "a message to the user"],
     "rewrite-to-user",
   ),
-  dashboard_get: tool(["Read", "Reading", "Read", "the Dashboard"], "dashboard"),
-  dashboard_set: tool(["Update", "Updating", "Updated", "the Dashboard"], "dashboard"),
 };
 
 export const T3_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(T3_MCP_TOOLS));

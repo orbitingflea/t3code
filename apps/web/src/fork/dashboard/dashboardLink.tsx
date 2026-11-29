@@ -1,4 +1,3 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { DASHBOARD_LINK_HREF } from "@t3tools/shared/displayModes";
 
@@ -27,37 +26,40 @@ export function dashboardLinkLabel(node: unknown, href: string): string {
   return written === "" || written === href ? "Dashboard" : written;
 }
 
-function isHostedThread(threadRef: ScopedThreadRef): boolean {
-  return scopedThreadKey(rightPanelHostRef(threadRef)) !== scopedThreadKey(threadRef);
+/** Host panel thread on the same environment, or null when a hosted thread targets another host. */
+function dashboardTargetRef(threadRef: ScopedThreadRef): ScopedThreadRef | null {
+  const host = rightPanelHostRef(threadRef);
+  return host.environmentId === threadRef.environmentId ? host : null;
 }
 
-function openThreadDashboard(threadRef: ScopedThreadRef) {
-  // A hosted thread's actions open in its host's panel, which shows the host's Dashboard.
-  if (isHostedThread(threadRef)) {
-    toastManager.add({ type: "info", title: "Open this thread on its own to see its Dashboard" });
+function openDashboard(threadRef: ScopedThreadRef) {
+  const target = dashboardTargetRef(threadRef);
+  if (target === null) {
+    toastManager.add({ type: "info", title: "Open this thread on its own to open the Dashboard" });
     return;
   }
-  if (!threadHasModeSurface(threadRef, "dashboard")) {
-    toastManager.add({ type: "info", title: "This thread's Dashboard is off" });
+  if (!threadHasModeSurface(target, "dashboard")) {
+    toastManager.add({ type: "info", title: "Dashboard is not available in this session" });
     return;
   }
   const store = useRightPanelStore.getState();
-  const alreadyShown = selectActiveRightPanel(store.byThreadKey, threadRef) === "dashboard";
-  store.open(threadRef, "dashboard");
+  const alreadyShown = selectActiveRightPanel(store.byThreadKey, target) === "dashboard";
+  store.open(target, "dashboard");
   // Opening an already active tab changes no panel state, so nothing else moves focus there.
   if (alreadyShown) requestWorkspaceFocus({ area: "panel" });
 }
 
 /** What a drop of the chip on a right-panel pane opens, when the click would open the Dashboard. */
 function dashboardPanelLink(threadRef: ScopedThreadRef): PanelLink | null {
-  if (isHostedThread(threadRef) || !threadHasModeSurface(threadRef, "dashboard")) return null;
+  const target = dashboardTargetRef(threadRef);
+  if (target === null || !threadHasModeSurface(target, "dashboard")) return null;
   return {
-    panelRef: threadRef,
-    open: () => openedSync(threadRef, () => openThreadDashboard(threadRef)),
+    panelRef: target,
+    open: () => openedSync(target, () => openDashboard(target)),
   };
 }
 
-/** A chat link to the thread's Dashboard: a chip that opens it, or plain text when it cannot. */
+/** A chat link to the Dashboard: a chip that opens it, or plain text when it cannot. */
 export function DashboardLinkChip(props: {
   readonly threadRef: ScopedThreadRef | undefined;
   readonly node: unknown;
@@ -72,7 +74,7 @@ export function DashboardLinkChip(props: {
       render={<button type="button" />}
       aria-label={label === "Dashboard" ? "Open the Dashboard" : `${label}. Open the Dashboard`}
       data-markdown-copy={`[${label.replace(/[\\[\]*_`<>&]/g, "\\$&")}](${DASHBOARD_LINK_HREF})`}
-      onClick={() => openThreadDashboard(threadRef)}
+      onClick={() => openDashboard(threadRef)}
       draggable
       onDragStart={(event) => startPanelOnlyDrag(event, dashboardPanelLink(threadRef))}
     >

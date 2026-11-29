@@ -1,10 +1,4 @@
-import {
-  type AssistantCitation,
-  DASHBOARD_SLOT_IDS,
-  EnvironmentId,
-  MessageId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { type AssistantCitation, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import {
   formatAssistantCitationHref,
   parseAssistantCitationHref,
@@ -35,18 +29,21 @@ const quote = (messageId: string): AssistantCitation => ({
 });
 
 describe("a Dashboard quote", () => {
-  it.each(DASHBOARD_SLOT_IDS)("names slot %s in the link the agent reads", (slot) => {
-    const source = dashboardCitationSourceProps(threadRef, slot)["data-assistant-citation-source"];
+  it.each(["t-1", "t-42"])("names task %s in the link the agent reads", (taskId) => {
+    const source = dashboardCitationSourceProps(threadRef, taskId)[
+      "data-assistant-citation-source"
+    ];
     const href = formatAssistantCitationHref(quote(source));
 
-    expect(href).toContain(`/environment/thread/dashboard-slot-${slot}?`);
+    expect(href).toContain(`/environment/thread/dashboard-task-${taskId}?`);
     const parsed = parseAssistantCitationHref(href);
     expect(parsed).toEqual(quote(source));
     expect(timelineCitation(parsed)).toBeNull();
   });
 
-  it("keeps every id in the reserved namespace out of the timeline", () => {
-    expect(timelineCitation(quote("dashboard-slot-x"))).toBeNull();
+  it("keeps both task and legacy slot namespaces out of the timeline", () => {
+    expect(timelineCitation(quote("dashboard-task-t-99"))).toBeNull();
+    expect(timelineCitation(quote("dashboard-slot-decide"))).toBeNull();
   });
 
   it.each([
