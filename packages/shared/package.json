@@ -163,6 +163,10 @@
       "types": "./src/terminalOutput.ts",
       "import": "./src/terminalOutput.ts"
     },
+    "./notebookOutput": {
+      "types": "./src/notebookOutput.ts",
+      "import": "./src/notebookOutput.ts"
+    },
     "./toolOutput": {
       "types": "./src/toolOutput.ts",
       "import": "./src/toolOutput.ts"
@@ -727,6 +731,10 @@
     "rehype-sanitize": "catalog:",
     "remark-breaks": "catalog:",
     "remark-cjk-friendly": "catalog:",
+<<<<<<< origin/main
+=======
+    "remark-cjk-friendly-gfm-strikethrough": "catalog:",
+>>>>>>> upstream/main
     "remark-gfm": "catalog:",
     "remark-math": "6.0.0",
     "remark-parse": "catalog:",
