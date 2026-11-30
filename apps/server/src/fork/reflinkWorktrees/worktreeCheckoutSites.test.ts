@@ -22,6 +22,7 @@ import * as CheckoutCloner from "../../vcs/CheckoutCloner.ts";
 import { makeGitVcsDriverCore } from "../../vcs/GitVcsDriverCore.ts";
 import { CHECKOUT_CACHE_FOLDER, homeKey } from "./checkoutCacheSites.ts";
 import { makeWorktreeCheckoutSites } from "./worktreeCheckoutSites.ts";
+import { WorktreeDeduperCommand } from "./worktreeDeduper.ts";
 
 type Sites = Effect.Success<ReturnType<typeof makeWorktreeCheckoutSites>>;
 
@@ -136,6 +137,7 @@ const setup = (
           FileSystem.FileSystem,
           options.wrapFileSystem?.(fileSystem) ?? fileSystem,
         ),
+        Effect.provideService(WorktreeDeduperCommand, null),
         Effect.provideService(HostProcess.Environment, gitEnv),
         Effect.provideService(HostProcess.Platform, options.platform ?? "linux"),
       );

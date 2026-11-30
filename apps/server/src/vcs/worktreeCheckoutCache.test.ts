@@ -14,6 +14,7 @@ import * as Layer from "effect/Layer";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as ServerConfig from "../config.ts";
+import { WorktreeDeduperCommand } from "../fork/reflinkWorktrees/worktreeDeduper.ts";
 import * as CheckoutCloner from "./CheckoutCloner.ts";
 import { makeGitVcsDriverCore } from "./GitVcsDriverCore.ts";
 import { makeWorktreeCheckoutCache } from "./worktreeCheckoutCache.ts";
@@ -76,6 +77,7 @@ const setup = Effect.gen(function* () {
     effect.pipe(
       Effect.provideService(CheckoutCloner.CheckoutCloner, clone),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provideService(WorktreeDeduperCommand, null),
       Effect.provideService(HostProcess.Environment, {
         ...process.env,
         GIT_CONFIG_GLOBAL: "/dev/null",
