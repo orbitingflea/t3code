@@ -13,6 +13,7 @@ export type AnytaskTaskId = typeof AnytaskTaskId.Type;
 export const AnytaskSummary = Schema.Struct({
   id: AnytaskTaskId,
   title: Schema.String,
+  overview: Schema.NullOr(Schema.String),
   state: AnytaskState,
   projects: Schema.Array(Schema.String),
   threadKey: Schema.NullOr(Schema.String),

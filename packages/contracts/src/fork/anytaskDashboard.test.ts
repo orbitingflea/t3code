@@ -28,6 +28,7 @@ describe("anytaskDashboard contracts", () => {
         {
           id: "t-7",
           title: "Wire Dashboard tab",
+          overview: "Adds the Taskboard tab so agents see host tasks.",
           state: "in_progress",
           projects: ["t3code"],
           threadKey: null,
@@ -42,6 +43,7 @@ describe("anytaskDashboard contracts", () => {
       message: null,
     });
     expect(snapshot.tasks).toHaveLength(1);
+    expect(snapshot.tasks[0]?.overview).toBe("Adds the Taskboard tab so agents see host tasks.");
     expect(snapshot.totalDoneCount).toBe(12);
 
     const activeOnlyFallback = decodeSnapshot({
