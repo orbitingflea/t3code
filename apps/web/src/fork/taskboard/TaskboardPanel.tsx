@@ -241,7 +241,6 @@ function TaskRow(props: {
   );
 }
 
-/** Mounted only while the row is expanded, so collapsing the row resets the Details toggle. */
 function TaskRowDetails(props: {
   readonly task: AnytaskSummary;
   readonly visible: boolean;
@@ -250,7 +249,10 @@ function TaskRowDetails(props: {
   readonly onSelectProject: (project: string | null) => void;
 }) {
   const { task, visible, selectedProject, threadRef, onSelectProject } = props;
-  const [detailsExpanded, setDetailsExpanded] = useState(false);
+  const detailsExpanded = useTaskboardUiStore(
+    (state) => state.detailsExpandedTaskIdsByEnv[threadRef.environmentId]?.[task.id] === true,
+  );
+  const toggleTaskDetailsExpanded = useTaskboardUiStore((state) => state.toggleTaskDetailsExpanded);
   const age = formatRelativeAge(task.updatedAt);
   const showAsk = task.state === "blocked" && Boolean(task.ask);
   const overview = taskOverview(task);
@@ -304,7 +306,7 @@ function TaskRowDetails(props: {
             <button
               type="button"
               aria-expanded={detailsExpanded}
-              onClick={() => setDetailsExpanded((current) => !current)}
+              onClick={() => toggleTaskDetailsExpanded(threadRef.environmentId, task.id)}
               className="flex w-fit cursor-pointer items-center gap-1 rounded-sm text-2xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
             >
               <ChevronRightIcon

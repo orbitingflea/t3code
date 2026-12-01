@@ -124,6 +124,7 @@ function resetMockState() {
   useTaskboardUiStore.setState({
     selectedProjectByEnv: {},
     expandedTaskIdsByEnv: {},
+    detailsExpandedTaskIdsByEnv: {},
     sectionOpenByEnv: {},
   });
   useRightPanelStore.setState({ byThreadKey: {} });
@@ -473,15 +474,28 @@ describe("TaskboardPanel", () => {
     expect(detailsButton.element().getAttribute("aria-expanded")).toBe("true");
     expect(mockState.detailQueryCalls).toBeGreaterThan(0);
 
+    // Moving a task to another open section keeps Details expanded.
+    mockState.boardSnapshot = {
+      ...mockState.boardSnapshot,
+      tasks: mockState.boardSnapshot.tasks.map((task) =>
+        task.id === "t-10" ? { ...task, state: "todo" as const } : task,
+      ),
+    };
+    await screen.rerender(<TaskboardPanel threadRef={threadRef} />);
+    await expect
+      .element(screen.getByRole("button", { name: "Details" }))
+      .toHaveAttribute("aria-expanded", "true");
+    await expect.element(screen.getByText("Agent log body")).toBeVisible();
+
     // Collapsing and re-expanding the row starts with Details collapsed again.
-    await overviewRowButton.click();
+    await screen.getByRole("button", { name: "Ship overview" }).click();
     expect(screen.container.textContent).not.toContain("Adds a qualitative overview line");
-    await overviewRowButton.click();
+    await screen.getByRole("button", { name: "Ship overview" }).click();
     await expect
       .element(screen.getByRole("button", { name: "Details" }))
       .toHaveAttribute("aria-expanded", "false");
     expect(screen.container.textContent).not.toContain("Agent log body");
-    await overviewRowButton.click();
+    await screen.getByRole("button", { name: "Ship overview" }).click();
 
     // An overview without body, status, or ask needs no fallback text.
     await screen.getByRole("button", { name: "Overview only" }).click();
