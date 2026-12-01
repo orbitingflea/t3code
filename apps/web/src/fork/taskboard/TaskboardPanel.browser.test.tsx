@@ -63,7 +63,8 @@ vi.mock(import("../../state/query"), async (importOriginal) => {
       const label = String((atom as { label?: unknown }).label ?? "");
       if (label.includes("anytask-task-detail")) {
         mockState.detailQueryCalls += 1;
-        const taskId = Array.from(mockState.taskReadResults.keys())[0] ?? "t-1";
+        const matchedTaskId = label.match(/\b(t-[1-9][0-9]*)\b/)?.[1];
+        const taskId = matchedTaskId ?? Array.from(mockState.taskReadResults.keys())[0] ?? "t-1";
         return {
           data: mockState.taskReadResults.get(taskId) ?? null,
           isPending: false,
@@ -437,6 +438,18 @@ describe("TaskboardPanel", () => {
           message: null,
         },
       ],
+      [
+        "t-12",
+        {
+          status: "ok",
+          detail: {
+            id: "t-12",
+            updatedAt: "2026-11-29T12:00:00.000000Z",
+            body: "Legacy card body",
+          },
+          message: null,
+        },
+      ],
     ]);
     await using screen = await render(<TaskboardPanel threadRef={threadRef} />);
     const rowOf = (id: string) =>
@@ -478,7 +491,7 @@ describe("TaskboardPanel", () => {
 
     // A legacy card without overview renders its body directly, with no Details toggle.
     await screen.getByRole("button", { name: "Legacy card" }).click();
-    await expect.element(screen.getByText("Agent log body")).toBeVisible();
+    await expect.element(screen.getByText("Legacy card body")).toBeVisible();
     expect(
       Array.from(rowOf("t-12")?.querySelectorAll("button") ?? []).some(
         (button) => button.textContent === "Details",

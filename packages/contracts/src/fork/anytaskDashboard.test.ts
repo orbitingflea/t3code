@@ -46,6 +46,27 @@ describe("anytaskDashboard contracts", () => {
     expect(snapshot.tasks[0]?.overview).toBe("Adds the Taskboard tab so agents see host tasks.");
     expect(snapshot.totalDoneCount).toBe(12);
 
+    const legacyServerSnapshot = decodeSnapshot({
+      status: "ready",
+      tasks: [
+        {
+          id: "t-8",
+          title: "Legacy server task",
+          state: "todo",
+          projects: [],
+          threadKey: null,
+          status: null,
+          ask: null,
+          createdAt: "2026-11-29T10:00:00.000000Z",
+          updatedAt: "2026-11-29T10:05:00.000000Z",
+          hasBody: false,
+        },
+      ],
+      totalDoneCount: 0,
+      message: null,
+    });
+    expect(legacyServerSnapshot.tasks[0]?.overview).toBeNull();
+
     const activeOnlyFallback = decodeSnapshot({
       status: "ready",
       tasks: [],
