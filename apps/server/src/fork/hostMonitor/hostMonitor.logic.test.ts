@@ -9,6 +9,7 @@ import {
   initialHostMonitorState,
   materializeHostMonitorSnapshot,
   parsePasswd,
+  parseProcAuxv,
   parseProcDiskstats,
   parseProcDiskstatsBytes,
   parseProcMeminfo,
@@ -405,6 +406,48 @@ describe("/proc parsers", () => {
         [1000, "dev"],
       ]),
     );
+  });
+
+  it("parses AT_PAGESZ and AT_CLKTCK from /proc/self/auxv across word sizes and endianness", () => {
+    const encodeAuxv = (
+      pairs: ReadonlyArray<readonly [number, number]>,
+      wordBytes: 4 | 8,
+      littleEndian: boolean,
+    ): Uint8Array => {
+      const buf = Buffer.alloc(pairs.length * wordBytes * 2);
+      const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+      pairs.forEach(([type, value], index) => {
+        const offset = index * wordBytes * 2;
+        if (wordBytes === 8) {
+          view.setBigUint64(offset, BigInt(type), littleEndian);
+          view.setBigUint64(offset + 8, BigInt(value), littleEndian);
+        } else {
+          view.setUint32(offset, type, littleEndian);
+          view.setUint32(offset + 4, value, littleEndian);
+        }
+      });
+      return buf;
+    };
+
+    const entries: ReadonlyArray<readonly [number, number]> = [
+      [33, 0x1000],
+      [6, 65_536],
+      [17, 100],
+      [0, 0],
+      // Entries after AT_NULL must be ignored.
+      [6, 4096],
+    ];
+    for (const wordBytes of [4, 8] as const) {
+      for (const littleEndian of [true, false]) {
+        expect(
+          parseProcAuxv(encodeAuxv(entries, wordBytes, littleEndian), { wordBytes, littleEndian }),
+        ).toEqual({ pageSize: 65_536, clockTicks: 100 });
+      }
+    }
+    expect(parseProcAuxv(new Uint8Array([1, 2, 3]), { wordBytes: 8, littleEndian: true })).toEqual({
+      pageSize: null,
+      clockTicks: null,
+    });
   });
 });
 
