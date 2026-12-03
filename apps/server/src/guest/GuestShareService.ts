@@ -8,6 +8,7 @@ import {
   type GuestShareCreateInput,
   type GuestShareCreateResult,
   GuestShareId,
+  isChatReplyTurnItemId,
   isChatThread,
   type GuestRedeemRequest,
   type GuestStreamEvent,
@@ -56,6 +57,7 @@ import {
   threadStreamEventItem,
 } from "../orchestration-v2/WireProjection.ts";
 import {
+  isChatVisibleMessage,
   isChatVisibleStoredEvent,
   isChatVisibleTurnItem,
   redactChatThreadStreamItem,
@@ -707,7 +709,13 @@ const make = Effect.gen(function* () {
     const { thread, item } = yield* threadItem(session, itemId);
     if (isChatThread(thread)) {
       if (!isChatVisibleTurnItem(item, { forLive: false })) return yield* unavailable;
-      return { item: redactChatTurnItem(withoutFileText(item)) };
+      const cleaned = withoutFileText(item);
+      return {
+        item:
+          cleaned.type === "dynamic_tool"
+            ? redactChatTurnItem(cleaned)
+            : projectTurnItemForDetail(cleaned),
+      };
     }
     return { item: projectTurnItemForDetail(withoutFileText(item)) };
   });
@@ -766,11 +774,12 @@ const make = Effect.gen(function* () {
     const fromShare = share.messages
       .flatMap((message) => (message.status === "dismissed" ? [] : (message.attachments ?? [])))
       .find((candidate) => candidate.id === attachmentId);
+    const chatThread = isChatThread(thread);
     const found =
       fromShare ??
       (yield* orchestrator.getThreadRecords(thread.id, ["messages"]).pipe(
         Effect.map(({ messages }) =>
-          messages
+          (chatThread ? messages.filter(isChatVisibleMessage) : messages)
             .flatMap((message) => message.attachments ?? [])
             .find((candidate) => candidate.id === attachmentId),
         ),
@@ -782,7 +791,22 @@ const make = Effect.gen(function* () {
         : yield* orchestrator.getTimelinePage(thread.id, { attachmentId, limit: 1 }).pipe(
             Effect.map(({ items }) =>
               items
-                .flatMap(({ item }) => (item.type === "user_message" ? item.attachments : []))
+                .flatMap(({ item }) => {
+                  if (item.type === "user_message") {
+                    return !chatThread || isChatVisibleTurnItem(item, { forLive: false })
+                      ? item.attachments
+                      : [];
+                  }
+                  if (
+                    chatThread &&
+                    item.type === "assistant_message" &&
+                    isChatReplyTurnItemId(item.id) &&
+                    isChatVisibleTurnItem(item, { forLive: false })
+                  ) {
+                    return item.attachments ?? [];
+                  }
+                  return [];
+                })
                 .find((candidate) => candidate.id === attachmentId),
             ),
             Effect.mapError(() => unavailable),

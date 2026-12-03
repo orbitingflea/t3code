@@ -3,7 +3,10 @@ import {
   CHAT_REPLY_TURN_ITEM_ID_PREFIX,
   CHAT_THREAD_TAG,
   WHILE_IDLE_COMPACTION_ID_PREFIX,
+  isChatReplyMessageId,
+  isChatReplyTurnItemId,
   isChatThread,
+  type MessageId,
   type OrchestrationV2AppThread,
   OrchestrationV2AppThreadJson,
   type OrchestrationV2ProjectedTurnItem,
@@ -29,17 +32,24 @@ import {
   projectedRowBoundedSnapshotEncodedBytes,
   projectedRowEncodedBytes,
   type SelectTimelinePageResult,
+  THREAD_HISTORY_DETACH_MIN_ROWS,
   THREAD_HISTORY_PAGE_POLICY,
   type ThreadHistoryCursorPayload,
 } from "../../orchestration-v2/threadHistoryPaging.ts";
 import { projectTurnItemForWire } from "../../orchestration-v2/WireProjection.ts";
-import { isChatVisibleTurnItem, redactChatTurnItem } from "./ChatFilter.ts";
+import {
+  chatIndexedMessageGuardSql,
+  isChatVisibleTurnItem,
+  redactChatTurnItem,
+} from "./ChatFilter.ts";
 
 export const CHAT_HISTORY_PAGE_SIZE = 40;
 
 const CHAT_HISTORY_TARGETED_MAX_ITEMS = 2_000;
 const CHAT_HISTORY_TARGETED_MAX_BYTES = 2 * 1_048_576;
 const CHAT_HISTORY_BATCH_ROWS = 48;
+const CHAT_HISTORY_DETACHED_LEAD_ROWS = 30;
+const CHAT_HISTORY_DETACHED_NEAR_ROWS = 5;
 
 export interface ChatHistoryKey {
   readonly threadId: ThreadId;
@@ -117,6 +127,11 @@ const decodeThreadSegmentFields = Schema.decodeUnknownEffect(
 );
 
 const encodeRunIdsJson = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
+const encodeTimelineSources = Schema.encodeEffect(
+  Schema.fromJsonString(
+    Schema.Array(Schema.Struct({ threadId: Schema.String, id: Schema.String })),
+  ),
+);
 
 type ForkOf = (
   thread: Pick<OrchestrationV2AppThread, "forkedFrom" | "lineage">,
@@ -210,6 +225,73 @@ export const chatFindTurnItemSql = (sql: SqlClient.SqlClient, alias = "item") =>
   )`;
 };
 
+export const isChatThreadSql = (sql: SqlClient.SqlClient, threadId: ThreadId) => sql`EXISTS (
+  SELECT 1 FROM orchestration_v2_projection_threads AS chat_threads
+  WHERE chat_threads.thread_id = ${threadId}
+    AND json_valid(chat_threads.payload_json)
+    AND json_type(chat_threads.payload_json, '$.tags') = 'array'
+    AND EXISTS (
+      SELECT 1 FROM json_each(chat_threads.payload_json, '$.tags') AS chat_tag
+      WHERE chat_tag.value = ${CHAT_THREAD_TAG}
+    )
+)`;
+
+export const isChatThreadId = Effect.fn("ChatHistory.isChatThreadId")(function* (
+  sql: SqlClient.SqlClient,
+  threadId: ThreadId,
+) {
+  const [row] = yield* sql<{ readonly payload_json: string }>`
+    SELECT payload_json FROM orchestration_v2_projection_threads
+    WHERE thread_id = ${threadId}
+    LIMIT 1
+  `;
+  if (row === undefined) return "not_found" as const;
+  const thread = yield* decodeThreadSegmentFields(row.payload_json);
+  if (thread.deletedAt !== null) return "not_found" as const;
+  return isChatThread(thread) ? ("chat" as const) : ("not_chat" as const);
+});
+
+export const isDeletedOrMissingChatThread = Effect.fn("ChatHistory.isDeletedOrMissingChatThread")(
+  function* (sql: SqlClient.SqlClient, threadId: ThreadId) {
+    const [projectionRow] = yield* sql<{ readonly is_chat: number }>`
+      SELECT CASE
+        WHEN json_valid(payload_json)
+          AND json_type(payload_json, '$.tags') = 'array'
+          AND EXISTS (
+            SELECT 1 FROM json_each(payload_json, '$.tags') AS chat_tag
+            WHERE chat_tag.value = ${CHAT_THREAD_TAG}
+          )
+        THEN 1 ELSE 0
+      END AS is_chat
+      FROM orchestration_v2_projection_threads
+      WHERE thread_id = ${threadId}
+      LIMIT 1
+    `;
+    if (projectionRow !== undefined) {
+      return projectionRow.is_chat === 1;
+    }
+    const [eventRow] = yield* sql<{ readonly is_chat: number }>`
+      SELECT CASE
+        WHEN json_valid(payload_json)
+          AND json_type(payload_json, '$.tags') = 'array'
+          AND EXISTS (
+            SELECT 1 FROM json_each(payload_json, '$.tags') AS chat_tag
+            WHERE chat_tag.value = ${CHAT_THREAD_TAG}
+          )
+        THEN 1 ELSE 0
+      END AS is_chat
+      FROM orchestration_events
+      WHERE application_event_version = 2
+        AND aggregate_kind = 'thread'
+        AND stream_id = ${threadId}
+        AND event_type IN ('thread.deleted', 'thread.created', 'thread.tags-updated')
+      ORDER BY sequence DESC
+      LIMIT 1
+    `;
+    return eventRow?.is_chat === 1;
+  },
+);
+
 export const syncChatMessageSearchTriggers = Effect.fn("ChatHistory.syncMessageSearchTriggers")(
   function* (sql: SqlClient.SqlClient) {
     const existing = yield* sql<{ readonly sql: string }>`
@@ -218,6 +300,19 @@ export const syncChatMessageSearchTriggers = Effect.fn("ChatHistory.syncMessageS
     `;
     if (existing[0] !== undefined && !existing[0].sql.includes(CHAT_THREAD_TAG)) {
       yield* recreateMessageSearchTriggers(sql);
+      const index = yield* sql`
+        SELECT 1 FROM sqlite_master WHERE name = 'orchestration_v2_message_search'
+      `;
+      if (index.length > 0) {
+        yield* sql`
+          DELETE FROM orchestration_v2_message_search
+          WHERE rowid IN (
+            SELECT messages.rowid
+            FROM orchestration_v2_projection_messages AS messages
+            WHERE NOT (${chatIndexedMessageGuardSql(sql, "messages")})
+          )
+        `;
+      }
     }
   },
 );
@@ -420,6 +515,8 @@ const locateTarget = Effect.fn("ChatHistory.locateTarget")(function* (
   segments: ReadonlyArray<ChatSegment>,
   entryId: string,
 ) {
+  const threadIds = [...new Set(segments.map((segment) => segment.threadId))];
+  if (threadIds.length === 0) return null;
   const rows = yield* sql<{
     readonly thread_id: string;
     readonly ordinal: number;
@@ -431,11 +528,10 @@ const locateTarget = Effect.fn("ChatHistory.locateTarget")(function* (
       AND ${chatCandidateTurnItemSql(sql, "item")}
     UNION ALL
     SELECT item.thread_id, item.ordinal, item.turn_item_id
-    FROM orchestration_v2_projection_messages AS message
-    JOIN orchestration_v2_projection_turn_items AS item
-      ON item.thread_id = message.thread_id AND item.run_id IS message.run_id
-    WHERE message.message_id = ${entryId}
+    FROM orchestration_v2_projection_turn_items AS item
+    WHERE item.thread_id IN ${sql.in(threadIds)}
       AND item.type IN ('user_message', 'assistant_message')
+      AND json_valid(item.payload_json)
       AND json_extract(item.payload_json, '$.messageId') = ${entryId}
       AND ${chatCandidateTurnItemSql(sql, "item")}
   `;
@@ -683,6 +779,7 @@ export const chatHistoryPage = Effect.fn("ChatHistory.page")(function* <E>(
   cursor: string,
   throughEntryId: string | undefined,
   conversationOnly: boolean | undefined,
+  mode: "deferred" | "work" | "detached" | undefined,
   forkOf: ForkOf,
   getForkSourceRunIds: ForkSourceRunIds<E>,
 ) {
@@ -699,6 +796,127 @@ export const chatHistoryPage = Effect.fn("ChatHistory.page")(function* <E>(
   }
   const target =
     throughEntryId === undefined ? null : yield* locateTarget(sql, from, throughEntryId);
+
+  const readSnapshotSequence = () =>
+    sql<{ readonly sequence: number }>`
+      SELECT COALESCE(MAX(sequence), 0) AS sequence
+      FROM orchestration_events
+      WHERE application_event_version = 2
+        AND aggregate_kind = 'thread'
+        AND stream_id = ${threadId}
+    `.pipe(Effect.map(([revision]) => revision?.sequence ?? 0));
+
+  if (
+    mode === "detached" &&
+    throughEntryId !== undefined &&
+    result.segments.length === 1 &&
+    from.length === 1 &&
+    target !== null &&
+    target.index === 0
+  ) {
+    const segment = from[0]!;
+    const [between] = yield* sql<{ readonly rows: number }>`
+      SELECT COUNT(*) AS rows FROM (
+        SELECT 1
+        FROM orchestration_v2_projection_turn_items AS item
+        LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
+        WHERE item.thread_id = ${segment.threadId}
+          AND (
+            item.ordinal > ${target.ordinal}
+            OR (item.ordinal = ${target.ordinal} AND item.turn_item_id > ${target.itemId})
+          )
+          AND item.ordinal <= ${segment.from.ordinal}
+          AND (
+            item.ordinal < ${segment.from.ordinal}
+            OR item.turn_item_id ${sql.literal(segment.from.inclusive ? "<=" : "<")} ${segment.from.itemId}
+          )
+          AND ${chatCandidateTurnItemSql(sql, "item")}
+          AND ${segmentVisibleSql(sql, segment)}
+        LIMIT ${THREAD_HISTORY_DETACH_MIN_ROWS + 1}
+      )
+    `;
+    if ((between?.rows ?? 0) > THREAD_HISTORY_DETACH_MIN_ROWS) {
+      const rowPast = (offset: number) =>
+        sql<{ readonly turn_item_id: string; readonly ordinal: number }>`
+          SELECT item.turn_item_id, item.ordinal
+          FROM orchestration_v2_projection_turn_items AS item
+          LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
+          WHERE item.thread_id = ${segment.threadId}
+            AND (
+              item.ordinal > ${target.ordinal}
+              OR (item.ordinal = ${target.ordinal} AND item.turn_item_id > ${target.itemId})
+            )
+            AND item.ordinal <= ${segment.from.ordinal}
+            AND (
+              item.ordinal < ${segment.from.ordinal}
+              OR item.turn_item_id ${sql.literal(segment.from.inclusive ? "<=" : "<")} ${segment.from.itemId}
+            )
+            AND ${chatCandidateTurnItemSql(sql, "item")}
+            AND ${segmentVisibleSql(sql, segment)}
+          ORDER BY item.ordinal ASC, item.turn_item_id ASC
+          LIMIT 1 OFFSET ${offset}
+        `.pipe(Effect.map((rows) => rows[0]));
+      const lead = yield* rowPast(CHAT_HISTORY_DETACHED_LEAD_ROWS);
+      const near = yield* rowPast(CHAT_HISTORY_DETACHED_NEAR_ROWS);
+      const ends: Array<{ readonly turn_item_id: string; readonly ordinal: number }> = [];
+      for (const candidate of [
+        lead,
+        near,
+        { turn_item_id: target.itemId, ordinal: target.ordinal },
+      ]) {
+        if (
+          candidate !== undefined &&
+          !ends.some((existing) => existing.turn_item_id === candidate.turn_item_id)
+        ) {
+          ends.push(candidate);
+        }
+      }
+      const detachedLimits: ChatWalkLimits = {
+        minItems: CHAT_HISTORY_PAGE_SIZE,
+        hardMaxItems: CHAT_HISTORY_PAGE_SIZE,
+        maxBytes: THREAD_HISTORY_PAGE_POLICY.maxEncodedBytes,
+      };
+      for (const end of ends) {
+        const detachedSegment: ChatSegment = {
+          ...segment,
+          from: { ordinal: end.ordinal, itemId: end.turn_item_id, inclusive: true },
+        };
+        const detachedWalk = yield* walkChatRows(
+          sql,
+          [detachedSegment],
+          detachedLimits,
+          (row) => projectedRowEncodedBytes(chatWireRow(row, 0)),
+          null,
+          conversationOnly === true,
+        );
+        const reached = detachedWalk.rows.some(
+          (row) =>
+            row.itemId === throughEntryId ||
+            ("messageId" in row.item && row.item.messageId === throughEntryId),
+        );
+        if (reached) {
+          const snapshotSequence = yield* readSnapshotSequence();
+          const page: OrchestrationV2ThreadHistoryPage = {
+            snapshotSequence,
+            items: detachedWalk.rows
+              .toReversed()
+              .map((row, position) => chatWireRow(row, position)),
+            nextCursor:
+              detachedWalk.next === null
+                ? null
+                : encodeChatHistoryCursor(snapshotSequence, detachedWalk.next),
+            hasMoreHistory: detachedWalk.next !== null,
+            detached: true as const,
+          };
+          return {
+            kind: "page" as const,
+            page,
+          };
+        }
+      }
+    }
+  }
+
   const limits: ChatWalkLimits =
     target === null
       ? {
@@ -719,14 +937,7 @@ export const chatHistoryPage = Effect.fn("ChatHistory.page")(function* <E>(
     target,
     conversationOnly === true,
   );
-  const [revision] = yield* sql<{ readonly sequence: number }>`
-    SELECT COALESCE(MAX(sequence), 0) AS sequence
-    FROM orchestration_events
-    WHERE application_event_version = 2
-      AND aggregate_kind = 'thread'
-      AND stream_id = ${threadId}
-  `;
-  const snapshotSequence = revision?.sequence ?? 0;
+  const snapshotSequence = yield* readSnapshotSequence();
   const page: OrchestrationV2ThreadHistoryPage = {
     snapshotSequence,
     items: walk.rows.toReversed().map((row, position) => chatWireRow(row, position)),
@@ -739,75 +950,107 @@ export const chatHistoryPage = Effect.fn("ChatHistory.page")(function* <E>(
   };
 });
 
-export const chatTimelineMessagePage = Effect.fn("ChatHistory.timelineMessagePage")(function* <E>(
+export interface ChatTimelineIndexRow {
+  readonly sourceThreadId: ThreadId;
+  readonly sourceItemId: TurnItemId;
+  readonly visibility: OrchestrationV2ProjectedTurnItem["visibility"];
+  readonly item: {
+    readonly type: OrchestrationV2TurnItem["type"];
+    readonly messageId?: MessageId | undefined;
+  };
+}
+
+export const chatTimelineMessagePage = Effect.fn("ChatHistory.timelineMessagePage")(function* (
   sql: SqlClient.SqlClient,
-  threadId: ThreadId,
+  visibleRows: ReadonlyArray<ChatTimelineIndexRow>,
   options: {
     readonly afterPosition?: number | undefined;
     readonly beforePosition?: number | undefined;
     readonly limit: number;
     readonly attachmentId?: string | undefined;
   },
-  forkOf: ForkOf,
-  getForkSourceRunIds: ForkSourceRunIds<E>,
 ) {
-  const result = yield* chatSegments(sql, threadId, forkOf, getForkSourceRunIds);
-  if (result.kind !== "chat") return result;
-
-  const all: Array<Omit<OrchestrationV2ProjectedTurnItem, "position">> = [];
-  for (const segment of result.segments.toReversed()) {
-    const rows = yield* sql<{ readonly turn_item_id: string; readonly payload_json: string }>`
-      SELECT item.turn_item_id, item.payload_json
-      FROM orchestration_v2_projection_turn_items AS item
-      LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
-      WHERE item.thread_id = ${segment.threadId}
-        AND (${chatVisibleUserTurnItemSql(sql, "item")} OR ${chatVisibleAssistantTurnItemSql(sql, "item")})
-        AND ${segmentVisibleSql(sql, segment)}
-        ${
-          options.attachmentId === undefined
-            ? sql``
-            : sql`AND json_type(item.payload_json, '$.attachments') = 'array'
-                AND EXISTS (
-                  SELECT 1 FROM json_each(item.payload_json, '$.attachments') AS attachment
-                  WHERE json_extract(attachment.value, '$.id') = ${options.attachmentId}
-                )`
-        }
-      ORDER BY item.ordinal ASC, item.turn_item_id ASC
-    `;
-    for (const row of rows) {
-      const item = yield* decodeTurnItem(row.payload_json);
-      if (!isChatVisibleTurnItem(item, { forLive: false })) continue;
-      all.push({
-        visibility: segment.inherited === null ? "local" : "inherited",
-        sourceThreadId: segment.threadId,
-        sourceItemId: TurnItemId.make(row.turn_item_id),
-        item,
-      });
+  const candidates: Array<{
+    readonly position: number;
+    readonly row: ChatTimelineIndexRow;
+  }> = [];
+  for (let position = 0; position < visibleRows.length; position += 1) {
+    const row = visibleRows[position]!;
+    if (
+      row.item.type === "user_message" ||
+      (row.item.type === "assistant_message" &&
+        isChatReplyTurnItemId(row.sourceItemId) &&
+        row.item.messageId !== undefined &&
+        isChatReplyMessageId(row.item.messageId))
+    ) {
+      candidates.push({ position, row });
     }
   }
 
-  const positioned: Array<OrchestrationV2ProjectedTurnItem> = all.map((row, position) => ({
-    ...row,
-    position,
-  }));
+  const sourcesJson = yield* encodeTimelineSources(
+    candidates.map(({ row }) => ({
+      threadId: row.sourceThreadId,
+      id: row.sourceItemId,
+    })),
+  );
+  const payloads =
+    candidates.length === 0
+      ? []
+      : yield* sql<{
+          readonly thread_id: string;
+          readonly turn_item_id: string;
+          readonly payload_json: string;
+        }>`
+          SELECT item.thread_id, item.turn_item_id, item.payload_json
+          FROM orchestration_v2_projection_turn_items AS item
+          JOIN json_each(${sourcesJson}) AS wanted
+            ON item.thread_id = json_extract(wanted.value, '$.threadId')
+            AND item.turn_item_id = json_extract(wanted.value, '$.id')
+          WHERE (${chatVisibleUserTurnItemSql(sql, "item")} OR ${chatVisibleAssistantTurnItemSql(sql, "item")})
+            ${
+              options.attachmentId === undefined
+                ? sql``
+                : sql`AND json_type(item.payload_json, '$.attachments') = 'array'
+                    AND EXISTS (
+                      SELECT 1 FROM json_each(item.payload_json, '$.attachments') AS attachment
+                      WHERE json_extract(attachment.value, '$.id') = ${options.attachmentId}
+                    )`
+            }
+        `;
+  const byIdentity = new Map(
+    payloads.map((row) => [`${row.thread_id}:${row.turn_item_id}`, row.payload_json] as const),
+  );
+
+  const inView: Array<OrchestrationV2ProjectedTurnItem> = [];
+  for (const { position, row } of candidates) {
+    const payload = byIdentity.get(`${row.sourceThreadId}:${row.sourceItemId}`);
+    if (payload === undefined) continue;
+    const item = yield* decodeTurnItem(payload);
+    if (!isChatVisibleTurnItem(item, { forLive: false })) continue;
+    inView.push({
+      position,
+      visibility: row.visibility,
+      sourceThreadId: row.sourceThreadId,
+      sourceItemId: row.sourceItemId,
+      item,
+    });
+  }
+
   const after = options.afterPosition ?? -1;
   const before = options.beforePosition ?? Number.POSITIVE_INFINITY;
-  const matching = positioned.filter((row) => row.position > after && row.position < before);
+  const matching = inView.filter((row) => row.position > after && row.position < before);
   const page =
     options.beforePosition === undefined
       ? matching.slice(0, options.limit)
       : matching.slice(Math.max(0, matching.length - options.limit));
   const pageStart = page[0]?.position ?? after + 1;
   return {
-    kind: "page" as const,
-    result: {
-      items: page,
-      totalItems: positioned.length,
-      hasMore:
-        options.beforePosition === undefined
-          ? matching.length > page.length
-          : (positioned.at(-1)?.position ?? -1) >= before,
-      hasEarlier: (positioned[0]?.position ?? Number.POSITIVE_INFINITY) < pageStart,
-    },
+    items: page,
+    totalItems: visibleRows.length,
+    hasMore:
+      options.beforePosition === undefined
+        ? matching.length > page.length
+        : (inView.at(-1)?.position ?? -1) >= before,
+    hasEarlier: (inView[0]?.position ?? Number.POSITIVE_INFINITY) < pageStart,
   };
 });

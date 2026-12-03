@@ -38,10 +38,12 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import { CloudManagedEndpointRuntime } from "../../cloud/ManagedEndpointRuntime.ts";
 import * as ServerConfig from "../../config.ts";
@@ -69,7 +71,7 @@ import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as AnalyticsService from "../../telemetry/AnalyticsService.ts";
-import { subscribeOrchestrationV2Thread } from "../../ws.ts";
+import { projectLaunchedThreadResultForWire, subscribeOrchestrationV2Thread } from "../../ws.ts";
 import { isChatVisibleStoredEvent } from "./ChatFilter.ts";
 import * as ChatHistory from "./ChatHistory.ts";
 
@@ -322,6 +324,27 @@ const seedRun = (input: {
   });
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
+const makeMessage = (
+  threadId: ThreadId,
+  runId: RunId,
+  extra: Partial<OrchestrationV2ConversationMessage> & {
+    readonly id: MessageId;
+    readonly role: OrchestrationV2ConversationMessage["role"];
+    readonly text: string;
+  },
+): OrchestrationV2ConversationMessage => ({
+  createdBy: extra.role === "user" ? "user" : "agent",
+  creationSource: extra.role === "user" ? "web" : "provider",
+  threadId,
+  runId,
+  nodeId: NodeId.make(`node:${runId}`),
+  streaming: false,
+  attachments: [],
+  createdAt: at(1),
+  updatedAt: at(1),
+  ...extra,
+});
 
 const makeTurnItem = (
   threadId: ThreadId,
@@ -1700,20 +1723,39 @@ describe("T3-4 Chat server-side filtering", () => {
           1,
         );
 
+        const activityView = yield* projections.getTimelinePage(forkId, {
+          view: "activity",
+          limit: 50,
+        });
+        assert.isTrue(
+          activityView.items.some((r) => r.sourceItemId === TurnItemId.make("ti:all:p-cmd")),
+        );
+        assert.isTrue(
+          activityView.items.some((r) => r.sourceItemId === TurnItemId.make("ti:all:f-raw")),
+        );
+        const activityPositionById = new Map(
+          activityView.items.map((row) => [row.sourceItemId, row.position] as const),
+        );
+
         const messagesView = yield* projections.getTimelinePage(forkId, {
           view: "messages",
           limit: 10,
         });
+        const expectedMessageIds = [
+          TurnItemId.make("turn-item:msg:all:p-user"),
+          TurnItemId.make("turn-item:chat-reply:p-1"),
+          TurnItemId.make("turn-item:msg:all:f-user"),
+          TurnItemId.make("turn-item:chat-reply:f-1"),
+        ];
         assert.deepEqual(
           messagesView.items.map((r) => r.sourceItemId),
-          [
-            TurnItemId.make("turn-item:msg:all:p-user"),
-            TurnItemId.make("turn-item:chat-reply:p-1"),
-            TurnItemId.make("turn-item:msg:all:f-user"),
-            TurnItemId.make("turn-item:chat-reply:f-1"),
-          ],
+          expectedMessageIds,
         );
-        assert.equal(messagesView.totalItems, 4);
+        assert.equal(messagesView.totalItems, activityView.totalItems);
+        assert.deepEqual(
+          messagesView.items.map((r) => r.position),
+          expectedMessageIds.map((id) => activityPositionById.get(id)),
+        );
 
         const latest2 = yield* projections.getTimelinePage(forkId, {
           view: "messages",
@@ -1722,18 +1764,18 @@ describe("T3-4 Chat server-side filtering", () => {
         });
         assert.deepEqual(
           latest2.items.map((r) => r.position),
-          [2, 3],
+          expectedMessageIds.slice(2).map((id) => activityPositionById.get(id)),
         );
         assert.isTrue(latest2.hasEarlier);
         assert.isFalse(latest2.hasMore);
         const earlier2 = yield* projections.getTimelinePage(forkId, {
           view: "messages",
-          beforePosition: 2,
+          beforePosition: latest2.items[0]!.position,
           limit: 2,
         });
         assert.deepEqual(
           earlier2.items.map((r) => r.position),
-          [0, 1],
+          expectedMessageIds.slice(0, 2).map((id) => activityPositionById.get(id)),
         );
         assert.isFalse(earlier2.hasEarlier);
         assert.isTrue(earlier2.hasMore);
@@ -1746,17 +1788,6 @@ describe("T3-4 Chat server-side filtering", () => {
         assert.equal(
           attachmentOwner.items[0]?.sourceItemId,
           TurnItemId.make("turn-item:chat-reply:p-1"),
-        );
-
-        const activityView = yield* projections.getTimelinePage(forkId, {
-          view: "activity",
-          limit: 50,
-        });
-        assert.isTrue(
-          activityView.items.some((r) => r.sourceItemId === TurnItemId.make("ti:all:p-cmd")),
-        );
-        assert.isTrue(
-          activityView.items.some((r) => r.sourceItemId === TurnItemId.make("ti:all:f-raw")),
         );
 
         const singleRaw = yield* projections.getTimelinePage(forkId, {
@@ -1852,5 +1883,1263 @@ describe("T3-4 Chat server-side filtering", () => {
         assert.include(guestJson, "Guest visible live reply");
         assert.equal(guestEvents.at(-1)?.type, "ended");
       }).pipe(Effect.scoped, Effect.provide(makeLayer("all-surfaces"))),
+  );
+
+  it.effect(
+    "Regression #1: bounded Chat snapshots preserve completed plans, checkpoints, checkpointScopes, and subagent checkpoints while omitting proposed_plan/checkpoint turn items",
+    () =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const projectId = ProjectId.make("project:reg1");
+        const chatId = ThreadId.make("thread:reg1-chat");
+        yield* createProject(projectId);
+        yield* createThread(chatId, projectId, true);
+
+        const run1 = RunId.make("run:reg1:1");
+        const runWake = RunId.make("run:reg1:wake");
+        const subagentNode = NodeId.make("node:reg1:subagent");
+        const plan1 = PlanId.make("plan:reg1:completed");
+        const scope1 = CheckpointScopeId.make("scope:reg1:1");
+        const scope2 = CheckpointScopeId.make("scope:reg1:2");
+        const scopeSub = CheckpointScopeId.make("scope:reg1:sub");
+        const cp1 = CheckpointId.make("cp:reg1:1");
+        const cp2 = CheckpointId.make("cp:reg1:2");
+        const cpSub = CheckpointId.make("cp:reg1:sub");
+
+        // Seed >40 older replies first so bounded snapshot has a real local cut (`hasMoreHistory = true`).
+        const olderRun = RunId.make("run:reg1:older");
+        yield* seedRun({
+          threadId: chatId,
+          runId: olderRun,
+          ordinal: 1,
+          userMessageId: MessageId.make("msg:reg1:older-user"),
+          status: "completed",
+          text: "Older turn",
+          turnItemOrdinalBase: 1,
+        });
+        yield* sink.write({
+          events: Array.from({ length: 45 }, (_, idx) => {
+            const ord = 2 + idx;
+            const msgId = MessageId.make(`chat-reply:reg1:old-${idx}`);
+            return {
+              id: EventId.make(`ev:reg1:old:${idx}`),
+              threadId: chatId,
+              runId: olderRun,
+              nodeId: NodeId.make(`node:${olderRun}`),
+              occurredAt: at(ord),
+              type: "turn-item.updated" as const,
+              payload: makeTurnItem(chatId, olderRun, ord, {
+                id: TurnItemId.make(`turn-item:${msgId}`),
+                status: "completed",
+                type: "assistant_message",
+                messageId: msgId,
+                text: `Older reply ${idx}`,
+                streaming: false,
+              }),
+            };
+          }),
+        });
+
+        // Recent visible turn with a completed proposed_plan and checkpoint.
+        yield* seedRun({
+          threadId: chatId,
+          runId: run1,
+          ordinal: 2,
+          userMessageId: MessageId.make("msg:reg1:user1"),
+          status: "completed",
+          text: "Build plan",
+          turnItemOrdinalBase: 100,
+        });
+        // Recent hidden internal wake run with NO visible Chat turn items, holding cp2 -> scope2 and subagent checkpoint.
+        yield* seedRun({
+          threadId: chatId,
+          runId: runWake,
+          ordinal: 3,
+          userMessageId: MessageId.make("msg:reg1:wake"),
+          status: "completed",
+          text: "HIDDEN_WAKE_PROMPT",
+          createdBy: "agent",
+          turnItemOrdinalBase: 110,
+        });
+
+        const occurredAt = at(120);
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("ev:reg1:plan1"),
+              threadId: chatId,
+              runId: run1,
+              nodeId: NodeId.make(`node:${run1}`),
+              occurredAt,
+              type: "plan.updated",
+              payload: {
+                id: plan1,
+                threadId: chatId,
+                runId: run1,
+                nodeId: NodeId.make(`node:${run1}`),
+                kind: "proposed_plan",
+                status: "completed",
+                markdown: "# Completed Proposed Plan",
+              },
+            },
+            {
+              id: EventId.make("ev:reg1:ti:plan1"),
+              threadId: chatId,
+              runId: run1,
+              nodeId: NodeId.make(`node:${run1}`),
+              occurredAt,
+              type: "turn-item.updated",
+              payload: makeTurnItem(chatId, run1, 101, {
+                id: TurnItemId.make("ti:reg1:plan1"),
+                status: "completed",
+                type: "proposed_plan",
+                planId: plan1,
+                markdown: "# Completed Proposed Plan",
+                streaming: false,
+              }),
+            },
+            {
+              id: EventId.make("ev:reg1:scope1"),
+              threadId: chatId,
+              runId: run1,
+              nodeId: NodeId.make(`node:${run1}`),
+              occurredAt,
+              type: "checkpoint-scope.created",
+              payload: {
+                id: scope1,
+                threadId: chatId,
+                runId: run1,
+                nodeId: NodeId.make(`node:${run1}`),
+                parentScopeId: null,
+                providerThreadId: null,
+                kind: "root_run",
+                cwd: "/work/project:reg1",
+                label: "Run 1",
+                ordinalWithinParent: 0,
+                advancesAppRunCount: true,
+                createdAt: occurredAt,
+              },
+            },
+            {
+              id: EventId.make("ev:reg1:cp1"),
+              threadId: chatId,
+              runId: run1,
+              nodeId: NodeId.make(`node:${run1}`),
+              occurredAt,
+              type: "checkpoint.captured",
+              payload: {
+                id: cp1,
+                threadId: chatId,
+                scopeId: scope1,
+                runId: run1,
+                nodeId: NodeId.make(`node:${run1}`),
+                parentCheckpointId: null,
+                ordinalWithinScope: 1,
+                appRunOrdinal: 1,
+                ref: CheckpointRef.make("git:reg1-cp1"),
+                status: "ready",
+                files: [],
+                capturedAt: occurredAt,
+              },
+            },
+            {
+              id: EventId.make("ev:reg1:ti:cp1"),
+              threadId: chatId,
+              runId: run1,
+              nodeId: NodeId.make(`node:${run1}`),
+              occurredAt,
+              type: "turn-item.updated",
+              payload: makeTurnItem(chatId, run1, 102, {
+                id: TurnItemId.make("ti:reg1:cp1"),
+                status: "completed",
+                type: "checkpoint",
+                checkpointId: cp1,
+                scopeId: scope1,
+                files: [],
+              }),
+            },
+            {
+              id: EventId.make("ev:reg1:reply1"),
+              threadId: chatId,
+              runId: run1,
+              nodeId: NodeId.make(`node:${run1}`),
+              occurredAt,
+              type: "turn-item.updated",
+              payload: makeTurnItem(chatId, run1, 103, {
+                id: TurnItemId.make("turn-item:chat-reply:reg1:1"),
+                status: "completed",
+                type: "assistant_message",
+                messageId: MessageId.make("chat-reply:reg1:1"),
+                text: "Plan completed",
+                streaming: false,
+              }),
+            },
+            {
+              id: EventId.make("ev:reg1:subagent"),
+              threadId: chatId,
+              runId: runWake,
+              nodeId: subagentNode,
+              occurredAt,
+              type: "subagent.updated",
+              payload: {
+                id: subagentNode,
+                threadId: chatId,
+                runId: runWake,
+                parentNodeId: NodeId.make(`node:${runWake}`),
+                origin: "provider_native",
+                createdBy: "agent",
+                driver: ProviderDriverKind.make("codex"),
+                providerInstanceId: instanceId,
+                providerThreadId: null,
+                childThreadId: null,
+                nativeTaskRef: null,
+                title: "Subagent worker",
+                prompt: "Do work",
+                model: null,
+                status: "completed",
+                result: "done",
+                startedAt: occurredAt,
+                completedAt: occurredAt,
+                updatedAt: occurredAt,
+              },
+            },
+            {
+              id: EventId.make("ev:reg1:scopeSub"),
+              threadId: chatId,
+              runId: runWake,
+              nodeId: subagentNode,
+              occurredAt,
+              type: "checkpoint-scope.created",
+              payload: {
+                id: scopeSub,
+                threadId: chatId,
+                runId: runWake,
+                nodeId: subagentNode,
+                parentScopeId: scope2,
+                providerThreadId: null,
+                kind: "subagent",
+                cwd: "/work/project:reg1",
+                label: "Subagent",
+                ordinalWithinParent: 1,
+                advancesAppRunCount: false,
+                createdAt: occurredAt,
+              },
+            },
+            {
+              id: EventId.make("ev:reg1:cpSub"),
+              threadId: chatId,
+              runId: runWake,
+              nodeId: subagentNode,
+              occurredAt,
+              type: "checkpoint.captured",
+              payload: {
+                id: cpSub,
+                threadId: chatId,
+                scopeId: scopeSub,
+                runId: runWake,
+                nodeId: subagentNode,
+                parentCheckpointId: cp1,
+                ordinalWithinScope: 1,
+                appRunOrdinal: null,
+                ref: CheckpointRef.make("git:reg1-cpsub"),
+                status: "ready",
+                files: [],
+                capturedAt: occurredAt,
+              },
+            },
+            {
+              id: EventId.make("ev:reg1:scope2"),
+              threadId: chatId,
+              runId: runWake,
+              nodeId: NodeId.make(`node:${runWake}`),
+              occurredAt,
+              type: "checkpoint-scope.created",
+              payload: {
+                id: scope2,
+                threadId: chatId,
+                runId: runWake,
+                nodeId: NodeId.make(`node:${runWake}`),
+                parentScopeId: null,
+                providerThreadId: null,
+                kind: "root_run",
+                cwd: "/work/project:reg1",
+                label: "Run Wake",
+                ordinalWithinParent: 2,
+                advancesAppRunCount: true,
+                createdAt: occurredAt,
+              },
+            },
+            {
+              id: EventId.make("ev:reg1:cp2"),
+              threadId: chatId,
+              runId: runWake,
+              nodeId: NodeId.make(`node:${runWake}`),
+              occurredAt,
+              type: "checkpoint.captured",
+              payload: {
+                id: cp2,
+                threadId: chatId,
+                scopeId: scope2,
+                runId: runWake,
+                nodeId: NodeId.make(`node:${runWake}`),
+                parentCheckpointId: cp1,
+                ordinalWithinScope: 1,
+                appRunOrdinal: 2,
+                ref: CheckpointRef.make("git:reg1-cp2"),
+                status: "ready",
+                files: [],
+                capturedAt: occurredAt,
+              },
+            },
+            {
+              id: EventId.make("ev:reg1:ti:cp2"),
+              threadId: chatId,
+              runId: runWake,
+              nodeId: NodeId.make(`node:${runWake}`),
+              occurredAt,
+              type: "turn-item.updated",
+              payload: makeTurnItem(chatId, runWake, 111, {
+                id: TurnItemId.make("ti:reg1:cp2"),
+                status: "completed",
+                type: "checkpoint",
+                checkpointId: cp2,
+                scopeId: scope2,
+                files: [],
+              }),
+            },
+          ],
+        });
+
+        const windowSnap = yield* projections.getThreadSnapshotWindow(chatId, { rowLimit: 77 });
+        const bounded = buildBoundedThreadStreamSnapshot({
+          ...windowSnap,
+          window: ChatHistory.chatWindow(windowSnap),
+        });
+        assert.isTrue(bounded.hasMoreHistory);
+
+        const keptPlan = bounded.projection.plans.find((p) => p.id === plan1);
+        assert.isDefined(keptPlan, "completed proposed_plan must survive bounded Chat snapshot");
+        assert.equal(keptPlan?.status, "completed");
+        if (keptPlan?.kind === "proposed_plan") {
+          assert.equal(keptPlan.markdown, "# Completed Proposed Plan");
+        }
+
+        const keptCpIds = bounded.projection.checkpoints.map((c) => c.id);
+        assert.include(keptCpIds, cp1);
+        assert.include(keptCpIds, cp2);
+        assert.include(keptCpIds, cpSub);
+
+        const keptScopeIds = new Set(bounded.projection.checkpointScopes.map((s) => s.id));
+        for (const cp of bounded.projection.checkpoints) {
+          assert.isTrue(
+            keptScopeIds.has(cp.scopeId),
+            `kept checkpoint ${cp.id} is missing checkpointScope ${cp.scopeId}`,
+          );
+        }
+        assert.isTrue(keptScopeIds.has(scope1));
+        assert.isTrue(keptScopeIds.has(scope2));
+        assert.isTrue(keptScopeIds.has(scopeSub));
+
+        assert.isFalse(
+          bounded.projection.turnItems.some(
+            (item) => item.type === "proposed_plan" || item.type === "checkpoint",
+          ),
+          "bounded Chat turnItems must still omit proposed_plan and checkpoint items",
+        );
+        assert.isFalse(
+          bounded.projection.visibleTurnItems.some(
+            (row) => row.item.type === "proposed_plan" || row.item.type === "checkpoint",
+          ),
+          "bounded Chat visibleTurnItems must still omit proposed_plan and checkpoint items",
+        );
+        assert.notInclude(
+          JSON.stringify(bounded.projection.visibleTurnItems),
+          "HIDDEN_WAKE_PROMPT",
+        );
+      }).pipe(Effect.provide(makeLayer("reg1-bounded-meta"))),
+  );
+
+  it.effect(
+    "Regression #2: Chat detached jump paging returns detached:true bounded around an older target past >2,000 replies",
+    () =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const projectId = ProjectId.make("project:reg2");
+        const chatId = ThreadId.make("thread:reg2-detached");
+        yield* createProject(projectId);
+        yield* createThread(chatId, projectId, true);
+
+        const runId = RunId.make("run:reg2:1");
+        yield* seedRun({
+          threadId: chatId,
+          runId,
+          ordinal: 1,
+          userMessageId: MessageId.make("msg:reg2:first"),
+          status: "completed",
+          text: "First prompt needle",
+          turnItemOrdinalBase: 0,
+        });
+
+        const replyCount = 2_150;
+        const events: Array<OrchestrationV2DomainEvent> = [];
+        for (let i = 1; i <= replyCount; i += 1) {
+          const msgId = MessageId.make(`chat-reply:reg2:${i}`);
+          events.push({
+            id: EventId.make(`ev:reg2:r:${i}`),
+            threadId: chatId,
+            runId,
+            nodeId: NodeId.make(`node:${runId}`),
+            occurredAt: at(i),
+            type: "turn-item.updated",
+            payload: makeTurnItem(chatId, runId, i, {
+              id: TurnItemId.make(`turn-item:${msgId}`),
+              status: "completed",
+              type: "assistant_message",
+              messageId: msgId,
+              text: `Reply ${i}`,
+              streaming: false,
+            }),
+          });
+        }
+        yield* sink.write({ events });
+
+        const snap = yield* projections.getThreadSnapshotWindow(chatId, { rowLimit: 77 });
+        const bounded = buildBoundedThreadStreamSnapshot({
+          ...snap,
+          window: ChatHistory.chatWindow(snap),
+        });
+        assert.isTrue(bounded.hasMoreHistory);
+        assert.isNotNull(bounded.historyCursor);
+
+        const firstJump = yield* projections.getThreadHistoryPage(
+          chatId,
+          bounded.historyCursor!,
+          "msg:reg2:first",
+          false,
+          "detached",
+        );
+        assert.isTrue(firstJump.detached, "jump past >2,000 replies must be detached");
+        assert.isTrue(
+          firstJump.items.some(
+            (row) => row.sourceItemId === TurnItemId.make("turn-item:msg:reg2:first"),
+          ),
+          "detached page must contain target",
+        );
+        assert.isAtMost(firstJump.items.length, ChatHistory.CHAT_HISTORY_PAGE_SIZE);
+        assert.isFalse(firstJump.hasMoreHistory);
+
+        const midJump = yield* projections.getThreadHistoryPage(
+          chatId,
+          bounded.historyCursor!,
+          "chat-reply:reg2:500",
+          false,
+          "detached",
+        );
+        assert.isTrue(midJump.detached);
+        assert.isTrue(
+          midJump.items.some(
+            (row) => row.sourceItemId === TurnItemId.make("turn-item:chat-reply:reg2:500"),
+          ),
+        );
+        assert.isAtMost(midJump.items.length, ChatHistory.CHAT_HISTORY_PAGE_SIZE);
+        assert.isTrue(midJump.hasMoreHistory);
+        assert.isNotNull(midJump.nextCursor);
+
+        const olderFromDetached = yield* projections.getThreadHistoryPage(
+          chatId,
+          midJump.nextCursor!,
+        );
+        assert.isUndefined(olderFromDetached.detached);
+        assert.equal(
+          olderFromDetached.items.at(-1)?.item.ordinal,
+          midJump.items[0]!.item.ordinal - 1,
+        );
+      }).pipe(Effect.provide(makeLayer("reg2-detached"))),
+  );
+
+  it.effect(
+    "Regression #3: t3_thread_read(view=messages) preserves unified timeline totalItems and positions matching view=activity",
+    () =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const projectId = ProjectId.make("project:reg3");
+        const chatId = ThreadId.make("thread:reg3-positions");
+        yield* createProject(projectId);
+        yield* createThread(chatId, projectId, true);
+
+        const runId = RunId.make("run:reg3:1");
+        yield* seedRun({
+          threadId: chatId,
+          runId,
+          ordinal: 1,
+          userMessageId: MessageId.make("msg:reg3:u1"),
+          status: "completed",
+          text: "Question",
+          turnItemOrdinalBase: 0,
+        });
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("ev:reg3:cmd"),
+              threadId: chatId,
+              runId,
+              nodeId: NodeId.make(`node:${runId}`),
+              occurredAt: at(1),
+              type: "turn-item.updated",
+              payload: makeTurnItem(chatId, runId, 1, {
+                id: TurnItemId.make("ti:reg3:cmd"),
+                status: "completed",
+                type: "command_execution",
+                input: "ls",
+                output: "out",
+                exitCode: 0,
+              }),
+            },
+            {
+              id: EventId.make("ev:reg3:raw"),
+              threadId: chatId,
+              runId,
+              nodeId: NodeId.make(`node:${runId}`),
+              occurredAt: at(2),
+              type: "turn-item.updated",
+              payload: makeTurnItem(chatId, runId, 2, {
+                id: TurnItemId.make("ti:reg3:raw"),
+                status: "completed",
+                type: "assistant_message",
+                messageId: MessageId.make("msg:reg3:raw"),
+                text: "unpublished scratchpad",
+                streaming: false,
+              }),
+            },
+            {
+              id: EventId.make("ev:reg3:reply"),
+              threadId: chatId,
+              runId,
+              nodeId: NodeId.make(`node:${runId}`),
+              occurredAt: at(3),
+              type: "turn-item.updated",
+              payload: makeTurnItem(chatId, runId, 3, {
+                id: TurnItemId.make("turn-item:chat-reply:reg3:1"),
+                status: "completed",
+                type: "assistant_message",
+                messageId: MessageId.make("chat-reply:reg3:1"),
+                text: "Published reply",
+                streaming: false,
+              }),
+            },
+          ],
+        });
+
+        const messages = yield* projections.getTimelinePage(chatId, {
+          view: "messages",
+          limit: 10,
+        });
+        const activity = yield* projections.getTimelinePage(chatId, {
+          view: "activity",
+          limit: 10,
+        });
+
+        assert.equal(messages.totalItems, 4);
+        assert.equal(messages.totalItems, activity.totalItems);
+        assert.deepEqual(
+          messages.items.map((r) => r.sourceItemId),
+          [
+            TurnItemId.make("turn-item:msg:reg3:u1"),
+            TurnItemId.make("turn-item:chat-reply:reg3:1"),
+          ],
+        );
+        const msgReply = messages.items[1]!;
+        const actReply = activity.items.find(
+          (r) => r.sourceItemId === TurnItemId.make("turn-item:chat-reply:reg3:1"),
+        )!;
+        assert.equal(msgReply.position, 3);
+        assert.equal(msgReply.position, actReply.position);
+
+        // Jumping from messages position into activity lands on the exact same reply item.
+        const jumpToActivity = yield* projections.getTimelinePage(chatId, {
+          view: "activity",
+          afterPosition: msgReply.position - 1,
+          limit: 1,
+        });
+        assert.equal(jumpToActivity.items[0]?.sourceItemId, msgReply.sourceItemId);
+        assert.equal(jumpToActivity.items[0]?.position, msgReply.position);
+      }).pipe(Effect.provide(makeLayer("reg3-positions"))),
+  );
+
+  it.effect(
+    "Regression #4: ws launchThread wire projection filters and redacts resumed t3:chat projections while leaving Classic intact",
+    () =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const projectId = ProjectId.make("project:reg4");
+        const chatId = ThreadId.make("thread:reg4-chat");
+        const classicId = ThreadId.make("thread:reg4-classic");
+        yield* createProject(projectId);
+        yield* createThread(chatId, projectId, true);
+        yield* createThread(classicId, projectId, false);
+
+        for (const [tid, suffix] of [
+          [chatId, "chat"],
+          [classicId, "classic"],
+        ] as const) {
+          const runId = RunId.make(`run:reg4:${suffix}`);
+          yield* seedRun({
+            threadId: tid,
+            runId,
+            ordinal: 1,
+            userMessageId: MessageId.make(`msg:reg4:${suffix}:user`),
+            status: "completed",
+            text: "Launch prompt",
+            turnItemOrdinalBase: 0,
+          });
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make(`ev:reg4:${suffix}:cmd`),
+                threadId: tid,
+                runId,
+                nodeId: NodeId.make(`node:${runId}`),
+                occurredAt: at(1),
+                type: "turn-item.updated",
+                payload: makeTurnItem(tid, runId, 1, {
+                  id: TurnItemId.make(`ti:reg4:${suffix}:cmd`),
+                  status: "completed",
+                  type: "command_execution",
+                  input: "cat /etc/secret",
+                  output: "LAUNCH_SECRET_CMD",
+                  exitCode: 0,
+                }),
+              },
+              {
+                id: EventId.make(`ev:reg4:${suffix}:raw-msg`),
+                threadId: tid,
+                runId,
+                nodeId: NodeId.make(`node:${runId}`),
+                occurredAt: at(2),
+                type: "message.updated",
+                payload: makeMessage(tid, runId, {
+                  id: MessageId.make(`msg:reg4:${suffix}:raw`),
+                  role: "assistant",
+                  text: "LAUNCH_SECRET_RAW",
+                }),
+              },
+              {
+                id: EventId.make(`ev:reg4:${suffix}:raw-ti`),
+                threadId: tid,
+                runId,
+                nodeId: NodeId.make(`node:${runId}`),
+                occurredAt: at(2),
+                type: "turn-item.updated",
+                payload: makeTurnItem(tid, runId, 2, {
+                  id: TurnItemId.make(`ti:reg4:${suffix}:raw`),
+                  status: "completed",
+                  type: "assistant_message",
+                  messageId: MessageId.make(`msg:reg4:${suffix}:raw`),
+                  text: "LAUNCH_SECRET_RAW",
+                  streaming: false,
+                }),
+              },
+              {
+                id: EventId.make(`ev:reg4:${suffix}:html`),
+                threadId: tid,
+                runId,
+                nodeId: NodeId.make(`node:${runId}`),
+                occurredAt: at(3),
+                type: "turn-item.updated",
+                payload: makeTurnItem(tid, runId, 3, {
+                  id: TurnItemId.make(`ti:reg4:${suffix}:html`),
+                  status: "completed",
+                  type: "dynamic_tool",
+                  toolName: "html_render",
+                  input: { secret: "LAUNCH_SECRET_HTML_INPUT" },
+                  viewedImagePath: "/secret/launch.png",
+                  output: {
+                    htmlRender: {
+                      attachmentId: "att:reg4:html",
+                      title: "Launch Chart",
+                      height: 300,
+                    },
+                    debugSecret: "LAUNCH_SECRET_HTML_EXTRA",
+                  },
+                }),
+              },
+              {
+                id: EventId.make(`ev:reg4:${suffix}:reply-msg`),
+                threadId: tid,
+                runId,
+                nodeId: NodeId.make(`node:${runId}`),
+                occurredAt: at(4),
+                type: "message.updated",
+                payload: makeMessage(tid, runId, {
+                  id: MessageId.make(`chat-reply:reg4:${suffix}`),
+                  role: "assistant",
+                  text: "Visible launch reply",
+                }),
+              },
+              {
+                id: EventId.make(`ev:reg4:${suffix}:reply-ti`),
+                threadId: tid,
+                runId,
+                nodeId: NodeId.make(`node:${runId}`),
+                occurredAt: at(4),
+                type: "turn-item.updated",
+                payload: makeTurnItem(tid, runId, 4, {
+                  id: TurnItemId.make(`turn-item:chat-reply:reg4:${suffix}`),
+                  status: "completed",
+                  type: "assistant_message",
+                  messageId: MessageId.make(`chat-reply:reg4:${suffix}`),
+                  text: "Visible launch reply",
+                  streaming: false,
+                }),
+              },
+            ],
+          });
+        }
+
+        const chatResumed = projectLaunchedThreadResultForWire({
+          threadId: chatId,
+          resumed: true,
+          projection: yield* projections.getThreadProjection(chatId),
+        });
+        assert.isTrue(chatResumed.resumed);
+        const chatWireJson = JSON.stringify(chatResumed.projection);
+        assert.notInclude(chatWireJson, "LAUNCH_SECRET_CMD");
+        assert.notInclude(chatWireJson, "LAUNCH_SECRET_RAW");
+        assert.notInclude(chatWireJson, "LAUNCH_SECRET_HTML_INPUT");
+        assert.notInclude(chatWireJson, "LAUNCH_SECRET_HTML_EXTRA");
+        assert.notInclude(chatWireJson, "/secret/launch.png");
+        assert.include(chatWireJson, "att:reg4:html");
+        assert.include(chatWireJson, "Visible launch reply");
+        assert.isFalse(
+          chatResumed.projection.turnItems.some((item) => item.type === "command_execution"),
+        );
+
+        const classicResumed = projectLaunchedThreadResultForWire({
+          threadId: classicId,
+          resumed: true,
+          projection: yield* projections.getThreadProjection(classicId),
+        });
+        assert.isTrue(
+          classicResumed.projection.turnItems.some((item) => item.type === "command_execution"),
+        );
+        assert.isTrue(
+          classicResumed.projection.messages.some(
+            (m) => m.id === MessageId.make("msg:reg4:classic:raw"),
+          ),
+        );
+      }).pipe(Effect.provide(makeLayer("reg4-launch"))),
+  );
+
+  it.effect(
+    "Regression #5 & #6: GuestShareService blocks hidden internal message attachments, serves inherited chat_reply attachments on forked Chat threads, and strips handoff.summary",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const guest = yield* GuestShareService.GuestShareService;
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+
+        const projectId = ProjectId.make("project:reg56");
+        const parentId = ThreadId.make("thread:reg56-parent");
+        const forkId = ThreadId.make("thread:reg56-fork");
+        yield* createProject(projectId);
+        yield* createThread(parentId, projectId, true);
+
+        const writeAttachment = (id: string, name: string, content: string) =>
+          Effect.gen(function* () {
+            const attachment = {
+              type: "file" as const,
+              id: ChatAttachmentId.make(id),
+              name,
+              mimeType: "text/plain",
+              sizeBytes: Buffer.byteLength(content, "utf8"),
+            };
+            const filePath = resolveAttachmentPath({
+              attachmentsDir: config.attachmentsDir,
+              attachment,
+            });
+            assert.isNotNull(filePath);
+            yield* fs.makeDirectory(config.attachmentsDir, { recursive: true });
+            yield* fs.writeFileString(filePath!, content);
+            return attachment;
+          });
+
+        const hiddenAtt = yield* writeAttachment(
+          "att-reg56-hidden-internal",
+          "secret.txt",
+          "SECRET_ATTACHMENT_BYTES",
+        );
+        const replyAtt = yield* writeAttachment(
+          "att-reg56-chat-reply",
+          "report.txt",
+          "PUBLIC_REPORT_BYTES",
+        );
+
+        const pRun = RunId.make("run:reg56:p1");
+        yield* seedRun({
+          threadId: parentId,
+          runId: pRun,
+          ordinal: 1,
+          userMessageId: MessageId.make("msg:reg56:p-user"),
+          status: "completed",
+          text: "Show report",
+          turnItemOrdinalBase: 1,
+        });
+
+        const hiddenMsgId = MessageId.make("msg:reg56:hidden-agent");
+        const replyMsgId = MessageId.make("chat-reply:reg56:p1");
+        const handoffItemId = TurnItemId.make("ti:reg56:handoff");
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("ev:reg56:hidden-msg"),
+              threadId: parentId,
+              runId: pRun,
+              nodeId: NodeId.make(`node:${pRun}`),
+              occurredAt: at(2),
+              type: "message.updated",
+              payload: makeMessage(parentId, pRun, {
+                id: hiddenMsgId,
+                role: "user",
+                text: "Internal peer relay",
+                createdBy: "agent",
+                senderThreadId: ThreadId.make("thread:reg56-sender"),
+                attachments: [hiddenAtt],
+              }),
+            },
+            {
+              id: EventId.make("ev:reg56:hidden-ti"),
+              threadId: parentId,
+              runId: pRun,
+              nodeId: NodeId.make(`node:${pRun}`),
+              occurredAt: at(2),
+              type: "turn-item.updated",
+              payload: makeTurnItem(parentId, pRun, 2, {
+                id: TurnItemId.make(`turn-item:${hiddenMsgId}`),
+                status: "completed",
+                type: "user_message",
+                messageId: hiddenMsgId,
+                text: "Internal peer relay",
+                attachments: [hiddenAtt],
+                createdBy: "agent",
+                creationSource: "server",
+                senderThreadId: ThreadId.make("thread:reg56-sender"),
+                inputIntent: "turn_start",
+              }),
+            },
+            {
+              id: EventId.make("ev:reg56:reply-msg"),
+              threadId: parentId,
+              runId: pRun,
+              nodeId: NodeId.make(`node:${pRun}`),
+              occurredAt: at(3),
+              type: "message.updated",
+              payload: makeMessage(parentId, pRun, {
+                id: replyMsgId,
+                role: "assistant",
+                text: "Here is the report",
+                attachments: [replyAtt],
+              }),
+            },
+            {
+              id: EventId.make("ev:reg56:reply-ti"),
+              threadId: parentId,
+              runId: pRun,
+              nodeId: NodeId.make(`node:${pRun}`),
+              occurredAt: at(3),
+              type: "turn-item.updated",
+              payload: makeTurnItem(parentId, pRun, 3, {
+                id: TurnItemId.make(`turn-item:${replyMsgId}`),
+                status: "completed",
+                type: "assistant_message",
+                messageId: replyMsgId,
+                text: "Here is the report",
+                attachments: [replyAtt],
+                streaming: false,
+              }),
+            },
+            {
+              id: EventId.make("ev:reg56:handoff-ti"),
+              threadId: parentId,
+              runId: pRun,
+              nodeId: NodeId.make(`node:${pRun}`),
+              occurredAt: at(4),
+              type: "turn-item.updated",
+              payload: makeTurnItem(parentId, pRun, 4, {
+                id: handoffItemId,
+                status: "completed",
+                type: "handoff",
+                contextHandoffId: ContextHandoffId.make("handoff:reg56:1"),
+                fromProviderThreadIds: [],
+                toProviderThreadId: ProviderThreadId.make(`pthread:${parentId}`),
+                fromProviderInstanceIds: [],
+                toProviderInstanceId: instanceId,
+                strategy: "full_thread_summary",
+                summary: "SECRET_HANDOFF_SUMMARY_LEAK",
+              }),
+            },
+          ],
+        });
+
+        yield* orchestrator.dispatch({
+          type: "thread.fork",
+          commandId: CommandId.make("cmd:reg56:fork"),
+          sourceThreadId: parentId,
+          targetThreadId: forkId,
+          sourcePoint: { type: "run", runId: pRun },
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        const { url: parentShareUrl } = yield* guest.create({ threadId: parentId });
+        const { token: parentSession } = yield* guest.redeem({
+          credential: parentShareUrl.slice(parentShareUrl.indexOf("#") + 1),
+          name: "GuestParent",
+        });
+
+        // 5a: hidden internal message attachment is rejected on t3:chat; visible chat_reply attachment succeeds.
+        const hiddenErr = yield* Effect.flip(guest.attachment(parentSession, hiddenAtt.id));
+        assert.equal(hiddenErr.reason, "unavailable");
+        const visibleLoaded = yield* guest.attachment(parentSession, replyAtt.id);
+        assert.equal(visibleLoaded.attachment.id, replyAtt.id);
+
+        // 6: GuestShareService.item strips handoff.summary on t3:chat just like Classic.
+        const handoffDetail = yield* guest.item(parentSession, handoffItemId);
+        assert.isNotNull(handoffDetail.item);
+        assert.equal(handoffDetail.item?.type, "handoff");
+        if (handoffDetail.item?.type === "handoff") {
+          assert.isUndefined(handoffDetail.item.summary);
+        }
+        assert.notInclude(JSON.stringify(handoffDetail), "SECRET_HANDOFF_SUMMARY_LEAK");
+
+        // 5b: forked t3:chat thread serves inherited published chat_reply attachment and still blocks hidden one.
+        const { url: forkShareUrl } = yield* guest.create({ threadId: forkId });
+        const { token: forkSession } = yield* guest.redeem({
+          credential: forkShareUrl.slice(forkShareUrl.indexOf("#") + 1),
+          name: "GuestFork",
+        });
+        const inheritedLoaded = yield* guest.attachment(forkSession, replyAtt.id);
+        assert.equal(inheritedLoaded.attachment.id, replyAtt.id);
+        const inheritedHiddenErr = yield* Effect.flip(guest.attachment(forkSession, hiddenAtt.id));
+        assert.equal(inheritedHiddenErr.reason, "unavailable");
+      }).pipe(Effect.scoped, Effect.provide(makeLayer("reg56-guest"))),
+  );
+
+  it.effect(
+    "Regression #7: ws afterSequence reconnect replay on deleted t3:chat thread remains filtered and redacted",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const projectId = ProjectId.make("project:reg7");
+        const chatId = ThreadId.make("thread:reg7-deleted-chat");
+        yield* createProject(projectId);
+        yield* createThread(chatId, projectId, true);
+
+        const runId = RunId.make("run:reg7:1");
+        yield* seedRun({
+          threadId: chatId,
+          runId,
+          ordinal: 1,
+          userMessageId: MessageId.make("msg:reg7:u1"),
+          status: "running",
+          text: "Before delete",
+          turnItemOrdinalBase: 1,
+        });
+        const seqBeforeDelete = yield* orchestrator.getThreadEventSequence(chatId);
+        const threadRecord = yield* projections.getThread(chatId);
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("ev:reg7:delete"),
+              threadId: chatId,
+              occurredAt: at(10),
+              type: "thread.deleted",
+              payload: { ...threadRecord, deletedAt: at(10), updatedAt: at(10) },
+            },
+          ],
+        });
+        const seqAtDelete = yield* orchestrator.getThreadEventSequence(chatId);
+        assert.isNull(yield* projections.getThreadShell(chatId));
+
+        // Append late turn-item events AFTER deletion (both hidden and visible/allowed).
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("ev:reg7:late-cmd"),
+              threadId: chatId,
+              runId,
+              nodeId: NodeId.make(`node:${runId}`),
+              occurredAt: at(11),
+              type: "turn-item.updated",
+              payload: makeTurnItem(chatId, runId, 2, {
+                id: TurnItemId.make("ti:reg7:late-cmd"),
+                status: "completed",
+                type: "command_execution",
+                input: "echo leak",
+                output: "DELETED_REPLAY_SECRET_CMD",
+                exitCode: 0,
+              }),
+            },
+            {
+              id: EventId.make("ev:reg7:late-raw"),
+              threadId: chatId,
+              runId,
+              nodeId: NodeId.make(`node:${runId}`),
+              occurredAt: at(12),
+              type: "turn-item.updated",
+              payload: makeTurnItem(chatId, runId, 3, {
+                id: TurnItemId.make("ti:reg7:late-raw"),
+                status: "completed",
+                type: "assistant_message",
+                messageId: MessageId.make("msg:reg7:late-raw"),
+                text: "DELETED_REPLAY_SECRET_RAW",
+                streaming: false,
+              }),
+            },
+            {
+              id: EventId.make("ev:reg7:late-html"),
+              threadId: chatId,
+              runId,
+              nodeId: NodeId.make(`node:${runId}`),
+              occurredAt: at(13),
+              type: "turn-item.updated",
+              payload: makeTurnItem(chatId, runId, 4, {
+                id: TurnItemId.make("ti:reg7:late-html"),
+                status: "completed",
+                type: "dynamic_tool",
+                toolName: "html_render",
+                input: { secret: "DELETED_REPLAY_SECRET_INPUT" },
+                output: {
+                  htmlRender: {
+                    attachmentId: "att:reg7:html",
+                    title: "Late Chart",
+                    height: 300,
+                  },
+                  debug: "DELETED_REPLAY_SECRET_OUTPUT",
+                },
+              }),
+            },
+            {
+              id: EventId.make("ev:reg7:late-reply"),
+              threadId: chatId,
+              runId,
+              nodeId: NodeId.make(`node:${runId}`),
+              occurredAt: at(14),
+              type: "turn-item.updated",
+              payload: makeTurnItem(chatId, runId, 5, {
+                id: TurnItemId.make("turn-item:chat-reply:reg7:late"),
+                status: "completed",
+                type: "assistant_message",
+                messageId: MessageId.make("chat-reply:reg7:late"),
+                text: "Late published reply",
+                streaming: false,
+              }),
+            },
+          ],
+        });
+
+        const stub = threadManagementStubFromOrchestrator(orchestrator);
+        for (const afterSequence of [seqBeforeDelete, seqAtDelete]) {
+          const stream = yield* subscribeOrchestrationV2Thread({
+            threadId: chatId,
+            afterSequence,
+            requestCompletionMarker: true,
+          }).pipe(Effect.provideService(ThreadManagementService.ThreadManagementService, stub));
+
+          const received = yield* stream.pipe(
+            Stream.takeUntil((item) => item.kind === "synchronized"),
+            Stream.runCollect,
+            Effect.map((chunk) => Array.from(chunk)),
+          );
+          const json = JSON.stringify(received);
+          assert.notInclude(json, "DELETED_REPLAY_SECRET_CMD");
+          assert.notInclude(json, "DELETED_REPLAY_SECRET_RAW");
+          assert.notInclude(json, "DELETED_REPLAY_SECRET_INPUT");
+          assert.notInclude(json, "DELETED_REPLAY_SECRET_OUTPUT");
+          assert.include(json, "att:reg7:html");
+          assert.include(json, "Late published reply");
+        }
+      }).pipe(Effect.scoped, Effect.provide(makeLayer("reg7-deleted-replay"))),
+  );
+
+  it.effect(
+    "Regression #8: syncChatMessageSearchTriggers purges pre-existing unpublished raw assistant FTS5 rows and getTranscriptByteFloor excludes hidden Chat items",
+    () =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const search = yield* ThreadSearch.ThreadSearch;
+        const sql = yield* SqlClient.SqlClient;
+
+        const projectId = ProjectId.make("project:reg8");
+        const chatId = ThreadId.make("thread:reg8-chat");
+        const classicId = ThreadId.make("thread:reg8-classic");
+        yield* createProject(projectId);
+        yield* createThread(chatId, projectId, true);
+        yield* createThread(classicId, projectId, false);
+
+        // Simulate legacy FTS5 insert trigger without t3:chat guard so an unpublished raw assistant row gets indexed.
+        yield* sql`DROP TRIGGER orchestration_v2_message_search_insert`;
+        yield* sql`
+          CREATE TRIGGER orchestration_v2_message_search_insert
+          AFTER INSERT ON orchestration_v2_projection_messages
+          WHEN new.streaming = 0 AND json_valid(new.payload_json)
+          BEGIN
+            INSERT INTO orchestration_v2_message_search (rowid, text)
+            SELECT new.rowid, json_extract(new.payload_json, '$.text')
+            WHERE json_extract(new.payload_json, '$.text') IS NOT NULL;
+          END
+        `;
+
+        const chatRun = RunId.make("run:reg8:chat");
+        const classicRun = RunId.make("run:reg8:classic");
+        yield* seedRun({
+          threadId: chatId,
+          runId: chatRun,
+          ordinal: 1,
+          userMessageId: MessageId.make("msg:reg8:chat:u1"),
+          status: "completed",
+          text: "Small Chat prompt",
+          turnItemOrdinalBase: 1,
+        });
+        yield* seedRun({
+          threadId: classicId,
+          runId: classicRun,
+          ordinal: 1,
+          userMessageId: MessageId.make("msg:reg8:classic:u1"),
+          status: "completed",
+          text: "Small Classic prompt",
+          turnItemOrdinalBase: 1,
+        });
+
+        const bigOutput = "X".repeat(8_192);
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("ev:reg8:chat-raw"),
+              threadId: chatId,
+              runId: chatRun,
+              nodeId: NodeId.make(`node:${chatRun}`),
+              occurredAt: at(2),
+              type: "message.updated",
+              payload: makeMessage(chatId, chatRun, {
+                id: MessageId.make("msg:reg8:chat:raw"),
+                role: "assistant",
+                text: "LEGACY_FTS_RAW_LEAK_TOKEN",
+              }),
+            },
+            {
+              id: EventId.make("ev:reg8:chat-reply"),
+              threadId: chatId,
+              runId: chatRun,
+              nodeId: NodeId.make(`node:${chatRun}`),
+              occurredAt: at(3),
+              type: "message.updated",
+              payload: makeMessage(chatId, chatRun, {
+                id: MessageId.make("chat-reply:reg8:1"),
+                role: "assistant",
+                text: "LEGACY_FTS_PUBLISHED_TOKEN",
+              }),
+            },
+            {
+              id: EventId.make("ev:reg8:classic-raw"),
+              threadId: classicId,
+              runId: classicRun,
+              nodeId: NodeId.make(`node:${classicRun}`),
+              occurredAt: at(4),
+              type: "message.updated",
+              payload: makeMessage(classicId, classicRun, {
+                id: MessageId.make("msg:reg8:classic:raw"),
+                role: "assistant",
+                text: "LEGACY_FTS_CLASSIC_TOKEN",
+              }),
+            },
+            {
+              id: EventId.make("ev:reg8:chat-big-cmd"),
+              threadId: chatId,
+              runId: chatRun,
+              nodeId: NodeId.make(`node:${chatRun}`),
+              occurredAt: at(5),
+              type: "turn-item.updated",
+              payload: makeTurnItem(chatId, chatRun, 5, {
+                id: TurnItemId.make("ti:reg8:chat:cmd"),
+                status: "completed",
+                type: "command_execution",
+                input: "dump",
+                output: bigOutput,
+                exitCode: 0,
+              }),
+            },
+            {
+              id: EventId.make("ev:reg8:chat-big-tool"),
+              threadId: chatId,
+              runId: chatRun,
+              nodeId: NodeId.make(`node:${chatRun}`),
+              occurredAt: at(6),
+              type: "turn-item.updated",
+              payload: makeTurnItem(chatId, chatRun, 6, {
+                id: TurnItemId.make("ti:reg8:chat:tool"),
+                status: "completed",
+                type: "dynamic_tool",
+                toolName: "custom_dump",
+                input: {},
+                output: { text: bigOutput },
+              }),
+            },
+            {
+              id: EventId.make("ev:reg8:classic-big-cmd"),
+              threadId: classicId,
+              runId: classicRun,
+              nodeId: NodeId.make(`node:${classicRun}`),
+              occurredAt: at(7),
+              type: "turn-item.updated",
+              payload: makeTurnItem(classicId, classicRun, 7, {
+                id: TurnItemId.make("ti:reg8:classic:cmd"),
+                status: "completed",
+                type: "command_execution",
+                input: "dump",
+                output: bigOutput,
+                exitCode: 0,
+              }),
+            },
+          ],
+        });
+
+        // Pre-sync: legacy trigger indexed the raw unpublished assistant row into FTS5.
+        const preSyncRows = yield* sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM orchestration_v2_message_search
+          WHERE orchestration_v2_message_search MATCH '"LEGACY_FTS_RAW_LEAK_TOKEN"'
+        `;
+        assert.equal(preSyncRows[0]?.count, 1);
+
+        // 8a: syncChatMessageSearchTriggers upgrades triggers AND purges the stale unpublished raw row.
+        yield* ChatHistory.syncChatMessageSearchTriggers(sql);
+        const postSyncRows = yield* sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM orchestration_v2_message_search
+          WHERE orchestration_v2_message_search MATCH '"LEGACY_FTS_RAW_LEAK_TOKEN"'
+        `;
+        assert.equal(postSyncRows[0]?.count, 0);
+        const leakedSearch = yield* search.searchThreads({ query: "LEGACY_FTS_RAW_LEAK_TOKEN" });
+        assert.equal(leakedSearch.matches.length, 0);
+        const publishedSearch = yield* search.searchThreads({
+          query: "LEGACY_FTS_PUBLISHED_TOKEN",
+        });
+        assert.equal(publishedSearch.matches.length, 1);
+        const classicSearch = yield* search.searchThreads({ query: "LEGACY_FTS_CLASSIC_TOKEN" });
+        assert.equal(classicSearch.matches.length, 1);
+
+        // 8b: getTranscriptByteFloor excludes hidden command/tool outputs on t3:chat threads.
+        const chatFloor = yield* projections.getTranscriptByteFloor(chatId, 1_024);
+        assert.equal(chatFloor, 0);
+        const classicFloor = yield* projections.getTranscriptByteFloor(classicId, 1_024);
+        assert.isAbove(classicFloor, 1_024);
+      }).pipe(Effect.provide(makeLayer("reg8-fts-floor"))),
   );
 });

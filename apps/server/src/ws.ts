@@ -82,6 +82,7 @@ import {
   type OrchestrationProjectShell,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
+  type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadStreamItem,
   type ApplicationStoredEvent,
   type ProjectEntriesFailure,
@@ -194,6 +195,7 @@ import {
   threadStreamEventItem,
 } from "./orchestration-v2/WireProjection.ts";
 import {
+  filterChatThreadProjection,
   isChatVisibleStoredEvent,
   redactChatDomainEvent,
   redactChatThreadStreamItem,
@@ -1169,7 +1171,25 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       if (stats.hasCreateEvent && shell !== null) {
         return yield* snapshotThenLive();
       }
-      const isChat = isChatThread(shell);
+      const isChat =
+        shell !== null
+          ? isChatThread(shell)
+          : yield* Effect.gen(function* () {
+              if (typeof threadManagement.getThreadRecords === "function") {
+                const record = yield* threadManagement
+                  .getThreadRecords(input.threadId, [])
+                  .pipe(Effect.option);
+                if (Option.isSome(record)) {
+                  return isChatThread(record.value.thread);
+                }
+              }
+              const sqlOption = yield* Effect.serviceOption(SqlClient.SqlClient);
+              if (Option.isNone(sqlOption)) return false;
+              return yield* ChatHistory.isDeletedOrMissingChatThread(
+                sqlOption.value,
+                input.threadId,
+              ).pipe(Effect.orElseSucceed(() => false));
+            });
       const replayed = yield* loadReplayThrough(input.afterSequence, highWater, isChat);
       // Pruning publishes its boundary before deleting, so a pass during the read shows up here.
       if (
@@ -1509,6 +1529,19 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     );
   },
 );
+
+export function projectLaunchedThreadResultForWire<
+  Result extends { readonly projection: OrchestrationV2ThreadProjection },
+>(result: Result): Result {
+  return {
+    ...result,
+    projection: projectThreadProjectionForWire(
+      isChatThread(result.projection.thread)
+        ? filterChatThreadProjection(result.projection)
+        : result.projection,
+    ),
+  };
+}
 
 export const layerWsRpc = (
   currentSession: EnvironmentAuth.AuthenticatedSession,
@@ -2400,10 +2433,7 @@ export const layerWsRpc = (
                             Effect.ignore,
                           ),
                   ),
-                  Effect.map((result) => ({
-                    ...result,
-                    projection: projectThreadProjectionForWire(result.projection),
-                  })),
+                  Effect.map(projectLaunchedThreadResultForWire),
                   Effect.catchTags({
                     AttachmentClaimError: (cause) =>
                       new OrchestrationV2ThreadLaunchError({
