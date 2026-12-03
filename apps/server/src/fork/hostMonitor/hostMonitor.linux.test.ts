@@ -1,5 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -7,10 +9,18 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as PlatformError from "effect/PlatformError";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { TestClock } from "effect/testing";
 import { vi } from "vite-plus/test";
 
-import { makeLinuxSampler } from "./hostMonitor.linux.ts";
+import { makeLinuxSampler, resolveLinuxHostInfo } from "./hostMonitor.linux.ts";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return { ...actual };
+});
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
@@ -54,7 +64,7 @@ const fakeProc = Effect.gen(function* () {
       "601 600 0:5 / /proc rw - proc proc rw",
       `610 600 8:1 /c/hosts ${root}/mnt/hosts rw - ext4 /dev/sda1 rw`,
       `611 600 8:1 /home/dev/project ${root}/mnt/workspace rw - ext4 /dev/sda1 rw`,
-      `612 600 8:1 /home/dev/project/sub ${root}/mnt/workspace/sub rw - ext4 /dev/sda1 rw`,
+      `612 611 8:1 /home/dev/project/sub ${root}/mnt/workspace/sub rw - ext4 /dev/sda1 rw`,
       `620 600 0:60 / ${root}/mnt/nfs rw - nfs4 server:/export rw`,
       `621 600 0:61 / ${root}/mnt/sshfs rw - fuse.sshfs dev@remote:/ rw`,
       "",
@@ -323,6 +333,216 @@ describe("makeLinuxSampler", () => {
           } finally {
             releaseMount();
             spy.mockRestore();
+          }
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "bounds hung mount stat and statfs probes with a timeout and per-path in-flight guard",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const procRoot = yield* fakeProc;
+          const workspaceMount = `${procRoot}/mnt/workspace`;
+          const subMount = `${procRoot}/mnt/workspace/sub`;
+          const sampler = makeLinuxSampler({
+            procRoot,
+            clockTicks: 100,
+            pageSize: 4096,
+            users: new Map([[1000, "dev"]]),
+          });
+
+          const statStarted = yield* Deferred.make<void>();
+          let releaseStat!: () => void;
+          const statGate = new Promise<void>((resolve) => {
+            releaseStat = resolve;
+          });
+          let hangWorkspaceStat = true;
+          let workspaceStatCalls = 0;
+          let subStatCalls = 0;
+          const realStat = NodeFSP.stat;
+          const statSpy = vi.spyOn(NodeFSP, "stat").mockImplementation((async (
+            target: Parameters<typeof realStat>[0],
+            options?: Parameters<typeof realStat>[1],
+          ) => {
+            if (target === subMount) subStatCalls += 1;
+            if (target === workspaceMount) {
+              workspaceStatCalls += 1;
+              if (hangWorkspaceStat) {
+                Deferred.doneUnsafe(statStarted, Exit.void);
+                await statGate;
+              }
+            }
+            return realStat(target, options);
+          }) as typeof realStat);
+
+          let workspaceStatfsCalls = 0;
+          const realStatfs = NodeFSP.statfs;
+          const statfsSpy = vi.spyOn(NodeFSP, "statfs").mockImplementation((async (
+            target: Parameters<typeof realStatfs>[0],
+            options?: Parameters<typeof realStatfs>[1],
+          ) => {
+            if (target === workspaceMount) workspaceStatfsCalls += 1;
+            return realStatfs(target, options);
+          }) as typeof realStatfs);
+
+          try {
+            const firstFiber = yield* Effect.forkChild(sampler("full"));
+            yield* Deferred.await(statStarted);
+            yield* TestClock.adjust("1 second");
+            yield* Effect.yieldNow;
+            const firstExit = firstFiber.pollUnsafe();
+            expect(firstExit).toBeDefined();
+            if (firstExit === undefined || !Exit.isSuccess(firstExit)) {
+              return;
+            }
+            const first = firstExit.value;
+
+            expect(first.vitals).not.toBeNull();
+            expect(first.processes!.length).toBeGreaterThan(0);
+            expect(first.mounts!.map((mount) => mount.mountPoint)).toEqual(["/"]);
+            expect(workspaceStatCalls).toBe(1);
+            expect(subStatCalls).toBe(0);
+
+            // Second scan while first probe is still hung returns immediately without spawning another probe.
+            const second = yield* sampler("full");
+            expect(second.mounts!.map((mount) => mount.mountPoint)).toEqual(["/"]);
+            expect(workspaceStatCalls).toBe(1);
+            expect(subStatCalls).toBe(0);
+
+            // Once the hung stat finally settles, it does not call statfs for the timed-out probe,
+            // and the next scan probes the recovered mount normally.
+            hangWorkspaceStat = false;
+            releaseStat();
+            yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 10)));
+            expect(workspaceStatfsCalls).toBe(0);
+
+            const third = yield* sampler("full");
+            expect(third.mounts!.map((mount) => mount.mountPoint)).toEqual(["/", workspaceMount]);
+            expect(workspaceStatCalls).toBe(2);
+            expect(workspaceStatfsCalls).toBe(1);
+          } finally {
+            hangWorkspaceStat = false;
+            releaseStat();
+            statSpy.mockRestore();
+            statfsSpy.mockRestore();
+          }
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "resolves non-4KiB page size from /proc/self/auxv when getconf fails so active and idle RSS match",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const procRoot = yield* fakeProc;
+          const is64 = ["x64", "arm64", "ppc64", "s390x", "riscv64", "loong64", "mips64el"].includes(
+            process.arch,
+          );
+          const wordBytes = is64 ? 8 : 4;
+          const littleEndian = NodeOS.endianness() === "LE";
+          const auxv = Buffer.alloc(wordBytes * 6);
+          const view = new DataView(auxv.buffer, auxv.byteOffset, auxv.byteLength);
+          const writePair = (index: number, type: number, value: number) => {
+            const offset = index * wordBytes * 2;
+            if (is64) {
+              view.setBigUint64(offset, BigInt(type), littleEndian);
+              view.setBigUint64(offset + 8, BigInt(value), littleEndian);
+            } else {
+              view.setUint32(offset, type, littleEndian);
+              view.setUint32(offset + 4, value, littleEndian);
+            }
+          };
+          writePair(0, 6, 65_536); // AT_PAGESZ = 64 KiB
+          writePair(1, 17, 100); // AT_CLKTCK = 100
+          writePair(2, 0, 0); // AT_NULL
+          yield* fs.writeFile(`${procRoot}/self/auxv`, auxv);
+
+          const failingSpawner = Layer.succeed(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make(() =>
+              Effect.fail(
+                PlatformError.systemError({
+                  _tag: "NotFound",
+                  module: "ChildProcess",
+                  method: "spawn",
+                  pathOrDescriptor: "getconf",
+                }),
+              ),
+            ),
+          );
+          const info = yield* resolveLinuxHostInfo(procRoot).pipe(Effect.provide(failingSpawner));
+          expect(info.pageSize).toBe(65_536);
+          expect(info.clockTicks).toBe(100);
+
+          const sampler = makeLinuxSampler(info);
+          const fullSample = yield* sampler("full");
+          const idleSample = yield* sampler("fullIdle");
+          expect(fullSample.processes!.find((p) => p.pid === 50)?.rssBytes).toBe(10 * 65_536);
+          expect(idleSample.processes!.find((p) => p.pid === 50)?.rssBytes).toBe(10 * 65_536);
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "guards against PID reuse between /proc/<pid>/stat and status/cmdline reads",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const procRoot = yield* fakeProc;
+          const sampler = makeLinuxSampler({
+            procRoot,
+            clockTicks: 100,
+            pageSize: 4096,
+            users: new Map([
+              [1000, "dev"],
+              [2000, "worker"],
+            ]),
+          });
+
+          const targetStatusPath = `${procRoot}/50/status`;
+          let reusedOnce = false;
+          const realOpenSync = NodeFS.openSync;
+          const openSpy = vi.spyOn(NodeFS, "openSync").mockImplementation(((
+            path: Parameters<typeof realOpenSync>[0],
+            flags?: Parameters<typeof realOpenSync>[1],
+            mode?: Parameters<typeof realOpenSync>[2],
+          ) => {
+            if (!reusedOnce && path === targetStatusPath) {
+              reusedOnce = true;
+              // Simulate PID 50 exiting and being reused by a new process right after /proc/50/stat was read.
+              // Renaming the old directory keeps its inode allocated so the recreated directory gets a new inode.
+              NodeFS.renameSync(`${procRoot}/50`, `${procRoot}/50.old`);
+              NodeFS.mkdirSync(`${procRoot}/50`);
+              NodeFS.writeFileSync(
+                `${procRoot}/50/stat`,
+                statLine(50, "replacement", 1, 90_000, 0x400100, 10, 10),
+              );
+              NodeFS.writeFileSync(`${procRoot}/50/status`, "Uid:\t2000\t2000\t2000\t2000\n");
+              NodeFS.writeFileSync(`${procRoot}/50/cmdline`, "replacement\0--fresh\0");
+            }
+            return realOpenSync(path, flags, mode);
+          }) as typeof realOpenSync);
+
+          try {
+            const sample = yield* sampler("full");
+            const proc50 = sample.processes!.find((p) => p.pid === 50);
+            expect(proc50).toBeDefined();
+            // Must never pair old process stat (startTimeTicks 50000, cpuSeconds 3) with replacement metadata.
+            expect(proc50).toMatchObject({
+              pid: 50,
+              name: "replacement",
+              startTimeTicks: "90000",
+              cpuSeconds: 0.2,
+              uid: 2000,
+              user: "worker",
+              command: "replacement --fresh",
+            });
+          } finally {
+            openSpy.mockRestore();
           }
         }),
       ).pipe(Effect.provide(NodeServices.layer)),

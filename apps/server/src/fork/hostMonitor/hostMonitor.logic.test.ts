@@ -212,6 +212,35 @@ describe("/proc parsers", () => {
     expect(mounts.map((mount) => mount.mountPoint)).toEqual(["/"]);
   });
 
+  it("excludes local child mounts shadowed by ancestor overmounts while keeping visible children", () => {
+    const mounts = parseProcMountinfo(
+      [
+        "22 1 8:1 / / rw - ext4 /dev/sda1 rw",
+        // Active local mount + nested child under /mnt, later covered by an NFS mount at /mnt.
+        "40 22 8:17 / /mnt/data rw - ext4 /dev/sdb1 rw",
+        "41 40 8:33 / /mnt/data/sub rw - ext4 /dev/sdc1 rw",
+        "50 22 0:60 / /mnt rw - nfs4 server:/export rw",
+        // Sibling with shared path prefix (/mnt2) is not shadowed by /mnt.
+        "51 22 8:49 / /mnt2/data rw - ext4 /dev/sdd1 rw",
+        // Same-path overmount on /srv/app hides children attached to the covered mount (73),
+        // while keeping children mounted inside the covering mount (72).
+        "70 22 8:65 / /srv/app rw - ext4 /dev/sde1 rw",
+        "73 70 8:81 / /srv/app/hidden rw - ext4 /dev/sdf1 rw",
+        "71 70 0:61 / /srv/app rw - fuse.sshfs dev@remote:/ rw",
+        "72 71 8:97 / /srv/app/visible rw - ext4 /dev/sdg1 rw",
+        // Local disk mounted under a visible tmpfs ancestor remains visible.
+        "80 22 0:30 / /run rw - tmpfs tmpfs rw",
+        "81 80 8:113 / /run/media/disk rw - ext4 /dev/sdh1 rw",
+      ].join("\n"),
+    );
+    expect(mounts.map((mount) => mount.mountPoint)).toEqual([
+      "/",
+      "/mnt2/data",
+      "/run/media/disk",
+      "/srv/app/visible",
+    ]);
+  });
+
   it("keeps a container's OverlayFS root next to its file bind mounts", () => {
     const mounts = parseProcMountinfo(
       [
