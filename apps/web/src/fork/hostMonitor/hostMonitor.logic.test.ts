@@ -256,6 +256,127 @@ describe("splitCommandDisplay", () => {
       args: "/var/lib/containers app",
     });
   });
+
+  it("preserves spaces in executable paths without absorbing relative-path or URL arguments", () => {
+    expect(splitCommandDisplay("/opt/My App/bin/worker --serve", "worker")).toEqual({
+      program: "worker",
+      args: "--serve",
+    });
+    expect(
+      splitCommandDisplay(
+        "/Applications/My App.app/Contents/MacOS/My App --type=renderer",
+        "My App",
+      ),
+    ).toEqual({
+      program: "My App",
+      args: "--type=renderer",
+    });
+    expect(
+      splitCommandDisplay("/opt/My App/bin/very-long-executable-name --serve", "very-long-execu"),
+    ).toEqual({
+      program: "very-long-executable-name",
+      args: "--serve",
+    });
+    expect(
+      splitCommandDisplay("/opt/My App/bin/My Application Worker --serve", "My Application "),
+    ).toEqual({
+      program: "My Application Worker",
+      args: "--serve",
+    });
+    expect(
+      splitCommandDisplay("/opt/My App/bin/My Application Worker 30", "My Application "),
+    ).toEqual({
+      program: "My Application Worker",
+      args: "30",
+    });
+    expect(splitCommandDisplay("/opt/My App/bin/worker", "worker")).toEqual({
+      program: "worker",
+      args: "",
+    });
+    expect(splitCommandDisplay("bin/My App 30", "My App")).toEqual({
+      program: "My App",
+      args: "30",
+    });
+    expect(splitCommandDisplay("/opt/My App - Beta/bin/worker --serve", "worker")).toEqual({
+      program: "worker",
+      args: "--serve",
+    });
+    expect(
+      splitCommandDisplay(
+        "/Applications/Visual Studio Code - Insiders.app/Contents/MacOS/Electron --type=renderer",
+        "Electron",
+      ),
+    ).toEqual({
+      program: "Electron",
+      args: "--type=renderer",
+    });
+    expect(splitCommandDisplay("/opt/My App/build=release/bin/worker --serve", "worker")).toEqual({
+      program: "worker",
+      args: "--serve",
+    });
+    expect(splitCommandDisplay("/opt/worker v2/bin/worker --serve", "worker")).toEqual({
+      program: "worker",
+      args: "--serve",
+    });
+    expect(
+      splitCommandDisplay("/home/ubuntu/claude workspace/bin/claude --resume", "claude"),
+    ).toEqual({
+      program: "claude",
+      args: "--resume",
+    });
+    expect(splitCommandDisplay("/opt/My App Studio/bin/My App --serve", "My App")).toEqual({
+      program: "My App",
+      args: "--serve",
+    });
+    expect(splitCommandDisplay("/usr/bin/python3 scripts/train.py --epochs 10", "python3")).toEqual(
+      {
+        program: "python3",
+        args: "scripts/train.py --epochs 10",
+      },
+    );
+    expect(
+      splitCommandDisplay("/usr/bin/node dist/server.js config/prod.json", "MainThread"),
+    ).toEqual({
+      program: "node",
+      args: "dist/server.js config/prod.json",
+    });
+    expect(
+      splitCommandDisplay("/usr/bin/python3 scripts/train.py --epochs 10", "MainThread"),
+    ).toEqual({
+      program: "python3",
+      args: "scripts/train.py --epochs 10",
+    });
+    expect(splitCommandDisplay("/usr/bin/node https://example.com/api/v1", "MainThread")).toEqual({
+      program: "node",
+      args: "https://example.com/api/v1",
+    });
+    // Does not absorb normal arguments when the first token already fills Linux's 15-byte comm limit.
+    expect(
+      splitCommandDisplay("/tmp/example/bin/background-sync Worker 30", "background-sync"),
+    ).toEqual({
+      program: "background-sync",
+      args: "Worker 30",
+    });
+    expect(splitCommandDisplay("/usr/bin/node --config=/etc/node", "node")).toEqual({
+      program: "node",
+      args: "--config=/etc/node",
+    });
+  });
+
+  it("keeps multi-word fallback comm names intact when cmdline falls back to comm", () => {
+    expect(splitCommandDisplay("Web Content", "Web Content")).toEqual({
+      program: "Web Content",
+      args: "",
+    });
+    expect(splitCommandDisplay("Isolated Web Co", "Isolated Web Co")).toEqual({
+      program: "Isolated Web Co",
+      args: "",
+    });
+    expect(splitCommandDisplay("kworker/0:1", "kworker/0:1")).toEqual({
+      program: "kworker/0:1",
+      args: "",
+    });
+  });
 });
 
 describe("formatting helpers", () => {
