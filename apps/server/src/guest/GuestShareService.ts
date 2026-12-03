@@ -8,6 +8,7 @@ import {
   type GuestShareCreateInput,
   type GuestShareCreateResult,
   GuestShareId,
+  isChatThread,
   type GuestRedeemRequest,
   type GuestStreamEvent,
   type GuestSubmitRequest,
@@ -54,6 +55,13 @@ import {
   projectTurnItemForDetail,
   threadStreamEventItem,
 } from "../orchestration-v2/WireProjection.ts";
+import {
+  isChatVisibleStoredEvent,
+  isChatVisibleTurnItem,
+  redactChatThreadStreamItem,
+  redactChatTurnItem,
+} from "../fork/chatMode/ChatFilter.ts";
+import * as ChatHistory from "../fork/chatMode/ChatHistory.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -564,12 +572,18 @@ const make = Effect.gen(function* () {
     const initialView = viewOf(snapshot.projection.thread);
     if (initialView === null) return yield* inactive;
 
+    const chatThread = isChatThread(snapshot.projection.thread);
     const ended: GuestStreamEvent = { type: "ended" };
     const endsShare = endsShareFor(share.id);
     const live = orchestrator
-      .streamStoredEventsFrom({ threadId: thread.id, afterSequence: snapshot.snapshotSequence })
+      .streamStoredEventsFrom({
+        threadId: thread.id,
+        afterSequence: snapshot.snapshotSequence,
+        ...(chatThread ? { predicate: isChatVisibleStoredEvent } : {}),
+      })
       .pipe(
         Stream.map(threadStreamEventItem),
+        chatThread ? Stream.map(redactChatThreadStreamItem) : (stream) => stream,
         // Ending the source here flushes what the coalescer holds, so `ended` is not held back.
         Stream.takeUntil((item) => endsShare(item.event)),
         coalesceThreadLiveStream,
@@ -600,6 +614,7 @@ const make = Effect.gen(function* () {
     );
     const openingSnapshot = buildBoundedThreadStreamSnapshot({
       snapshotSequence: snapshot.snapshotSequence,
+      window: ChatHistory.chatWindow(snapshot),
       projection: {
         ...snapshot.projection,
         turnItems: snapshot.projection.turnItems.map(withoutFileText),
@@ -674,8 +689,10 @@ const make = Effect.gen(function* () {
   });
 
   const render = Effect.fn("GuestShareService.render")(function* (session: string, itemId: string) {
-    const { item } = yield* threadItem(session, itemId);
-    if (item.type !== "dynamic_tool") return yield* unavailable;
+    const { thread, item } = yield* threadItem(session, itemId);
+    if (item.type !== "dynamic_tool" || (isChatThread(thread) && item.status !== "completed")) {
+      return yield* unavailable;
+    }
     const reference = htmlRenderFromToolItem(item);
     const [attachmentId] = threadHtmlRenderAttachmentIds(item.threadId, [item]);
     const path =
@@ -687,7 +704,11 @@ const make = Effect.gen(function* () {
   });
 
   const item = Effect.fn("GuestShareService.item")(function* (session: string, itemId: string) {
-    const { item } = yield* threadItem(session, itemId);
+    const { thread, item } = yield* threadItem(session, itemId);
+    if (isChatThread(thread)) {
+      if (!isChatVisibleTurnItem(item, { forLive: false })) return yield* unavailable;
+      return { item: redactChatTurnItem(withoutFileText(item)) };
+    }
     return { item: projectTurnItemForDetail(withoutFileText(item)) };
   });
 
@@ -711,7 +732,7 @@ const make = Effect.gen(function* () {
     itemId: string,
   ) {
     const { thread, share, item } = yield* threadItem(session, itemId);
-    if (item.type !== "command_execution") return yield* unavailable;
+    if (isChatThread(thread) || item.type !== "command_execution") return yield* unavailable;
     const afterSequence = yield* orchestrator
       .getThreadEventSequence(thread.id)
       .pipe(Effect.mapError(() => unavailable));
