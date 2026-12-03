@@ -3,7 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildProcessTree,
-  findProcessNode,
   flattenFocusedProcessTree,
   flattenProcessList,
   formatDuration,
@@ -152,10 +151,12 @@ describe("flattenFocusedProcessTree", () => {
   const forest = buildProcessTree(processes, "live");
 
   it("shows only the root-to-target ancestor chain, target, and descendants", () => {
-    const rows = flattenFocusedProcessTree(forest, {
+    const { rows, target, totalCount } = flattenFocusedProcessTree(forest, {
       ...focusedDefaults,
       targetKey: "2:20",
     });
+    expect(target?.process.pid).toBe(2);
+    expect(totalCount).toBe(4);
     expect(rows.map((row) => [row.process.pid, row.depth, row.isTarget])).toEqual([
       [1, 0, false],
       [2, 1, true],
@@ -169,10 +170,12 @@ describe("flattenFocusedProcessTree", () => {
   });
 
   it("excludes siblings of every ancestor when focusing on a leaf", () => {
-    const rows = flattenFocusedProcessTree(forest, {
+    const { rows, target, totalCount } = flattenFocusedProcessTree(forest, {
       ...focusedDefaults,
       targetKey: "4:40",
     });
+    expect(target?.process.command).toBe("/opt/tool --serve");
+    expect(totalCount).toBe(3);
     expect(rows.map((row) => [row.process.pid, row.depth, row.isTarget])).toEqual([
       [1, 0, false],
       [2, 1, false],
@@ -181,14 +184,16 @@ describe("flattenFocusedProcessTree", () => {
     expect(rows[2]!.hasChildren).toBe(false);
   });
 
-  it("rolls up only focused descendants when collapsing the target or an ancestor", () => {
+  it("rolls up only focused descendants while keeping totalCount and live target stable", () => {
     const collapsedTarget = flattenFocusedProcessTree(forest, {
       ...focusedDefaults,
       targetKey: "2:20",
       collapsedKeys: new Set(["2:20"]),
     });
-    expect(collapsedTarget.map((row) => row.process.pid)).toEqual([1, 2]);
-    const two = collapsedTarget[1]!;
+    expect(collapsedTarget.target?.process.pid).toBe(2);
+    expect(collapsedTarget.totalCount).toBe(4);
+    expect(collapsedTarget.rows.map((row) => row.process.pid)).toEqual([1, 2]);
+    const two = collapsedTarget.rows[1]!;
     expect(two.expanded).toBe(false);
     expect(two.rolledUpCount).toBe(2);
     expect(two.metrics.cpu).toBe(65);
@@ -200,8 +205,10 @@ describe("flattenFocusedProcessTree", () => {
       targetKey: "2:20",
       collapsedKeys: new Set(["1:10"]),
     });
-    expect(collapsedAncestor.map((row) => row.process.pid)).toEqual([1]);
-    const root = collapsedAncestor[0]!;
+    expect(collapsedAncestor.target?.process.pid).toBe(2);
+    expect(collapsedAncestor.totalCount).toBe(4);
+    expect(collapsedAncestor.rows.map((row) => row.process.pid)).toEqual([1]);
+    const root = collapsedAncestor.rows[0]!;
     expect(root.expanded).toBe(false);
     expect(root.rolledUpCount).toBe(3);
     expect(root.metrics.cpu).toBe(66);
@@ -209,21 +216,11 @@ describe("flattenFocusedProcessTree", () => {
   });
 
   it("returns empty when the target process has exited", () => {
-    const rows = flattenFocusedProcessTree(forest, {
+    const tree = flattenFocusedProcessTree(forest, {
       ...focusedDefaults,
       targetKey: "999:9990",
     });
-    expect(rows).toEqual([]);
-  });
-});
-
-describe("findProcessNode", () => {
-  const forest = buildProcessTree(processes, "live");
-
-  it("finds roots and deep descendants by stable row key", () => {
-    expect(findProcessNode(forest, "1:10")?.process.pid).toBe(1);
-    expect(findProcessNode(forest, "4:40")?.process.command).toBe("/opt/tool --serve");
-    expect(findProcessNode(forest, "999:9990")).toBeNull();
+    expect(tree).toEqual({ rows: [], target: null, totalCount: 0 });
   });
 });
 

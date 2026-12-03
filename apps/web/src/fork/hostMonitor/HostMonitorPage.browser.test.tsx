@@ -459,7 +459,7 @@ describe("HostMonitorPage", () => {
     const search = dialog().getByRole("searchbox", { name: "Filter processes..." });
     await search.fill("writer");
     await expect.element(dialog().getByText("1 process", { exact: true })).toBeVisible();
-    await expect.element(dialog().getByText("writer --serve")).toBeVisible();
+    await expect.element(dialog().getByText("postgres: writer", { exact: true })).toBeVisible();
     await expect.element(dialog().getByText("claude", { exact: true })).not.toBeInTheDocument();
     await search.fill("no-such-process");
     await expect.element(dialog().getByText("0 processes", { exact: true })).toBeVisible();
