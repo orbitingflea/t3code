@@ -977,22 +977,20 @@ describe("IdleWake", () => {
             Effect.gen(function* () {
               if (path === "/guards/v1" && !coalescedGuard) {
                 coalescedGuard = true;
-                yield* Effect.orDie(
-                  idleWake.schedule({
-                    threadId: duringGuard,
-                    wakeAt: iso(0),
-                    dedupKey: "inbox",
-                    guardPath: "/guards/v2",
-                    prompt: "v2-guard",
-                  }),
-                );
+                yield* idleWake.schedule({
+                  threadId: duringGuard,
+                  wakeAt: iso(0),
+                  dedupKey: "inbox",
+                  guardPath: "/guards/v2",
+                  prompt: "v2-guard",
+                });
               }
               if (path === "/guards/busy" && !startedBusyRun) {
                 startedBusyRun = true;
-                yield* store.apply(runEvent(becameBusy, 1, "running")).pipe(Effect.orDie);
+                yield* store.apply(runEvent(becameBusy, 1, "running"));
               }
               return "present" as const;
-            }),
+            }).pipe(Effect.orDie),
         };
 
         yield* idleWake.sweep(io);
@@ -1489,7 +1487,7 @@ describe("idleWakeDispatchRefusal", () => {
           ...baseProjection,
           runtimeRequests: [
             { status: "pending" },
-          ] as OrchestrationV2ThreadProjection["runtimeRequests"],
+          ] as unknown as OrchestrationV2ThreadProjection["runtimeRequests"],
         },
         startMs,
       ),

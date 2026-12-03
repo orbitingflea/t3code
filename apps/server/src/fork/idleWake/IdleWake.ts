@@ -545,30 +545,30 @@ export const layerWorker = Layer.effectDiscard(
     yield* scheduler.register(
       "idle-wake",
       idleWake.sweep({
-        dispatch: (command) => {
-          const failed = (cause: unknown, outcome: "refused" | "unknown") =>
+        dispatch: (command): Effect.Effect<IdleWakeDispatchOutcome> => {
+          const failed = (
+            cause: unknown,
+            outcome: "refused" | "unknown",
+          ): Effect.Effect<IdleWakeDispatchOutcome> =>
             Effect.logWarning("fork.idle-wake.dispatch-failed", {
               threadId: command.threadId,
               cause,
-            }).pipe(Effect.as({ kind: outcome } as const));
+            }).pipe(Effect.as<IdleWakeDispatchOutcome>({ kind: outcome }));
           return threads.dispatch(command).pipe(
             Effect.map((result): IdleWakeDispatchOutcome => {
-              const runId = result.storedEvents.find(
-                (
-                  stored,
-                ): stored is Extract<
-                  typeof stored,
-                  { readonly event: { readonly type: "run.created" } }
-                > => stored.event.type === "run.created",
-              )?.event.payload.id;
-              return runId === undefined ? { kind: "sent" } : { kind: "sent", runId };
+              for (const stored of result.storedEvents) {
+                if (stored.event.type === "run.created") {
+                  return { kind: "sent", runId: stored.event.payload.id };
+                }
+              }
+              return { kind: "sent" };
             }),
-            Effect.catch((error) =>
+            Effect.catch((error): Effect.Effect<IdleWakeDispatchOutcome> =>
               error._tag === "OrchestratorIdleWakeNotIdleError"
                 ? Effect.logDebug("fork.idle-wake.dispatch-busy", {
                     threadId: command.threadId,
                     reason: error.reason,
-                  }).pipe(Effect.as({ kind: "busy" } as const))
+                  }).pipe(Effect.as<IdleWakeDispatchOutcome>({ kind: "busy" }))
                 : failed(error, dispatchWasNotAccepted(error) ? "refused" : "unknown"),
             ),
             Effect.catchDefect((defect) => failed(defect, "unknown")),
