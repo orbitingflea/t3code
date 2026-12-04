@@ -14,20 +14,32 @@ function parsePositiveSafeInt(raw: string | undefined): number | undefined {
   return Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
 
-function parseRootCgroupPath(proc1Cgroup: string | undefined): string {
-  if (proc1Cgroup === undefined) return "";
-  for (const line of proc1Cgroup.split("\n")) {
-    if (!line.startsWith("0::")) continue;
-    let cgroupPath = line.slice(3).trim();
-    for (const suffix of ROOT_CGROUP_SUFFIXES) {
-      if (cgroupPath.endsWith(suffix)) {
-        cgroupPath = cgroupPath.slice(0, -suffix.length);
-        break;
-      }
+function stripRootCgroupSuffix(cgroupPath: string): string {
+  for (const suffix of ROOT_CGROUP_SUFFIXES) {
+    if (cgroupPath.endsWith(suffix)) {
+      return cgroupPath.slice(0, -suffix.length);
     }
-    return cgroupPath;
   }
-  return "";
+  return cgroupPath;
+}
+
+function parseCgroupPidsMaxPaths(proc1Cgroup: string | undefined, path: Path.Path): Array<string> {
+  if (proc1Cgroup === undefined) return ["/sys/fs/cgroup/pids.max"];
+  const paths: Array<string> = [];
+  for (const line of proc1Cgroup.split("\n")) {
+    const firstColon = line.indexOf(":");
+    if (firstColon === -1) continue;
+    const secondColon = line.indexOf(":", firstColon + 1);
+    if (secondColon === -1) continue;
+    const controllers = line.slice(firstColon + 1, secondColon);
+    const cgroupPath = stripRootCgroupSuffix(line.slice(secondColon + 1).trim());
+    if (controllers === "") {
+      paths.push(path.join("/sys/fs/cgroup", cgroupPath, "pids.max"));
+    } else if (controllers.split(",").includes("pids")) {
+      paths.push(path.join("/sys/fs/cgroup/pids", cgroupPath, "pids.max"));
+    }
+  }
+  return paths.length > 0 ? paths : ["/sys/fs/cgroup/pids.max"];
 }
 
 function parseTasksMaxPermyriad(property: string): number | undefined {
@@ -50,17 +62,19 @@ const readSystemTasksMax = Effect.fn("ForkAgentScopeTasksMax.readSystemTasksMax"
     readOptionalString(fileSystem, "/proc/sys/kernel/pid_max"),
     readOptionalString(fileSystem, "/proc/1/cgroup"),
   ]);
-  const rootCgroupPath = parseRootCgroupPath(proc1Cgroup);
-  const cgroupPidsMaxRaw = yield* readOptionalString(
-    fileSystem,
-    path.join("/sys/fs/cgroup", rootCgroupPath, "pids.max"),
+  const cgroupPidsMaxRaws = yield* Effect.forEach(
+    parseCgroupPidsMaxPaths(proc1Cgroup, path),
+    (pidsMaxPath) => readOptionalString(fileSystem, pidsMaxPath),
   );
 
   // Mirrors systemd's system_tasks_max(): min of threads-max, pid_max - 1, and root cgroup pids.max.
   const threadsMax = parsePositiveSafeInt(threadsMaxRaw) ?? SYSTEMD_TASKS_MAX;
   const rawPidMax = parsePositiveSafeInt(pidMaxRaw);
   const pidMax = rawPidMax !== undefined ? rawPidMax - 1 : SYSTEMD_TASKS_MAX;
-  const cgroupPidsMax = parsePositiveSafeInt(cgroupPidsMaxRaw) ?? SYSTEMD_TASKS_MAX;
+  const cgroupPidsMax = Math.min(
+    SYSTEMD_TASKS_MAX,
+    ...cgroupPidsMaxRaws.map((raw) => parsePositiveSafeInt(raw) ?? SYSTEMD_TASKS_MAX),
+  );
   return Math.min(threadsMax, pidMax, cgroupPidsMax);
 });
 
