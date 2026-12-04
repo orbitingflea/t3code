@@ -101,17 +101,27 @@ useComposerDraftStore.subscribe((next, prev) => {
   appAtomRegistry.set(classicDraftIdsAtom, updated);
 });
 
+function readClassicDraftFlag(key: string, fallback: boolean): boolean {
+  if (typeof localStorage === "undefined") return fallback;
+  try {
+    return localStorage.getItem(key) === "1";
+  } catch {
+    return fallback;
+  }
+}
+
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (event) => {
+    if (event.storageArea !== null && event.storageArea !== window.localStorage) return;
     if (event.key === null) {
-      appAtomRegistry.set(classicDraftIdsAtom, new Set());
+      appAtomRegistry.set(classicDraftIdsAtom, readStoredClassicDraftIds());
       return;
     }
     if (!event.key.startsWith(CLASSIC_DRAFT_STORAGE_KEY_PREFIX)) return;
     const draftId = event.key.slice(CLASSIC_DRAFT_STORAGE_KEY_PREFIX.length);
     if (draftId.length === 0) return;
     const prev = appAtomRegistry.get(classicDraftIdsAtom);
-    const nextClassic = event.newValue === "1";
+    const nextClassic = readClassicDraftFlag(event.key, event.newValue === "1");
     if (prev.has(draftId) === nextClassic) return;
     const next = new Set(prev);
     if (nextClassic) {

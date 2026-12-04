@@ -336,18 +336,44 @@ describe("Classic thread toggle", () => {
     expect(localStorage.getItem(classicDraftStorageKey(otherTabDraftId))).toBe("1");
 
     // Toggling draft A leaves draft B and another tab's key untouched; storage events sync per key.
+    localStorage.removeItem(classicDraftStorageKey(otherTabDraftId));
     await act(() => {
       window.dispatchEvent(
         new StorageEvent("storage", {
           key: classicDraftStorageKey(otherTabDraftId),
           oldValue: "1",
           newValue: null,
+          storageArea: window.localStorage,
         }),
       );
     });
     expect(isClassicDraft(otherTabDraftId)).toBe(false);
     expect(isClassicDraft(persistedDraftId)).toBe(true);
-    localStorage.removeItem(classicDraftStorageKey(otherTabDraftId));
+
+    // A stale cross-tab removal event cannot overwrite a newer local Classic write.
+    await act(() => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: classicDraftStorageKey(persistedDraftId),
+          oldValue: "1",
+          newValue: null,
+          storageArea: window.localStorage,
+        }),
+      );
+    });
+    expect(isClassicDraft(persistedDraftId)).toBe(true);
+
+    // sessionStorage.clear() emits key === null with storageArea === sessionStorage and must not clear Classic flags.
+    await act(() => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: null,
+          storageArea: window.sessionStorage,
+        }),
+      );
+    });
+    expect(isClassicDraft(persistedDraftId)).toBe(true);
+    expect(isClassicDraft(promotedDraftId)).toBe(true);
 
     // Rapid double-toggle before re-render uses in-memory atom rather than stale closure.
     await act(() => {
@@ -371,8 +397,12 @@ describe("Classic thread toggle", () => {
     }
 
     // localStorage.clear() emits StorageEvent with key === null and clears in-memory state.
+    localStorage.removeItem(classicDraftStorageKey(persistedDraftId));
+    localStorage.removeItem(classicDraftStorageKey(promotedDraftId));
     await act(() => {
-      window.dispatchEvent(new StorageEvent("storage", { key: null }));
+      window.dispatchEvent(
+        new StorageEvent("storage", { key: null, storageArea: window.localStorage }),
+      );
     });
     expect(isClassicDraft(persistedDraftId)).toBe(false);
     expect(isClassicDraft(promotedDraftId)).toBe(false);

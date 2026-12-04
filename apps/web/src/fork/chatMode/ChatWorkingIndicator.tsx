@@ -106,7 +106,7 @@ const WorkingIndicatorLayer = memo(function WorkingIndicatorLayer(props: {
       style={{ bottom: props.composerInset + 2 }}
     >
       <div className="mx-auto w-full max-w-(--chat-content-max-width)">
-        <div className="flex h-6 w-fit items-baseline rounded-md bg-background px-1 text-sm leading-relaxed text-muted-foreground tabular-nums">
+        <div className="h-6 w-fit rounded-md bg-background px-1 text-sm leading-6 text-muted-foreground tabular-nums">
           {startedAt === null ? (
             gt`Working…`
           ) : (
