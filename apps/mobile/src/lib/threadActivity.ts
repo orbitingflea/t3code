@@ -1,4 +1,8 @@
-import { resolveChatFeedDisplay } from "../fork/chatMode/chatFeedPresentation";
+import {
+  filterChatFeedEntry,
+  resolveChatFeedDisplay,
+  resolveChatFeedPolicy,
+} from "../fork/chatMode/chatFeedPresentation";
 import type {
   ThreadPendingApproval,
   ThreadPendingUserInput,
@@ -1614,6 +1618,12 @@ function presentationRestart(
     previous.display.toolCallVisibility !== display.toolCallVisibility ||
     previous.display.revealedMessageId !== display.revealedMessageId ||
     previous.display.chatPresentation !== display.chatPresentation ||
+    (previous.display.retryableWorkspacePreparationRunIds !==
+      display.retryableWorkspacePreparationRunIds &&
+      !setsEqual(
+        previous.display.retryableWorkspacePreparationRunIds ?? EMPTY_RUN_ID_SET,
+        display.retryableWorkspacePreparationRunIds ?? EMPTY_RUN_ID_SET,
+      )) ||
     !setsEqual(previous.expandedRunIds, expandedRunIds) ||
     !setsEqual(previous.expandedWorkGroupIds, expandedWorkGroupIds)
   ) {
@@ -1767,7 +1777,10 @@ export interface ThreadFeedDisplay {
   readonly toolCallVisibility: ToolCallVisibility;
   readonly revealedMessageId: MessageId | null;
   readonly chatPresentation?: boolean;
+  readonly retryableWorkspacePreparationRunIds?: ReadonlySet<RunId> | undefined;
 }
+
+const EMPTY_RUN_ID_SET: ReadonlySet<RunId> = new Set();
 
 const DEFAULT_THREAD_FEED_DISPLAY: ThreadFeedDisplay = {
   toolCallVisibility: "showAll",
@@ -1818,6 +1831,7 @@ export function deriveThreadFeedPresentation(
     >
   > = [];
   const retainedFeedIndices: number[] = [];
+  const chatPolicy = resolveChatFeedPolicy(display.chatPresentation);
   const { toolCallVisibility, revealedMessageId, allowRunFolds } = resolveChatFeedDisplay(display);
   const isWorking = activeWorkStartedAt !== null && latestRun?.status !== "preparing";
   const activeRunId = unsettledRunId(latestRun);
@@ -1840,6 +1854,13 @@ export function deriveThreadFeedPresentation(
       if (!firstEntryByRun.has(runId)) firstEntryByRun.set(runId, index);
       lastEntryByRun.set(runId, index);
     }
+    const filteredEntry = filterChatFeedEntry(
+      entry,
+      chatPolicy,
+      display.retryableWorkspacePreparationRunIds,
+    );
+    if (filteredEntry === null) continue;
+    entry = filteredEntry;
     if (entry.type === "activity-group" && toolCallVisibility !== "showAll") {
       const shown = activityGroupForVisibility(entry, toolCallVisibility);
       if (shown === null) continue;
@@ -1868,6 +1889,7 @@ export function deriveThreadFeedPresentation(
   const compactionItemRunIds = new Set<RunId>();
   for (const entry of feed) {
     if (
+      chatPolicy.showCompactionDividers &&
       entry.type === "message" &&
       entry.message.runId !== null &&
       isCompactionCommandMessage(entry.message)
