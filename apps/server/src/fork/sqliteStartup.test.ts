@@ -209,7 +209,7 @@ describe("fork/sqliteStartup", () => {
           assert.include(updateTrigger?.sql ?? "", CHAT_THREAD_TAG);
         }
 
-        // Simulate failure inside transaction after dropping triggers: old trigger must be rolled back intact.
+        // Simulate failure inside transaction after dropping triggers: old trigger SQL must be rolled back verbatim.
         yield* sql`DROP TRIGGER orchestration_v2_message_search_insert`;
         yield* sql`
           CREATE TRIGGER orchestration_v2_message_search_insert
@@ -219,12 +219,17 @@ describe("fork/sqliteStartup", () => {
             INSERT INTO orchestration_v2_message_search (rowid, text) VALUES (new.rowid, '');
           END
         `;
+        const [legacyBefore] = yield* sql<{ readonly sql: string }>`
+          SELECT sql FROM sqlite_schema
+          WHERE type = 'trigger' AND name = 'orchestration_v2_message_search_insert'
+        `;
+        assert.isDefined(legacyBefore?.sql);
         const failingSql = new Proxy(sql, {
           apply(target, thisArg, argArray) {
             const rawText = Array.isArray(argArray[0])
               ? (argArray[0] as ReadonlyArray<string>).join("?")
               : "";
-            if (rawText.includes("DELETE FROM orchestration_v2_message_search")) {
+            if (rawText.includes("delete-all")) {
               return Effect.fail(
                 new SqlError.SqlError({
                   reason: new SqlError.UnknownError({
@@ -241,8 +246,8 @@ describe("fork/sqliteStartup", () => {
         const exit = yield* Effect.exit(syncChatMessageSearchTriggers(failingSql));
         assert.isTrue(exit._tag === "Failure");
 
-        const afterRollback = yield* sql<{ readonly name: string }>`
-          SELECT name FROM sqlite_schema
+        const afterRollback = yield* sql<{ readonly name: string; readonly sql: string }>`
+          SELECT name, sql FROM sqlite_schema
           WHERE type = 'trigger'
             AND name IN (
               'orchestration_v2_message_search_insert',
@@ -251,6 +256,10 @@ describe("fork/sqliteStartup", () => {
             )
         `;
         assert.equal(afterRollback.length, 3);
+        const restoredInsert = afterRollback.find(
+          (row) => row.name === "orchestration_v2_message_search_insert",
+        );
+        assert.equal(restoredInsert?.sql, legacyBefore?.sql);
 
         // Subsequent recovery run succeeds and upgrades triggers cleanly.
         yield* syncChatMessageSearchTriggers(sql);
@@ -259,6 +268,22 @@ describe("fork/sqliteStartup", () => {
           WHERE type = 'trigger' AND name = 'orchestration_v2_message_search_insert'
         `;
         assert.include(recovered?.sql ?? "", CHAT_THREAD_TAG);
+
+        // Second invocation when triggers already match canonical SQL must be a strict no-op (no rebuild).
+        let rebuildAttempts = 0;
+        const trackingSql = new Proxy(sql, {
+          apply(target, thisArg, argArray) {
+            const rawText = Array.isArray(argArray[0])
+              ? (argArray[0] as ReadonlyArray<string>).join("?")
+              : "";
+            if (rawText.includes("DROP TRIGGER") || rawText.includes("delete-all")) {
+              rebuildAttempts += 1;
+            }
+            return Reflect.apply(target, thisArg, argArray);
+          },
+        });
+        yield* syncChatMessageSearchTriggers(trackingSql);
+        assert.equal(rebuildAttempts, 0);
       }).pipe(Effect.provide(makeLayer())),
   );
 
@@ -278,5 +303,86 @@ describe("fork/sqliteStartup", () => {
         `;
       assert.deepEqual(triggers, []);
     }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect(
+    "#567: syncChatMessageSearchTriggers rebuilds FTS5 on trigger drift, purging hidden rows and refilling missing visible rows",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const now = "2026-12-04T00:00:00.000Z";
+        const chatThreadId = "thread:fts-rebuild-chat";
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_threads (
+            thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+            active_provider_thread_id, created_at, updated_at, archived_at, deleted_at, payload_json
+          ) VALUES (
+            ${chatThreadId}, 'project:fts-rebuild', 'Chat Rebuild', 'codex', 'full-access', 'default',
+            NULL, ${now}, ${now}, NULL, NULL, ${JSON.stringify({ tags: [CHAT_THREAD_TAG] })}
+          )
+        `;
+        // Simulate drifted legacy trigger (LIKE instead of GLOB) that missed a visible row and indexed a hidden row.
+        yield* sql`DROP TRIGGER orchestration_v2_message_search_insert`;
+        yield* sql`
+          CREATE TRIGGER orchestration_v2_message_search_insert
+          AFTER INSERT ON orchestration_v2_projection_messages
+          WHEN new.streaming = 0
+          BEGIN
+            INSERT INTO orchestration_v2_message_search (rowid, text)
+            SELECT new.rowid, json_extract(new.payload_json, '$.text')
+            WHERE new.message_id = 'msg:hidden-raw';
+          END
+        `;
+        const insertMsg = (
+          id: string,
+          role: "user" | "assistant",
+          text: string,
+          extra: Record<string, unknown> = {},
+        ) => sql`
+          INSERT INTO orchestration_v2_projection_messages (
+            message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
+          ) VALUES (
+            ${id}, ${chatThreadId}, NULL, NULL, ${role}, 0, ${now}, ${now},
+            ${JSON.stringify({
+              id,
+              threadId: chatThreadId,
+              runId: null,
+              nodeId: null,
+              role,
+              text,
+              attachments: [],
+              streaming: false,
+              createdBy: role === "user" ? "user" : "agent",
+              creationSource: "web",
+              createdAt: now,
+              updatedAt: now,
+              ...extra,
+            })}
+          )
+        `;
+        yield* insertMsg("msg:hidden-raw", "assistant", "HIDDEN_RAW_LEAK_TOKEN");
+        yield* insertMsg("chat-reply:visible-1", "assistant", "VISIBLE_REFILL_TOKEN");
+
+        // Before sync, FTS5 contains the leaked hidden row and is missing the visible reply.
+        const beforeHidden = yield* sql`
+          SELECT rowid FROM orchestration_v2_message_search WHERE text MATCH '"HIDDEN_RAW_LEAK_TOKEN"'
+        `;
+        const beforeVisible = yield* sql`
+          SELECT rowid FROM orchestration_v2_message_search WHERE text MATCH '"VISIBLE_REFILL_TOKEN"'
+        `;
+        assert.equal(beforeHidden.length, 1);
+        assert.equal(beforeVisible.length, 0);
+
+        yield* syncChatMessageSearchTriggers(sql);
+
+        const afterHidden = yield* sql`
+          SELECT rowid FROM orchestration_v2_message_search WHERE text MATCH '"HIDDEN_RAW_LEAK_TOKEN"'
+        `;
+        const afterVisible = yield* sql`
+          SELECT rowid FROM orchestration_v2_message_search WHERE text MATCH '"VISIBLE_REFILL_TOKEN"'
+        `;
+        assert.equal(afterHidden.length, 0);
+        assert.equal(afterVisible.length, 1);
+      }).pipe(Effect.provide(makeLayer())),
   );
 });
