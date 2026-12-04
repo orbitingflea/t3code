@@ -303,7 +303,7 @@ const makeChatHttpHarness = Effect.fn("test.makeChatHttpHarness")(function* (opt
       ? undefined
       : {
           organization: "Test Org",
-          source: "file",
+          lockedSettings: [],
           limits: { maxRuntimeMode: options.managedMaxRuntimeMode },
         },
   );

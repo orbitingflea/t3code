@@ -34,6 +34,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
 import {
   HttpRouter,
   HttpServerRequest,
@@ -295,7 +296,7 @@ interface ThreadLaunchState {
 const queryThreadLaunchState = Effect.fn("ChatModeHttp.queryThreadLaunchState")(function* (
   sql: SqlClient.SqlClient,
   threadId: ThreadId,
-): Effect.fn.Return<ThreadLaunchState | null, SqlClient.SqlError> {
+): Effect.fn.Return<ThreadLaunchState | null, SqlError.SqlError> {
   const [row] = yield* sql<ThreadLaunchStateRow>`
     SELECT
       t.project_id,
@@ -774,10 +775,16 @@ const createThreadRoute = Layer.unwrap(
                     }
                     return queryThreadLaunchState(sql, threadId).pipe(
                       Effect.orElseSucceed(() => null),
-                      Effect.flatMap((state) =>
-                        state?.deleted === true
-                          ? badRequest("The thread for this requestId was deleted.")
-                          : failEnvironmentInternal("internal_error", error),
+                      Effect.flatMap(
+                        (
+                          state,
+                        ): Effect.Effect<
+                          never,
+                          ChatHttpBadRequestError | EnvironmentInternalError
+                        > =>
+                          state?.deleted === true
+                            ? badRequest("The thread for this requestId was deleted.")
+                            : failEnvironmentInternal("internal_error", error),
                       ),
                     );
                   }

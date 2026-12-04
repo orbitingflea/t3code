@@ -34,7 +34,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { McpSchema, McpServer } from "effect/ai";
 import { HttpBody, HttpClient, HttpRouter, HttpServer } from "effect/http";
@@ -933,17 +932,15 @@ it.effect(
           const afterInterruptedAccepted = yield* runInterruptScenario(
             "t3-chat-interrupted-accepted-",
             (commandId) =>
-              Effect.succeed(
-                Option.some({
-                  commandId,
-                  threadId,
-                  commandType: "chat.reply.publish",
-                  acceptedAt: now,
-                  resultSequence: 1,
-                  status: "accepted",
-                  error: null,
-                }),
-              ),
+              Effect.succeedSome({
+                commandId,
+                threadId,
+                commandType: "chat.reply.publish",
+                acceptedAt: now,
+                resultSequence: 1,
+                status: "accepted",
+                error: null,
+              }),
           );
           expect(afterInterruptedAccepted).toHaveLength(1);
 
