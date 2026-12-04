@@ -31,6 +31,8 @@ const persistenceQueue = new SerializedAsyncQueue();
 let loadPromise: Promise<void> | null = null;
 let hydrated = false;
 const preHydrationWrites = new Map<string, boolean>();
+const keyWriteSeq = new Map<string, number>();
+let nextWriteSeq = 0;
 
 async function getClassicDraftsFile() {
   const { Directory, File, Paths } = await import("expo-file-system");
@@ -108,6 +110,7 @@ export async function waitForClassicDraftsLoaded(): Promise<void> {
 }
 
 function applyClassicDraftKey(draftKey: string, classic: boolean): boolean {
+  keyWriteSeq.set(draftKey, ++nextWriteSeq);
   const current = appAtomRegistry.get(classicDraftKeysAtom);
   if (!hydrated) {
     preHydrationWrites.set(draftKey, classic);
@@ -133,6 +136,7 @@ function useClassicDraft(draftKey: string | null): boolean {
 }
 
 export function setClassicDraft(draftKey: string, classic: boolean): void {
+  ensureClassicDraftsLoaded();
   if (!applyClassicDraftKey(draftKey, classic)) return;
   void persistenceQueue
     .run(async () => {
@@ -147,13 +151,25 @@ export function setClassicDraft(draftKey: string, classic: boolean): void {
 export async function setClassicDraftDurable(draftKey: string, classic: boolean): Promise<void> {
   await waitForClassicDraftsLoaded();
   await persistenceQueue.run(async () => {
+    const startSeq = keyWriteSeq.get(draftKey) ?? 0;
     const current = appAtomRegistry.get(classicDraftKeysAtom);
     if (current.has(draftKey) === classic) return;
     const next = new Set(current);
     if (classic) next.add(draftKey);
     else next.delete(draftKey);
     await writePersistedClassicDraftKeys(next);
-    appAtomRegistry.set(classicDraftKeysAtom, next);
+    const latest = appAtomRegistry.get(classicDraftKeysAtom);
+    if (latest === current) {
+      appAtomRegistry.set(classicDraftKeysAtom, next);
+      return;
+    }
+    const merged = new Set(latest);
+    if ((keyWriteSeq.get(draftKey) ?? 0) === startSeq) {
+      if (classic) merged.add(draftKey);
+      else merged.delete(draftKey);
+    }
+    appAtomRegistry.set(classicDraftKeysAtom, merged);
+    await writePersistedClassicDraftKeys(merged);
   });
 }
 
@@ -337,6 +353,8 @@ export function resetClassicDraftStoreForTests(): void {
   loadPromise = null;
   hydrated = false;
   preHydrationWrites.clear();
+  keyWriteSeq.clear();
+  nextWriteSeq = 0;
   appAtomRegistry.set(classicDraftKeysAtom, new Set());
   appAtomRegistry.set(pendingClassicByFlowKeyAtom, {});
 }

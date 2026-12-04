@@ -82,6 +82,7 @@ import {
   useRemoteEnvironmentRuntime,
 } from "../../state/use-remote-environment-registry";
 import { useNewTaskFlow } from "./new-task-flow-provider";
+import { waitForClassicDraftsLoaded } from "../../fork/chatMode/classicDraftStore";
 import {
   nextEnvironmentId,
   useHardwareKeyboardCommand,
@@ -700,6 +701,7 @@ export function NewTaskDraftScreen(props: {
       return null;
     }
 
+    await waitForClassicDraftsLoaded();
     const message = flow.buildPendingTaskMessage(creationMetadata, {
       currentCheckoutBranch: queuesInsteadOfStarting ? null : flow.currentCheckoutBranchName,
     });

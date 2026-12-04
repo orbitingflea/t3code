@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 const fsHarness = vi.hoisted(() => {
   const files = new Map<string, string>();
   let readGate: Promise<void> | null = null;
+  let writeGate: Promise<void> | null = null;
   let writeError: Error | null = null;
   const writes: Array<string> = [];
 
@@ -37,6 +38,7 @@ const fsHarness = vi.hoisted(() => {
       return files.get(this.fullPath) ?? "";
     }
     async write(contents: string) {
+      if (writeGate !== null) await writeGate;
       if (writeError !== null) throw writeError;
       files.set(this.fullPath, contents);
     }
@@ -56,6 +58,9 @@ const fsHarness = vi.hoisted(() => {
     setReadGate(gate: Promise<void> | null) {
       readGate = gate;
     },
+    setWriteGate(gate: Promise<void> | null) {
+      writeGate = gate;
+    },
     setWriteError(error: Error | null) {
       writeError = error;
     },
@@ -63,6 +68,7 @@ const fsHarness = vi.hoisted(() => {
       files.clear();
       writes.length = 0;
       readGate = null;
+      writeGate = null;
       writeError = null;
     },
   };
@@ -198,5 +204,41 @@ describe("classicDraftStore persistence and route handoff", () => {
         { name: "AddProjectLocal" },
       ]),
     ).toBeUndefined();
+  });
+
+  it("preserves concurrent setClassicDraft toggles made during setClassicDraftDurable I/O", async () => {
+    await waitForClassicDraftsLoaded();
+    let releaseWrite!: () => void;
+    fsHarness.setWriteGate(
+      new Promise<void>((resolve) => {
+        releaseWrite = resolve;
+      }),
+    );
+
+    const durable = setClassicDraftDurable("new-task:restored-m1", true);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    setClassicDraft("new-task:user-draft", true);
+    expect(readClassicDraft("new-task:user-draft")).toBe(true);
+
+    fsHarness.setWriteGate(null);
+    releaseWrite();
+    await durable;
+    await setClassicDraftDurable("new-task:flush-barrier", false);
+
+    expect(readClassicDraft("new-task:restored-m1")).toBe(true);
+    expect(readClassicDraft("new-task:user-draft")).toBe(true);
+
+    resetClassicDraftStoreForTests();
+    await waitForClassicDraftsLoaded();
+    expect(readClassicDraft("new-task:restored-m1")).toBe(true);
+    expect(readClassicDraft("new-task:user-draft")).toBe(true);
+  });
+
+  it("starts hydration when setClassicDraft is called before ensureClassicDraftsLoaded", async () => {
+    setClassicDraft("new-task:headless", true);
+    await waitForClassicDraftsLoaded();
+    expect(readClassicDraft("new-task:headless")).toBe(true);
   });
 });
