@@ -106,6 +106,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom } from "../../state/preferences";
 
 import { ClassicThreadHint } from "../../fork/chatMode/ClassicThreadToggle";
+import { clearClassicDraft } from "../../fork/chatMode/classicDraftStore";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 
 // Below this (keyboard up on iPad, phone landscape) the hero cannot fit above the composer,
@@ -734,6 +735,7 @@ export function NewTaskDraftScreen(props: {
       clearWorkspaceSelection: true,
       deferAttachmentCleanup: true,
     });
+    clearClassicDraft(draftKey);
     scheduleUnusedComposerAttachmentCleanup(draftSnapshot.attachments);
     return message.messageId;
   }
@@ -1078,6 +1080,7 @@ export function NewTaskDraftScreen(props: {
       branch: flow.selectedBranchName,
       worktreePath: flow.selectedWorktreePath,
       createdAt: creationMetadata.createdAt,
+      chat: !flow.classicThread,
     },
     m,
   );
