@@ -385,4 +385,86 @@ describe("fork/sqliteStartup", () => {
         assert.equal(afterVisible.length, 1);
       }).pipe(Effect.provide(makeLayer())),
   );
+
+  it.effect(
+    "detects trigger drift inside quoted SQL string literals and indexes attachment-only /compact updates",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const now = "2026-12-04T00:00:00.000Z";
+        const chatThreadId = "thread:fts-quoted-drift";
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_threads (
+            thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+            active_provider_thread_id, created_at, updated_at, archived_at, deleted_at, payload_json
+          ) VALUES (
+            ${chatThreadId}, 'project:fts-drift', 'Chat Drift', 'codex', 'full-access', 'default',
+            NULL, ${now}, ${now}, NULL, NULL, ${JSON.stringify({ tags: [CHAT_THREAD_TAG] })}
+          )
+        `;
+
+        // Mutate whitespace inside a single-quoted string literal in the live insert trigger.
+        const [live] = yield* sql<{ readonly sql: string }>`
+          SELECT sql FROM sqlite_schema
+          WHERE type = 'trigger' AND name = 'orchestration_v2_message_search_insert'
+        `;
+        assert.isDefined(live);
+        const driftedSql = live!.sql.replace("'t3:chat'", "'t3:  chat'");
+        assert.notEqual(driftedSql, live!.sql);
+        yield* sql`DROP TRIGGER orchestration_v2_message_search_insert`;
+        yield* sql.unsafe(driftedSql);
+
+        yield* syncChatMessageSearchTriggers(sql);
+        const [repaired] = yield* sql<{ readonly sql: string }>`
+          SELECT sql FROM sqlite_schema
+          WHERE type = 'trigger' AND name = 'orchestration_v2_message_search_insert'
+        `;
+        assert.include(repaired!.sql, "'t3:chat'");
+        assert.notInclude(repaired!.sql, "'t3:  chat'");
+
+        // Attachment-only update on an idle-compaction /compact user message transitions it to visible.
+        const compactId = "idle-compact-while-idle:1";
+        const basePayload = {
+          id: compactId,
+          threadId: chatThreadId,
+          runId: null,
+          nodeId: null,
+          role: "user",
+          text: "/compact",
+          attachments: [] as Array<unknown>,
+          streaming: false,
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: now,
+          updatedAt: now,
+        };
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_messages (
+            message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
+          ) VALUES (
+            ${compactId}, ${chatThreadId}, NULL, NULL, 'user', 0, ${now}, ${now},
+            ${JSON.stringify(basePayload)}
+          )
+        `;
+        const hitsBefore = yield* sql`
+          SELECT rowid FROM orchestration_v2_message_search WHERE text MATCH '"compact"'
+        `;
+        assert.equal(hitsBefore.length, 0);
+
+        yield* sql`
+          UPDATE orchestration_v2_projection_messages
+          SET payload_json = ${JSON.stringify({
+            ...basePayload,
+            attachments: [
+              { type: "image", id: "att-1", name: "a.png", mimeType: "image/png", sizeBytes: 1 },
+            ],
+          })}
+          WHERE message_id = ${compactId}
+        `;
+        const hitsAfter = yield* sql`
+          SELECT rowid FROM orchestration_v2_message_search WHERE text MATCH '"compact"'
+        `;
+        assert.equal(hitsAfter.length, 1);
+      }).pipe(Effect.provide(makeLayer())),
+  );
 });

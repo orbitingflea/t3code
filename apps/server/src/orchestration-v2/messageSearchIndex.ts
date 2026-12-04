@@ -159,6 +159,8 @@ const buildMessageSearchTriggersSql = (
             OR ${text("old")} IS NOT ${text("new")}
             OR json_extract(old.payload_json, '$.createdBy')
               IS NOT json_extract(new.payload_json, '$.createdBy')
+            OR (json_type(old.payload_json, '$.attachments') = 'array' AND json_array_length(old.payload_json, '$.attachments') > 0)
+              IS NOT (json_type(new.payload_json, '$.attachments') = 'array' AND json_array_length(new.payload_json, '$.attachments') > 0)
           )
         BEGIN
           DELETE FROM orchestration_v2_message_search WHERE rowid = old.rowid AND old.streaming = 0;

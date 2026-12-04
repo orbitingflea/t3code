@@ -8,7 +8,10 @@ import {
 } from "../orchestration-v2/messageSearchIndex.ts";
 
 const normalizeTriggerSql = (source: string): string =>
-  source.trim().replace(/;+$/, "").replace(/\s+/g, " ");
+  source
+    .trim()
+    .replace(/;+$/, "")
+    .replace(/'(?:''|[^'])*'|\s+/g, (token) => (token.startsWith("'") ? token : " "));
 
 export const syncChatMessageSearchTriggers = Effect.fn(
   "ForkSqliteStartup.syncMessageSearchTriggers",
