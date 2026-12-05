@@ -299,6 +299,7 @@ describe("IdleCompactionService", () => {
         });
         const dependencies = Layer.mergeAll(
           Layer.mock(Orchestrator.OrchestratorV2)({
+            awaitLatestRunCapture: () => Effect.succeed(false),
             streamDomainEvents: Stream.make({
               id: EventId.make("idle-completed"),
               type: "run.updated",
@@ -409,6 +410,7 @@ describe("IdleCompactionService", () => {
       const streamDone = yield* Deferred.make<void>();
       const dependencies = Layer.mergeAll(
         Layer.mock(Orchestrator.OrchestratorV2)({
+          awaitLatestRunCapture: () => Effect.succeed(false),
           // A delegated completion on the earlier run lands after the later run completed.
           streamDomainEvents: Stream.make(completed(laterRun), completed(earlierRun)).pipe(
             Stream.ensuring(Deferred.succeed(streamDone, undefined)),
