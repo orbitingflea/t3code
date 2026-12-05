@@ -1,3 +1,6 @@
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Ref from "effect/Ref";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
@@ -184,3 +187,75 @@ export function observeLiveIdlePinIngressBefore(input: {
   }
   return terminalIds;
 }
+
+export function makeAcpIdlePinStateProbe(input: {
+  readonly tracker: AcpIdlePinTracker;
+  readonly toolKeepsSessionAlive?: ((toolCall: AcpToolCallState) => boolean) | undefined;
+  readonly stoppedRunQuarantine: Ref.Ref<boolean>;
+  readonly runtimeRestartRequired: Ref.Ref<boolean>;
+  readonly activeSessionId: Ref.Ref<string | null>;
+}): Pick<ProviderAdapter.ProviderAdapterV2SessionRuntime, "idlePinState"> {
+  if (input.toolKeepsSessionAlive === undefined) {
+    return {};
+  }
+  return {
+    idlePinState: Effect.gen(function* () {
+      if (
+        (yield* Ref.get(input.stoppedRunQuarantine)) ||
+        (yield* Ref.get(input.runtimeRestartRequired))
+      ) {
+        return { active: false };
+      }
+      return input.tracker.readState(yield* Ref.get(input.activeSessionId));
+    }),
+  };
+}
+
+export const runWithLiveIdlePinIngress = Effect.fnUntraced(function* <E, R>(input: {
+  readonly tracker: AcpIdlePinTracker;
+  readonly notification: EffectAcpSchema.SessionNotification;
+  readonly toolKeepsSessionAlive?: ((toolCall: AcpToolCallState) => boolean) | undefined;
+  readonly normalizeToolCall?: ((toolCall: AcpToolCallState) => AcpToolCallState) | undefined;
+  readonly stoppedRunQuarantine: Ref.Ref<boolean>;
+  readonly activeSessionId: Ref.Ref<string | null>;
+  readonly loadingSessionId: Ref.Ref<string | null>;
+  readonly readActiveTurnTools: (
+    rootSessionId: string,
+  ) => Effect.Effect<ReadonlyMap<string, AcpToolCallState> | undefined>;
+  readonly run: Effect.Effect<void, E, R>;
+}) {
+  const { toolKeepsSessionAlive, notification } = input;
+  const isEligible = Effect.gen(function* () {
+    if (yield* Ref.get(input.stoppedRunQuarantine)) return null;
+    const rootSessionId = yield* Ref.get(input.activeSessionId);
+    if (
+      rootSessionId === null ||
+      notification.sessionId !== rootSessionId ||
+      (yield* Ref.get(input.loadingSessionId)) === notification.sessionId
+    ) {
+      return null;
+    }
+    return rootSessionId;
+  });
+
+  let terminalIds: ReadonlyArray<string> | undefined;
+  if (toolKeepsSessionAlive !== undefined) {
+    const rootSessionId = yield* isEligible;
+    if (rootSessionId !== null) {
+      terminalIds = observeLiveIdlePinIngressBefore({
+        tracker: input.tracker,
+        notification,
+        existingTools: yield* input.readActiveTurnTools(rootSessionId),
+        nowMs: yield* Clock.currentTimeMillis,
+        normalizeToolCall: input.normalizeToolCall,
+        toolKeepsSessionAlive,
+      });
+    }
+  }
+  yield* input.run;
+  if (terminalIds !== undefined && (yield* isEligible) !== null) {
+    for (const toolCallId of terminalIds) {
+      input.tracker.observeTerminal(notification.sessionId, toolCallId);
+    }
+  }
+});

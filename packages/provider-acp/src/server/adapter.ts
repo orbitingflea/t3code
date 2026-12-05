@@ -138,7 +138,8 @@ import {
 import {
   createAcpIdlePinTracker,
   isNonTerminalTrackedIdlePinUpdate,
-  observeLiveIdlePinIngressBefore,
+  makeAcpIdlePinStateProbe,
+  runWithLiveIdlePinIngress,
 } from "./fork/acpIdlePinTracker.ts";
 import {
   ACP_EMPTY_OPTION_VALUE,
@@ -8858,49 +8859,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ) {
                 yield* markSessionCompacted(normalized.sessionId, normalized.update.compactionId);
               }
-              const toolKeepsSessionAlive = flavor.toolKeepsSessionAlive;
-              let terminalIdlePinToolCallIds: ReadonlyArray<string> | undefined;
-              if (
-                toolKeepsSessionAlive !== undefined &&
-                (normalized.update.sessionUpdate === "tool_call" ||
-                  normalized.update.sessionUpdate === "tool_call_update") &&
-                !(yield* Ref.get(stoppedRunQuarantine))
-              ) {
-                const rootSessionId = yield* Ref.get(activeSessionId);
-                if (
-                  rootSessionId !== null &&
-                  normalized.sessionId === rootSessionId &&
-                  (yield* Ref.get(loadingSessionId)) !== normalized.sessionId
-                ) {
-                  const context = yield* Ref.get(activeTurn);
-                  terminalIdlePinToolCallIds = observeLiveIdlePinIngressBefore({
-                    tracker: idlePinTracker,
-                    notification: normalized,
-                    existingTools:
-                      context?.nativeThreadId === rootSessionId ? context.tools : undefined,
-                    nowMs: yield* Clock.currentTimeMillis,
-                    normalizeToolCall: flavor.normalizeToolCall,
-                    toolKeepsSessionAlive,
-                  });
-                }
-              }
-              yield* handleSessionUpdate(normalized);
-              // Clear pin after handleSessionUpdate so daemon exit wakes land in wakeBuffer first.
-              if (
-                terminalIdlePinToolCallIds !== undefined &&
-                !(yield* Ref.get(stoppedRunQuarantine))
-              ) {
-                const rootSessionId = yield* Ref.get(activeSessionId);
-                if (
-                  rootSessionId !== null &&
-                  normalized.sessionId === rootSessionId &&
-                  (yield* Ref.get(loadingSessionId)) !== normalized.sessionId
-                ) {
-                  for (const toolCallId of terminalIdlePinToolCallIds) {
-                    idlePinTracker.observeTerminal(normalized.sessionId, toolCallId);
-                  }
-                }
-              }
+              yield* runWithLiveIdlePinIngress({
+                tracker: idlePinTracker,
+                notification: normalized,
+                toolKeepsSessionAlive: flavor.toolKeepsSessionAlive,
+                normalizeToolCall: flavor.normalizeToolCall,
+                stoppedRunQuarantine,
+                activeSessionId,
+                loadingSessionId,
+                readActiveTurnTools: (rootSessionId) =>
+                  Effect.map(Ref.get(activeTurn), (context) =>
+                    context?.nativeThreadId === rootSessionId ? context.tools : undefined,
+                  ),
+                run: handleSessionUpdate(normalized),
+              });
             },
             Effect.mapError(
               (cause) =>
@@ -12419,19 +12391,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           ...(canReportBackgroundWork
             ? { hasPendingBackgroundWork: sessionHasPendingBackgroundWork }
             : {}),
-          ...(flavor.toolKeepsSessionAlive === undefined
-            ? {}
-            : {
-                idlePinState: Effect.gen(function* () {
-                  if (
-                    (yield* Ref.get(stoppedRunQuarantine)) ||
-                    (yield* Ref.get(runtimeRestartRequired))
-                  ) {
-                    return { active: false };
-                  }
-                  return idlePinTracker.readState(yield* Ref.get(activeSessionId));
-                }),
-              }),
+          ...makeAcpIdlePinStateProbe({
+            tracker: idlePinTracker,
+            toolKeepsSessionAlive: flavor.toolKeepsSessionAlive,
+            stoppedRunQuarantine,
+            runtimeRestartRequired,
+            activeSessionId,
+          }),
           // Root-subscription probe: only T3's own trailing transcript reads. Replacement checks
           // (includeSubagents) keep the session-wide answer they used before this probe existed.
           hasPendingBackgroundWorkForThread: (providerThread, options) =>
