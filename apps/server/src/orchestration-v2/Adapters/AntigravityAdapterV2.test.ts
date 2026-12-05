@@ -5782,7 +5782,7 @@ describe("AntigravityAdapterV2 failed edits", () => {
                 sessionId,
                 initializeResult: {
                   protocolVersion: 1,
-                  agentCapabilities: { loadSession: true },
+                  agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } },
                 },
                 sessionSetupResult: { sessionId },
                 modelConfigId: "model",
@@ -5802,13 +5802,22 @@ describe("AntigravityAdapterV2 failed edits", () => {
                   sessionId: targetSessionId,
                   initializeResult: {
                     protocolVersion: 1,
-                    agentCapabilities: { loadSession: true },
+                    agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } },
                   },
                   sessionSetupResult: { sessionId: targetSessionId },
                   modelConfigId: "model",
                 };
               }),
-            resumeSession: () => Effect.die("unused"),
+            resumeSession: (targetSessionId: string) =>
+              Effect.succeed({
+                sessionId: targetSessionId,
+                initializeResult: {
+                  protocolVersion: 1,
+                  agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } },
+                },
+                sessionSetupResult: { sessionId: targetSessionId },
+                modelConfigId: "model",
+              }),
             forkSession: () => Effect.die("unused"),
             closeSession: () => Effect.void,
             setMode: () => Effect.succeed({}),

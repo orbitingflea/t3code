@@ -265,6 +265,7 @@ describe("uniform agent environment hygiene", () => {
                   newSession: () => Effect.succeed({ sessionId: "acp-sess-1" }),
                   loadSession: () => Effect.die("unused"),
                   resumeSession: () => Effect.die("unused"),
+                  closeSession: () => Effect.succeed({}),
                   prompt: () => Effect.die("unused"),
                   cancel: () => Effect.void,
                   setMode: () => Effect.void,

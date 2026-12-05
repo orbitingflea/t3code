@@ -95,6 +95,7 @@ function makeInMemoryAcpRuntime(options: {
     agentInfo: { name: "agy", version: "1.5.11" },
     agentCapabilities: {
       loadSession: true,
+      sessionCapabilities: { resume: {} },
       promptCapabilities: { image: true },
     },
   };
@@ -152,7 +153,10 @@ function makeInMemoryAcpRuntime(options: {
       (options.onLoadSession?.(sessionId, emit) ?? Effect.void).pipe(
         Effect.as(makeStartResult(sessionId)),
       ),
-    resumeSession: (sessionId: string) => Effect.succeed(makeStartResult(sessionId)),
+    resumeSession: (sessionId: string) =>
+      (options.onLoadSession?.(sessionId, emit) ?? Effect.void).pipe(
+        Effect.as(makeStartResult(sessionId)),
+      ),
     forkSession: (sessionId: string) => Effect.succeed(makeStartResult(`${sessionId}-fork`)),
     listSessions: () => Effect.succeed({ sessions: [] }),
     closeSession: () => Effect.succeed({}),
