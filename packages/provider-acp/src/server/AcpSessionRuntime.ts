@@ -34,6 +34,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
+import { resolveAcpResumeMethod, type AcpResumeMode } from "./fork/acpResumeCapabilities.ts";
 import { appendAcpStderrTail, sanitizeAcpStderrExcerpt } from "./stderr.ts";
 import {
   collectSessionConfigOptionValues,
@@ -112,7 +113,7 @@ export interface AcpSessionRuntimeOptions {
   readonly spawn: AcpSpawnInput;
   readonly cwd: string;
   readonly resumeSessionId?: string;
-  readonly resumeMethod?: "load" | "resume";
+  readonly resumeMethod?: AcpResumeMode;
   readonly sessionLoadTimeout?: Duration.Input;
   readonly sessionLoadReplayIdleGap?: Duration.Input;
   // Treat replay going quiet as loaded, for agents whose session/load may never reply.
@@ -2467,10 +2468,8 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       const additionalDirectories = sessionSetupFields(initializeResult);
       if (options.resumeSessionId) {
         sessionId = options.resumeSessionId;
-        if (
-          initializeResult.agentCapabilities?.loadSession === true &&
-          options.resumeMethod !== "resume"
-        ) {
+        const resolvedResumeMethod = resolveAcpResumeMethod(initializeResult, options.resumeMethod);
+        if (resolvedResumeMethod === "load") {
           const loadPayload = {
             sessionId,
             cwd: options.cwd,
@@ -2478,7 +2477,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             mcpServers: sessionMcpServers(initializeResult),
           } satisfies EffectAcpSchema.LoadSessionRequest;
           sessionSetupResult = yield* runLoadSessionWithReplayIdle(loadPayload, initializeResult);
-        } else if (initializeResult.agentCapabilities?.sessionCapabilities?.resume != null) {
+        } else if (resolvedResumeMethod === "resume") {
           const resumePayload = {
             sessionId,
             cwd: options.cwd,
@@ -2493,6 +2492,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         } else {
           return yield* new EffectAcpErrors.AcpRequestError({
             code: -32601,
+            method: options.resumeMethod === "resume" ? "session/resume" : "session/load",
             errorMessage: "ACP agent does not advertise session/load or session/resume support",
           });
         }
@@ -2786,19 +2786,31 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         ),
       );
     },
-    closeSession: (sessionId) =>
-      start.pipe(
-        Effect.flatMap((started) => {
-          const requestPayload = {
-            sessionId: sessionId ?? started.sessionId,
-          } satisfies EffectAcpSchema.CloseSessionRequest;
-          return runLoggedRequest(
-            "session/close",
-            requestPayload,
-            acp.agent.closeSession(requestPayload),
-          );
-        }),
-      ),
+    closeSession: Effect.fn("AcpSessionRuntime.closeSession")(function* (sessionId) {
+      yield* ensureConnected;
+      const state = yield* Ref.get(startStateRef);
+      if (state._tag !== "Started") {
+        return yield* new EffectAcpErrors.AcpTransportError({
+          detail: "ACP session runtime has not been started",
+          cause: "ACP session runtime has not been started",
+        });
+      }
+      if (state.result.initializeResult.agentCapabilities?.sessionCapabilities?.close == null) {
+        return yield* new EffectAcpErrors.AcpRequestError({
+          code: -32601,
+          method: "session/close",
+          errorMessage: "ACP agent does not advertise session/close support",
+        });
+      }
+      const requestPayload = {
+        sessionId: sessionId ?? state.result.sessionId,
+      } satisfies EffectAcpSchema.CloseSessionRequest;
+      return yield* runLoggedRequest(
+        "session/close",
+        requestPayload,
+        acp.agent.closeSession(requestPayload),
+      );
+    }),
     deleteSession: (sessionId) =>
       initialize.pipe(
         Effect.filterOrFail(
