@@ -12,7 +12,7 @@ import {
 
 export const ACP_IDLE_PIN_ENDED_CAP = 128;
 
-export function isTerminalAcpToolStatus(status: AcpToolCallState["status"]): boolean {
+function isTerminalAcpToolStatus(status: AcpToolCallState["status"]): boolean {
   return status === "completed" || status === "failed";
 }
 
