@@ -120,7 +120,10 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
-import { isOrchestratorWorkerHistoryPrunedError } from "../fork/workerThreadPrune/sealedWorkerThreads.ts";
+import {
+  ignorePrunedWorkerHistoryError,
+  isOrchestratorWorkerHistoryPrunedError,
+} from "../fork/workerThreadPrune/sealedWorkerThreads.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
@@ -3283,7 +3286,7 @@ const make = Effect.gen(function* () {
           stopDelegatedTasks: false,
           reason,
         };
-        const childSealed = yield* threadManagement
+        yield* threadManagement
           .cancelDelegatedTask({
             parentThreadId: scope.thread.threadId,
             taskId: input.taskId,
@@ -3297,10 +3300,7 @@ const make = Effect.gen(function* () {
               }),
           })
           .pipe(
-            Effect.as(false),
-            Effect.catchTags({
-              OrchestratorWorkerHistoryPrunedError: () => Effect.succeed(true),
-            }),
+            ignorePrunedWorkerHistoryError,
             Effect.mapError((error) =>
               failure(
                 "task_not_cancellable",
@@ -3308,7 +3308,6 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
-        if (childSealed) return;
         const stopped = yield* threadManagement
           .getThreadRecords(childThreadId, ["runs", "messages"], { messageRoles: ["user"] })
           .pipe(Effect.mapError(threadManagementFailure));

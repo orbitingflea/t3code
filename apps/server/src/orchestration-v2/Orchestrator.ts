@@ -218,15 +218,15 @@ import {
 } from "../fork/threadSend/threadSend.ts";
 import { isStaleTransientRetryUnderLock } from "../fork/transientFailureRecovery/TransientFailureRecovery.ts";
 import {
+  archivedLifecycleTargetThreadIds,
   attachSqlClient,
   commandTargetThreadIds,
   getAttachedSqlClient,
-  isEarlierLifecycleRefusal,
-  markEarlierLifecycleRefusal,
   OrchestratorWorkerHistoryPrunedError,
   readReceiptWithSealedGuard,
   resolveAllowedOnSealedForCommand,
   unwrapPrunedWorkerHistoryError,
+  withSealedNoopCommandGate,
 } from "../fork/workerThreadPrune/sealedWorkerThreads.ts";
 
 export { OrchestratorWorkerHistoryPrunedError };
@@ -4246,26 +4246,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             nextGeneration: cohort?.nextGeneration ?? 1,
             delivery: null,
           } as const);
-    const alreadyDisposedNoop =
-      nextCohort.disposition === "disposed" &&
-      nextCohort.delivery === null &&
-      cohort?.disposition === "disposed" &&
-      cohort.delivery === null &&
-      cohort.nextGeneration === nextCohort.nextGeneration;
-    if (!alreadyDisposedNoop) {
-      yield* emitEvent({
-        type: "run.updated",
-        threadId: parentRun.threadId,
-        runId: parentRun.id,
-        ...(parentRun.rootNodeId === null ? {} : { nodeId: parentRun.rootNodeId }),
-        providerInstanceId: parentRun.providerInstanceId,
-        occurredAt: input.now,
-        payload: {
-          ...parentRun,
-          delegatedCompletion: nextCohort,
-        },
-      });
-    }
+    yield* emitEvent({
+      type: "run.updated",
+      threadId: parentRun.threadId,
+      runId: parentRun.id,
+      ...(parentRun.rootNodeId === null ? {} : { nodeId: parentRun.rootNodeId }),
+      providerInstanceId: parentRun.providerInstanceId,
+      occurredAt: input.now,
+      payload: {
+        ...parentRun,
+        delegatedCompletion: nextCohort,
+      },
+    });
     for (const task of tasks) {
       if (
         keptTaskIds.has(task.id) ||
@@ -4474,13 +4466,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
     if (thread.deletedAt !== null) {
-      return yield* markEarlierLifecycleRefusal(
-        new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: `Thread ${command.threadId} is deleted.`,
-        }),
-      );
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${command.threadId} is deleted.`,
+      });
     }
     const visitedAt = DateTime.make(command.visitedAt);
     if (Option.isNone(visitedAt)) {
@@ -4554,15 +4544,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
         return { entry, key, link };
       });
-      if (wake && thread.archivedAt !== null) {
-        return yield* markEarlierLifecycleRefusal(
-          new OrchestratorDispatchError({
-            commandId: command.commandId,
-            commandType: command.type,
-            cause: "The pull request watch ended or its thread settled while it was read.",
-          }),
-        );
-      }
       const inactive =
         thread.archivedAt !== null ||
         thread.settledOverride === "settled" ||
@@ -4677,14 +4658,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             now,
           });
     if (Result.isFailure(decided)) {
-      const error = new OrchestratorDispatchError({
+      return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
         cause: decided.failure,
       });
-      return yield* thread.deletedAt !== null || thread.archivedAt !== null
-        ? markEarlierLifecycleRefusal(error)
-        : error;
     }
     if (decided.success === thread) return;
     yield* emit(
@@ -4711,14 +4689,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const now = yield* DateTime.now;
     const decided = decideGuestMessageSend({ thread, guestMessageId, now });
     if (Result.isFailure(decided)) {
-      const error = new OrchestratorDispatchError({
+      return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
         cause: decided.failure,
       });
-      return yield* thread.deletedAt !== null || thread.archivedAt !== null
-        ? markEarlierLifecycleRefusal(error)
-        : error;
     }
     yield* emit(
       events,
@@ -4783,13 +4758,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
     if (thread.deletedAt !== null) {
-      return yield* markEarlierLifecycleRefusal(
-        new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: `Thread ${command.threadId} is deleted.`,
-        }),
-      );
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${command.threadId} is deleted.`,
+      });
     }
     yield* ChatReplyCommands.rejectReservedChatTag(
       command,
@@ -4813,20 +4786,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       command.type === "thread.pull-request.watch" &&
       command.watching &&
-      thread.archivedAt !== null
-    ) {
-      return yield* markEarlierLifecycleRefusal(
-        new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: `Thread ${command.threadId} is settled or archived and cannot watch pull requests.`,
-        }),
-      );
-    }
-    if (
-      command.type === "thread.pull-request.watch" &&
-      command.watching &&
-      (thread.settledOverride === "settled" || thread.settledAt !== null)
+      (thread.settledOverride === "settled" ||
+        thread.settledAt !== null ||
+        thread.archivedAt !== null)
     ) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -4939,13 +4901,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.type === "thread.pull-request.sync") &&
       thread.archivedAt !== null
     ) {
-      return yield* markEarlierLifecycleRefusal(
-        new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: `Thread ${command.threadId} is archived.`,
-        }),
-      );
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${command.threadId} is archived.`,
+      });
     }
     // Reject reorder after unpin so a raced request cannot restore a cleared pin.
     if (command.type === "thread.pin.reorder" && thread.pinnedAt == null) {
@@ -5130,12 +5090,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         return yield* reject("The thread's workspace changed. Try again.");
       }
-      if (thread.archivedAt !== null) {
-        return yield* markEarlierLifecycleRefusal(
-          reject("Only active threads outside a subagent session can change workspace."),
-        );
-      }
-      if (thread.lineage.relationshipToParent === "subagent") {
+      if (thread.archivedAt !== null || thread.lineage.relationshipToParent === "subagent") {
         return yield* reject(
           "Only active threads outside a subagent session can change workspace.",
         );
@@ -5312,15 +5267,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
     if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
-      if (thread.archivedAt !== null) {
-        return yield* markEarlierLifecycleRefusal(
-          new OrchestratorDispatchError({
-            commandId: command.commandId,
-            commandType: command.type,
-            cause: "The provider limit changed before recovery could be configured.",
-          }),
-        );
-      }
       const projection = yield* loadProjectionForCommand(
         command,
         ["runs", "runtimeRequests", "turnItems"],
@@ -5345,6 +5291,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       if (
         !Number.isFinite(resetMs) ||
+        thread.archivedAt !== null ||
         run?.id !== command.limitRecovery.runId ||
         failure?.class !== "usage_limit" ||
         failure.resetAt !== command.limitRecovery.resetAt ||
@@ -6468,7 +6415,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
     const thread = projection.thread;
-    if (thread.deletedAt !== null) return yield* markEarlierLifecycleRefusal(reject("is deleted."));
+    if (thread.deletedAt !== null) return yield* reject("is deleted.");
     if (threadHasUnfinishedWork(projection)) {
       return yield* reject("still has work in progress. Finish or stop it first.");
     }
@@ -6602,13 +6549,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Read under the source's lock; validate the modes copied here, not an earlier read.
     yield* refuseAboveDispatchModeLimit(command, command.sourceThreadId, sourceProjection.thread);
     if (sourceProjection.thread.deletedAt !== null) {
-      return yield* markEarlierLifecycleRefusal(
-        new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: `Thread ${command.sourceThreadId} was deleted.`,
-        }),
-      );
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${command.sourceThreadId} was deleted.`,
+      });
     }
     if (
       command.sideChat === true &&
@@ -6760,22 +6705,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     if (sourceProjection.thread.deletedAt !== null) {
-      return yield* markEarlierLifecycleRefusal(
-        new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: `Thread ${command.sourceThreadId} was deleted.`,
-        }),
-      );
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${command.sourceThreadId} was deleted.`,
+      });
     }
     if (targetProjection.thread.deletedAt !== null || targetProjection.thread.archivedAt !== null) {
-      return yield* markEarlierLifecycleRefusal(
-        new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: `Thread ${command.targetThreadId} is archived or deleted.`,
-        }),
-      );
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${command.targetThreadId} is archived or deleted.`,
+      });
     }
     // Queued runs cannot consume merge-back context. Refuse under the target's
     // command lock before a pending transfer can block its ordinary messages.
@@ -7865,15 +7806,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection = yield* getProjectionWithPendingEvents(command.threadId, events);
     }
     if (command.manualContinuationOfRunId !== undefined) {
-      if (projection.thread.deletedAt !== null || projection.thread.archivedAt !== null) {
-        return yield* markEarlierLifecycleRefusal(
-          new OrchestratorDispatchError({
-            commandId: command.commandId,
-            commandType: command.type,
-            cause: "This thread can no longer be resumed from that run.",
-          }),
-        );
-      }
       const source = projection.runs.find((run) => run.id === command.manualContinuationOfRunId);
       const limited = latestRootProviderFailure(source ?? null, projection.turnItems);
       if (
@@ -7882,6 +7814,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (source.status !== "interrupted" &&
           !(source.status === "failed" && limited?.class === "usage_limit")) ||
         latestExecutedRun(projection.runs)?.id !== source.id ||
+        projection.thread.archivedAt !== null ||
+        projection.thread.deletedAt !== null ||
         projection.runtimeRequests.some((request) => request.status === "pending")
       ) {
         return yield* new OrchestratorDispatchError({
@@ -11135,13 +11069,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
         );
       if (thread.deletedAt !== null) {
-        return yield* markEarlierLifecycleRefusal(
-          new OrchestratorDispatchError({
-            commandId: command.commandId,
-            commandType: command.type,
-            cause: `Thread ${thread.id} is deleted.`,
-          }),
-        );
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Thread ${thread.id} is deleted.`,
+        });
       }
       if (thread.linkOrigin === undefined || thread.linkOrigin.adopted === true) return;
       const now = yield* DateTime.now;
@@ -11178,9 +11110,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandType: command.type,
           cause,
         });
-      if (thread.deletedAt !== null) {
-        return yield* markEarlierLifecycleRefusal(reject(`Thread ${thread.id} is deleted.`));
-      }
+      if (thread.deletedAt !== null) return yield* reject(`Thread ${thread.id} is deleted.`);
       const current = thread.handoff?.state ?? null;
       if (current !== command.expected) {
         return yield* reject(
@@ -12930,13 +12860,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       { turnItemTypes: ["user_message"], messageRoles: ["user"], omitSettledLeafNodes: true },
     );
     if (projection.thread.archivedAt !== null || projection.thread.deletedAt !== null) {
-      return yield* markEarlierLifecycleRefusal(
-        new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: `Thread ${command.threadId} is not active.`,
-        }),
-      );
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${command.threadId} is not active.`,
+      });
     }
     const queuedRun = projection.runs.find((candidate) => candidate.id === command.queuedRunId);
     if (queuedRun === undefined || queuedRun.status !== "queued") {
@@ -13885,15 +13813,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         candidate.status === "failed" &&
         candidate.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
     );
-    if (projection.thread.deletedAt !== null || projection.thread.archivedAt !== null) {
-      return yield* markEarlierLifecycleRefusal(
-        new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: `Run ${command.runId} has no workspace preparation to retry.`,
-        }),
-      );
-    }
     if (
       state === null ||
       state.run.workspacePreparation === undefined ||
@@ -13901,7 +13820,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? state.run.workspacePreparation.type !== "worktree" ||
           state.run.startedAt !== null ||
           state.preparationItem.status !== "interrupted"
-        : failureItem === undefined)
+        : failureItem === undefined) ||
+      projection.thread.archivedAt !== null ||
+      projection.thread.deletedAt !== null
     ) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -15670,13 +15591,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         { turnItemTypes: [], messageRoles: ["user"] },
       );
       if (projection.thread.deletedAt !== null) {
-        return yield* markEarlierLifecycleRefusal(
-          new OrchestratorDispatchError({
-            commandId: command.commandId,
-            commandType: command.type,
-            cause: `Thread ${command.threadId} is deleted.`,
-          }),
-        );
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Thread ${command.threadId} is deleted.`,
+        });
       }
       const providerThread = projection.providerThreads.find(
         (candidate) => candidate.id === projection.thread.activeProviderThreadId,
@@ -17277,13 +17196,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           includeLatestExecutedRun: true,
         });
         if (thread.archivedAt !== null || thread.deletedAt !== null) {
-          return yield* markEarlierLifecycleRefusal(
-            new OrchestratorDispatchError({
-              commandId: command.commandId,
-              commandType: command.type,
-              cause: `Thread ${command.threadId} is not active.`,
-            }),
-          );
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Thread ${command.threadId} is not active.`,
+          });
         }
         const queued = runs.filter((run) => run.status === "queued");
         const { messages } = yield* loadProjectionForCommand(command, ["messages"], {
@@ -17714,7 +17631,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               rejectedAt,
               targetThreadIds,
               allowedOnSealed,
-              earlierLifecycleRefusal: isEarlierLifecycleRefusal(cause),
+              archivedLifecycleThreadIds: archivedLifecycleTargetThreadIds(command),
               error:
                 userFacingDispatchErrorMessage(cause) ??
                 (cause instanceof Error ? cause.message : String(cause)),
@@ -17746,8 +17663,51 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
-    const isZeroEventNoop =
-      plan.events.length === 0 && plan.effects.length === 0 && cancelledTask === undefined;
+    if (plan.events.length === 0 && plan.effects.length === 0 && cancelledTask === undefined) {
+      // A settle that ended nothing still records its receipt: a replayed Stop
+      // effect then finds it instead of settling work that appeared since.
+      const { resultSequence, inserted } = yield* Effect.gen(function* () {
+        const sequence = yield* eventSink.latestSequence({ threadId: commandThreadId(command) });
+        const inserted = yield* commandReceipts.insertIfAbsent({
+          commandId: command.commandId,
+          threadId: commandThreadId(command),
+          commandType: command.type,
+          acceptedAt: yield* DateTime.now,
+          resultSequence: sequence,
+          status: "accepted",
+          error: null,
+        });
+        return { resultSequence: sequence, inserted };
+      }).pipe(
+        withSealedNoopCommandGate(sql, targetThreadIds, allowedOnSealed),
+        Effect.mapError(
+          (cause) =>
+            unwrapPrunedWorkerHistoryError(cause) ??
+            new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause,
+            }),
+        ),
+      );
+      if (!inserted) {
+        const receipt = yield* mapDispatchError(command)(
+          commandReceipts.getByCommandId(command.commandId),
+        );
+        if (Option.isNone(receipt)) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "Conflicting receipt is not a thread command receipt.",
+          });
+        }
+        return yield* replayCommandReceipt(command, receipt.value);
+      }
+      return {
+        sequence: resultSequence,
+        storedEvents: [],
+      } satisfies OrchestratorV2DispatchResult;
+    }
     const acceptedAt = plan.events.at(-1)?.occurredAt ?? (yield* DateTime.now);
     const committed = yield* eventSink
       .commitCommand({
@@ -17806,13 +17766,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         receiptThreadId: committed.receipt.threadId,
         commandThreadId: commandThreadId(command),
       });
-    }
-    if (isZeroEventNoop) {
-      return {
-        sequence: committed.receipt.resultSequence,
-        storedEvents: committed.storedEvents,
-        ...(committed.committed ? {} : { replayed: true as const }),
-      } satisfies OrchestratorV2DispatchResult;
     }
     if (
       command.type === "queue.resume" ||

@@ -17,6 +17,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import type * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import type * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
+import type * as EventSink from "../../orchestration-v2/EventSink.ts";
+import { shouldSkipIdleOnlyWorktreeRestoreEffect } from "../threadSend/threadSend.ts";
 
 export interface PrunedWorkerRecord {
   readonly threadId: ThreadId;
@@ -50,9 +52,9 @@ export class PrunedWorkerHistoryError extends Schema.TaggedError<PrunedWorkerHis
 export const isOrchestratorWorkerHistoryPrunedError = Schema.is(
   OrchestratorWorkerHistoryPrunedError,
 );
-export const isPrunedWorkerHistoryError = Schema.is(PrunedWorkerHistoryError);
+const isPrunedWorkerHistoryError = Schema.is(PrunedWorkerHistoryError);
 
-export function toOrchestratorWorkerHistoryPrunedError(
+function toOrchestratorWorkerHistoryPrunedError(
   error: PrunedWorkerRecord,
 ): OrchestratorWorkerHistoryPrunedError {
   return new OrchestratorWorkerHistoryPrunedError({
@@ -79,16 +81,9 @@ export function unwrapPrunedWorkerHistoryError(
   return undefined;
 }
 
-const earlierLifecycleRefusalErrors = new WeakSet<object>();
-
-export function markEarlierLifecycleRefusal<E extends object>(error: E): E {
-  earlierLifecycleRefusalErrors.add(error);
-  return error;
-}
-
-export function isEarlierLifecycleRefusal(error: unknown): boolean {
-  return Predicate.isObject(error) && earlierLifecycleRefusalErrors.has(error);
-}
+export const ignorePrunedWorkerHistoryError = <A, E extends { readonly _tag: string }, R>(
+  effect: Effect.Effect<A, E | OrchestratorWorkerHistoryPrunedError, R>,
+) => effect.pipe(Effect.catchTags({ OrchestratorWorkerHistoryPrunedError: () => Effect.void }));
 
 const encodeAppThreadJson = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2AppThreadJson),
@@ -134,6 +129,8 @@ function parseJsonRecord(raw: string): Record<string, unknown> | null {
   }
 }
 
+const sqlClientsWithPrunedLedger = new WeakSet<SqlClient.SqlClient>();
+
 export const ensureSealedWorkerThreadsSchema = Effect.fn("SealedWorkerThreads.ensureSchema")(
   function* (sql: SqlClient.SqlClient) {
     yield* sql`
@@ -142,6 +139,7 @@ export const ensureSealedWorkerThreadsSchema = Effect.fn("SealedWorkerThreads.en
       pruned_at TEXT NOT NULL
     ) WITHOUT ROWID
   `;
+    sqlClientsWithPrunedLedger.add(sql);
 
     const threadsTable = yield* sql`
     SELECT 1 FROM sqlite_schema
@@ -187,10 +185,29 @@ export const ensureSealedWorkerThreadsSchema = Effect.fn("SealedWorkerThreads.en
 );
 
 export const hasPrunedWorkerLedgerTable = (sql: SqlClient.SqlClient) =>
-  sql`
-    SELECT 1 FROM sqlite_schema
-    WHERE type = 'table' AND name = 'fork_pruned_worker_threads'
-  `.pipe(Effect.map((rows) => rows.length > 0));
+  sqlClientsWithPrunedLedger.has(sql)
+    ? Effect.succeed(true)
+    : sql`
+        SELECT 1 FROM sqlite_schema
+        WHERE type = 'table' AND name = 'fork_pruned_worker_threads'
+      `.pipe(
+        Effect.map((rows) => {
+          const exists = rows.length > 0;
+          if (exists) sqlClientsWithPrunedLedger.add(sql);
+          return exists;
+        }),
+      );
+
+export const runtimeExcludePrunedBindingFragment = (sql: SqlClient.SqlClient, kind: string) =>
+  kind === "runtime"
+    ? hasPrunedWorkerLedgerTable(sql).pipe(
+        Effect.map((has) =>
+          has
+            ? sql`AND NOT EXISTS (SELECT 1 FROM fork_pruned_worker_threads AS pruned WHERE pruned.thread_id = bindings.thread_id)`
+            : sql``,
+        ),
+      )
+    : Effect.succeed(sql``);
 
 export const getPrunedWorkerRecord = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
@@ -244,7 +261,7 @@ const findFirstPrunedWorkerRecord = Effect.fnUntraced(function* (
   return null;
 });
 
-export const assertNotPrunedWorker = Effect.fnUntraced(function* (
+const assertNotPrunedWorker = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   threadId: ThreadId,
 ): Effect.fn.Return<void, OrchestratorWorkerHistoryPrunedError> {
@@ -297,6 +314,72 @@ const getPrunedWorkerRecordIfSqlAvailable = (
           ),
     ),
   );
+
+export const isPrunedWorkerReadOnly = (
+  sql: SqlClient.SqlClient | undefined,
+  threadId: ThreadId | string,
+): Effect.Effect<boolean> =>
+  sql === undefined
+    ? Effect.succeed(false)
+    : getPrunedWorkerRecord(sql, threadId).pipe(
+        NodeSqliteClient.readOnly,
+        Effect.map((record) => record !== null),
+        Effect.orElseSucceed(() => false),
+      );
+
+export const assertThreadNotSealed = <E>(
+  service: object | undefined,
+  threadId: ThreadId | string,
+  mapError: (message: string) => E,
+): Effect.Effect<void, E> =>
+  getPrunedWorkerRecordForService(service, threadId).pipe(
+    Effect.flatMap((sealed) =>
+      sealed === null
+        ? Effect.void
+        : Effect.fail(mapError(toOrchestratorWorkerHistoryPrunedError(sealed).message)),
+    ),
+  );
+
+export const assertMcpRemoteToolCallerNotSealed = <E>(
+  toolName: string,
+  callerThreadId: ThreadId | undefined,
+  service: object | undefined,
+  mapError: (message: string) => E,
+): Effect.Effect<void, E> =>
+  toolName === "t3_thread_send" && callerThreadId !== undefined
+    ? assertThreadNotSealed(service, callerThreadId, mapError)
+    : Effect.void;
+
+export function archivedLifecycleTargetThreadIds(
+  command: OrchestrationV2ServerCommand,
+): ReadonlyArray<ThreadId> {
+  switch (command.type) {
+    case "queued-message.promote-to-steer":
+    case "queued-run.start":
+    case "queue.resume":
+    case "prepared-run.retry":
+    case "thread.workspace.move":
+    case "thread.guest-share.open":
+    case "thread.guest-share.redeem":
+    case "thread.guest-message.submit":
+    case "thread.guest-message.dismiss":
+      return [command.threadId];
+    case "message.dispatch":
+      return command.manualContinuationOfRunId !== undefined || command.guestMessageId !== undefined
+        ? [command.threadId]
+        : [];
+    case "thread.merge_back":
+      return [command.targetThreadId];
+    case "thread.pull-request.watch":
+      return command.watching ? [command.threadId] : [];
+    case "thread.pull-request-watch.sync":
+      return command.wake !== undefined ? [command.threadId] : [];
+    case "thread.metadata.update":
+      return command.limitRecovery != null ? [command.threadId] : [];
+    default:
+      return [];
+  }
+}
 
 export function commandTargetThreadIds(
   command: OrchestrationV2ServerCommand,
@@ -546,37 +629,108 @@ const checkThreadCreatedAncestry = Effect.fnUntraced(function* (
   }
 });
 
+const hasEarlierLifecycleBlock = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  targetThreadIds: ReadonlyArray<ThreadId>,
+  archivedLifecycleThreadIds: ReadonlyArray<ThreadId>,
+) {
+  const uniqueTargets = [...new Set(targetThreadIds)];
+  if (uniqueTargets.length > 0) {
+    const deleted = yield* sql`
+      SELECT 1
+      FROM orchestration_v2_projection_threads
+      WHERE thread_id IN ${sql.in(uniqueTargets)}
+        AND deleted_at IS NOT NULL
+      LIMIT 1
+    `;
+    if (deleted.length > 0) return true;
+  }
+  const uniqueArchived = [...new Set(archivedLifecycleThreadIds)];
+  if (uniqueArchived.length > 0) {
+    const archived = yield* sql`
+      SELECT 1
+      FROM orchestration_v2_projection_threads
+      WHERE thread_id IN ${sql.in(uniqueArchived)}
+        AND archived_at IS NOT NULL
+      LIMIT 1
+    `;
+    if (archived.length > 0) return true;
+  }
+  return false;
+});
+
 /** Unconditional command-level gate run inside EventSink.commitCommand's BEGIN IMMEDIATE transaction. */
 export const assertSealedCommandGate = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   targetThreadIds: ReadonlyArray<ThreadId>,
-  allowedOnSealed: boolean,
+  allowedOnSealed: boolean | undefined,
+  commandType?: string,
 ) {
-  if (allowedOnSealed) return;
+  if (allowedOnSealed ?? commandType === "thread.delete") return;
   const sealed = yield* findFirstPrunedWorkerRecord(sql, targetThreadIds);
   if (sealed !== null) {
     return yield* new PrunedWorkerHistoryError(sealed);
   }
 });
 
+/** Transactional gate wrapping Orchestrator's zero-event noop receipt write inside BEGIN IMMEDIATE. */
+export const withSealedNoopCommandGate =
+  (
+    sql: SqlClient.SqlClient | undefined,
+    targetThreadIds: ReadonlyArray<ThreadId>,
+    allowedOnSealed: boolean,
+  ) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    sql === undefined
+      ? effect
+      : sql.withTransaction(
+          assertSealedCommandGate(sql, targetThreadIds, allowedOnSealed).pipe(
+            Effect.andThen(effect),
+          ),
+        );
+
+/** Unwraps PrunedWorkerHistoryError preserved on EventSinkWriteError.cause and attaches sql to the sink. */
+export function wrapEventSinkWithSealedErrors(
+  service: EventSink.EventSinkV2Shape,
+  sql: SqlClient.SqlClient,
+): EventSink.EventSinkV2Shape {
+  const unwrap = <A, R>(
+    effect: Effect.Effect<A, EventSink.EventSinkV2Error, R>,
+  ): Effect.Effect<A, EventSink.EventSinkV2Error, R> =>
+    effect.pipe(
+      Effect.mapError((error) =>
+        error._tag === "EventSinkWriteError" && isPrunedWorkerHistoryError(error.cause)
+          ? error.cause
+          : error,
+      ),
+    );
+  const wrapped: EventSink.EventSinkV2Shape = {
+    ...service,
+    write: (input) => unwrap(service.write(input)),
+    writeWithEffects: (input) => unwrap(service.writeWithEffects(input)),
+    writeIfRunCurrent: (input) => unwrap(service.writeIfRunCurrent(input)),
+    writeIfProviderThreadOwner: (input) => unwrap(service.writeIfProviderThreadOwner(input)),
+    writeIfProviderThreadUnchanged: (input) =>
+      unwrap(service.writeIfProviderThreadUnchanged(input)),
+    writeIfTurnItemUnchanged: (input) => unwrap(service.writeIfTurnItemUnchanged(input)),
+    writeIfSubagentUnchanged: (input) => unwrap(service.writeIfSubagentUnchanged(input)),
+    commitCommand: (input) => unwrap(service.commitCommand(input)),
+    commitRejectedCommand: (input) => unwrap(service.commitRejectedCommand(input)),
+  };
+  return attachSqlClient(wrapped, sql);
+}
+
 /** Transactional gate inside EventSink.commitRejectedCommand (preserving deleted/archived ahead of Sealed). */
 export const assertSealedRejectedCommandGate = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   targetThreadIds: ReadonlyArray<ThreadId>,
   allowedOnSealed: boolean,
-  earlierLifecycleRefusal: boolean,
+  archivedLifecycleThreadIds: ReadonlyArray<ThreadId> = [],
 ) {
-  if (allowedOnSealed || earlierLifecycleRefusal) return;
+  if (allowedOnSealed) return;
   const sealed = yield* findFirstPrunedWorkerRecord(sql, targetThreadIds);
   if (sealed === null) return;
-  const deleted = yield* sql`
-    SELECT 1
-    FROM orchestration_v2_projection_threads
-    WHERE thread_id IN ${sql.in([...new Set(targetThreadIds)])}
-      AND deleted_at IS NOT NULL
-    LIMIT 1
-  `;
-  if (deleted.length > 0) return;
+  if (yield* hasEarlierLifecycleBlock(sql, targetThreadIds, archivedLifecycleThreadIds)) return;
   return yield* new PrunedWorkerHistoryError(sealed);
 });
 
@@ -882,14 +1036,13 @@ export const readReceiptWithSealedGuard = Effect.fnUntraced(function* (
           return yield* toOrchestratorWorkerHistoryPrunedError(sealed);
         }
         // Keep deleted/archived earlier-lifecycle rejections ahead of Sealed on replay.
-        const lifecycle = yield* sql`
-          SELECT 1
-          FROM orchestration_v2_projection_threads
-          WHERE thread_id IN ${sql.in([...new Set(targetThreadIds)])}
-            AND (deleted_at IS NOT NULL OR archived_at IS NOT NULL)
-          LIMIT 1
-        `;
-        if (lifecycle.length === 0) {
+        if (
+          !(yield* hasEarlierLifecycleBlock(
+            sql,
+            targetThreadIds,
+            archivedLifecycleTargetThreadIds(command),
+          ))
+        ) {
           return yield* toOrchestratorWorkerHistoryPrunedError(sealed);
         }
         return existingReceipt;
@@ -931,6 +1084,109 @@ export const checkSealedBeforeAttachments = Effect.fnUntraced(function* (
   const sealed = yield* check;
   if (sealed !== null) {
     return yield* toOrchestratorWorkerHistoryPrunedError(sealed);
+  }
+});
+
+export const assertDispatchTargetNotSealed = (
+  sql: SqlClient.SqlClient | undefined,
+  command: OrchestrationV2ServerCommand,
+): Effect.Effect<void, OrchestratorWorkerHistoryPrunedError> => {
+  if (sql === undefined) return Effect.void;
+  const targetThreadId = (() => {
+    switch (command.type) {
+      case "thread.metadata.update":
+        return command.continuation === undefined ? null : command.threadId;
+      case "message.dispatch":
+        return command.idleOnly === true ? null : command.threadId;
+      case "delegated_task.request":
+        return command.parentThreadId;
+      case "prepared-run.release":
+      case "prepared-run.retry":
+        return command.threadId;
+      default:
+        return null;
+    }
+  })();
+  if (targetThreadId === null) return Effect.void;
+  return Effect.gen(function* () {
+    const rows = yield* sql<{
+      readonly deleted_at: string | null;
+      readonly archived_at: string | null;
+    }>`
+      SELECT deleted_at, archived_at
+      FROM orchestration_v2_projection_threads
+      WHERE thread_id = ${targetThreadId}
+      LIMIT 1
+    `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.orElseSucceed(() => []),
+    );
+    const row = rows[0];
+    if (row === undefined || row.deleted_at !== null || row.archived_at !== null) {
+      return;
+    }
+    yield* assertNotPrunedWorker(sql, targetThreadId);
+  });
+};
+
+export const assertSendTargetNotSealed = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient | undefined,
+  input: Parameters<typeof shouldSkipIdleOnlyWorktreeRestoreEffect>[0] & {
+    readonly threadId: ThreadId;
+  },
+  idleOnlyTarget: Parameters<typeof shouldSkipIdleOnlyWorktreeRestoreEffect>[1],
+  serverSettings: Parameters<typeof shouldSkipIdleOnlyWorktreeRestoreEffect>[2],
+): Effect.fn.Return<void, OrchestratorWorkerHistoryPrunedError> {
+  if (sql === undefined) return;
+  if (
+    input.idleOnly === true &&
+    (yield* shouldSkipIdleOnlyWorktreeRestoreEffect(input, idleOnlyTarget, serverSettings))
+  ) {
+    return;
+  }
+  yield* assertNotPrunedWorker(sql, input.threadId);
+});
+
+function isUnchangedDisabledSealedTask(input: {
+  readonly enabled: boolean;
+  readonly existingThreadId: string | null | undefined;
+  readonly effectiveThreadId: string;
+  readonly existingLastRunStatus: string | undefined;
+}): boolean {
+  return (
+    !input.enabled &&
+    input.existingThreadId === input.effectiveThreadId &&
+    input.existingLastRunStatus !== "running"
+  );
+}
+
+/** Pre-check Sealed worker before consuming a one-time webhook secretRef in ScheduledTaskService.save. */
+export const precheckScheduledTaskSaveSeal = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  input: {
+    readonly threadId: string | null;
+    readonly enabled: boolean;
+    readonly existingTask: {
+      readonly threadId: string | null;
+      readonly lastRunStatus: string;
+    } | null;
+  },
+): Effect.fn.Return<void, string> {
+  if (input.threadId === null) return;
+  const sealed = yield* getPrunedWorkerRecord(sql, input.threadId).pipe(
+    NodeSqliteClient.readOnly,
+    Effect.orElseSucceed(() => null),
+  );
+  if (sealed === null) return;
+  if (
+    !isUnchangedDisabledSealedTask({
+      enabled: input.enabled,
+      existingThreadId: input.existingTask?.threadId,
+      effectiveThreadId: input.threadId,
+      existingLastRunStatus: input.existingTask?.lastRunStatus,
+    })
+  ) {
+    return yield* Effect.fail(toOrchestratorWorkerHistoryPrunedError(sealed).message);
   }
 });
 
@@ -985,12 +1241,91 @@ export const assertScheduledTaskUpsertAllowed = Effect.fnUntraced(function* (
   const sealed = yield* getPrunedWorkerRecord(sql, effectiveThreadId).pipe(Effect.orDie);
   if (sealed === null) return;
 
-  const unchangedDisabled =
-    !input.enabled &&
-    existing !== undefined &&
-    existing.thread_id === effectiveThreadId &&
-    existing.last_run_status !== "running";
-  if (!unchangedDisabled) {
+  if (
+    !isUnchangedDisabledSealedTask({
+      enabled: input.enabled,
+      existingThreadId: existing?.thread_id,
+      effectiveThreadId,
+      existingLastRunStatus: existing?.last_run_status,
+    })
+  ) {
     return yield* Effect.fail(toOrchestratorWorkerHistoryPrunedError(sealed).message);
   }
 });
+
+export const withScheduledTaskUpsertSealGuard =
+  <E2>(
+    sql: SqlClient.SqlClient,
+    input: Parameters<typeof assertScheduledTaskUpsertAllowed>[1],
+    mapSealError: (message: string) => E2,
+    mapTxError: (cause: unknown) => E2,
+  ) =>
+  <A, E, R>(write: Effect.Effect<A, E, R>): Effect.Effect<A, E2, R> =>
+    sql
+      .withTransaction(
+        assertScheduledTaskUpsertAllowed(sql, input).pipe(
+          Effect.mapError(mapSealError),
+          Effect.andThen(write),
+        ),
+      )
+      .pipe(Effect.mapError(mapTxError));
+
+export const withScheduledTaskSetEnabledSealGuard =
+  <E2>(
+    sql: SqlClient.SqlClient,
+    taskId: string,
+    enabled: boolean,
+    mapSealError: (message: string) => E2,
+    mapTxError: (cause: unknown) => E2,
+  ) =>
+  <A, E, R>(
+    update: Effect.Effect<ReadonlyArray<A>, E, R>,
+  ): Effect.Effect<ReadonlyArray<A>, E2, R> =>
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const currentRows = yield* sql<{ readonly thread_id: string | null }>`
+            SELECT thread_id FROM scheduled_tasks WHERE task_id = ${taskId} LIMIT 1
+          `;
+          const currentRow = currentRows[0];
+          if (currentRow === undefined) return [] as ReadonlyArray<A>;
+          if (enabled && currentRow.thread_id !== null) {
+            const sealed = yield* getPrunedWorkerRecord(sql, currentRow.thread_id);
+            if (sealed !== null) {
+              return yield* Effect.fail(
+                mapSealError(toOrchestratorWorkerHistoryPrunedError(sealed).message),
+              );
+            }
+          }
+          return yield* update;
+        }),
+      )
+      .pipe(Effect.mapError(mapTxError));
+
+export const withScheduledTaskMarkRunningSealGuard =
+  <E2>(
+    sql: SqlClient.SqlClient,
+    taskId: string,
+    mapSealError: (message: string) => E2,
+    mapTxError: (cause: unknown) => E2,
+  ) =>
+  <A, E, R>(update: Effect.Effect<A, E, R>): Effect.Effect<A, E2, R> =>
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const existingRows = yield* sql<{ readonly thread_id: string | null }>`
+            SELECT thread_id FROM scheduled_tasks WHERE task_id = ${taskId} LIMIT 1
+          `;
+          const existingRow = existingRows[0];
+          if (existingRow !== undefined && existingRow.thread_id !== null) {
+            const sealed = yield* getPrunedWorkerRecord(sql, existingRow.thread_id);
+            if (sealed !== null) {
+              return yield* Effect.fail(
+                mapSealError(toOrchestratorWorkerHistoryPrunedError(sealed).message),
+              );
+            }
+          }
+          return yield* update;
+        }),
+      )
+      .pipe(Effect.mapError(mapTxError));

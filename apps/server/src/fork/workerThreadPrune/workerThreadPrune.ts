@@ -8,7 +8,6 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { PROJECTION_RECOVERY_PREDICATES } from "../../orchestration-v2/ProjectionStore.ts";
 import { holdServerOwnershipLock, isServerOwnershipHeld } from "../../serverOwnership.ts";
 import {
   clearPersistedServerRuntimeState,
@@ -20,6 +19,28 @@ import {
   getPrunedWorkerRecord,
   hasPrunedWorkerLedgerTable,
 } from "./sealedWorkerThreads.ts";
+
+const PROJECTION_RECOVERY_PREDICATES = {
+  activeRunStatuses: ["preparing", "starting", "running", "waiting"] as const,
+  terminalRunStatuses: ["completed", "interrupted", "failed", "cancelled", "rolled_back"] as const,
+  unreadSteerRunStatuses: ["completed", "interrupted", "failed", "cancelled"] as const,
+  unreadSteerInputIntents: ["steer", "promoted_queued_to_steer"] as const,
+  activeBackgroundTurnItemTypes: ["command_execution", "dynamic_tool", "subagent"] as const,
+  activeBackgroundTurnItemStatuses: ["pending", "running", "waiting"] as const,
+  liveNodeStatuses: ["pending", "starting", "running", "waiting"] as const,
+  delegatedCompletionDeliverySql:
+    "CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$.delegatedCompletion.delivery') = 'object' ELSE 0 END",
+  pendingProviderThreadSql: (alias = "") => {
+    const prefix = alias === "" ? "" : `${alias}.`;
+    return `(${prefix}status = 'active' OR CASE WHEN json_valid(${prefix}payload_json) THEN json_array_length(${prefix}payload_json, '$.pendingBackgroundTasks') > 0 ELSE 0 END)`;
+  },
+  subagentResultChildSql: (alias: string) =>
+    `CASE WHEN json_valid(${alias}.payload_json) THEN json_extract(${alias}.payload_json, '$.lineage.relationshipToParent') = 'subagent' AND json_extract(${alias}.payload_json, '$.lineage.parentThreadId') IS NOT NULL AND json_extract(${alias}.payload_json, '$.forkedFrom.type') = 'node' ELSE 0 END`,
+  nonTerminalSessionOrExtensionSql: (alias: string) =>
+    `(${alias}.status NOT IN ('stopped', 'error') OR (${alias}.status = 'error' AND CASE WHEN json_valid(${alias}.payload_json) THEN json_array_length(${alias}.payload_json, '$.extensionStatuses') > 0 ELSE 0 END))`,
+  openRemoteDelegationSql:
+    "origin = 'app_owned' AND child_thread_id IS NULL AND json_type(payload_json, '$.remoteChild') = 'object' AND (json_type(payload_json, '$.result') = 'null' OR (json_extract(payload_json, '$.status') IN ('cancelled', 'interrupted') AND json_type(payload_json, '$.remoteChild.stoppedThere') IS NOT 'true') OR json_type(payload_json, '$.remoteChild.stoppedThere') = 'false')",
+} as const;
 
 export const DEFAULT_WORKER_THREAD_IDLE_DAYS = 7;
 // SQLite's busy handler sleeps up to 100 ms between tries, so a writer that waits on one

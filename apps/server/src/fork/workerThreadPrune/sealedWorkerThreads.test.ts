@@ -342,14 +342,14 @@ describe("fork/workerThreadPrune/sealedWorkerThreads", () => {
 
         // 5. Cross-thread receipt collision on Sealed target still returns PrunedWorkerHistoryError (ahead of !reserved).
         const sharedCmdId = CommandId.make("cmd:cross-thread-collision");
-        yield* sink.commitCommand({
+        yield* receipts.insertIfAbsent({
           commandId: sharedCmdId,
           threadId: ThreadId.make("parent:root"),
           commandType: "thread.visit",
           acceptedAt: at(NOW),
-          events: [],
-          effects: [],
-          allowedOnSealed: true,
+          resultSequence: 1,
+          status: "accepted",
+          error: null,
         });
         const collisionErr = yield* sink
           .commitCommand({
@@ -538,7 +538,7 @@ describe("fork/workerThreadPrune/sealedWorkerThreads", () => {
           .pipe(Effect.flip);
         assert.instanceOf(badMetaErr, PrunedWorkerHistoryError);
 
-        // 9. commitRejectedCommand throws PrunedWorkerHistoryError (no receipt) unless earlierLifecycleRefusal=true or concurrently deleted.
+        // 9. commitRejectedCommand throws PrunedWorkerHistoryError (no receipt) unless target is archived (for archived-refusing commands) or deleted.
         const rejNoReceiptId = CommandId.make("cmd:rej-sealed");
         const rejErr = yield* sink
           .commitRejectedCommand({
@@ -548,11 +548,34 @@ describe("fork/workerThreadPrune/sealedWorkerThreads", () => {
             rejectedAt: at(NOW),
             error: "some content error",
             allowedOnSealed: false,
-            earlierLifecycleRefusal: false,
+            archivedLifecycleThreadIds: [workerId],
           })
           .pipe(Effect.flip);
         assert.instanceOf(rejErr, PrunedWorkerHistoryError);
         assert.isTrue(Option.isNone(yield* receipts.getByCommandId(rejNoReceiptId)));
+
+        yield* sink.commitCommand({
+          commandId: CommandId.make("cmd:archive-sealed-for-rej"),
+          threadId: workerId,
+          commandType: "thread.archive",
+          acceptedAt: at(NOW),
+          allowedOnSealed: true,
+          events: [
+            {
+              id: EventId.make("ev:archive-sealed-for-rej"),
+              type: "thread.archived",
+              threadId: workerId,
+              occurredAt: at(NOW),
+              payload: {
+                ...currentThread,
+                title: "Renamed Worker",
+                archivedAt: at(NOW),
+                updatedAt: at(NOW),
+              },
+            },
+          ],
+          effects: [],
+        });
 
         const rejLifecycleId = CommandId.make("cmd:rej-lifecycle");
         const lifecycleReceipt = yield* sink.commitRejectedCommand({
@@ -562,17 +585,31 @@ describe("fork/workerThreadPrune/sealedWorkerThreads", () => {
           rejectedAt: at(NOW),
           error: "archived",
           allowedOnSealed: false,
-          earlierLifecycleRefusal: true,
+          archivedLifecycleThreadIds: [workerId],
         });
         assert.strictEqual(lifecycleReceipt.status, "rejected");
 
-        // 10. Soft-deleting a sealed worker succeeds AND preserves its seal in fork_pruned_worker_threads.
+        const rejForkArchivedId = CommandId.make("cmd:rej-fork-archived-sealed");
+        const rejForkArchivedErr = yield* sink
+          .commitRejectedCommand({
+            commandId: rejForkArchivedId,
+            threadId: workerId,
+            commandType: "thread.fork",
+            rejectedAt: at(NOW),
+            error: "missing pruned node",
+            allowedOnSealed: false,
+            archivedLifecycleThreadIds: [],
+          })
+          .pipe(Effect.flip);
+        assert.instanceOf(rejForkArchivedErr, PrunedWorkerHistoryError);
+        assert.isTrue(Option.isNone(yield* receipts.getByCommandId(rejForkArchivedId)));
+
+        // 10. Soft-deleting a sealed worker succeeds (defaulting thread.delete allowedOnSealed) AND preserves its seal in fork_pruned_worker_threads.
         yield* sink.commitCommand({
           commandId: CommandId.make("cmd:soft-delete-sealed"),
           threadId: workerId,
           commandType: "thread.delete",
           acceptedAt: at(NOW),
-          allowedOnSealed: true,
           events: [
             {
               id: EventId.make("ev:delete-sealed"),
@@ -582,6 +619,7 @@ describe("fork/workerThreadPrune/sealedWorkerThreads", () => {
               payload: {
                 ...currentThread,
                 title: "Renamed Worker",
+                archivedAt: at(NOW),
                 deletedAt: at(NOW),
                 updatedAt: at(NOW),
               },
