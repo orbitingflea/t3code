@@ -84,6 +84,10 @@ import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import {
+  probeSessionIdlePinState,
+  resolveIdlePinSinceMs,
+} from "../fork/acpIdlePinning/sessionIdlePin.ts";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import {
   endOrphanedNativeSubagent,
@@ -1789,7 +1793,10 @@ export const layerWithOptions = (
           }
           // Capture runtime identity before yielding; replacements can reuse the session id.
           const probedRuntime = entry.runtime;
+          // Probe idlePinState before hasPendingBackgroundWork to pair with adapter exit handoff.
+          const idlePin = yield* probeSessionIdlePinState(probedRuntime);
           const hasPendingWork =
+            idlePin.active ||
             (probedRuntime.hasPendingBackgroundWork === undefined
               ? false
               : yield* probedRuntime.hasPendingBackgroundWork.pipe(
@@ -1805,7 +1812,11 @@ export const layerWithOptions = (
             );
           if (hasPendingWork) {
             const now = yield* Clock.currentTimeMillis;
-            const pinnedSinceMs = entry.pinnedSinceMs ?? now;
+            const pinnedSinceMs = resolveIdlePinSinceMs({
+              entryPinnedSinceMs: entry.pinnedSinceMs,
+              idlePin,
+              now,
+            });
             if (now - pinnedSinceMs < maxIdlePinMs) {
               const shouldContinuePin = yield* Ref.modify(sessions, (latest) => {
                 const latestEntry = latest.get(key);
