@@ -686,8 +686,6 @@ export interface AcpAdapterV2Flavor {
     request: EffectAcpSchema.CreateElicitationRequest,
   ) => ElicitationQuestionForm | undefined;
   readonly withRuntimeStartup?: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
-  /** Opaque key of the account the native process would sign in with; read before each spawn. */
-  readonly readAccount?: Effect.Effect<Option.Option<string>>;
   readonly makeRuntime: (
     input: AcpAdapterV2RuntimeInput,
   ) => Effect.Effect<
@@ -3959,8 +3957,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         let runtimeScope: Scope.Closeable | undefined;
         let runtime!: AcpSessionRuntime.AcpSessionRuntime["Service"];
         let runtimeMcpBridge: AcpMcpOverAcpBridge | undefined;
-        let runtimeAccount = Option.none<string>();
-        const readAccount = flavor.readAccount ?? Effect.succeedNone;
         yield* Effect.addFinalizer(() =>
           runtimeScope === undefined
             ? Effect.void
@@ -9543,7 +9539,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const mcpContext = yield* readMcpContext(threadId);
           runtimeMcpBridge = yield* makeRuntimeMcpBridge(mcpContext, runtimeScope);
           const runtimeGeneration = yield* Ref.get(runtimeCallbackGeneration);
-          runtimeAccount = yield* readAccount;
           openAgentRequests = new Set();
           runtime = yield* flavor
             .makeRuntime(
@@ -9638,7 +9633,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const startup = Effect.gen(function* () {
             const mcpContext = yield* readMcpContext(threadId);
             replacementMcpBridge = yield* makeRuntimeMcpBridge(mcpContext, replacementScope);
-            const replacementAccount = yield* readAccount;
             const replacementRuntime = yield* flavor
               .makeRuntime(
                 makeRuntimeInput(
@@ -9661,7 +9655,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             );
             yield* wireAcpRuntimeMcpHandlers(replacementRuntime, replacementMcpBridge);
             const started = yield* replacementRuntime.start();
-            return { replacementRuntime, replacementAccount, started };
+            return { replacementRuntime, started };
           });
           const replacementExit = yield* Effect.exit(
             (flavor.withRuntimeStartup?.(startup) ?? startup).pipe(
@@ -9707,7 +9701,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   runtime = replacementExit.value.replacementRuntime;
                   runtimeScope = replacementScope;
                   runtimeMcpBridge = replacementMcpBridge;
-                  runtimeAccount = replacementExit.value.replacementAccount;
                   openAgentRequests = replacementAgentRequests;
                   yield* Ref.set(runtimeCallbackGeneration, replacementGeneration);
                   prepareTerminalEnvironment(
@@ -12443,16 +12436,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     : flavor.getModelContextWindow?.(selection, session);
                 },
               }),
-          ...(flavor.readAccount === undefined
+          ...(runtime.accountChanged === undefined
             ? {}
             : {
-                accountChanged: flavor.readAccount.pipe(
-                  Effect.map(
-                    (current) =>
-                      Option.isSome(current) &&
-                      (Option.isNone(runtimeAccount) || current.value !== runtimeAccount.value),
-                  ),
-                ),
+                accountChanged: Effect.gen(function* () {
+                  while (true) {
+                    const currentRuntime = runtime;
+                    const changed = yield* currentRuntime.accountChanged ?? Effect.succeed(false);
+                    if (runtime === currentRuntime) return changed;
+                  }
+                }),
               }),
           ...(canReportBackgroundWork
             ? { hasPendingBackgroundWork: sessionHasPendingBackgroundWork }
