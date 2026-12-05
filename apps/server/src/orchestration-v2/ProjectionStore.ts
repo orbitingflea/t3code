@@ -107,6 +107,7 @@ import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import * as ChatProjection from "../fork/chatMode/ChatProjection.ts";
+import { runtimeExcludePrunedBindingFragment } from "../fork/workerThreadPrune/sealedWorkerThreads.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
 import {
   DEFERRED_COMMAND_MESSAGE_CONDITION,
@@ -5329,6 +5330,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly exclude?: ReadonlyArray<string>;
         },
       ) {
+        const excludePrunedBinding = yield* runtimeExcludePrunedBindingFragment(sql, kind);
         const candidates = (() => {
           switch (kind) {
             case "queued-runs":
@@ -5458,6 +5460,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     ON threads.thread_id = bindings.thread_id
                   WHERE bindings.provider_session_id = sessions.provider_session_id
                     AND threads.deleted_at IS NULL
+                    ${excludePrunedBinding}
                   ORDER BY bindings.thread_id LIMIT 1
                 )
                 FROM orchestration_v2_projection_provider_sessions AS sessions
@@ -5474,6 +5477,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND NOT EXISTS (
                     SELECT 1 FROM orchestration_v2_projection_provider_session_bindings AS bindings
                     WHERE bindings.provider_session_id = sessions.provider_session_id
+                      ${excludePrunedBinding}
                   )
                 UNION
                 SELECT thread_id FROM pending_provider_threads

@@ -210,12 +210,26 @@ import {
   type ShellSnapshotOptions,
 } from "./ProjectionStore.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
+import * as SqlClient from "effect/sql/SqlClient";
 import {
   assertIdleOnlyCommandUnderLock,
   omitSilentSteerStopNotice,
   OrchestratorIdleOnlySkippedError,
 } from "../fork/threadSend/threadSend.ts";
 import { isStaleTransientRetryUnderLock } from "../fork/transientFailureRecovery/TransientFailureRecovery.ts";
+import {
+  archivedLifecycleTargetThreadIds,
+  attachSqlClient,
+  commandTargetThreadIds,
+  getAttachedSqlClient,
+  OrchestratorWorkerHistoryPrunedError,
+  readReceiptWithSealedGuard,
+  resolveAllowedOnSealedForCommand,
+  unwrapPrunedWorkerHistoryError,
+  withSealedNoopCommandGate,
+} from "../fork/workerThreadPrune/sealedWorkerThreads.ts";
+
+export { OrchestratorWorkerHistoryPrunedError };
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
@@ -435,6 +449,7 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorProviderSelectionBusyError,
   OrchestratorRuntimeModeAboveCeilingError,
   OrchestratorIdleOnlySkippedError,
+  OrchestratorWorkerHistoryPrunedError,
 ]);
 export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 
@@ -1778,6 +1793,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const projects = yield* ProjectStore.ProjectStoreV2;
   const taskFolderStore = yield* TaskFolderStore.TaskFolderStore;
   const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+  const sql =
+    getAttachedSqlClient(eventSink) ??
+    Option.getOrUndefined(yield* Effect.serviceOption(SqlClient.SqlClient));
   const projectionStore = yield* ProjectionStoreV2;
   const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
   const nextTurnItemOrdinal = (
@@ -17462,9 +17480,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       "orchestration_v2.thread_id": commandThreadId(command),
     });
 
-    const existingReceipt = yield* commandReceipts.getByCommandId(command.commandId).pipe(
+    const existingReceipt = yield* (
+      sql === undefined
+        ? commandReceipts.getByCommandId(command.commandId)
+        : readReceiptWithSealedGuard(sql, commandReceipts, command, cascadeIds)
+    ).pipe(
       Effect.mapError(
         (cause) =>
+          unwrapPrunedWorkerHistoryError(cause) ??
           new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
@@ -17476,6 +17499,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (Option.isSome(existingReceipt)) {
       return yield* replayCommandReceipt(command, existingReceipt.value);
     }
+
+    const targetThreadIds = commandTargetThreadIds(command, cascadeIds);
+    const allowedOnSealed =
+      sql === undefined
+        ? false
+        : yield* resolveAllowedOnSealedForCommand(sql, command).pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestratorDispatchError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  cause,
+                }),
+            ),
+          );
 
     // Recheck under the lock; the user may have raised modes since sender preflight.
     const limit = yield* DispatchModeLimit;
@@ -17566,7 +17604,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // Refusals depend on modes the user can change; a recorded rejection would block the retry.
           if (
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
-            cause._tag === "OrchestratorRuntimeModeAboveCeilingError"
+            cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
+            cause._tag === "OrchestratorWorkerHistoryPrunedError"
           ) {
             return yield* cause;
           }
@@ -17590,6 +17629,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               threadId: commandThreadId(command),
               commandType: command.type,
               rejectedAt,
+              targetThreadIds,
+              allowedOnSealed,
+              archivedLifecycleThreadIds: archivedLifecycleTargetThreadIds(command),
               error:
                 userFacingDispatchErrorMessage(cause) ??
                 (cause instanceof Error ? cause.message : String(cause)),
@@ -17597,6 +17639,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             .pipe(
               Effect.mapError(
                 (receiptCause) =>
+                  unwrapPrunedWorkerHistoryError(receiptCause) ??
                   new OrchestratorDispatchError({
                     commandId: command.commandId,
                     commandType: command.type,
@@ -17636,8 +17679,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
         return { resultSequence: sequence, inserted };
       }).pipe(
+        withSealedNoopCommandGate(sql, targetThreadIds, allowedOnSealed),
         Effect.mapError(
           (cause) =>
+            unwrapPrunedWorkerHistoryError(cause) ??
             new OrchestratorDispatchError({
               commandId: command.commandId,
               commandType: command.type,
@@ -17670,6 +17715,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: commandThreadId(command),
         commandType: command.type,
         acceptedAt,
+        targetThreadIds,
+        allowedOnSealed,
         events:
           cancelledTask === undefined
             ? plan.events
@@ -17694,6 +17741,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       .pipe(
         Effect.mapError(
           (cause) =>
+            unwrapPrunedWorkerHistoryError(cause) ??
             new OrchestratorDispatchError({
               commandId: command.commandId,
               commandType: command.type,
@@ -18459,7 +18507,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const shellProjectionError = (cause: unknown) =>
     new OrchestratorProjectionError({ threadId: ThreadId.make("thread:shell"), cause });
 
-  return OrchestratorV2.of({
+  const service = OrchestratorV2.of({
     resumeQueuedRuns,
     recoverDelegatedTasks,
     recoverDelegatedTask,
@@ -18705,6 +18753,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     ),
   });
+  return attachSqlClient(service, sql);
 });
 
 export const layer: Layer.Layer<

@@ -38,6 +38,15 @@ import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import {
+  assertSealedCommandGate,
+  assertSealedRejectedCommandGate,
+  assertSealedWriteAllowed,
+  PrunedWorkerHistoryError,
+  wrapEventSinkWithSealedErrors,
+} from "../fork/workerThreadPrune/sealedWorkerThreads.ts";
+
+export { PrunedWorkerHistoryError };
 
 export class EventSinkWriteError extends Schema.TaggedError<EventSinkWriteError>()(
   "EventSinkWriteError",
@@ -67,7 +76,11 @@ export class EventSinkStreamError extends Schema.TaggedError<EventSinkStreamErro
   }
 }
 
-export const EventSinkV2Error = Schema.Union([EventSinkWriteError, EventSinkStreamError]);
+export const EventSinkV2Error = Schema.Union([
+  EventSinkWriteError,
+  EventSinkStreamError,
+  PrunedWorkerHistoryError,
+]);
 export type EventSinkV2Error = typeof EventSinkV2Error.Type;
 
 interface ProviderBatchPublication {
@@ -214,6 +227,8 @@ export interface EventSinkV2Shape {
     readonly acceptedAt: DateTime.Utc;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
+    readonly targetThreadIds?: ReadonlyArray<ThreadId>;
+    readonly allowedOnSealed?: boolean;
     readonly cancelUnsettledEffects?: {
       readonly effectTypes: ReadonlyArray<EffectOutbox.OrchestrationEffectRequestV2["type"]>;
       readonly reason: string;
@@ -235,6 +250,9 @@ export interface EventSinkV2Shape {
     readonly commandType: string;
     readonly rejectedAt: DateTime.Utc;
     readonly error: string;
+    readonly targetThreadIds?: ReadonlyArray<ThreadId>;
+    readonly allowedOnSealed?: boolean;
+    readonly archivedLifecycleThreadIds?: ReadonlyArray<ThreadId>;
   }) => Effect.Effect<CommandReceiptStore.CommandReceiptV2, EventSinkV2Error>;
   readonly commitProjectCommand: (input: {
     readonly commandId: CommandId;
@@ -528,6 +546,7 @@ const layerBase: Layer.Layer<
               : events,
             input.moveTurnItemToEnd,
           );
+          yield* assertSealedWriteAllowed(sql, normalized, input.effects);
           const committed = yield* eventStore.append({
             ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
             events: normalized,
@@ -606,6 +625,7 @@ const layerBase: Layer.Layer<
                 ? yield* guardRuntimeRequestCancellations(input.events)
                 : input.events,
             );
+            yield* assertSealedWriteAllowed(sql, normalized, input.effects ?? []);
             const storedEvents = yield* eventStore.append({
               ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
               events: normalized,
@@ -672,6 +692,7 @@ const layerBase: Layer.Layer<
               ? yield* guardRuntimeRequestCancellations(input.events)
               : input.events,
           );
+          yield* assertSealedWriteAllowed(sql, normalized);
           const storedEvents = yield* eventStore.append({
             ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
             events: normalized,
@@ -704,6 +725,7 @@ const layerBase: Layer.Layer<
           }
 
           const normalized = yield* normalizeEvents(events);
+          yield* assertSealedWriteAllowed(sql, normalized);
           const storedEvents = yield* eventStore.append({ events: normalized });
           const outcomes = yield* applyStoredEvents(storedEvents);
           return { committed: true as const, storedEvents, outcomes };
@@ -806,6 +828,12 @@ const layerBase: Layer.Layer<
             error: null,
           });
           if (!reserved) {
+            yield* assertSealedCommandGate(
+              sql,
+              input.targetThreadIds ?? [input.threadId],
+              input.allowedOnSealed,
+              input.commandType,
+            );
             const existing = yield* existingCommandResult(input.commandId);
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
           }
@@ -842,12 +870,20 @@ const layerBase: Layer.Layer<
             }
           }
 
+          yield* assertSealedCommandGate(
+            sql,
+            input.targetThreadIds ?? [input.threadId],
+            input.allowedOnSealed,
+            input.commandType,
+          );
+
           const runId = input.updateDelegatedCompletionOnlyRunId;
           const normalized = yield* normalizeEvents(
             runId === undefined
               ? input.events
               : yield* updateDelegatedCompletionOnly(input.events, (id) => id === runId),
           );
+          yield* assertSealedWriteAllowed(sql, normalized, input.effects);
           const storedEvents = yield* eventStore.append({
             commandId: input.commandId,
             events: normalized,
@@ -906,6 +942,12 @@ const layerBase: Layer.Layer<
     )(function* (input: Parameters<EventSinkV2Shape["commitRejectedCommand"]>[0]) {
       return yield* sql.withTransaction(
         Effect.gen(function* () {
+          yield* assertSealedRejectedCommandGate(
+            sql,
+            input.targetThreadIds ?? [input.threadId],
+            input.allowedOnSealed ?? false,
+            input.archivedLifecycleThreadIds,
+          );
           const sequence = yield* eventStore.latestSequence({ threadId: input.threadId });
           const receipt: CommandReceiptStore.CommandReceiptV2 = {
             commandId: input.commandId,
@@ -1187,7 +1229,7 @@ const layerBase: Layer.Layer<
       threadViewers.isViewed,
     );
 
-    return EventSinkV2.of({
+    const service = EventSinkV2.of({
       consumeProviderEvents: coordinator.consume,
       withProviderBatch,
       write: (input) =>
@@ -1321,6 +1363,7 @@ const layerBase: Layer.Layer<
           ),
         ),
     } satisfies EventSinkV2Shape);
+    return wrapEventSinkWithSealedErrors(service, sql);
   }),
 );
 
