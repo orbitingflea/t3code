@@ -142,6 +142,13 @@ import {
   runWithLiveIdlePinIngress,
 } from "./fork/acpIdlePinTracker.ts";
 import {
+  createAcpResumeCapabilityTracker,
+  recordInitialResumeRejection,
+  recordResumeMethodRejectionIfUnsupported,
+  resolveAcpResumeMethod,
+  type AcpResumeMode,
+} from "./fork/acpResumeCapabilities.ts";
+import {
   ACP_EMPTY_OPTION_VALUE,
   ACP_LITERAL_EMPTY_OPTION_VALUE,
   ACP_SESSION_MODE_OPTION_ID,
@@ -366,6 +373,8 @@ export interface AcpAdapterV2RuntimeInput {
   readonly httpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly processEnvironment?: NodeJS.ProcessEnv;
   readonly resumeSessionId?: string;
+  readonly resumeMethod?: AcpResumeMode;
+  readonly onInitialized?: NonNullable<AcpSessionRuntime.AcpSessionRuntimeOptions["onInitialized"]>;
   readonly interruptPromptOnCancel?: boolean;
   readonly sessionMeta?: NonNullable<AcpSessionRuntime.AcpSessionRuntimeOptions["sessionMeta"]>;
   readonly clientCapabilities: EffectAcpSchema.InitializeRequest["clientCapabilities"];
@@ -630,6 +639,7 @@ export interface AcpAdapterV2Flavor {
     turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
   ) => Effect.Effect<string, never, ChildProcessSpawner.ChildProcessSpawner>;
   readonly driver: ProviderDriverKind;
+  readonly resumeMethod?: AcpResumeMode;
   readonly capabilities: OrchestrationV2ProviderCapabilities;
   readonly supportsNativeGoals?: Effect.Effect<boolean>;
   readonly clientCapabilitiesMeta?: NonNullable<
@@ -3024,6 +3034,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         ) => Effect.Effect<void> = () => Effect.void;
         const unreadToolCalls = makeAcpUnreadToolCalls();
         const idlePinTracker = createAcpIdlePinTracker();
+        const resumeCapabilityTracker = createAcpResumeCapabilityTracker();
         // session/load replays history before activeSessionId names the loaded session.
         const loadingSessionId = yield* Ref.make<string | null>(null);
         const isOptedIn = flavor.readPromptHistoryEpoch !== undefined;
@@ -3103,6 +3114,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (idlePinTracker.sessionId !== setup.sessionId) {
             idlePinTracker.reset();
           }
+          resumeCapabilityTracker.commit(setup.initializeResult);
           yield* Ref.set(activeSessionSetup, setup);
           yield* resetPublishedCatalogKey;
         });
@@ -3837,6 +3849,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           resumeSessionId?: string,
           onTermination: AcpAdapterV2RuntimeInput["onTermination"] = () =>
             handleRuntimeTerminationAtGeneration(runtimeGeneration),
+          onInitialized?: AcpAdapterV2RuntimeInput["onInitialized"],
         ): AcpAdapterV2RuntimeInput => {
           return {
             cwd: input.runtimePolicy.cwd ?? process.cwd(),
@@ -3851,6 +3864,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ? {}
               : { processEnvironment: mcpContext.processEnvironment }),
             ...(resumeSessionId === undefined ? {} : { resumeSessionId }),
+            ...(flavor.resumeMethod === undefined ? {} : { resumeMethod: flavor.resumeMethod }),
+            ...(onInitialized === undefined ? {} : { onInitialized }),
             interruptPromptOnCancel: flavor.interruptPromptOnCancel ?? false,
             clientCapabilities: {
               fs: {
@@ -9519,6 +9534,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const spawnAcpRuntime = Effect.fnUntraced(function* (
           threadId: ThreadId | null,
           resumeSessionId?: string,
+          onInitialized?: AcpAdapterV2RuntimeInput["onInitialized"],
         ) {
           if (runtimeScope !== undefined) {
             yield* Scope.close(runtimeScope, Exit.void);
@@ -9531,7 +9547,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           openAgentRequests = new Set();
           runtime = yield* flavor
             .makeRuntime(
-              makeRuntimeInput(runtimeGeneration, openAgentRequests, mcpContext, resumeSessionId),
+              makeRuntimeInput(
+                runtimeGeneration,
+                openAgentRequests,
+                mcpContext,
+                resumeSessionId,
+                undefined,
+                onInitialized,
+              ),
             )
             .pipe(
               Effect.provideService(Scope.Scope, runtimeScope),
@@ -9545,10 +9568,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const startAcpRuntime = Effect.fnUntraced(function* (
           threadId: ThreadId | null,
           resumeSessionId?: string,
+          onInitialized?: AcpAdapterV2RuntimeInput["onInitialized"],
         ) {
           if (resumeSessionId !== undefined) yield* Ref.set(loadingSessionId, resumeSessionId);
           const startup = Effect.gen(function* () {
-            yield* spawnAcpRuntime(threadId, resumeSessionId);
+            yield* spawnAcpRuntime(threadId, resumeSessionId, onInitialized);
             yield* wireAcpRuntimeHandlers(runtime, yield* Ref.get(runtimeCallbackGeneration));
             return yield* runtime.start();
           });
@@ -9558,7 +9582,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         });
 
         const restartAcpRuntime = Effect.fnUntraced(function* (threadId: ThreadId | null) {
-          yield* spawnAcpRuntime(threadId);
+          yield* spawnAcpRuntime(threadId, undefined, (init) =>
+            Effect.sync(() =>
+              resumeCapabilityTracker.observeInitWhenNoActive(
+                init,
+                Ref.getUnsafe(activeSessionSetup) !== null,
+              ),
+            ),
+          );
           yield* wireAcpRuntimeHandlers(runtime, yield* Ref.get(runtimeCallbackGeneration));
         });
 
@@ -9788,8 +9819,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         // Read before the session exists: its own config updates replace what the client showed.
         const unsetOptionDefaults = yield* flavor.unsetOptionDefaults ?? Effect.succeed([]);
+        let initialCapturedInit: EffectAcpSchema.InitializeResponse | undefined;
         const initialStart = yield* Effect.result(
-          startAcpRuntime(input.threadId, input.initialNativeThreadId),
+          startAcpRuntime(
+            input.threadId,
+            input.initialNativeThreadId,
+            input.initialNativeThreadId === undefined
+              ? undefined
+              : (init) =>
+                  Effect.sync(() => {
+                    initialCapturedInit = init;
+                  }),
+          ),
         );
         const started = Result.isSuccess(initialStart)
           ? initialStart.success
@@ -9809,7 +9850,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               itemIdentityVersion = 2;
               yield* Ref.set(runtimeRestartRequired, false);
               prepareClaimableTerminalEnvironment(yield* readMcpContext(input.threadId));
-              return yield* startAcpRuntime(input.threadId);
+              const fallbackStarted = yield* startAcpRuntime(input.threadId);
+              recordInitialResumeRejection({
+                tracker: resumeCapabilityTracker,
+                failure: initialStart.failure,
+                initialCapturedInit,
+                fallbackInit: fallbackStarted.initializeResult,
+                resumeMethod: flavor.resumeMethod,
+              });
+              return fallbackStarted;
             });
         yield* Ref.set(activeSessionId, started.sessionId);
         yield* Ref.set(loadingSessionId, null);
@@ -9824,9 +9873,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           flavor.forkFromTurn?.supported(started.initializeResult) === true,
           steersWithPrompt,
         );
-        const canLoadSession = started.initializeResult.agentCapabilities?.loadSession === true;
-        const canResumeSession =
-          started.initializeResult.agentCapabilities?.sessionCapabilities?.resume != null;
         const supportsImagePrompts = acpSupportsImagePrompts({
           flavorSupportsImagePrompts: flavor.supportsImagePrompts,
           negotiatedImage:
@@ -9848,16 +9894,35 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           prepareTerminalEnvironment(mcpContext, sessionId);
           yield* Ref.set(loadingSessionId, sessionId);
           const activated = yield* Effect.gen(function* () {
-            if (!canLoadSession && !canResumeSession) {
+            const init =
+              (yield* Ref.get(activeSessionSetup))?.initializeResult ??
+              (yield* runtime.initialize());
+            const op = resolveAcpResumeMethod(init, flavor.resumeMethod);
+            if (op === null) {
               return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                 driver,
                 detail: `ACP driver cannot load or resume session ${sessionId}`,
               });
             }
             yield* reportStartupPhase("resume");
-            return canLoadSession
-              ? yield* runtime.loadSession(sessionId, activationOptions)
-              : yield* runtime.resumeSession(sessionId, activationOptions);
+            const result = yield* (
+              op === "load"
+                ? runtime.loadSession(sessionId, activationOptions)
+                : runtime.resumeSession(sessionId, activationOptions)
+            ).pipe(
+              Effect.tapError((error) =>
+                Effect.sync(() =>
+                  recordResumeMethodRejectionIfUnsupported({
+                    tracker: resumeCapabilityTracker,
+                    init,
+                    op,
+                    error,
+                  }),
+                ),
+              ),
+            );
+            resumeCapabilityTracker.clearRejection(result.initializeResult, op);
+            return result;
           }).pipe(
             Effect.onError(() => Ref.set(loadingSessionId, null)),
             Effect.ensuring(Effect.suspend(() => reportStartupPhase(undefined))),
@@ -12291,27 +12356,23 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               { discard: true },
             );
             const transportHadOutstandingResponses = yield* closeNativeTransport;
-            const sessionCapabilities =
-              started.initializeResult.agentCapabilities?.sessionCapabilities;
-            if (sessionCapabilities?.close != null) {
-              yield* runtimeTransitionPermit.withPermitsIfAvailable(1)(
-                Effect.gen(function* () {
-                  const teardownState = yield* Ref.get(runtimeTeardownState);
-                  const restartRequired = yield* Ref.get(runtimeRestartRequired);
-                  if (
-                    teardownState._tag === "Idle" &&
-                    !restartRequired &&
-                    !transportHadOutstandingResponses
-                  ) {
-                    // Finalizers can't be interrupted, so an agent that never
-                    // answers would keep its process and this scope open.
-                    yield* runtime
-                      .closeSession()
-                      .pipe(Effect.timeoutOption("10 seconds"), Effect.ignore);
-                  }
-                }),
-              );
-            }
+            yield* runtimeTransitionPermit.withPermitsIfAvailable(1)(
+              Effect.gen(function* () {
+                const teardownState = yield* Ref.get(runtimeTeardownState);
+                const restartRequired = yield* Ref.get(runtimeRestartRequired);
+                if (
+                  teardownState._tag === "Idle" &&
+                  !restartRequired &&
+                  !transportHadOutstandingResponses
+                ) {
+                  // Finalizers can't be interrupted, so an agent that never
+                  // answers would keep its process and this scope open.
+                  yield* runtime
+                    .closeSession()
+                    .pipe(Effect.timeoutOption("10 seconds"), Effect.ignore);
+                }
+              }),
+            );
             if (flavor.assertComplete !== undefined) {
               yield* flavor.assertComplete.pipe(Effect.orDie);
             }
@@ -12365,7 +12426,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           get providerSession() {
             return providerSession;
           },
-          canResumeAfterRestart: canLoadSession || canResumeSession,
+          get canResumeAfterRestart() {
+            return resumeCapabilityTracker.canResumeAfterRestart(
+              Ref.getUnsafe(activeSessionSetup)?.initializeResult ?? null,
+              flavor.resumeMethod,
+            );
+          },
           events: Stream.fromEffectRepeat(Queue.take(events)),
           ...(flavor.getModelContextWindow === undefined
             ? {}
@@ -13126,7 +13192,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   ).pipe(Effect.ensuring(Effect.suspend(() => reportStartupPhase(undefined))));
                   const sessionId = yield* nativeThreadId(driver, snapshotInput.providerThread);
                   if ((yield* Ref.get(activeSessionId)) !== sessionId) {
-                    if (!capabilities.threads.canReadThreadSnapshot) {
+                    const init =
+                      (yield* Ref.get(activeSessionSetup))?.initializeResult ??
+                      (yield* runtime.initialize());
+                    if (init.agentCapabilities?.loadSession !== true) {
                       return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                         driver,
                         detail: "ACP driver does not support session/load snapshots",
@@ -13140,7 +13209,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     yield* Ref.set(loadingSessionId, sessionId);
                     const activated = yield* runtime
                       .loadSession(sessionId, acpMcpActivation(mcpContext))
-                      .pipe(Effect.onError(() => Ref.set(loadingSessionId, null)));
+                      .pipe(
+                        Effect.tapError((error) =>
+                          Effect.sync(() =>
+                            recordResumeMethodRejectionIfUnsupported({
+                              tracker: resumeCapabilityTracker,
+                              init,
+                              op: "load",
+                              error,
+                            }),
+                          ),
+                        ),
+                        Effect.onError(() => Ref.set(loadingSessionId, null)),
+                      );
+                    resumeCapabilityTracker.clearRejection(activated.initializeResult, "load");
                     rememberTerminalEnvironment(
                       activated.sessionId,
                       yield* readMcpContext(snapshotInput.providerThread.appThreadId),

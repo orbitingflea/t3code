@@ -673,7 +673,8 @@ export const layerWithOptions = (
         Math.max(
           1,
           options.idleTimeoutMs ??
-            (runtime.providerSession.capabilities.turns.supportsNativeResume === true
+            (runtime.providerSession.capabilities.turns.supportsNativeResume === true ||
+            runtime.canResumeAfterRestart === true
               ? DEFAULT_IDLE_TIMEOUT_MS
               : NO_NATIVE_RESUME_IDLE_TIMEOUT_MS),
         );
@@ -1780,6 +1781,7 @@ export const layerWithOptions = (
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
           readonly generation: number;
+          readonly armedTimeoutMs: number;
         }): Effect.fn.Return<void> {
           const current = yield* Ref.get(sessions);
           const key = sessionKey(input.providerSessionId);
@@ -1793,6 +1795,11 @@ export const layerWithOptions = (
           }
           // Capture runtime identity before yielding; replacements can reuse the session id.
           const probedRuntime = entry.runtime;
+          const currentTimeoutMs = idleTimeoutFor(probedRuntime);
+          if (currentTimeoutMs > input.armedTimeoutMs) {
+            yield* Effect.sleep(Duration.millis(currentTimeoutMs - input.armedTimeoutMs));
+            return yield* releaseIfStillIdle({ ...input, armedTimeoutMs: currentTimeoutMs });
+          }
           // Probe idlePinState before hasPendingBackgroundWork to pair with adapter exit handoff.
           const idlePin = yield* probeSessionIdlePinState(probedRuntime);
           const hasPendingWork =
@@ -1840,8 +1847,9 @@ export const layerWithOptions = (
                 pinnedForMs: now - pinnedSinceMs,
               });
               // Recheck on this fiber; scheduleIdleReleaseInternal would interrupt it and self-deadlock.
-              yield* Effect.sleep(Duration.millis(idleTimeoutFor(probedRuntime)));
-              return yield* releaseIfStillIdle(input);
+              const recheckTimeoutMs = idleTimeoutFor(probedRuntime);
+              yield* Effect.sleep(Duration.millis(recheckTimeoutMs));
+              return yield* releaseIfStillIdle({ ...input, armedTimeoutMs: recheckTimeoutMs });
             }
             yield* Effect.logWarning("orchestration-v2.driver-session.idle-release-pin-expired", {
               providerSessionId: input.providerSessionId,
@@ -1942,8 +1950,9 @@ export const layerWithOptions = (
 
         yield* cancelIdleFiber(entry.idleFiber);
         const generation = entry.idleGeneration + 1;
-        const idleFiber = yield* Effect.sleep(Duration.millis(idleTimeoutFor(entry.runtime))).pipe(
-          Effect.andThen(releaseIfStillIdle({ providerSessionId, generation })),
+        const armedTimeoutMs = idleTimeoutFor(entry.runtime);
+        const idleFiber = yield* Effect.sleep(Duration.millis(armedTimeoutMs)).pipe(
+          Effect.andThen(releaseIfStillIdle({ providerSessionId, generation, armedTimeoutMs })),
           Effect.forkIn(layerScope),
         );
         yield* Ref.update(sessions, (latest) => {
@@ -2811,7 +2820,7 @@ export const layerWithOptions = (
               ),
             ),
           );
-        return {
+        const decorated: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
           ...runtime,
           // Pi replaces its session snapshot as metadata changes.
           get providerSession() {
@@ -3002,6 +3011,14 @@ export const layerWithOptions = (
               ),
             ),
         };
+        if (runtime.canResumeAfterRestart !== undefined) {
+          Object.defineProperty(decorated, "canResumeAfterRestart", {
+            enumerable: true,
+            configurable: true,
+            get: () => runtime.canResumeAfterRestart === true,
+          });
+        }
+        return decorated;
       };
 
       const persistProviderSessionUpdate = Effect.fn(
