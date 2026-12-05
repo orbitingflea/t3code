@@ -257,5 +257,16 @@ describe("AcpIdlePinTracker", () => {
     expect(tracker.isTracked("s1", "d1")).toBe(true);
     tracker.observeTerminal("s1", "d1");
     expect(tracker.isTracked("s1", "d1")).toBe(false);
+    // Late non-terminal progress for an ended daemon stays excluded from wakeBuffer.
+    expect(
+      isNonTerminalTrackedIdlePinUpdate({
+        tracker,
+        rootSessionId: "s1",
+        notification: progressNotification,
+      }),
+    ).toBe(true);
+    // Terminal updates for non-daemon tools never enter endedDaemons.
+    tracker.observeTerminal("s1", "regular-cmd");
+    expect(tracker.isTrackedOrEndedDaemon("s1", "regular-cmd")).toBe(false);
   });
 });

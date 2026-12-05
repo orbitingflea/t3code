@@ -575,7 +575,7 @@ describe("AntigravityAdapterV2 idle daemon pinning", () => {
         yield* opened.throughTerminal;
         assert.deepEqual(yield* opened.session.idlePinState!, { active: false });
 
-        // Stale out-of-order non-terminal update for daemon_exit must not resurrect the pin.
+        // Stale out-of-order non-terminal update for daemon_exit must not resurrect the pin or pollute wakeBuffer.
         yield* opened.send({
           sessionUpdate: "tool_call_update",
           toolCallId: "daemon_exit",
@@ -584,6 +584,7 @@ describe("AntigravityAdapterV2 idle daemon pinning", () => {
           rawInput: { CommandLine: "watch.sh", IsDaemon: true },
         });
         assert.deepEqual(yield* opened.session.idlePinState!, { active: false });
+        assert.isFalse(yield* opened.session.hasPendingBackgroundWork!);
       }).pipe(Effect.provide(layerSession)),
   );
 
@@ -684,7 +685,7 @@ describe("AntigravityAdapterV2 idle daemon pinning", () => {
         });
         assert.deepEqual(yield* opened.session.idlePinState!, { active: false });
 
-        // Late progress patch for stopped live_daemon cannot re-pin.
+        // Late progress patch for stopped live_daemon cannot re-pin or pollute wakeBuffer.
         yield* opened.send({
           sessionUpdate: "tool_call_update",
           toolCallId: "live_daemon",
@@ -693,6 +694,7 @@ describe("AntigravityAdapterV2 idle daemon pinning", () => {
           rawInput: { CommandLine: "live.sh", IsDaemon: true },
         });
         assert.deepEqual(yield* opened.session.idlePinState!, { active: false });
+        assert.isFalse(yield* opened.session.hasPendingBackgroundWork!);
 
         // A newly launched daemon pins again, then runtime termination clears the pin.
         yield* opened.send({

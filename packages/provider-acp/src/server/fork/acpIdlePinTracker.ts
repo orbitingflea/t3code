@@ -30,6 +30,7 @@ export interface AcpIdlePinTracker {
   observeNonTerminal(input: AcpIdlePinNonTerminalInput): void;
   observeTerminal(sessionId: string, toolCallId: string): void;
   isTracked(sessionId: string | null, toolCallId: string): boolean;
+  isTrackedOrEndedDaemon(sessionId: string | null, toolCallId: string): boolean;
   dismissTracked(): void;
   reset(): void;
   readState(activeSessionId: string | null): ProviderAdapter.ProviderAdapterV2IdlePinState;
@@ -39,6 +40,7 @@ export function createAcpIdlePinTracker(): AcpIdlePinTracker {
   let currentSessionId: string | null = null;
   const tracked = new Map<string, AcpToolCallState>();
   const ended = new Set<string>();
+  const endedDaemons = new Set<string>();
   let lastActivityAtMs: number | null = null;
 
   const syncSession = (sessionId: string): void => {
@@ -46,16 +48,17 @@ export function createAcpIdlePinTracker(): AcpIdlePinTracker {
     currentSessionId = sessionId;
     tracked.clear();
     ended.clear();
+    endedDaemons.clear();
     lastActivityAtMs = null;
   };
 
-  const recordEnded = (toolCallId: string): void => {
-    if (ended.has(toolCallId)) return;
-    ended.add(toolCallId);
-    while (ended.size > ACP_IDLE_PIN_ENDED_CAP) {
-      const oldest = ended.values().next().value;
+  const recordBounded = (target: Set<string>, toolCallId: string): void => {
+    if (target.has(toolCallId)) return;
+    target.add(toolCallId);
+    while (target.size > ACP_IDLE_PIN_ENDED_CAP) {
+      const oldest = target.values().next().value;
       if (oldest === undefined) break;
-      ended.delete(oldest);
+      target.delete(oldest);
     }
   };
 
@@ -100,8 +103,11 @@ export function createAcpIdlePinTracker(): AcpIdlePinTracker {
 
     observeTerminal(sessionId, toolCallId) {
       syncSession(sessionId);
-      tracked.delete(toolCallId);
-      recordEnded(toolCallId);
+      const wasTracked = tracked.delete(toolCallId);
+      recordBounded(ended, toolCallId);
+      if (wasTracked) {
+        recordBounded(endedDaemons, toolCallId);
+      }
       if (tracked.size === 0) {
         lastActivityAtMs = null;
       }
@@ -111,9 +117,18 @@ export function createAcpIdlePinTracker(): AcpIdlePinTracker {
       return sessionId !== null && currentSessionId === sessionId && tracked.has(toolCallId);
     },
 
+    isTrackedOrEndedDaemon(sessionId, toolCallId) {
+      return (
+        sessionId !== null &&
+        currentSessionId === sessionId &&
+        (tracked.has(toolCallId) || endedDaemons.has(toolCallId))
+      );
+    },
+
     dismissTracked() {
       for (const toolCallId of tracked.keys()) {
-        recordEnded(toolCallId);
+        recordBounded(ended, toolCallId);
+        recordBounded(endedDaemons, toolCallId);
       }
       tracked.clear();
       lastActivityAtMs = null;
@@ -123,6 +138,7 @@ export function createAcpIdlePinTracker(): AcpIdlePinTracker {
       currentSessionId = null;
       tracked.clear();
       ended.clear();
+      endedDaemons.clear();
       lastActivityAtMs = null;
     },
 
@@ -145,7 +161,7 @@ export function isNonTerminalTrackedIdlePinUpdate(input: {
   if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
     return false;
   }
-  if (!input.tracker.isTracked(input.rootSessionId, update.toolCallId.trim())) {
+  if (!input.tracker.isTrackedOrEndedDaemon(input.rootSessionId, update.toolCallId.trim())) {
     return false;
   }
   return !parseSessionUpdateEvent(input.notification).events.some((event) => {
