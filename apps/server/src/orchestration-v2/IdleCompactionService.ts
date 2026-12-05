@@ -110,6 +110,14 @@ export const make = Effect.gen(function* () {
           yield* Effect.sleep(Duration.millis(window.startMs - nowMs));
           continue;
         }
+        // Turn-end checkpoint capture holds the latest run as waiting in dispatchMessage; wait
+        // for it to settle and re-check idleness so the command receipt is not burned on a no-op.
+        if (
+          latestRun?.checkpointId === null &&
+          (yield* orchestrator.awaitLatestRunCapture(threadId))
+        ) {
+          continue;
+        }
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           // One compaction per completed run, even across duplicate events.

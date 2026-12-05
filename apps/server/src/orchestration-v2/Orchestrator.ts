@@ -542,6 +542,7 @@ export interface OrchestratorV2Shape {
   readonly hasUnsettledCheckpointCapture: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, OrchestratorProjectionError>;
+  readonly awaitLatestRunCapture: (threadId: ThreadId) => Effect.Effect<boolean>;
   readonly listAppOwnedChildThreadIds: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ThreadId>, OrchestratorV2Error>;
@@ -3769,12 +3770,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     function* (threadId: ThreadId) {
       const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"]);
       const latest = latestStartedRun(runs);
-      if (latest === undefined) return;
+      if (latest === undefined) return false;
       const capture = yield* unsettledCheckpointCapture(latest);
-      if (Option.isNone(capture)) return;
+      if (Option.isNone(capture)) return false;
       yield* effectOutbox.awaitSettled(capture.value);
+      return true;
     },
-    (effect) => Effect.ignore(effect),
+    (effect) => Effect.orElseSucceed(effect, () => false),
   );
 
   // A launch without a message prepares its worktree with no run to queue behind. A message
@@ -18623,6 +18625,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ),
     getWorkspaceMoveBlocker,
     hasUnsettledCheckpointCapture,
+    awaitLatestRunCapture,
     listAppOwnedChildThreadIds: Effect.fn("OrchestratorV2.listAppOwnedChildThreadIds")(
       function (threadId) {
         return projectionStore

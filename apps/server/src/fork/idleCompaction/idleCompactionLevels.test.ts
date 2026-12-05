@@ -280,6 +280,7 @@ const idleCompactions = (options: {
       const wireMarkers: Array<string | undefined> = [];
       const dependencies = Layer.mergeAll(
         Layer.mock(Orchestrator.OrchestratorV2)({
+          awaitLatestRunCapture: () => Effect.succeed(false),
           streamDomainEvents: Stream.fromQueue(events),
           dispatch: (command) =>
             Effect.sync(() => {
@@ -962,6 +963,7 @@ describe("Antigravity auto-compact window", () => {
         });
         const dependencies = Layer.mergeAll(
           Layer.mock(Orchestrator.OrchestratorV2)({
+            awaitLatestRunCapture: () => Effect.succeed(false),
             streamDomainEvents: Stream.make({ ...event, payload: data.runs[0]! }),
             dispatch: (command) =>
               Effect.sync(() => {
