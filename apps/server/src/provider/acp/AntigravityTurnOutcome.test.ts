@@ -532,7 +532,7 @@ describe("readAntigravityPromptHistoryEpoch", () => {
           kind: "unreadable",
         });
 
-        // Missing status column or missing steps table returns unreadable.
+        // Missing status, step_payload, or steps table returns unreadable even without a verify mode.
         const badSchemaPath = path.join(cliConversations, "bad-schema.db");
         const badDb = new NodeSqlite.DatabaseSync(badSchemaPath);
         try {
@@ -543,6 +543,19 @@ describe("readAntigravityPromptHistoryEpoch", () => {
           badDb.close();
         }
         assert.deepEqual(yield* readAntigravityPromptHistoryEpoch(cliState, "bad-schema"), {
+          kind: "unreadable",
+        });
+
+        const missingPayloadPath = path.join(cliConversations, "missing-payload.db");
+        const missingPayloadDb = new NodeSqlite.DatabaseSync(missingPayloadPath);
+        try {
+          missingPayloadDb.exec(
+            "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER)",
+          );
+        } finally {
+          missingPayloadDb.close();
+        }
+        assert.deepEqual(yield* readAntigravityPromptHistoryEpoch(cliState, "missing-payload"), {
           kind: "unreadable",
         });
 

@@ -515,6 +515,20 @@ function readSnapshot(root, appFolder, sessionId, mode) {
         .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'steps'")
         .get();
       if (hasSteps === undefined) return { kind: "unreadable" };
+      const stepCols = new Set(
+        db
+          .prepare("PRAGMA table_info(steps)")
+          .all()
+          .map((row) => String(row.name))
+      );
+      if (
+        !stepCols.has("idx") ||
+        !stepCols.has("step_type") ||
+        !stepCols.has("status") ||
+        !stepCols.has("step_payload")
+      ) {
+        return { kind: "unreadable" };
+      }
       const summary = db
         .prepare(
           "SELECT COUNT(*) AS stepCount, MAX(idx) AS maxIdx, " +
@@ -758,6 +772,64 @@ function ensureHistoryWorker(): HistoryWorkerInstance {
   return instance;
 }
 
+function dispatchHistoryWorkerRequest(
+  state: Pick<AntigravityRuntimeState, "root" | "appFolder">,
+  sessionId: string,
+  mode: AcpPromptHistoryReadMode | undefined,
+  timeoutMs: number,
+  onResult: (snapshot: AcpPromptHistorySnapshot) => void,
+): () => void {
+  let instance: HistoryWorkerInstance;
+  try {
+    instance = ensureHistoryWorker();
+  } catch {
+    onResult({ kind: "unreadable" });
+    return () => {};
+  }
+  const id = nextHistoryRequestId++;
+  let settled = false;
+  const finish = (snapshot: AcpPromptHistorySnapshot) => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    instance.pending.delete(id);
+    if (instance.pending.size === 0 && !instance.terminated) {
+      instance.worker.unref();
+    }
+    onResult(snapshot);
+  };
+  // @effect-diagnostics-next-line globalTimers:off -- worker read timeout runs on real wall-clock time, not TestClock.
+  const timer = setTimeout(() => {
+    if (settled) return;
+    terminateHistoryWorker(instance);
+  }, timeoutMs);
+  timer.unref?.();
+  instance.pending.set(id, { finish });
+  instance.worker.ref();
+  try {
+    const message = {
+      id,
+      root: state.root,
+      appFolder: state.appFolder,
+      sessionId,
+      mode,
+    };
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
+    instance.worker.postMessage(message);
+  } catch {
+    terminateHistoryWorker(instance);
+  }
+  return () => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    instance.pending.delete(id);
+    if (instance.pending.size === 0 && !instance.terminated) {
+      instance.worker.unref();
+    }
+  };
+}
+
 export function readAntigravityPromptHistoryEpoch(
   state: Pick<AntigravityRuntimeState, "root" | "appFolder">,
   sessionId: string,
@@ -769,54 +841,9 @@ export function readAntigravityPromptHistoryEpoch(
   }
   const timeoutMs = options?.timeoutMs ?? HISTORY_READ_TIMEOUT_MS;
   return Effect.callback<AcpPromptHistorySnapshot>((resume) => {
-    let instance: HistoryWorkerInstance;
-    try {
-      instance = ensureHistoryWorker();
-    } catch {
-      resume(Effect.succeed({ kind: "unreadable" }));
-      return;
-    }
-    const id = nextHistoryRequestId++;
-    let settled = false;
-    const finish = (snapshot: AcpPromptHistorySnapshot) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      instance.pending.delete(id);
-      if (instance.pending.size === 0 && !instance.terminated) {
-        instance.worker.unref();
-      }
+    const cancel = dispatchHistoryWorkerRequest(state, sessionId, mode, timeoutMs, (snapshot) => {
       resume(Effect.succeed(snapshot));
-    };
-    // Real wall-clock setTimeout so TestClock jumps cannot spuriously kill the worker.
-    const timer = setTimeout(() => {
-      if (settled) return;
-      terminateHistoryWorker(instance);
-    }, timeoutMs);
-    timer.unref?.();
-    instance.pending.set(id, { finish });
-    instance.worker.ref();
-    try {
-      const message = {
-        id,
-        root: state.root,
-        appFolder: state.appFolder,
-        sessionId,
-        mode,
-      };
-      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
-      instance.worker.postMessage(message);
-    } catch {
-      terminateHistoryWorker(instance);
-    }
-    return Effect.sync(() => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      instance.pending.delete(id);
-      if (instance.pending.size === 0 && !instance.terminated) {
-        instance.worker.unref();
-      }
     });
+    return Effect.sync(cancel);
   });
 }

@@ -11949,7 +11949,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               if (isOptedIn) {
                 context.deliveryBaseline = undefined;
                 promptDeliveryBySessionId.set(context.nativeThreadId, null);
-                context.backgroundFinalizeGeneration += 1;
               }
               const generation = yield* Ref.get(runtimeCallbackGeneration);
               const checkPromptOutcome =
@@ -12444,7 +12443,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               if (isOptedIn) {
                 context.deliveryBaseline = undefined;
                 promptDeliveryBySessionId.set(context.nativeThreadId, null);
-                context.backgroundFinalizeGeneration += 1;
               }
               // An agent that drops an early cancel drops an early steer too.
               const startHold = flavor.cancelAfterPromptStarts;

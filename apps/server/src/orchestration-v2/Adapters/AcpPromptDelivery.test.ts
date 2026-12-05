@@ -8,7 +8,6 @@ import {
   CheckpointId,
   MessageId,
   type ModelSelection,
-  ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
   RunId,
@@ -71,7 +70,6 @@ const layerSession = Layer.mergeAll(
 );
 
 const DEFAULT_MODEL_SELECTION = {
-  driver: ProviderDriverKind.make("antigravity"),
   instanceId: ProviderInstanceId.make("antigravity-delivery-test"),
   model: "gemini-3-pro",
 } satisfies ModelSelection;
@@ -119,7 +117,10 @@ interface FakeRuntimeHooks {
 }
 
 function makeFakeAcpRuntime(
-  runtimeInput: AcpAdapterV2RuntimeInput,
+  runtimeInput: {
+    readonly resumeSessionId?: string | undefined;
+    readonly onTermination?: AcpAdapterV2RuntimeInput["onTermination"] | undefined;
+  },
   hooks: FakeRuntimeHooks,
   shared: {
     readonly prompts: FakeRuntimeController["prompts"];
@@ -136,8 +137,10 @@ function makeFakeAcpRuntime(
       | Parameters<AcpSessionRuntime.AcpSessionRuntime["Service"]["handleSessionUpdate"]>[0]
       | undefined;
 
-    const sendUpdate = (notification: EffectAcpSchema.SessionNotification) =>
-      sessionUpdateHandler === undefined ? Effect.void : sessionUpdateHandler(notification);
+    const sendUpdate = (notification: EffectAcpSchema.SessionNotification): Effect.Effect<void> =>
+      sessionUpdateHandler === undefined
+        ? Effect.void
+        : Effect.orDie(sessionUpdateHandler(notification));
 
     let currentModel = "gemini-3-pro";
     const modelConfigOptions = (): ReadonlyArray<EffectAcpSchema.SessionConfigOption> => [
@@ -166,6 +169,7 @@ function makeFakeAcpRuntime(
           sessionCapabilities: { resume: {}, fork: {} },
         },
       },
+      modelConfigId: "model",
       sessionSetupResult: {
         sessionId,
         configOptions: [...modelConfigOptions()],
@@ -177,8 +181,6 @@ function makeFakeAcpRuntime(
           currentModelId: currentModel,
         },
       },
-      modeState: undefined,
-      configOptions: [...modelConfigOptions()],
     });
 
     const noop = () => Effect.void;
@@ -214,7 +216,7 @@ function makeFakeAcpRuntime(
       start: () => Effect.succeed(makeStartResult(currentSessionId)),
       getEvents: () => Stream.empty,
       drainEvents: Effect.void,
-      getModeState: Effect.succeed(undefined),
+      getModeState: Effect.undefined,
       getConfigOptions: Effect.sync(() => modelConfigOptions()),
       configOptionChanges: Stream.empty,
       loadSession: (sessionId) =>
@@ -294,7 +296,10 @@ function makeFakeAcpRuntime(
     return {
       runtime,
       sendUpdate,
-      triggerTermination: () => runtimeInput.onTermination?.() ?? Effect.void,
+      triggerTermination: () =>
+        runtimeInput.onTermination?.(
+          new EffectAcpErrors.AcpTransportError({ detail: "terminated", cause: null }),
+        ) ?? Effect.void,
       prompts: shared.prompts,
       steers: shared.steers,
     };
@@ -417,6 +422,7 @@ function makeHarness(options?: {
         const session = yield* adapter
           .openSession({
             providerSessionId: ProviderSessionId.make(`ps-${sessionIdSuffix}`),
+            threadId: ThreadId.make(`thread-session-${sessionIdSuffix}`),
             modelSelection: DEFAULT_MODEL_SELECTION,
             runtimePolicy: DEFAULT_RUNTIME_POLICY,
           })
@@ -539,10 +545,12 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
             onFork: (sourceSessionId) =>
               Effect.gen(function* () {
                 const forkedId = "session-forked";
-                yield* fs.copyFile(
-                  harnessRef!.db.dbPathFor(sourceSessionId),
-                  harnessRef!.db.dbPathFor(forkedId),
-                );
+                yield* fs
+                  .copyFile(
+                    harnessRef!.db.dbPathFor(sourceSessionId),
+                    harnessRef!.db.dbPathFor(forkedId),
+                  )
+                  .pipe(Effect.orDie);
                 harnessRef!.db.nextIdxBySession.set(
                   forkedId,
                   harnessRef!.db.nextIdxBySession.get(sourceSessionId) ?? 0,
@@ -569,7 +577,7 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
           modelSelection: DEFAULT_MODEL_SELECTION,
           runtimePolicy: DEFAULT_RUNTIME_POLICY,
         });
-        const sid = thread0.nativeThreadRef!.nativeId;
+        const sid = thread0.nativeThreadRef!.nativeId!;
 
         yield* s1.session.startTurn(
           harness.makeTurn(thread0, "hello 1", { appContext: appContextA }),
@@ -775,7 +783,7 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
           modelSelection: DEFAULT_MODEL_SELECTION,
           runtimePolicy: DEFAULT_RUNTIME_POLICY,
         });
-        const sid = thread0.nativeThreadRef!.nativeId;
+        const sid = thread0.nativeThreadRef!.nativeId!;
         const notesV1 = [{ key: "notes", text: "v1" }] as const;
         const notesV2 = [{ key: "notes", text: "v2" }] as const;
 
@@ -956,6 +964,27 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
         thread = lastUpdatedThread(yield* s1.until((e) => e.type === "turn.terminal"));
         assert.isUndefined(thread.nativeMetadata?.acpPromptDelivery);
 
+        yield* s1.session.startTurn(
+          harness.makeTurn(thread, "t13b re-establish", {
+            appContext: notesV2,
+            modelSelection: { ...DEFAULT_MODEL_SELECTION, model: "gemini-3-flash" },
+            runtimePolicy: { ...DEFAULT_RUNTIME_POLICY, interactionMode: "plan" },
+          }),
+        );
+        thread = lastUpdatedThread(yield* s1.until((e) => e.type === "turn.terminal"));
+        assert.isDefined(thread.nativeMetadata?.acpPromptDelivery);
+
+        nextPromptMode = "hidden-db-error";
+        yield* s1.session.startTurn(
+          harness.makeTurn(thread, "t13c hidden db error", {
+            appContext: notesV2,
+            modelSelection: { ...DEFAULT_MODEL_SELECTION, model: "gemini-3-flash" },
+            runtimePolicy: { ...DEFAULT_RUNTIME_POLICY, interactionMode: "plan" },
+          }),
+        );
+        thread = lastUpdatedThread(yield* s1.until((e) => e.type === "turn.terminal"));
+        assert.isUndefined(thread.nativeMetadata?.acpPromptDelivery);
+
         // Re-establish then test rollbackThread strips acpPromptDelivery and emits no provider_thread.updated.
         yield* s1.session.startTurn(
           harness.makeTurn(thread, "t14 before rollback", {
@@ -970,7 +999,12 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
         yield* s1.drainEvents();
         const rolledBack = yield* s1.session.rollbackThread({
           providerThread: thread,
-          target: { checkpointId: CheckpointId.make("cp-1") },
+          providerThreadTurns: [],
+          target: {
+            type: "thread_start",
+            checkpointId: CheckpointId.make("cp-1"),
+            appRunOrdinal: 0,
+          },
         });
         assert.isUndefined(rolledBack.providerThread.nativeMetadata?.acpPromptDelivery);
         assert.equal(rolledBack.providerThread.nativeMetadata?.itemIdentityVersion, 2);
@@ -980,7 +1014,7 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
         );
 
         // Corrupt/unreadable DB fails closed (never saves baseline, always resends).
-        const rbSid = rolledBack.providerThread.nativeThreadRef!.nativeId;
+        const rbSid = rolledBack.providerThread.nativeThreadRef!.nativeId!;
         yield* fs.writeFileString(harness.db.dbPathFor(rbSid), "corrupt-not-sqlite");
         yield* s1.session.startTurn(
           harness.makeTurn(rolledBack.providerThread, "t15 unreadable", { appContext: notesV2 }),
@@ -1094,7 +1128,7 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
             text: "redirect",
             attachments: [],
             createdBy: "user",
-            creationSource: "user",
+            creationSource: "web",
           },
           appContext: notes,
         });
@@ -1130,7 +1164,7 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
             text: "/status",
             attachments: [],
             createdBy: "user",
-            creationSource: "user",
+            creationSource: "web",
           },
           appContext: notes,
         });
@@ -1255,7 +1289,7 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
             text: "native redirect",
             attachments: [],
             createdBy: "user",
-            creationSource: "user",
+            creationSource: "web",
           },
           appContext: notes,
         });
@@ -1269,7 +1303,7 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
             text: "/status",
             attachments: [],
             createdBy: "user",
-            creationSource: "user",
+            creationSource: "web",
           },
           appContext: notes,
         });
@@ -1320,7 +1354,12 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
             ...thread1,
             nativeMetadata: { itemIdentityVersion: 2, acpPromptDelivery: syntheticDelivery },
           },
-          target: { checkpointId: CheckpointId.make("cp-legacy") },
+          providerThreadTurns: [],
+          target: {
+            type: "thread_start",
+            checkpointId: CheckpointId.make("cp-legacy"),
+            appRunOrdinal: 0,
+          },
         });
         assert.deepEqual(
           rolledBack.providerThread.nativeMetadata?.acpPromptDelivery,
@@ -1400,6 +1439,7 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
                     title: "worker-1",
                     status: "running" as const,
                     childSessionId: "child-session-1",
+                    model: null,
                     result: null,
                   }
                 : undefined,
@@ -1436,7 +1476,7 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
           modelSelection: DEFAULT_MODEL_SELECTION,
           runtimePolicy: DEFAULT_RUNTIME_POLICY,
         });
-        const sid = thread0.nativeThreadRef!.nativeId;
+        const sid = thread0.nativeThreadRef!.nativeId!;
 
         // Turn 1 with native child creation + session_info_update + usage_update during deferred finalizeTurn.
         // Hold turn open with an outliving command, then complete the command so scheduleDeferredFinalize runs finalizeTurn outside runtimeCallbackPermit.
@@ -1608,6 +1648,141 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
         assert.equal(lateBroken.providerThread.status, "error");
         assert.equal(lateBroken.providerThread.contextUsage?.usedTokens, 9999);
         assert.isUndefined(lateBroken.providerThread.nativeMetadata?.acpPromptDelivery);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "post-settle flavor.steering and interrupted steerWithPrompt do not hang deferred finalize",
+    () =>
+      Effect.gen(function* () {
+        // 1. Opted-in flavor.steering post-settle steer settles cleanly without hanging deferred finalize.
+        const steerScheduled = yield* Deferred.make<void>();
+        let steerPendingOnce = true;
+        const hSteer = yield* makeHarness({
+          optedIn: true,
+          testHooks: {
+            onDeferredFinalizeScheduled: () =>
+              Deferred.succeed(steerScheduled, undefined).pipe(Effect.asVoid),
+          },
+          wrapFlavor: (flavor) => ({
+            ...flavor,
+            deferFinalizeForBackgroundWork: true,
+            steersWithPrompt: () => false,
+            steering: { send: () => Effect.undefined },
+            hasPendingReply: () =>
+              Effect.sync(() => {
+                if (!steerPendingOnce) return false;
+                steerPendingOnce = false;
+                return true;
+              }),
+          }),
+        });
+        const sSteer = yield* hSteer.openSession("post-settle-steering");
+        const tSteer0 = yield* sSteer.session.ensureThread({
+          threadId: ThreadId.make("thread-post-settle-steering"),
+          modelSelection: DEFAULT_MODEL_SELECTION,
+          runtimePolicy: DEFAULT_RUNTIME_POLICY,
+        });
+        yield* sSteer.session.startTurn(hSteer.makeTurn(tSteer0, "turn 1"));
+        const steerTurnStart = yield* sSteer.until((e) => e.type === "provider_turn.updated");
+        const steerTurnId = (
+          steerTurnStart.at(-1) as Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { type: "provider_turn.updated" }
+          >
+        ).providerTurn.id;
+        yield* Deferred.await(steerScheduled);
+        yield* sSteer.session.steerTurn!({
+          threadId: tSteer0.appThreadId!,
+          runId: RunId.make("run-post-settle-steering"),
+          providerThread: tSteer0,
+          providerTurnId: steerTurnId,
+          message: {
+            messageId: MessageId.make("msg-post-settle-steering"),
+            text: "follow up",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        for (let i = 0; i < 6; i++) {
+          yield* TestClock.adjust("1 minute");
+          yield* Effect.yieldNow;
+        }
+        const steerEndEvents = yield* sSteer.drainEvents();
+        assert.isTrue(steerEndEvents.some((e) => e.type === "turn.terminal"));
+        assert.isUndefined(lastUpdatedThread(steerEndEvents).nativeMetadata?.acpPromptDelivery);
+
+        // 2. Interrupted post-settle steerWithPrompt settles cleanly without hanging deferred finalize.
+        const intScheduled = yield* Deferred.make<void>();
+        const watchEntered = yield* Deferred.make<void>();
+        const watchGate = yield* Deferred.make<void>();
+        let intPendingOnce = true;
+        let watchCalls = 0;
+        const hInt = yield* makeHarness({
+          optedIn: true,
+          testHooks: {
+            onDeferredFinalizeScheduled: () =>
+              Deferred.succeed(intScheduled, undefined).pipe(Effect.asVoid),
+          },
+          wrapFlavor: (flavor) => ({
+            ...flavor,
+            deferFinalizeForBackgroundWork: true,
+            steersWithPrompt: () => true,
+            watchPromptOutcome: () =>
+              Effect.gen(function* () {
+                watchCalls += 1;
+                if (watchCalls === 2) {
+                  yield* Deferred.succeed(watchEntered, undefined);
+                  yield* Deferred.await(watchGate);
+                }
+                return () => Effect.undefined;
+              }),
+            hasPendingReply: () =>
+              Effect.sync(() => {
+                if (!intPendingOnce) return false;
+                intPendingOnce = false;
+                return true;
+              }),
+          }),
+        });
+        const sInt = yield* hInt.openSession("post-settle-int-steer");
+        const tInt0 = yield* sInt.session.ensureThread({
+          threadId: ThreadId.make("thread-post-settle-int-steer"),
+          modelSelection: DEFAULT_MODEL_SELECTION,
+          runtimePolicy: DEFAULT_RUNTIME_POLICY,
+        });
+        yield* sInt.session.startTurn(hInt.makeTurn(tInt0, "turn 1"));
+        const intTurnStart = yield* sInt.until((e) => e.type === "provider_turn.updated");
+        const intTurnId = (
+          intTurnStart.at(-1) as Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { type: "provider_turn.updated" }
+          >
+        ).providerTurn.id;
+        yield* Deferred.await(intScheduled);
+        const steerFiber = yield* sInt.session.steerTurn!({
+          threadId: tInt0.appThreadId!,
+          runId: RunId.make("run-post-settle-int-steer"),
+          providerThread: tInt0,
+          providerTurnId: intTurnId,
+          message: {
+            messageId: MessageId.make("msg-post-settle-int-steer"),
+            text: "interrupted steer",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        }).pipe(Effect.forkChild);
+        yield* Deferred.await(watchEntered);
+        yield* Fiber.interrupt(steerFiber);
+        for (let i = 0; i < 6; i++) {
+          yield* TestClock.adjust("1 minute");
+          yield* Effect.yieldNow;
+        }
+        const intEndEvents = yield* sInt.drainEvents();
+        assert.isTrue(intEndEvents.some((e) => e.type === "turn.terminal"));
+        assert.isUndefined(lastUpdatedThread(intEndEvents).nativeMetadata?.acpPromptDelivery);
       }).pipe(Effect.provide(layerSession)),
   );
 });
