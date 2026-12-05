@@ -45,8 +45,11 @@ import {
   makeAntigravityTextGeneration,
 } from "../../textGeneration/AntigravityTextGeneration.ts";
 import {
+  ANTIGRAVITY_CLI_TOKEN_FILE,
   antigravityRuntimeState,
+  isAntigravityAccountChanged,
   profileAntigravityRuntimeState,
+  readAntigravityCliAccount,
   removeAntigravityRuntimeSessionFiles,
   withUserAgyState,
 } from "../../fork/antigravityCliRuntime/antigravityCliRuntime.ts";
@@ -471,8 +474,9 @@ export const AntigravityDriver: ProviderDriver<
       | { readonly identity: ExternalExecutableIdentity; readonly version: string }
       | undefined;
 
-    const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
+    const makeRuntimeInternal = Effect.fn("AntigravityDriver.makeRuntime")(function* (
       input: AntigravityAdapterV2RuntimeInput,
+      trackAccount: boolean,
     ): Effect.fn.Return<
       AcpSessionRuntime.AcpSessionRuntime["Service"],
       AcpErrors.AcpError | ProviderSetupError,
@@ -486,6 +490,18 @@ export const AntigravityDriver: ProviderDriver<
         [AGENT_BASE_DIR_ENV]: host.paths.baseDir,
         ...threadEnvironment,
       });
+      const actualState = antigravityRuntimeState(executable, { profileDirectory, userHome, path });
+      const shouldTrackAccount =
+        trackAccount &&
+        actualState.runtime === "cli" &&
+        antigravityAuthUsesBrowser(auth.authMethod);
+      const tokenPath = shouldTrackAccount
+        ? path.join(actualState.root, actualState.appFolder, ANTIGRAVITY_CLI_TOKEN_FILE)
+        : undefined;
+      const baseline =
+        tokenPath === undefined
+          ? null
+          : yield* readAntigravityCliAccount(tokenPath, { digest, fileSystem });
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,
         authMethod: auth.authMethod,
@@ -513,6 +529,12 @@ export const AntigravityDriver: ProviderDriver<
       });
       return {
         ...runtime,
+        accountChanged:
+          tokenPath === undefined
+            ? Effect.succeed(false)
+            : readAntigravityCliAccount(tokenPath, { digest, fileSystem }).pipe(
+                Effect.map((current) => isAntigravityAccountChanged(baseline, current)),
+              ),
         setMode: (modeId: string) =>
           runtime.getModeState.pipe(
             Effect.flatMap((modeState) =>
@@ -553,11 +575,14 @@ export const AntigravityDriver: ProviderDriver<
           Effect.provideService(Path.Path, path),
         ),
       );
-      const runtime = yield* makeRuntime({
-        cwd,
-        mcpServers: [],
-        ...(input.onAuthorizationUrl ? { onAuthorizationUrl: input.onAuthorizationUrl } : {}),
-      });
+      const runtime = yield* makeRuntimeInternal(
+        {
+          cwd,
+          mcpServers: [],
+          ...(input.onAuthorizationUrl ? { onAuthorizationUrl: input.onAuthorizationUrl } : {}),
+        },
+        false,
+      );
       return {
         ...runtime,
         start: () =>
@@ -835,7 +860,7 @@ export const AntigravityDriver: ProviderDriver<
     const orchestrationAdapter = yield* makeAntigravityAdapterV2({
       instanceId,
       selfInvocation,
-      makeRuntime,
+      makeRuntime: (input) => makeRuntimeInternal(input, true),
       withProcess: authFlow.withProcess,
       defaultModel,
       supportsNativeGoals: provider.snapshot.getSnapshot.pipe(
@@ -871,10 +896,13 @@ export const AntigravityDriver: ProviderDriver<
       defaultModel,
       withProcess: authFlow.withProcess,
       makeRuntime: (cwd) =>
-        makeRuntime({
-          cwd,
-          mcpServers: [],
-        }),
+        makeRuntimeInternal(
+          {
+            cwd,
+            mcpServers: [],
+          },
+          false,
+        ),
     });
 
     const refreshModels = Effect.fn("AntigravityDriver.refreshModels")(
