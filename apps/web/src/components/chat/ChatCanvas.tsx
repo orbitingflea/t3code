@@ -2,8 +2,11 @@ import { useLayoutEffect, useRef, useState, type ComponentProps, type CSSPropert
 import { useStore } from "zustand";
 import { ChatCanvasContext } from "./ChatCanvasContext";
 import type { ChatCanvasPreview } from "./chatCanvasLayout";
-import { selectCanvasMeasurements, type ChatCanvasStore } from "./canvasStore";
-import { resolveChatModeCanvasModel } from "../../fork/chatMode/chatPresentation";
+import {
+  resolveChatCanvasModel,
+  selectCanvasMeasurements,
+  type ChatCanvasStore,
+} from "./canvasStore";
 import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
 import { observeResize } from "../../lib/observeResize";
 import type { ScopedThreadRef } from "@t3tools/contracts";
@@ -49,7 +52,6 @@ export function ChatCanvas({
   preview,
   composerOverlayElement,
   detailsCardTopInset = 0,
-  detailsCardPopoverOnly = false,
   rightPanelOpen,
   children,
   ...props
@@ -63,7 +65,6 @@ export function ChatCanvas({
   preview: ChatCanvasPreview | null;
   composerOverlayElement: HTMLElement | null;
   detailsCardTopInset?: number;
-  detailsCardPopoverOnly?: boolean;
 }) {
   const elementRef = useRef<HTMLDivElement | null>(null);
   const widthProbeRef = useRef<HTMLDivElement | null>(null);
@@ -154,13 +155,12 @@ export function ChatCanvas({
       ? false
       : selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, threadRef, "inline"),
   );
-  const model = resolveChatModeCanvasModel({
+  const model = resolveChatCanvasModel({
     measurements,
     detailsCardMeasurement,
     threadRef,
     preview,
     detailsCardInlineOpen,
-    detailsCardPopoverOnly,
   });
   const context = {
     container: model.container,

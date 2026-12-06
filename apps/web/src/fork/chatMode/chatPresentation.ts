@@ -1,7 +1,6 @@
 import { isChatThread } from "@t3tools/contracts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 
-import { resolveChatCanvasModel } from "../../components/chat/canvasStore";
 import type { MessagesTimelineRow } from "../../components/chat/MessagesTimeline.logic";
 import type { ChatMessage } from "../../types";
 
@@ -24,7 +23,6 @@ export interface ChatPresentationPolicy {
   readonly showAssistantForkAction: boolean;
   readonly showActiveTurnDispatchChrome: boolean;
   readonly showPermissions: boolean;
-  readonly detailsCardPopoverOnly: boolean;
   readonly effectiveVisibility: (v: ToolCallVisibility | undefined) => ToolCallVisibility;
   readonly assistantMeta: (input: {
     readonly isAssistant: boolean;
@@ -47,7 +45,6 @@ const CLASSIC_POLICY: ChatPresentationPolicy = {
   showAssistantForkAction: true,
   showActiveTurnDispatchChrome: true,
   showPermissions: true,
-  detailsCardPopoverOnly: false,
   effectiveVisibility: (v) => v ?? "showAll",
   assistantMeta: ({ isAssistant, isTerminal, streaming, responseInProgress }) => {
     const showMeta = isAssistant && isTerminal && !responseInProgress;
@@ -72,7 +69,6 @@ const CHAT_POLICY: ChatPresentationPolicy = {
   showAssistantForkAction: false,
   showActiveTurnDispatchChrome: false,
   showPermissions: false,
-  detailsCardPopoverOnly: true,
   effectiveVisibility: () => "showAll",
   assistantMeta: ({ isAssistant, streaming }) => {
     const showMeta = isAssistant && !streaming;
@@ -88,23 +84,6 @@ export function resolveChatPresentationPolicy(
   chatPresentation: boolean | undefined,
 ): ChatPresentationPolicy {
   return chatPresentation === true ? CHAT_POLICY : CLASSIC_POLICY;
-}
-
-export function resolveChatModeCanvasModel(
-  input: Parameters<typeof resolveChatCanvasModel>[0] & {
-    readonly detailsCardPopoverOnly?: boolean;
-  },
-): ReturnType<typeof resolveChatCanvasModel> {
-  const { detailsCardPopoverOnly = false, ...upstreamInput } = input;
-  const model = resolveChatCanvasModel(
-    detailsCardPopoverOnly ? { ...upstreamInput, detailsCardInlineOpen: false } : upstreamInput,
-  );
-  if (!detailsCardPopoverOnly) return model;
-  return {
-    ...model,
-    detailsCardPlacement: null,
-    detailsCardMode: "popover",
-  };
 }
 
 export function isChatServerThread(input: {

@@ -48,6 +48,7 @@ import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
 import { cn } from "../../lib/utils";
 import { SlidersHorizontalIcon } from "lucide-react";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
+import { ThreadDetailsQuickOpen } from "../../fork/threadDetails/ThreadDetailsQuickOpen";
 import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
   THREAD_DETAILS_PANEL_LABEL_CLASS,
@@ -244,6 +245,9 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 onDeleteScript={props.onDeleteProjectScript}
               />
             ) : null,
+          quickOpen: visible.quickOpen ? (
+            <ThreadDetailsQuickOpen threadRef={activeThreadRef} hasProject={project !== null} />
+          ) : null,
           branch:
             show.branch || show.pullRequests ? (
               <>
