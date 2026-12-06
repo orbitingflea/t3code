@@ -209,7 +209,11 @@ import {
   ThreadPreviewMiniPlayer,
   useThreadPreviewCanvasSource,
 } from "./preview/ThreadPreviewMiniPlayer";
-import { createChatCanvasStore, selectCanvasMeasurements } from "./chat/canvasStore";
+import {
+  createChatCanvasStore,
+  resolveChatCanvasModel,
+  selectCanvasMeasurements,
+} from "./chat/canvasStore";
 import { usePreviewSession } from "./preview/usePreviewSession";
 import { getConfiguredPreviewUrls } from "./preview/previewEmptyStateLogic";
 
@@ -430,7 +434,6 @@ import { unfocusedPaneSurface } from "../fork/rightPanelSplit/splitLayout.logic"
 import { useModeSurfaceActions } from "../fork/dashboard/dashboardSurface";
 import { timelineCitation } from "../fork/dashboard/dashboardCitation";
 import { useChatSurface } from "../fork/chatMode/ChatWorkingIndicator";
-import { resolveChatModeCanvasModel } from "../fork/chatMode/chatPresentation";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow, ThreadSyncStatus } from "./chat/ThreadNow";
@@ -2287,13 +2290,12 @@ export default function ChatView(props: ChatViewProps) {
   const threadPanelPresentation = useStore(
     chatCanvasStore,
     (state) =>
-      resolveChatModeCanvasModel({
+      resolveChatCanvasModel({
         measurements: selectCanvasMeasurements(state, rightPanelOpen),
         detailsCardMeasurement: state.detailsCardMeasurement,
         threadRef: activeThreadRef,
         preview: canvasPreview,
         detailsCardInlineOpen: threadPanelInlineOpen,
-        detailsCardPopoverOnly: chatSurface.policy.detailsCardPopoverOnly,
       }).detailsCardMode,
   );
   const threadPanelOpen = useRightPanelStore((state) =>
@@ -3832,7 +3834,6 @@ export default function ChatView(props: ChatViewProps) {
             threadRef={activeThreadRef}
             preview={canvasPreview}
             detailsCardTopInset={isThreadFindActive ? THREAD_FIND_BAR_RESERVED_HEIGHT : 0}
-            detailsCardPopoverOnly={chatSurface.policy.detailsCardPopoverOnly}
             composerOverlayElement={isDraftHeroState ? null : composerOverlayElement}
             data-chat-workspace-drop-target="true"
             onDragEnter={workspaceFileDropHandlers.onDragEnter}

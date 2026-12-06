@@ -1,5 +1,4 @@
 import {
-  EnvironmentId,
   MessageId,
   NodeId,
   type OrchestrationV2ProjectedTurnItem,
@@ -16,7 +15,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   type ChatPresentationPolicy,
   hideEmptyAssistantBody,
-  resolveChatModeCanvasModel,
   resolveChatPresentationPolicy,
 } from "./chatPresentation";
 import { deriveMessagesTimelineRows } from "../../components/chat/MessagesTimeline.logic";
@@ -235,7 +233,6 @@ describe("Chat timeline presentation", () => {
     expect(classic.showAssistantForkAction).toBe(true);
     expect(classic.showActiveTurnDispatchChrome).toBe(true);
     expect(classic.showPermissions).toBe(true);
-    expect(classic.detailsCardPopoverOnly).toBe(false);
     expect(classic.effectiveVisibility("zen")).toBe("zen");
     expect(classic.effectiveVisibility(undefined)).toBe("showAll");
 
@@ -251,7 +248,6 @@ describe("Chat timeline presentation", () => {
     expect(chat.showAssistantForkAction).toBe(false);
     expect(chat.showActiveTurnDispatchChrome).toBe(false);
     expect(chat.showPermissions).toBe(false);
-    expect(chat.detailsCardPopoverOnly).toBe(true);
     expect(chat.effectiveVisibility("zen")).toBe("showAll");
 
     expect(
@@ -543,74 +539,5 @@ describe("Chat timeline presentation", () => {
         row.kind === "message" && row.message.role === "assistant",
     );
     expect(chatReplies.map((row) => row.followsAgentMessage === true)).toEqual([false, false]);
-  });
-
-  it("forces the details card into popover-only mode on Chat surfaces while preserving preferred card width and pre-layout preview placement", () => {
-    const ref = { environmentId: EnvironmentId.make("env-1"), threadId };
-    const wide = {
-      width: 1400,
-      narrowestWidth: 1400,
-      height: 900,
-      padding: 48,
-      maxChatWidth: 768,
-      maxHtmlPreviewWidth: 768,
-      minChatWidth: 640,
-      detailsCardWidth: 280,
-      composerHeight: 180,
-      timelineGutter: 0,
-      findBar: null,
-    };
-
-    const chatCanvas = resolveChatModeCanvasModel({
-      measurements: wide,
-      detailsCardMeasurement: { threadRef: ref, width: 280, fullContentHeight: 320 },
-      threadRef: ref,
-      preview: null,
-      detailsCardInlineOpen: true,
-      detailsCardPopoverOnly: resolveChatPresentationPolicy(true).detailsCardPopoverOnly,
-    });
-    expect(chatCanvas.detailsCardPlacement).toBeNull();
-    expect(chatCanvas.detailsCardMode).toBe("popover");
-    expect(chatCanvas.preferredDetailsCard?.width).toBe(280);
-
-    const classicCanvas = resolveChatModeCanvasModel({
-      measurements: wide,
-      detailsCardMeasurement: { threadRef: ref, width: 280, fullContentHeight: 320 },
-      threadRef: ref,
-      preview: null,
-      detailsCardInlineOpen: true,
-      detailsCardPopoverOnly: resolveChatPresentationPolicy(false).detailsCardPopoverOnly,
-    });
-    expect(classicCanvas.detailsCardPlacement).not.toBeNull();
-    expect(classicCanvas.detailsCardMode).toBe("inline");
-    expect(classicCanvas.preferredDetailsCard?.width).toBe(280);
-
-    // Pre-layout: Chat mode does not reserve inline details-card space against floating previews.
-    const preview = {
-      key: "browser:one",
-      width: 320,
-      position: { x: 760, y: 150 },
-      lastInteraction: "drag" as const,
-      source: { width: 1600, height: 1000 },
-    };
-    const compact = { ...wide, width: 1100, narrowestWidth: 1100, height: 300 };
-    const chatWithPreview = resolveChatModeCanvasModel({
-      measurements: compact,
-      detailsCardMeasurement: { threadRef: ref, width: 280, fullContentHeight: 400 },
-      threadRef: ref,
-      preview,
-      detailsCardInlineOpen: true,
-      detailsCardPopoverOnly: true,
-    });
-    const classicClosedWithPreview = resolveChatModeCanvasModel({
-      measurements: compact,
-      detailsCardMeasurement: { threadRef: ref, width: 280, fullContentHeight: 400 },
-      threadRef: ref,
-      preview,
-      detailsCardInlineOpen: false,
-      detailsCardPopoverOnly: false,
-    });
-    expect(chatWithPreview.layout.overlapsDetailsCard).toBe(false);
-    expect(chatWithPreview.layout).toEqual(classicClosedWithPreview.layout);
   });
 });
