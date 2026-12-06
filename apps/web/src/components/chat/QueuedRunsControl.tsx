@@ -55,6 +55,7 @@ import { GuestMessageName } from "./guestMessageStyle";
 import { TimelineRowTimestamp } from "./TimelineRowParts";
 import { FoldedMessageHeader, useScheduledTaskTitle } from "./TimelineUserMessageRow";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
+import { visibleQueuedRunEntries } from "../../fork/visibleQueuedRuns";
 
 export interface EditQueuedRunRequest {
   readonly runId: RunId;
@@ -262,14 +263,12 @@ export function QueuedRunsControl({
   };
 
   const collapsible = items.length > QUEUE_VISIBLE_ROWS;
-  const visibleItems =
-    collapsible && !showAll
-      ? items.filter(
-          (item, index) =>
-            index < QUEUE_VISIBLE_ROWS - 1 ||
-            (item.runId !== null && item.runId === props.editingRunId),
-        )
-      : items;
+  const visibleItems = visibleQueuedRunEntries(
+    items,
+    QUEUE_VISIBLE_ROWS,
+    showAll,
+    props.editingRunId,
+  );
 
   return (
     <section
@@ -294,8 +293,7 @@ export function QueuedRunsControl({
         )}`}
       </span>
       <ol className="flex flex-col items-end gap-3" id={queueListId}>
-        {visibleItems.map((item) => {
-          const position = items.indexOf(item);
+        {visibleItems.map(({ item, position }) => {
           const previewText = isAttachmentOnlyBootstrapPrompt(item.text)
             ? ""
             : composerFileLinksToPlainText(
