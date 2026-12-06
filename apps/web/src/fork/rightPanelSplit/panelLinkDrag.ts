@@ -25,7 +25,15 @@ export function usePanelLinkOwner(): ScopedThreadRef | null {
 
 interface DragStart {
   readonly dataTransfer: DataTransfer | null;
+  readonly target?: EventTarget | null;
+  readonly nativeEvent?: { readonly target: EventTarget | null };
   preventDefault(): void;
+}
+
+/** Dragging selected text starts on a Text node and bubbles to an enclosing anchor; leave it as text. */
+function isTextSelectionDrag(event: DragStart): boolean {
+  const source = event.nativeEvent?.target ?? event.target;
+  return source instanceof Node && source.nodeType === Node.TEXT_NODE;
 }
 
 interface Entry {
@@ -94,7 +102,7 @@ function clear(token?: number) {
 /** Call from a source's dragstart. Keeps the data the source set, so other drop targets are unchanged. */
 export function startPanelLinkDrag(event: DragStart, link: PanelLink | null): void {
   clear();
-  if (link === null || event.dataTransfer === null) return;
+  if (link === null || event.dataTransfer === null || isTextSelectionDrag(event)) return;
   event.dataTransfer.setData(PANEL_LINK_DRAG_TYPE, "1");
   entry = { token: ++nextToken, panelKey: scopedThreadKey(link.panelRef), link, armed: false };
   listen(true);
@@ -105,6 +113,10 @@ export function startPanelLinkDrag(event: DragStart, link: PanelLink | null): vo
  * link's URL) and carries only the marker. No link cancels the drag, as before it was draggable.
  */
 export function startPanelOnlyDrag(event: DragStart, link: PanelLink | null): void {
+  if (isTextSelectionDrag(event)) {
+    clear();
+    return;
+  }
   if (link === null || event.dataTransfer === null) {
     clear();
     event.preventDefault();
