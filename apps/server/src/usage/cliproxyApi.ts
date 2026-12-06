@@ -367,6 +367,28 @@ const CODEX_HUB: HubProvider = {
 
 const GROK_CLI_VERSION = "1.0.77";
 
+const decodeClaudeRateLimits = Effect.fnUntraced(function* (body: string) {
+  const usage = yield* decodeClaudeUsage(body);
+  const model_scoped = (usage.limits ?? []).flatMap((limit) =>
+    limit.kind === "weekly_scoped" && limit.scope?.model && typeof limit.percent === "number"
+      ? [
+          {
+            display_name: limit.scope.model.display_name,
+            utilization: limit.percent,
+            resets_at: limit.resets_at ?? null,
+          },
+        ]
+      : [],
+  );
+  return {
+    five_hour: usage.five_hour ?? null,
+    seven_day: usage.seven_day ?? null,
+    model_scoped,
+    spend: usage.spend,
+    extra_usage: usage.extra_usage ?? null,
+  };
+});
+
 // Keyed by the auth-files `provider`; accounts of any other provider are skipped.
 const HUB_PROVIDERS = new Map<string, HubProvider>([
   ["codex", CODEX_HUB],
@@ -380,25 +402,7 @@ const HUB_PROVIDERS = new Map<string, HubProvider>([
       }),
       read: Effect.fnUntraced(function* ({ account, call, checkedAt }) {
         const body = yield* call(ClaudeHub.CLAUDE_USAGE_URL);
-        const usage = yield* decodeClaudeUsage(body);
-        const model_scoped = (usage.limits ?? []).flatMap((limit) =>
-          limit.kind === "weekly_scoped" && limit.scope?.model && typeof limit.percent === "number"
-            ? [
-                {
-                  display_name: limit.scope.model.display_name,
-                  utilization: limit.percent,
-                  resets_at: limit.resets_at ?? null,
-                },
-              ]
-            : [],
-        );
-        const rateLimits = {
-          five_hour: usage.five_hour ?? null,
-          seven_day: usage.seven_day ?? null,
-          model_scoped,
-          spend: usage.spend,
-          extra_usage: usage.extra_usage ?? null,
-        };
+        const rateLimits = yield* decodeClaudeRateLimits(body);
         return yield* ClaudeHub.withClaudeUsageAnswer(body, {
           ...listedIdentity(account),
           plan: "Claude Subscription",
@@ -469,7 +473,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
     const response = yield* management(hub, "auth-files");
     return (yield* decodeAuthFiles(response)).files;
   });
-  const claude = yield* ClaudeHub.makeClaudeHub(management, authFiles);
+  const claude = yield* ClaudeHub.makeClaudeHub(management, authFiles, decodeClaudeRateLimits);
 
   // Older hubs lack this endpoint; the account then counts for every model of its driver.
   const routedModels = Effect.fn("CliproxyApi.routedModels")(function* (

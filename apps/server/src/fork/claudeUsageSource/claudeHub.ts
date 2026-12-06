@@ -29,45 +29,14 @@ export type ClaudeLogin = {
   readonly organizationId: string | undefined;
 };
 
-const ClaudeWindow = Schema.Struct({
-  utilization: Schema.NullOr(Schema.Number),
-  resets_at: Schema.NullOr(Schema.String),
-});
-const ClaudeUsage = Schema.Struct({
+const ClaudeResetCredits = Schema.Struct({
   cedar_ember: Schema.optional(Schema.NullOr(Schema.Unknown)),
-  five_hour: Schema.optional(Schema.NullOr(ClaudeWindow)),
-  seven_day: Schema.optional(Schema.NullOr(ClaudeWindow)),
-  spend: Schema.optional(Schema.Unknown),
-  extra_usage: Schema.optional(
-    Schema.NullOr(
-      Schema.Struct({
-        is_enabled: Schema.Boolean,
-        monthly_limit: Schema.NullOr(Schema.Number),
-        used_credits: Schema.NullOr(Schema.Number),
-        utilization: Schema.NullOr(Schema.Number),
-      }),
-    ),
-  ),
-  limits: Schema.optional(
-    Schema.Array(
-      Schema.Struct({
-        kind: Schema.String,
-        percent: Schema.optional(Schema.NullOr(Schema.Number)),
-        resets_at: Schema.optional(Schema.NullOr(Schema.String)),
-        scope: Schema.optional(
-          Schema.NullOr(
-            Schema.Struct({
-              model: Schema.optional(Schema.NullOr(Schema.Struct({ display_name: Schema.String }))),
-            }),
-          ),
-        ),
-      }),
-    ),
-  ),
 });
 const ApiResponse = Schema.Struct({ status_code: Schema.Number, body: Schema.String });
 
-const decodeClaudeUsage = Schema.decodeUnknownEffect(Schema.fromJsonString(ClaudeUsage));
+const decodeClaudeResetCredits = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(ClaudeResetCredits),
+);
 const decodeApiResponse = Schema.decodeUnknownEffect(ApiResponse);
 const decodeClaimResponse = Schema.decodeUnknownEffect(Schema.fromJsonString(ClaimResponse));
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -89,7 +58,7 @@ export const managementTimeout = (body: unknown) =>
     : "15 seconds";
 
 const resetCredits = Effect.fn("ClaudeHub.resetCredits")(function* (
-  usage: typeof ClaudeUsage.Type,
+  usage: typeof ClaudeResetCredits.Type,
 ) {
   return claudeResetCreditsToContract(
     usage.cedar_ember,
@@ -101,7 +70,7 @@ const resetCredits = Effect.fn("ClaudeHub.resetCredits")(function* (
 export const withClaudeUsageAnswer = Effect.fn("ClaudeHub.withUsageAnswer")(function* <
   A extends { readonly usageLimits: ServerProviderUsageLimits },
 >(body: string, account: A) {
-  const credits = yield* resetCredits(yield* decodeClaudeUsage(body));
+  const credits = yield* resetCredits(yield* decodeClaudeResetCredits(body));
   return withAccountReadAt(
     body,
     credits
@@ -111,7 +80,10 @@ export const withClaudeUsageAnswer = Effect.fn("ClaudeHub.withUsageAnswer")(func
 });
 
 /** Claude reads and reset claims through a CLIProxyAPI hub's management API. */
-export const makeClaudeHub = Effect.fn("makeClaudeHub")(function* <A extends HubAccount>(
+export const makeClaudeHub = Effect.fn("makeClaudeHub")(function* <
+  A extends HubAccount,
+  RateLimits,
+>(
   management: (
     hub: CliproxyHub,
     path: string,
@@ -120,6 +92,7 @@ export const makeClaudeHub = Effect.fn("makeClaudeHub")(function* <A extends Hub
   authFiles: (
     hub: CliproxyHub,
   ) => Effect.Effect<ReadonlyArray<A>, UsageLimitSourceError | Schema.SchemaError>,
+  decodeRateLimits: (body: string) => Effect.Effect<RateLimits, Schema.SchemaError>,
 ) {
   const random = yield* SecureRandom.SecureRandom;
 
@@ -152,30 +125,16 @@ export const makeClaudeHub = Effect.fn("makeClaudeHub")(function* <A extends Hub
           detail: `The provider refused the hub request (HTTP ${response.status_code}).`,
         });
       }
-      const usage = yield* decodeClaudeUsage(response.body);
-      const model_scoped = (usage.limits ?? []).flatMap((limit) =>
-        limit.kind === "weekly_scoped" && limit.scope?.model && typeof limit.percent === "number"
-          ? [
-              {
-                display_name: limit.scope.model.display_name,
-                utilization: limit.percent,
-                resets_at: limit.resets_at ?? null,
-              },
-            ]
-          : [],
-      );
+      const [rate_limits, creditsPayload] = yield* Effect.all([
+        decodeRateLimits(response.body),
+        decodeClaudeResetCredits(response.body),
+      ]);
       return {
         response: {
           rate_limits_available: true,
-          rate_limits: {
-            five_hour: usage.five_hour ?? null,
-            seven_day: usage.seven_day ?? null,
-            model_scoped,
-            spend: usage.spend,
-            extra_usage: usage.extra_usage ?? null,
-          },
+          rate_limits,
         },
-        resetCredits: yield* resetCredits(usage),
+        resetCredits: yield* resetCredits(creditsPayload),
         readAt: usageReadAt(response.body),
       };
     },
