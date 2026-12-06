@@ -96,7 +96,7 @@ const makeHarness = Effect.fn("makeAntigravityAccountTrackingHarness")(function*
   const controls: { selected: AntigravityInstallation.AntigravityExecutable } = {
     selected: first,
   };
-  const launches: Array<{ readonly agent: boolean }> = [];
+  const launches: Array<{ readonly agent: boolean; readonly args: ReadonlyArray<string> }> = [];
 
   const installState = yield* SubscriptionRef.make(noManagedRuntime);
   const layerInstallation = Layer.mock(AntigravityInstallation.AntigravityInstallation)({
@@ -124,7 +124,7 @@ const makeHarness = Effect.fn("makeAntigravityAccountTrackingHarness")(function*
         return yield* Effect.die("Unexpected process pipeline.");
       }
       const handle = yield* spawner.spawn(command);
-      launches.push({ agent: command.command === executablePath });
+      launches.push({ agent: command.command === executablePath, args: command.args.map(String) });
       return handle;
     }),
   );
@@ -417,5 +417,55 @@ it.layer(layerTest)("AntigravityDriver CLI account tracking", (it) => {
           }).pipe(Effect.scoped),
         );
       }),
+  );
+
+  it.effect.skipIf(windowsHost)("launches a user's own agy without managed profile flags", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const h = yield* makeHarness();
+      const workspace = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ag-user-agy-" });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        cwd: workspace,
+      });
+      const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
+
+      const managedThreadId = ThreadId.make("thread-antigravity-managed-agy");
+      const managedSession = yield* h.instance.orchestrationAdapter.openSession({
+        threadId: managedThreadId,
+        providerSessionId: ProviderSessionId.make("provider-session-managed-agy"),
+        modelSelection,
+        runtimePolicy,
+      });
+      yield* managedSession.ensureThread({
+        threadId: managedThreadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      expect(h.launches.at(-1)?.args).toEqual([
+        "acp",
+        "--gemini-dir",
+        h.profileDirectory,
+        "--app-data-dir",
+        "antigravity-acp",
+      ]);
+
+      // A user's own agy keeps its own state, so it gets no profile flags.
+      h.controls.selected = { ...h.controls.selected, managedVersionDirectory: null };
+      const userThreadId = ThreadId.make("thread-antigravity-user-agy");
+      const userSession = yield* h.instance.orchestrationAdapter.openSession({
+        threadId: userThreadId,
+        providerSessionId: ProviderSessionId.make("provider-session-user-agy"),
+        modelSelection,
+        runtimePolicy,
+      });
+      yield* userSession.ensureThread({
+        threadId: userThreadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      expect(h.launches.at(-1)?.args).toEqual(["acp"]);
+    }).pipe(Effect.scoped),
   );
 });

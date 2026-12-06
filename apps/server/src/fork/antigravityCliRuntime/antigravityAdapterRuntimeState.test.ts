@@ -762,4 +762,52 @@ describe("AntigravityAdapterV2 bound runtime state and session state", () => {
         assert.isTrue(transcriptRuntimes.every((rt) => rt !== undefined));
       }).pipe(Effect.scoped, Effect.provide(layerSession)),
   );
+
+  it.effect(
+    "omits profile hooks when neither profileDirectory nor runtimeState is provided and attaches them for runtimeState alone",
+    () =>
+      Effect.gen(function* () {
+        const baseOptions = {
+          instanceId: ProviderInstanceId.make("antigravity-optional-profile"),
+          selfInvocation: yield* resolveSelfInvocation(),
+          makeRuntime: () => Effect.die("unused"),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+          digest: yield* Digest.Digest,
+          random: yield* SecureRandom.SecureRandom,
+          fileSystem: yield* FileSystem.FileSystem,
+          path: yield* Path.Path,
+          host: yield* ProviderHost.ProviderHost,
+        } satisfies Parameters<typeof makeAntigravityAcpAdapterFlavor>[0];
+
+        const profileless = makeAntigravityAcpAdapterFlavor(baseOptions);
+        assert.isUndefined(profileless.onTurnRuntimeReady);
+        assert.isUndefined(profileless.watchPromptOutcome);
+        assert.isUndefined(profileless.readPromptHistoryEpoch);
+        assert.isUndefined(profileless.subagentsOutlivingPrompt);
+        assert.isUndefined(profileless.toolMayChangeOutlivingSubagents);
+        assert.isUndefined(profileless.readSubagentTranscript);
+        assert.isUndefined(profileless.hasPendingReply);
+        assert.isUndefined(profileless.executedModel);
+        assert.isUndefined(profileless.foregroundIdleEarlyRelease);
+
+        const runtimeStateOnly = makeAntigravityAcpAdapterFlavor({
+          ...baseOptions,
+          runtimeState: Effect.succeed({
+            runtime: "cli",
+            root: "/tmp/cli-home/.gemini",
+            appFolder: "antigravity-cli",
+          }),
+        });
+        assert.isDefined(runtimeStateOnly.onTurnRuntimeReady);
+        assert.isDefined(runtimeStateOnly.watchPromptOutcome);
+        assert.isDefined(runtimeStateOnly.readPromptHistoryEpoch);
+        assert.isDefined(runtimeStateOnly.subagentsOutlivingPrompt);
+        assert.isDefined(runtimeStateOnly.toolMayChangeOutlivingSubagents);
+        assert.isDefined(runtimeStateOnly.readSubagentTranscript);
+        assert.isDefined(runtimeStateOnly.hasPendingReply);
+        assert.isDefined(runtimeStateOnly.executedModel);
+        assert.isDefined(runtimeStateOnly.foregroundIdleEarlyRelease);
+      }).pipe(Effect.scoped, Effect.provide(layerSession)),
+  );
 });

@@ -111,6 +111,26 @@ export const profileAntigravityRuntimeState = (
   appFolder: "antigravity-acp",
 });
 
+export function makeAntigravityLiveStateResolver(options: {
+  readonly profileDirectory?: string | undefined;
+  readonly runtimeState?: Effect.Effect<AntigravityRuntimeState> | undefined;
+}):
+  | ((
+      runtime?: AcpSessionRuntime.AcpSessionRuntime["Service"],
+    ) => Effect.Effect<AntigravityRuntimeState>)
+  | undefined {
+  const defaultState =
+    options.runtimeState ??
+    (options.profileDirectory === undefined
+      ? undefined
+      : Effect.succeed(profileAntigravityRuntimeState(options.profileDirectory)));
+  if (defaultState === undefined) return undefined;
+  return (runtime) => {
+    const bound = readAntigravityRuntimeState(runtime);
+    return bound === undefined ? defaultState : Effect.succeed(bound);
+  };
+}
+
 /** An `agy` outside T3's managed releases; a managed release keeps its state in the profile. */
 const isUserAgy = (executable: Pick<AntigravityExecutable, "managedVersionDirectory">) =>
   executable.managedVersionDirectory === null;

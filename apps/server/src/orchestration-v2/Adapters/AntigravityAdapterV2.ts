@@ -22,7 +22,7 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import {
   bindAntigravityRuntimeState,
-  profileAntigravityRuntimeState,
+  makeAntigravityLiveStateResolver,
   readAntigravityRuntimeState,
   writeAntigravitySessionState,
   type AntigravityRuntimeState,
@@ -33,6 +33,7 @@ import {
   antigravityAwaitedToolOutlivesPrompt,
   antigravityToolDaemonOutlivesPrompt,
 } from "../../fork/antigravityForegroundIdle/toolClassification.ts";
+import { readAntigravityPromptHistoryEpoch } from "../../fork/antigravityPromptHistory/antigravityPromptHistoryEpoch.ts";
 import {
   LaunchHookSessionContext,
   type LaunchHookPreparedSession,
@@ -59,10 +60,7 @@ import {
   readAntigravitySubagentTranscript,
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
-import {
-  readAntigravityPromptHistoryEpoch,
-  watchAntigravityPromptOutcome,
-} from "../../provider/acp/AntigravityTurnOutcome.ts";
+import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
   antigravityApprovalOptions,
   antigravitySwarmAddChildSessionId,
@@ -134,7 +132,7 @@ export interface AntigravityAdapterV2Options {
   readonly nativeLogging?: Parameters<typeof makeAcpAdapterV2>[0]["nativeLogging"];
   readonly continuationRequests?: Parameters<typeof makeAcpAdapterV2>[0]["continuationRequests"];
   /** The agent's GEMINI_HOME. Its session logs show turns that ended on an upstream error. */
-  readonly profileDirectory: string;
+  readonly profileDirectory?: string;
   /** Where the running runtime keeps its state; the managed profile when absent. */
   readonly runtimeState?: Effect.Effect<AntigravityRuntimeState>;
 }
@@ -181,15 +179,7 @@ interface AntigravityFlavorServices {
 export function makeAntigravityAcpAdapterFlavor(
   options: AntigravityAdapterV2Options & AntigravityFlavorServices,
 ): AcpAdapterV2Flavor {
-  const { profileDirectory } = options;
-  const runtimeState =
-    options.runtimeState ?? Effect.succeed(profileAntigravityRuntimeState(profileDirectory));
-  const resolveLiveState = (
-    runtime?: AcpSessionRuntime.AcpSessionRuntime["Service"],
-  ): Effect.Effect<AntigravityRuntimeState> => {
-    const bound = readAntigravityRuntimeState(runtime);
-    return bound === undefined ? runtimeState : Effect.succeed(bound);
-  };
+  const resolveLiveState = makeAntigravityLiveStateResolver(options);
   const persistedSessionStates = new Set<string>();
   const antigravityClientFileRoots = (cwd: string | null) =>
     cwd === null ? [options.host.paths.attachmentsDir] : [cwd, options.host.paths.attachmentsDir];
@@ -373,7 +363,7 @@ export function makeAntigravityAcpAdapterFlavor(
     promptInactivityTimeout: "15 minutes",
     reportsPerTurnPromptUsage: true,
     geminiPromptUsage: true,
-    ...(profileDirectory === undefined
+    ...(resolveLiveState === undefined
       ? {}
       : {
           onTurnRuntimeReady: ({ sessionId, runtime }) =>
