@@ -1229,4 +1229,66 @@ describe("TaskboardPanel", () => {
     await screen.rerender(<TaskboardPanel threadRef={threadRef} visible />);
     expect(mockState.detailQueryCalls).toBe(callsAfterCollapse);
   });
+
+  it("does not inherit expanded tray or Details state when a deleted task ID is reused", async () => {
+    resetMockState();
+    mockState.boardSnapshot = withTasks([
+      makeTask({
+        id: "t-5",
+        title: "Original task",
+        overview: "Original overview",
+        state: "in_progress",
+        createdAt: "2026-11-29T10:00:00.000000Z",
+        updatedAt: "2026-11-29T12:00:00.000000Z",
+        hasBody: true,
+      }),
+    ]);
+    mockState.taskReadResults.set("t-5", {
+      status: "ok",
+      detail: { id: "t-5", updatedAt: "2026-11-29T12:00:00.000000Z", body: "Original body" },
+      message: null,
+    });
+    await using screen = await render(<TaskboardPanel threadRef={threadRef} visible />);
+
+    await screen.getByRole("button", { name: "Original task" }).click();
+    await screen.getByRole("button", { name: "Details" }).click();
+    await expect.element(screen.getByText("Original body")).toBeVisible();
+
+    // Delete t-5 and reuse the same ID for a new task (different createdAt) before the next poll.
+    const callsBeforeReuse = mockState.detailQueryCalls;
+    mockState.boardSnapshot = withTasks([
+      makeTask({
+        id: "t-5",
+        title: "Replacement task",
+        overview: "Replacement overview",
+        state: "in_progress",
+        createdAt: "2026-11-30T10:00:00.000000Z",
+        updatedAt: "2026-11-30T10:00:00.000000Z",
+        hasBody: true,
+      }),
+    ]);
+    mockState.taskReadResults.set("t-5", {
+      status: "ok",
+      detail: { id: "t-5", updatedAt: "2026-11-30T10:00:00.000000Z", body: "Replacement body" },
+      message: null,
+    });
+    await screen.rerender(<TaskboardPanel threadRef={threadRef} visible />);
+
+    await expect.element(screen.getByRole("button", { name: "Replacement task" })).toBeVisible();
+    expect(pillOf("t-5")?.getAttribute("aria-expanded")).toBe("false");
+    expect(trayOf("t-5")).toBeNull();
+    expect(mockState.detailQueryCalls).toBe(callsBeforeReuse);
+
+    // Manually opening the replacement task starts with Details collapsed and fetches nothing yet.
+    await screen.getByRole("button", { name: "Replacement task" }).click();
+    await expect.element(screen.getByText("Replacement overview")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Details" }).element().getAttribute("aria-expanded")).toBe(
+      "false",
+    );
+    expect(mockState.detailQueryCalls).toBe(callsBeforeReuse);
+
+    await screen.getByRole("button", { name: "Details" }).click();
+    await expect.element(screen.getByText("Replacement body")).toBeVisible();
+    expect(mockState.detailQueryCalls).toBeGreaterThan(callsBeforeReuse);
+  });
 });
