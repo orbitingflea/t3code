@@ -18,8 +18,9 @@ export const WorktreeDeduperCommand = Context.Reference<string | null>(
 
 const MAX_STDERR_CHARS = 4096;
 const DEDUPE_TIMEOUT = Duration.minutes(2);
+const PATH_SCAN_TIMEOUT = Duration.seconds(2);
 
-/** Resolves the configured Linux deduplication binary from the live PATH without caching. */
+/** Resolves the configured Linux deduplication binary from the live PATH with a bounded timeout. */
 export const resolveExternalWorktreeDeduper = Effect.fn(
   "WorktreeDeduper.resolveExternalWorktreeDeduper",
 )(function* (command: string | null) {
@@ -27,8 +28,17 @@ export const resolveExternalWorktreeDeduper = Effect.fn(
   const platform = yield* HostProcess.Platform;
   if (platform !== "linux") return null;
   const env = yield* HostProcess.Environment;
-  const matches = yield* resolveCommandPaths(command, { env, until: () => true });
-  return matches[0] ?? null;
+  const matches = yield* resolveCommandPaths(command, { env, until: () => true }).pipe(
+    Effect.timeoutOption(PATH_SCAN_TIMEOUT),
+  );
+  if (Option.isNone(matches)) {
+    yield* Effect.logWarning("Timed out scanning PATH for external worktree deduper", {
+      command,
+      timeoutMs: Duration.toMillis(PATH_SCAN_TIMEOUT),
+    });
+    return null;
+  }
+  return matches.value[0] ?? null;
 });
 
 /**

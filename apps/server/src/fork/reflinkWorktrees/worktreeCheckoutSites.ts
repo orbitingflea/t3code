@@ -387,8 +387,9 @@ export const makeWorktreeCheckoutSites = Effect.fn("WorktreeCheckoutSites.make")
 
   const resolve = Effect.fn("WorktreeCheckoutSites.resolve")(function* (
     setting: string,
+    external?: boolean,
   ): Effect.fn.Return<State> {
-    if (yield* externalDeduperAvailable) {
+    if (external ?? (yield* externalDeduperAvailable)) {
       return { _tag: "External", setting };
     }
     const location = resolveWorktreesDirectory(setting, config.worktreesDir, path, home);
@@ -442,26 +443,28 @@ export const makeWorktreeCheckoutSites = Effect.fn("WorktreeCheckoutSites.make")
   const staleSetting = Effect.fn("WorktreeCheckoutSites.staleSetting")(function* (
     current: State,
     requested: string,
-  ) {
+  ): Effect.fn.Return<{ readonly setting: string; readonly external?: boolean } | undefined> {
     if (current._tag === "Off" || current._tag === "AnyLocation") return undefined;
+    if (current._tag === "Pending") return { setting: current.setting ?? requested };
     const external = yield* externalDeduperAvailable;
     if (external) {
       if (current._tag === "External") return undefined;
-      return current._tag === "Pending" ? (current.setting ?? requested) : current.observed.setting;
+      return { setting: current.observed.setting, external };
     }
-    if (current._tag === "External") return current.setting;
-    if (current._tag === "Pending") return current.setting ?? requested;
+    if (current._tag === "External") return { setting: current.setting, external };
     const now = yield* observe(current.observed.setting);
-    return now?.fingerprint === current.observed.fingerprint ? undefined : current.observed.setting;
+    return now?.fingerprint === current.observed.fingerprint
+      ? undefined
+      : { setting: current.observed.setting, external };
   });
 
   // Resolves again only what is still stale once this fiber holds the lock.
   const settle = Effect.fn("WorktreeCheckoutSites.settle")(
     function* (requested: string) {
       const current = yield* Ref.get(state);
-      const setting = yield* staleSetting(current, requested);
-      if (setting === undefined) return current;
-      const next = yield* resolve(setting);
+      const stale = yield* staleSetting(current, requested);
+      if (stale === undefined) return current;
+      const next = yield* resolve(stale.setting, stale.external);
       yield* transition(next);
       return next;
     },
