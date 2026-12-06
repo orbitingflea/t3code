@@ -33,4 +33,16 @@ describe("board host settings search", () => {
     expect(ids("terminal drawer", false)).not.toContain("top-bar-terminal-drawer-button");
     expect(ids("terminal drawer", true)).toContain("top-bar-terminal-drawer-button");
   });
+
+  it("hides right-panel-menu when all gated settings controls are unavailable", () => {
+    const available = filterAvailableSettingsSearchItems({
+      hasCloudPublicConfig: false,
+      hasEnvironment: false,
+      hasProviderSettingsEnvironment: false,
+      canManageLocalBackend: false,
+      isWslSettingsRowVisible: false,
+      hasThreadAutoSettlement: false,
+    });
+    expect(available.map((item) => item.id)).not.toContain("right-panel-menu");
+  });
 });
