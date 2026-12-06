@@ -3915,4 +3915,151 @@ rl.on("close", () => process.exit(0));
         }),
       ),
   );
+
+  it.live(
+    "forwards idle stopped provider_session.updated events when no turn is active (#910)",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const driver = ProviderDriverKind.make("codex");
+          const instanceId = ProviderInstanceId.make("codex-inst");
+          const providerSessionId = ProviderSessionId.make("psess-idle-stopped");
+          const threadId = ThreadId.make("thread-idle-stopped");
+          const providerThreadId = ProviderThreadId.make("pth-idle-stopped");
+          const attemptId = RunAttemptId.make("attempt-idle-stopped");
+          const turn1Id = ProviderTurnId.make("pturn-idle-stopped-1");
+
+          const rig = makeFakeCoordinatorRig();
+          const factory = makeFakeInnerFactory({
+            driver,
+            instanceId,
+            providerSessionId,
+            supportsResumeTurn: true,
+            timeline: rig.timeline,
+            onCreated: (handle) => {
+              handle.onStartTurn = () =>
+                Effect.sync(() => {
+                  Queue.offerUnsafe(handle.events, {
+                    type: "provider_turn.updated",
+                    driver,
+                    threadId,
+                    providerTurn: makeRunningProviderTurn({
+                      driver,
+                      providerThreadId,
+                      providerTurnId: turn1Id,
+                      attemptId,
+                      status: "running",
+                    }),
+                  });
+                  Queue.offerUnsafe(handle.events, {
+                    type: "provider_turn.updated",
+                    driver,
+                    threadId,
+                    providerTurn: makeRunningProviderTurn({
+                      driver,
+                      providerThreadId,
+                      providerTurnId: turn1Id,
+                      attemptId,
+                      status: "completed",
+                    }),
+                  });
+                  Queue.offerUnsafe(handle.events, {
+                    type: "turn.terminal",
+                    driver,
+                    providerThreadId,
+                    providerTurnId: turn1Id,
+                    runOrdinal: PositiveInt.make(1),
+                    status: "completed",
+                    failure: null,
+                    threadDisposition: "reusable",
+                  });
+                });
+            },
+          });
+
+          const sessionScope = yield* Effect.scope;
+          const proxy = yield* openSessionWithLaunchHookRollover({
+            launchHook: rig.coordinator,
+            sessionScope,
+            providerSessionId,
+            threadId,
+            driver,
+            modelSelection: { instanceId, model: "gpt-test" },
+            cwd: "/tmp/workspace",
+            openInnerSession: factory.openInnerSession,
+          });
+          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
+            Effect.forkIn(sessionScope),
+          );
+
+          // Before any turn starts (activeTurn === null), an inner stopped event must be forwarded.
+          Queue.offerUnsafe(factory.handles[0]!.events, {
+            type: "provider_session.updated",
+            driver,
+            providerSession: {
+              ...proxy.providerSession,
+              status: "stopped",
+              updatedAt: NOW,
+            },
+          });
+          const beforeTurnEvents = yield* collectUntil(observed, (list) =>
+            list.some(
+              (e) =>
+                e.type === "provider_session.updated" && e.providerSession.status === "stopped",
+            ),
+          );
+          assert.isTrue(
+            beforeTurnEvents.some(
+              (e) =>
+                e.type === "provider_session.updated" && e.providerSession.status === "stopped",
+            ),
+          );
+
+          // After a turn finishes (activeTurn returns to null), a subsequent idle stopped event must also be forwarded.
+          const pThread = makeProviderThread({
+            driver,
+            instanceId,
+            threadId,
+            providerSessionId,
+            providerThreadId,
+            nativeId: "codex-idle-stopped-native",
+          });
+          yield* proxy.startTurn(
+            makeTurnInput({
+              driver,
+              instanceId,
+              threadId,
+              providerThread: pThread,
+              attemptId,
+            }),
+          );
+          yield* collectUntil(observed, (list) =>
+            list.some((e) => e.type === "turn.terminal" && e.status === "completed"),
+          );
+
+          Queue.offerUnsafe(factory.handles[0]!.events, {
+            type: "provider_session.updated",
+            driver,
+            providerSession: {
+              ...proxy.providerSession,
+              status: "stopped",
+              updatedAt: NOW,
+            },
+          });
+          const afterTurnEvents = yield* collectUntil(observed, (list) =>
+            list.some(
+              (e) =>
+                e.type === "provider_session.updated" && e.providerSession.status === "stopped",
+            ),
+          );
+          assert.isTrue(
+            afterTurnEvents.some(
+              (e) =>
+                e.type === "provider_session.updated" && e.providerSession.status === "stopped",
+            ),
+          );
+        }),
+      ),
+  );
 });

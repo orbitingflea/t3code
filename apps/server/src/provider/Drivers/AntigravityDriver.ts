@@ -58,6 +58,7 @@ import { hasAntigravityUsageHub } from "../../fork/antigravityUsageSource/antigr
 import {
   EXTERNAL_LAUNCH_HOOK_AUTH,
   LaunchHookSessionContext,
+  acquireEphemeralLaunchHookSession,
   applyLaunchHookAntigravitySpawn,
   isLaunchHookEnabled,
   launchHookAntigravityRuntimeState,
@@ -285,12 +286,16 @@ export const AntigravityDriver: ProviderDriver<
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
-    const rememberedMetadata =
+    const expectedAuthType = launchHookEnabled ? EXTERNAL_LAUNCH_HOOK_AUTH.type : auth.authMethod;
+    const cachedStatusMatches =
       cachedStatus?.instanceId === instanceId &&
       cachedStatus.driver === DRIVER &&
-      cachedStatus.auth.type === auth.authMethod
-        ? { version: cachedStatus.version, slashCommands: cachedStatus.slashCommands }
-        : undefined;
+      cachedStatus.auth.type === expectedAuthType;
+    const rememberedMetadata = cachedStatusMatches
+      ? { version: cachedStatus.version, slashCommands: cachedStatus.slashCommands }
+      : undefined;
+    const hasCachedModels =
+      cachedStatusMatches && cachedStatus.models.some((model) => !model.isCustom);
     for (const directory of [
       directories.runtimeTemp,
       path.join(profileDirectory, "antigravity-acp", "tmp"),
@@ -570,6 +575,7 @@ export const AntigravityDriver: ProviderDriver<
           start: () =>
             startCompatible().pipe(
               Effect.tapError((cause): Effect.Effect<void> =>
+                !launchHookEnabled &&
                 runtimeInput.onAuthorizationUrl === undefined &&
                 isAntigravitySignInRequiredError(cause)
                   ? provider.onAuthRequired
@@ -582,11 +588,13 @@ export const AntigravityDriver: ProviderDriver<
     });
 
     const makeDisposableRuntime = Effect.fn("AntigravityDriver.makeDisposableRuntime")(function* (
-      input: Pick<AntigravityAcpRuntimeInput, "onAuthorizationUrl">,
+      input: Pick<AntigravityAcpRuntimeInput, "onAuthorizationUrl"> & {
+        readonly cwd?: string;
+      },
     ) {
-      const cwd = yield* fileSystem
-        .makeTempDirectoryScoped({ prefix: "t3-antigravity-setup-" })
-        .pipe(
+      const cwd =
+        input.cwd ??
+        (yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-antigravity-setup-" }).pipe(
           Effect.mapError(
             () =>
               new ProviderSetupError({
@@ -595,9 +603,13 @@ export const AntigravityDriver: ProviderDriver<
                 detail: "Could not create an Antigravity setup workspace.",
               }),
           ),
-        );
+        ));
+      const launchHookSession = yield* LaunchHookSessionContext;
       let sessionId: string | undefined;
-      let boundRuntimeState: AntigravityRuntimeState | undefined;
+      let boundRuntimeState: AntigravityRuntimeState | undefined =
+        launchHookSession === undefined
+          ? undefined
+          : launchHookAntigravityRuntimeState(launchHookSession);
       yield* Effect.addFinalizer(() =>
         removeAntigravityRuntimeSessionFiles({
           runtimeState:
@@ -941,18 +953,45 @@ export const AntigravityDriver: ProviderDriver<
 
     const refreshModels = Effect.fn("AntigravityDriver.refreshModels")(
       function* () {
+        const launchHookSetup = launchHookEnabled
+          ? yield* Effect.gen(function* () {
+              const cwd = yield* fileSystem
+                .makeTempDirectoryScoped({ prefix: "t3-antigravity-setup-" })
+                .pipe(
+                  Effect.mapError(
+                    () =>
+                      new ProviderSetupError({
+                        instanceId,
+                        operation: "start",
+                        detail: "Could not create an Antigravity setup workspace.",
+                      }),
+                  ),
+                );
+              const launchHookSession = yield* acquireEphemeralLaunchHookSession({
+                provider: "agy",
+                cwd,
+                env: processEnvironment,
+              });
+              return { cwd, launchHookSession } as const;
+            })
+          : undefined;
+        const cwd = launchHookSetup?.cwd;
+        const launchHookSession = launchHookSetup?.launchHookSession;
         const processScope = yield* Scope.make();
         yield* Effect.addFinalizer((exit) => Scope.close(processScope, exit));
         yield* authFlow
           .withProcess(
             Scope.close(processScope, Exit.void),
             Effect.gen(function* () {
-              const runtime = yield* makeDisposableRuntime({});
+              const runtime = yield* makeDisposableRuntime(cwd ? { cwd } : {});
               const started = yield* runtime.start();
               yield* publishCatalog(started, runtime);
             }),
           )
-          .pipe(Effect.provideService(Scope.Scope, processScope));
+          .pipe(
+            Effect.provideService(Scope.Scope, processScope),
+            Effect.provideService(LaunchHookSessionContext, launchHookSession),
+          );
       },
       Effect.scoped,
       Effect.timeoutOrElse({
@@ -967,7 +1006,9 @@ export const AntigravityDriver: ProviderDriver<
           ),
       }),
       Effect.tapError((cause) =>
-        isAntigravitySignInRequiredError(cause) ? provider.onAuthRequired : Effect.void,
+        !launchHookEnabled && isAntigravitySignInRequiredError(cause)
+          ? provider.onAuthRequired
+          : Effect.void,
       ),
       Effect.mapError((cause) =>
         cause._tag === "ProviderDriverError"
@@ -991,6 +1032,26 @@ export const AntigravityDriver: ProviderDriver<
             }),
       ),
     );
+
+    if (launchHookEnabled && settings.enabled && authConfigIssue === null && !hasCachedModels) {
+      yield* (host.awaitServerReady ?? Effect.void).pipe(
+        Effect.andThen(
+          Effect.gen(function* () {
+            const current = yield* provider.snapshot.getSnapshot;
+            if (current.models.length > 0) return;
+            const resolved = yield* installation
+              .resolve(settings.binaryPath, processEnvironment)
+              .pipe(Effect.option);
+            if (Option.isNone(resolved)) return;
+            yield* refreshModels();
+          }),
+        ),
+        Effect.catchCause((cause) =>
+          Effect.logDebug("Antigravity startup launch-hook model refresh failed.", { cause }),
+        ),
+        Effect.forkIn(driverScope),
+      );
+    }
 
     return {
       instanceId,

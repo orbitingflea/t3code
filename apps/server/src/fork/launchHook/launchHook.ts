@@ -35,11 +35,13 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as ChildProcess from "effect/process/ChildProcess";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -79,6 +81,7 @@ export interface LaunchHookPrepareInput {
   readonly cwd: string;
   readonly mode: "host";
   readonly ephemeral: boolean;
+  readonly command_kind?: "acp" | undefined;
   readonly resume_id?: string | undefined;
   readonly fork_source_dir?: string | undefined;
 }
@@ -572,10 +575,14 @@ export const runLaunchHookPrepare = Effect.fn("launchHook.prepare")(function* (i
 }): Effect.fn.Return<LaunchHookPreparedSession, LaunchHookError> {
   const [command, ...prefixArgs] = input.hookCommand;
   const run = input.runner ?? defaultLaunchHookSubprocessRunner;
+  const payload: LaunchHookPrepareInput =
+    input.payload.provider === "agy" && input.payload.command_kind === undefined
+      ? { ...input.payload, command_kind: "acp" }
+      : input.payload;
   const result = yield* run({
     command,
     args: [...prefixArgs, "prepare"],
-    stdin: `${encodeJsonString(input.payload)}\n`,
+    stdin: `${encodeJsonString(payload)}\n`,
     env: input.env,
     timeoutMs: input.timeoutMs ?? DEFAULT_PREPARE_TIMEOUT_MS,
   });
@@ -641,6 +648,103 @@ export const runLaunchHookRelease = Effect.fn("launchHook.release")(function* (i
     });
   }
 });
+
+/**
+ * Acquires an ephemeral `short`-lane launch-hook lease scoped to the current Effect Scope and
+ * releases it automatically on scope exit (after any inner child-process finalizers finish).
+ */
+export const acquireEphemeralLaunchHookSession = Effect.fn("launchHook.acquireEphemeralSession")(
+  function* (input: {
+    readonly provider: LaunchHookProvider;
+    readonly cwd: string;
+    readonly env: NodeJS.ProcessEnv;
+    readonly runner?: LaunchHookSubprocessRunner | undefined;
+    readonly timeoutMs?: number | undefined;
+  }): Effect.fn.Return<LaunchHookPreparedSession | undefined, LaunchHookError, Scope.Scope> {
+    const hookCommand = resolveLaunchHookCommand(input.env);
+    if (hookCommand === undefined) return undefined;
+    return yield* Effect.acquireRelease(
+      runLaunchHookPrepare({
+        hookCommand,
+        payload: {
+          v: 1,
+          session_id: `t3code-ephemeral-${input.provider}-${NodeCrypto.randomUUID()}`,
+          provider: input.provider,
+          lane: "short",
+          cwd: input.cwd,
+          mode: "host",
+          ephemeral: true,
+        },
+        env: input.env,
+        ...(input.runner === undefined ? {} : { runner: input.runner }),
+        ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
+      }),
+      (prepared, exit) =>
+        runLaunchHookRelease({
+          hookCommand,
+          payload: {
+            v: 1,
+            lease_id: prepared.leaseId,
+            lease_epoch: prepared.leaseEpoch,
+            reason: Exit.isSuccess(exit) ? "normal" : "error",
+          },
+          env: input.env,
+          ...(input.runner === undefined ? {} : { runner: input.runner }),
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("launch-hook.ephemeral-release-failed", {
+              provider: prepared.provider,
+              leaseId: prepared.leaseId,
+              leaseEpoch: prepared.leaseEpoch,
+              cause,
+            }),
+          ),
+        ),
+    );
+  },
+);
+
+/**
+ * Runs a scoped probe under an ephemeral `short`-lane launch-hook lease, stopping inner resources
+ * before releasing the lease and returning `undefined` on any hook or probe failure.
+ */
+export const runWithEphemeralLaunchHookSession = Effect.fn("launchHook.runWithEphemeralSession")(
+  function* <A, E, R>(input: {
+    readonly provider: LaunchHookProvider;
+    readonly cwd: string;
+    readonly env: NodeJS.ProcessEnv;
+    readonly timeoutMs: number;
+    readonly run: () => Effect.Effect<A, E, R | Scope.Scope>;
+    readonly runner?: LaunchHookSubprocessRunner | undefined;
+  }) {
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        const launchHookSession = yield* acquireEphemeralLaunchHookSession({
+          provider: input.provider,
+          cwd: input.cwd,
+          env: input.env,
+          ...(input.runner === undefined ? {} : { runner: input.runner }),
+        });
+        if (launchHookSession === undefined) return undefined;
+        return yield* input.run().pipe(
+          Effect.provideService(LaunchHookSessionContext, launchHookSession),
+          Effect.timeoutOrElse({
+            duration: Duration.millis(input.timeoutMs),
+            orElse: () => Effect.fail("ephemeral-probe-timeout" as const),
+          }),
+          Effect.scoped,
+        );
+      }),
+    ).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logDebug("launch-hook.ephemeral-probe-failed", {
+          provider: input.provider,
+          cause,
+        }).pipe(Effect.as(undefined)),
+      ),
+    );
+  },
+);
 
 /**
  * Wraps a provider command with bwrap bind mounts when the launch hook returned mounts.

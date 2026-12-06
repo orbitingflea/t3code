@@ -96,10 +96,17 @@ import { AntigravityDriver } from "../../provider/Drivers/AntigravityDriver.ts";
 import * as ModelManifest from "../../provider/ModelManifest.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
 import {
+  resolveProviderStatusCachePath,
+  writeProviderStatusCache,
+} from "../../provider/providerStatusCache.ts";
+import {
   checkClaudeProviderStatus,
   probeClaudeWorkspaceSnapshot,
 } from "../../provider/ClaudeProvider.ts";
-import { checkCodexProviderStatus } from "../../provider/CodexProvider.ts";
+import {
+  checkCodexProviderStatus,
+  withCodexAppServerClient,
+} from "../../provider/CodexProvider.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import {
   ANTIGRAVITY_CLI_TOKEN_FILE,
@@ -112,6 +119,7 @@ import {
   LAUNCH_HOOK_ENV,
   LaunchHookNoAvailableAccountError,
   LaunchHookSessionContext,
+  acquireEphemeralLaunchHookSession,
   applyLaunchHookAntigravitySpawn,
   applyLaunchHookClaudeEnvironment,
   applyLaunchHookCodexEnvironment,
@@ -252,7 +260,16 @@ if (sub === "release") {
 }
 
 if (sub === "watch") {
-  appendLog({ op: "watch_start" });
+  let stopped = false;
+  let poll = null;
+  const stopWatch = () => {
+    if (stopped) return;
+    stopped = true;
+    if (poll !== null) clearInterval(poll);
+    appendLog({ op: "watch_stop" });
+    process.exit(0);
+  };
+  process.on("SIGTERM", stopWatch);
   let buf = "";
   process.stdin.setEncoding("utf8");
   process.stdin.on("data", (chunk) => {
@@ -277,8 +294,9 @@ if (sub === "watch") {
       idx = buf.indexOf("\\n");
     }
   });
+  process.stdin.on("end", stopWatch);
   let offset = 0;
-  const poll = setInterval(() => {
+  poll = setInterval(() => {
     try {
       if (!fs.existsSync(controlPath)) return;
       const content = fs.readFileSync(controlPath, "utf8");
@@ -298,16 +316,7 @@ if (sub === "watch") {
       }
     } catch {}
   }, 15);
-  let stopped = false;
-  const stopWatch = () => {
-    if (stopped) return;
-    stopped = true;
-    clearInterval(poll);
-    appendLog({ op: "watch_stop" });
-    process.exit(0);
-  };
-  process.on("SIGTERM", stopWatch);
-  process.stdin.on("end", stopWatch);
+  appendLog({ op: "watch_start" });
 }
 `;
   NodeFS.writeFileSync(scriptPath, script, { mode: 0o755 });
@@ -851,6 +860,160 @@ describe("launchHook core protocol and command shaping", () => {
       "/home/u/.agent-containers/s3/.claude",
     );
   });
+
+  it("handles mounts: [] without bwrap across claude, codex, and agy", () => {
+    const claudeSession: LaunchHookPreparedSession = {
+      sessionId: "s-direct-claude",
+      provider: "claude",
+      leaseId: "l-direct-claude",
+      leaseEpoch: 1,
+      hostConfigDir: "/var/leases/claude-1",
+      mounts: [],
+      env: { CLAUDE_CONFIG_DIR: "/var/leases/claude-1" },
+      extraArgs: [],
+    };
+    assert.deepStrictEqual(
+      applyLaunchHookCommand({
+        command: "/usr/bin/claude",
+        args: ["--output-format", "stream-json"],
+        session: claudeSession,
+      }),
+      { command: "/usr/bin/claude", args: ["--output-format", "stream-json"] },
+    );
+    assert.strictEqual(
+      applyLaunchHookClaudeEnvironment(
+        { PATH: "/usr/bin", CLAUDE_CONFIG_DIR: "/ambient/.claude" },
+        claudeSession,
+      ).CLAUDE_CONFIG_DIR,
+      "/var/leases/claude-1",
+    );
+    assert.strictEqual(
+      claudeHostEnvironment({ PATH: "/usr/bin" }, claudeSession).CLAUDE_CONFIG_DIR,
+      "/var/leases/claude-1",
+    );
+
+    const codexSession: LaunchHookPreparedSession = {
+      sessionId: "s-direct-codex",
+      provider: "codex",
+      leaseId: "l-direct-codex",
+      leaseEpoch: 1,
+      hostConfigDir: "/var/leases/codex-1",
+      mounts: [],
+      env: { CODEX_HOME: "/var/leases/codex-1", EXTRA_TAG: "1" },
+      extraArgs: [],
+    };
+    assert.deepStrictEqual(
+      applyLaunchHookCommand({
+        command: "/usr/bin/codex",
+        args: ["app-server"],
+        session: codexSession,
+      }),
+      { command: "/usr/bin/codex", args: ["app-server"] },
+    );
+    const codexEnv = applyLaunchHookCodexEnvironment(
+      { PATH: "/usr/bin", CODEX_HOME: "/ambient/.codex" },
+      codexSession,
+    );
+    assert.strictEqual(codexEnv.CODEX_HOME, "/var/leases/codex-1");
+    assert.strictEqual(codexEnv.EXTRA_TAG, "1");
+
+    const agySession: LaunchHookPreparedSession = {
+      sessionId: "s-direct-agy",
+      provider: "agy",
+      leaseId: "l-direct-agy",
+      leaseEpoch: 1,
+      hostConfigDir: "/var/leases/agy-1/.gemini",
+      mounts: [],
+      env: {
+        AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+        AGY_ACP_FORCE_FILE_TOKEN_STORAGE: "1",
+        DBUS_SESSION_BUS_ADDRESS: "",
+      },
+      extraArgs: ["--gemini-dir", "/var/leases/agy-1/.gemini", "--app-data-dir", "antigravity-cli"],
+    };
+    const agySpawn = applyLaunchHookAntigravitySpawn(
+      {
+        command: "/opt/agy/agy",
+        args: ["acp", "--gemini-dir", "/state/profile", "--app-data-dir", "antigravity-acp"],
+        cwd: "/work",
+        env: {
+          PATH: "/usr/bin",
+          GEMINI_HOME: "/state/profile",
+          SSH_CONNECTION: "127.0.0.1 0 127.0.0.1 0",
+        },
+        extendEnv: false,
+      },
+      { PATH: "/usr/bin" },
+      agySession,
+    );
+    assert.strictEqual(agySpawn.command, "/opt/agy/agy");
+    assert.deepStrictEqual(agySpawn.args, [
+      "acp",
+      "--gemini-dir",
+      "/var/leases/agy-1/.gemini",
+      "--app-data-dir",
+      "antigravity-cli",
+    ]);
+    assert.strictEqual(agySpawn.env?.GEMINI_HOME, undefined);
+    assert.strictEqual(agySpawn.env?.SSH_CONNECTION, undefined);
+    assert.strictEqual(agySpawn.env?.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, "1");
+    assert.strictEqual(agySpawn.env?.AGY_ACP_FORCE_FILE_TOKEN_STORAGE, "1");
+    assert.strictEqual(agySpawn.env?.DBUS_SESSION_BUS_ADDRESS, "");
+    assert.deepStrictEqual(launchHookAntigravityRuntimeState(agySession), {
+      runtime: "cli",
+      root: "/var/leases/agy-1/.gemini",
+      appFolder: "antigravity-cli",
+    });
+  });
+
+  it.effect('runLaunchHookPrepare sends command_kind: "acp" only for agy prepare payloads', () =>
+    Effect.gen(function* () {
+      const seenPayloads: Array<Record<string, unknown>> = [];
+      const runner = ({ stdin }: { readonly stdin: string }) =>
+        Effect.sync(() => {
+          const parsed = JSON.parse(stdin) as Record<string, unknown>;
+          seenPayloads.push(parsed);
+          return {
+            code: 0,
+            stdout: JSON.stringify({
+              v: 1,
+              lease_id: `lease-${seenPayloads.length}`,
+              lease_epoch: 1,
+              host_config_dir: "/tmp/lease",
+              mounts: [],
+              env: {},
+              extra_args: [],
+            }),
+            stderr: "",
+          };
+        });
+
+      for (const provider of ["agy", "claude", "codex"] as const) {
+        yield* runLaunchHookPrepare({
+          hookCommand: ["/usr/local/bin/example-hook"],
+          payload: {
+            v: 1,
+            session_id: `sess-${provider}`,
+            provider,
+            lane: "long",
+            cwd: "/tmp/work",
+            mode: "host",
+            ephemeral: false,
+          },
+          env: {},
+          runner,
+        });
+      }
+
+      assert.strictEqual(seenPayloads.length, 3);
+      assert.strictEqual(seenPayloads[0]?.provider, "agy");
+      assert.strictEqual(seenPayloads[0]?.command_kind, "acp");
+      assert.strictEqual(seenPayloads[1]?.provider, "claude");
+      assert.isFalse("command_kind" in (seenPayloads[1] ?? {}));
+      assert.strictEqual(seenPayloads[2]?.provider, "codex");
+      assert.isFalse("command_kind" in (seenPayloads[2] ?? {}));
+    }),
+  );
 
   it("forces per-thread Codex capabilities when hook is enabled and migrates legacy shared Codex session IDs", () => {
     const offCaps = codexCapabilitiesWithLaunchHook(CodexProviderCapabilitiesV2, {});
@@ -3156,6 +3319,7 @@ describe("provider startup status probes with external launch hook", () => {
         assert.strictEqual(draft.version, "0.174.0");
         assert.strictEqual(draft.status, "ready");
         assert.deepStrictEqual(draft.auth, EXTERNAL_LAUNCH_HOOK_AUTH);
+        assert.strictEqual(draft.modelsIncomplete, true);
 
         // Missing binary still reports installed: false and error status.
         const missingDraft = yield* checkCodexProviderStatus(
@@ -3268,6 +3432,7 @@ describe("provider startup status probes with external launch hook", () => {
           assert.strictEqual(snapshot.version, "1.5.24");
           assert.strictEqual(snapshot.status, "ready");
           assert.deepStrictEqual(snapshot.auth, EXTERNAL_LAUNCH_HOOK_AUTH);
+          assert.strictEqual(snapshot.modelsIncomplete, true);
           assert.isUndefined(snapshot.message);
         }).pipe(
           Effect.provide(
@@ -3443,6 +3608,671 @@ describe("provider startup status probes with external launch hook", () => {
             ),
           ),
         ),
+      ),
+  );
+
+  it.effect(
+    "acquireEphemeralLaunchHookSession prepares ephemeral short-lane lease and releases on scope exit",
+    () =>
+      Effect.gen(function* () {
+        const dir = createTempDir("t3-lh-ephemeral-");
+        try {
+          const mock = writeMockHookScript(dir);
+          const env: NodeJS.ProcessEnv = { ...process.env, [LAUNCH_HOOK_ENV]: mock.hookCommand };
+
+          const prepared = yield* Effect.scoped(
+            acquireEphemeralLaunchHookSession({
+              provider: "agy",
+              cwd: dir,
+              env,
+            }),
+          );
+          assert.isDefined(prepared);
+          assert.strictEqual(prepared.provider, "agy");
+
+          const logAfterSuccess = mock.readLog();
+          const prepareEntry = logAfterSuccess.find((entry) => entry.op === "prepare") as
+            | { readonly input: Record<string, unknown> }
+            | undefined;
+          const releaseEntry = logAfterSuccess.find((entry) => entry.op === "release") as
+            | { readonly input: Record<string, unknown> }
+            | undefined;
+          assert.isDefined(prepareEntry);
+          assert.strictEqual(prepareEntry.input.ephemeral, true);
+          assert.strictEqual(prepareEntry.input.lane, "short");
+          assert.strictEqual(prepareEntry.input.provider, "agy");
+          assert.strictEqual(prepareEntry.input.command_kind, "acp");
+          assert.isDefined(releaseEntry);
+          assert.strictEqual(releaseEntry.input.lease_id, prepared.leaseId);
+          assert.strictEqual(releaseEntry.input.reason, "normal");
+
+          // Scope failure releases with reason: "error".
+          const failedExit = yield* Effect.exit(
+            Effect.scoped(
+              Effect.gen(function* () {
+                yield* acquireEphemeralLaunchHookSession({
+                  provider: "codex",
+                  cwd: dir,
+                  env,
+                });
+                return yield* Effect.fail("probe-failed");
+              }),
+            ),
+          );
+          assert.isTrue(Exit.isFailure(failedExit));
+          const releases = mock.readLog().filter((entry) => entry.op === "release");
+          assert.strictEqual(releases.length, 2);
+          const prepares = mock.readLog().filter((entry) => entry.op === "prepare");
+          assert.strictEqual(prepares.length, 2);
+          const secondPrepareInput = prepares[1]!.input as Record<string, unknown>;
+          assert.strictEqual(secondPrepareInput.provider, "codex");
+          assert.isFalse("command_kind" in secondPrepareInput);
+          const secondReleaseInput = releases[1]!.input as Record<string, unknown>;
+          assert.strictEqual(secondReleaseInput.reason, "error");
+        } finally {
+          NodeFS.rmSync(dir, { recursive: true, force: true });
+        }
+      }),
+  );
+
+  it.effect(
+    "makeAntigravityProvider preserves version, slashCommands, and modelsIncomplete under EXTERNAL_LAUNCH_HOOK_AUTH until session discovery",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const settings = decodeAntigravitySettings({ enabled: true });
+          const rememberedSlashCommands = [
+            { name: "plan", description: "Create a plan" },
+            { name: "goal", description: "Set a goal" },
+          ] as const;
+          const provider = yield* makeAntigravityProvider(settings, {
+            environment: { [LAUNCH_HOOK_ENV]: "/usr/local/bin/example-hook" },
+            externalAuth: EXTERNAL_LAUNCH_HOOK_AUTH,
+            rememberedMetadata: {
+              version: "1.5.24",
+              slashCommands: rememberedSlashCommands,
+            },
+            stampIdentity: (draft) =>
+              Effect.succeed({
+                ...draft,
+                instanceId: ProviderInstanceId.make("antigravity"),
+                driver: ProviderDriverKind.make("antigravity"),
+              }),
+            probe: Effect.succeed({
+              protocolVersion: 1,
+              agentCapabilities: { loadSession: true },
+              authMethods: [{ id: "oauth-personal", name: "Log in with Google" }],
+              agentInfo: {
+                name: "antigravity-acp",
+                title: "Google Antigravity",
+                version: "unknown",
+              },
+            }),
+            supportsTextGeneration: Effect.succeed(false),
+            auth: { type: "oauth-personal", label: "Google account" },
+          });
+
+          const probed = yield* provider.snapshot.refresh;
+          assert.strictEqual(probed.status, "ready");
+          assert.strictEqual(probed.version, "1.5.24");
+          assert.deepStrictEqual(probed.slashCommands, rememberedSlashCommands);
+          assert.strictEqual(probed.modelsIncomplete, true);
+
+          yield* provider.onSessionStarted({
+            sessionId: "sess-1",
+            initializeResult: {
+              protocolVersion: 1,
+              agentCapabilities: { loadSession: true },
+              authMethods: [{ id: "oauth-personal", name: "Log in with Google" }],
+              agentInfo: {
+                name: "antigravity-acp",
+                title: "Google Antigravity",
+                version: "1.5.25",
+              },
+            },
+            sessionSetupResult: {
+              sessionId: "sess-1",
+              configOptions: [
+                {
+                  id: "model",
+                  name: "Model",
+                  category: "model",
+                  type: "select",
+                  currentValue: "gemini-test-model",
+                  options: [{ value: "gemini-test-model", name: "Gemini Test Model" }],
+                },
+              ],
+            },
+            modelConfigId: "model",
+          });
+
+          const discovered = yield* provider.snapshot.getSnapshot;
+          assert.strictEqual(discovered.version, "1.5.25");
+          assert.deepStrictEqual(discovered.slashCommands, rememberedSlashCommands);
+          assert.deepStrictEqual(
+            discovered.models.map((m) => m.slug),
+            ["gemini-test-model"],
+          );
+          assert.isUndefined(discovered.modelsIncomplete);
+
+          // Subsequent health checks keep models and stay authoritative (modelsIncomplete undefined).
+          const rechecked = yield* provider.snapshot.refresh;
+          assert.strictEqual(rechecked.version, "1.5.25");
+          assert.isUndefined(rechecked.modelsIncomplete);
+          assert.deepStrictEqual(
+            rechecked.models.map((m) => m.slug),
+            ["gemini-test-model"],
+          );
+        }).pipe(
+          Effect.provide(
+            ProviderHostLive.layer.pipe(
+              Layer.provideMerge(
+                Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+                  shouldRunScopeWork: () => Effect.succeed(false),
+                }),
+              ),
+              Layer.provideMerge(ServerSettings.layerTest()),
+              Layer.provideMerge(ServerSecretStore.layer),
+              Layer.provide(
+                ServerConfig.layerTest(process.cwd(), { prefix: "t3-lh-agy-meta-test-" }).pipe(
+                  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+  );
+
+  it.effect(
+    "checkCodexProviderStatus probes live models via ephemeral launch-hook session and falls back on failure",
+    () =>
+      Effect.gen(function* () {
+        const dir = createTempDir("t3-lh-codex-probe-");
+        try {
+          const mock = writeMockHookScript(dir);
+          const hookEnv: NodeJS.ProcessEnv = {
+            ...process.env,
+            HOME: "/tmp/should-not-touch-home",
+            [LAUNCH_HOOK_ENV]: mock.hookCommand,
+          };
+          const settings = decodeCodexSettings({
+            enabled: true,
+            homePath: "/tmp/should-not-use-codex-home",
+          });
+          const observedSessions: Array<LaunchHookPreparedSession | undefined> = [];
+
+          const liveDraft = yield* checkCodexProviderStatus(
+            settings,
+            () =>
+              Effect.gen(function* () {
+                const session = yield* LaunchHookSessionContext;
+                observedSessions.push(session);
+                return {
+                  account: {
+                    account: { type: "chatgpt", email: "pool@example.com", planType: "pro" },
+                    requiresOpenaiAuth: true,
+                  },
+                  version: "0.174.1",
+                  models: [
+                    {
+                      slug: "gpt-6-live",
+                      name: "GPT-6 Live",
+                      isCustom: false,
+                      isDefault: true,
+                      capabilities: null,
+                    },
+                  ],
+                  skills: [],
+                };
+              }),
+            hookEnv,
+          ).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                NodeServices.layer,
+                makeFakeSpawner(() =>
+                  Effect.succeed({ stdout: "codex-cli 0.174.0\n", exitCode: 0 }),
+                ),
+              ),
+            ),
+          );
+
+          assert.strictEqual(observedSessions.length, 1);
+          assert.isDefined(observedSessions[0]);
+          assert.strictEqual(observedSessions[0].provider, "codex");
+          assert.strictEqual(liveDraft.status, "ready");
+          assert.strictEqual(liveDraft.version, "0.174.1");
+          assert.deepStrictEqual(liveDraft.auth, EXTERNAL_LAUNCH_HOOK_AUTH);
+          assert.isUndefined(liveDraft.modelsIncomplete);
+          assert.deepStrictEqual(
+            liveDraft.models.map((m) => m.slug),
+            ["gpt-6-live"],
+          );
+
+          const logAfterLive = mock.readLog();
+          const prepareEntry = logAfterLive.find((entry) => entry.op === "prepare") as
+            | { readonly input: Record<string, unknown> }
+            | undefined;
+          const releaseEntry = logAfterLive.find((entry) => entry.op === "release") as
+            | { readonly input: Record<string, unknown> }
+            | undefined;
+          assert.isDefined(prepareEntry);
+          assert.strictEqual(prepareEntry.input.ephemeral, true);
+          assert.strictEqual(prepareEntry.input.lane, "short");
+          assert.strictEqual(prepareEntry.input.provider, "codex");
+          assert.isDefined(releaseEntry);
+          assert.strictEqual(releaseEntry.input.reason, "normal");
+
+          // When the live probe returns empty models, fall back with modelsIncomplete: true.
+          const emptyModelsDraft = yield* checkCodexProviderStatus(
+            settings,
+            () =>
+              Effect.succeed({
+                account: { account: null, requiresOpenaiAuth: true },
+                version: "0.174.1",
+                models: [],
+                skills: [],
+              }),
+            hookEnv,
+          ).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                NodeServices.layer,
+                makeFakeSpawner(() =>
+                  Effect.succeed({ stdout: "codex-cli 0.174.0\n", exitCode: 0 }),
+                ),
+              ),
+            ),
+          );
+          assert.strictEqual(emptyModelsDraft.status, "ready");
+          assert.deepStrictEqual(emptyModelsDraft.auth, EXTERNAL_LAUNCH_HOOK_AUTH);
+          assert.strictEqual(emptyModelsDraft.modelsIncomplete, true);
+          assert.deepStrictEqual(emptyModelsDraft.models, []);
+
+          // When prepare fails (no_available_account), never call probe and return modelsIncomplete: true.
+          mock.setMode({ noAvailableAccount: true });
+          let probeCalledOnPrepareFailure = false;
+          const fallbackDraft = yield* checkCodexProviderStatus(
+            settings,
+            () =>
+              Effect.sync(() => {
+                probeCalledOnPrepareFailure = true;
+                return {
+                  account: { account: null, requiresOpenaiAuth: false },
+                  version: "0.174.1",
+                  models: [],
+                  skills: [],
+                };
+              }),
+            hookEnv,
+          ).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                NodeServices.layer,
+                makeFakeSpawner(() =>
+                  Effect.succeed({ stdout: "codex-cli 0.174.0\n", exitCode: 0 }),
+                ),
+              ),
+            ),
+          );
+          assert.strictEqual(probeCalledOnPrepareFailure, false);
+          assert.strictEqual(fallbackDraft.status, "ready");
+          assert.strictEqual(fallbackDraft.modelsIncomplete, true);
+          assert.deepStrictEqual(fallbackDraft.auth, EXTERNAL_LAUNCH_HOOK_AUTH);
+        } finally {
+          NodeFS.rmSync(dir, { recursive: true, force: true });
+        }
+      }),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "AntigravityDriver runs ephemeral launch-hook refreshModels and auto-refreshes on startup only without cached models",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const config = yield* ServerConfig.ServerConfig;
+          const nodePath = yield* HostProcess.ExecutablePath;
+          const root = yield* fs.makeTempDirectoryScoped({
+            prefix: "t3-lh-agy-refresh-",
+          });
+          const mockDir = path.join(root, "hook");
+          yield* fs.makeDirectory(mockDir, { recursive: true });
+          const mock = writeMockHookScript(mockDir);
+          mock.setMode({ omitMounts: true });
+
+          const fakeHome = path.join(root, "home");
+          const binDir = path.join(root, "bin");
+          const executablePath = path.join(binDir, "agy");
+          const mockAgentPath = yield* path.fromFileUrl(
+            new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+          );
+          yield* fs.makeDirectory(fakeHome, { recursive: true });
+          yield* fs.makeDirectory(binDir, { recursive: true });
+          yield* fs.writeFileString(
+            executablePath,
+            [
+              "#!/bin/sh",
+              `export T3_ACP_AGENT_VERSION='1.5.24'`,
+              `exec '${nodePath.replaceAll("'", `'"'"'`)}' '${mockAgentPath.replaceAll("'", `'"'"'`)}' "$@"`,
+              "",
+            ].join("\n"),
+          );
+          yield* fs.chmod(executablePath, 0o755);
+
+          const cliExecutable: AntigravityInstallation.AntigravityExecutable = {
+            executablePath,
+            source: "path",
+            version: null,
+            managedVersionDirectory: null,
+          };
+          const idleInstallState = {
+            driver: ProviderDriverKind.make("antigravity"),
+            operationId: null,
+            phase: "idle" as const,
+            downloadedBytes: 0,
+            totalBytes: null,
+            version: null,
+            installedVersion: null,
+            canRemove: false,
+            message: null,
+          };
+          const installationLayer = Layer.mock(AntigravityInstallation.AntigravityInstallation)({
+            managedDirectory: root,
+            state: Effect.succeed(idleInstallState),
+            changes: Stream.empty,
+            start: Effect.succeed(idleInstallState),
+            checkForUpdate: Effect.void,
+            invalidateUpdateCheck: Effect.void,
+            compatibility: (version) =>
+              Effect.succeed(
+                resolveProviderCompatibility(
+                  ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
+                  ProviderDriverKind.make("antigravity"),
+                  version,
+                ),
+              ),
+            resolve: () => Effect.succeed(cliExecutable),
+            acquire: () => Effect.succeed(cliExecutable),
+          });
+
+          // Case 1: No cached models -> startup auto-triggers one background ephemeral refreshModels.
+          const coldInstanceId = ProviderInstanceId.make("agy-lh-cold-startup");
+          const coldInstance = yield* AntigravityDriver.create({
+            instanceId: coldInstanceId,
+            displayName: "Antigravity cold launch hook",
+            enabled: true,
+            config: AntigravityDriver.defaultConfig(),
+            environment: [
+              { name: "HOME", value: fakeHome, sensitive: false },
+              { name: "T3_ACP_ANTIGRAVITY", value: "1", sensitive: false },
+              { name: LAUNCH_HOOK_ENV, value: mock.hookCommand, sensitive: false },
+            ],
+          }).pipe(Effect.provide(installationLayer));
+
+          yield* waitForCondition(
+            () => mock.readLog().some((entry) => entry.op === "release"),
+            15_000,
+          );
+
+          const coldSnapshot = yield* coldInstance.snapshot.getSnapshot;
+          assert.isAbove(coldSnapshot.models.length, 0);
+          assert.strictEqual(coldSnapshot.version, "1.5.24");
+          assert.isUndefined(coldSnapshot.modelsIncomplete);
+          assert.deepStrictEqual(coldSnapshot.auth, EXTERNAL_LAUNCH_HOOK_AUTH);
+          const coldLog = mock.readLog();
+          const coldPrepares = coldLog.filter((entry) => entry.op === "prepare");
+          assert.strictEqual(coldPrepares.length, 1);
+          const coldPrepareInput = coldPrepares[0]!.input as Record<string, unknown>;
+          assert.strictEqual(coldPrepareInput.ephemeral, true);
+          assert.strictEqual(coldPrepareInput.lane, "short");
+          assert.strictEqual(coldPrepareInput.provider, "agy");
+          assert.strictEqual(coldPrepareInput.command_kind, "acp");
+
+          // Case 2: Cached status with EXTERNAL_LAUNCH_HOOK_AUTH + models -> preserves version &
+          // slashCommands and skips startup background refreshModels.
+          const warmInstanceId = ProviderInstanceId.make("agy-lh-warm-startup");
+          const warmCachePath = yield* resolveProviderStatusCachePath({
+            cacheDir: config.providerStatusCacheDir,
+            instanceId: warmInstanceId,
+          });
+          const cachedCommands = [{ name: "plan", description: "Create a plan" }] as const;
+          yield* writeProviderStatusCache({
+            filePath: warmCachePath,
+            provider: {
+              instanceId: warmInstanceId,
+              driver: ProviderDriverKind.make("antigravity"),
+              status: "ready",
+              enabled: true,
+              installed: true,
+              auth: EXTERNAL_LAUNCH_HOOK_AUTH,
+              checkedAt: "2026-10-30T00:00:00.000Z",
+              version: "1.5.24",
+              models: [
+                {
+                  slug: "gemini-cached",
+                  name: "Gemini Cached",
+                  isCustom: false,
+                  capabilities: null,
+                },
+              ],
+              slashCommands: cachedCommands,
+              skills: [],
+            },
+          });
+
+          const warmInstance = yield* AntigravityDriver.create({
+            instanceId: warmInstanceId,
+            displayName: "Antigravity warm launch hook",
+            enabled: true,
+            config: AntigravityDriver.defaultConfig(),
+            environment: [
+              { name: "HOME", value: fakeHome, sensitive: false },
+              { name: "T3_ACP_ANTIGRAVITY", value: "1", sensitive: false },
+              { name: LAUNCH_HOOK_ENV, value: mock.hookCommand, sensitive: false },
+            ],
+          }).pipe(Effect.provide(installationLayer));
+
+          const warmSnapshot = yield* warmInstance.snapshot.refresh;
+          assert.strictEqual(warmSnapshot.version, "1.5.24");
+          assert.deepStrictEqual(warmSnapshot.slashCommands, cachedCommands);
+          assert.strictEqual(warmSnapshot.modelsIncomplete, true);
+          // No second prepare happened on warm startup.
+          assert.strictEqual(mock.readLog().filter((entry) => entry.op === "prepare").length, 1);
+
+          // Explicit refreshModels fails cleanly when prepare is denied without spawning agy or
+          // wiping EXTERNAL_LAUNCH_HOOK_AUTH.
+          mock.setMode({ omitMounts: true, noAvailableAccount: true });
+          const deniedExit = yield* Effect.exit(warmInstance.refreshModels!());
+          assert.isTrue(Exit.isFailure(deniedExit));
+          const afterDenied = yield* warmInstance.snapshot.getSnapshot;
+          assert.deepStrictEqual(afterDenied.auth, EXTERNAL_LAUNCH_HOOK_AUTH);
+          assert.strictEqual(afterDenied.modelsIncomplete, true);
+        }).pipe(
+          Effect.provide(
+            ProviderHostLive.layer.pipe(
+              Layer.provideMerge(ServerSecretStore.layer),
+              Layer.provideMerge(
+                ServerConfig.layerTest(process.cwd(), {
+                  prefix: "t3-lh-agy-refresh-cfg-",
+                }).pipe(
+                  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+                  Layer.provideMerge(ServerSettings.layerTest()),
+                  Layer.provideMerge(
+                    Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+                      shouldRunScopeWork: () => Effect.succeed(false),
+                    }),
+                  ),
+                  Layer.provideMerge(
+                    Layer.succeed(
+                      ProviderEventLoggers.ProviderEventLoggers,
+                      ProviderEventLoggers.NoOpProviderEventLoggers,
+                    ),
+                  ),
+                  Layer.provideMerge(ModelManifest.layerTest),
+                  Layer.provideMerge(IdAllocator.layer),
+                  Layer.provideMerge(McpProviderSessions.layer),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+  );
+
+  it.effect(
+    "withCodexAppServerClient applies launch-hook mounts with bwrap and direct mounts: [] with CODEX_HOME",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const spawned: Array<{
+            readonly command: string;
+            readonly args: ReadonlyArray<string>;
+            readonly env: Readonly<Record<string, unknown>> | undefined;
+            readonly extendEnv: unknown;
+            readonly shell: unknown;
+          }> = [];
+          const spawner = ChildProcessSpawner.make((command) =>
+            Effect.gen(function* () {
+              if (command._tag !== "StandardCommand") {
+                return yield* Effect.die("expected StandardCommand");
+              }
+              spawned.push({
+                command: command.command,
+                args: command.args.map(String),
+                env: command.options.env,
+                extendEnv: command.options.extendEnv,
+                shell: command.options.shell,
+              });
+              const output = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+              const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+              const stop = Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)).pipe(
+                Effect.andThen(Queue.end(output)),
+                Effect.asVoid,
+              );
+              const respond = (id: unknown, result: unknown) =>
+                Queue.offer(
+                  output,
+                  new TextEncoder().encode(`${JSON.stringify({ id, result })}\n`),
+                );
+              return ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(900_123_456),
+                exitCode: Deferred.await(exited),
+                exitStatus: Effect.map(Deferred.await(exited), (code) => ({
+                  _tag: "Exited",
+                  code,
+                })),
+                isRunning: Effect.map(Deferred.isDone(exited), (done) => !done),
+                kill: () => stop,
+                unref: Effect.succeed(Effect.void),
+                stdin: Sink.forEach((chunk: string | Uint8Array) =>
+                  Effect.forEach(
+                    (typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk))
+                      .split("\n")
+                      .filter(Boolean),
+                    (line) => {
+                      const frame = JSON.parse(line) as {
+                        readonly id?: number;
+                        readonly method: string;
+                      };
+                      if (frame.id === undefined) return Effect.void;
+                      if (frame.method === "initialize") {
+                        return respond(frame.id, {
+                          codexHome: "/home/user/.codex",
+                          platformFamily: "unix",
+                          platformOs: "linux",
+                          userAgent: "codex/0.174.0",
+                        });
+                      }
+                      return respond(frame.id, {});
+                    },
+                    { discard: true },
+                  ),
+                ),
+                stdout: Stream.fromQueue(output),
+                stderr: Stream.empty,
+                all: Stream.empty,
+                getInputFd: () => Sink.drain,
+                getOutputFd: () => Stream.empty,
+              });
+            }),
+          );
+
+          // Case 1: mounts non-empty -> wraps with bwrap and suppresses CODEX_HOME.
+          yield* withCodexAppServerClient({
+            binaryPath: "codex",
+            homePath: "/should-be-ignored/.codex",
+            cwd: "/tmp/workspace",
+            environment: { CODEX_HOME: "/should-also-be-stripped/.codex" },
+          }).pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.provideService(LaunchHookSessionContext, {
+              sessionId: "ephemeral-codex-1",
+              provider: "codex",
+              leaseId: "lease-codex-1",
+              leaseEpoch: 1,
+              hostConfigDir: "/tmp/leases/codex-1",
+              mounts: [{ src: "/tmp/leases/codex-1", dst: "/home/user/.codex", rw: true }],
+              env: { HOOK_CODEX_TAG: "active" },
+              extraArgs: ["--profile", "hooked"],
+            }),
+          );
+
+          // Case 2: mounts: [] -> spawns codex directly without bwrap and applies hook CODEX_HOME.
+          yield* withCodexAppServerClient({
+            binaryPath: "codex",
+            homePath: "/should-be-ignored/.codex",
+            cwd: "/tmp/workspace",
+            environment: { CODEX_HOME: "/should-also-be-stripped/.codex" },
+          }).pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.provideService(LaunchHookSessionContext, {
+              sessionId: "ephemeral-codex-2",
+              provider: "codex",
+              leaseId: "lease-codex-2",
+              leaseEpoch: 1,
+              hostConfigDir: "/tmp/leases/codex-2",
+              mounts: [],
+              env: { CODEX_HOME: "/tmp/leases/codex-2", HOOK_CODEX_TAG: "direct" },
+              extraArgs: [],
+            }),
+          );
+
+          assert.strictEqual(spawned.length, 2);
+          assert.strictEqual(spawned[0]!.command, "bwrap");
+          assert.deepStrictEqual(spawned[0]!.args, [
+            "--dev-bind",
+            "/",
+            "/",
+            "--bind",
+            "/tmp/leases/codex-1",
+            "/home/user/.codex",
+            "--die-with-parent",
+            "--",
+            "codex",
+            "app-server",
+            "-c",
+            "thread_unload_delay_secs=0",
+            "--profile",
+            "hooked",
+          ]);
+          assert.isUndefined(spawned[0]!.env?.CODEX_HOME);
+          assert.strictEqual(spawned[0]!.env?.HOOK_CODEX_TAG, "active");
+          assert.strictEqual(spawned[0]!.extendEnv, false);
+          assert.strictEqual(spawned[0]!.shell, false);
+
+          assert.strictEqual(spawned[1]!.command, "codex");
+          assert.deepStrictEqual(spawned[1]!.args, [
+            "app-server",
+            "-c",
+            "thread_unload_delay_secs=0",
+          ]);
+          assert.strictEqual(spawned[1]!.env?.CODEX_HOME, "/tmp/leases/codex-2");
+          assert.strictEqual(spawned[1]!.env?.HOOK_CODEX_TAG, "direct");
+          assert.strictEqual(spawned[1]!.extendEnv, false);
+        }),
       ),
   );
 });
