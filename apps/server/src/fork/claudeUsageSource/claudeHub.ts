@@ -79,10 +79,52 @@ export const withClaudeUsageAnswer = Effect.fn("ClaudeHub.withUsageAnswer")(func
   );
 });
 
+type ClaudeUsageLimit = {
+  readonly kind: string;
+  readonly percent?: number | null | undefined;
+  readonly resets_at?: string | null | undefined;
+  readonly scope?:
+    | {
+        readonly model?: { readonly display_name: string } | null | undefined;
+      }
+    | null
+    | undefined;
+};
+
+type ClaudeUsageShape<FiveHour, SevenDay, ExtraUsage> = {
+  readonly five_hour?: FiveHour | null | undefined;
+  readonly seven_day?: SevenDay | null | undefined;
+  readonly spend?: unknown;
+  readonly extra_usage?: ExtraUsage | null | undefined;
+  readonly limits?: ReadonlyArray<ClaudeUsageLimit> | undefined;
+};
+
+const toClaudeRateLimits = <FiveHour, SevenDay, ExtraUsage>(
+  usage: ClaudeUsageShape<FiveHour, SevenDay, ExtraUsage>,
+) => ({
+  five_hour: usage.five_hour ?? null,
+  seven_day: usage.seven_day ?? null,
+  model_scoped: (usage.limits ?? []).flatMap((limit) =>
+    limit.kind === "weekly_scoped" && limit.scope?.model && typeof limit.percent === "number"
+      ? [
+          {
+            display_name: limit.scope.model.display_name,
+            utilization: limit.percent,
+            resets_at: limit.resets_at ?? null,
+          },
+        ]
+      : [],
+  ),
+  spend: usage.spend,
+  extra_usage: usage.extra_usage ?? null,
+});
+
 /** Claude reads and reset claims through a CLIProxyAPI hub's management API. */
 export const makeClaudeHub = Effect.fn("makeClaudeHub")(function* <
   A extends HubAccount,
-  RateLimits,
+  FiveHour,
+  SevenDay,
+  ExtraUsage,
 >(
   management: (
     hub: CliproxyHub,
@@ -92,7 +134,9 @@ export const makeClaudeHub = Effect.fn("makeClaudeHub")(function* <
   authFiles: (
     hub: CliproxyHub,
   ) => Effect.Effect<ReadonlyArray<A>, UsageLimitSourceError | Schema.SchemaError>,
-  decodeRateLimits: (body: string) => Effect.Effect<RateLimits, Schema.SchemaError>,
+  decodeUsage: (
+    body: string,
+  ) => Effect.Effect<ClaudeUsageShape<FiveHour, SevenDay, ExtraUsage>, Schema.SchemaError>,
 ) {
   const random = yield* SecureRandom.SecureRandom;
 
@@ -125,14 +169,14 @@ export const makeClaudeHub = Effect.fn("makeClaudeHub")(function* <
           detail: `The provider refused the hub request (HTTP ${response.status_code}).`,
         });
       }
-      const [rate_limits, creditsPayload] = yield* Effect.all([
-        decodeRateLimits(response.body),
+      const [usagePayload, creditsPayload] = yield* Effect.all([
+        decodeUsage(response.body),
         decodeClaudeResetCredits(response.body),
       ]);
       return {
         response: {
           rate_limits_available: true,
-          rate_limits,
+          rate_limits: toClaudeRateLimits(usagePayload),
         },
         resetCredits: yield* resetCredits(creditsPayload),
         readAt: usageReadAt(response.body),
