@@ -86,6 +86,7 @@ import * as ChatFind from "../chatMode/ChatFind.ts";
 import * as ChatGuestShare from "../chatMode/ChatGuestShare.ts";
 import {
   idleOnlyDispatchRefusal,
+  omitSilentSteerStopNotice,
   shouldSkipIdleOnlyWorktreeRestore,
   validateThreadSendOptions,
 } from "./threadSend.ts";
@@ -1368,4 +1369,27 @@ describe("t3 thread send CLI flags (--idle-only, --silent)", () => {
       ),
     ),
   );
+});
+
+describe("omitSilentSteerStopNotice", () => {
+  it("keeps only the first cancel event for silent trigger message ids", () => {
+    const forwarded: Array<ReadonlyArray<string>> = [];
+    const write = (events: ReadonlyArray<string>) => {
+      forwarded.push(events);
+      return events.length;
+    };
+
+    const silentResult = omitSilentSteerStopNotice(
+      write,
+      silentTriggerMessageId(MessageId.make("stop-check")),
+    )(["cancel", "notice"]);
+    const userResult = omitSilentSteerStopNotice(
+      write,
+      MessageId.make("msg-user-1"),
+    )(["cancel", "notice"]);
+
+    assert.strictEqual(silentResult, 1);
+    assert.strictEqual(userResult, 2);
+    assert.deepStrictEqual(forwarded, [["cancel"], ["cancel", "notice"]]);
+  });
 });
