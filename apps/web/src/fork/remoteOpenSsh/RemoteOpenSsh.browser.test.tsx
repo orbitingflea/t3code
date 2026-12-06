@@ -3,12 +3,21 @@ import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render as renderUi } from "../../../test/render";
+import { ToastProvider } from "~/components/ui/toast";
 import type { RemoteOpenState } from "~/remoteOpen";
 import { REMOTE_OPEN_SSH_OVERRIDES_STORAGE_KEY } from "./remoteOpenSshOverride";
+import {
+  REMOTE_OPEN_SSH_DEVICE_CONFIRMED_KEY,
+  REMOTE_OPEN_SSH_PREFERENCE_KEY,
+} from "./sshDeviceStorage";
+import type { SshIdentityEntry } from "./sshIdentityClient";
+import { resetRemoteSshCapabilitiesCache } from "./useRemoteSshCapabilities";
 
 const state = vi.hoisted(() => ({
   remote: { mode: "remote-unavailable" } as RemoteOpenState,
   clientEditors: ["vscode"] as readonly EditorId[],
+  canOperateHost: true,
+  openInEditorRun: vi.fn(),
   openUrl: vi.fn(),
   markHintSeen: vi.fn(),
   environments: [] as ReadonlyArray<{
@@ -17,6 +26,17 @@ const state = vi.hoisted(() => ({
     readonly serverConfig?: { readonly remoteOpenTargets?: ReadonlyArray<RemoteOpenTarget> };
   }>,
   navigate: vi.fn(),
+}));
+
+vi.mock(import("~/state/session"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  readEnvironmentScope: (() => state.canOperateHost) as never,
+  useEnvironmentScope: (() => state.canOperateHost) as never,
+}));
+
+vi.mock(import("~/state/use-atom-command"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useAtomCommand: (() => state.openInEditorRun) as never,
 }));
 
 vi.mock(import("~/remoteOpen"), async (importOriginal) => ({
@@ -44,18 +64,160 @@ vi.mock(import("@tanstack/react-router"), async (importOriginal) => ({
 }));
 
 import { OpenInPicker } from "~/components/chat/OpenInPicker";
+import { editorLabelForPlatform } from "~/editorLabels";
 import { RemoteOpenSshSetting } from "./RemoteOpenSshSetting";
 
 const envId = EnvironmentId.make("env-web-1");
+const VALID_ED25519 =
+  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockPublicKeyMaterialForBrowserTests123 alice@laptop";
 
-function makeTestScope() {
-  window.localStorage.clear();
-  state.openUrl.mockReset();
-  state.navigate.mockReset();
+interface MockApiState {
+  identitiesSupported: boolean;
+  ownerEmail: string | null;
+  webEditorUrl: string | null;
+  webVscodeAvailable: boolean;
+  entries: SshIdentityEntry[];
+  githubBehavior: "ok" | "no-keys" | "not-found";
+  postPubkeyCalls: number;
+  deleteCalls: string[];
+}
+
+function makeMockApi(overrides: Partial<MockApiState> = {}): MockApiState {
   return {
+    identitiesSupported: true,
+    ownerEmail: "alice@example.com",
+    webEditorUrl: null,
+    webVscodeAvailable: false,
+    entries: [],
+    githubBehavior: "ok",
+    postPubkeyCalls: 0,
+    deleteCalls: [],
+    ...overrides,
+  };
+}
+
+function installMockFetch(api: MockApiState) {
+  return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url =
+      typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const pathname = new URL(url, window.location.origin).pathname;
+    const method = (init?.method ?? "GET").toUpperCase();
+
+    if (pathname === "/api/builtin-proxy/status") {
+      return Response.json({
+        webVscodeAvailable: api.webVscodeAvailable,
+        webVscodePath: "/vscode/",
+      });
+    }
+
+    if (pathname === "/api/ssh-identities" && method === "GET") {
+      if (!api.identitiesSupported) {
+        return new Response("Not Found", { status: 404 });
+      }
+      return Response.json({
+        ownerEmail: api.ownerEmail,
+        webEditorUrl: api.webEditorUrl,
+        entries: api.entries,
+      });
+    }
+
+    if (pathname === "/api/ssh-identities/github" && method === "POST") {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { username?: string };
+      const username = body.username ?? "alice";
+      if (api.githubBehavior === "no-keys") {
+        return Response.json({ code: "github_no_keys", message: "No keys" }, { status: 422 });
+      }
+      if (api.githubBehavior === "not-found") {
+        return Response.json({ code: "github_not_found", message: "Not found" }, { status: 404 });
+      }
+      const entry: SshIdentityEntry = {
+        id: `gh-${api.entries.length + 1}`,
+        kind: "github",
+        username,
+        keys: [
+          {
+            keyType: "ssh-ed25519",
+            keyData: "AAAAC3NzaC1lZDI1NTE5AAAAIMockKey",
+            fingerprint: "SHA256:mockGitHubFingerprint",
+            comment: null,
+          },
+        ],
+        createdAt: "2026-12-06T00:00:00.000Z",
+        updatedAt: "2026-12-06T00:00:00.000Z",
+        lastSyncedAt: "2026-12-06T00:00:00.000Z",
+      };
+      api.entries = [...api.entries, entry];
+      return Response.json({ entry }, { status: 201 });
+    }
+
+    if (pathname === "/api/ssh-identities/public-key" && method === "POST") {
+      api.postPubkeyCalls += 1;
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        publicKey?: string;
+        label?: string | null;
+      };
+      const entry: SshIdentityEntry = {
+        id: `pk-${api.entries.length + 1}`,
+        kind: "public-key",
+        label: body.label ?? "alice@laptop",
+        key: {
+          keyType: "ssh-ed25519",
+          keyData: "AAAAC3NzaC1lZDI1NTE5AAAAIMockPublicKeyMaterialForBrowserTests123",
+          fingerprint: "SHA256:mockPubkeyFingerprint",
+          comment: "alice@laptop",
+        },
+        createdAt: "2026-12-06T00:00:00.000Z",
+        updatedAt: "2026-12-06T00:00:00.000Z",
+      };
+      api.entries = [...api.entries, entry];
+      return Response.json({ entry }, { status: 201 });
+    }
+
+    if (pathname.startsWith("/api/ssh-identities/") && method === "DELETE") {
+      const id = decodeURIComponent(pathname.slice("/api/ssh-identities/".length));
+      api.deleteCalls.push(id);
+      api.entries = api.entries.filter((entry) => entry.id !== id);
+      return Response.json({ deleted: true, id }, { status: 200 });
+    }
+
+    return new Response("Not Found", { status: 404 });
+  });
+}
+
+function setControlValue(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const proto =
+    el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+  setter?.call(el, value);
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+function findButtonByText(text: string): HTMLButtonElement | undefined {
+  return [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+    (btn) => btn.textContent?.trim() === text,
+  );
+}
+
+function makeTestScope(api?: MockApiState) {
+  window.localStorage.clear();
+  resetRemoteSshCapabilitiesCache();
+  state.openUrl.mockReset();
+  state.openInEditorRun.mockReset();
+  state.canOperateHost = true;
+  state.navigate.mockReset();
+  const fetchSpy = installMockFetch(
+    api ?? makeMockApi({ identitiesSupported: false, webVscodeAvailable: false }),
+  );
+  const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+  return {
+    openSpy,
     [Symbol.dispose]: () => {
+      fetchSpy.mockRestore();
+      openSpy.mockRestore();
       window.localStorage.clear();
+      resetRemoteSshCapabilitiesCache();
       state.openUrl.mockReset();
+      state.openInEditorRun.mockReset();
       state.navigate.mockReset();
     },
   };
@@ -92,9 +254,7 @@ describe("RemoteOpenSshSetting", () => {
 
     // Out-of-range port is rejected with an inline alert and not stored.
     await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-      setter?.call(input, "dev@example.com:99999");
-      input!.dispatchEvent(new Event("input", { bubbles: true }));
+      setControlValue(input!, "dev@example.com:99999");
     });
     await act(async () => {
       input!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
@@ -111,9 +271,7 @@ describe("RemoteOpenSshSetting", () => {
 
     // Valid custom-port target saves normalized JSON map to localStorage.
     await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-      setter?.call(input, "  ssh://alice@dev.example.com:2222  ");
-      input!.dispatchEvent(new Event("input", { bubbles: true }));
+      setControlValue(input!, "  ssh://alice@dev.example.com:2222  ");
     });
     await act(async () => {
       input!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
@@ -126,9 +284,7 @@ describe("RemoteOpenSshSetting", () => {
 
     // Port 22 normalizes to omitted.
     await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-      setter?.call(input, "alice@dev.example.com:22");
-      input!.dispatchEvent(new Event("input", { bubbles: true }));
+      setControlValue(input!, "alice@dev.example.com:22");
     });
     await act(async () => {
       input!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
@@ -149,10 +305,69 @@ describe("RemoteOpenSshSetting", () => {
       JSON.parse(window.localStorage.getItem(REMOTE_OPEN_SSH_OVERRIDES_STORAGE_KEY) ?? "{}"),
     ).toEqual({});
   });
+
+  it("exposes consolidated SSH public keys management reusing the MANAGE dialog", async () => {
+    const api = makeMockApi({
+      entries: [
+        {
+          id: "gh-1",
+          kind: "github",
+          username: "alice",
+          keys: [
+            {
+              keyType: "ssh-ed25519",
+              keyData: "AAAAC3NzaC1lZDI1NTE5AAAAIMockKey",
+              fingerprint: "SHA256:mock",
+              comment: null,
+            },
+          ],
+          createdAt: "2026-12-06T00:00:00.000Z",
+          updatedAt: "2026-12-06T00:00:00.000Z",
+          lastSyncedAt: "2026-12-06T00:00:00.000Z",
+        },
+      ],
+    });
+    using _scope = makeTestScope(api);
+    window.localStorage.setItem(
+      REMOTE_OPEN_SSH_DEVICE_CONFIRMED_KEY,
+      JSON.stringify({ [envId]: true }),
+    );
+    state.remote = {
+      mode: "remote-links",
+      host: { kind: "configured", host: "dev.example.com", username: "alice" },
+    };
+    state.environments = [{ environmentId: envId, label: "Remote Linux" }];
+
+    await using _screen = await renderUi(<RemoteOpenSshSetting />);
+    const manageBtn = findButtonByText("Manage SSH keys");
+    expect(manageBtn).toBeDefined();
+    await act(async () => manageBtn!.click());
+
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("Saved under alice@example.com.");
+      expect(document.body.textContent).toContain("GitHub @alice");
+    });
+    // Add form starts collapsed when keys exist.
+    expect(findButtonByText("Add public key")).toBeDefined();
+
+    // Deleting requires confirmation, and deleting the last key clears device confirmation and expands the add form.
+    await act(async () => findButtonByText("Remove")!.click());
+    const confirmBtn = findButtonByText("Confirm remove");
+    expect(confirmBtn).toBeDefined();
+    await act(async () => confirmBtn!.click());
+
+    await vi.waitFor(() => {
+      expect(api.deleteCalls).toEqual(["gh-1"]);
+      expect(document.body.textContent).toContain("No SSH public keys saved yet.");
+    });
+    expect(
+      JSON.parse(window.localStorage.getItem(REMOTE_OPEN_SSH_DEVICE_CONFIRMED_KEY) ?? "{}"),
+    ).toEqual({});
+  });
 });
 
-describe("OpenInPicker SSH menu integration", () => {
-  it("shows Configure SSH host when unavailable and navigates to settings", async () => {
+describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
+  it("shows Manage SSH keys and Configure SSH host when unavailable and navigates to settings", async () => {
     using _scope = makeTestScope();
     state.remote = { mode: "remote-unavailable" };
     state.clientEditors = ["vscode"];
@@ -172,6 +387,7 @@ describe("OpenInPicker SSH menu integration", () => {
     await act(async () => trigger!.click());
 
     const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    expect(items.some((item) => item.textContent?.includes("Manage SSH keys…"))).toBe(true);
     const configureItem = items.find((item) => item.textContent?.includes("Configure SSH host"));
     expect(configureItem).toBeDefined();
 
@@ -182,7 +398,7 @@ describe("OpenInPicker SSH menu integration", () => {
     });
   });
 
-  it("opens VS Code Remote-SSH links for both folders and files (including custom ports)", async () => {
+  it("opens VS Code Remote-SSH links directly when server has no /api/ssh-identities endpoint", async () => {
     using _scope = makeTestScope();
     state.remote = {
       mode: "remote-links",
@@ -246,5 +462,390 @@ describe("OpenInPicker SSH menu integration", () => {
     expect(state.openUrl).toHaveBeenLastCalledWith(
       `vscode://vscode-remote/ssh-remote+${expectedHex}/home/dev/project/src/main.ts:1:1`,
     );
+  });
+
+  it("runs first-time CHOOSE -> ADD_KEY -> launch + first-launch toast flow with built-in VSCode Web", async () => {
+    const api = makeMockApi({ webVscodeAvailable: true, entries: [] });
+    using _scope = makeTestScope(api);
+    state.remote = {
+      mode: "remote-links",
+      host: { kind: "configured", host: "dev.example.com", username: "alice" },
+    };
+    state.clientEditors = ["vscode"];
+    state.openUrl.mockResolvedValue(true);
+    state.environments = [{ environmentId: envId, label: "Remote Linux" }];
+
+    await using _screen = await renderUi(
+      <ToastProvider>
+        <OpenInPicker
+          environmentId={envId}
+          keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+          availableEditors={[]}
+          openInCwd="/home/dev/project"
+          displayMode="panel"
+        />
+      </ToastProvider>,
+    );
+
+    // Wait for initial capability probe to settle so VSCode Web availability is known.
+    await vi.waitFor(() => {
+      expect(document.querySelector('button[aria-label="Open in VS Code"]')).not.toBeNull();
+    });
+    const primaryBtn = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Open in VS Code"]',
+    )!;
+    await act(async () => primaryBtn.click());
+
+    // CHOOSE dialog opens with unmarked VSCode vs marked VSCode Web.
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("Is VSCode installed on this computer?");
+      expect(document.body.textContent).toContain("No, use VSCode Web");
+    });
+
+    const chooseDesktop = document.querySelector<HTMLButtonElement>(
+      '[data-slot="ssh-choose-desktop"]',
+    )!;
+    await act(async () => chooseDesktop.click());
+
+    // 0 server keys -> opens ADD_KEY.
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("Add SSH public key");
+    });
+
+    const ghInput = document.querySelector<HTMLInputElement>('input[placeholder="username"]')!;
+    await act(async () => setControlValue(ghInput, "alice"));
+
+    const saveBtn = findButtonByText("Save and open")!;
+    await act(async () => saveBtn.click());
+
+    await vi.waitFor(() => {
+      expect(state.openUrl).toHaveBeenCalledWith(
+        "vscode://vscode-remote/ssh-remote+alice%40dev.example.com/home/dev/project?windowId=_blank",
+      );
+    });
+    expect(
+      JSON.parse(window.localStorage.getItem(REMOTE_OPEN_SSH_DEVICE_CONFIRMED_KEY) ?? "{}"),
+    ).toEqual({ [envId]: true });
+    expect(JSON.parse(window.localStorage.getItem(REMOTE_OPEN_SSH_PREFERENCE_KEY) ?? "{}")).toEqual(
+      { [envId]: "desktop" },
+    );
+
+    // First-launch toast shows 3 numbered steps and Use VSCode Web fallback.
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("Opening VSCode");
+      expect(document.body.textContent).toContain("Install Remote-SSH");
+      expect(document.body.textContent).toContain("Use VSCode Web");
+    });
+  });
+
+  it("launches immediately from toolbar dropdown, shares CONFIRM_DEVICE across Cursor, and adapts copy", async () => {
+    const api = makeMockApi({
+      webVscodeAvailable: true,
+      entries: [
+        {
+          id: "gh-seed",
+          kind: "github",
+          username: "alice",
+          keys: [
+            {
+              keyType: "ssh-ed25519",
+              keyData: "AAAAC3NzaC1lZDI1NTE5AAAAIMockKey",
+              fingerprint: "SHA256:mock",
+              comment: null,
+            },
+          ],
+          createdAt: "2026-12-06T00:00:00.000Z",
+          updatedAt: "2026-12-06T00:00:00.000Z",
+          lastSyncedAt: "2026-12-06T00:00:00.000Z",
+        },
+      ],
+    });
+    using _scope = makeTestScope(api);
+    state.remote = {
+      mode: "remote-links",
+      host: { kind: "configured", host: "dev.example.com", username: "alice" },
+    };
+    state.clientEditors = ["vscode", "cursor"];
+    state.openUrl.mockResolvedValue(true);
+    state.environments = [{ environmentId: envId, label: "Remote Linux" }];
+
+    await using _screen = await renderUi(
+      <OpenInPicker
+        environmentId={envId}
+        keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+        availableEditors={[]}
+        openInCwd="/home/dev/project"
+      />,
+    );
+
+    const trigger = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Choose editor"]',
+    )!;
+    await act(async () => trigger.click());
+
+    const cursorItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (item) => item.textContent?.includes("Cursor"),
+    );
+    expect(cursorItem).toBeDefined();
+
+    // Clicking Cursor in toolbar dropdown launches immediately into CONFIRM_DEVICE (second computer).
+    await act(async () => cursorItem!.click());
+
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain(
+        "Is this computer's public key already in this list?",
+      );
+      expect(document.body.textContent).toContain("GitHub @alice");
+    });
+
+    const proceedBtn = findButtonByText("Already included, open Cursor");
+    expect(proceedBtn).toBeDefined();
+    await act(async () => proceedBtn!.click());
+
+    await vi.waitFor(() => {
+      expect(state.openUrl).toHaveBeenCalledWith(
+        "cursor://vscode-remote/ssh-remote+alice%40dev.example.com/home/dev/project?windowId=_blank",
+      );
+    });
+  });
+
+  it("blocks private keys live on the frontend and handles GitHub no-key jump with command box above textarea", async () => {
+    const api = makeMockApi({
+      webVscodeAvailable: true,
+      entries: [],
+      githubBehavior: "no-keys",
+    });
+    using _scope = makeTestScope(api);
+    window.localStorage.setItem(
+      REMOTE_OPEN_SSH_PREFERENCE_KEY,
+      JSON.stringify({ [envId]: "desktop" }),
+    );
+    state.remote = {
+      mode: "remote-links",
+      host: { kind: "configured", host: "dev.example.com", username: "alice" },
+    };
+    state.clientEditors = ["vscode"];
+    state.openUrl.mockResolvedValue(true);
+    state.environments = [{ environmentId: envId, label: "Remote Linux" }];
+
+    await using _screen = await renderUi(
+      <OpenInPicker
+        environmentId={envId}
+        keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+        availableEditors={[]}
+        openInCwd="/home/dev/project"
+        compact
+      />,
+    );
+
+    const openBtn = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Open file in preferred editor"]',
+    )!;
+    await act(async () => openBtn.click());
+
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("Add SSH public key");
+    });
+
+    // Submit GitHub username with no keys -> info alert + Paste public key + rightmost Use VSCode Web.
+    const ghInput = document.querySelector<HTMLInputElement>('input[placeholder="username"]')!;
+    await act(async () => setControlValue(ghInput, "nokeyuser"));
+    await act(async () => findButtonByText("Save and open")!.click());
+
+    await vi.waitFor(() => {
+      expect(
+        document.querySelector('[data-slot="ssh-github-no-keys-alert"]')?.textContent,
+      ).toContain("GitHub account @nokeyuser has no saved SSH public keys.");
+    });
+
+    const footerButtons = [
+      ...document.querySelectorAll<HTMLButtonElement>('[data-slot="dialog-footer"] button'),
+    ].map((btn) => btn.textContent?.trim());
+    expect(footerButtons).toEqual(["Paste public key", "Use VSCode Web"]);
+
+    // Editing username clears the error.
+    await act(async () => setControlValue(ghInput, "otheruser"));
+    expect(document.querySelector('[data-slot="ssh-github-no-keys-alert"]')).toBeNull();
+
+    // Re-trigger no-keys and click Paste public key -> jumps to Tab 2 with command helper ABOVE textarea.
+    await act(async () => findButtonByText("Save and open")!.click());
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-slot="ssh-github-no-keys-alert"]')).not.toBeNull();
+    });
+    const footerPasteBtn = [
+      ...document.querySelectorAll<HTMLButtonElement>('[data-slot="dialog-footer"] button'),
+    ].find((btn) => btn.textContent?.trim() === "Paste public key")!;
+    await act(async () => footerPasteBtn.click());
+
+    const helperEl = document.querySelector('[data-slot="ssh-cmd-helper"]')!;
+    const manualFieldEl = document.querySelector('[data-slot="ssh-manual-field"]')!;
+    expect(
+      helperEl.compareDocumentPosition(manualFieldEl) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).not.toBe(0);
+    expect(helperEl.textContent).toContain("mkdir -p ~/.ssh && chmod 700 ~/.ssh");
+
+    // Live private key interception directly under textarea, submit disabled, never calls server.
+    const textarea = document.querySelector<HTMLTextAreaElement>(
+      'textarea[placeholder="ssh-ed25519 AAAA..."]',
+    )!;
+    await act(async () =>
+      setControlValue(textarea, "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjE"),
+    );
+
+    const pkAlert = document.querySelector('[data-slot="ssh-private-key-alert"]');
+    expect(pkAlert).not.toBeNull();
+    expect(findButtonByText("Save and open")!.disabled).toBe(true);
+    expect(api.postPubkeyCalls).toBe(0);
+
+    // Clear button clears textarea and removes alert.
+    await act(async () => findButtonByText("Clear")!.click());
+    expect(textarea.value).toBe("");
+    expect(document.querySelector('[data-slot="ssh-private-key-alert"]')).toBeNull();
+
+    // Valid public key submits cleanly and launches editor.
+    await act(async () => setControlValue(textarea, VALID_ED25519));
+    await act(async () => findButtonByText("Save and open")!.click());
+    await vi.waitFor(() => {
+      expect(api.postPubkeyCalls).toBe(1);
+      expect(state.openUrl).toHaveBeenCalled();
+    });
+  });
+
+  it("renders a single direct VSCode Web button on coarse-pointer narrow touch devices and supports Chinese locale", async () => {
+    const api = makeMockApi({ webVscodeAvailable: true, entries: [] });
+    using scope = makeTestScope(api);
+    state.remote = {
+      mode: "remote-links",
+      host: { kind: "configured", host: "dev.example.com", username: "alice" },
+    };
+    state.clientEditors = ["vscode"];
+    state.environments = [{ environmentId: envId, label: "Remote Linux" }];
+
+    const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+      matches: query === "(pointer: coarse)",
+      media: query,
+      onchange: null,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      dispatchEvent: () => false,
+    }));
+    const widthSpy = vi.spyOn(window, "innerWidth", "get").mockReturnValue(390);
+    try {
+      await using _screen = await renderUi(
+        <OpenInPicker
+          environmentId={envId}
+          keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+          availableEditors={[]}
+          openInCwd="/home/dev/project"
+          displayMode="panel"
+        />,
+        { locale: "zh" },
+      );
+
+      await vi.waitFor(() => {
+        expect(
+          document.querySelector<HTMLButtonElement>('button[aria-label="用 VSCode 网页版打开"]'),
+        ).not.toBeNull();
+      });
+      // No desktop dropdown caret on touch narrow device when web VS Code is available.
+      expect(document.querySelector('button[aria-label="Choose editor"]')).toBeNull();
+
+      const webBtn = document.querySelector<HTMLButtonElement>(
+        'button[aria-label="用 VSCode 网页版打开"]',
+      )!;
+      await act(async () => webBtn.click());
+      expect(scope.openSpy).toHaveBeenCalledWith(
+        expect.stringContaining("/vscode/?folder=%2Fhome%2Fdev%2Fproject"),
+        "_blank",
+        "noopener,noreferrer",
+      );
+    } finally {
+      matchMediaSpy.mockRestore();
+      widthSpy.mockRestore();
+    }
+  });
+
+  it("keeps desktop dropdown on a narrow viewport when pointer is fine (not touch)", async () => {
+    const api = makeMockApi({ webVscodeAvailable: true, entries: [] });
+    using _scope = makeTestScope(api);
+    state.remote = {
+      mode: "remote-links",
+      host: { kind: "configured", host: "dev.example.com", username: "alice" },
+    };
+    state.clientEditors = ["vscode"];
+    state.environments = [{ environmentId: envId, label: "Remote Linux" }];
+
+    const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      dispatchEvent: () => false,
+    }));
+    const widthSpy = vi.spyOn(window, "innerWidth", "get").mockReturnValue(390);
+    try {
+      await using _screen = await renderUi(
+        <OpenInPicker
+          environmentId={envId}
+          keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+          availableEditors={[]}
+          openInCwd="/home/dev/project"
+          displayMode="panel"
+        />,
+      );
+
+      await vi.waitFor(() => {
+        expect(document.querySelector('button[aria-label="Choose editor"]')).not.toBeNull();
+      });
+    } finally {
+      matchMediaSpy.mockRestore();
+      widthSpy.mockRestore();
+    }
+  });
+
+  it("preserves upstream local-exec toolbar dropdown behavior without launching or disabling unavailable file-manager", async () => {
+    using _scope = makeTestScope();
+    state.remote = { mode: "local-exec" };
+    state.environments = [{ environmentId: envId, label: "Local Machine" }];
+
+    await using _screen = await renderUi(
+      <OpenInPicker
+        environmentId={envId}
+        keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+        availableEditors={["vscode", "cursor", "file-manager"]}
+        openInCwd="/home/dev/project/notes.md"
+        fileManagerAction="unavailable"
+        displayMode="panel"
+      />,
+    );
+
+    const trigger = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Choose editor"]',
+    )!;
+    await act(async () => trigger.click());
+
+    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    expect(items.some((item) => item.textContent?.includes("Manage SSH keys"))).toBe(false);
+    expect(items.some((item) => item.textContent?.includes("SSH host"))).toBe(false);
+
+    // Toolbar dropdown keeps unavailable file-manager selectable as preferred editor (upstream guard).
+    const fileManagerLabel = editorLabelForPlatform("file-manager", navigator.platform);
+    const fileManagerItem = items.find((item) => item.textContent?.includes(fileManagerLabel));
+    expect(fileManagerItem).toBeDefined();
+    expect(fileManagerItem!.getAttribute("aria-disabled")).not.toBe("true");
+
+    // Clicking Cursor in local-exec toolbar dropdown updates preference without launching.
+    const cursorItem = items.find((item) => item.textContent?.includes("Cursor"));
+    expect(cursorItem).toBeDefined();
+    await act(async () => cursorItem!.click());
+
+    expect(state.openInEditorRun).not.toHaveBeenCalled();
+    expect(state.openUrl).not.toHaveBeenCalled();
+    expect(document.querySelector('button[aria-label="Open in Cursor"]')).not.toBeNull();
   });
 });

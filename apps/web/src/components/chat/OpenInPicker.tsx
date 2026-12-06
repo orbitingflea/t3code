@@ -7,7 +7,7 @@ import {
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { memo, use, useRef } from "react";
+import { type ComponentProps, memo, use, useRef } from "react";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { shortcutLabelForCommand } from "../../keybindings";
 import type { FileManagerAction } from "./OpenInPicker.logic";
@@ -51,7 +51,7 @@ import {
 } from "./threadDetailsPanelStyles";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useComposerMenuState } from "./useComposerMenuState";
-import { RemoteOpenSshMenuItem } from "../../fork/remoteOpenSsh/RemoteOpenSshMenuItem";
+import { RemoteOpenInPicker } from "../../fork/remoteOpenSsh/RemoteOpenInPicker";
 
 type OpenInOption = EditorIconOption & { label: string };
 
@@ -73,7 +73,7 @@ function getOpenInIconClass(kind: OpenInOption["kind"]) {
   return cn(kind === "brand" ? "text-foreground opacity-100" : "text-muted-foreground");
 }
 
-export const OpenInPicker = memo(function OpenInPicker({
+const LocalOpenInPicker = memo(function LocalOpenInPicker({
   environmentId,
   keybindings,
   availableEditors,
@@ -221,11 +221,6 @@ export const OpenInPicker = memo(function OpenInPicker({
           )}
         </>
       )}
-      <RemoteOpenSshMenuItem
-        remote={remote}
-        hasEditors={remoteCapableEditors.length > 0}
-        density={presentation === "menu" ? "touch" : "default"}
-      />
     </>
   );
   if (presentation === "menu") {
@@ -359,4 +354,14 @@ export const OpenInPicker = memo(function OpenInPicker({
       </Menu>
     </ActionGroup>
   );
+});
+
+export const OpenInPicker = memo(function OpenInPicker(
+  props: ComponentProps<typeof LocalOpenInPicker>,
+) {
+  const remote = useRemoteOpenState(props.environmentId);
+  if (remote.mode !== "local-exec") {
+    return <RemoteOpenInPicker {...props} remote={remote} />;
+  }
+  return <LocalOpenInPicker {...props} />;
 });
