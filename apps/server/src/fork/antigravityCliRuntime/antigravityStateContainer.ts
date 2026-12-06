@@ -48,3 +48,29 @@ export async function antigravityStateContainer(
   const info = await NodeFSP.lstat(resolved).catch(() => undefined);
   return info?.isDirectory() ? resolved : undefined;
 }
+
+export function antigravityConversationSegments(
+  location: string | AntigravityStateLocation,
+  managedSegments: ReadonlyArray<string>,
+  file: string,
+): ReadonlyArray<string> {
+  return typeof location === "string" || location.appFolder === "antigravity-acp"
+    ? [...managedSegments, file]
+    : [file];
+}
+
+export async function resolveAntigravityConversationRoot(
+  location: string | AntigravityStateLocation,
+  managedSegments: ReadonlyArray<string>,
+): Promise<string | undefined> {
+  if (typeof location !== "string" && location.appFolder === "antigravity-cli") {
+    return antigravityStateContainer(location, "conversations");
+  }
+  const root = await antigravityProfileRoot(
+    typeof location === "string" ? location : location.root,
+  );
+  if (root === undefined) return undefined;
+  return (await antigravityManagedPath(root, managedSegments, "directory")) === undefined
+    ? undefined
+    : root;
+}

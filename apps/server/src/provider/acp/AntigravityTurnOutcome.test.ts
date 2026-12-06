@@ -8,7 +8,6 @@ import * as Path from "effect/Path";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts";
 
-import { profileAntigravityRuntimeState } from "../../fork/antigravityCliRuntime/antigravityCliRuntime.ts";
 import { watchAntigravityPromptOutcome } from "./AntigravityTurnOutcome.ts";
 
 const USER_INPUT = 14;
@@ -131,10 +130,7 @@ describe("watchAntigravityPromptOutcome", () => {
         options?: { readonly retired?: boolean },
       ) =>
         Effect.gen(function* () {
-          const check = yield* watchAntigravityPromptOutcome(
-            profileAntigravityRuntimeState(profileDirectory),
-            sessionId,
-          );
+          const check = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
           appendSteps(steps);
           return failureOf(yield* check(result, options));
         });
@@ -274,13 +270,10 @@ describe("watchAntigravityPromptOutcome", () => {
         afterSteer: ReadonlyArray<readonly [number, Uint8Array]>,
       ) =>
         Effect.gen(function* () {
-          const turnStart = yield* watchAntigravityPromptOutcome(
-            profileAntigravityRuntimeState(profileDirectory),
-            sessionId,
-          );
+          const turnStart = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
           appendSteps(beforeSteer);
           const check = yield* watchAntigravityPromptOutcome(
-            profileAntigravityRuntimeState(profileDirectory),
+            profileDirectory,
             sessionId,
             turnStart,
           );
@@ -431,10 +424,7 @@ describe("watchAntigravityPromptOutcome", () => {
         path.join(conversations, `${peer}.db`),
         path.join(conversations, `${own}.db`),
       );
-      const linked = yield* watchAntigravityPromptOutcome(
-        profileAntigravityRuntimeState(profileDirectory),
-        own,
-      );
+      const linked = yield* watchAntigravityPromptOutcome(profileDirectory, own);
       append(peer, ERROR_MESSAGE, QUOTA_ERROR);
       assert.isUndefined(yield* linked({ stopReason: "end_turn" }));
       assert.equal(
@@ -445,10 +435,7 @@ describe("watchAntigravityPromptOutcome", () => {
       // An unreadable log gives no evidence, but the agent's typed refusal still fails the turn.
       yield* fs.remove(path.join(conversations, `${own}.db`));
       yield* fs.writeFileString(path.join(conversations, `${own}.db`), "not a database");
-      const corrupt = yield* watchAntigravityPromptOutcome(
-        profileAntigravityRuntimeState(profileDirectory),
-        own,
-      );
+      const corrupt = yield* watchAntigravityPromptOutcome(profileDirectory, own);
       assert.isUndefined(yield* corrupt({ stopReason: "end_turn" }));
       assert.deepEqual(
         yield* corrupt({ stopReason: "refusal" }),

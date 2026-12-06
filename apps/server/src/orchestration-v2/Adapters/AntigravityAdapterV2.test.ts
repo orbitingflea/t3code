@@ -47,7 +47,7 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import { type AcpAdapterV2Flavor, makeAcpAdapterV2 } from "@t3tools/provider-acp/server/adapter";
+import { makeAcpAdapterV2 } from "@t3tools/provider-acp/server/adapter";
 import { makeAntigravityAcpRuntime } from "../../provider/acp/AntigravityAcpSupport.ts";
 import { normalizeAntigravitySessionUpdate } from "../../provider/acp/AntigravityProtocol.ts";
 import { ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE } from "../../provider/antigravityAuthSupport.ts";
@@ -62,25 +62,8 @@ import {
   makeAntigravityAdapterV2,
 } from "./AntigravityAdapterV2.ts";
 
-const unusedProfileDirectory = "antigravity-profile-unused";
-
-// Fork: the flavor always has a profile. A test that names none gets upstream's profile-less
-// flavor, whose hooks read no real files that TestClock deadlines would outrun.
-const withoutProfileHooks = ({
-  onTurnRuntimeReady: _onTurnRuntimeReady,
-  watchPromptOutcome: _watchPromptOutcome,
-  readPromptHistoryEpoch: _readPromptHistoryEpoch,
-  subagentsOutlivingPrompt: _subagentsOutlivingPrompt,
-  toolMayChangeOutlivingSubagents: _toolMayChangeOutlivingSubagents,
-  readSubagentTranscript: _readSubagentTranscript,
-  hasPendingReply: _hasPendingReply,
-  executedModel: _executedModel,
-  ...profileless
-}: AcpAdapterV2Flavor): AcpAdapterV2Flavor => profileless;
-
-const flavorOptions = {
+const flavor = makeAntigravityAcpAdapterFlavor({
   instanceId: ProviderInstanceId.make("antigravity-test"),
-  profileDirectory: unusedProfileDirectory,
   digest: undefined as never,
   random: undefined as never,
   fileSystem: undefined as never,
@@ -90,8 +73,7 @@ const flavorOptions = {
   makeRuntime: () => Effect.die("not spawned in this test"),
   withProcess: (_stop, task) => task,
   defaultModel: Effect.undefined,
-} satisfies Parameters<typeof makeAntigravityAcpAdapterFlavor>[0];
-const flavor = makeAntigravityAcpAdapterFlavor(flavorOptions);
+});
 
 function permissionRequest(
   toolCallId: string,
@@ -264,7 +246,6 @@ describe("AntigravityAdapterV2 compaction", () => {
         } | null>(null);
         const adapter = yield* makeAntigravityAdapterV2({
           instanceId,
-          profileDirectory: unusedProfileDirectory,
           selfInvocation: yield* resolveSelfInvocation(),
           makeRuntime: (input) =>
             makeAntigravityAcpRuntime({
@@ -424,7 +405,6 @@ describe("AntigravityAdapterV2 session open", () => {
       const instanceId = ProviderInstanceId.make("antigravity-sign-in-test");
       const adapter = yield* makeAntigravityAdapterV2({
         instanceId,
-        profileDirectory: unusedProfileDirectory,
         selfInvocation: yield* resolveSelfInvocation(),
         makeRuntime: () => Effect.fail(cause),
         withProcess: (_stop, task) => task,
@@ -473,7 +453,6 @@ describe("AntigravityAdapterV2 client file system", () => {
       const instanceId = ProviderInstanceId.make("antigravity-containment-test");
       const adapter = yield* makeAntigravityAdapterV2({
         instanceId,
-        profileDirectory: unusedProfileDirectory,
         selfInvocation: yield* resolveSelfInvocation(),
         makeRuntime: (input) =>
           makeAntigravityAcpRuntime({
@@ -652,7 +631,6 @@ describe("AntigravityAdapterV2 workspace changes", () => {
       const instanceId = ProviderInstanceId.make("antigravity-workspace-change-test");
       const adapter = yield* makeAntigravityAdapterV2({
         instanceId,
-        profileDirectory: unusedProfileDirectory,
         selfInvocation: yield* resolveSelfInvocation(),
         makeRuntime: (input) =>
           makeAntigravityAcpRuntime({
@@ -979,7 +957,6 @@ describe("AntigravityAdapterV2 html_render pages", () => {
         | undefined;
       const adapter = yield* makeAntigravityAdapterV2({
         instanceId,
-        profileDirectory: unusedProfileDirectory,
         selfInvocation: yield* resolveSelfInvocation(),
         makeRuntime: (input) => {
           capturedMcpServers = {
@@ -1327,7 +1304,6 @@ describe("AntigravityAdapterV2 html_render pages", () => {
         const largeShot = "A".repeat(12 * 1024 * 1024);
         const adapter = yield* makeAntigravityAdapterV2({
           instanceId,
-          profileDirectory: unusedProfileDirectory,
           selfInvocation: yield* resolveSelfInvocation(),
           makeRuntime: (input) =>
             makeAntigravityAcpRuntime({
@@ -1805,11 +1781,11 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     },
     withProcess: (_stop, task) => task,
     defaultModel: Effect.undefined,
-    profileDirectory: profileDirectory ?? unusedProfileDirectory,
+    ...(profileDirectory === undefined ? {} : { profileDirectory }),
   };
   const finalizeGate = options?.finalizeGate;
   const trailingTranscriptGate = options?.trailingTranscriptGate;
-  const fullFlavor =
+  const baseFlavor =
     options === undefined
       ? undefined
       : makeAntigravityAcpAdapterFlavor({
@@ -1820,10 +1796,6 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
           path,
           host: yield* ProviderHost.ProviderHost,
         });
-  const baseFlavor =
-    fullFlavor === undefined || profileDirectory !== undefined
-      ? fullFlavor
-      : withoutProfileHooks(fullFlavor);
   const adapter =
     baseFlavor === undefined
       ? yield* makeAntigravityAdapterV2(adapterOptions)
@@ -4754,7 +4726,6 @@ describe("AntigravityAdapterV2 subagent reads", () => {
       const threadId = ThreadId.make("thread-antigravity-subagent-reads");
       const adapter = yield* makeAntigravityAdapterV2({
         instanceId,
-        profileDirectory: unusedProfileDirectory,
         selfInvocation: yield* resolveSelfInvocation(),
         makeRuntime: (input) =>
           makeAntigravityAcpRuntime({
@@ -4950,7 +4921,6 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
       const instanceId = ProviderInstanceId.make("antigravity-ceiling-test");
       const adapter = yield* makeAntigravityAdapterV2({
         instanceId,
-        profileDirectory: unusedProfileDirectory,
         selfInvocation: yield* resolveSelfInvocation(),
         makeRuntime: (input) =>
           makeAntigravityAcpRuntime({
@@ -5025,7 +4995,6 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
       const instanceId = ProviderInstanceId.make("antigravity-plan-exit-test");
       const adapter = yield* makeAntigravityAdapterV2({
         instanceId,
-        profileDirectory: unusedProfileDirectory,
         selfInvocation: yield* resolveSelfInvocation(),
         makeRuntime: (input) =>
           makeAntigravityAcpRuntime({
@@ -5114,7 +5083,6 @@ describe("AntigravityAdapterV2 session system prompt", () => {
         const instanceId = ProviderInstanceId.make("antigravity-system-prompt-test");
         const adapter = yield* makeAntigravityAdapterV2({
           instanceId,
-          profileDirectory: unusedProfileDirectory,
           selfInvocation: yield* resolveSelfInvocation(),
           makeRuntime: (input) =>
             makeAntigravityAcpRuntime({
@@ -5238,7 +5206,6 @@ describe("AntigravityAdapterV2 update_steps checklist", () => {
       const adapter = yield* makeAntigravityAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
-        profileDirectory: unusedProfileDirectory,
         makeRuntime: (input) =>
           makeAntigravityAcpRuntime({
             ...input,
