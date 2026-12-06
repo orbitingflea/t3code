@@ -1,11 +1,30 @@
-import { type OrchestrationV2AcpPromptDelivery, ProviderDriverKind } from "@t3tools/contracts";
+import {
+  NodeId,
+  type OrchestrationV2AcpPromptDelivery,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderThreadNativeMetadata,
+  type OrchestrationV2ProviderTurn,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
+  ThreadId,
+  type ThreadTokenUsageSnapshot,
+} from "@t3tools/contracts";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { assert, describe, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 
 import {
+  type AcpPromptDeliveryTurnView,
   type AcpPromptHistoryReadMode,
   type AcpPromptHistorySnapshot,
   commitPromptDeliveryOnFinalize,
+  createAcpPromptDeliveryController,
   mergeNativeMetadata,
   resolveOptedInPromptDeliveryParts,
   stripAcpPromptDelivery,
@@ -275,6 +294,246 @@ describe("acpPromptDelivery", () => {
         assert.equal(reads, 1);
         assert.isUndefined(unreadable.deliveryBaseline);
         assert.isNull(stored.get("sess-2"));
+      }),
+  );
+
+  it.effect(
+    "controller leaves non-opted-in flavors untouched and manages opted-in deferral, Ref copy-on-write, and interrupt cutoff",
+    () =>
+      Effect.gen(function* () {
+        const now = yield* DateTime.now;
+        const sessionId = "sess-ctrl-1";
+        const providerSessionId = ProviderSessionId.make("psess-1");
+        const providerThreadId = ProviderThreadId.make("pthread-1");
+        const providerTurnId = ProviderTurnId.make("pturn-1");
+        const threadId = ThreadId.make("thread-1");
+        const delivery: OrchestrationV2AcpPromptDelivery = {
+          historyEpoch: "1:10:-1:0",
+          stepCursor: 0,
+          historyDigest: "hist-seed",
+          runtimeInstructionsDigest: "rt-seed",
+        };
+        const makeThread = (): OrchestrationV2ProviderThread => ({
+          id: providerThreadId,
+          driver: antigravityDriver,
+          providerInstanceId: ProviderInstanceId.make("pinst-1"),
+          appThreadId: threadId,
+          providerSessionId,
+          nativeThreadRef: { driver: antigravityDriver, nativeId: sessionId, strength: "strong" },
+          nativeConversationHeadRef: null,
+          status: "idle",
+          firstRunOrdinal: null,
+          lastRunOrdinal: null,
+          contextUsage: null,
+          nativeMetadata: { itemIdentityVersion: 2, acpPromptDelivery: delivery },
+          goal: null,
+          pendingBackgroundTasks: [],
+          forkedFrom: null,
+          ownerNodeId: null,
+          handoffIds: [],
+          createdAt: now,
+          updatedAt: now,
+        });
+        type MutableTestTurn = Omit<AcpPromptDeliveryTurnView<undefined>, "finalized"> & {
+          finalized: boolean;
+        };
+        const makeTurn = (providerThread: OrchestrationV2ProviderThread): MutableTestTurn => ({
+          input: { threadId, providerThread, runOrdinal: 1 },
+          runtime: undefined,
+          nativeThreadId: sessionId,
+          interrupted: false,
+          interruptRequested: false,
+          finalized: false,
+          promptSequence: 1,
+          contextUsage: null,
+          nativeMetadata: null,
+        });
+        const makeRunningTurn = (): OrchestrationV2ProviderTurn => ({
+          id: providerTurnId,
+          providerThreadId,
+          nodeId: NodeId.make("node-1"),
+          runAttemptId: null,
+          nativeTurnRef: { driver: antigravityDriver, nativeId: "nturn-1", strength: "strong" },
+          ordinal: 1,
+          status: "running",
+          startedAt: now,
+          completedAt: null,
+        });
+
+        // 1. Non-opted-in controller does not intercept publish or strip acpPromptDelivery.
+        const nonOptedEvents = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const nonOpted = createAcpPromptDeliveryController<
+          AcpPromptDeliveryTurnView<undefined>,
+          undefined
+        >({
+          driver: antigravityDriver,
+          isOptedIn: false,
+          readPromptHistoryEpoch: undefined,
+          activeTurn: yield* Ref.make<AcpPromptDeliveryTurnView<undefined> | null>(null),
+          stoppedRunQuarantine: yield* Ref.make(false),
+          runtimeRestartRequired: yield* Ref.make(false),
+          contextUsageBySessionId: yield* Ref.make(new Map<string, ThreadTokenUsageSnapshot>()),
+          nativeMetadataBySessionId: yield* Ref.make(
+            new Map<string, OrchestrationV2ProviderThreadNativeMetadata>(),
+          ),
+          providerThreadByNativeSessionId: yield* Ref.make(
+            new Map<string, OrchestrationV2ProviderThread>(),
+          ),
+          compactionMarkers: yield* Ref.make(new Map<string, symbol>()),
+          events: nonOptedEvents,
+          getForegroundIdleOverlay: () => undefined,
+        });
+        const baseThread = makeThread();
+        assert.isFalse(nonOpted.shouldInterceptThreadPublish());
+        assert.strictEqual(nonOpted.overlayProviderThread(sessionId, baseThread), baseThread);
+        assert.deepEqual(
+          nonOpted.mergeSessionInfoMetadata(undefined, { acpPromptDelivery: delivery }),
+          { acpPromptDelivery: delivery },
+        );
+
+        // 2. Opted-in controller defers publish during startTurn, flushes on failure, and keeps Ref snapshots immutable.
+        const activeTurn = yield* Ref.make<AcpPromptDeliveryTurnView<undefined> | null>(null);
+        const stoppedRunQuarantine = yield* Ref.make(true);
+        const runtimeRestartRequired = yield* Ref.make(false);
+        const contextUsageBySessionId = yield* Ref.make(
+          new Map<string, ThreadTokenUsageSnapshot>(),
+        );
+        const nativeMetadataBySessionId = yield* Ref.make(
+          new Map<string, OrchestrationV2ProviderThreadNativeMetadata>(),
+        );
+        const providerThreadByNativeSessionId = yield* Ref.make(
+          new Map<string, OrchestrationV2ProviderThread>([[sessionId, baseThread]]),
+        );
+        const compactionMarkers = yield* Ref.make(new Map<string, symbol>());
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const controller = createAcpPromptDeliveryController<
+          AcpPromptDeliveryTurnView<undefined>,
+          undefined
+        >({
+          driver: antigravityDriver,
+          isOptedIn: true,
+          readPromptHistoryEpoch: (_sid, mode) =>
+            Effect.succeed(
+              mode?.kind === "verifyPrompt"
+                ? {
+                    kind: "present",
+                    epoch: "1:10:-1:0",
+                    compacted: false,
+                    tipIdx: 2,
+                    verifiedPrompt: {
+                      stepCursor: 0,
+                      historyDigest: "hist-verified",
+                      prefixMatches: false,
+                    },
+                  }
+                : { kind: "empty" },
+            ),
+          activeTurn,
+          stoppedRunQuarantine,
+          runtimeRestartRequired,
+          contextUsageBySessionId,
+          nativeMetadataBySessionId,
+          providerThreadByNativeSessionId,
+          compactionMarkers,
+          events,
+          getForegroundIdleOverlay: () => undefined,
+        });
+
+        assert.isTrue(controller.shouldInterceptThreadPublish());
+        controller.seedFromThread(sessionId, baseThread);
+
+        // Deferral while starting turn: publish is suppressed until finishStartingTurn flushes it.
+        const priorThreadsSnapshot = yield* Ref.get(providerThreadByNativeSessionId);
+        controller.beginStartingTurn(sessionId);
+        yield* controller.publishProviderThreadState(sessionId);
+        assert.deepEqual(yield* Queue.clear(events), []);
+        yield* controller.finishStartingTurn();
+        const flushedEvents = yield* Queue.clear(events);
+        assert.equal(flushedEvents.length, 1);
+        assert.equal(flushedEvents[0]?.type, "provider_thread.updated");
+        // Copy-on-write Ref update left priorThreadsSnapshot untouched.
+        assert.notStrictEqual(
+          yield* Ref.get(providerThreadByNativeSessionId),
+          priorThreadsSnapshot,
+        );
+
+        // Start turn commits atomically with stripped cached nativeMetadata and overlaid acpPromptDelivery.
+        const turn1Parts = yield* controller.resolvePromptParts({
+          sessionId,
+          runtime: undefined,
+          messageText: "hello",
+          isNativeSlashCommand: false,
+          attachmentBlocks: [],
+          instructionState: baseInstructionState,
+          runtimeInstructions: "runtime-v1",
+          appContext: undefined,
+          trimPromptText: false,
+          formatAppContextEntry: formatAppContext,
+        });
+        const turn1 = makeTurn(baseThread);
+        const priorMetadataSnapshot = yield* Ref.get(nativeMetadataBySessionId);
+        controller.beginStartingTurn(sessionId);
+        yield* controller.commitStartedTurn({
+          context: turn1,
+          sessionId,
+          providerSessionId,
+          startedAt: now,
+          goalCommand: null,
+          deliveryBaseline: turn1Parts.deliveryBaseline,
+          runningTurnPayload: makeRunningTurn,
+        });
+        assert.strictEqual(yield* Ref.get(activeTurn), turn1);
+        assert.isFalse(yield* Ref.get(stoppedRunQuarantine));
+        assert.notStrictEqual(yield* Ref.get(nativeMetadataBySessionId), priorMetadataSnapshot);
+        assert.isUndefined(
+          (yield* Ref.get(nativeMetadataBySessionId)).get(sessionId)?.acpPromptDelivery,
+        );
+        yield* Queue.clear(events);
+
+        // Finalize verifies and commits digest; publish while finalized && !threadStateFinalized is suppressed.
+        turn1.finalized = true;
+        yield* controller.publishProviderThreadState(sessionId);
+        assert.deepEqual(yield* Queue.clear(events), []);
+
+        const verification = yield* controller.verifyOnFinalize(turn1, "completed", "reusable");
+        yield* controller.commitFinalizedTurn({
+          context: turn1,
+          settledStatus: "completed",
+          threadDisposition: "reusable",
+          verification,
+          providerSessionId,
+          threadUpdatedAt: now,
+          terminalEvent: {
+            type: "turn.terminal",
+            driver: antigravityDriver,
+            providerThreadId,
+            providerTurnId,
+            runOrdinal: 1,
+            status: "completed",
+            failure: null,
+            threadDisposition: "reusable",
+          },
+        });
+        const finalEvents = yield* Queue.clear(events);
+        assert.equal(finalEvents.length, 2);
+        assert.equal(finalEvents[0]?.type, "provider_thread.updated");
+        assert.equal(finalEvents[1]?.type, "turn.terminal");
+        const finalThreadEvent = finalEvents[0] as Extract<
+          ProviderAdapter.ProviderAdapterV2Event,
+          { type: "provider_thread.updated" }
+        >;
+        assert.equal(
+          finalThreadEvent.providerThread.nativeMetadata?.acpPromptDelivery?.historyDigest,
+          "hist-verified",
+        );
+
+        // Late interrupt after commitFinalizedTurn preserves the verified digest.
+        controller.onInterruptRequested(turn1);
+        const overlaidAfterLateInterrupt = controller.overlayProviderThread(sessionId, baseThread);
+        assert.equal(
+          overlaidAfterLateInterrupt.nativeMetadata?.acpPromptDelivery?.historyDigest,
+          "hist-verified",
+        );
       }),
   );
 });

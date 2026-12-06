@@ -3,8 +3,14 @@ import * as NodeCrypto from "node:crypto";
 
 import type {
   OrchestrationV2AcpPromptDelivery,
+  OrchestrationV2GoalCommand,
+  OrchestrationV2ProviderThread,
   OrchestrationV2ProviderThreadNativeMetadata,
+  OrchestrationV2ProviderTurn,
   ProviderDriverKind,
+  ProviderSessionId,
+  ThreadId,
+  ThreadTokenUsageSnapshot,
 } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
@@ -12,7 +18,10 @@ import {
   t3AcpPromptWithInstructions,
   type T3AcpInstructionState,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 export type AcpPromptHistoryReadMode =
@@ -402,4 +411,463 @@ export function commitPromptDeliveryOnFinalize(input: {
     return;
   }
   input.setStoredDelivery(sessionId, null);
+}
+
+function setMapRefEntryUnsafe<K, V>(ref: Ref.Ref<Map<K, V>>, key: K, value: V): void {
+  const updated = new Map(Ref.getUnsafe(ref));
+  updated.set(key, value);
+  ref.ref.current = updated;
+}
+
+function deleteMapRefEntryUnsafe<K, V>(ref: Ref.Ref<Map<K, V>>, key: K): void {
+  const current = Ref.getUnsafe(ref);
+  if (!current.has(key)) return;
+  const updated = new Map(current);
+  updated.delete(key);
+  ref.ref.current = updated;
+}
+
+export interface AcpPromptDeliveryTurnView<Runtime> {
+  readonly input: {
+    readonly threadId: ThreadId;
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly runOrdinal: number;
+  };
+  readonly runtime: Runtime;
+  readonly nativeThreadId: string;
+  readonly interrupted: boolean;
+  readonly interruptRequested: boolean;
+  readonly finalized: boolean;
+  readonly promptSequence: number;
+  contextUsage: ThreadTokenUsageSnapshot | null;
+  nativeMetadata: OrchestrationV2ProviderThreadNativeMetadata | null;
+}
+
+export interface AcpPromptDeliveryFinalizeVerification {
+  readonly baseline: AcpPromptDeliveryBaseline | undefined;
+  readonly after: AcpPromptHistorySnapshot | undefined;
+}
+
+export interface AcpPromptDeliveryPublishOptions {
+  readonly sessionScoped?: boolean;
+  readonly status?: OrchestrationV2ProviderThread["status"];
+  readonly clearPendingBackgroundTasks?: boolean;
+}
+
+export interface AcpPromptDeliveryControllerInput<
+  Turn extends AcpPromptDeliveryTurnView<Runtime>,
+  Runtime,
+> {
+  readonly driver: ProviderDriverKind;
+  readonly isOptedIn: boolean;
+  readonly readPromptHistoryEpoch:
+    | ((
+        sessionId: string,
+        mode?: AcpPromptHistoryReadMode,
+        runtime?: Runtime,
+      ) => Effect.Effect<AcpPromptHistorySnapshot>)
+    | undefined;
+  readonly activeTurn: Ref.Ref<Turn | null>;
+  readonly stoppedRunQuarantine: Ref.Ref<boolean>;
+  readonly runtimeRestartRequired: Ref.Ref<boolean>;
+  readonly contextUsageBySessionId: Ref.Ref<Map<string, ThreadTokenUsageSnapshot>>;
+  readonly nativeMetadataBySessionId: Ref.Ref<
+    Map<string, OrchestrationV2ProviderThreadNativeMetadata>
+  >;
+  readonly providerThreadByNativeSessionId: Ref.Ref<Map<string, OrchestrationV2ProviderThread>>;
+  readonly compactionMarkers: Ref.Ref<Map<string, symbol>>;
+  readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>;
+  readonly getForegroundIdleOverlay: () =>
+    | ((
+        sessionId: string,
+        providerThread: OrchestrationV2ProviderThread,
+      ) => OrchestrationV2ProviderThread)
+    | undefined;
+}
+
+export function createAcpPromptDeliveryController<
+  Turn extends AcpPromptDeliveryTurnView<Runtime>,
+  Runtime,
+>(input: AcpPromptDeliveryControllerInput<Turn, Runtime>) {
+  const { isOptedIn } = input;
+  const promptDeliveryBySessionId = new Map<string, OrchestrationV2AcpPromptDelivery | null>();
+  const deliveryBaselineByTurn = new WeakMap<Turn, AcpPromptDeliveryBaseline>();
+  const threadStateFinalizedTurns = new WeakSet<Turn>();
+  let startingTurnSessionId: string | null = null;
+  let deferredPublishWhileStarting = false;
+
+  const shouldInterceptThreadPublish = () =>
+    isOptedIn || input.getForegroundIdleOverlay() !== undefined;
+
+  const buildNativeMetadataWithDeliveryOverlay = (
+    sessionId: string,
+    baseNativeMetadata: OrchestrationV2ProviderThreadNativeMetadata | null | undefined,
+  ): OrchestrationV2ProviderThreadNativeMetadata | null => {
+    const remembered = Ref.getUnsafe(input.nativeMetadataBySessionId).get(sessionId);
+    if (!isOptedIn) {
+      return mergeNativeMetadata(baseNativeMetadata, remembered);
+    }
+    const base = mergeNativeMetadata(stripAcpPromptDelivery(baseNativeMetadata), remembered);
+    const delivery = promptDeliveryBySessionId.get(sessionId);
+    if (delivery == null) return base;
+    return base === null
+      ? { acpPromptDelivery: delivery }
+      : { ...base, acpPromptDelivery: delivery };
+  };
+
+  const overlayProviderThread = (
+    sessionId: string,
+    baseProviderThread: OrchestrationV2ProviderThread,
+  ): OrchestrationV2ProviderThread => {
+    const withDelivery: OrchestrationV2ProviderThread = isOptedIn
+      ? {
+          ...baseProviderThread,
+          nativeMetadata: buildNativeMetadataWithDeliveryOverlay(
+            sessionId,
+            baseProviderThread.nativeMetadata,
+          ),
+        }
+      : baseProviderThread;
+    const foregroundOverlay = input.getForegroundIdleOverlay();
+    return foregroundOverlay === undefined
+      ? withDelivery
+      : foregroundOverlay(sessionId, withDelivery);
+  };
+
+  const emitProviderThreadSync = (
+    sessionId: string,
+    baseProviderThread: OrchestrationV2ProviderThread,
+    options?: { readonly sessionScoped?: boolean | undefined },
+  ): OrchestrationV2ProviderThread => {
+    const providerThread = overlayProviderThread(sessionId, baseProviderThread);
+    setMapRefEntryUnsafe(input.providerThreadByNativeSessionId, sessionId, providerThread);
+    Queue.offerUnsafe(input.events, {
+      type: "provider_thread.updated",
+      driver: input.driver,
+      providerThread,
+      ...(options?.sessionScoped === true ? { sessionScoped: true } : {}),
+    });
+    return providerThread;
+  };
+
+  const publishProviderThreadState = Effect.fnUntraced(function* (
+    sessionId: string,
+    publishOptions?: AcpPromptDeliveryPublishOptions,
+  ) {
+    const now = yield* DateTime.now;
+    yield* Effect.sync(() => {
+      if (startingTurnSessionId === sessionId) {
+        deferredPublishWhileStarting = true;
+        return;
+      }
+      const live = Ref.getUnsafe(input.activeTurn);
+      if (
+        live !== null &&
+        live.nativeThreadId === sessionId &&
+        live.finalized &&
+        !threadStateFinalizedTurns.has(live)
+      ) {
+        return;
+      }
+      const knownProviderThread = Ref.getUnsafe(input.providerThreadByNativeSessionId).get(
+        sessionId,
+      );
+      if (knownProviderThread === undefined) return;
+      const isIdle = live === null || threadStateFinalizedTurns.has(live);
+      emitProviderThreadSync(
+        sessionId,
+        {
+          ...knownProviderThread,
+          // The settled turn's snapshot is still cached as active; no turn runs now.
+          ...(publishOptions?.status !== undefined
+            ? { status: publishOptions.status }
+            : isIdle && knownProviderThread.status === "active"
+              ? { status: "idle" as const }
+              : {}),
+          ...(publishOptions?.clearPendingBackgroundTasks === true
+            ? { pendingBackgroundTasks: [] }
+            : {}),
+          contextUsage:
+            Ref.getUnsafe(input.contextUsageBySessionId).get(sessionId) ??
+            knownProviderThread.contextUsage ??
+            null,
+          ...(isOptedIn
+            ? {}
+            : {
+                nativeMetadata:
+                  Ref.getUnsafe(input.nativeMetadataBySessionId).get(sessionId) ??
+                  knownProviderThread.nativeMetadata ??
+                  null,
+              }),
+          updatedAt: now,
+        },
+        { sessionScoped: publishOptions?.sessionScoped ?? isIdle },
+      );
+    });
+  });
+
+  const resolveInitialMetadataSync = (
+    sessionId: string,
+    threadMetadata: OrchestrationV2ProviderThreadNativeMetadata | null | undefined,
+  ): OrchestrationV2ProviderThreadNativeMetadata | null => {
+    const base = isOptedIn ? stripAcpPromptDelivery(threadMetadata) : (threadMetadata ?? null);
+    const merged = mergeNativeMetadata(
+      base,
+      Ref.getUnsafe(input.nativeMetadataBySessionId).get(sessionId),
+    );
+    if (merged !== null) {
+      setMapRefEntryUnsafe(input.nativeMetadataBySessionId, sessionId, merged);
+    }
+    return merged;
+  };
+
+  return {
+    shouldInterceptThreadPublish,
+    overlayProviderThread,
+    publishProviderThreadState,
+    resolveInitialMetadataSync,
+
+    mergeSessionInfoMetadata: (
+      existing: OrchestrationV2ProviderThreadNativeMetadata | undefined,
+      incoming: OrchestrationV2ProviderThreadNativeMetadata,
+    ): OrchestrationV2ProviderThreadNativeMetadata | null =>
+      mergeNativeMetadata(existing, isOptedIn ? stripAcpPromptDelivery(incoming) : incoming),
+
+    beginStartingTurn: (sessionId: string) => {
+      if (!shouldInterceptThreadPublish()) return;
+      startingTurnSessionId = sessionId;
+      deferredPublishWhileStarting = false;
+    },
+
+    finishStartingTurn: (): Effect.Effect<void> =>
+      Effect.suspend(() => {
+        const sid = startingTurnSessionId;
+        if (sid === null) return Effect.void;
+        const shouldFlush = deferredPublishWhileStarting;
+        startingTurnSessionId = null;
+        deferredPublishWhileStarting = false;
+        return shouldFlush ? publishProviderThreadState(sid) : Effect.void;
+      }),
+
+    seedFromThread: (sessionId: string, providerThread: OrchestrationV2ProviderThread) => {
+      if (!isOptedIn || promptDeliveryBySessionId.has(sessionId)) return;
+      if (
+        providerThread.status !== "error" &&
+        providerThread.nativeMetadata?.acpPromptDelivery !== undefined
+      ) {
+        promptDeliveryBySessionId.set(sessionId, providerThread.nativeMetadata.acpPromptDelivery);
+      } else if (providerThread.status === "error") {
+        promptDeliveryBySessionId.set(sessionId, null);
+      }
+    },
+
+    publishSyntheticStartedTurnSync: (args: {
+      readonly sessionId: string;
+      readonly threadId: ThreadId;
+      readonly created: Turn;
+      readonly runningTurn: OrchestrationV2ProviderTurn;
+      readonly activeProviderThread: OrchestrationV2ProviderThread;
+    }) => {
+      startingTurnSessionId = null;
+      deferredPublishWhileStarting = false;
+      input.activeTurn.ref.current = args.created;
+      input.stoppedRunQuarantine.ref.current = false;
+      Queue.offerUnsafe(input.events, {
+        type: "provider_turn.updated",
+        driver: input.driver,
+        threadId: args.threadId,
+        providerTurn: args.runningTurn,
+      });
+      emitProviderThreadSync(args.sessionId, args.activeProviderThread);
+    },
+
+    commitStartedTurn: (args: {
+      readonly context: Turn;
+      readonly sessionId: string;
+      readonly providerSessionId: ProviderSessionId;
+      readonly startedAt: OrchestrationV2ProviderThread["updatedAt"];
+      readonly goalCommand: OrchestrationV2GoalCommand | null;
+      readonly deliveryBaseline: AcpPromptDeliveryBaseline | undefined;
+      readonly runningTurnPayload: () => OrchestrationV2ProviderTurn;
+    }) =>
+      Effect.sync(() => {
+        const initialNativeMetadata = resolveInitialMetadataSync(
+          args.sessionId,
+          args.context.input.providerThread.nativeMetadata,
+        );
+        const latestContextUsage =
+          Ref.getUnsafe(input.contextUsageBySessionId).get(args.sessionId) ??
+          args.context.input.providerThread.contextUsage ??
+          null;
+        args.context.contextUsage = latestContextUsage;
+        args.context.nativeMetadata = initialNativeMetadata;
+        if (isOptedIn && args.deliveryBaseline !== undefined) {
+          deliveryBaselineByTurn.set(args.context, args.deliveryBaseline);
+        }
+        startingTurnSessionId = null;
+        deferredPublishWhileStarting = false;
+        input.activeTurn.ref.current = args.context;
+        input.stoppedRunQuarantine.ref.current = false;
+        Queue.offerUnsafe(input.events, {
+          type: "provider_turn.updated",
+          driver: input.driver,
+          threadId: args.context.input.threadId,
+          providerTurn: args.runningTurnPayload(),
+        });
+        const activeProviderThread: OrchestrationV2ProviderThread = {
+          ...args.context.input.providerThread,
+          providerSessionId: args.providerSessionId,
+          status: "active",
+          contextUsage: latestContextUsage,
+          nativeMetadata: initialNativeMetadata,
+          ...(args.goalCommand?.type === "set"
+            ? { goal: { objective: args.goalCommand.objective, status: "active" as const } }
+            : args.context.input.providerThread.goal == null
+              ? {}
+              : { goal: null }),
+          updatedAt: args.startedAt,
+        };
+        emitProviderThreadSync(args.sessionId, activeProviderThread);
+      }),
+
+    resolvePromptParts: (args: {
+      readonly sessionId: string;
+      readonly runtime: Runtime;
+      readonly messageText: string;
+      readonly isNativeSlashCommand: boolean;
+      readonly attachmentBlocks: ReadonlyArray<EffectAcpSchema.ContentBlock>;
+      readonly instructionState: T3AcpInstructionState;
+      readonly runtimeInstructions: string;
+      readonly appContext: ReadonlyArray<AcpPromptDeliveryAppContextEntry> | undefined;
+      readonly trimPromptText: boolean;
+      readonly formatAppContextEntry: (entry: AcpPromptDeliveryAppContextEntry) => string;
+    }) => {
+      const readPromptHistoryEpoch = input.readPromptHistoryEpoch!;
+      return resolveOptedInPromptDeliveryParts({
+        driver: input.driver,
+        sessionId: args.sessionId,
+        messageText: args.messageText,
+        isNativeSlashCommand: args.isNativeSlashCommand,
+        attachmentBlocks: args.attachmentBlocks,
+        instructionState: args.instructionState,
+        runtimeInstructions: args.runtimeInstructions,
+        appContext: args.appContext,
+        trimPromptText: args.trimPromptText,
+        formatAppContextEntry: args.formatAppContextEntry,
+        readPromptHistoryEpoch: (sid, mode) => readPromptHistoryEpoch(sid, mode, args.runtime),
+        getStoredDelivery: (sid) => promptDeliveryBySessionId.get(sid) ?? null,
+        clearStoredDelivery: (sid) => {
+          promptDeliveryBySessionId.set(sid, null);
+        },
+        getCompactionMarker: (sid) => Ref.getUnsafe(input.compactionMarkers).get(sid),
+      });
+    },
+
+    verifyOnFinalize: (
+      context: Turn,
+      settledStatus: "completed" | "failed" | "interrupted" | "cancelled",
+      threadDisposition: "reusable" | "broken",
+    ): Effect.Effect<AcpPromptDeliveryFinalizeVerification> => {
+      const baseline = isOptedIn ? deliveryBaselineByTurn.get(context) : undefined;
+      return verifyPromptDeliveryOnFinalize({
+        isOptedIn,
+        readPromptHistoryEpoch: input.readPromptHistoryEpoch,
+        nativeThreadId: context.nativeThreadId,
+        runtime: context.runtime,
+        settledStatus,
+        interrupted: context.interrupted,
+        interruptRequested: context.interruptRequested,
+        threadDisposition,
+        runtimeRestartRequired: Ref.getUnsafe(input.runtimeRestartRequired),
+        promptSequence: context.promptSequence,
+        baseline,
+      }).pipe(Effect.map((after) => ({ baseline, after })));
+    },
+
+    commitFinalizedTurn: (args: {
+      readonly context: Turn;
+      readonly settledStatus: "completed" | "failed" | "interrupted" | "cancelled";
+      readonly threadDisposition: "reusable" | "broken";
+      readonly verification: AcpPromptDeliveryFinalizeVerification;
+      readonly providerSessionId: ProviderSessionId;
+      readonly threadUpdatedAt: OrchestrationV2ProviderThread["updatedAt"];
+      readonly terminalEvent: ProviderAdapter.ProviderAdapterV2Event;
+    }) =>
+      Effect.sync(() => {
+        const { context } = args;
+        if (isOptedIn) {
+          commitPromptDeliveryOnFinalize({
+            sessionId: context.nativeThreadId,
+            settledStatus: args.settledStatus,
+            interrupted: context.interrupted,
+            interruptRequested: context.interruptRequested,
+            threadDisposition: args.threadDisposition,
+            runtimeRestartRequired: Ref.getUnsafe(input.runtimeRestartRequired),
+            promptSequence: context.promptSequence,
+            baseline: args.verification.baseline,
+            currentDeliveryBaseline: deliveryBaselineByTurn.get(context),
+            after: args.verification.after,
+            getCompactionMarker: (sid) => Ref.getUnsafe(input.compactionMarkers).get(sid),
+            deleteCompactionMarker: (sid) => {
+              deleteMapRefEntryUnsafe(input.compactionMarkers, sid);
+            },
+            setStoredDelivery: (sid, delivery) => {
+              promptDeliveryBySessionId.set(sid, delivery);
+            },
+          });
+        }
+        threadStateFinalizedTurns.add(context);
+        // A native /goal ends with the prompt that set it.
+        const goalEnded =
+          context.input.providerThread.goal != null ||
+          Ref.getUnsafe(input.providerThreadByNativeSessionId).get(context.nativeThreadId)?.goal !=
+            null;
+        const latestContextUsage =
+          Ref.getUnsafe(input.contextUsageBySessionId).get(context.nativeThreadId) ??
+          context.contextUsage;
+        context.contextUsage = latestContextUsage;
+        const updatedProviderThread: OrchestrationV2ProviderThread = {
+          ...context.input.providerThread,
+          providerSessionId: args.providerSessionId,
+          status: args.threadDisposition === "broken" ? "error" : "active",
+          lastRunOrdinal: context.input.runOrdinal,
+          firstRunOrdinal: context.input.providerThread.firstRunOrdinal ?? context.input.runOrdinal,
+          contextUsage: latestContextUsage,
+          nativeMetadata: context.nativeMetadata,
+          ...(goalEnded ? { goal: null } : {}),
+          updatedAt: args.threadUpdatedAt,
+        };
+        emitProviderThreadSync(context.nativeThreadId, updatedProviderThread);
+        Queue.offerUnsafe(input.events, args.terminalEvent);
+      }),
+
+    onSessionCompacted: (sessionId: string, activeTurn: Turn | null) => {
+      if (!isOptedIn) return;
+      promptDeliveryBySessionId.set(sessionId, null);
+      if (activeTurn !== null && activeTurn.nativeThreadId === sessionId) {
+        deliveryBaselineByTurn.delete(activeTurn);
+      }
+    },
+
+    clearTurnDelivery: (turn: Turn) => {
+      if (!isOptedIn) return;
+      deliveryBaselineByTurn.delete(turn);
+      promptDeliveryBySessionId.set(turn.nativeThreadId, null);
+    },
+
+    invalidateTurnBaseline: (turn: Turn) => {
+      if (!isOptedIn) return;
+      deliveryBaselineByTurn.delete(turn);
+    },
+
+    onInterruptRequested: (turn: Turn) => {
+      if (!isOptedIn || threadStateFinalizedTurns.has(turn)) return;
+      deliveryBaselineByTurn.delete(turn);
+      promptDeliveryBySessionId.set(turn.nativeThreadId, null);
+    },
+
+    clearAll: () => {
+      promptDeliveryBySessionId.clear();
+    },
+  };
 }
