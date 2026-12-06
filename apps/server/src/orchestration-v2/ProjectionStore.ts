@@ -8578,6 +8578,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       sql
         .withTransaction(
           Effect.gen(function* () {
+            const chatPage = yield* ChatProjection.tryTimelinePage(sql, threadId, options, () =>
+              readSnapshotTimelineIndex(threadId, false).pipe(Effect.map((index) => index.visible)),
+            );
+            if (chatPage !== null) return chatPage;
             const local =
               options.attachmentId === undefined &&
               Number.isSafeInteger(options.limit) &&
@@ -8588,27 +8592,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 Number.isSafeInteger(options.beforePosition))
                 ? yield* openLocalTimeline(threadId)
                 : null;
-            if (local !== null) {
-              const chatLocalPage = yield* ChatProjection.tryTimelinePage(
-                sql,
-                local.records.thread,
-                options,
-                () =>
-                  readSnapshotTimelineIndex(threadId, false).pipe(
-                    Effect.map((index) => index.visible),
-                  ),
-              );
-              if (chatLocalPage !== null) return chatLocalPage;
-            }
             const whole = Effect.gen(function* () {
               const index = yield* readSnapshotTimelineIndex(threadId, false);
-              const chatWholePage = yield* ChatProjection.tryTimelinePage(
-                sql,
-                index.records.thread,
-                options,
-                () => Effect.succeed(index.visible),
-              );
-              if (chatWholePage !== null) return { chatPage: chatWholePage };
               const attachmentOwners =
                 options.attachmentId === undefined
                   ? undefined
@@ -8658,10 +8643,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 hasEarlier: (inView[0]?.position ?? Number.POSITIVE_INFINITY) < pageStart,
               };
             });
-            const resolved =
+            const { page, totalItems, hasMore, hasEarlier } =
               local === null ? yield* whole : yield* readLocalTimelinePage(local, options);
-            if ("chatPage" in resolved) return resolved.chatPage;
-            const { page, totalItems, hasMore, hasEarlier } = resolved;
             const sources = yield* encodeTimelineSources(
               page
                 .filter((row) => row.synthetic === undefined)
