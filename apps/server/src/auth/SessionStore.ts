@@ -24,6 +24,7 @@ import * as Option from "effect/Option";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { isUnsafeNoAuthSession } from "../fork/unsafeNoAuth.ts";
 import * as AuthSessions from "../persistence/AuthSessions.ts";
 import type {
   ServerAuthInternalError,
@@ -487,9 +488,6 @@ export class SessionStore extends Context.Service<
     readonly markDisconnected: (sessionId: AuthSessionId) => Effect.Effect<void, never>;
   }
 >()("t3/auth/SessionStore") {}
-
-/** The session `T3CODE_UNSAFE_NO_AUTH` grants. */
-export const UNSAFE_NO_AUTH_SESSION_ID = AuthSessionId.make("unsafe-no-auth");
 
 const SIGNING_SECRET_NAME = "server-signing-key";
 const DEFAULT_SESSION_TTL = Duration.days(30);
@@ -1264,8 +1262,7 @@ const make = Effect.gen(function* () {
     sessionId: AuthSessionId,
     proofKeyThumbprint?: string,
   ) {
-    // It has no stored row, which the read below takes as revoked.
-    if (sessionId === UNSAFE_NO_AUTH_SESSION_ID) return yield* Effect.never;
+    if (isUnsafeNoAuthSession(sessionId)) return yield* Effect.never;
     return yield* Effect.scoped(
       Effect.gen(function* () {
         // Subscribe before reading: revocation can race with the WebSocket upgrade.
