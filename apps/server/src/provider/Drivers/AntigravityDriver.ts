@@ -487,9 +487,9 @@ export const AntigravityDriver: ProviderDriver<
       | { readonly identity: ExternalExecutableIdentity; readonly version: string }
       | undefined;
 
-    const makeRuntimeInternal = Effect.fn("AntigravityDriver.makeRuntime")(function* (
+    const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
       input: AntigravityAdapterV2RuntimeInput,
-      trackAccount: boolean,
+      trackAccount = false,
     ): Effect.fn.Return<
       AcpSessionRuntime.AcpSessionRuntime["Service"],
       AcpErrors.AcpError | ProviderSetupError,
@@ -621,14 +621,11 @@ export const AntigravityDriver: ProviderDriver<
           Effect.provideService(Path.Path, path),
         ),
       );
-      const runtime = yield* makeRuntimeInternal(
-        {
-          cwd,
-          mcpServers: [],
-          ...(input.onAuthorizationUrl ? { onAuthorizationUrl: input.onAuthorizationUrl } : {}),
-        },
-        false,
-      );
+      const runtime = yield* makeRuntime({
+        cwd,
+        mcpServers: [],
+        ...(input.onAuthorizationUrl ? { onAuthorizationUrl: input.onAuthorizationUrl } : {}),
+      });
       boundRuntimeState = readAntigravityRuntimeState(runtime);
       const wrapped = {
         ...runtime,
@@ -912,7 +909,7 @@ export const AntigravityDriver: ProviderDriver<
     const orchestrationAdapter = yield* makeAntigravityAdapterV2({
       instanceId,
       selfInvocation,
-      makeRuntime: (input) => makeRuntimeInternal(input, true),
+      makeRuntime: (input) => makeRuntime(input, true),
       withProcess: authFlow.withProcess,
       defaultModel,
       supportsNativeGoals: provider.snapshot.getSnapshot.pipe(
@@ -948,13 +945,10 @@ export const AntigravityDriver: ProviderDriver<
       defaultModel,
       withProcess: authFlow.withProcess,
       makeRuntime: (cwd) =>
-        makeRuntimeInternal(
-          {
-            cwd,
-            mcpServers: [],
-          },
-          false,
-        ),
+        makeRuntime({
+          cwd,
+          mcpServers: [],
+        }),
     });
 
     const refreshModels = Effect.fn("AntigravityDriver.refreshModels")(
