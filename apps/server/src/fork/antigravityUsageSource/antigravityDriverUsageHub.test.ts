@@ -9,6 +9,7 @@ import {
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -50,23 +51,68 @@ const drainLocalUsageProbe = Effect.gen(function* () {
 const makeDriverHarness = Effect.fn("makeAntigravityDriverUsageHubHarness")(function* (options: {
   readonly hubUrlsEnv: string;
   readonly withOAuthToken?: boolean;
+  readonly withUsageHomeToken?: boolean;
+  readonly withLogoutAgent?: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const config = yield* ServerConfig.ServerConfig;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const nodePath = yield* HostProcess.ExecutablePath;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-antigravity-usage-hub-" });
   const instanceId = ProviderInstanceId.make(path.basename(root));
   const directories = yield* resolveAntigravityInstanceDirectories(config.stateDir, instanceId);
+  const usageTokenPath = path.join(
+    directories.profile,
+    "usage-home",
+    ".gemini",
+    "antigravity-cli",
+    "antigravity-oauth-token",
+  );
 
   if (options.withOAuthToken) {
     const tokenPath = path.join(directories.profile, "antigravity-acp", "antigravity-oauth-token");
     yield* fs.makeDirectory(path.dirname(tokenPath), { recursive: true });
     yield* fs.writeFileString(tokenPath, "fixture-token");
   }
+  if (options.withUsageHomeToken) {
+    yield* fs.makeDirectory(path.dirname(usageTokenPath), { recursive: true });
+    yield* fs.writeFileString(usageTokenPath, "copied-usage-token");
+  }
+
+  const executablePath = path.join(root, "agy");
+  if (options.withLogoutAgent) {
+    const agentScript = path.join(root, "mock-logout-agent.mjs");
+    yield* fs.writeFileString(
+      agentScript,
+      [
+        'import * as readline from "node:readline";',
+        "const rl = readline.createInterface({ input: process.stdin });",
+        "rl.on('line', (line) => {",
+        "  if (!line.trim()) return;",
+        "  const msg = JSON.parse(line);",
+        "  if (msg.method === 'initialize') {",
+        "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, authMethods: [], agentCapabilities: { auth: { logout: {} } }, agentInfo: { name: 'antigravity-acp', version: '1.5.23' } } }) + '\\n');",
+        "  } else if (msg.method === 'logout') {",
+        "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} }) + '\\n');",
+        "  }",
+        "});",
+        "",
+      ].join("\n"),
+    );
+    yield* fs.writeFileString(
+      executablePath,
+      [
+        "#!/bin/sh",
+        `exec '${nodePath.replaceAll("'", `'"'"'`)}' '${agentScript.replaceAll("'", `'"'"'`)}' "$@"`,
+        "",
+      ].join("\n"),
+    );
+    yield* fs.chmod(executablePath, 0o755);
+  }
 
   const executable: AntigravityInstallation.AntigravityExecutable = {
-    executablePath: path.join(root, "agy"),
+    executablePath,
     source: "path",
     version: "1.5.23",
     managedVersionDirectory: null,
@@ -124,6 +170,7 @@ const makeDriverHarness = Effect.fn("makeAntigravityDriverUsageHubHarness")(func
 
   return {
     instance,
+    usageTokenPath,
     acquireCalls: () => acquireCalls,
     spawns,
   };
@@ -190,6 +237,23 @@ it.layer(layerTest)("AntigravityDriver usage hub gating", (it) => {
         expect((yield* harness.instance.snapshot.getSnapshot).usageLimits).toBeUndefined();
         expect(harness.acquireCalls()).toBe(0);
         expect(harness.spawns).toEqual([]);
+      }),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "removes copied usage-home OAuth token on sign-out even when a usage hub is allow-listed",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const harness = yield* makeDriverHarness({
+          hubUrlsEnv: "http://snapshot.test:8317",
+          withUsageHomeToken: true,
+          withLogoutAgent: true,
+        });
+
+        expect(yield* fs.exists(harness.usageTokenPath)).toBe(true);
+        yield* harness.instance.auth!.logout(Effect.void);
+        expect(yield* fs.exists(harness.usageTokenPath)).toBe(false);
       }),
   );
 
