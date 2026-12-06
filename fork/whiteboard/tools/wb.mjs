@@ -99,7 +99,7 @@ function pageOf(board, value) {
 function pageIdOf(byId, shape) {
   let id = shape.parentId;
   while (id && !id.startsWith("page:")) id = byId.get(id)?.parentId;
-  return id;
+  return id && byId.get(id)?.typeName === "page" ? id : undefined;
 }
 
 async function loadBoard() {
@@ -166,6 +166,11 @@ const toPage = (transform, point) => ({
   x: transform.x + point.x * Math.cos(transform.rotation) - point.y * Math.sin(transform.rotation),
   y: transform.y + point.x * Math.sin(transform.rotation) + point.y * Math.cos(transform.rotation),
 });
+const fromPage = (transform, point) =>
+  toPage(
+    { x: 0, y: 0, rotation: -transform.rotation },
+    { x: point.x - transform.x, y: point.y - transform.y },
+  );
 
 // A shape's x, y and rotation are relative to its parent, a page or a group or frame shape.
 // wb reads and writes page coordinates, so it composes the parent chain up to the page.
@@ -180,14 +185,14 @@ function pageTransform(byId, shape) {
 // Stores a page transform in the shape's own x, y and rotation, relative to its parent.
 function place(byId, shape, transform) {
   const outer = parentTransform(byId, shape);
-  const offset = { x: transform.x - outer.x, y: transform.y - outer.y };
-  Object.assign(shape, toPage({ x: 0, y: 0, rotation: -outer.rotation }, offset));
+  Object.assign(shape, fromPage(outer, transform));
   shape.rotation = transform.rotation - outer.rotation;
 }
 
 const FONT_PX = { s: 18, m: 24, l: 36, xl: 44 }; // tldraw's FONT_SIZES (em) x 16
 
 const boxOf = (points) => {
+  if (points.length === 0) return null;
   const xs = points.map((p) => p.x),
     ys = points.map((p) => p.y);
   return {
@@ -219,16 +224,17 @@ function localBounds(shape) {
 }
 
 // Axis-aligned page-space box: map the local box's corners to the page, then re-bound. A group has
-// no size of its own; its box is the union of its children's boxes.
+// no size of its own; its box is the union of its children's boxes (null when empty).
 function pageBounds(byId, shape) {
-  if (shape.type === "group")
-    return boxOf(
-      [...byId.values()]
-        .filter((record) => record.parentId === shape.id)
-        .map((child) => pageBounds(byId, child))
-        .flatMap((b) => [b, { x: b.x + b.w, y: b.y + b.h }]),
-    );
+  if (shape.type === "group") {
+    const boxes = [...byId.values()]
+      .filter((record) => record.typeName === "shape" && record.parentId === shape.id)
+      .map((child) => pageBounds(byId, child))
+      .filter(Boolean);
+    return boxOf(boxes.flatMap((b) => [b, { x: b.x + b.w, y: b.y + b.h }]));
+  }
   const b = localBounds(shape);
+  if (!b) return null;
   const transform = pageTransform(byId, shape);
   const corners = [
     [b.x, b.y],
@@ -384,10 +390,7 @@ function setEndpoints(shape, transform, start, end) {
   transform.x = start.x;
   transform.y = start.y;
   // Turning the page-space end vector by the negated rotation puts it back into the shape's frame.
-  const relative = toPage(
-    { x: 0, y: 0, rotation: -transform.rotation },
-    { x: end.x - start.x, y: end.y - start.y },
-  );
+  const relative = fromPage(transform, end);
   if (shape.type === "arrow") {
     shape.props.start = { x: 0, y: 0 };
     shape.props.end = relative;
@@ -526,7 +529,9 @@ async function read() {
       if (!on || (page && on !== page)) return false;
       if (!r) return true;
       const a = pageBounds(byId, shape);
-      return a.x <= r.x + r.w && a.x + a.w >= r.x && a.y <= r.y + r.h && a.y + a.h >= r.y;
+      return (
+        a !== null && a.x <= r.x + r.w && a.x + a.w >= r.x && a.y <= r.y + r.h && a.y + a.h >= r.y
+      );
     })
     .map((shape) => ({ ...summarize(byId, shape), page: byId.get(pageIdOf(byId, shape)).name }));
 }
@@ -579,8 +584,34 @@ async function shot() {
   return { file: out };
 }
 
+// Maps an arrow binding's target anchor into the arrow's own frame so unbinding preserves where the
+// bound end pointed instead of reverting to the stale endpoint stored at draw time.
+function boundTerminal(byId, arrow, binding) {
+  const target = byId.get(binding.toId);
+  if (target?.typeName !== "shape") return null;
+  const anchor =
+    binding.props?.isPrecise && binding.props.normalizedAnchor
+      ? binding.props.normalizedAnchor
+      : { x: 0.5, y: 0.5 };
+  let pagePoint;
+  if (target.type === "group") {
+    const box = pageBounds(byId, target);
+    if (!box) return null;
+    pagePoint = { x: box.x + anchor.x * box.w, y: box.y + anchor.y * box.h };
+  } else {
+    const b = localBounds(target);
+    if (!b) return null;
+    pagePoint = toPage(pageTransform(byId, target), {
+      x: b.x + anchor.x * b.w,
+      y: b.y + anchor.y * b.h,
+    });
+  }
+  const local = fromPage(pageTransform(byId, arrow), pagePoint);
+  return Number.isFinite(local.x) && Number.isFinite(local.y) ? local : null;
+}
+
 // Deleting a group or frame deletes the shapes inside it, and with them every binding that would
-// otherwise point at a missing shape.
+// otherwise point at a missing shape. Surviving arrows keep their bound end's current position.
 async function remove(ids) {
   const board = await loadBoard();
   const byId = new Map(board.map((record) => [record.id, record]));
@@ -590,13 +621,25 @@ async function remove(ids) {
     ...ids,
     ...board.filter((record) => record.typeName === "shape" && inside(record.id)).map((r) => r.id),
   ]);
-  const bindings = board
-    .filter(
-      (record) =>
-        record.typeName === "binding" && (shapes.has(record.fromId) || shapes.has(record.toId)),
-    )
-    .map((record) => record.id);
-  await editBoard([], [...shapes, ...bindings]);
+  const bindings = board.filter(
+    (record) =>
+      record.typeName === "binding" && (shapes.has(record.fromId) || shapes.has(record.toId)),
+  );
+  const unbound = new Map();
+  for (const binding of bindings) {
+    if (binding.type !== "arrow" || shapes.has(binding.fromId) || !shapes.has(binding.toId))
+      continue;
+    const terminal = binding.props?.terminal;
+    if (terminal !== "start" && terminal !== "end") continue;
+    const original = byId.get(binding.fromId);
+    if (original?.typeName !== "shape" || original.type !== "arrow") continue;
+    const terminalPoint = boundTerminal(byId, original, binding);
+    if (!terminalPoint) continue;
+    const arrow = unbound.get(original.id) ?? structuredClone(original);
+    arrow.props[terminal] = terminalPoint;
+    unbound.set(original.id, arrow);
+  }
+  await editBoard([...unbound.values()], [...shapes, ...bindings.map((record) => record.id)]);
   return { deleted: [...shapes] };
 }
 
