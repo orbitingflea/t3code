@@ -1,5 +1,9 @@
 import { ChatEditedMark } from "../../fork/chatMode/ChatEditedMark";
-import { chatFeedDisplay, EMPTY_CHAT_MESSAGE_IDS } from "../../fork/chatMode/chatFeedPresentation";
+import {
+  chatFeedDisplay,
+  EMPTY_CHAT_MESSAGE_IDS,
+  resolveChatFeedRowPolicy,
+} from "../../fork/chatMode/chatFeedPresentation";
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
 import { msg, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { m } from "../../i18n/messages";
@@ -2307,7 +2311,7 @@ function renderFeedEntry(
     );
   }
 
-  const isChat = props.chatPresentation === true;
+  const rowPolicy = resolveChatFeedRowPolicy(props.chatPresentation);
   if (entry.type === "activity-group" && isContextCompactionActivityGroup(entry)) {
     const label = entry.activities[0]!.summary;
     const item = entry.activities[0]!.projectedItem.item;
@@ -2353,7 +2357,7 @@ function renderFeedEntry(
       message.runId === props.unsettledTurnId;
     const showAssistantMeta =
       message.role === "assistant" &&
-      (isChat ||
+      (rowPolicy.showAllAssistantMeta ||
         (props.terminalAssistantMessageIds.has(message.id) && !assistantTurnStillInProgress)) &&
       !message.streaming;
 
@@ -2414,7 +2418,7 @@ function renderFeedEntry(
           skills={props.skills}
           linkHandlers={props.markdownLinkHandlers}
           renderImage={props.renderMarkdownImage}
-          showPromptLink={!isChat}
+          showPromptLink={rowPolicy.showPromptLink}
         />
       );
     }
@@ -2430,7 +2434,7 @@ function renderFeedEntry(
       const foldExpanded = foldRowId !== null && (props.expandedWorkRows[foldRowId] ?? false);
       const bubbleBodyVisible = foldRowId === null || foldExpanded;
       const intentBadge =
-        isChat || props.userMessageGrouping.continuesSteer
+        !rowPolicy.showIntentBadge || props.userMessageGrouping.continuesSteer
           ? null
           : resolveUserMessageIntentBadge(
               message.inputIntent,
@@ -2480,7 +2484,7 @@ function renderFeedEntry(
           className={cn("items-end", props.userMessageGrouping.groupedWithNext ? "mb-1" : "mb-2")}
           {...(enterAnimated ? { entering: FadeInDown.duration(220) } : {})}
         >
-          {!isChat && presentation.attribution === "t3code" ? (
+          {rowPolicy.showSystemAttribution && presentation.attribution === "t3code" ? (
             <Text className="mb-1 pr-1 font-t3-medium text-2xs text-foreground-muted opacity-60">
               {m(msg("Sent by T3 Code"))}
             </Text>
@@ -2738,7 +2742,7 @@ function renderFeedEntry(
                       : undefined
                   }
                   tintColor={iconSubtleColor}
-                  showPromptLink={!isChat}
+                  showPromptLink={rowPolicy.showPromptLink}
                 />
               ) : null}
             </View>
@@ -2799,7 +2803,7 @@ function renderFeedEntry(
               buttonSize={props.replyActionSize.button}
               iconSize={props.replyActionSize.icon}
             />
-            {message.projectedItem && !isChat ? (
+            {message.projectedItem && rowPolicy.showAssistantFork ? (
               <AssistantForkButton
                 environmentId={props.environmentId}
                 iconColor={iconSubtleColor}

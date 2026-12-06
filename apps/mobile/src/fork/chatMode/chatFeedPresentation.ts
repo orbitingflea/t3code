@@ -104,3 +104,31 @@ export function chatThreadInitialTags(chat: boolean | undefined): {
 } {
   return chat === true ? { tags: [CHAT_THREAD_TAG] } : {};
 }
+
+export interface ChatFeedRowPolicy {
+  readonly showAllAssistantMeta: boolean;
+  readonly showPromptLink: boolean;
+  readonly showIntentBadge: boolean;
+  readonly showSystemAttribution: boolean;
+  readonly showAssistantFork: boolean;
+}
+
+const CLASSIC_ROW_POLICY: ChatFeedRowPolicy = {
+  showAllAssistantMeta: false,
+  showPromptLink: true,
+  showIntentBadge: true,
+  showSystemAttribution: true,
+  showAssistantFork: true,
+};
+
+const CHAT_ROW_POLICY: ChatFeedRowPolicy = {
+  showAllAssistantMeta: true,
+  showPromptLink: false,
+  showIntentBadge: false,
+  showSystemAttribution: false,
+  showAssistantFork: false,
+};
+
+export function resolveChatFeedRowPolicy(chatPresentation: boolean | undefined): ChatFeedRowPolicy {
+  return chatPresentation === true ? CHAT_ROW_POLICY : CLASSIC_ROW_POLICY;
+}
