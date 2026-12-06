@@ -726,14 +726,14 @@ export const runWithEphemeralLaunchHookSession = Effect.fn("launchHook.runWithEp
           ...(input.runner === undefined ? {} : { runner: input.runner }),
         });
         if (launchHookSession === undefined) return undefined;
-        const result = yield* input
-          .run()
-          .pipe(
-            Effect.provideService(LaunchHookSessionContext, launchHookSession),
-            Effect.timeoutOption(Duration.millis(input.timeoutMs)),
-            Effect.scoped,
-          );
-        return Option.getOrUndefined(result);
+        return yield* input.run().pipe(
+          Effect.provideService(LaunchHookSessionContext, launchHookSession),
+          Effect.timeoutOrElse({
+            duration: Duration.millis(input.timeoutMs),
+            orElse: () => Effect.fail("ephemeral-probe-timeout" as const),
+          }),
+          Effect.scoped,
+        );
       }),
     ).pipe(
       Effect.catchCause((cause) =>

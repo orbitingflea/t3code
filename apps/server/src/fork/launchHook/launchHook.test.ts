@@ -4131,6 +4131,7 @@ describe("provider startup status probes with external launch hook", () => {
             readonly command: string;
             readonly args: ReadonlyArray<string>;
             readonly env: Readonly<Record<string, unknown>> | undefined;
+            readonly extendEnv: unknown;
             readonly shell: unknown;
           }> = [];
           const spawner = ChildProcessSpawner.make((command) =>
@@ -4142,6 +4143,7 @@ describe("provider startup status probes with external launch hook", () => {
                 command: command.command,
                 args: command.args.map(String),
                 env: command.options.env,
+                extendEnv: command.options.extendEnv,
                 shell: command.options.shell,
               });
               const output = yield* Queue.unbounded<Uint8Array, Cause.Done>();
@@ -4258,6 +4260,7 @@ describe("provider startup status probes with external launch hook", () => {
           ]);
           assert.isUndefined(spawned[0]!.env?.CODEX_HOME);
           assert.strictEqual(spawned[0]!.env?.HOOK_CODEX_TAG, "active");
+          assert.strictEqual(spawned[0]!.extendEnv, false);
           assert.strictEqual(spawned[0]!.shell, false);
 
           assert.strictEqual(spawned[1]!.command, "codex");
@@ -4268,6 +4271,7 @@ describe("provider startup status probes with external launch hook", () => {
           ]);
           assert.strictEqual(spawned[1]!.env?.CODEX_HOME, "/tmp/leases/codex-2");
           assert.strictEqual(spawned[1]!.env?.HOOK_CODEX_TAG, "direct");
+          assert.strictEqual(spawned[1]!.extendEnv, false);
         }),
       ),
   );

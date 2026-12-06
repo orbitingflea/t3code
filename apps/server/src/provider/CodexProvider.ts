@@ -679,10 +679,11 @@ export const withCodexAppServerClient = Effect.fn("withCodexAppServerClient")(fu
   const environment =
     launchHookSession !== undefined
       ? applyLaunchHookCodexEnvironment(
-          codexAppServerEnvironment(input.environment),
+          codexAppServerEnvironment(input.environment ?? process.env),
           launchHookSession,
         )
       : yield* codexProcessEnvironment(input);
+  const extendEnv = launchHookSession === undefined;
   const appServerArgs = yield* resolveCodexAppServerArgs(
     launchHookSession !== undefined
       ? {
@@ -698,7 +699,7 @@ export const withCodexAppServerClient = Effect.fn("withCodexAppServerClient")(fu
   );
   const spawnCommand = yield* resolveSpawnCommand(input.binaryPath, appServerArgs, {
     env: environment,
-    extendEnv: true,
+    extendEnv,
   });
   const hooked = applyLaunchHookCommand({
     command: spawnCommand.command,
@@ -710,7 +711,7 @@ export const withCodexAppServerClient = Effect.fn("withCodexAppServerClient")(fu
       ChildProcess.make(hooked.command, hooked.args, {
         cwd: input.cwd,
         env: environment,
-        extendEnv: true,
+        extendEnv,
         forceKillAfter: CODEX_APP_SERVER_PROBE_FORCE_KILL_AFTER,
         shell: hooked.command === spawnCommand.command ? spawnCommand.shell : false,
       }),
