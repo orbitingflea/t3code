@@ -1182,7 +1182,9 @@ export const layer: Layer.Layer<
           ...(existingSessionProjection === undefined
             ? {}
             : { resumeFromSession: existingSessionProjection }),
-          ...(providerThread.nativeThreadRef?.nativeId == null || brokenNativeThread
+          ...(providerThread.nativeThreadRef?.nativeId == null ||
+          brokenNativeThread ||
+          providerThread.nativeMetadata?.pendingWakeFailure?.threadDisposition === "broken"
             ? {}
             : { initialNativeThreadId: providerThread.nativeThreadRef.nativeId }),
           ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined

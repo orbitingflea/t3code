@@ -1334,6 +1334,16 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
   /** MCP app notes already in the Claude session's history: note key to a digest of its text. */
   claudeDeliveredAppContext: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   acpPromptDelivery: Schema.optional(OrchestrationV2AcpPromptDelivery),
+  pendingWakeFailure: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        failure: Schema.suspend(
+          (): Schema.Codec<OrchestrationV2ProviderFailure> => OrchestrationV2ProviderFailure,
+        ),
+        threadDisposition: Schema.Literals(["reusable", "broken"]),
+      }),
+    ),
+  ),
 });
 export type OrchestrationV2ProviderThreadNativeMetadata =
   typeof OrchestrationV2ProviderThreadNativeMetadata.Type;
