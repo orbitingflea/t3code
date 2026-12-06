@@ -9,8 +9,8 @@ export const REMOTE_OPEN_SSH_DEVICE_CONFIRMED_KEY = "t3code:fork:remote-open-ssh
 /** Per-environment desktop vs VSCode Web choice saved only on this browser/device. */
 export const REMOTE_OPEN_SSH_PREFERENCE_KEY = "t3code:fork:remote-open-ssh-preference";
 
-/** Per-environment flag indicating this browser/device has already seen the first-launch toast. */
-const REMOTE_OPEN_SSH_LAUNCH_HINT_SEEN_KEY = "t3code:fork:remote-open-ssh-launch-hint-seen";
+/** Per-environment flag indicating this browser/device has already seen the first-launch hint. */
+export const REMOTE_OPEN_SSH_LAUNCH_HINT_SEEN_KEY = "t3code:fork:remote-open-ssh-launch-hint-seen";
 
 export type RemoteEditorModePreference = "desktop" | "vscode-web";
 
@@ -96,17 +96,23 @@ export function useRemoteEditorModePreference(
   return [preference, setPreference] as const;
 }
 
-export function useRemoteSshLaunchHintSeen(
-  environmentId: EnvironmentId,
-): readonly [seen: boolean, markSeen: () => void] {
-  const [map, setMap] = useLocalStorage(
+/**
+ * Marks the first-launch hint as seen for this environment on this browser.
+ * Returns true only on the first call when the hint has not yet been seen.
+ */
+export function claimRemoteSshLaunchHint(environmentId: EnvironmentId): boolean {
+  let claimed = false;
+  writeLocalStorageValue(
     REMOTE_OPEN_SSH_LAUNCH_HINT_SEEN_KEY,
+    (prev) => {
+      if (prev[environmentId] === true) {
+        return prev;
+      }
+      claimed = true;
+      return { ...prev, [environmentId]: true };
+    },
     EMPTY_BOOL_MAP,
     BooleanByEnvironmentSchema,
   );
-  const seen = map[environmentId] === true;
-  const markSeen = () => {
-    setMap((prev) => (prev[environmentId] === true ? prev : { ...prev, [environmentId]: true }));
-  };
-  return [seen, markSeen] as const;
+  return claimed;
 }
