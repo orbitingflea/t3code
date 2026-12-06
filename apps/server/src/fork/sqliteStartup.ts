@@ -1,12 +1,46 @@
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as Statement from "effect/sql/Statement";
 
 import {
-  canonicalMessageSearchTriggers,
   createMessageSearchTriggers,
   rebuildMessageSearch,
 } from "../orchestration-v2/messageSearchIndex.ts";
 import { ensureSealedWorkerThreadsSchema } from "./workerThreadPrune/sealedWorkerThreads.ts";
+
+interface CapturedTriggerDefinition {
+  readonly name: string;
+  readonly sql: string;
+}
+
+const CREATE_TRIGGER_NAME_PATTERN = /^\s*CREATE\s+TRIGGER\s+(\S+)/i;
+
+const captureCanonicalMessageSearchTriggers = Effect.fn(
+  "ForkSqliteStartup.captureCanonicalMessageSearchTriggers",
+)(function* (sql: SqlClient.SqlClient) {
+  const captured: Array<CapturedTriggerDefinition> = [];
+  const capturingSql = new Proxy(sql, {
+    apply(target, thisArg, argArray) {
+      const result: unknown = Reflect.apply(target, thisArg, argArray);
+      if (
+        typeof result === "object" &&
+        result !== null &&
+        "compile" in result &&
+        typeof (result as Statement.Statement<unknown>).compile === "function"
+      ) {
+        const [compiledSql] = (result as Statement.Statement<unknown>).compile();
+        const match = CREATE_TRIGGER_NAME_PATTERN.exec(compiledSql);
+        if (match?.[1]) {
+          captured.push({ name: match[1], sql: compiledSql });
+          return Effect.succeed([]);
+        }
+      }
+      return result;
+    },
+  });
+  yield* createMessageSearchTriggers(capturingSql);
+  return captured;
+});
 
 const normalizeTriggerSql = (source: string): string =>
   source
@@ -22,7 +56,7 @@ export const syncChatMessageSearchTriggers = Effect.fn(
   `;
   if (index.length === 0) return;
 
-  const expected = yield* canonicalMessageSearchTriggers(sql);
+  const expected = yield* captureCanonicalMessageSearchTriggers(sql);
   const triggers = yield* sql<{ readonly name: string; readonly sql: string | null }>`
     SELECT name, sql FROM sqlite_schema
     WHERE type = 'trigger'
