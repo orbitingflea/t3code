@@ -154,7 +154,10 @@ import {
   resolveAcpResumeMethod,
   type AcpResumeMode,
 } from "./fork/acpResumeCapabilities.ts";
-import { createAcpAccountSwitchRolloverController as makeRollover } from "./fork/acpAccountSwitchRollover.ts";
+import {
+  createAcpAccountSwitchRolloverAdapterController,
+  type AcpAccountSwitchRolloverController,
+} from "./fork/acpAccountSwitchRollover.ts";
 import {
   ACP_EMPTY_OPTION_VALUE,
   ACP_LITERAL_EMPTY_OPTION_VALUE,
@@ -3053,7 +3056,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const idlePinTracker = createAcpIdlePinTracker();
         const resumeCapabilityTracker = createAcpResumeCapabilityTracker();
         let foregroundIdleController: AcpForegroundIdleController<ActiveAcpTurn> | undefined;
-        let rollover: ReturnType<typeof makeRollover<ActiveAcpTurn>> | undefined;
+        let rollover: AcpAccountSwitchRolloverController<ActiveAcpTurn> | undefined;
         // session/load replays history before activeSessionId names the loaded session.
         const loadingSessionId = yield* Ref.make<string | null>(null);
         const isOptedIn = flavor.readPromptHistoryEpoch !== undefined;
@@ -11744,118 +11747,54 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           );
         };
 
-        const quarantine = Effect.gen(function* () {
-          yield* quarantineNativeTransportAtGeneration(yield* Ref.get(runtimeCallbackGeneration));
-          yield* advanceRuntimeCallbackGeneration;
-          openAgentRequests.clear();
-        });
-        rollover = makeRollover({
-          scope: sessionScope,
-          transitionPermit: runtimeTransitionPermit,
-          callbackPermit: runtimeCallbackPermit,
+        rollover = createAcpAccountSwitchRolloverAdapterController({
+          sessionScope,
+          runtimeTransitionPermit,
+          runtimeCallbackPermit,
+          runtimeCallbackGeneration,
+          activeTurn,
+          activeSessionId,
+          loadingSessionId,
+          activeSelection,
+          runtimeRestartRequired,
+          pendingRuntimeRequests,
+          runningBackgroundTaskIds,
+          openAgentRequests: () => openAgentRequests,
+          agentRequests,
+          steerInjections,
           getRuntime: () => runtime,
-          closeScope: Effect.suspend(() => {
-            const s = runtimeScope;
+          takeRuntimeScope: () => {
+            const scope = runtimeScope;
             runtimeScope = undefined;
-            return s ? Scope.close(s, Exit.void).pipe(Effect.ignore) : Effect.void;
-          }),
-          isLive: (c) =>
-            Ref.getUnsafe(activeTurn) === c &&
-            !(c.finalized || c.interrupted || c.interruptRequested),
-          isSafe: (c) =>
-            !c.promptSettled &&
-            Deferred.isDoneUnsafe(c.promptDispatched) &&
-            !Deferred.isDoneUnsafe(c.promptWireSettled) &&
-            !foregroundIdleController?.getOpenSlot(c.nativeThreadId) &&
-            !foregroundIdleController?.isWireOpenOrStopping() &&
-            Ref.getUnsafe(pendingRuntimeRequests).size === 0 &&
-            Ref.getUnsafe(runningBackgroundTaskIds).size === 0 &&
-            openAgentRequests.size + agentRequests.size + steerInjections.size === 0 &&
-            ![...c.backgroundCommands.values()].includes(null) &&
-            ![...c.tools.values()].some(
-              (t) =>
-                acpCompletedTurnShouldTerminalizeTool(t, { ...flavor, extractSubagentUpdate }) ||
-                toolStatus(t.status) === "waiting",
-            ),
-          onArmed: (c) => foregroundIdleController?.cancelTurnProbe(c) ?? Effect.void,
-          prepare: Effect.fnUntraced(function* (c) {
-            if (isOptedIn) c.deliveryBaseline = undefined;
-            if (isOptedIn) promptDeliveryBySessionId.set(c.nativeThreadId, null);
-            yield* quarantine;
-            yield* closeTextStreams(c);
-            const stopped: Array<{ nativeTaskId: string; title: string | null }> = [];
-            for (const s of c.subagents.values()) {
-              if (!acpSubagentStatusBlocksTurnSettlement(s.task.status)) continue;
-              const id = s.task.nativeTaskRef?.nativeId ?? s.task.id;
-              stopped.push({ nativeTaskId: id, title: s.task.title });
-              yield* emitSubagent(c, {
-                ...s.task,
-                nativeTaskId: id,
-                status: "cancelled",
-                childSessionId: s.childSessionId,
-                result: null,
-              });
-              yield* stopSubagentTranscriptFollower(s);
-            }
-            return stopped;
-          }),
-          resume: Effect.fnUntraced(function* (c) {
-            const start = startAcpRuntime(c.input.threadId, c.nativeThreadId);
-            const act = yield* Effect.ensuring(start, Ref.set(loadingSessionId, null));
-            yield* Ref.set(activeSessionId, act.sessionId);
-            yield* setActiveSessionSetup(act);
-            yield* runtime.drainEvents;
-            const sel = (yield* Ref.get(activeSelection)) ?? c.input.modelSelection;
-            yield* configureSession(act, sel, c.input.runtimePolicy);
-            yield* Ref.set(runtimeRestartRequired, false);
-            const ready = flavor.onTurnRuntimeReady;
-            if (ready) yield* ready({ sessionId: act.sessionId, runtime });
-            c.runtime = runtime;
-          }),
-          continueTurn: Effect.fnUntraced(function* (c, text) {
-            const gen = yield* Ref.get(runtimeCallbackGeneration);
-            const wo = flavor.watchPromptOutcome;
-            const check = wo ? yield* wo(c.nativeThreadId, undefined, c.runtime) : undefined;
-            c.turnOutcomeCheck = c.inactivityOutcomeCheck = check;
-            c.foregroundIdle = Deferred.makeUnsafe();
-            c.promptWireSettled = Deferred.makeUnsafe();
-            c.promptDispatched = Deferred.makeUnsafe();
-            c.replyOpen = false;
-            c.promptSentAt = yield* Clock.currentTimeMillis;
-            const ms = promptInactivityTimeoutMillis;
-            if (ms !== undefined) {
-              const wd = c.inactivityWatchdog;
-              if (wd) yield* Effect.forkDetach(Fiber.interrupt(wd));
-              const f = watchPromptInactivity(c, gen, ms, c.promptDispatched);
-              c.inactivityWatchdog = yield* Effect.forkIn(f, sessionScope);
-            }
-            const opts = { dispatched: c.promptDispatched, released: c.foregroundIdle };
-            const send = () => c.runtime.prompt({ prompt: [{ type: "text", text }] }, opts);
-            yield* followPrompt(c, send, {
-              generation: gen,
-              checkPromptOutcome: check,
-              promptParts: null,
-              compactSession: undefined,
-            }).pipe(Effect.forkIn(sessionScope));
-          }),
-          stopTurn: Effect.fnUntraced(function* (c, reason) {
-            if (reason === "timeout") yield* quarantine;
-            yield* requireRuntimeRestart;
-            if (c.finalized || reason === null) return;
-            if (reason === "interrupted") {
-              if (!c.interruptRequested) return;
-              c.interrupted = true;
-              return yield* finalizeTurn(c, "interrupted");
-            }
-            yield* terminalizeOpenForegroundTools(c, "failed");
-            const msg = "Account-switch rollover timed out.";
-            const failure =
-              reason === "timeout"
-                ? makeProviderFailure({ class: "provider_error", message: msg, retryable: true })
-                : (flavor.promptFailure?.(reason.cause) ??
-                  makeProviderFailure({ cause: reason.cause, class: "provider_error" }));
-            yield* finalizeTurn(c, "failed", failure);
-          }),
+            return scope;
+          },
+          foregroundIdleController,
+          promptInactivityTimeoutMillis,
+          onTurnRuntimeReady: flavor.onTurnRuntimeReady,
+          watchPromptOutcome: flavor.watchPromptOutcome,
+          promptFailure: flavor.promptFailure,
+          clearPromptDelivery: (c) => {
+            if (!isOptedIn) return;
+            c.deliveryBaseline = undefined;
+            promptDeliveryBySessionId.set(c.nativeThreadId, null);
+          },
+          isBlockingTool: (tool) =>
+            acpCompletedTurnShouldTerminalizeTool(tool, { ...flavor, extractSubagentUpdate }) ||
+            toolStatus(tool.status) === "waiting",
+          subagentBlocksSettlement: acpSubagentStatusBlocksTurnSettlement,
+          quarantineNativeTransport: quarantineNativeTransportAtGeneration,
+          advanceCallbackGeneration: advanceRuntimeCallbackGeneration,
+          closeTextStreams,
+          emitSubagent,
+          stopSubagentTranscriptFollower,
+          startAcpRuntime,
+          setActiveSessionSetup,
+          configureSession,
+          watchPromptInactivity,
+          followPrompt,
+          requireRuntimeRestart,
+          terminalizeOpenForegroundTools,
+          finalizeTurn,
         });
 
         const startTurnUnlocked = Effect.fn("AcpAdapterV2.startTurn")(
