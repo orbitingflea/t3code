@@ -313,6 +313,37 @@ describe("file roots", () => {
       expect(yield* rootsFor(at("link"), {})).toContain(realTmp);
     }).pipe(Effect.provide(layerTest)),
   );
+
+  it.effect("adds valid absolute T3CODE_HOST_FILES_EXTRA_ROOTS under existing safety checks", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const { at } = yield* tree({
+        "home/x": "",
+        "extra-a/a.txt": "a",
+        "extra-b/b.txt": "b",
+      });
+      const realTmp = yield* fileSystem.realPath("/tmp");
+      const tmp = realTmp === "/tmp" ? ["/tmp"] : ["/tmp", realTmp];
+
+      const roots = yield* rootsFor(at("home"), {
+        T3CODE_HOST_FILES_EXTRA_ROOTS: [
+          `${at("extra-a")}/`,
+          at("extra-b"),
+          "relative/dir",
+          "/",
+          "//server/share",
+          at("bad?name"),
+          at("extra-a").toUpperCase(),
+        ].join(","),
+      });
+      expect(roots).toEqual([at("home"), ...tmp, at("extra-a"), at("extra-b")]);
+
+      const colonSeparated = yield* rootsFor(at("home"), {
+        T3CODE_HOST_FILES_EXTRA_ROOTS: `${at("extra-a")}:${at("extra-b")}`,
+      });
+      expect(colonSeparated).toEqual([at("home"), ...tmp, at("extra-a"), at("extra-b")]);
+    }).pipe(Effect.provide(layerTest)),
+  );
 });
 
 describe("request paths", () => {
@@ -380,11 +411,18 @@ describe("request paths", () => {
       const path = yield* Path.Path;
       const roots = yield* HostFiles.fileRoots.pipe(
         Effect.provideService(HostProcess.HomeDirectory, "C:\\Users\\ana"),
-        Effect.provideService(HostProcess.Environment, { TEMP: "C:\\Temp\\a#b" }),
+        Effect.provideService(HostProcess.Environment, {
+          TEMP: "C:\\Temp\\a#b",
+          T3CODE_HOST_FILES_EXTRA_ROOTS: "D:\\Data;E:\\Shared,relative\\path;C:\\",
+        }),
         Effect.provideService(HostProcess.Platform, "win32"),
       );
 
-      expect(roots.map((root) => root.urlPrefix)).toEqual(["/C:/Users/ana"]);
+      expect(roots.map((root) => root.urlPrefix)).toEqual([
+        "/C:/Users/ana",
+        "/D:/Data",
+        "/E:/Shared",
+      ]);
       expect(HostFiles.parseRequestPath(path, roots, "/C:/Users/ana/r.html")?.path).toBe(
         "C:\\Users\\ana\\r.html",
       );

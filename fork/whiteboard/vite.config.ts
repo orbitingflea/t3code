@@ -76,6 +76,14 @@ export default defineConfig({
       "/api": { target: `http://127.0.0.1:${config.chatPort}`, ws: true },
       "/ws": { target: `http://127.0.0.1:${config.chatPort}`, ws: true },
       "/.well-known": { target: `http://127.0.0.1:${config.chatPort}`, ws: true },
+      "^/[vV][sS][cC][oO][dD][eE](?:/|\\?|$)": {
+        target: `http://127.0.0.1:${config.chatPort}`,
+        ws: true,
+      },
+      "^/port(?:/|\\?|$)": {
+        target: `http://127.0.0.1:${config.chatPort}`,
+        ws: true,
+      },
     },
   },
 });
