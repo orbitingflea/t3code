@@ -362,6 +362,7 @@ it("offers no git controls in a No project thread, but shows its linked pull req
     workspaceRoot: SCRATCH_ROOT,
     folder: `${SCRATCH_ROOT}/thread`,
     pullRequests: [linkedPullRequest],
+    threadDetailsItems: { branch: true, gitActions: true },
   });
   await using _screen = await render(<Panel fixture={fixture} />);
   await expect.element(page.getByText("#27513")).toBeVisible();
@@ -392,6 +393,7 @@ it("shows a linked pull request in a folder that is not a git repository", async
     workspaceRoot: "/work/plain",
     folder: "/work/plain",
     pullRequests: [linkedPullRequest],
+    threadDetailsItems: { branch: true, gitActions: true },
   });
   await using _screen = await render(<Panel fixture={fixture} />);
   await expect.element(page.getByRole("region", { name: "Workspace" })).toBeVisible();
@@ -404,6 +406,7 @@ it("offers no Initialize Git before the server config says where No project live
     workspaceRoot: SCRATCH_ROOT,
     folder: `${SCRATCH_ROOT}/thread`,
     configLoaded: false,
+    threadDetailsItems: { gitActions: true },
   });
   await using _screen = await render(<Panel fixture={fixture} />);
   await expect.element(page.getByRole("region", { name: "Workspace" })).toBeVisible();
@@ -453,6 +456,7 @@ it("updates the draft base branch instead of checking out a previous worktree wh
       ],
     },
     draftId,
+    threadDetailsItems: { branch: true },
   });
   const store = useComposerDraftStore.getState();
   store.setProjectDraftThreadId(
