@@ -120,12 +120,12 @@ export function holdTimelineReaderLine({
   // A hold would undo the timeline's own scroll, or the autoscroll of a selection being dragged.
   const readerHolds = () =>
     scrollOwner() === "reader" && ownScrollQuiet === null && !selectionDrag.isDragging();
+  const isMoving = () => performance.now() - movedAt < MOVING_MS;
   const sampleScrollTop = () => {
     const top = scrollNode.scrollTop;
-    if (Math.abs(top - knownTop) >= MIN_MOVE_PX) movedAt = performance.now();
+    if (isMoving() && Math.abs(top - knownTop) >= MIN_MOVE_PX) movedAt = performance.now();
     knownTop = top;
   };
-  const isMoving = () => performance.now() - movedAt < MOVING_MS;
   const markRect = (mark: Mark) => {
     if (mark.kind === "box") return mark.element.getBoundingClientRect();
     range.setStart(mark.node, mark.offset);
@@ -422,7 +422,11 @@ export function holdTimelineReaderLine({
       return;
     }
     sampleScrollTop();
-    scheduleRefresh();
+    if (!isMoving() && ownScrollQuiet === null && !selectionDrag.isDragging()) {
+      runRefresh();
+    } else {
+      scheduleRefresh();
+    }
   };
   // Registered after the viewport's own listener, so it sees a write's hold before this releases it.
   scrollNode.addEventListener("scroll", handleScroll, { passive: true });
