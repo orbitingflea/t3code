@@ -2403,6 +2403,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       return undefined;
     }
+    const targetRun =
+      message?.runId == null ? undefined : projection.runs.find((run) => run.id === message.runId);
+    if (
+      targetRun !== undefined &&
+      targetRun.userMessageId !== message!.id &&
+      targetRun.status === "interrupted"
+    ) {
+      return undefined;
+    }
     const threadId = projection.thread.id;
     const parentIsLive = hasLiveRun({ runs: [parentRun] });
     const pendingTaskIds =
@@ -4238,7 +4247,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(input.keepQueuedDelivery === true &&
       cohort?.disposition === "open" &&
       cohort.delivery != null &&
-      (deliveryRun === undefined || deliveryRun.status === "queued")
+      (deliveryRun === undefined ||
+        deliveryRun.status === "queued" ||
+        deliveryRun.userMessageId !== cohort.delivery.messageId)
         ? cohort.delivery.taskIds
         : []),
     ]);
@@ -16795,8 +16806,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return { thread, runs: [], messages: [], subagents: [] };
       }
       const ownership = message.delegatedCompletion;
+      const runIds =
+        message.runId !== null && message.runId !== ownership.parentRunId
+          ? [ownership.parentRunId, message.runId]
+          : [ownership.parentRunId];
       const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
-        runIds: [ownership.parentRunId],
+        runIds,
       });
       const parentRun = runs.find((run) => run.id === ownership.parentRunId);
       if (parentRun === undefined) {
@@ -16808,7 +16823,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         subagentRunIds: [parentRun.id],
         omitSettledSubagents: true,
       });
-      return { thread, runs: [parentRun], messages: [message], subagents };
+      return { thread, runs, messages: [message], subagents };
     },
     (effect, threadId) =>
       effect.pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
@@ -18101,6 +18116,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   endedRunId: run.id,
                   ...(run.status === "failed" ? { failedRunId: run.id } : {}),
                 }),
+              ),
+              Effect.andThen(
+                run.status === "interrupted"
+                  ? offerDelegatedCompletionDeliveries(threadId).pipe(
+                      Effect.catchCause((cause) =>
+                        Effect.logWarning("Failed to offer delegated completion deliveries", {
+                          threadId,
+                          cause,
+                        }),
+                      ),
+                    )
+                  : Effect.void,
               ),
             ),
           )

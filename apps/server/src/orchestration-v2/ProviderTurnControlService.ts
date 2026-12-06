@@ -42,6 +42,7 @@ export class ProviderTurnControlError extends Schema.TaggedError<ProviderTurnCon
     operation: Schema.Literals(["interrupt", "restart", "steer"]),
     providerTurnId: ProviderTurnId,
     turnCompleted: Schema.optional(Schema.Boolean),
+    turnInterrupted: Schema.optional(Schema.Boolean),
     steerDeclined: Schema.optional(Schema.Boolean),
     /** The provider never confirmed the stop; Force stop is the way out. */
     unresponsive: Schema.optional(Schema.Boolean),
@@ -173,6 +174,7 @@ export const layer: Layer.Layer<
             operation: "steer",
             providerTurnId: input.providerTurnId,
             turnCompleted: providerTurn.status === "completed",
+            turnInterrupted: providerTurn.status === "interrupted",
             cause: "The provider turn ended before the steering message was delivered.",
           });
         }
@@ -436,6 +438,19 @@ export const layer: Layer.Layer<
               cohort.delivery.taskIds.length === 0
             )
               return;
+            if (
+              context.run !== undefined &&
+              (yield* projections.hasRunInterruptRequest(input.threadId, context.run.id))
+            ) {
+              return yield* new ProviderTurnControlError({
+                threadId: input.threadId,
+                operation: "steer",
+                providerTurnId: input.providerTurnId,
+                turnInterrupted: true,
+                cause:
+                  "The target run is being interrupted before the steering message was delivered.",
+              });
+            }
           }
           const loaded = yield* load({ ...input, operation: "steer" });
           if (Option.isNone(loaded.session)) return;
@@ -503,16 +518,35 @@ export const layer: Layer.Layer<
                     input,
                   );
                   const status = current.providerTurn?.status;
+                  const interruptRequested =
+                    ownership !== undefined &&
+                    status !== "completed" &&
+                    status !== "interrupted" &&
+                    current.run !== undefined &&
+                    (yield* projections.hasRunInterruptRequest(input.threadId, current.run.id));
                   return yield* new ProviderTurnControlError({
                     threadId: input.threadId,
                     operation: "steer",
                     providerTurnId: input.providerTurnId,
                     turnCompleted: status === "completed",
+                    turnInterrupted: status === "interrupted" || interruptRequested,
                     cause,
                   });
                 }),
               ),
             );
+          if (
+            ownership !== undefined &&
+            (yield* projections.hasRunInterruptRequest(input.threadId, run.id))
+          ) {
+            return yield* new ProviderTurnControlError({
+              threadId: input.threadId,
+              operation: "steer",
+              providerTurnId: input.providerTurnId,
+              turnInterrupted: true,
+              cause: "The target run was interrupted while the steering message was in flight.",
+            });
+          }
         },
         (effect, input) =>
           effect.pipe(

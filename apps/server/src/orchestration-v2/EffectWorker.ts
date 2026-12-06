@@ -399,6 +399,13 @@ export const layerExecutor: Layer.Layer<
                 Effect.catch((error) =>
                   Effect.gen(function* () {
                     if (
+                      isProviderTurnControlError(error) &&
+                      error.turnInterrupted === true &&
+                      effect.request.type === "provider-turn.steer"
+                    ) {
+                      return;
+                    }
+                    if (
                       !isProviderTurnControlError(error) ||
                       (!error.turnCompleted && !error.steerDeclined) ||
                       effect.request.type !== "provider-turn.steer"
