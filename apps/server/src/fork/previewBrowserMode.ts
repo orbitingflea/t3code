@@ -14,13 +14,19 @@ import { fullChromeRelease } from "./previewChrome.ts";
 // Linux without Xvfb, it runs headless. Both installs stay on disk.
 
 /** The selected mode; reads that fail count as native. */
-export const selectedMode = Effect.gen(function* () {
+const selectedMode = Effect.gen(function* () {
   const settings = yield* ServerSettingsService;
   return settings.getSettings.pipe(
     Effect.map((current): PreviewBrowserMode => current.previewBrowserMode),
     Effect.orElseSucceed((): PreviewBrowserMode => "native"),
   );
 });
+
+/** Whether the selected mode runs full Chrome on a private Xvfb display. */
+export const usesDisplay = (mode: PreviewBrowserMode) => mode === "xvfb";
+
+/** Whether the configured preview browser mode runs on a private Xvfb display. */
+export const displayEnabled = Effect.map(selectedMode, (mode) => Effect.map(mode, usesDisplay));
 
 /**
  * The returned `executable` and `installed` read the mode at each call and use its browser.
@@ -38,7 +44,7 @@ export const make = Effect.fn("previewBrowserMode.make")(function* (
   const full = shell && fullChromeRelease(shell.platform);
   // macOS has no Chrome for Testing build T3 can unpack, so both modes use the shell there.
   const xvfb = full ? yield* PreviewBrowser.makePreviewBrowser({ baseDir, release: full }) : native;
-  const browser = mode.pipe(Effect.map((selected) => (selected === "xvfb" ? xvfb : native)));
+  const browser = mode.pipe(Effect.map((selected) => (usesDisplay(selected) ? xvfb : native)));
   return PreviewBrowser.PreviewBrowser.of({
     executable: Effect.flatMap(browser, (selected) => selected.executable),
     installed: Effect.flatMap(browser, (selected) => selected.installed),

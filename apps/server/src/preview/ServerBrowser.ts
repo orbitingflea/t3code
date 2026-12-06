@@ -768,10 +768,9 @@ const make = Effect.gen(function* () {
   let hostConnectionId: string | null = null;
   let viewerResizeOrder = 0;
 
-  const mode = yield* PreviewBrowserMode.selectedMode;
   const display = yield* PreviewDisplay.make(
     NodePath.join(config.stateDir, "server-browser", "display"),
-    { enabled: Effect.map(mode, (selected) => selected === "xvfb") },
+    { enabled: yield* PreviewBrowserMode.displayEnabled },
   );
   const contexts = new ServerBrowserContexts({
     profilesDir: NodePath.join(config.stateDir, "server-browser", "profiles"),
