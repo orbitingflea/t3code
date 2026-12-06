@@ -17,6 +17,7 @@ import { act, render } from "../../../test/render";
 
 const mockState = vi.hoisted(() => ({
   canReadFilesystem: true,
+  filesystemReadDenied: false,
   boardSnapshot: null as AnytaskSnapshot | null,
   boardPending: false,
   boardError: null as string | null,
@@ -32,6 +33,8 @@ vi.mock(import("../../state/session"), async (importOriginal) => {
     ...actual,
     useEnvironmentScope: (_environmentId: EnvironmentId | null, scope: string) =>
       scope === AuthFilesystemReadScope ? mockState.canReadFilesystem : true,
+    useEnvironmentScopeDenied: (_environmentId: EnvironmentId | null, scope: string) =>
+      scope === AuthFilesystemReadScope ? mockState.filesystemReadDenied : false,
   };
 });
 
@@ -117,6 +120,7 @@ function makeTask(overrides: Partial<AnytaskSummary> & { id: string }): AnytaskS
 
 function resetMockState() {
   mockState.canReadFilesystem = true;
+  mockState.filesystemReadDenied = false;
   mockState.boardPending = false;
   mockState.boardError = null;
   mockState.boardQueryCalls = 0;
@@ -681,12 +685,68 @@ describe("TaskboardPanel", () => {
     expect(mockState.boardQueryCalls).toBe(0);
   });
 
-  it("shows a permission notice instead of querying when filesystem:read is missing", async () => {
+  it("shows a permission notice only when filesystem:read is denied, not while connecting", async () => {
     resetMockState();
     mockState.canReadFilesystem = false;
+    mockState.filesystemReadDenied = false;
+    mockState.boardSnapshot = null;
     await using screen = await render(<TaskboardPanel threadRef={threadRef} />);
+    expect(screen.container.textContent).not.toContain("Tasks unavailable");
+    expect(screen.container.textContent).not.toContain("No tasks yet");
+    expect(mockState.boardQueryCalls).toBe(0);
+    expect(
+      (screen.getByRole("button", { name: "Refresh tasks" }).element() as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+
+    mockState.filesystemReadDenied = true;
+    await screen.rerender(<TaskboardPanel threadRef={threadRef} />);
     await expect.element(screen.getByText("Tasks unavailable")).toBeVisible();
     expect(mockState.boardQueryCalls).toBe(0);
+  });
+
+  it("retains the last ready snapshot per environment with a retry banner during transient poll errors", async () => {
+    resetMockState();
+    await using screen = await render(<TaskboardPanel threadRef={threadRef} />);
+    await expect.element(screen.getByText("Approve rollout")).toBeVisible();
+    await expect.element(screen.getByText("Run benchmarks")).toBeVisible();
+
+    mockState.boardSnapshot = {
+      status: "error",
+      tasks: [],
+      totalDoneCount: 0,
+      message: "anytask exited with status 1.",
+    };
+    await screen.rerender(<TaskboardPanel threadRef={threadRef} />);
+
+    // The previous tasks stay visible beneath an inline retry banner.
+    await expect.element(screen.getByText("Approve rollout")).toBeVisible();
+    await expect.element(screen.getByText("Run benchmarks")).toBeVisible();
+    await expect.element(screen.getByText("anytask exited with status 1.")).toBeVisible();
+    await screen.getByRole("button", { name: "Retry" }).click();
+    expect(mockState.boardRefreshCalls).toBe(1);
+
+    // Another environment with no prior ready snapshot shows the full error state.
+    const otherEnvRef = {
+      environmentId: EnvironmentId.make("env-taskboard-other-error"),
+      threadId: ThreadId.make("thread-other-error"),
+    };
+    await screen.rerender(<TaskboardPanel threadRef={otherEnvRef} />);
+    await expect.element(screen.getByText("Could not read tasks")).toBeVisible();
+    expect(pillOf("t-1")).toBeNull();
+
+    // Returning to the first environment restores its retained snapshot, and unavailable clears it.
+    await screen.rerender(<TaskboardPanel threadRef={threadRef} />);
+    await expect.element(screen.getByText("Approve rollout")).toBeVisible();
+    mockState.boardSnapshot = {
+      status: "unavailable",
+      tasks: [],
+      totalDoneCount: 0,
+      message: "Install anytask.",
+    };
+    await screen.rerender(<TaskboardPanel threadRef={threadRef} />);
+    await expect.element(screen.getByText("anytask is not available")).toBeVisible();
+    expect(pillOf("t-1")).toBeNull();
   });
 
   it("exposes citation source attributes and notifies comment observers when TaskboardPanel unmounts", async () => {
