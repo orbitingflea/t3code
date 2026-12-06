@@ -13,7 +13,7 @@ export type OpenedSurface = string | null;
 /** A dragged link that can open in `panelRef`'s right panel. */
 export interface PanelLink {
   readonly panelRef: ScopedThreadRef;
-  readonly open: () => OpenedSurface | Promise<OpenedSurface>;
+  readonly open: (signal?: AbortSignal) => OpenedSurface | Promise<OpenedSurface>;
 }
 
 /** The ChatView panel a Files tree inside it opens files in; provided by the panel's drop scope. */

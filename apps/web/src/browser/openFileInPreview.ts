@@ -63,6 +63,8 @@ export async function openUrlInPreview<E>(input: {
   readonly openPreview: OpenPreviewMutation<E>;
   readonly profileId?: PreviewOpenInput["profileId"];
   readonly background?: boolean;
+  /** If aborted before the open finishes, keeps the opened tab in the background instead of focusing it. */
+  readonly signal?: AbortSignal;
   /** Runs right after the panel opens the tab, in the same task as that write. */
   readonly onOpened?: () => void;
 }): Promise<AtomCommandResult<void, E | BrowserSettingsReadError>> {
@@ -73,6 +75,9 @@ export async function openUrlInPreview<E>(input: {
   );
   if (isBrowserSettingsReadError(defaults)) {
     return AsyncResult.failure(Cause.fail(defaults));
+  }
+  if (input.signal?.aborted) {
+    return AsyncResult.success(undefined);
   }
   const runtime = previewRuntimeFor(threadRef.environmentId);
   const previousActiveTabId = readThreadPreviewState(threadRef).activeTabId;
@@ -95,7 +100,7 @@ export async function openUrlInPreview<E>(input: {
   });
   return mapAtomCommandResult(result, (snapshot) => {
     rememberPreviewUrl(threadRef, input.url);
-    if (input.background) {
+    if (input.background || input.signal?.aborted) {
       updatePreviewServerSnapshot(threadRef, snapshot);
       // Restore focus unless the user picked a tab while opening this one.
       if (

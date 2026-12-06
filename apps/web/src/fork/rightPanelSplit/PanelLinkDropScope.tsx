@@ -110,16 +110,21 @@ export function PanelLinkDropScope(props: {
       const change = placementChange(before, after, opened, placement);
       if (change !== null) applyChange(change);
     };
-    const result = link.open();
+    const controller = new AbortController();
+    const result = link.open(controller.signal);
     if (!(result instanceof Promise)) {
       settle(result);
       return;
     }
-    // Anything the user does before a slow open lands wins over the drop's placement.
-    const cancel = () => {
+    // Anything the user does before a slow open lands cancels both activation and placement.
+    const cleanup = () => {
       document.removeEventListener("pointerdown", cancel, true);
       document.removeEventListener("keydown", cancel, true);
       if (cancelPending.current === cancel) cancelPending.current = null;
+    };
+    const cancel = () => {
+      controller.abort();
+      cleanup();
     };
     document.addEventListener("pointerdown", cancel, true);
     document.addEventListener("keydown", cancel, true);
@@ -127,7 +132,7 @@ export function PanelLinkDropScope(props: {
     void result.then(
       (opened) => {
         if (cancelPending.current !== cancel) return;
-        cancel();
+        cleanup();
         settle(opened);
       },
       () => cancel(),
