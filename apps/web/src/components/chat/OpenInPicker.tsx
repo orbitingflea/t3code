@@ -51,6 +51,7 @@ import {
 } from "./threadDetailsPanelStyles";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useComposerMenuState } from "./useComposerMenuState";
+import { RemoteOpenSshMenuItem } from "../../fork/remoteOpenSsh/RemoteOpenSshMenuItem";
 
 type OpenInOption = EditorIconOption & { label: string };
 
@@ -220,6 +221,11 @@ export const OpenInPicker = memo(function OpenInPicker({
           )}
         </>
       )}
+      <RemoteOpenSshMenuItem
+        remote={remote}
+        hasEditors={remoteCapableEditors.length > 0}
+        density={presentation === "menu" ? "touch" : "default"}
+      />
     </>
   );
   if (presentation === "menu") {

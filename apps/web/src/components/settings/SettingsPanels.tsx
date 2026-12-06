@@ -77,6 +77,7 @@ import {
 } from "~/fork/forkCopy";
 import { SidebarPullRequestsAndIssuesSetting } from "~/fork/sidebarLinks/sidebarLinks";
 import { TerminalDrawerButtonSetting } from "~/fork/terminalDrawerButton/terminalDrawerButton";
+import { RemoteOpenSshSetting } from "~/fork/remoteOpenSsh/RemoteOpenSshSetting";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
 import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
@@ -1251,6 +1252,8 @@ export function GeneralSettingsPanel() {
           }
         />
       </SettingsSection>
+
+      <RemoteOpenSshSetting />
     </SettingsPageContainer>
   );
 }
