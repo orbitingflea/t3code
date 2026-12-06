@@ -14,6 +14,7 @@ import * as Layer from "effect/Layer";
 import * as ClaudeAdapterV2 from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import * as CodexAdapterV2 from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
+import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
 
 // Answers each control request with success and exits when its stdin ends.
 const fakeClaudeCli = () => {
@@ -117,4 +118,19 @@ it("starts every Codex thread with its subagent tools turned off", () => {
     "agents.enabled": false,
     "features.multi_agent_v2": false,
   });
+});
+
+it("tells a Codex session to start every subagent with delegate_task", () => {
+  const orchestration = Object.entries(buildCodexAdditionalContext({ model: "gpt-6.1-sol" }))
+    .filter(([key]) => key.startsWith("t3_code_orchestration_"))
+    .map(([, entry]) => entry.value)
+    .join("\n");
+
+  assert.include(orchestration, NO_NATIVE_SUBAGENT_TOOL_LINE);
+  assert.notInclude(orchestration, "spawn_agent");
+  assert.include(orchestration, "Every new delegate review or re-check is a new `delegate_task`");
+  assert.include(orchestration, "never a `t3_thread_send`");
+  assert.notInclude(orchestration, "inheritedOptions");
+  assert.notInclude(orchestration, "Prefer native");
+  assert.notInclude(orchestration, "acp-mcp-call");
 });

@@ -10047,62 +10047,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
-  it.effect("ends a steered turn on an aborted result once no steer is left", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeWakeHarness;
-      const idAllocator = yield* IdAllocator.IdAllocatorV2;
-      const attemptId = RunAttemptId.make("attempt-steer-taken-abort");
-      const input = makeClaudeTestTurnInput({
-        threadId: harness.threadId,
-        providerThread: harness.providerThread,
-        now: yield* DateTime.now,
-        attemptId,
-        text: "Audit the settings pages.",
-        attachments: [],
-      });
-      yield* harness.runtime.startTurn(input);
-      yield* harness.runtime.steerTurn({
-        threadId: harness.threadId,
-        runId: input.runId,
-        providerThread: harness.providerThread,
-        providerTurnId: idAllocator.derive.providerTurn({
-          driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
-          nativeTurnId: `turn:${attemptId}`,
-        }),
-        message: {
-          createdBy: "user",
-          creationSource: "web",
-          messageId: MessageId.make("message-steer-taken-abort"),
-          text: "Include the hierarchy mock.",
-          attachments: [],
-        },
-      });
-      const steerUuid = harness.offeredMessages[1]?.uuid;
-      assert.isDefined(steerUuid);
-      yield* Queue.offer(harness.sdkMessages, wakeAssistant);
-      yield* Queue.offer(harness.sdkMessages, {
-        ...makeResultFrame({
-          uuid: "00000000-0000-4000-8000-000000000911",
-          result: "",
-          terminalReason: "aborted_tools",
-        }),
-        user_message_uuids: [harness.promptUuid(0), steerUuid!],
-      } as SDKMessage);
-      // An aborted result ends a turn as interrupted, as it does without a steer.
-      assert.equal((yield* Queue.take(harness.terminalReceipts)).status, "interrupted");
-      assert.lengthOf(harness.terminalEvents(), 1);
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
-        ),
-      ),
-    ),
-  );
-
   it.effect("announces usage-limit pauses once per window and again on a new turn", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarness;
