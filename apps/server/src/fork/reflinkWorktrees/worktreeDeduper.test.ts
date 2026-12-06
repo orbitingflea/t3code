@@ -4,16 +4,20 @@ import { assert, describe, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as ServerConfig from "../../config.ts";
 import * as CheckoutCloner from "../../vcs/CheckoutCloner.ts";
 import { makeGitVcsDriverCore } from "../../vcs/GitVcsDriverCore.ts";
 import { CHECKOUT_CACHE_FOLDER, homeKey, inRootCacheDir } from "./checkoutCacheSites.ts";
-import { WorktreeDeduperCommand } from "./worktreeDeduper.ts";
+import { makeWorktreeCheckoutSites } from "./worktreeCheckoutSites.ts";
+import { resolveExternalWorktreeDeduper, WorktreeDeduperCommand } from "./worktreeDeduper.ts";
 
 const ENTRY_NAME = /^[0-9a-f]{40}-[0-9a-f]{16}$/;
 
@@ -369,6 +373,163 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           assert.isTrue(yield* fixture.fileSystem.exists(fixture.path.join(wt, "README.md")));
           assert.deepEqual(yield* fixture.readLog, []);
         }),
+      );
+
+      it.effect("bounds PATH scan time when a later PATH entry hangs", () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const hostEnv = yield* HostProcess.Environment;
+          const root = yield* fileSystem.realPath(
+            yield* fileSystem.makeTempDirectoryScoped({ prefix: "worktree-deduper-hang-" }),
+          );
+          const emptyDir = path.join(root, "empty");
+          const hungDir = path.join(root, "hung");
+          yield* fileSystem.makeDirectory(emptyDir, { recursive: true });
+          const commandName = `t3-test-worktree-deduper-hang-${process.pid}-${++testId}`;
+          const hungReached = yield* Deferred.make<void>();
+          let hungCalls = 0;
+
+          const hangingFs: FileSystem.FileSystem = {
+            ...fileSystem,
+            stat: (target) =>
+              target.startsWith(`${hungDir}${path.sep}`)
+                ? Effect.suspend(() => {
+                    hungCalls += 1;
+                    return Deferred.succeed(hungReached, undefined).pipe(
+                      Effect.andThen(Effect.never),
+                    );
+                  })
+                : fileSystem.stat(target),
+          };
+
+          const fiber = yield* Effect.forkChild(
+            resolveExternalWorktreeDeduper(commandName).pipe(
+              Effect.provideService(FileSystem.FileSystem, hangingFs),
+              Effect.provideService(HostProcess.Platform, "linux"),
+              Effect.provideService(HostProcess.Environment, {
+                ...hostEnv,
+                PATH: `${emptyDir}:${hungDir}`,
+              }),
+            ),
+          );
+
+          yield* Deferred.await(hungReached);
+          assert.strictEqual(hungCalls, 1);
+          yield* TestClock.adjust("5 seconds");
+          const exit = fiber.pollUnsafe();
+          if (exit === undefined) yield* Fiber.interrupt(fiber);
+
+          assert.isDefined(exit);
+          assert.isTrue(Exit.isSuccess(exit));
+          if (Exit.isSuccess(exit)) {
+            assert.isNull(exit.value);
+          }
+        }),
+      );
+
+      it.effect(
+        "returns an earlier PATH match immediately without probing a later hung entry",
+        () =>
+          Effect.gen(function* () {
+            const fileSystem = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            const hostEnv = yield* HostProcess.Environment;
+            const root = yield* fileSystem.realPath(
+              yield* fileSystem.makeTempDirectoryScoped({ prefix: "worktree-deduper-fast-" }),
+            );
+            const binDir = path.join(root, "bin");
+            const hungDir = path.join(root, "hung");
+            yield* fileSystem.makeDirectory(binDir, { recursive: true });
+            const commandName = `t3-test-worktree-deduper-fast-${process.pid}-${++testId}`;
+            const binaryPath = path.join(binDir, commandName);
+            yield* fileSystem.writeFileString(binaryPath, "#!/bin/sh\nexit 0\n");
+            yield* fileSystem.chmod(binaryPath, 0o755);
+            let hungCalls = 0;
+
+            const hangingFs: FileSystem.FileSystem = {
+              ...fileSystem,
+              stat: (target) =>
+                target.startsWith(`${hungDir}${path.sep}`)
+                  ? Effect.suspend(() => {
+                      hungCalls += 1;
+                      return Effect.never;
+                    })
+                  : fileSystem.stat(target),
+            };
+
+            const resolved = yield* resolveExternalWorktreeDeduper(commandName).pipe(
+              Effect.provideService(FileSystem.FileSystem, hangingFs),
+              Effect.provideService(HostProcess.Platform, "linux"),
+              Effect.provideService(HostProcess.Environment, {
+                ...hostEnv,
+                PATH: `${binDir}:${hungDir}`,
+              }),
+            );
+
+            assert.strictEqual(resolved, binaryPath);
+            assert.strictEqual(hungCalls, 0);
+          }),
+      );
+
+      it.effect(
+        "bounds checkout-site PATH scanning to a single timeout window on first select",
+        () =>
+          Effect.gen(function* () {
+            const fileSystem = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            const hostEnv = yield* HostProcess.Environment;
+            const root = yield* fileSystem.realPath(
+              yield* fileSystem.makeTempDirectoryScoped({ prefix: "worktree-sites-hang-" }),
+            );
+            const emptyDir = path.join(root, "empty");
+            const hungDir = path.join(root, "hung");
+            yield* fileSystem.makeDirectory(emptyDir, { recursive: true });
+            const commandName = `t3-test-worktree-sites-hang-${process.pid}-${++testId}`;
+            const hungReached = yield* Deferred.make<void>();
+            let hungCalls = 0;
+
+            const hangingFs: FileSystem.FileSystem = {
+              ...fileSystem,
+              stat: (target) =>
+                target.startsWith(`${hungDir}${path.sep}`)
+                  ? Effect.suspend(() => {
+                      hungCalls += 1;
+                      return Deferred.succeed(hungReached, undefined).pipe(
+                        Effect.andThen(Effect.never),
+                      );
+                    })
+                  : fileSystem.stat(target),
+            };
+
+            const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+              effect.pipe(
+                Effect.provideService(CheckoutCloner.CheckoutCloner, (source, destination) =>
+                  Effect.fail(new CheckoutCloner.CheckoutCloneError({ source, destination })),
+                ),
+                Effect.provideService(FileSystem.FileSystem, hangingFs),
+                Effect.provideService(WorktreeDeduperCommand, commandName),
+                Effect.provideService(HostProcess.Platform, "linux"),
+                Effect.provideService(HostProcess.Environment, {
+                  ...hostEnv,
+                  PATH: `${emptyDir}:${hungDir}`,
+                }),
+              );
+
+            const sites = yield* provide(
+              makeWorktreeCheckoutSites({
+                execute: () => Effect.die("unexpected git execute"),
+              }),
+            );
+
+            const fiber = yield* Effect.forkChild(provide(sites.select("relative-non-absolute")));
+            yield* Deferred.await(hungReached);
+            yield* TestClock.adjust("5 seconds");
+            const lease = yield* Fiber.join(fiber);
+
+            assert.isUndefined(lease);
+            assert.strictEqual(hungCalls, 1);
+          }),
       );
     });
   },
