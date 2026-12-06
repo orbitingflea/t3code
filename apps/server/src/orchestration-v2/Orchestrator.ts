@@ -216,6 +216,7 @@ import {
   omitSilentSteerStopNotice,
   OrchestratorIdleOnlySkippedError,
 } from "../fork/threadSend/threadSend.ts";
+import { isStaleAccountSwitchRetryUnderLock } from "../fork/antigravityAccountSwitchRecovery/AntigravityAccountSwitchRecovery.ts";
 import { isStaleTransientRetryUnderLock } from "../fork/transientFailureRecovery/TransientFailureRecovery.ts";
 import {
   archivedLifecycleTargetThreadIds,
@@ -17541,11 +17542,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
 
     if (
-      yield* isStaleTransientRetryUnderLock(command, { projectionStore, serverSettings }).pipe(
+      (yield* isStaleTransientRetryUnderLock(command, { projectionStore, serverSettings }).pipe(
         Effect.mapError(
           (cause) => new OrchestratorProjectionError({ threadId: commandThreadId(command), cause }),
         ),
-      )
+      )) ||
+      (yield* isStaleAccountSwitchRetryUnderLock(command, { projectionStore, serverSettings }).pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: commandThreadId(command), cause }),
+        ),
+      ))
     ) {
       return {
         sequence: yield* mapDispatchError(command)(
