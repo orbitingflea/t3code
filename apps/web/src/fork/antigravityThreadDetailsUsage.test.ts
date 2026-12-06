@@ -125,4 +125,87 @@ describe("resolveThreadDetailsLimits for Antigravity without local usageLimits",
       ),
     ).toBeNull();
   });
+
+  it("returns null for a non-Antigravity instance without local usageLimits even when pointed at a hub", () => {
+    const hubPointedClaude: ServerProvider = {
+      instanceId: claudeInstanceId,
+      driver: claude,
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: {
+        status: "authenticated",
+        type: "customEndpoint",
+        label: "Custom API endpoint",
+        endpoint: "http://127.0.0.1:8317",
+      },
+      checkedAt,
+      models: [],
+      slashCommands: [],
+      skills: [],
+    };
+    expect(
+      resolveThreadDetailsLimits(
+        claudeInstanceId,
+        "claude-opus-5-5",
+        [hubPointedClaude],
+        [hubSource()],
+        now,
+      ),
+    ).toBeNull();
+  });
+
+  it("scopes a hub-pointed Antigravity instance without local usageLimits to its matching hub", () => {
+    const hubPointedAg: ServerProvider = {
+      ...antigravityProvider(),
+      auth: {
+        status: "authenticated",
+        type: "customEndpoint",
+        label: "Custom API endpoint",
+        endpoint: "http://127.0.0.1:8317",
+      },
+    };
+    const otherHub: UsageLimitSourceSnapshot = {
+      id: UsageLimitSourceId.make("other-hub"),
+      kind: "cliproxy",
+      label: "Other Hub",
+      origin: "http://127.0.0.1:9999",
+      checkedAt,
+      accounts: [
+        {
+          id: "ag-other.json",
+          driver: antigravity,
+          usageLimits: {
+            checkedAt,
+            windows: [
+              {
+                id: "gemini-5h",
+                kind: "session",
+                label: "Gemini · 5-hour",
+                usedPercent: 95,
+                resetsAt: "2026-10-30T15:00:00.000Z",
+              },
+            ],
+          },
+        },
+      ],
+    };
+    const resolved = resolveThreadDetailsLimits(
+      agInstanceId,
+      "gemini-3-pro",
+      [hubPointedAg],
+      [hubSource(), otherHub],
+      now,
+    );
+    expect(resolved?.kind).toBe("pool");
+    if (resolved?.kind !== "pool") return;
+    expect(
+      resolved.windows.map((window) => ({
+        id: window.id,
+        left: window.remainingPercent,
+        members: window.members.length,
+      })),
+    ).toEqual([{ id: "gemini-5h", left: 75, members: 1 }]);
+  });
 });
