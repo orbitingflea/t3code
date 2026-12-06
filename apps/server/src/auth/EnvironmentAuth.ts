@@ -43,6 +43,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerConfig from "../config.ts";
+import { UNSAFE_NO_AUTH_SESSION } from "../fork/unsafeNoAuth.ts";
 import * as EnvironmentAuthPolicy from "./EnvironmentAuthPolicy.ts";
 import * as PairingGrantStore from "./PairingGrantStore.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
@@ -63,13 +64,6 @@ const DEFAULT_SESSION_SUBJECT = "cli-issued-session";
 export const INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT = "administrative-bootstrap";
 /** Sessions and pairing links T3 Connect minted for a device signed in to the linked account. */
 export const CLOUD_CONNECT_SUBJECT = "cloud-connect";
-
-const unsafeSession: AuthenticatedSession & { readonly audience?: undefined } = {
-  sessionId: SessionStore.UNSAFE_NO_AUTH_SESSION_ID,
-  subject: "unsafe-no-auth",
-  method: "browser-session-cookie",
-  scopes: AuthStandardClientScopes,
-};
 
 export interface IssuedPairingLink {
   readonly id: string;
@@ -897,7 +891,7 @@ export const make = Effect.gen(function* () {
     const credential = resolveRequestCredential(request);
     if (!credential?.token) {
       return unsafeNoAuth
-        ? Effect.succeed(unsafeSession)
+        ? Effect.succeed(UNSAFE_NO_AUTH_SESSION)
         : Effect.fail(new ServerAuthMissingCredentialError({}));
     }
     if (
@@ -943,7 +937,7 @@ export const make = Effect.gen(function* () {
       }),
       Effect.catchIf(
         (error) => unsafeNoAuth && isServerAuthCredentialError(error),
-        () => Effect.succeed(unsafeSession),
+        () => Effect.succeed(UNSAFE_NO_AUTH_SESSION),
       ),
     );
   };
@@ -1610,8 +1604,8 @@ export const make = Effect.gen(function* () {
               (error) =>
                 unsafeNoAuth &&
                 error._tag === "UnknownWebSocketSessionError" &&
-                error.sessionId === unsafeSession.sessionId,
-              () => Effect.succeed(unsafeSession),
+                error.sessionId === UNSAFE_NO_AUTH_SESSION.sessionId,
+              () => Effect.succeed(UNSAFE_NO_AUTH_SESSION),
             ),
             mapSessionVerificationErrors,
             Effect.flatMap(rejectMcpClientAudience),
