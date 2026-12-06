@@ -15,10 +15,12 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import {
   antigravityManagedPath,
   antigravityProfileRoot,
-  antigravityStateContainer,
-  type AntigravityStateLocation,
 } from "../../provider/acp/AntigravityProfilePaths.ts";
 import { classifyAntigravityTurnFailure } from "../../provider/acp/AntigravityTurnOutcome.ts";
+import {
+  antigravityStateContainer,
+  type AntigravityStateLocation,
+} from "../antigravityCliRuntime/antigravityStateContainer.ts";
 
 const NATIVE_SESSION_ID = /^[\w-]+$/;
 const USER_INPUT_STEP_TYPE = 14;

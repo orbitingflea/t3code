@@ -4,7 +4,6 @@ import {
   type OrchestrationV2GetNativeChildWorkInput,
   type OrchestrationV2GetNativeChildWorkResult,
 } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -13,14 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import * as ServerConfig from "../config.ts";
-import { readAntigravitySessionState } from "../fork/antigravityCliRuntime/antigravityCliRuntime.ts";
-import {
-  type AntigravityChildWorkReadError,
-  readAntigravityChildWork,
-} from "../provider/acp/AntigravityChildWork.ts";
-import type { AntigravityStateLocation } from "../provider/acp/AntigravityProfilePaths.ts";
-import { resolveAntigravityInstanceDirectories } from "../provider/antigravityAuthSupport.ts";
-import { resolveAntigravityUserHome } from "../provider/Drivers/AntigravitySkills.ts";
+import { readAntigravityChildWorkForSession } from "../fork/antigravityCliRuntime/nativeChildWorkLookup.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
 /** Reads what a provider-native subagent's children did, on demand. Other providers stream real child sessions. */
@@ -110,72 +102,25 @@ const make = Effect.gen(function* () {
       if (!rootSessionId || providerInstanceId !== subagent.providerInstanceId) {
         return NO_CHILDREN;
       }
-      const launch = { title: subagent.title, prompt: subagent.prompt };
-      // Only batches from the same agent session can share its records.
-      const siblings = others.flatMap((other) => {
-        const id = other.nativeTaskRef?.nativeId;
-        return id && sessionOf(other) === rootSessionId
-          ? [{ nativeTaskId: id, title: other.title, prompt: other.prompt }]
-          : [];
-      });
-      const recorded = yield* readAntigravitySessionState({
+      const children = yield* readAntigravityChildWorkForSession({
         stateDir,
-        sessionId: rootSessionId,
+        providerInstanceId: subagent.providerInstanceId,
+        rootSessionId,
+        nativeTaskId,
+        launch: { title: subagent.title, prompt: subagent.prompt },
+        // Only batches from the same agent session can share its records.
+        siblings: others.flatMap((other) => {
+          const id = other.nativeTaskRef?.nativeId;
+          return id && sessionOf(other) === rootSessionId
+            ? [{ nativeTaskId: id, title: other.title, prompt: other.prompt }]
+            : [];
+        }),
       }).pipe(
         Effect.provideService(Digest.Digest, digest),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
       );
-      if (recorded._tag === "found") {
-        const children = yield* readAntigravityChildWork({
-          state: recorded.state,
-          rootSessionId,
-          nativeTaskId,
-          launch,
-          siblings,
-        });
-        return { children };
-      }
-      const directories = yield* resolveAntigravityInstanceDirectories(
-        stateDir,
-        subagent.providerInstanceId,
-      ).pipe(Effect.provideService(Digest.Digest, digest), Effect.provideService(Path.Path, path));
-      const defaultUserHome = resolveAntigravityUserHome(
-        yield* HostProcess.Platform,
-        yield* HostProcess.Environment,
-        yield* HostProcess.HomeDirectory,
-      );
-      const candidates: ReadonlyArray<AntigravityStateLocation> = [
-        { root: directories.profile, appFolder: "antigravity-acp" },
-        { root: path.join(defaultUserHome, ".gemini"), appFolder: "antigravity-cli" },
-      ];
-      let firstError: AntigravityChildWorkReadError | undefined;
-      for (const state of candidates) {
-        const result = yield* readAntigravityChildWork({
-          state,
-          rootSessionId,
-          nativeTaskId,
-          launch,
-          siblings,
-        }).pipe(
-          Effect.map((children) => ({ _tag: "ok" as const, children })),
-          Effect.catchTags({
-            AntigravityChildWorkReadError: (error) =>
-              Effect.succeed({ _tag: "error" as const, error }),
-          }),
-        );
-        if (result._tag === "ok") {
-          if (result.children.length > 0) {
-            return { children: result.children };
-          }
-        } else {
-          firstError ??= result.error;
-        }
-      }
-      if (firstError !== undefined) {
-        return yield* firstError;
-      }
-      return NO_CHILDREN;
+      return { children };
     },
     (effect, input) =>
       effect.pipe(

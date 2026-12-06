@@ -12,7 +12,7 @@ import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSession
 import type {
   AntigravityAppFolder,
   AntigravityStateLocation,
-} from "../../provider/acp/AntigravityProfilePaths.ts";
+} from "./antigravityStateContainer.ts";
 import { removeAntigravitySessionFiles } from "../../provider/acp/AntigravitySessionFiles.ts";
 import type { AntigravityExecutable } from "../../provider/AntigravityInstallation.ts";
 
