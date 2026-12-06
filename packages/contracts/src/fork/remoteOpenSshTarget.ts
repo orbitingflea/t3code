@@ -148,3 +148,48 @@ export function formatRemoteOpenSshTarget(target: ParsedRemoteOpenSshTarget): st
   const hostWithPort = port === undefined ? target.host : `${target.host}:${port}`;
   return target.username === undefined ? hostWithPort : `${target.username}@${hostWithPort}`;
 }
+
+export function buildCustomPortRemoteOpenUrl(input: {
+  readonly editor: string;
+  readonly scheme: string;
+  readonly jetbrainsProductCode?: string | undefined;
+  readonly host: string;
+  readonly username?: string | undefined;
+  readonly port?: number | undefined;
+  readonly absolutePath: string;
+  readonly isFile?: boolean | undefined;
+}): string | undefined {
+  const port = normalizeRemoteOpenSshPort(input.port);
+  if (port === undefined) {
+    return undefined;
+  }
+  if (input.jetbrainsProductCode !== undefined) {
+    const params = new URLSearchParams({
+      h: input.host,
+      launchIde: "true",
+      ideHint: input.jetbrainsProductCode,
+      projectHint: input.absolutePath.replaceAll("\\", "/"),
+    });
+    if (input.username !== undefined) {
+      params.set("u", input.username);
+    }
+    params.set("p", String(port));
+    return `${input.scheme}://gateway/ssh/environment?${params.toString()}`;
+  }
+  const posixPath = input.absolutePath.replaceAll("\\", "/");
+  const rootedPath = posixPath.startsWith("/") ? posixPath : `/${posixPath}`;
+  if (input.editor === "zed") {
+    const zedPath = /^[Cc]:[\\/]/.test(input.absolutePath) ? rootedPath.slice(3) : rootedPath;
+    const encodedZedPath = zedPath.split("/").map(encodeURIComponent).join("/");
+    const zedHost = `${encodeURIComponent(input.host)}:${port}`;
+    const zedDestination =
+      input.username === undefined ? zedHost : `${encodeURIComponent(input.username)}@${zedHost}`;
+    return `${input.scheme}://ssh/${zedDestination}${encodedZedPath}`;
+  }
+  const encodedPath = rootedPath.split("/").map(encodeURIComponent).join("/");
+  const destination = Array.from(
+    new TextEncoder().encode(JSON.stringify({ hostName: input.host, user: input.username, port })),
+    (byte) => byte.toString(16).padStart(2, "0"),
+  ).join("");
+  return `${input.scheme}://vscode-remote/ssh-remote+${encodeURIComponent(destination)}${encodedPath}${input.isFile ? ":1:1" : "?windowId=_blank"}`;
+}
