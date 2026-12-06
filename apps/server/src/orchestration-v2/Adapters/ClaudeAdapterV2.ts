@@ -10441,11 +10441,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             yield* persistAttachmentBudget(context.nativeThreadId);
           }
           if (context.pendingSteers.size === 0 && context.heldResult !== undefined) {
+            const heldResult = context.heldResult;
+            context.heldResult = undefined;
             yield* finalizeActiveTurn({
               context,
-              status: "completed",
+              status: isClaudeActiveSteeringAbortResult(heldResult) ? "interrupted" : "completed",
               completedAt: yield* DateTime.now,
-              result: context.heldResult,
+              result: heldResult,
             });
           }
         });
@@ -10468,6 +10470,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? { ...requested, status: "failed" as const, failure: retryBudgetFailure }
               : requested;
           input.context.steersClosed = true;
+          if (input.result === undefined) {
+            absorbHeldResult(input.context);
+          }
           if ((yield* Ref.get(activeTurn))?.providerTurnId === input.context.providerTurnId) {
             yield* reportStartupPhase(undefined);
           }
@@ -10875,6 +10880,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             settledTurnByNativeThread.delete(input.context.nativeThreadId);
           }
           yield* Ref.update(interruptedTurns, (current) => {
+            const next = new Set(current);
+            next.delete(input.context.providerTurnId);
+            return next;
+          });
+          yield* Ref.update(steeredTurns, (current) => {
             const next = new Set(current);
             next.delete(input.context.providerTurnId);
             return next;
@@ -13278,11 +13288,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   completedAt,
                 });
               }
-              context.steeredSegmentUsage.push(message.usage);
-              context.steeredLedgerUsage = addClaudeLedgerUsage(
-                context.steeredLedgerUsage,
-                resultLedgerUsage.get(message),
-              );
+              context.heldResult = message;
               return;
             }
             yield* Ref.update(steeredTurns, (current) => {
