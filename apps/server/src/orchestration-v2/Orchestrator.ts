@@ -223,6 +223,7 @@ import {
   isSteeredDeliveryTargetInterrupted,
   notificationAcceptanceRunIds,
 } from "../fork/steerInterruptGuard.ts";
+import * as SteerRestartCheckpoint from "../fork/steerRestartCheckpoint/steerRestartCheckpoint.ts";
 import {
   archivedLifecycleTargetThreadIds,
   attachSqlClient,
@@ -3750,22 +3751,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // completed, and one Stop dropped cancelled. It runs next, in its place among waiting messages.
   // A run completes before its turn-end checkpoint capture. Steers and queued turns advance when
   // the capture commits and repeats the update, after the deliveries ahead of it on the lane.
-  const unsettledCheckpointCapture = (run: OrchestrationV2Run) =>
-    run.status !== "completed" || run.checkpointId !== null
-      ? Effect.succeed(Option.none<string>())
-      : effectOutbox
-          .listByCommandId(CommandId.make(`command:effect:checkpoint.capture:${run.id}`))
-          .pipe(
-            Effect.map((effects) =>
-              Option.fromNullishOr(
-                effects.find((effect) => effect.status === "pending" || effect.status === "running")
-                  ?.id,
-              ),
-            ),
-            Effect.orElseSucceed(() => Option.none<string>()),
-          );
   const awaitsCheckpointCapture = (run: OrchestrationV2Run) =>
-    Effect.map(unsettledCheckpointCapture(run), Option.isSome);
+    SteerRestartCheckpoint.awaitsCheckpointCapture(effectOutbox, run);
 
   const hasUnsettledCheckpointCapture = Effect.fn("Orchestrator.hasUnsettledCheckpointCapture")(
     (threadId: ThreadId) =>
@@ -3787,11 +3774,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     function* (threadId: ThreadId) {
       const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"]);
       const latest = latestStartedRun(runs);
-      if (latest === undefined) return false;
-      const capture = yield* unsettledCheckpointCapture(latest);
-      if (Option.isNone(capture)) return false;
-      yield* effectOutbox.awaitSettled(capture.value);
-      return true;
+      return yield* SteerRestartCheckpoint.awaitUnsettledCheckpointCapture(effectOutbox, latest);
     },
     (effect) => Effect.orElseSucceed(effect, () => false),
   );
@@ -14325,7 +14308,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* Ref.update(input.effects, (effects) => [
         ...effects,
         {
-          id: `effect:checkpoint.capture:${attempt.id}`,
+          id: SteerRestartCheckpoint.checkpointCaptureEffectId(attempt.id),
           commandId: CommandId.make(`command:effect:checkpoint.capture:${run.id}`),
           threadId: input.command.threadId,
           request: {
