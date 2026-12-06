@@ -53,6 +53,16 @@ export function blankCjkPunctuation(line: string): string {
   return line.search(CJK_PUNCTUATION) === -1 ? line : line.replace(/\S+/gu, blankRun);
 }
 
+const CJK_SCRIPT_PUNCTUATION = /[　-〿＀-￯]/u;
+
+/**
+ * Keeps upstream's script-punctuation stop for non-CJK marks, while letting
+ * `blankCjkPunctuation` decide CJK marks (keeping balanced brackets inside names).
+ */
+export function nonCjkScriptPunctuationStop(text: string, stop: number): number {
+  return stop > 0 && CJK_SCRIPT_PUNCTUATION.test(text.charAt(stop)) ? -1 : stop;
+}
+
 const count = (text: string, char: string) => text.split(char).length - 1;
 
 // GFM's parser drops these from the end of a bare link, and a `)` without its `(`. `_` and `~`

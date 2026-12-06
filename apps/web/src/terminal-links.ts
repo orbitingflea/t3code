@@ -1,6 +1,6 @@
 import { scriptPunctuationAfterAscii } from "@t3tools/shared/markdownLinks";
 import { parseFileUrlHref, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
-import { blankCjkPunctuation } from "./fork/cjkLinkEnd";
+import { blankCjkPunctuation, nonCjkScriptPunctuationStop } from "./fork/cjkLinkEnd";
 import { isMacPlatform } from "./lib/utils";
 
 export type TerminalLinkKind = "url" | "path";
@@ -81,10 +81,8 @@ const SCP_REMOTE_PATTERN = /(?<![\w.@-])[\w.-]+@[\w.-]+:[^\s"'`<>]+/gu;
 
 function trimClosingDelimiters(rawValue: string, kind: TerminalLinkKind, emphasis: string): string {
   // A URL or path that is ASCII up to a full-width mark ends there, as the chat renderer ends it.
-  // Fork: `blankCjkPunctuation` already ended links at CJK marks and kept balanced brackets in names.
-  const stop = scriptPunctuationAfterAscii(rawValue);
-  const value =
-    stop > 0 && !/[　-〿＀-￯]/u.test(rawValue.charAt(stop)) ? rawValue.slice(0, stop) : rawValue;
+  const stop = nonCjkScriptPunctuationStop(rawValue, scriptPunctuationAfterAscii(rawValue));
+  const value = stop > 0 ? rawValue.slice(0, stop) : rawValue;
   const trailingPunctuation =
     kind === "path" ? TRAILING_PATH_PUNCTUATION_PATTERN : TRAILING_PUNCTUATION_PATTERN;
   const unpunctuated = value.replace(trailingPunctuation, "");
