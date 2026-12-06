@@ -1,6 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off
-import * as NodeCrypto from "node:crypto";
-
 import {
   type ChatAttachment,
   type ModelSelection,
@@ -159,6 +156,16 @@ import {
   type AcpAccountSwitchRolloverController,
 } from "./fork/acpAccountSwitchRollover.ts";
 import {
+  type AcpPromptDeliveryBaseline,
+  type AcpPromptHistoryReadMode,
+  type AcpPromptHistorySnapshot,
+  commitPromptDeliveryOnFinalize,
+  mergeNativeMetadata,
+  resolveOptedInPromptDeliveryParts,
+  stripAcpPromptDelivery,
+  verifyPromptDeliveryOnFinalize,
+} from "./fork/acpPromptDelivery.ts";
+import {
   ACP_EMPTY_OPTION_VALUE,
   ACP_LITERAL_EMPTY_OPTION_VALUE,
   ACP_SESSION_MODE_OPTION_ID,
@@ -166,7 +173,6 @@ import {
 } from "./sessionConfig.ts";
 import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
 import {
-  t3AcpInstructionsText,
   t3AcpPromptWithInstructions,
   type T3AcpInstructionState,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
@@ -241,88 +247,6 @@ function mergeAcpAppContext(
     merged.set(entry.key, entry.text);
   }
   return merged;
-}
-
-interface AcpPromptDeliveryDigests {
-  readonly instructionsDigest?: string | undefined;
-  readonly runtimeInstructionsDigest?: string | undefined;
-  readonly appContext?: Readonly<Record<string, string>> | undefined;
-}
-
-interface AcpPromptDeliveryBaseline {
-  readonly beforeSnapshot: Exclude<AcpPromptHistorySnapshot, { readonly kind: "unreadable" }>;
-  readonly reused: AcpPromptDeliveryDigests;
-  readonly reusedHistoryDigest: string | undefined;
-  readonly sent: AcpPromptDeliveryDigests;
-  readonly requiredTexts: ReadonlyArray<string>;
-  readonly compactionMarker: symbol | undefined;
-}
-
-const sha256Base64Url = (text: string): string =>
-  NodeCrypto.createHash("sha256").update(text).digest("base64url");
-
-function stripAcpPromptDelivery(
-  metadata: OrchestrationV2ProviderThreadNativeMetadata | null | undefined,
-): OrchestrationV2ProviderThreadNativeMetadata | null {
-  if (metadata == null) return null;
-  const { acpPromptDelivery: _dropped, ...rest } = metadata;
-  return Object.values(rest).some((value) => value !== undefined) ? rest : null;
-}
-
-function mergeNativeMetadata(
-  base: OrchestrationV2ProviderThreadNativeMetadata | null | undefined,
-  overlay: OrchestrationV2ProviderThreadNativeMetadata | null | undefined,
-): OrchestrationV2ProviderThreadNativeMetadata | null {
-  if (base == null && overlay == null) return null;
-  const merged: OrchestrationV2ProviderThreadNativeMetadata = {
-    ...base,
-    ...overlay,
-  };
-  return Object.values(merged).some((value) => value !== undefined) ? merged : null;
-}
-
-function extractPromptDeliveryDigests(
-  delivery: OrchestrationV2AcpPromptDelivery,
-): AcpPromptDeliveryDigests {
-  return {
-    ...(delivery.instructionsDigest === undefined
-      ? {}
-      : { instructionsDigest: delivery.instructionsDigest }),
-    ...(delivery.runtimeInstructionsDigest === undefined
-      ? {}
-      : { runtimeInstructionsDigest: delivery.runtimeInstructionsDigest }),
-    ...(delivery.appContext === undefined || Object.keys(delivery.appContext).length === 0
-      ? {}
-      : { appContext: delivery.appContext }),
-  };
-}
-
-function mergePromptDeliveryDigests(
-  reused: AcpPromptDeliveryDigests,
-  sent: AcpPromptDeliveryDigests,
-): AcpPromptDeliveryDigests {
-  const instructionsDigest = sent.instructionsDigest ?? reused.instructionsDigest;
-  const runtimeInstructionsDigest =
-    sent.runtimeInstructionsDigest ?? reused.runtimeInstructionsDigest;
-  const mergedAppContext =
-    reused.appContext === undefined && sent.appContext === undefined
-      ? undefined
-      : { ...reused.appContext, ...sent.appContext };
-  return {
-    ...(instructionsDigest === undefined ? {} : { instructionsDigest }),
-    ...(runtimeInstructionsDigest === undefined ? {} : { runtimeInstructionsDigest }),
-    ...(mergedAppContext === undefined || Object.keys(mergedAppContext).length === 0
-      ? {}
-      : { appContext: mergedAppContext }),
-  };
-}
-
-function hasAnyPromptDeliveryDigest(digests: AcpPromptDeliveryDigests): boolean {
-  return (
-    digests.instructionsDigest !== undefined ||
-    digests.runtimeInstructionsDigest !== undefined ||
-    (digests.appContext !== undefined && Object.keys(digests.appContext).length > 0)
-  );
 }
 
 function sendPromptWhenIdle<A>(
@@ -577,37 +501,7 @@ type AcpPromptOutcomeCheck = (
   options?: { readonly retired?: boolean },
 ) => Effect.Effect<AcpPromptOutcomeFailure | "completed" | undefined>;
 
-export type AcpPromptHistoryReadMode =
-  | {
-      readonly kind: "verifyCursor";
-      readonly stepCursor: number;
-      readonly historyDigest: string;
-    }
-  | {
-      readonly kind: "verifyPrompt";
-      readonly beforeTipIdx: number;
-      readonly requiredTexts: ReadonlyArray<string>;
-      readonly expectedPrefixDigest?: string | undefined;
-    };
-
-export type AcpPromptHistorySnapshot =
-  | { readonly kind: "missing" }
-  | { readonly kind: "empty" }
-  | { readonly kind: "unreadable" }
-  | {
-      readonly kind: "present";
-      readonly epoch: string;
-      readonly compacted: boolean;
-      readonly tipIdx: number;
-      readonly cursorStillValid?: boolean | undefined;
-      readonly verifiedPrompt?:
-        | {
-            readonly stepCursor: number;
-            readonly historyDigest: string;
-            readonly prefixMatches: boolean;
-          }
-        | undefined;
-    };
+export type { AcpPromptHistoryReadMode, AcpPromptHistorySnapshot };
 
 export interface AcpAdapterV2Flavor {
   readonly readPromptHistoryEpoch?: (
@@ -10663,33 +10557,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             providerTurn: turn,
           });
           const baseline = isOptedIn ? context.deliveryBaseline : undefined;
-          const canVerifyDelivery =
-            isOptedIn &&
-            flavor.readPromptHistoryEpoch !== undefined &&
-            settledStatus === "completed" &&
-            !context.interrupted &&
-            !context.interruptRequested &&
-            threadDisposition !== "broken" &&
-            !Ref.getUnsafe(runtimeRestartRequired) &&
-            context.promptSequence === 1 &&
-            baseline !== undefined;
-          const after = canVerifyDelivery
-            ? yield* flavor.readPromptHistoryEpoch(
-                context.nativeThreadId,
-                {
-                  kind: "verifyPrompt",
-                  beforeTipIdx:
-                    baseline.beforeSnapshot.kind === "present"
-                      ? baseline.beforeSnapshot.tipIdx
-                      : -1,
-                  requiredTexts: baseline.requiredTexts,
-                  ...(baseline.reusedHistoryDigest === undefined
-                    ? {}
-                    : { expectedPrefixDigest: baseline.reusedHistoryDigest }),
-                },
-                context.runtime,
-              )
-            : undefined;
+          const after = yield* verifyPromptDeliveryOnFinalize({
+            isOptedIn,
+            readPromptHistoryEpoch: flavor.readPromptHistoryEpoch,
+            nativeThreadId: context.nativeThreadId,
+            runtime: context.runtime,
+            settledStatus,
+            interrupted: context.interrupted,
+            interruptRequested: context.interruptRequested,
+            threadDisposition,
+            runtimeRestartRequired: Ref.getUnsafe(runtimeRestartRequired),
+            promptSequence: context.promptSequence,
+            baseline,
+          });
           const rootSessionId = yield* Ref.get(activeSessionId);
           const childTurnsContinue =
             settledStatus === "failed" &&
@@ -10704,55 +10584,25 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const threadUpdatedAt = yield* DateTime.now;
           yield* Effect.sync(() => {
             if (isOptedIn) {
-              const sid = context.nativeThreadId;
-              const cleanCompletion =
-                settledStatus === "completed" &&
-                !context.interrupted &&
-                !context.interruptRequested &&
-                threadDisposition !== "broken" &&
-                !Ref.getUnsafe(runtimeRestartRequired);
-              if (cleanCompletion && context.promptSequence === 0) {
-                // Clean unsteered continuation: leave promptDeliveryBySessionId.get(sid) unchanged.
-              } else if (
-                cleanCompletion &&
-                context.promptSequence === 1 &&
-                baseline !== undefined &&
-                context.deliveryBaseline === baseline &&
-                after !== undefined
-              ) {
-                const before = baseline.beforeSnapshot;
-                const epochValid =
-                  after.kind === "present" &&
-                  (before.kind === "present" ? after.epoch === before.epoch : !after.compacted);
-                if (
-                  compactionMarkers.get(sid) === baseline.compactionMarker &&
-                  epochValid &&
-                  after.verifiedPrompt !== undefined
-                ) {
-                  const carried =
-                    before.kind === "present" && after.verifiedPrompt.prefixMatches
-                      ? baseline.reused
-                      : {};
-                  const merged = mergePromptDeliveryDigests(carried, baseline.sent);
-                  if (hasAnyPromptDeliveryDigest(merged)) {
-                    promptDeliveryBySessionId.set(sid, {
-                      historyEpoch: after.epoch,
-                      stepCursor: after.verifiedPrompt.stepCursor,
-                      historyDigest: after.verifiedPrompt.historyDigest,
-                      ...merged,
-                    });
-                  } else {
-                    promptDeliveryBySessionId.set(sid, null);
-                  }
-                  if (baseline.sent.instructionsDigest !== undefined) {
-                    compactionMarkers.delete(sid);
-                  }
-                } else {
-                  promptDeliveryBySessionId.set(sid, null);
-                }
-              } else {
-                promptDeliveryBySessionId.set(sid, null);
-              }
+              commitPromptDeliveryOnFinalize({
+                sessionId: context.nativeThreadId,
+                settledStatus,
+                interrupted: context.interrupted,
+                interruptRequested: context.interruptRequested,
+                threadDisposition,
+                runtimeRestartRequired: Ref.getUnsafe(runtimeRestartRequired),
+                promptSequence: context.promptSequence,
+                baseline,
+                currentDeliveryBaseline: context.deliveryBaseline,
+                after,
+                getCompactionMarker: (sid) => compactionMarkers.get(sid),
+                deleteCompactionMarker: (sid) => {
+                  compactionMarkers.delete(sid);
+                },
+                setStoredDelivery: (sid, delivery) => {
+                  promptDeliveryBySessionId.set(sid, delivery);
+                },
+              });
             }
             context.threadStateFinalized = true;
             // A native /goal ends with the prompt that set it.
@@ -11212,126 +11062,25 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               flavor.sessionCarriesPullRequestLinking?.(sessionSetup.initializeResult) !== true,
           });
           if (isOptedIn && flavor.readPromptHistoryEpoch !== undefined) {
-            if (isNativeSlashCommand) {
-              const promptText = flavor.buildAttachmentPrompt ? messageText.trim() : messageText;
-              const prompt: Array<EffectAcpSchema.ContentBlock> =
-                promptText.length > 0 ? [{ type: "text", text: promptText }] : [];
-              prompt.push(...attachmentBlocks);
-              if (prompt.length === 0) {
-                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                  driver,
-                  detail: "ACP turn requires non-empty text or attachments",
-                });
-              }
-              return {
-                prompt,
-                instructionState: undefined,
-                runtimeInstructions: undefined,
-                appContextEntries: [] as ReadonlyArray<AcpAppContextEntry>,
-                compactionMarker: compactionMarkers.get(sessionId),
-                deliveryBaseline: undefined as AcpPromptDeliveryBaseline | undefined,
-              };
-            }
-            const stored = promptDeliveryBySessionId.get(sessionId) ?? null;
-            const current = yield* flavor.readPromptHistoryEpoch(
+            const readPromptHistoryEpoch = flavor.readPromptHistoryEpoch;
+            return yield* resolveOptedInPromptDeliveryParts({
+              driver,
               sessionId,
-              stored !== null
-                ? {
-                    kind: "verifyCursor",
-                    stepCursor: stored.stepCursor,
-                    historyDigest: stored.historyDigest,
-                  }
-                : undefined,
-              runtime,
-            );
-            // Read compaction markers after the DB await so concurrent compactions still force resend.
-            const compactionMarker = compactionMarkers.get(sessionId);
-            let reused: AcpPromptDeliveryDigests = {};
-            let reusedHistoryDigest: string | undefined;
-            if (
-              current.kind === "present" &&
-              stored !== null &&
-              promptDeliveryBySessionId.get(sessionId) === stored &&
-              current.epoch === stored.historyEpoch &&
-              current.cursorStillValid === true
-            ) {
-              if (compactionMarker === undefined) {
-                reused = extractPromptDeliveryDigests(stored);
-                reusedHistoryDigest = stored.historyDigest;
-              }
-            } else {
-              promptDeliveryBySessionId.set(sessionId, null);
-            }
-            const instructionsDigest = sha256Base64Url(
-              t3AcpInstructionsText({ state: instructionState, provider: driver }),
-            );
-            const sendInstructions = reused.instructionsDigest !== instructionsDigest;
-            const text = sendInstructions
-              ? t3AcpPromptWithInstructions({
-                  prompt: messageText,
-                  state: instructionState,
-                  provider: driver,
-                })
-              : messageText;
-            const instructionsActuallySent = sendInstructions && text !== messageText;
-            const runtimeInstructionsDigest = sha256Base64Url(runtimeInstructions);
-            const sendRuntimeInstructions =
-              reused.runtimeInstructionsDigest !== runtimeInstructionsDigest;
-            const appContextEntries = (turnInput.appContext ?? []).filter(
-              (entry) => reused.appContext?.[entry.key] !== sha256Base64Url(entry.text),
-            );
-            const sentAppContext: Record<string, string> = {};
-            for (const entry of appContextEntries) {
-              sentAppContext[entry.key] = sha256Base64Url(entry.text);
-            }
-            const promptText = flavor.buildAttachmentPrompt ? text.trim() : text;
-            const prompt: Array<EffectAcpSchema.ContentBlock> =
-              promptText.length > 0 ? [{ type: "text", text: promptText }] : [];
-            prompt.push(...attachmentBlocks);
-            if (prompt.length === 0) {
-              return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                driver,
-                detail: "ACP turn requires non-empty text or attachments",
-              });
-            }
-            if (appContextEntries.length > 0) {
-              prompt.unshift(
-                ...appContextEntries.map((entry) => ({
-                  type: "text" as const,
-                  text: formatAcpAppContextEntry(entry),
-                })),
-              );
-            }
-            if (sendRuntimeInstructions) {
-              prompt.push({ type: "text", text: runtimeInstructions });
-            }
-            const requiredTexts = prompt.flatMap((block) =>
-              block.type === "text" && block.text.length > 0 ? [block.text] : [],
-            );
-            const sent: AcpPromptDeliveryDigests = {
-              ...(instructionsActuallySent ? { instructionsDigest } : {}),
-              ...(sendRuntimeInstructions ? { runtimeInstructionsDigest } : {}),
-              ...(Object.keys(sentAppContext).length > 0 ? { appContext: sentAppContext } : {}),
-            };
-            const deliveryBaseline: AcpPromptDeliveryBaseline | undefined =
-              current.kind !== "unreadable" && requiredTexts.length > 0
-                ? {
-                    beforeSnapshot: current,
-                    reused,
-                    reusedHistoryDigest,
-                    sent,
-                    requiredTexts,
-                    compactionMarker,
-                  }
-                : undefined;
-            return {
-              prompt,
-              instructionState: undefined,
-              runtimeInstructions: undefined,
-              appContextEntries,
-              compactionMarker,
-              deliveryBaseline,
-            };
+              messageText,
+              isNativeSlashCommand,
+              attachmentBlocks,
+              instructionState,
+              runtimeInstructions,
+              appContext: turnInput.appContext,
+              trimPromptText: Boolean(flavor.buildAttachmentPrompt),
+              formatAppContextEntry: formatAcpAppContextEntry,
+              readPromptHistoryEpoch: (sid, mode) => readPromptHistoryEpoch(sid, mode, runtime),
+              getStoredDelivery: (sid) => promptDeliveryBySessionId.get(sid) ?? null,
+              clearStoredDelivery: (sid) => {
+                promptDeliveryBySessionId.set(sid, null);
+              },
+              getCompactionMarker: (sid) => compactionMarkers.get(sid),
+            });
           }
           // Read delivery state after the awaits above, so a compaction that lands
           // while the prompt is prepared still resends the notes in this prompt.
