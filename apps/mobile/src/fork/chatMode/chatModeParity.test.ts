@@ -30,6 +30,7 @@ import {
 import {
   resolveChatComposerSendPresentation,
   resolveChatFeedDisplay,
+  resolveChatFeedRowPolicy,
 } from "./chatFeedPresentation";
 
 const threadId = ThreadId.make("mobile-chat-thread");
@@ -1055,5 +1056,23 @@ describe("mobile Chat mode parity", () => {
       alternate: "queue",
       offersFollowUpChoice: true,
     });
+  });
+
+  it("centralizes Chat vs Classic row visibility policy in resolveChatFeedRowPolicy", () => {
+    expect(resolveChatFeedRowPolicy(true)).toEqual({
+      showAllAssistantMeta: true,
+      showPromptLink: false,
+      showIntentBadge: false,
+      showSystemAttribution: false,
+      showAssistantFork: false,
+    });
+    expect(resolveChatFeedRowPolicy(false)).toEqual({
+      showAllAssistantMeta: false,
+      showPromptLink: true,
+      showIntentBadge: true,
+      showSystemAttribution: true,
+      showAssistantFork: true,
+    });
+    expect(resolveChatFeedRowPolicy(undefined)).toEqual(resolveChatFeedRowPolicy(false));
   });
 });
