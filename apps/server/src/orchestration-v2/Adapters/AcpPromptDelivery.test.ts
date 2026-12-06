@@ -1705,12 +1705,14 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
             creationSource: "web",
           },
         });
-        for (let i = 0; i < 6; i++) {
-          yield* TestClock.adjust("1 minute");
-          yield* Effect.yieldNow;
-        }
-        const steerEndEvents = yield* sSteer.drainEvents();
-        assert.isTrue(steerEndEvents.some((e) => e.type === "turn.terminal"));
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust("3 minutes");
+        const steerEndEvents = yield* sSteer.until((e) => e.type === "turn.terminal");
+        const steerTerminal = steerEndEvents.at(-1) as Extract<
+          ProviderAdapter.ProviderAdapterV2Event,
+          { type: "turn.terminal" }
+        >;
+        assert.equal(steerTerminal.status, "completed");
         assert.isUndefined(lastUpdatedThread(steerEndEvents).nativeMetadata?.acpPromptDelivery);
 
         // 2. Interrupted post-settle steerWithPrompt settles cleanly without hanging deferred finalize.
@@ -1776,12 +1778,14 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
         }).pipe(Effect.forkChild);
         yield* Deferred.await(watchEntered);
         yield* Fiber.interrupt(steerFiber);
-        for (let i = 0; i < 6; i++) {
-          yield* TestClock.adjust("1 minute");
-          yield* Effect.yieldNow;
-        }
-        const intEndEvents = yield* sInt.drainEvents();
-        assert.isTrue(intEndEvents.some((e) => e.type === "turn.terminal"));
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust("3 minutes");
+        const intEndEvents = yield* sInt.until((e) => e.type === "turn.terminal");
+        const intTerminal = intEndEvents.at(-1) as Extract<
+          ProviderAdapter.ProviderAdapterV2Event,
+          { type: "turn.terminal" }
+        >;
+        assert.equal(intTerminal.status, "completed");
         assert.isUndefined(lastUpdatedThread(intEndEvents).nativeMetadata?.acpPromptDelivery);
       }).pipe(Effect.provide(layerSession)),
   );
