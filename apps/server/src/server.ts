@@ -125,6 +125,7 @@ import * as LastUserInput from "./fork/idleCompaction/lastUserInput.ts";
 import * as PreviewBrowserMode from "./fork/previewBrowserMode.ts";
 import * as ChatModeHttp from "./fork/chatMode/http.ts";
 import * as HostFilesHttp from "./fork/hostFiles/http.ts";
+import * as SshIdentitiesHttp from "./fork/sshIdentities/http.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import {
   captureAndStripFyiForwardCommand,
@@ -938,6 +939,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAssetRoute,
     HostFilesHttp.layer,
     ChatModeHttp.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
+    SshIdentitiesHttp.layer,
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,
     LinkThreadHttp.layer,
