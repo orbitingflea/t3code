@@ -14,6 +14,18 @@ export interface AntigravityStateLocation {
   readonly appFolder: AntigravityAppFolder;
 }
 
+export type AntigravityStateInput =
+  | { readonly profileDirectory: string; readonly state?: undefined }
+  | { readonly state: AntigravityStateLocation; readonly profileDirectory?: undefined };
+
+export type AntigravityStateOf<T> = AntigravityStateInput & T;
+
+export function resolveAntigravityStateLocation(
+  input: AntigravityStateInput,
+): AntigravityStateLocation {
+  return input.state ?? { root: input.profileDirectory, appFolder: "antigravity-acp" };
+}
+
 /**
  * Resolves the canonical `brain` or `conversations` directory for a state root. Managed profiles
  * reject links from the profile root down; user CLI installs permit user links at or above the
