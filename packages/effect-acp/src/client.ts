@@ -230,6 +230,7 @@ export class AcpClient extends Context.Service<
       payload: Schema.Codec<A, I>,
       handler: (payload: A) => Effect.Effect<void, AcpError.AcpError>,
     ) => Effect.Effect<void>;
+    readonly endOutgoingIfIdle: Effect.Effect<boolean>;
   }
 >()("effect-acp/client/AcpClient") {}
 
@@ -1423,6 +1424,7 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
         });
       },
     ),
+    endOutgoingIfIdle: transport.endOutgoingIfIdle,
   });
 });
 

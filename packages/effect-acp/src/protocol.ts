@@ -139,6 +139,7 @@ export interface AcpPatchedProtocol {
   readonly incoming: Stream.Stream<AcpIncomingNotification>;
   readonly request: (method: string, payload: unknown) => Effect.Effect<unknown, AcpError.AcpError>;
   readonly notify: (method: string, payload: unknown) => Effect.Effect<void, AcpError.AcpError>;
+  readonly endOutgoingIfIdle: Effect.Effect<boolean>;
 }
 
 interface AcpPendingRequest {
@@ -164,9 +165,24 @@ interface AcpOutgoingWrite {
 
 interface AcpOutgoingWriterState {
   readonly outstandingAcknowledgements: ReadonlySet<Deferred.Deferred<void, AcpError.AcpError>>;
+  readonly pendingClientRequestCounts: ReadonlyMap<string, number>;
+  readonly pendingAgentRequestCounts: ReadonlyMap<string, number>;
   readonly intentionalEnd: boolean;
   readonly terminalError?: AcpError.AcpError;
 }
+
+const updateRequestCount = (
+  counts: ReadonlyMap<string, number>,
+  key: string,
+  delta: 1 | -1,
+): ReadonlyMap<string, number> => {
+  const nextCount = (counts.get(key) ?? 0) + delta;
+  if (delta < 0 && !counts.has(key)) return counts;
+  const next = new Map(counts);
+  if (nextCount <= 0) next.delete(key);
+  else next.set(key, nextCount);
+  return next;
+};
 
 const decodeSessionUpdate = Schema.decodeUnknownEffect(
   Schema.Union([
@@ -351,6 +367,8 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
   const outgoingWriterState = yield* Ref.make<AcpOutgoingWriterState>({
     intentionalEnd: false,
     outstandingAcknowledgements: new Set(),
+    pendingClientRequestCounts: new Map(),
+    pendingAgentRequestCounts: new Map(),
   });
   const nextRequestId = yield* Ref.make(1);
   const warnedDecodeFailures = new Set<string>();
@@ -413,23 +431,55 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
       yield* ensureActive;
       const acknowledgement =
         message._tag === "Exit" ? yield* Deferred.make<void, AcpError.AcpError>() : undefined;
-      const admissionError = yield* Ref.modify(outgoingWriterState, (state) => {
-        if (state.terminalError !== undefined) {
-          return [state.terminalError, state] as const;
-        }
-        if (acknowledgement === undefined) {
-          return [undefined, state] as const;
-        }
-        return [
-          undefined,
-          {
-            ...state,
-            outstandingAcknowledgements: new Set(state.outstandingAcknowledgements).add(
-              acknowledgement,
-            ),
-          },
-        ] as const;
-      });
+      const clientRequestKey =
+        message._tag === "Request" && message.id !== ""
+          ? acpRequestIdentity(message.id)
+          : undefined;
+      const agentResponseKey =
+        message._tag === "Exit" ? acpRequestIdentity(message.requestId) : undefined;
+      const [admissionError, decrementedAgent] = yield* Ref.modify(
+        outgoingWriterState,
+        (
+          state,
+        ): readonly [readonly [AcpError.AcpError | undefined, boolean], AcpOutgoingWriterState] => {
+          if (state.terminalError !== undefined)
+            return [[state.terminalError, false], state] as const;
+          if (state.intentionalEnd) {
+            return [
+              [
+                new AcpError.AcpTransportError({
+                  detail: "The ACP output queue was closed before accepting a message",
+                  cause: "Output queue closed",
+                }),
+                false,
+              ],
+              state,
+            ] as const;
+          }
+          const decremented =
+            agentResponseKey !== undefined && state.pendingAgentRequestCounts.has(agentResponseKey);
+          if (acknowledgement === undefined && clientRequestKey === undefined && !decremented) {
+            return [[undefined, false], state] as const;
+          }
+          return [
+            [undefined, decremented],
+            {
+              ...state,
+              outstandingAcknowledgements:
+                acknowledgement === undefined
+                  ? state.outstandingAcknowledgements
+                  : new Set(state.outstandingAcknowledgements).add(acknowledgement),
+              pendingClientRequestCounts:
+                clientRequestKey === undefined
+                  ? state.pendingClientRequestCounts
+                  : updateRequestCount(state.pendingClientRequestCounts, clientRequestKey, 1),
+              pendingAgentRequestCounts: decremented
+                ? updateRequestCount(state.pendingAgentRequestCounts, agentResponseKey, -1)
+                : state.pendingAgentRequestCounts,
+            },
+          ] as const;
+        },
+      );
       if (admissionError !== undefined) {
         return yield* admissionError;
       }
@@ -456,13 +506,33 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
             }),
         ),
         Effect.tapError((error) =>
-          acknowledgement === undefined
+          acknowledgement === undefined && clientRequestKey === undefined && !decrementedAgent
             ? Effect.void
             : Ref.update(outgoingWriterState, (state) => {
-                const updated = new Set(state.outstandingAcknowledgements);
-                updated.delete(acknowledgement);
-                return { ...state, outstandingAcknowledgements: updated };
-              }).pipe(Effect.andThen(Deferred.fail(acknowledgement, error)), Effect.asVoid),
+                const updatedAcknowledgements = new Set(state.outstandingAcknowledgements);
+                if (acknowledgement !== undefined) updatedAcknowledgements.delete(acknowledgement);
+                return {
+                  ...state,
+                  outstandingAcknowledgements:
+                    acknowledgement === undefined
+                      ? state.outstandingAcknowledgements
+                      : updatedAcknowledgements,
+                  pendingClientRequestCounts:
+                    clientRequestKey === undefined
+                      ? state.pendingClientRequestCounts
+                      : updateRequestCount(state.pendingClientRequestCounts, clientRequestKey, -1),
+                  pendingAgentRequestCounts:
+                    decrementedAgent && agentResponseKey !== undefined
+                      ? updateRequestCount(state.pendingAgentRequestCounts, agentResponseKey, 1)
+                      : state.pendingAgentRequestCounts,
+                };
+              }).pipe(
+                Effect.andThen(
+                  acknowledgement === undefined
+                    ? Effect.void
+                    : Deferred.fail(acknowledgement, error).pipe(Effect.asVoid),
+                ),
+              ),
         ),
       );
       const queued = yield* AcpOutgoingQueued;
@@ -720,9 +790,15 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
       );
     }
 
-    const observeIncoming =
-      options.onIncomingRequest?.(acpRequestIdentity(message.id), message.tag, message.payload) ??
-      Effect.void;
+    const requestKey = acpRequestIdentity(message.id);
+    const observeIncoming = Ref.update(outgoingWriterState, (state) => ({
+      ...state,
+      pendingAgentRequestCounts: updateRequestCount(state.pendingAgentRequestCounts, requestKey, 1),
+    })).pipe(
+      Effect.andThen(
+        options.onIncomingRequest?.(requestKey, message.tag, message.payload) ?? Effect.void,
+      ),
+    );
 
     if (!options.serverRequestMethods.has(message.tag)) {
       return observeIncoming.pipe(
@@ -762,7 +838,15 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
       : Effect.void;
 
   const handleExitEncoded = (message: RpcMessage.ResponseExitEncoded) =>
-    Ref.get(extPending).pipe(
+    Ref.update(outgoingWriterState, (state) => ({
+      ...state,
+      pendingClientRequestCounts: updateRequestCount(
+        state.pendingClientRequestCounts,
+        acpRequestIdentity(message.requestId),
+        -1,
+      ),
+    })).pipe(
+      Effect.andThen(Ref.get(extPending)),
       Effect.flatMap((pending) => {
         const pendingRequest = pending.get(acpRequestIdentity(message.requestId));
         if (!pendingRequest) {
@@ -1132,6 +1216,22 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
     );
   });
 
+  const endOutgoingIfIdle: Effect.Effect<boolean> = Ref.modify(outgoingWriterState, (state) => {
+    if (
+      Ref.getUnsafe(terminationHandled) ||
+      Ref.getUnsafe(extPending).size > 0 ||
+      state.terminalError !== undefined ||
+      state.intentionalEnd ||
+      state.outstandingAcknowledgements.size > 0 ||
+      state.pendingClientRequestCounts.size > 0 ||
+      state.pendingAgentRequestCounts.size > 0
+    ) {
+      return [false, state] as const;
+    }
+    Queue.endUnsafe(outgoing);
+    return [true, { ...state, intentionalEnd: true }] as const;
+  });
+
   return {
     clientProtocol,
     serverProtocol,
@@ -1149,6 +1249,7 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
     },
     request: sendRequest,
     notify: sendNotification,
+    endOutgoingIfIdle,
   } satisfies AcpPatchedProtocol;
 });
 

@@ -367,6 +367,7 @@ interface LiveSessionEntry {
   >;
   readonly requestEventPermit: Semaphore.Semaphore;
   readonly scope: Scope.Closeable;
+  readonly sessionClosed: Deferred.Deferred<void>;
   /** Increases with every open, so a late release can tell a replacement took its session id. */
   readonly openGeneration: number;
   readonly idleGeneration: number;
@@ -657,6 +658,35 @@ export const layerWithOptions = (
           }),
       );
       const sessions = yield* Ref.make(new Map<string, LiveSessionEntry>());
+      const closingSessions = yield* Ref.make(
+        new Map<string, ReadonlyMap<symbol, Deferred.Deferred<void>>>(),
+      );
+      const registerClosingSession = (
+        key: string,
+        token: symbol,
+        closed: Deferred.Deferred<void>,
+      ) =>
+        Ref.update(closingSessions, (current) => {
+          const next = new Map(current);
+          const entries = new Map(current.get(key));
+          entries.set(token, closed);
+          next.set(key, entries);
+          return next;
+        });
+      const unregisterClosingSession = (key: string, token: symbol) =>
+        Ref.update(closingSessions, (current) => {
+          const entries = current.get(key);
+          if (entries === undefined || !entries.has(token)) return current;
+          const next = new Map(current);
+          if (entries.size <= 1) {
+            next.delete(key);
+          } else {
+            const nextEntries = new Map(entries);
+            nextEntries.delete(token);
+            next.set(key, nextEntries);
+          }
+          return next;
+        });
       // Retry per released entry; reusing ids must not lose cleanup for earlier threads.
       const releaseRecordRetries = yield* FiberSet.make();
       const nextSubscriberId = yield* Ref.make(0);
@@ -1561,11 +1591,13 @@ export const layerWithOptions = (
           readonly onlyIfIdleGeneration?: number;
           readonly keepIfBusyOtherThan?: OwnBusyTurns;
           readonly keepIf?: Effect.Effect<boolean>;
-        }): Effect.fn.Return<readonly [Option.Option<LiveSessionEntry>, DateTime.Utc]> {
+        }): Effect.fn.Return<
+          readonly [Option.Option<LiveSessionEntry>, DateTime.Utc, symbol | undefined]
+        > {
           const key = sessionKey(input.providerSessionId);
           const candidate = (yield* Ref.get(sessions)).get(key);
           if (candidate === undefined) {
-            return [Option.none<LiveSessionEntry>(), yield* DateTime.now] as const;
+            return [Option.none<LiveSessionEntry>(), yield* DateTime.now, undefined] as const;
           }
           const remove = (keepRequested: boolean) =>
             Effect.zip(
@@ -1605,14 +1637,26 @@ export const layerWithOptions = (
               }),
               DateTime.now,
             );
-          const [outcome, releasedAt] = yield* (input.keepIf ?? Effect.succeed(false)).pipe(
-            Effect.flatMap(remove),
-            candidate.requestEventPermit.withPermits(1),
-          );
+          const registerAndRemove = Effect.fnUntraced(function* (keepRequested: boolean) {
+            const token =
+              candidate.runtime.waitForCloseBeforeReopen === true ? Symbol() : undefined;
+            if (token !== undefined) {
+              yield* registerClosingSession(key, token, candidate.sessionClosed);
+            }
+            const [outcome, releasedAt] = yield* remove(keepRequested);
+            if (outcome !== "removed" && token !== undefined) {
+              yield* unregisterClosingSession(key, token);
+            }
+            return [outcome, releasedAt, outcome === "removed" ? token : undefined] as const;
+          });
+          const [outcome, releasedAt, closingToken] = yield* (
+            input.keepIf ?? Effect.succeed(false)
+          ).pipe(Effect.flatMap(registerAndRemove), candidate.requestEventPermit.withPermits(1));
           if (outcome === "changed") return yield* removeLiveEntry(input);
           return [
             outcome === "removed" ? Option.some(candidate) : Option.none<LiveSessionEntry>(),
             releasedAt,
+            closingToken,
           ] as const;
         },
       );
@@ -1667,7 +1711,7 @@ export const layerWithOptions = (
       }) =>
         Effect.acquireUseRelease(
           removeLiveEntry(input),
-          ([entry, releasedAt]) =>
+          ([entry, releasedAt, closingToken]) =>
             Option.match(entry, {
               onNone: () => Effect.void,
               onSome: (entry) =>
@@ -1709,7 +1753,16 @@ export const layerWithOptions = (
                   const closeExit = yield* closeScopeWithin(entry.scope, {
                     providerSessionId: input.providerSessionId,
                     reason: input.reason,
-                  });
+                  }).pipe(
+                    Effect.ensuring(
+                      closingToken === undefined
+                        ? Effect.void
+                        : unregisterClosingSession(
+                            sessionKey(input.providerSessionId),
+                            closingToken,
+                          ),
+                    ),
+                  );
                   const records = {
                     entry,
                     reason: input.reason,
@@ -1737,7 +1790,7 @@ export const layerWithOptions = (
                   }),
                 ),
             }),
-          ([entry]) =>
+          ([entry, _releasedAt, closingToken]) =>
             Option.match(entry, {
               onNone: () => Effect.void,
               onSome: (entry) =>
@@ -1764,7 +1817,13 @@ export const layerWithOptions = (
                     ),
                   ),
                 ),
-            }),
+            }).pipe(
+              Effect.ensuring(
+                closingToken === undefined
+                  ? Effect.void
+                  : unregisterClosingSession(sessionKey(input.providerSessionId), closingToken),
+              ),
+            ),
         ).pipe(
           Effect.catchCause((cause) =>
             Effect.fail(
@@ -3573,6 +3632,15 @@ export const layerWithOptions = (
 
               const adapter = yield* lookupAdapter(target);
               yield* checkDriver(target, adapter.driver);
+              const pendingCloses = Array.from(
+                (yield* Ref.get(closingSessions)).get(key)?.values() ?? [],
+              );
+              if (pendingCloses.length > 0) {
+                yield* Effect.forEach(pendingCloses, Deferred.await, {
+                  concurrency: "unbounded",
+                  discard: true,
+                }).pipe(Effect.timeoutOption(RELEASE_SCOPE_CLOSE_TIMEOUT_MS));
+              }
               const openedWithLinkedEnvironments = yield* readLinkedEnvironments;
               const prepared = yield* prepareMcpSession(
                 input.threadId,
@@ -3675,6 +3743,7 @@ export const layerWithOptions = (
                 eventSubscribers,
                 requestEventPermit: yield* Semaphore.make(1),
                 scope: sessionScope,
+                sessionClosed,
                 openGeneration: yield* Ref.updateAndGet(openGenerations, (last) => last + 1),
                 idleGeneration: 0,
                 busyTurns: new Set(),

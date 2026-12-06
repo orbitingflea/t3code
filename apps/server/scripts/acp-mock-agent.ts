@@ -5,6 +5,7 @@ import * as NodeFS from "node:fs";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Deferred from "effect/Deferred";
+import * as Stream from "effect/Stream";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -2124,7 +2125,7 @@ const program = Effect.gen(function* () {
       : Effect.void,
   );
 
-  return yield* Effect.never;
+  return yield* Stream.runDrain(agent.raw.notifications);
 }).pipe(
   Effect.provide(
     EffectAcpAgent.layerStdio(
