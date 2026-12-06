@@ -54,7 +54,7 @@ import {
   withUserAgyState,
   type AntigravityRuntimeState,
 } from "../../fork/antigravityCliRuntime/antigravityCliRuntime.ts";
-import { hasAntigravityUsageHub } from "../../fork/antigravityUsageSource/antigravityHub.ts";
+import { makeAntigravityUsageHubGate } from "../../fork/antigravityUsageSource/antigravityHub.ts";
 import {
   EXTERNAL_LAUNCH_HOOK_AUTH,
   LaunchHookSessionContext,
@@ -842,6 +842,10 @@ export const AntigravityDriver: ProviderDriver<
       Effect.provideService(Path.Path, path),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
+    const usageHubGate = makeAntigravityUsageHubGate({
+      environment: yield* HostProcess.Environment,
+      settings: host.settings,
+    });
     const provider = yield* makeAntigravityProvider(settings, {
       environment: processEnvironment,
       ...(launchHookEnabled ? { externalAuth: EXTERNAL_LAUNCH_HOOK_AUTH } : {}),
@@ -872,9 +876,14 @@ export const AntigravityDriver: ProviderDriver<
         ),
       ),
       probe,
-      ...(hasAntigravityUsageHub(yield* HostProcess.Environment) || launchHookEnabled
+      ...(launchHookEnabled
         ? {}
-        : { probeUsage: usage.probe }),
+        : {
+            probeUsage: usage.probe,
+            ...(usageHubGate.shouldProbeUsage
+              ? { shouldProbeUsage: usageHubGate.shouldProbeUsage }
+              : {}),
+          }),
       clearUsage: usage.clear,
       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
       ...(rememberedRuntimeModes ? { rememberedRuntimeModes } : {}),
@@ -905,6 +914,7 @@ export const AntigravityDriver: ProviderDriver<
           }),
       ),
     );
+    if (!launchHookEnabled) yield* usageHubGate.watchChanges(provider.snapshot.refresh);
     const defaultModel = currentCatalog.pipe(Effect.map((catalog) => catalog?.defaultChatModel));
     const orchestrationAdapter = yield* makeAntigravityAdapterV2({
       instanceId,

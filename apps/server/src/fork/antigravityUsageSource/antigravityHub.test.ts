@@ -3,7 +3,9 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { describe, expect, it } from "@effect/vitest";
 import {
   ProviderDriverKind,
+  SecretProviderId,
   UsageLimitSourceId,
+  type ServerSettings,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -101,41 +103,120 @@ function fixture(options: {
 }
 
 describe("Antigravity through endpoint-scoped CLIProxyAPI usage sources", () => {
+  const matchingSettings = (
+    url: string = snapshotHub.url,
+    overrides: Partial<{
+      kind: "cliproxy" | "http";
+      managementKey: ServerSettings["usageLimitSources"][UsageLimitSourceId]["managementKey"];
+      enabled: boolean;
+    }> = {},
+  ): Pick<ServerSettings, "usageLimitSources"> => ({
+    usageLimitSources: {
+      [UsageLimitSourceId.make("snapshot")]: {
+        kind: overrides.kind ?? "cliproxy",
+        url,
+        managementKey: overrides.managementKey ?? "management-secret",
+        enabled: overrides.enabled ?? true,
+      },
+    },
+  });
+
   it.each([
-    { name: "unset", env: {}, expected: false },
-    { name: "empty", env: { T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: "" }, expected: false },
+    { name: "unset", env: {}, settings: matchingSettings(), expected: false },
+    {
+      name: "empty",
+      env: { T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: "" },
+      settings: matchingSettings(),
+      expected: false,
+    },
     {
       name: "whitespace only",
       env: { T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: " ,  " },
+      settings: matchingSettings(),
       expected: false,
     },
-    { name: "non-URL value", env: { T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: "1" }, expected: false },
-    { name: "wildcard", env: { T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: "*" }, expected: false },
+    {
+      name: "non-URL value",
+      env: { T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: "1" },
+      settings: matchingSettings(),
+      expected: false,
+    },
+    {
+      name: "wildcard",
+      env: { T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: "*" },
+      settings: matchingSettings(),
+      expected: false,
+    },
     {
       name: "non-HTTP scheme",
       env: { T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: "ftp://snapshot.test:8317" },
+      settings: matchingSettings("ftp://snapshot.test:8317"),
       expected: false,
     },
     {
-      name: "single HTTP hub URL",
+      name: "single HTTP hub URL with no configured source",
       env: { T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: "http://snapshot.test:8317" },
+      settings: { usageLimitSources: {} },
+      expected: false,
+    },
+    {
+      name: "single HTTP hub URL with disabled CLIProxy source",
+      env: { T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: "http://snapshot.test:8317" },
+      settings: matchingSettings(snapshotHub.url, { enabled: false }),
+      expected: false,
+    },
+    {
+      name: "single HTTP hub URL with HTTP source",
+      env: { T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: "http://snapshot.test:8317" },
+      settings: matchingSettings(snapshotHub.url, { kind: "http" }),
+      expected: false,
+    },
+    {
+      name: "single HTTP hub URL with blank managementKey",
+      env: { T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: "http://snapshot.test:8317" },
+      settings: matchingSettings(snapshotHub.url, { managementKey: "" }),
+      expected: false,
+    },
+    {
+      name: "single HTTP hub URL with unmatched CLIProxy URL",
+      env: { T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: "http://snapshot.test:8317" },
+      settings: matchingSettings(passthroughHub.url),
+      expected: false,
+    },
+    {
+      name: "single HTTP hub URL with matching CLIProxy source",
+      env: { T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: "http://snapshot.test:8317" },
+      settings: matchingSettings(),
       expected: true,
     },
     {
-      name: "HTTPS management URL",
+      name: "HTTPS management URL normalized against base CLIProxy source",
       env: { T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: "https://snapshot.test/management.html" },
+      settings: matchingSettings("https://snapshot.test"),
       expected: true,
     },
     {
-      name: "comma-separated list with valid entry",
+      name: "secret reference managementKey",
+      env: { T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: "http://snapshot.test:8317" },
+      settings: matchingSettings(snapshotHub.url, {
+        managementKey: { provider: SecretProviderId.make("vault"), reference: "cliproxy/key" },
+      }),
+      expected: true,
+    },
+    {
+      name: "comma-separated list with valid matching entry",
       env: {
         T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: " , not-a-url , http://snapshot.test:8317/team/ ",
       },
+      settings: matchingSettings("http://snapshot.test:8317/team"),
       expected: true,
     },
-  ])("hasAntigravityUsageHub returns $expected when allow-list is $name", ({ env, expected }) => {
-    expect(hasAntigravityUsageHub(env)).toBe(expected);
-  });
+  ])(
+    "hasAntigravityUsageHub returns $expected when allow-list is $name",
+    ({ env, settings, expected }) => {
+      expect(hasAntigravityUsageHub(env, settings)).toBe(expected);
+    },
+  );
   it.effect.each([
     { name: "unset", env: {} },
     { name: "non-URL value", env: { T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: "1" } },

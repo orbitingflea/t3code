@@ -217,6 +217,7 @@ interface AntigravityProviderOptions {
   >;
   readonly supportsTextGeneration: Effect.Effect<boolean>;
   readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
+  readonly shouldProbeUsage?: Effect.Effect<boolean>;
   readonly clearUsage?: Effect.Effect<void>;
   readonly resolveMaintenance?: Effect.Effect<ProviderMaintenanceCapabilities>;
   /** Republishes the snapshot when something `stampIdentity` reads besides the draft changes. */
@@ -338,14 +339,23 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const scope = yield* Effect.scope;
   let lastUsageReadAt: number | undefined;
   const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* (throttled = false) {
-    if (!options.probeUsage || (yield* PublishingUsage)) return;
+    if (!options.probeUsage || (yield* PublishingUsage)) return false;
+    if (options.shouldProbeUsage && !(yield* options.shouldProbeUsage)) {
+      lastUsageReadAt = undefined;
+      yield* FiberHandle.clear(usageRead);
+      return yield* SubscriptionRef.modify(metadata, (state) => {
+        if (state.draft.usageLimits === undefined) return [false, state] as const;
+        const { usageLimits: _cleared, ...draft } = state.draft;
+        return [true, { ...state, draft }] as const;
+      });
+    }
     const now = yield* Clock.currentTimeMillis;
     if (
       throttled &&
       lastUsageReadAt !== undefined &&
       now - lastUsageReadAt < USAGE_REFRESH_INTERVAL_MS
     ) {
-      return;
+      return false;
     }
     lastUsageReadAt = now;
     yield* FiberHandle.run(
@@ -376,6 +386,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       // Store the fiber before it runs, so a sign-out during the read can interrupt it.
       { onlyIfMissing: true, startImmediately: false },
     );
+    return false;
   });
   const resetUsage = Effect.gen(function* () {
     lastUsageReadAt = undefined;
@@ -470,7 +481,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const stored = deferFailure && state.draft.status === "ready" ? state : checked;
       return [checked, stored === state ? Option.none() : Option.some(stored)];
     });
-    if (initialized !== undefined) yield* refreshUsage(true);
+    if (initialized !== undefined && (yield* refreshUsage(true))) return yield* getSnapshot;
     return yield* options.stampIdentity(next.draft);
   });
 
@@ -578,7 +589,17 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       return [draft.supportedRuntimeModes, next] as const;
     });
     yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
-    if (!before.draft.usageLimits || before.draft.usageLimits.unavailable) yield* refreshUsage();
+    if (
+      (!before.draft.usageLimits || before.draft.usageLimits.unavailable) &&
+      (yield* refreshUsage())
+    ) {
+      yield* Deferred.await(republish).pipe(
+        Effect.flatten,
+        Effect.provideService(PublishingUsage, true),
+        Effect.ignoreCause({ log: true }),
+        Effect.forkIn(scope),
+      );
+    }
   });
 
   const onConfigOptionsUpdated = Effect.fn("AntigravityProvider.onConfigOptionsUpdated")(function* (
