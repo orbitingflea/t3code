@@ -6422,11 +6422,20 @@ describe("AcpAdapterV2", () => {
         flavor: {
           driver: ACP_TEST_DRIVER,
           capabilities: AcpProviderCapabilitiesV2,
-          readAccount: Effect.sync(() => account),
           makeRuntime: (runtimeInput) =>
-            Effect.sync(() => {
+            Effect.gen(function* () {
               runtimeInputs.push(runtimeInput);
-            }).pipe(Effect.andThen(baseMakeRuntime(runtimeInput))),
+              const baseline = account;
+              const inner = yield* baseMakeRuntime(runtimeInput);
+              return {
+                ...inner,
+                accountChanged: Effect.sync(
+                  () =>
+                    Option.isSome(account) &&
+                    (Option.isNone(baseline) || account.value !== baseline.value),
+                ),
+              };
+            }),
         },
         selfInvocation,
       });
@@ -6517,6 +6526,94 @@ describe("AcpAdapterV2", () => {
       account = Option.none();
       assert.isFalse(yield* accountChanged!, "unreadable");
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live(
+    "re-probes the replacement runtime when a swap commits during an in-flight accountChanged read",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        const firstProbeStarted = yield* Deferred.make<void>();
+        const releaseFirstProbe = yield* Deferred.make<void>();
+        const probedOrdinals: Array<number> = [];
+        let runtimeOrdinalSeen = 0;
+        const baseMakeRuntime = makeMockRuntime({
+          childProcessSpawner,
+          mockAgentPath,
+          environment: (runtimeOrdinal) => {
+            runtimeOrdinalSeen = runtimeOrdinal;
+            return {};
+          },
+        });
+        const instanceId = ProviderInstanceId.make("acp-test-account-swap-reprobe");
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            makeRuntime: (runtimeInput) =>
+              Effect.gen(function* () {
+                const inner = yield* baseMakeRuntime(runtimeInput);
+                const ordinal = runtimeOrdinalSeen;
+                return {
+                  ...inner,
+                  accountChanged:
+                    ordinal === 1
+                      ? Effect.gen(function* () {
+                          probedOrdinals.push(1);
+                          yield* Deferred.succeed(firstProbeStarted, undefined);
+                          yield* Deferred.await(releaseFirstProbe);
+                          return true;
+                        })
+                      : Effect.sync(() => {
+                          probedOrdinals.push(ordinal);
+                          return false;
+                        }),
+                };
+              }),
+          },
+          selfInvocation,
+        });
+        const threadId = ThreadId.make("thread-acp-account-swap-reprobe");
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-account-swap-reprobe"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.isDefined(runtime.accountChanged);
+
+        const probeFiber = yield* Effect.forkChild(runtime.accountChanged!);
+        yield* Deferred.await(firstProbeStarted);
+
+        yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+          existingProviderThread: { ...providerThread, nativeThreadRef: null },
+          forceNewNativeThread: true,
+        });
+        yield* Deferred.succeed(releaseFirstProbe, undefined);
+
+        assert.isFalse(
+          yield* Fiber.join(probeFiber),
+          "stale runtime 1 result discarded for runtime 2",
+        );
+        assert.deepEqual(probedOrdinals, [1, 2]);
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.live("clears the launch step once a replacement session replaces a terminated agent", () =>

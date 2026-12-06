@@ -22,7 +22,6 @@ import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server
 import {
   bindAntigravityRuntimeState,
   profileAntigravityRuntimeState,
-  readAntigravityAccount,
   readAntigravityRuntimeState,
   writeAntigravitySessionState,
   type AntigravityRuntimeState,
@@ -273,7 +272,6 @@ export function makeAntigravityAcpAdapterFlavor(
     deferMcpTools: "proxy",
     sessionCarriesPullRequestLinking: antigravityAppendsSystemPrompt,
     makeRuntime,
-    readAccount: readAntigravityAccount(runtimeState, options),
     buildAttachmentPrompt: ({ text, attachments, resolveAttachmentPath, promptCapabilities }) =>
       buildAntigravityPrompt({
         input: text,

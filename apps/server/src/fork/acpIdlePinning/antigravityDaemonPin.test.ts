@@ -65,7 +65,6 @@ const withoutProfileHooks = ({
   readSubagentTranscript: _readSubagentTranscript,
   hasPendingReply: _hasPendingReply,
   executedModel: _executedModel,
-  readAccount: _readAccount,
   ...profileless
 }: AcpAdapterV2Flavor): AcpAdapterV2Flavor => profileless;
 

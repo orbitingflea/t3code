@@ -4,7 +4,6 @@ import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -25,7 +24,6 @@ export interface AntigravityRuntimeState {
   readonly runtime: "managed" | "cli";
   readonly root: string;
   readonly appFolder: AntigravityAppFolder;
-  readonly tokenFile: string;
 }
 
 const runtimeStates = new WeakMap<object, AntigravityRuntimeState>();
@@ -109,7 +107,6 @@ export const profileAntigravityRuntimeState = (
   runtime: "managed",
   root: profileDirectory,
   appFolder: "antigravity-acp",
-  tokenFile: "acp_token.json",
 });
 
 /** An `agy` outside T3's managed releases; a managed release keeps its state in the profile. */
@@ -129,7 +126,6 @@ export function antigravityRuntimeState(
         runtime: "cli",
         root: input.path.join(input.userHome, ".gemini"),
         appFolder: "antigravity-cli",
-        tokenFile: "antigravity-oauth-token",
       }
     : profileAntigravityRuntimeState(input.profileDirectory);
 }
@@ -170,37 +166,59 @@ export const antigravityRuntimeStateOf = (options: {
 }) =>
   options.runtimeState ?? Effect.succeed(profileAntigravityRuntimeState(options.profileDirectory));
 
-const antigravityTokenPath = (state: AntigravityRuntimeState, path: Path.Path) =>
-  path.join(state.root, state.appFolder, state.tokenFile);
+export const ANTIGRAVITY_CLI_TOKEN_FILE = "antigravity-oauth-token";
 
-const RefreshToken = Schema.Struct({ refresh_token: Schema.NonEmptyString });
-const decodeRefreshToken = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Union([RefreshToken, Schema.Struct({ token: RefreshToken })])),
+export interface AntigravityCliAccount {
+  readonly key: string;
+  readonly email: string | null;
+}
+
+const FlatToken = Schema.Struct({
+  refresh_token: Schema.NonEmptyString,
+  id_token_email: Schema.optional(Schema.Unknown),
+});
+const NestedToken = Schema.Struct({
+  token: Schema.Struct({ refresh_token: Schema.NonEmptyString }),
+  id_token_email: Schema.optional(Schema.Unknown),
+});
+const decodeCliToken = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Union([FlatToken, NestedToken])),
 );
 
-// A new process may rewrite project_id after onboarding; the refresh token alone names the login.
-export const readAntigravityAccount = Effect.fn("AntigravityAdapterV2.readAccount")(function* (
-  runtimeState: Effect.Effect<AntigravityRuntimeState>,
-  services: {
-    readonly digest: Digest.Digest["Service"];
-    readonly fileSystem: FileSystem.FileSystem;
-    readonly path: Path.Path;
+export const readAntigravityCliAccount = Effect.fn("readAntigravityCliAccount")(
+  function* (
+    tokenPath: string,
+    services: {
+      readonly digest: Digest.Digest["Service"];
+      readonly fileSystem: FileSystem.FileSystem;
+    },
+  ) {
+    const raw = yield* services.fileSystem.readFileString(tokenPath);
+    const parsed = yield* decodeCliToken(raw);
+    const refreshToken =
+      "refresh_token" in parsed ? parsed.refresh_token : parsed.token.refresh_token;
+    const key = yield* services.digest.digestHex(
+      Digest.sha256,
+      new TextEncoder().encode(refreshToken),
+    );
+    const email =
+      typeof parsed.id_token_email === "string" && parsed.id_token_email.trim().length > 0
+        ? parsed.id_token_email.trim().toLowerCase()
+        : null;
+    return { key, email } satisfies AntigravityCliAccount;
   },
-) {
-  const state = yield* runtimeState;
-  const login = Option.flatMap(
-    yield* services.fileSystem
-      .readFileString(antigravityTokenPath(state, services.path))
-      .pipe(Effect.option),
-    decodeRefreshToken,
-  );
-  if (Option.isNone(login)) return Option.none<string>();
-  const { refresh_token } = "token" in login.value ? login.value.token : login.value;
-  const digest = yield* services.digest
-    .digest(Digest.sha256, new TextEncoder().encode(refresh_token))
-    .pipe(Effect.option);
-  return Option.map(digest, Hex.encode);
-});
+  Effect.orElseSucceed((): AntigravityCliAccount | null => null),
+);
+
+export function isAntigravityAccountChanged(
+  baseline: AntigravityCliAccount | null,
+  current: AntigravityCliAccount | null,
+): boolean {
+  if (current === null) return false;
+  if (baseline === null) return true;
+  if (current.key === baseline.key) return false;
+  return baseline.email === null || current.email !== baseline.email;
+}
 
 const isNativeSessionId = Schema.is(Schema.String.check(Schema.isUUID(4)));
 

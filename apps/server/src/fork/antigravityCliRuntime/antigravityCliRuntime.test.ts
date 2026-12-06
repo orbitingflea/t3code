@@ -10,7 +10,6 @@ import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import type * as EffectAcpSchema from "effect-acp/compat";
@@ -18,9 +17,12 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import { makeAntigravityAcpAdapterFlavor } from "../../orchestration-v2/Adapters/AntigravityAdapterV2.ts";
 import { antigravitySessionMeta } from "../../provider/acp/AntigravityAcpSupport.ts";
 import {
+  ANTIGRAVITY_CLI_TOKEN_FILE,
   antigravityRuntimeState,
   bindAntigravityRuntimeState,
+  isAntigravityAccountChanged,
   profileAntigravityRuntimeState,
+  readAntigravityCliAccount,
   readAntigravityRuntimeState,
   readAntigravitySessionState,
   withUserAgyState,
@@ -51,7 +53,6 @@ const cliRuntimeState = (path: Path.Path, userHome: string) =>
     runtime: "cli" as const,
     root: path.join(userHome, ".gemini"),
     appFolder: "antigravity-cli" as const,
-    tokenFile: "antigravity-oauth-token",
   });
 
 const ERROR_MESSAGE = 17;
@@ -282,49 +283,136 @@ describe("Antigravity CLI runtime", () => {
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
-  it.effect("keys the CLI account by the refresh token in the CLI's own login file", () =>
+  it.effect("reads CLI account key and email with flat-first union precedence", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+      const digest = yield* Digest.Digest;
       const userHome = yield* fileSystem.makeTempDirectoryScoped();
-      const options = {
-        ...baseOptions,
-        runtimeState: cliRuntimeState(path, userHome),
-        digest: yield* Digest.Digest,
-        fileSystem,
-        path,
-      };
-      const { readAccount } = makeAntigravityAcpAdapterFlavor(options);
-      assert.isDefined(readAccount);
       const tokenPath = path.join(
         userHome,
         ".gemini",
         "antigravity-cli",
-        "antigravity-oauth-token",
+        ANTIGRAVITY_CLI_TOKEN_FILE,
       );
       yield* fileSystem.makeDirectory(path.dirname(tokenPath), { recursive: true });
-      const writeLogin = (token: { access_token: string; refresh_token: string }) =>
-        fileSystem.writeFileString(
-          tokenPath,
-          JSON.stringify({
-            token: { ...token, token_type: "Bearer", expiry: "2030-01-01T00:00:00Z" },
-            auth_method: "oauth",
-            id_token_email: "user@example.com",
-          }),
-        );
+      const read = () => readAntigravityCliAccount(tokenPath, { digest, fileSystem });
 
-      assert.isTrue(Option.isNone(yield* readAccount!), "missing");
-      yield* writeLogin({ access_token: "access-1", refresh_token: "refresh-a" });
-      const first = yield* readAccount!;
-      assert.match(Option.getOrUndefined(first) ?? "none", /^[0-9a-f]{64}$/);
-      yield* writeLogin({ access_token: "access-2", refresh_token: "refresh-a" });
-      assert.deepEqual(yield* readAccount!, first, "access token refresh");
-      yield* writeLogin({ access_token: "access-2", refresh_token: "refresh-b" });
-      const second = yield* readAccount!;
-      assert.isTrue(Option.isSome(second));
-      assert.notDeepEqual(second, first, "another login");
+      assert.isNull(yield* read(), "missing");
+
+      yield* fileSystem.writeFileString(
+        tokenPath,
+        JSON.stringify({
+          token: {
+            access_token: "access-1",
+            refresh_token: "refresh-a",
+            token_type: "Bearer",
+            expiry: "2030-01-01T00:00:00Z",
+          },
+          auth_method: "oauth",
+          id_token_email: " Alice@Example.COM ",
+        }),
+      );
+      const first = yield* read();
+      assert.isNotNull(first);
+      assert.match(first!.key, /^[0-9a-f]{64}$/);
+      assert.equal(first!.email, "alice@example.com");
+
+      yield* fileSystem.writeFileString(
+        tokenPath,
+        JSON.stringify({
+          token: {
+            access_token: "access-2",
+            refresh_token: "refresh-a",
+            token_type: "Bearer",
+            expiry: "2031-01-01T00:00:00Z",
+          },
+          auth_method: "oauth",
+          id_token_email: "alice@example.com",
+        }),
+      );
+      assert.deepEqual(yield* read(), first, "access token refresh");
+
+      // Flat token format and flat-first precedence when both fields are present.
+      yield* fileSystem.writeFileString(
+        tokenPath,
+        JSON.stringify({
+          refresh_token: "refresh-a",
+          token: { refresh_token: "refresh-b" },
+        }),
+      );
+      assert.deepEqual(yield* read(), { key: first!.key, email: null }, "flat wins over nested");
+
+      yield* fileSystem.writeFileString(
+        tokenPath,
+        JSON.stringify({
+          refresh_token: "",
+          token: { refresh_token: "refresh-b" },
+          id_token_email: null,
+        }),
+      );
+      const second = yield* read();
+      assert.isNotNull(second);
+      assert.notEqual(second!.key, first!.key, "empty flat falls back to nested");
+      assert.isNull(second!.email, "null email");
+
+      yield* fileSystem.writeFileString(
+        tokenPath,
+        JSON.stringify({ refresh_token: "refresh-b", id_token_email: "   " }),
+      );
+      assert.deepEqual(yield* read(), { key: second!.key, email: null }, "blank email");
+
+      yield* fileSystem.writeFileString(tokenPath, "{");
+      assert.isNull(yield* read(), "malformed JSON");
+
+      yield* fileSystem.writeFileString(tokenPath, JSON.stringify({ refresh_token: "" }));
+      assert.isNull(yield* read(), "empty refresh token");
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
+
+  it("detects clean CLI account switches while rejecting mixed pairs and unreadable states", () => {
+    const a = { key: "key-a", email: "a@example.com" };
+    const b = { key: "key-b", email: "b@example.com" };
+    const aFlat = { key: "key-a", email: null };
+    const bFlat = { key: "key-b", email: null };
+
+    assert.isTrue(isAntigravityAccountChanged(a, b), "clean A -> B");
+    assert.isTrue(isAntigravityAccountChanged(b, a), "clean B -> A");
+    assert.isFalse(isAntigravityAccountChanged(a, a), "same account");
+    assert.isFalse(isAntigravityAccountChanged(a, null), "logout / unreadable");
+
+    // Two-account mixed-pair refresh clobber and two-step sign-in intermediates.
+    assert.isFalse(
+      isAntigravityAccountChanged(b, { key: "key-a", email: "b@example.com" }),
+      "clobber shares email",
+    );
+    assert.isFalse(
+      isAntigravityAccountChanged(a, { key: "key-a", email: "b@example.com" }),
+      "clobber shares key",
+    );
+    assert.isFalse(
+      isAntigravityAccountChanged(a, { key: "key-b", email: "a@example.com" }),
+      "two-step intermediate shares email",
+    );
+    assert.isFalse(
+      isAntigravityAccountChanged(a, { key: "key-a2", email: "a@example.com" }),
+      "same-email re-login trade-off",
+    );
+    assert.isTrue(
+      isAntigravityAccountChanged(a, { key: "key-a2", email: "b@example.com" }),
+      "3-way mixed file",
+    );
+
+    // Email-less / flat compatibility.
+    assert.isFalse(isAntigravityAccountChanged(aFlat, aFlat), "flat unchanged");
+    assert.isTrue(isAntigravityAccountChanged(aFlat, bFlat), "flat -> flat switch");
+    assert.isTrue(isAntigravityAccountChanged(aFlat, b), "flat -> nested switch");
+    assert.isTrue(isAntigravityAccountChanged(a, bFlat), "nested -> flat switch");
+
+    // Null baseline signal.
+    assert.isFalse(isAntigravityAccountChanged(null, null), "null -> null");
+    assert.isTrue(isAntigravityAccountChanged(null, a), "null -> valid credentials");
+  });
 
   it("knows a T3 MCP call by the title that the CLI sends", () => {
     const { normalizeToolCall } = makeAntigravityAcpAdapterFlavor(baseOptions);
@@ -421,7 +509,6 @@ describe("Antigravity CLI runtime", () => {
           runtime: "cli" as const,
           root: path.join(stateDir, "custom-home", ".gemini"),
           appFolder: "antigravity-cli" as const,
-          tokenFile: "antigravity-oauth-token",
         };
         assert.isUndefined(readAntigravityRuntimeState(undefined));
         assert.isUndefined(readAntigravityRuntimeState(runtime));
@@ -480,7 +567,6 @@ describe("Antigravity CLI runtime", () => {
           runtime: "cli" as const,
           root: path.join(customHome, ".gemini"),
           appFolder: "antigravity-cli" as const,
-          tokenFile: "antigravity-oauth-token",
         };
         const textGeneration = yield* makeAntigravityTextGeneration({
           profileDirectory: path.join(userHome, "profile-unused"),

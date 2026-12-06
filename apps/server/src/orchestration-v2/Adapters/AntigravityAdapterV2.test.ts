@@ -82,7 +82,6 @@ const withoutProfileHooks = ({
   readSubagentTranscript: _readSubagentTranscript,
   hasPendingReply: _hasPendingReply,
   executedModel: _executedModel,
-  readAccount: _readAccount,
   ...profileless
 }: AcpAdapterV2Flavor): AcpAdapterV2Flavor => profileless;
 
@@ -195,43 +194,6 @@ describe("AntigravityAdapterV2 flavor", () => {
       outcome: { outcome: "selected", optionId: "opt-dev" },
     });
   });
-
-  it.effect("keys the account by the refresh token alone and reads a bad token file as none", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const profileDirectory = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-antigravity-account-",
-      });
-      const { readAccount } = makeAntigravityAcpAdapterFlavor({
-        ...flavorOptions,
-        profileDirectory,
-        digest: yield* Digest.Digest,
-        fileSystem,
-        path,
-      });
-      assert.isDefined(readAccount);
-      assert.isTrue(Option.isNone(yield* readAccount!), "missing");
-      const tokenPath = path.join(profileDirectory, "antigravity-acp", "acp_token.json");
-      yield* fileSystem.makeDirectory(path.dirname(tokenPath));
-      const writeToken = (fields: { refresh_token: string; project_id?: string }) =>
-        fileSystem.writeFileString(
-          tokenPath,
-          JSON.stringify({ client_id: "client", client_secret: "secret", ...fields }),
-        );
-      yield* writeToken({ refresh_token: "refresh-a" });
-      const first = yield* readAccount!;
-      assert.match(Option.getOrThrow(first), /^[0-9a-f]{64}$/);
-      yield* writeToken({ refresh_token: "refresh-a", project_id: "project-1" });
-      assert.deepEqual(yield* readAccount!, first, "project_id rewrite");
-      yield* writeToken({ refresh_token: "refresh-b", project_id: "project-1" });
-      const second = yield* readAccount!;
-      assert.isTrue(Option.isSome(second));
-      assert.notDeepEqual(second, first, "another login");
-      yield* fileSystem.writeFileString(tokenPath, "{");
-      assert.isTrue(Option.isNone(yield* readAccount!), "malformed");
-    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-  );
 
   it("shows each ask_question question as the question body, not the generic form message", () => {
     // agy's ask_question puts each question in its field's title, with no description,
@@ -5543,7 +5505,6 @@ describe("AntigravityAdapterV2 failed edits", () => {
           runtime: "cli" as const,
           root: cliRoot,
           appFolder: "antigravity-cli" as const,
-          tokenFile: "antigravity-oauth-token",
         };
 
         // Populate CLI conversations + brain files so every hook proves it read from boundState.

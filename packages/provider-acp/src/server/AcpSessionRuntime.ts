@@ -1239,6 +1239,7 @@ export class AcpSessionRuntime extends Context.Service<
       method: string,
       payload: unknown,
     ) => Effect.Effect<void, EffectAcpErrors.AcpError>;
+    readonly accountChanged?: Effect.Effect<boolean>;
   }
 >()("@t3tools/provider-acp/server/AcpSessionRuntime") {}
 
