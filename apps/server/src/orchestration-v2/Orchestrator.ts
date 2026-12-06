@@ -4205,8 +4205,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // An interrupted or cancelled wake disposes only the results it carried. The cohort stays
     // open, and its delivery stays the wake's, so the wake's terminal reserves any sibling's result.
     readonly interruptedWakeTaskIds?: ReadonlyArray<NodeId>;
-    // Keeps the cohort's delivery while its wake is still queued. Those tasks already finished, so
-    // the wake still delivers their results; other undelivered tasks are still disposed.
+    // Keeps the cohort's delivery while its wake is reserved or still queued. Those tasks already
+    // finished, so the wake still delivers their results; other undelivered tasks are still disposed.
     readonly keepQueuedDelivery?: boolean;
   }) {
     const parentRun = input.projection.runs.find((candidate) => candidate.id === input.parentRunId);
@@ -4237,8 +4237,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : []),
       ...(input.keepQueuedDelivery === true &&
       cohort?.disposition === "open" &&
-      deliveryRun?.status === "queued"
-        ? cohort.delivery!.taskIds
+      cohort.delivery != null &&
+      (deliveryRun === undefined || deliveryRun.status === "queued")
+        ? cohort.delivery.taskIds
         : []),
     ]);
     const nextCohort =
