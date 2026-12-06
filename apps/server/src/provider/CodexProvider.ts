@@ -57,8 +57,14 @@ import {
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import {
+  EXTERNAL_LAUNCH_HOOK_AUTH,
+  LaunchHookSessionContext,
+  applyLaunchHookCodexEnvironment,
+  applyLaunchHookCommand,
   checkCodexProviderStatusWithLaunchHook,
   isLaunchHookEnabled,
+  launchHookIsolatedProbeEnvironment,
+  runWithEphemeralLaunchHookSession,
 } from "../fork/launchHook/launchHook.ts";
 import {
   codexRateLimitsFailureMessage,
@@ -162,6 +168,20 @@ const CODEX_PRESENTATION = {
   showInteractionModeToggle: true,
   reportsContextWindow: true,
 } as const;
+
+const CODEX_SLASH_COMMANDS = [
+  COMPACT_SLASH_COMMAND,
+  {
+    name: "goal",
+    description: "Set a goal Codex keeps working toward until it is done",
+    input: { hint: "Objective, or pause, resume, clear" },
+  },
+  {
+    name: "feedback",
+    description: "Send this thread and Codex logs to OpenAI",
+    input: { hint: "Describe the issue (optional)" },
+  },
+] as const;
 
 export interface CodexAppServerProviderSnapshot {
   readonly account: CodexSchema.V2GetAccountResponse;
@@ -655,20 +675,44 @@ export const withCodexAppServerClient = Effect.fn("withCodexAppServerClient")(fu
   readonly environment?: NodeJS.ProcessEnv | undefined;
 }) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const environment = yield* codexProcessEnvironment(input);
-  const spawnCommand = yield* resolveSpawnCommand(
-    input.binaryPath,
-    yield* resolveCodexAppServerArgs(input),
-    { env: environment, extendEnv: true },
+  const launchHookSession = yield* LaunchHookSessionContext;
+  const environment =
+    launchHookSession !== undefined
+      ? applyLaunchHookCodexEnvironment(
+          codexAppServerEnvironment(input.environment),
+          launchHookSession,
+        )
+      : yield* codexProcessEnvironment(input);
+  const appServerArgs = yield* resolveCodexAppServerArgs(
+    launchHookSession !== undefined
+      ? {
+          binaryPath: input.binaryPath,
+          launchArgs: input.launchArgs,
+          cwd: input.cwd,
+          environment: launchHookIsolatedProbeEnvironment(
+            "codex",
+            input.environment ?? process.env,
+          ),
+        }
+      : input,
   );
+  const spawnCommand = yield* resolveSpawnCommand(input.binaryPath, appServerArgs, {
+    env: environment,
+    extendEnv: true,
+  });
+  const hooked = applyLaunchHookCommand({
+    command: spawnCommand.command,
+    args: spawnCommand.args,
+    session: launchHookSession,
+  });
   const child = yield* spawner
     .spawn(
-      ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+      ChildProcess.make(hooked.command, hooked.args, {
         cwd: input.cwd,
         env: environment,
         extendEnv: true,
         forceKillAfter: CODEX_APP_SERVER_PROBE_FORCE_KILL_AFTER,
-        shell: spawnCommand.shell,
+        shell: hooked.command === spawnCommand.command ? spawnCommand.shell : false,
       }),
     )
     .pipe(
@@ -750,11 +794,13 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
 }) {
   const spawnedAtMs = DateTime.toEpochMillis(yield* DateTime.now);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const launchHookSession = yield* LaunchHookSessionContext;
   const processScope = yield* Scope.make();
   let pid: number | undefined;
-  // Returning the snapshot must not wait for Codex's own startup work.
+  // Returning the snapshot must not wait for Codex's own startup work, except under an ephemeral
+  // launch-hook lease which must stop the child process before releasing the lease.
   yield* Effect.addFinalizer(() =>
-    pid === undefined
+    pid === undefined || launchHookSession !== undefined
       ? Scope.close(processScope, Exit.void)
       : stopCodexAfterStartupWork(pid, processScope).pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -787,7 +833,7 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
       accountResponse.account?.type === "chatgpt"
         ? requestCodexChatGptModels({
             client,
-            codexHome: initialize.codexHome,
+            codexHome: launchHookSession?.hostConfigDir ?? initialize.codexHome,
             spawnedAtMs,
             deadlineMs,
           })
@@ -1214,26 +1260,62 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
   }
 
   if (isLaunchHookEnabled(resolvedEnvironment)) {
-    return yield* checkCodexProviderStatusWithLaunchHook({
+    const versionDraft = yield* checkCodexProviderStatusWithLaunchHook({
       codexSettings,
       environment: resolvedEnvironment,
       checkedAt,
       presentation: CODEX_PRESENTATION,
       models: emptyModels,
-      slashCommands: [
-        COMPACT_SLASH_COMMAND,
-        {
-          name: "goal",
-          description: "Set a goal Codex keeps working toward until it is done",
-          input: { hint: "Objective, or pause, resume, clear" },
-        },
-        {
-          name: "feedback",
-          description: "Send this thread and Codex logs to OpenAI",
-          input: { hint: "Describe the issue (optional)" },
-        },
-      ],
+      slashCommands: CODEX_SLASH_COMMANDS,
       managedAuth,
+    });
+    if (versionDraft.status !== "ready") {
+      return versionDraft;
+    }
+    const probeTimeoutMs = resolveProviderProbeTimeoutMs(
+      "codex",
+      CODEX_AUTH_PROBE_TIMEOUT_MS,
+      resolvedEnvironment,
+    );
+    const liveProbeResult = yield* runWithEphemeralLaunchHookSession({
+      provider: "codex",
+      cwd: process.cwd(),
+      env: resolvedEnvironment,
+      timeoutMs: probeTimeoutMs,
+      run: () =>
+        probe({
+          probeTimeoutMs,
+          binaryPath: codexSettings.binaryPath,
+          launchArgs: resolveCodexLaunchArgs(codexSettings.launchArgs, resolvedEnvironment),
+          cwd: process.cwd(),
+          environment: resolvedEnvironment,
+          skipNativeUsage: true,
+        }),
+    });
+    if (liveProbeResult?.models === undefined || liveProbeResult.models.length === 0) {
+      return { ...versionDraft, modelsIncomplete: true };
+    }
+    const effectiveAuth = managedAuth ?? EXTERNAL_LAUNCH_HOOK_AUTH;
+    return buildServerProvider({
+      presentation: CODEX_PRESENTATION,
+      enabled: codexSettings.enabled,
+      checkedAt,
+      models: pipe(
+        appendCustomCodexModels(liveProbeResult.models, codexSettings.customModels),
+        applyPreferredCodexDefaultModel,
+        (models) => applyConfiguredCodexServiceTier(models, liveProbeResult.serviceTier),
+        (models) => applyConfiguredCodexCyberAccess(models, liveProbeResult),
+      ),
+      skills: liveProbeResult.skills,
+      slashCommands: CODEX_SLASH_COMMANDS,
+      probe: {
+        installed: true,
+        version: liveProbeResult.version ?? versionDraft.version,
+        status: "ready",
+        auth: liveProbeResult.endpoint
+          ? { ...effectiveAuth, endpoint: liveProbeResult.endpoint }
+          : effectiveAuth,
+      },
     });
   }
 
@@ -1344,19 +1426,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
       (models) => applyConfiguredCodexCyberAccess(models, snapshot),
     ),
     skills: snapshot.skills,
-    slashCommands: [
-      COMPACT_SLASH_COMMAND,
-      {
-        name: "goal",
-        description: "Set a goal Codex keeps working toward until it is done",
-        input: { hint: "Objective, or pause, resume, clear" },
-      },
-      {
-        name: "feedback",
-        description: "Send this thread and Codex logs to OpenAI",
-        input: { hint: "Describe the issue (optional)" },
-      },
-    ],
+    slashCommands: CODEX_SLASH_COMMANDS,
     probe: {
       installed: true,
       version: snapshot.version ?? null,
