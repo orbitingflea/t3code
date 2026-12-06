@@ -48,3 +48,15 @@ export const TERMINAL_DRAWER_BUTTON_COPY = {
   switchLabel: "Show terminal drawer button in top bar",
   searchTerms: "terminal drawer button top bar titlebar toggle show hide hidden whiteboard board",
 };
+
+export const REMOTE_OPEN_SSH_COPY = {
+  section: "Open in editor (SSH)",
+  title: "SSH host override",
+  description:
+    "SSH host, user@host:port, or ~/.ssh/config alias used by Open in VS Code in this browser. Stored only on this device.",
+  placeholder: "alias or user@host:port",
+  reset: "Clear SSH host override",
+  configureMenuItem: "Configure SSH host…",
+  activeMenuPrefix: "SSH host:",
+  searchTerms: "ssh remote open vscode editor host port alias override config",
+};

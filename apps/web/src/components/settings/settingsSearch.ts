@@ -13,6 +13,7 @@ import * as Schema from "effect/Schema";
 import { mFallback, msg, useMessages, type Msg } from "gt-react";
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { BOARD_HOST_SEARCH_ITEMS } from "../../fork/boardHostSearch";
+import { REMOTE_OPEN_SSH_SEARCH_ITEMS } from "../../fork/remoteOpenSsh/remoteOpenSshOverride";
 import { FORK_SETTING_TITLES } from "../../fork/forkCopy";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import type { MessageResolver } from "../../i18n/messages";
@@ -1093,6 +1094,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   ...KEYBINDING_SEARCH_ITEMS,
   ...BOARD_HOST_SEARCH_ITEMS,
+  ...REMOTE_OPEN_SSH_SEARCH_ITEMS,
   {
     id: "snap-shot-enabled",
     title: msg("SnapShots"),

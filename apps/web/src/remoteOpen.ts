@@ -15,6 +15,10 @@ import { Atom } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
 
 import { browserClientOs, type BrowserIdentity } from "~/connection/clientMetadata";
+import {
+  remoteOpenSshOverrideAtom,
+  resolveBrowserSshOverrideHost,
+} from "./fork/remoteOpenSsh/remoteOpenSshOverride";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isLoopbackHostname } from "~/environments/primary/target";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
@@ -25,6 +29,7 @@ export interface RemoteOpenHost {
   readonly kind: "ssh-alias" | RemoteOpenTarget["kind"];
   readonly host: string;
   readonly username?: string;
+  readonly port?: number;
 }
 
 export type RemoteOpenState =
@@ -69,6 +74,7 @@ export function resolveRemoteOpenState(input: {
   /** The environment's saved routes, preferred route first. */
   readonly routes: ReadonlyArray<ConnectionRoute>;
   readonly remoteOpenTargets: ReadonlyArray<RemoteOpenTarget> | undefined;
+  readonly browserSshOverride?: string | null;
   readonly isDesktopRenderer: boolean;
   readonly hostEnvironmentId: string | null;
 }): RemoteOpenState {
@@ -87,6 +93,11 @@ export function resolveRemoteOpenState(input: {
     }
   } else if (isDesktopLocalConnectionTarget(target)) {
     return LOCAL_EXEC;
+  }
+
+  const browserOverride = resolveBrowserSshOverrideHost(input.browserSshOverride);
+  if (browserOverride !== null) {
+    return { mode: "remote-links", host: browserOverride };
   }
 
   const sshTarget = firstSshTarget(input.routes);
@@ -118,7 +129,8 @@ function remoteOpenStatesEqual(previous: RemoteOpenState, next: RemoteOpenState)
   return (
     previous.host.kind === next.host.kind &&
     previous.host.host === next.host.host &&
-    previous.host.username === next.host.username
+    previous.host.username === next.host.username &&
+    previous.host.port === next.host.port
   );
 }
 
@@ -135,6 +147,7 @@ const remoteOpenResolutionAtom = Atom.family((environmentId: EnvironmentId) =>
         target: entry.target,
         routes: connectionRoutes(entry),
         remoteOpenTargets: presentation?.serverConfig?.remoteOpenTargets,
+        browserSshOverride: get(remoteOpenSshOverrideAtom(environmentId)),
         isDesktopRenderer: window.desktopBridge !== undefined,
         hostEnvironmentId: get(hostEnvironmentIdAtom),
       }),
