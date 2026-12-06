@@ -3,10 +3,15 @@ import type {
   OrchestrationV2ProviderFailure,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderThreadNativeMetadata,
+  ProviderDriverKind,
+  ProviderSessionId,
+  ProviderTurnId,
 } from "@t3tools/contracts";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -248,6 +253,45 @@ export interface AcpForegroundIdleHost<Turn extends AcpForegroundIdleTurnView> {
   ) => OrchestrationV2ProviderFailure | undefined;
 }
 
+export interface AcpForegroundIdleEarlyFailure {
+  readonly failure: OrchestrationV2ProviderFailure;
+  readonly threadDisposition: "reusable" | "broken";
+  readonly promptDropped: boolean;
+}
+
+export interface AcpForegroundIdlePreparedUserTurn {
+  readonly earlyFailure: AcpForegroundIdleEarlyFailure | null;
+  readonly userInputCountBeforePrompt: number | undefined;
+  readonly preSupersededIdx: number | undefined;
+}
+
+export interface AcpForegroundIdlePromptSettlementTracker {
+  readonly onSuccess: (
+    result: EffectAcpSchema.PromptResponse,
+    superseded: () => boolean,
+  ) => Effect.Effect<void>;
+  readonly onCause: (
+    cause: Cause.Cause<EffectAcpErrors.AcpError>,
+  ) => Effect.Effect<void, EffectAcpErrors.AcpError>;
+  readonly wasHandledReleased: () => boolean;
+  readonly mergeHiddenFailure: <
+    T extends {
+      readonly failure: OrchestrationV2ProviderFailure;
+      readonly threadDisposition: "reusable" | "broken";
+      readonly resumeWith?: string;
+    },
+  >(
+    outcome: T | "completed" | undefined,
+  ) =>
+    | T
+    | {
+        readonly failure: OrchestrationV2ProviderFailure;
+        readonly threadDisposition: "reusable" | "broken";
+        readonly resumeWith?: undefined;
+      }
+    | undefined;
+}
+
 export interface AcpForegroundIdleController<Turn extends AcpForegroundIdleTurnView> {
   readonly isSupported: () => boolean;
   readonly getWireState: () => ForegroundIdleWireState;
@@ -267,6 +311,36 @@ export interface AcpForegroundIdleController<Turn extends AcpForegroundIdleTurnV
     sessionId: string,
     persistedMetadata?: OrchestrationV2ProviderThreadNativeMetadata | null,
   ) => AcpPendingWakeFailure | null;
+  readonly consumePendingWakeFailureForTurnStart: (
+    sessionId: string,
+    persistedMetadata: OrchestrationV2ProviderThreadNativeMetadata | null | undefined,
+    isContinuationTurn: boolean,
+  ) => Effect.Effect<AcpForegroundIdleEarlyFailure | null>;
+  readonly finalizeSyntheticEarlyFailure: (input: {
+    readonly sessionId: string;
+    readonly turnInput: ProviderAdapter.ProviderAdapterV2TurnInput;
+    readonly earlyFailure: AcpForegroundIdleEarlyFailure;
+    readonly providerSessionId: ProviderSessionId;
+    readonly driver: ProviderDriverKind;
+    readonly deriveProviderTurnId: (nativeTurnId: string) => ProviderTurnId;
+    readonly resolveInitialMetadata: (
+      sessionId: string,
+      threadMetadata: OrchestrationV2ProviderThreadNativeMetadata | null | undefined,
+    ) => OrchestrationV2ProviderThreadNativeMetadata | null;
+    readonly resolveContextUsage: (
+      sessionId: string,
+      fallback: OrchestrationV2ProviderThread["contextUsage"],
+    ) => OrchestrationV2ProviderThread["contextUsage"];
+    readonly publishStartedTurn: (
+      turn: Turn,
+      activeProviderThread: OrchestrationV2ProviderThread,
+    ) => void;
+  }) => Effect.Effect<void>;
+  readonly tryShortCircuitResume: (
+    sessionId: string,
+    providerThread: OrchestrationV2ProviderThread,
+    providerSessionId: ProviderSessionId,
+  ) => Effect.Effect<OrchestrationV2ProviderThread | undefined>;
   readonly clearPendingWakeFailure: (sessionId: string) => void;
   readonly awaitStoppingTeardown: () => Effect.Effect<void, AcpForegroundIdleContainmentError>;
   readonly countUserInputsBeforePrompt: (
@@ -284,6 +358,16 @@ export interface AcpForegroundIdleController<Turn extends AcpForegroundIdleTurnV
         readonly threadDisposition: "reusable" | "broken";
       }
   >;
+  readonly prepareUserTurnStart: (input: {
+    readonly sessionId: string;
+    readonly runtime: AcpSessionRuntime.AcpSessionRuntime["Service"];
+    readonly isContinuationTurn: boolean;
+  }) => Effect.Effect<AcpForegroundIdlePreparedUserTurn>;
+  readonly attachStartedTurn: (
+    turn: Turn,
+    prepared: AcpForegroundIdlePreparedUserTurn,
+    isContinuationTurn: boolean,
+  ) => boolean;
   readonly registerTurn: (
     turn: Turn,
     input: {
@@ -301,6 +385,11 @@ export interface AcpForegroundIdleController<Turn extends AcpForegroundIdleTurnV
   ) => Effect.Effect<void>;
   readonly onRequestHoldExit: () => Effect.Effect<void>;
   readonly armQuietProbe: (turn: Turn) => Effect.Effect<void>;
+  readonly handleContinuationOnOpenSlot: (
+    turn: Turn,
+    attachedToOpenSlot: boolean,
+  ) => Effect.Effect<boolean>;
+  readonly clearIdleRwakeReplyOpenIfNeeded: (turn: Turn, hasDeferredWork: boolean) => void;
   readonly cancelTurnProbe: (turn: Turn) => Effect.Effect<void>;
   readonly getReleasedSlotForSequence: (turn: Turn, sequence: number) => OpenPromptSlot | undefined;
   readonly readB1OutcomeIfSuperseded: (turn: Turn) => Effect.Effect<AcpForegroundIdleOutcomeResult>;
@@ -308,6 +397,10 @@ export interface AcpForegroundIdleController<Turn extends AcpForegroundIdleTurnV
     slot: OpenPromptSlot,
     exit: Exit.Exit<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>,
   ) => Effect.Effect<void>;
+  readonly trackPromptSettlement: (
+    turn: Turn,
+    sequence: number,
+  ) => AcpForegroundIdlePromptSettlementTracker;
   readonly handleHardStopIfOpenOrStopping: () => Effect.Effect<
     boolean,
     AcpForegroundIdleContainmentError
@@ -325,7 +418,7 @@ export function stripPendingWakeFailureMetadata(
   return Object.values(rest).some((value) => value !== undefined) ? rest : null;
 }
 
-export function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnView>(
+function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnView>(
   host: AcpForegroundIdleHost<Turn>,
 ): AcpForegroundIdleController<Turn> {
   const pendingWakeFailureBySessionId = new Map<string, AcpPendingWakeFailure>();
@@ -873,7 +966,34 @@ export function createAcpForegroundIdleController<Turn extends AcpForegroundIdle
     }
   });
 
-  return {
+  const baseController: Pick<
+    AcpForegroundIdleController<Turn>,
+    | "isSupported"
+    | "getWireState"
+    | "isWireOpenOrStopping"
+    | "getOpenSlot"
+    | "isOpenRwake"
+    | "overlayProviderThread"
+    | "readPendingWakeFailure"
+    | "rememberPendingWakeFailure"
+    | "consumePendingWakeFailure"
+    | "clearPendingWakeFailure"
+    | "awaitStoppingTeardown"
+    | "countUserInputsBeforePrompt"
+    | "prepareFenceBeforeUserPrompt"
+    | "registerTurn"
+    | "onSteerCommitted"
+    | "onSessionUpdate"
+    | "onRequestHoldExit"
+    | "armQuietProbe"
+    | "cancelTurnProbe"
+    | "getReleasedSlotForSequence"
+    | "readB1OutcomeIfSuperseded"
+    | "handleReleasedPromptSettlement"
+    | "handleHardStopIfOpenOrStopping"
+    | "handleRollback"
+    | "handleSessionFinalizer"
+  > = {
     isSupported,
     getWireState: () => wireState,
     isWireOpenOrStopping: () => wireState._tag !== "Idle",
@@ -1385,4 +1505,452 @@ export function createAcpForegroundIdleController<Turn extends AcpForegroundIdle
       return true;
     }),
   };
+
+  return {
+    ...baseController,
+
+    consumePendingWakeFailureForTurnStart: Effect.fnUntraced(
+      function* (sessionId, persistedMetadata, isContinuationTurn) {
+        const consumed = baseController.consumePendingWakeFailure(sessionId, persistedMetadata);
+        if (consumed === null) return null;
+        yield* host.continuationPermit.withPermit(
+          Effect.gen(function* () {
+            yield* Ref.update(host.continuationGeneration, (value) => value + 1);
+            yield* Ref.set(host.continuationRequested, false);
+            if (isContinuationTurn) {
+              yield* Ref.set(host.wakeBuffer, []);
+              yield* host.resetWakeReports;
+            }
+          }),
+        );
+        return {
+          failure: consumed.failure,
+          threadDisposition: consumed.threadDisposition,
+          promptDropped: !isContinuationTurn,
+        };
+      },
+    ),
+
+    finalizeSyntheticEarlyFailure: Effect.fnUntraced(function* ({
+      sessionId,
+      turnInput,
+      earlyFailure,
+      providerSessionId,
+      deriveProviderTurnId,
+      resolveInitialMetadata,
+      resolveContextUsage,
+      publishStartedTurn,
+    }) {
+      const startedAt = yield* DateTime.now;
+      const nativeTurnId = `${sessionId}:turn:${turnInput.providerTurnOrdinal}`;
+      const providerTurnId = deriveProviderTurnId(nativeTurnId);
+      const completed = yield* Deferred.make<void, never>();
+      const promptWireSettled = yield* Deferred.make<void, never>();
+      const promptDispatched = yield* Deferred.make<void, never>();
+      const promptStarted = yield* Deferred.make<void, never>();
+      const foregroundIdle = yield* Deferred.make<void>();
+      const earlyContext = yield* Effect.sync(() => {
+        const initialNativeMetadata = resolveInitialMetadata(
+          sessionId,
+          turnInput.providerThread.nativeMetadata,
+        );
+        const latestContextUsage = resolveContextUsage(
+          sessionId,
+          turnInput.providerThread.contextUsage,
+        );
+        const created = {
+          input: turnInput,
+          runtime: host.getRuntime(),
+          providerTurnId,
+          nativeThreadId: sessionId,
+          nativeTurnId,
+          startedAt,
+          completed,
+          itemOrdinals: new Map(),
+          outgoingPrompt: undefined,
+          appContextOffered: undefined,
+          appContextCommittedSequence: new Map(),
+          appContextSequence: 0,
+          user: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
+          assistant: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
+          reasoning: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
+          closingAssistantSegments: [],
+          contextUsage: latestContextUsage,
+          nativeMetadata: initialNativeMetadata,
+          tools: new Map(),
+          claimedToolResults: new Map(),
+          recoveredImageChars: 0,
+          drainedToolResultKeys: new Set(),
+          blockedInputRecoveryKeys: new Set(),
+          attemptedInputRecoveryKeys: new Set(),
+          stoppedToolCallIds: new Set(),
+          toolUpdatesSkipped: new Map(),
+          toolStartedAt: new Map(),
+          subagents: new Map(),
+          subagentsBySessionId: new Map(),
+          pendingSubagentNotifications: new Map(),
+          toolCallIdsByBackgroundTaskId: new Map(),
+          backgroundCommands: new Map(),
+          persistentBackgroundTaskIds: new Set(),
+          unawaitedToolCallIds: new Set(),
+          awaitingBackgroundHydration: new Set(),
+          pendingInjectedReport: new Set(),
+          earlyInjectedReportObserved: false,
+          plans: new Map(),
+          interrupted: false,
+          interruptRequested: false,
+          finalized: false,
+          threadStateFinalized: false,
+          finalizedStatus: null,
+          deliveryBaseline: undefined,
+          promptSettled: false,
+          promptSettledStatus: null,
+          workAccepted: false,
+          promptWireSettled,
+          promptDispatched,
+          foregroundIdle,
+          promptSequence: 0,
+          outcomeResumed: false,
+          promptSentAt: null,
+          promptStarted,
+          promptUsage: undefined,
+          backgroundFinalizeGeneration: 0,
+          replyOpen: false,
+          nativePromptId: undefined,
+          lastProgressAt: 0,
+          inactivityWatchdog: undefined,
+          inactivityOutcomeCheck: undefined,
+          turnOutcomeCheck: undefined,
+        } as unknown as Turn;
+        publishStartedTurn(created, {
+          ...turnInput.providerThread,
+          providerSessionId,
+          status: "active",
+          contextUsage: latestContextUsage,
+          nativeMetadata: initialNativeMetadata,
+          updatedAt: startedAt,
+        });
+        return created;
+      });
+      yield* host.finalizeTurn(earlyContext, "failed", earlyFailure.failure, {
+        threadDisposition: earlyFailure.threadDisposition,
+        ...(earlyFailure.promptDropped ? { promptDropped: true } : {}),
+      });
+    }),
+
+    tryShortCircuitResume: Effect.fnUntraced(
+      function* (sessionId, providerThread, providerSessionId) {
+        const pending = baseController.readPendingWakeFailure(
+          sessionId,
+          providerThread.nativeMetadata,
+        );
+        if (pending === null) return undefined;
+        baseController.rememberPendingWakeFailure(sessionId, pending);
+        const now = yield* DateTime.now;
+        return {
+          ...providerThread,
+          providerSessionId,
+          status: "idle" as const,
+          updatedAt: now,
+        };
+      },
+    ),
+
+    prepareUserTurnStart: Effect.fnUntraced(function* ({ sessionId, runtime, isContinuationTurn }) {
+      if (isContinuationTurn) {
+        return {
+          earlyFailure: null,
+          userInputCountBeforePrompt: undefined,
+          preSupersededIdx: undefined,
+        };
+      }
+      const userInputCountBeforePrompt = yield* baseController.countUserInputsBeforePrompt(
+        sessionId,
+        runtime,
+      );
+      const fence = yield* baseController.prepareFenceBeforeUserPrompt({ sessionId, runtime });
+      if (fence.kind === "failed") {
+        return {
+          earlyFailure: {
+            failure: fence.failure,
+            threadDisposition: fence.threadDisposition,
+            promptDropped: true,
+          },
+          userInputCountBeforePrompt,
+          preSupersededIdx: undefined,
+        };
+      }
+      return {
+        earlyFailure: null,
+        userInputCountBeforePrompt,
+        preSupersededIdx: fence.preSupersededIdx,
+      };
+    }),
+
+    attachStartedTurn: (turn, prepared, isContinuationTurn) => {
+      const attachedToOpenSlot =
+        isContinuationTurn && baseController.getOpenSlot(turn.nativeThreadId) !== undefined;
+      baseController.registerTurn(turn, {
+        turnKind: isContinuationTurn ? "rwake" : "user",
+        expectedUserInputs:
+          prepared.userInputCountBeforePrompt === undefined
+            ? undefined
+            : prepared.userInputCountBeforePrompt + 1,
+        preSupersededIdx: prepared.preSupersededIdx,
+      });
+      return attachedToOpenSlot;
+    },
+
+    handleContinuationOnOpenSlot: Effect.fnUntraced(function* (turn, attachedToOpenSlot) {
+      if (!attachedToOpenSlot || baseController.getOpenSlot(turn.nativeThreadId) === undefined) {
+        return false;
+      }
+      yield* host.runtimeCallbackPermit.withPermit(host.reconcileOutlivingSubagents(turn));
+      if (!turn.finalized && baseController.getOpenSlot(turn.nativeThreadId) !== undefined) {
+        yield* host.runtimeCallbackPermit.withPermit(baseController.armQuietProbe(turn));
+        return true;
+      }
+      return false;
+    }),
+
+    clearIdleRwakeReplyOpenIfNeeded: (turn, hasDeferredWork) => {
+      if (
+        baseController.isSupported() &&
+        baseController.getOpenSlot(turn.nativeThreadId) === undefined &&
+        !hasDeferredWork
+      ) {
+        turn.replyOpen = false;
+      }
+    },
+
+    trackPromptSettlement: (turn, sequence) => {
+      let handledReleased = false;
+      let b1Outcome: AcpForegroundIdleOutcomeResult = { kind: "clean" };
+      return {
+        onSuccess: Effect.fnUntraced(function* (result, superseded) {
+          const releasedSlot = baseController.getReleasedSlotForSequence(turn, sequence);
+          if (releasedSlot !== undefined) {
+            handledReleased = true;
+            yield* baseController.handleReleasedPromptSettlement(
+              releasedSlot,
+              Exit.succeed(result),
+            );
+            return;
+          }
+          if (
+            !turn.interrupted &&
+            !turn.finalized &&
+            !superseded() &&
+            result.stopReason !== "cancelled" &&
+            result.stopReason !== "error"
+          ) {
+            b1Outcome = yield* baseController.readB1OutcomeIfSuperseded(turn);
+          }
+        }),
+        onCause: (cause) => {
+          const releasedSlot = baseController.getReleasedSlotForSequence(turn, sequence);
+          return releasedSlot === undefined
+            ? Effect.failCause(cause)
+            : baseController.handleReleasedPromptSettlement(releasedSlot, Exit.failCause(cause));
+        },
+        wasHandledReleased: () => handledReleased,
+        mergeHiddenFailure: (outcome) =>
+          outcome !== "completed" && outcome !== undefined
+            ? outcome
+            : b1Outcome.kind === "failed"
+              ? {
+                  failure: b1Outcome.failure,
+                  threadDisposition: b1Outcome.threadDisposition,
+                }
+              : undefined,
+      };
+    },
+  };
+}
+
+export interface AcpForegroundIdleAdapterSubagentView<Status extends string = string> {
+  readonly task: { readonly status: Status };
+}
+
+export interface AcpForegroundIdleAdapterCarryoverView<
+  Subagent extends AcpForegroundIdleAdapterSubagentView<string>,
+> {
+  readonly sessionId: string;
+  readonly subagents: ReadonlyArray<Subagent>;
+}
+
+export interface AcpForegroundIdleAdapterControllerInput<
+  Turn extends AcpForegroundIdleTurnView & {
+    readonly input: { readonly message: unknown };
+    readonly subagents: ReadonlyMap<string, Subagent>;
+  },
+  Subagent extends AcpForegroundIdleAdapterSubagentView<Status>,
+  Carryover extends AcpForegroundIdleAdapterCarryoverView<Subagent>,
+  PendingRequests extends { readonly size: number },
+  Status extends string = Subagent["task"]["status"],
+> extends Omit<
+  AcpForegroundIdleHost<Turn>,
+  | "hasOpenRequests"
+  | "clearOpenAgentRequests"
+  | "isAwaitedTool"
+  | "isDaemonTool"
+  | "isSubagentTool"
+  | "isCompactionTurn"
+  | "subagentStatuses"
+  | "hasRunningDetachedAwaitedTool"
+  | "hasRunningCarryoverSubagent"
+  | "hasActiveTurnDeferredOrOpenWork"
+  | "completeDetachedUnawaitedTools"
+  | "idleCarryoverSubagents"
+  | "terminalizeCarryoverAndIdleSubagents"
+  | "clearPersistedPendingWakeFailureInCache"
+  | "classifyPromptError"
+> {
+  readonly pendingRuntimeRequests: Ref.Ref<PendingRequests>;
+  readonly openAgentRequests: () => Set<string>;
+  readonly agentRequests: ReadonlySet<unknown>;
+  readonly detachedUnawaitedTools: Ref.Ref<ReadonlyMap<string, Turn>>;
+  readonly carryoverSubagents: Ref.Ref<Carryover | null>;
+  readonly idleOutlivingSubagents: ReadonlyMap<string, ReadonlyMap<string, Subagent>>;
+  readonly nativeMetadataBySessionId: Map<string, OrchestrationV2ProviderThreadNativeMetadata>;
+  readonly toolOutlivesPrompt?: ((tool: AcpToolCallState) => boolean) | undefined;
+  readonly toolDaemonOutlivesPrompt?: ((tool: AcpToolCallState) => boolean) | undefined;
+  readonly promptFailure?: ((cause: unknown) => OrchestrationV2ProviderFailure) | undefined;
+  readonly isSubagentTool: (tool: AcpToolCallState) => boolean;
+  readonly isCompactionMessage: (message: Turn["input"]["message"]) => boolean;
+  readonly hasDeferredBackgroundWork: (turn: Turn) => boolean;
+  readonly subagentHasPendingBackgroundWork: (subagent: Subagent) => boolean;
+  readonly subagentStatusBlocksTurnSettlement: (status: Status) => boolean;
+  readonly subagentStatusIsTerminal: (status: Status) => boolean;
+  readonly emitTool: (
+    turn: Turn,
+    tool: AcpToolCallState,
+    status: "completed",
+  ) => Effect.Effect<void>;
+  readonly projectCarryoverSubagentStatus: (
+    subagent: Subagent,
+    status: "idle" | "interrupted",
+  ) => Effect.Effect<void>;
+  readonly terminalizeCarryoverSubagents: (carryover: Carryover | null) => Effect.Effect<void>;
+  readonly stopIdleOutlivingSubagents: () => Effect.Effect<void>;
+  readonly terminalizeSubagentTools: (subagent: Subagent) => Effect.Effect<void>;
+}
+
+export function createAcpForegroundIdleAdapterController<
+  Turn extends AcpForegroundIdleTurnView & {
+    readonly input: { readonly message: unknown };
+    readonly subagents: ReadonlyMap<string, Subagent>;
+  },
+  Subagent extends AcpForegroundIdleAdapterSubagentView<Status>,
+  Carryover extends AcpForegroundIdleAdapterCarryoverView<Subagent>,
+  PendingRequests extends { readonly size: number },
+  Status extends string = Subagent["task"]["status"],
+>(
+  input: AcpForegroundIdleAdapterControllerInput<
+    Turn,
+    Subagent,
+    Carryover,
+    PendingRequests,
+    Status
+  >,
+): AcpForegroundIdleController<Turn> {
+  const isAwaitedTool = (tool: AcpToolCallState) => input.toolOutlivesPrompt?.(tool) === true;
+  const isDaemonTool = (tool: AcpToolCallState) => input.toolDaemonOutlivesPrompt?.(tool) === true;
+  return createAcpForegroundIdleController<Turn>({
+    ...input,
+    hasOpenRequests: () =>
+      Effect.map(
+        Ref.get(input.pendingRuntimeRequests),
+        (pending) =>
+          input.openAgentRequests().size > 0 || input.agentRequests.size > 0 || pending.size > 0,
+      ),
+    clearOpenAgentRequests: () => {
+      input.openAgentRequests().clear();
+    },
+    isAwaitedTool,
+    isDaemonTool,
+    isSubagentTool: input.isSubagentTool,
+    isCompactionTurn: (turn) => input.isCompactionMessage(turn.input.message),
+    subagentStatuses: (turn) =>
+      [...turn.subagents.values()].map((subagent) => subagent.task.status),
+    hasRunningDetachedAwaitedTool: (sessionId) =>
+      Ref.get(input.detachedUnawaitedTools).pipe(
+        Effect.map((detached) => {
+          for (const [toolCallId, owner] of detached) {
+            if (owner.nativeThreadId !== sessionId) continue;
+            const tool = owner.tools.get(toolCallId);
+            if (
+              tool !== undefined &&
+              input.normalizeToolStatus(tool.status) === "running" &&
+              !isDaemonTool(tool) &&
+              isAwaitedTool(tool)
+            ) {
+              return true;
+            }
+          }
+          return false;
+        }),
+      ),
+    hasRunningCarryoverSubagent: (sessionId) =>
+      Ref.get(input.carryoverSubagents).pipe(
+        Effect.map(
+          (carryover) =>
+            carryover !== null &&
+            carryover.sessionId === sessionId &&
+            carryover.subagents.some(input.subagentHasPendingBackgroundWork),
+        ),
+      ),
+    hasActiveTurnDeferredOrOpenWork: (turn) =>
+      input.hasDeferredBackgroundWork(turn) ||
+      [...turn.tools.values()].some((tool) => {
+        if (isDaemonTool(tool) || input.isSubagentTool(tool)) return false;
+        const status = input.normalizeToolStatus(tool.status);
+        return status === "pending" || status === "running" || status === "waiting";
+      }),
+    completeDetachedUnawaitedTools: Effect.fnUntraced(function* (sessionId) {
+      const detached = yield* Ref.get(input.detachedUnawaitedTools);
+      for (const [toolCallId, owner] of detached) {
+        if (owner.nativeThreadId !== sessionId) continue;
+        const tool = owner.tools.get(toolCallId);
+        const status = tool === undefined ? undefined : input.normalizeToolStatus(tool.status);
+        if (tool !== undefined && (status === "pending" || status === "running")) {
+          yield* input.emitTool(owner, { ...tool, status: "completed" }, "completed");
+        }
+      }
+    }),
+    idleCarryoverSubagents: Effect.fnUntraced(function* (sessionId) {
+      const carryover = yield* Ref.get(input.carryoverSubagents);
+      if (carryover === null || carryover.sessionId !== sessionId) return;
+      yield* Ref.set(input.carryoverSubagents, null);
+      for (const subagent of carryover.subagents) {
+        if (input.subagentStatusBlocksTurnSettlement(subagent.task.status)) {
+          yield* input.projectCarryoverSubagentStatus(subagent, "idle");
+        }
+      }
+    }),
+    terminalizeCarryoverAndIdleSubagents: Effect.fnUntraced(function* () {
+      const carryover = yield* Ref.getAndSet(input.carryoverSubagents, null);
+      yield* input.terminalizeCarryoverSubagents(carryover);
+      const idleSubagents = [...input.idleOutlivingSubagents.values()].flatMap((entries) => [
+        ...entries.values(),
+      ]);
+      yield* input.stopIdleOutlivingSubagents();
+      for (const subagent of idleSubagents) {
+        yield* input.terminalizeSubagentTools(subagent);
+        if (!input.subagentStatusIsTerminal(subagent.task.status)) {
+          yield* input.projectCarryoverSubagentStatus(subagent, "interrupted");
+        }
+      }
+    }),
+    clearPersistedPendingWakeFailureInCache: (sessionId) => {
+      const cached = input.nativeMetadataBySessionId.get(sessionId);
+      if (cached !== undefined) {
+        const stripped = stripPendingWakeFailureMetadata(cached);
+        if (stripped === null) input.nativeMetadataBySessionId.delete(sessionId);
+        else input.nativeMetadataBySessionId.set(sessionId, stripped);
+      }
+    },
+    classifyPromptError: (cause) =>
+      input.promptFailure?.(cause) ?? makeProviderFailure({ cause, class: "provider_error" }),
+  });
 }
