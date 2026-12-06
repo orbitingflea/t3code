@@ -89,7 +89,7 @@ export function anchorPanelLink(input: {
   readonly canOpenInPreview: boolean;
   /** The pull request opener, else the issue opener, with `PLAIN_CLICK`. */
   readonly openChangeRequest: () => boolean;
-  readonly openInPreview: () => Promise<OpenedSurface>;
+  readonly openInPreview: (signal?: AbortSignal) => Promise<OpenedSurface>;
 }): PanelLink | null {
   const { href, threadRef } = input;
   if (threadRef === undefined) return null;
@@ -108,10 +108,10 @@ export function anchorPanelLink(input: {
   if (!changeRequest && !input.canOpenInPreview) return null;
   return {
     panelRef,
-    open: () => {
+    open: (signal) => {
       const opened = changeRequest ? openedSync(panelRef, input.openChangeRequest) : null;
       if (opened !== null || !input.canOpenInPreview) return opened;
-      return input.openInPreview();
+      return input.openInPreview(signal);
     },
   };
 }

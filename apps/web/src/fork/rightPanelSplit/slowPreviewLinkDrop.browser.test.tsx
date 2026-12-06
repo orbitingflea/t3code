@@ -2,11 +2,7 @@ import "~/index.css";
 
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
-import {
-  EnvironmentId,
-  type PreviewSessionSnapshot,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, type PreviewSessionSnapshot, ThreadId } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -103,7 +99,9 @@ function Harness(props: {
     <div className="flex h-[480px] w-[1200px] items-start gap-6 p-4">
       <a
         href="https://example.com/slow"
-        onDragStart={(event) => startPanelLinkDrag(event, anchorLink("https://example.com/slow", ""))}
+        onDragStart={(event) =>
+          startPanelLinkDrag(event, anchorLink("https://example.com/slow", ""))
+        }
       >
         Slow link
       </a>
@@ -156,6 +154,7 @@ function Harness(props: {
           terminalAvailable={false}
           diffAvailable={false}
           filesAvailable={false}
+          pullRequestAvailable={false}
           pullRequestsAvailable={false}
           deviceAvailable={false}
           split={state.split}
@@ -174,7 +173,10 @@ function Harness(props: {
 async function dropLinkOnRightPane(screen: { container: HTMLElement }) {
   const row = screen.container.querySelector("[data-right-panel-split-row]")!;
   const rowBox = row.getBoundingClientRect();
-  const rightBox = page.getByRole("region", { name: "Right pane" }).element().getBoundingClientRect();
+  const rightBox = page
+    .getByRole("region", { name: "Right pane" })
+    .element()
+    .getBoundingClientRect();
   await userEvent.dragAndDrop(
     page.getByRole("link", { name: "Slow link" }),
     page.elementLocator(row),
@@ -199,8 +201,14 @@ describe("slow web-link drop cancellation", () => {
     {
       await using screen = await render(
         <Harness
-          openExternalLinkInPreview={(url, onOpened) =>
-            openUrlInPreview({ threadRef: ref, url, openPreview: openPreview1, onOpened })
+          openExternalLinkInPreview={(url, onOpened, signal) =>
+            openUrlInPreview({
+              threadRef: ref,
+              url,
+              openPreview: openPreview1,
+              onOpened,
+              ...(signal ? { signal } : {}),
+            })
           }
         />,
         { router: false },
@@ -211,7 +219,9 @@ describe("slow web-link drop cancellation", () => {
       document.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
       useRightPanelStore.getState().activateSurface(ref, "file:b.ts");
 
-      deferred1.resolve(AsyncResult.success(makeSnapshot("tab-slow-1", "https://example.com/slow")));
+      deferred1.resolve(
+        AsyncResult.success(makeSnapshot("tab-slow-1", "https://example.com/slow")),
+      );
       await deferred1.promise;
       await Promise.resolve();
       await Promise.resolve();
@@ -227,8 +237,14 @@ describe("slow web-link drop cancellation", () => {
     {
       await using screen = await render(
         <Harness
-          openExternalLinkInPreview={(url, onOpened) =>
-            openUrlInPreview({ threadRef: ref, url, openPreview: openPreview2, onOpened })
+          openExternalLinkInPreview={(url, onOpened, signal) =>
+            openUrlInPreview({
+              threadRef: ref,
+              url,
+              openPreview: openPreview2,
+              onOpened,
+              ...(signal ? { signal } : {}),
+            })
           }
         />,
         { router: false },
@@ -237,9 +253,11 @@ describe("slow web-link drop cancellation", () => {
       await vi.waitFor(() => expect(openPreview2).toHaveBeenCalledOnce());
 
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-      useRightPanelStore.getState().setOpen(ref, false);
+      useRightPanelStore.getState().close(ref);
 
-      deferred2.resolve(AsyncResult.success(makeSnapshot("tab-slow-2", "https://example.com/slow")));
+      deferred2.resolve(
+        AsyncResult.success(makeSnapshot("tab-slow-2", "https://example.com/slow")),
+      );
       await deferred2.promise;
       await Promise.resolve();
       await Promise.resolve();
@@ -255,8 +273,14 @@ describe("slow web-link drop cancellation", () => {
     {
       await using screen = await render(
         <Harness
-          openExternalLinkInPreview={(url, onOpened) =>
-            openUrlInPreview({ threadRef: ref, url, openPreview: openPreview3, onOpened })
+          openExternalLinkInPreview={(url, onOpened, signal) =>
+            openUrlInPreview({
+              threadRef: ref,
+              url,
+              openPreview: openPreview3,
+              onOpened,
+              ...(signal ? { signal } : {}),
+            })
           }
         />,
         { router: false },

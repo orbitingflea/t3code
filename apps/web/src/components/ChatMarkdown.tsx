@@ -864,7 +864,7 @@ function useChatMarkdownState(
     if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
     await pullRequestLinking.changeLink(threadRef, href, linked);
   };
-  const openExternalLinkInPreview = (url: string, onOpened?: () => void) => {
+  const openExternalLinkInPreview = (url: string, onOpened?: () => void, signal?: AbortSignal) => {
     if (!threadRef || !canOperatePreview) {
       return Promise.resolve(
         AsyncResult.failure<void, BrowserPreviewUnavailableError>(
@@ -876,10 +876,13 @@ function useChatMarkdownState(
         ),
       );
     }
-    const opened = onOpened ? { onOpened } : {};
+    const opened = {
+      ...(onOpened ? { onOpened } : {}),
+      ...(signal ? { signal } : {}),
+    };
     return openUrlInPreview({ threadRef, url, openPreview, ...opened }).then((result) => {
       if (result._tag === "Success") recordVisitForThread(threadRef, url);
-      else if (!isAtomCommandInterrupted(result)) {
+      else if (!isAtomCommandInterrupted(result) && !signal?.aborted) {
         const error = squashAtomCommandFailure(result);
         if (isBrowserSettingsReadError(error)) {
           toastManager.add(

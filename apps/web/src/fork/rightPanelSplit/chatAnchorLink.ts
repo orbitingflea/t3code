@@ -68,6 +68,7 @@ export function chatAnchorPanelLinks(input: {
   readonly openExternalLinkInPreview: (
     url: string,
     onOpened: () => void,
+    signal?: AbortSignal,
   ) => Promise<AtomCommandResult<void, unknown>>;
 }): (href: string | undefined, autolink: string) => PanelLink | null {
   return (href, autolink) => {
@@ -86,16 +87,20 @@ export function chatAnchorPanelLinks(input: {
       openChangeRequest: () =>
         input.openChangeRequestLink(PLAIN_CLICK, href, undefined, environmentId) ||
         input.openIssueLink(PLAIN_CLICK, href, environmentId, issueTrackers),
-      openInPreview: async () => {
+      openInPreview: async (signal) => {
         const panelRef = rightPanelHostRef(threadRef);
         let opened: OpenedSurface = null;
-        const result = await input.openExternalLinkInPreview(href, () => {
-          opened = selectThreadRightPanelState(
-            useRightPanelStore.getState().byThreadKey,
-            panelRef,
-          ).activeSurfaceId;
-        });
-        if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+        const result = await input.openExternalLinkInPreview(
+          href,
+          () => {
+            opened = selectThreadRightPanelState(
+              useRightPanelStore.getState().byThreadKey,
+              panelRef,
+            ).activeSurfaceId;
+          },
+          signal,
+        );
+        if (result._tag === "Failure" && !isAtomCommandInterrupted(result) && !signal?.aborted) {
           reportMarkdownActionFailure(
             { operation: "open-link-in-preview", target: href },
             result.cause,
