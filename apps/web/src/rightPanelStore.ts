@@ -19,6 +19,7 @@ import {
 } from "./linkedThreadSurface";
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
 import type { ChatFileAttachment } from "./types";
+import { isSplitRendered } from "./fork/rightPanelSplit/renderedSplit";
 import {
   applySplitChange,
   isUserSplitChange,
@@ -878,7 +879,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           if (request.kind === "diff") {
             const current = selectThreadRightPanelState(state.byThreadKey, ref);
             if (current.proactiveDiffTurnId === request.turnId) return state;
-            const shownPanels = shownPanelKinds(current);
+            const shownPanels = shownPanelKinds(current, isSplitRendered(threadKey));
             const pullRequestActive =
               shownPanels.includes("pull-request") || shownPanels.includes("pull-requests");
             opened =

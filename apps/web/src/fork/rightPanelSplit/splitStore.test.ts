@@ -59,7 +59,7 @@ describe("right panel split in the store", () => {
     expect(thread().split?.rightIds).toEqual(["file:c.ts"]);
   });
 
-  it("refuses a proactive diff that the unfocused pane already shows", () => {
+  it("opens a proactive diff when a stored split's unfocused diff is not rendered", () => {
     const store = useRightPanelStore.getState();
     store.open(ref, "diff");
     store.openFile(ref, "a.ts");
@@ -67,9 +67,9 @@ describe("right panel split in the store", () => {
     store.updateSplit(ref, { type: "focus", pane: "left" });
     const revision = store.getUserActionRevision(ref);
     expect(store.openProactive(ref, { kind: "diff", turnId: RunId.make("turn-1") }, revision)).toBe(
-      false,
+      true,
     );
-    expect(thread().activeSurfaceId).toBe("file:a.ts");
+    expect(thread().activeSurfaceId).toBe("diff");
   });
 
   it("migrates a v14 record without a split and keeps a later split, side chats renamed", () => {

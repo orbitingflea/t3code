@@ -6,6 +6,7 @@ import {
   applySplitChange,
   reconcileSplit,
   restorePersistedSplit,
+  shownPanelKinds,
   type SplitChange,
   splitWidenTarget,
   type SplitWriteKind,
@@ -386,5 +387,14 @@ describe("split width", () => {
   it("gives the width back only while the panel keeps the width the split set", () => {
     expect(widthToGiveBack(800, { before: 540, set: 800 })).toBe(540);
     expect(widthToGiveBack(650, { before: 540, set: 800 })).toBeNull();
+  });
+});
+
+describe("shownPanelKinds", () => {
+  it("counts the unfocused pane only while the split is rendered", () => {
+    const state = split(["a"], ["diff"], "a", "diff");
+    expect(shownPanelKinds(state, true)).toEqual(["file", "diff"]);
+    expect(shownPanelKinds(state, false)).toEqual(["file"]);
+    expect(shownPanelKinds({ ...state, isOpen: false }, true)).toEqual([]);
   });
 });
