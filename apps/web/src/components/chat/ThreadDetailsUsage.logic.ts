@@ -39,8 +39,13 @@ export function resolveThreadDetailsLimits(
   const own =
     report?.accounts.find((entry) => entry.instanceId === provider.instanceId)?.limits ??
     provider.usageLimits;
-  if (!own) return null;
   const hubs = instanceHubs(provider, sources);
+  if (!own) {
+    if (hubs.length > 0) return hubPool(provider.driver, model, providers, hubs, now);
+    return provider.driver === "antigravity"
+      ? hubPool(provider.driver, model, providers, sources, now, true)
+      : null;
+  }
   if (limitsNotice(own) === null || hubs.length === 0) return { kind: "instance", limits: own };
   // An instance sent to a hub reads no limits of its own; its hub pools the accounts it spends.
   return hubPool(provider.driver, model, providers, hubs, now) ?? { kind: "instance", limits: own };
@@ -79,8 +84,11 @@ function hubPool(
   providers: readonly ServerProvider[],
   sources: UsageLimitSourceSnapshots,
   now: number,
+  driverOnly = false,
 ): ThreadDetailsLimits | null {
-  const routes = hubRoutes(sources, driver, model);
+  const routes = driverOnly
+    ? (account: UsageLimitSourceSnapshots[number]["accounts"][number]) => account.driver === driver
+    : hubRoutes(sources, driver, model);
   const routed = sources.map((source) => ({
     ...source,
     accounts: source.accounts
