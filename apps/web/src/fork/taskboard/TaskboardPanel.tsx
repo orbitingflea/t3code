@@ -32,7 +32,7 @@ import { TooltipProvider, TooltipScrollDismissArea } from "../../components/ui/t
 import { cn } from "../../lib/utils";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useEnvironmentQuery } from "../../state/query";
-import { useEnvironmentScope } from "../../state/session";
+import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
 import {
   type CiteAssistantText,
   releaseTaskboardCitationViewport,
@@ -88,6 +88,10 @@ export function TaskboardPanel(props: {
     (state) => state.byThreadKey[scopedThreadKey(threadRef)]?.maximized === true,
   );
   const canReadFilesystem = useEnvironmentScope(threadRef.environmentId, AuthFilesystemReadScope);
+  const filesystemReadDenied = useEnvironmentScopeDenied(
+    threadRef.environmentId,
+    AuthFilesystemReadScope,
+  );
   const [viewportState, setViewportState] = useState<{
     readonly element: HTMLDivElement | null;
     readonly inDialog: boolean;
@@ -131,8 +135,23 @@ export function TaskboardPanel(props: {
   const [storedAutoColors, setAutoColors] = useAutoProjectColors(environmentId);
   const [colorPicker, setColorPicker] = useState<ColorPickerTarget | null>(null);
   const [animateOpenTaskId, setAnimateOpenTaskId] = useState<string | null>(null);
+  const [lastReadyByEnv, setLastReadyByEnv] = useState<Readonly<Record<string, AnytaskSnapshot>>>(
+    {},
+  );
 
-  const snapshot = boardQuery.data;
+  const rawSnapshot = boardQuery.data;
+  const retainedReady = lastReadyByEnv[environmentId] ?? null;
+  if (rawSnapshot?.status === "ready" && retainedReady !== rawSnapshot) {
+    setLastReadyByEnv({ ...lastReadyByEnv, [environmentId]: rawSnapshot });
+  } else if (rawSnapshot?.status === "unavailable" && retainedReady !== null) {
+    setLastReadyByEnv(
+      Object.fromEntries(Object.entries(lastReadyByEnv).filter(([key]) => key !== environmentId)),
+    );
+  }
+  const snapshot =
+    rawSnapshot?.status === "ready" || rawSnapshot?.status === "unavailable"
+      ? rawSnapshot
+      : (retainedReady ?? rawSnapshot);
   const tasks = snapshot?.tasks ?? [];
   const sections = groupAnytaskSections(tasks, snapshot?.totalDoneCount ?? null, selectedProject);
   const isSectionOpen = (state: AnytaskState) =>
@@ -147,9 +166,9 @@ export function TaskboardPanel(props: {
   const seenOpenTaskId = openTaskOnScreen ? expandedTaskId : null;
   // Derived during render so a fresh mount shows automatic hues at once, with no gray frame.
   const autoColors =
-    snapshot?.status === "ready"
-      ? reconcileAutoProjectColors(snapshot.tasks, colorOverrides, storedAutoColors, {
-          doneOmitted: snapshot.totalDoneCount === null,
+    rawSnapshot?.status === "ready"
+      ? reconcileAutoProjectColors(rawSnapshot.tasks, colorOverrides, storedAutoColors, {
+          doneOmitted: rawSnapshot.totalDoneCount === null,
         })
       : storedAutoColors;
   const projectColors = resolveProjectColors(tasks, colorOverrides, autoColors);
@@ -177,9 +196,9 @@ export function TaskboardPanel(props: {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconciles seen state in localStorage only when this tab's snapshot or open task changes, never on another tab's storage event
   useEffect(() => {
-    if (snapshot?.status !== "ready") return;
-    syncSeenForSnapshot(environmentId, snapshot.tasks, seenOpenTaskId);
-  }, [environmentId, snapshot, seenOpenTaskId]);
+    if (rawSnapshot?.status !== "ready") return;
+    syncSeenForSnapshot(environmentId, rawSnapshot.tasks, seenOpenTaskId);
+  }, [environmentId, rawSnapshot, seenOpenTaskId]);
 
   const syncAutoColorsForSnapshot = useEffectEvent(
     (
@@ -196,9 +215,9 @@ export function TaskboardPanel(props: {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- saves automatic hues only when this tab's snapshot or manual picks change, never on another tab's storage event
   useEffect(() => {
-    if (snapshot?.status !== "ready") return;
-    syncAutoColorsForSnapshot(environmentId, snapshot, colorOverrides);
-  }, [environmentId, snapshot, colorOverrides]);
+    if (rawSnapshot?.status !== "ready") return;
+    syncAutoColorsForSnapshot(environmentId, rawSnapshot, colorOverrides);
+  }, [environmentId, rawSnapshot, colorOverrides]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends the one-shot open animation so later tray remounts stay static
   useEffect(() => {
@@ -269,7 +288,7 @@ export function TaskboardPanel(props: {
     });
   };
 
-  if (!canReadFilesystem) {
+  if (filesystemReadDenied) {
     return (
       <div className="flex h-full min-h-0 flex-col bg-background">
         <Empty size="compact">
@@ -293,8 +312,8 @@ export function TaskboardPanel(props: {
   const bannerErrorMessage =
     boardQuery.error !== null && snapshot !== null
       ? boardQuery.error
-      : snapshot?.status === "error" && tasks.length > 0
-        ? (snapshot.message ?? "Failed to refresh tasks.")
+      : rawSnapshot?.status === "error" && retainedReady !== null
+        ? (rawSnapshot.message ?? "Failed to refresh tasks.")
         : null;
   const readyNotice =
     snapshot?.status === "ready" &&
@@ -364,7 +383,7 @@ export function TaskboardPanel(props: {
               size="icon-xs"
               variant="ghost"
               aria-label="Refresh tasks"
-              disabled={boardQuery.isPending}
+              disabled={!canReadFilesystem || boardQuery.isPending}
               onClick={handleRefresh}
             >
               <RefreshCwIcon className="size-3.5" />
@@ -380,7 +399,7 @@ export function TaskboardPanel(props: {
             <Button
               size="xs"
               variant="outline"
-              disabled={boardQuery.isPending}
+              disabled={!canReadFilesystem || boardQuery.isPending}
               onClick={handleRefresh}
             >
               Retry
@@ -399,7 +418,7 @@ export function TaskboardPanel(props: {
           data-assistant-citation-viewport="true"
           className="min-h-0 flex-1 overflow-y-auto"
         >
-          {snapshot === null && boardQuery.isPending ? (
+          {snapshot === null && (!canReadFilesystem || boardQuery.isPending) ? (
             <div className="flex h-full items-center justify-center">
               <Spinner />
             </div>
