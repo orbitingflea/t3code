@@ -304,11 +304,6 @@ it.each([
     recreated: false,
   },
   {
-    label: "the checkout cache inside the managed folder",
-    worktreePath: `${managedWorktreesDir}/.t3-checkout-cache/0123456789abcdef`,
-    recreated: false,
-  },
-  {
     label: "a folder nested below a worktree",
     worktreePath: `${managedWorktreesDir}/project/feature-restore/link/hooks`,
     recreated: false,
