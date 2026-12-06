@@ -4,6 +4,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadHistoryPage,
+  type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   type RunId,
   type ThreadId,
@@ -25,6 +26,7 @@ import {
   encodeThreadHistoryCursor,
   projectedRowBoundedSnapshotEncodedBytes,
   type SelectTimelinePageResult,
+  type ThreadHistoryPagePolicy,
 } from "../../orchestration-v2/threadHistoryPaging.ts";
 import {
   chatThreadTagSql,
@@ -395,7 +397,7 @@ export const attachmentOwnerSql = (
     ? sql`(${ChatHistory.chatVisibleUserTurnItemSql(sql, alias)} OR ${ChatHistory.chatVisibleAssistantTurnItemSql(sql, alias)})`
     : sql`${sql.literal(alias)}.type = 'user_message'`;
 
-export function trimPreBoundedWindowToBudget(input: {
+function trimPreBoundedWindowToBudget(input: {
   readonly rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
   readonly window: Pick<SelectTimelinePageResult, "nextCursor" | "hasMoreHistory">;
   readonly threadId: ThreadId;
@@ -428,5 +430,36 @@ export function trimPreBoundedWindowToBudget(input: {
       ordinal: dropped.item.ordinal,
       inclusive: true,
     }),
+  };
+}
+
+/**
+ * Returns Chat-mode plan and pre-bounded window overrides for `buildBoundedThreadProjection`, or
+ * `undefined` on Classic threads without a caller-provided window.
+ */
+export function boundedProjectionOverrides(input: {
+  readonly projection: Pick<OrchestrationV2ThreadProjection, "thread" | "plans">;
+  readonly snapshotSequence: number;
+  readonly window?: Pick<SelectTimelinePageResult, "nextCursor" | "hasMoreHistory"> | undefined;
+}) {
+  const isChat = isChatThread(input.projection.thread);
+  if (!isChat && input.window === undefined) return undefined;
+  const preBoundedWindow = input.window;
+  return {
+    plans: isChat ? input.projection.plans : undefined,
+    selectWindow:
+      preBoundedWindow === undefined
+        ? undefined
+        : (
+            rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+            windowPolicy: ThreadHistoryPagePolicy,
+          ) =>
+            trimPreBoundedWindowToBudget({
+              rows,
+              window: preBoundedWindow,
+              threadId: input.projection.thread.id,
+              snapshotSequence: input.snapshotSequence,
+              maxEncodedBytes: windowPolicy.maxEncodedBytes,
+            }),
   };
 }
