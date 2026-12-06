@@ -3,7 +3,6 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
-  isChatThread,
   isOrchestrationV2WorkActive,
   ModelSelection,
   type OrchestrationV2AppThread,
@@ -93,6 +92,7 @@ import {
   resolveIdlePinSinceMs,
 } from "../fork/acpIdlePinning/sessionIdlePin.ts";
 import { makeClosingSessionReopenGate } from "../fork/antigravityGracefulExit/closingSessionReopenGate.ts";
+import { makeChatMcpSessionPreparer, type ChatMcpAttrs } from "../fork/chatMode/ChatMcpSession.ts";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import {
   endOrphanedNativeSubagent,
@@ -715,7 +715,8 @@ export const layerWithOptions = (
       const prepareMcpSession = (
         threadId: ThreadId,
         providerInstanceId: ProviderInstanceId,
-      ): Effect.Effect<PreparedMcpCredential, ProjectionStore.ProjectionStoreV2Error> =>
+        chatMcp: ChatMcpAttrs | undefined,
+      ): Effect.Effect<PreparedMcpCredential> =>
         options.configureMcp === false
           ? mcpSessions
               .clear(threadId)
@@ -742,9 +743,7 @@ export const layerWithOptions = (
                 if (Option.getOrElse(backgroundWait, () => false)) {
                   capabilities.add("background-wait");
                 }
-                const thread = yield* projectionStore.getThread(threadId);
-                const subagent = thread.lineage.relationshipToParent === "subagent";
-                const chatThread = isChatThread(thread);
+                const { subagent, chatThread } = chatMcp ?? { subagent: false, chatThread: false };
                 const existing = yield* mcpSessions.read(threadId);
                 if (existing !== undefined) {
                   // Reserve before async validation so release cannot revoke between validation and reservation.
@@ -2018,6 +2017,14 @@ export const layerWithOptions = (
           ),
         );
 
+      const chatMcpSession = makeChatMcpSessionPreparer({
+        configureMcp: options.configureMcp !== false,
+        projectionStore,
+        prepareMcpSession,
+        withActivityError,
+        ProviderSessionOpenError,
+      });
+
       // Provider activity restarts the pin budget, so background work that keeps
       // reporting progress (a long Claude workflow) is never cut off; only work
       // that went silent for maxIdlePinMs is released. Progress events can be
@@ -2213,10 +2220,7 @@ export const layerWithOptions = (
               Effect.uninterruptible,
             );
             if (attached !== undefined) {
-              const prepared = yield* withActivityError(
-                input.providerSessionId,
-                prepareMcpSession(input.threadId, input.providerInstanceId),
-              );
+              const prepared = yield* chatMcpSession.prepareForAttach(input);
               preparedForCleanup = prepared;
               if (prepared.mcpCredentialId !== undefined) {
                 const mcpCredentialId = prepared.mcpCredentialId;
@@ -3688,19 +3692,7 @@ export const layerWithOptions = (
               yield* checkDriver(target, adapter.driver);
               yield* closingSessionGate.awaitClosed(key, RELEASE_SCOPE_CLOSE_TIMEOUT_MS);
               const openedWithLinkedEnvironments = yield* readLinkedEnvironments;
-              const prepared = yield* prepareMcpSession(
-                input.threadId,
-                input.modelSelection.instanceId,
-              ).pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderSessionOpenError({
-                      instanceId: input.modelSelection.instanceId,
-                      providerSessionId: input.providerSessionId,
-                      cause,
-                    }),
-                ),
-              );
+              const prepared = yield* chatMcpSession.prepareForOpen(input);
               const mcpCredentialId = prepared.mcpCredentialId;
               let reservationDropped = mcpCredentialId === undefined;
               const dropReservation = Effect.sync(() => {
