@@ -7,6 +7,7 @@ import {
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
 import { repeatsAttachmentPrompt } from "./promptSuggestion.ts";
 import { claudeTaskOutputRoot, tailClaudeTaskOutput } from "./ClaudeTaskOutputTail.ts";
+import * as ClaudeSteer from "../../fork/claudeSteerSettlement.ts";
 import { exportClaudeUsageEvent } from "../../fork/claudeUsageExport/claudeUsageExport.ts";
 import {
   dynamicToolTitle,
@@ -10475,13 +10476,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             yield* persistAttachmentBudget(context.nativeThreadId);
           }
           if (context.pendingSteers.size === 0 && context.heldResult !== undefined) {
-            const heldResult = context.heldResult;
-            context.heldResult = undefined;
             yield* finalizeActiveTurn({
               context,
-              status: isClaudeActiveSteeringAbortResult(heldResult) ? "interrupted" : "completed",
+              ...ClaudeSteer.takeHeldResult(context, isClaudeActiveSteeringAbortResult),
               completedAt: yield* DateTime.now,
-              result: heldResult,
             });
           }
         });
@@ -10504,9 +10502,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? { ...requested, status: "failed" as const, failure: retryBudgetFailure }
               : requested;
           input.context.steersClosed = true;
-          if (input.result === undefined) {
-            absorbHeldResult(input.context);
-          }
+          if (input.result === undefined) absorbHeldResult(input.context);
           if ((yield* Ref.get(activeTurn))?.providerTurnId === input.context.providerTurnId) {
             yield* reportStartupPhase(undefined);
           }
@@ -10918,11 +10914,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             next.delete(input.context.providerTurnId);
             return next;
           });
-          yield* Ref.update(steeredTurns, (current) => {
-            const next = new Set(current);
-            next.delete(input.context.providerTurnId);
-            return next;
-          });
+          yield* ClaudeSteer.clearSteeredTurn(steeredTurns, input.context.providerTurnId);
         });
 
         const emitAssistantTextArtifacts = Effect.fnUntraced(function* (input: {
@@ -13302,13 +13294,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const interrupted = (yield* Ref.get(interruptedTurns)).has(context.providerTurnId);
             const wasSteered = (yield* Ref.get(steeredTurns)).has(context.providerTurnId);
             absorbHeldResult(context);
-            // Fork: with no steer left in Claude's queue, an aborted result ends the turn.
-            if (
-              !interrupted &&
-              wasSteered &&
-              context.pendingSteers.size > 0 &&
-              isClaudeActiveSteeringAbortResult(message)
-            ) {
+            const isAbort = isClaudeActiveSteeringAbortResult(message);
+            if (ClaudeSteer.shouldHoldAbortedSteer(context, interrupted, wasSteered, isAbort)) {
               const cutOffReply = context.assistant.lastReply;
               context.assistant.lastReply = null;
               if (message.terminal_reason === "aborted_streaming") {

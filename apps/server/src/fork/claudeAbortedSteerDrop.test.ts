@@ -74,6 +74,7 @@ const makeResultFrame = (input: {
   readonly uuid: string;
   readonly result: string;
   readonly terminalReason?: string;
+  readonly userMessageUuids?: ReadonlyArray<string>;
   readonly usage: {
     readonly input_tokens: number;
     readonly output_tokens: number;
@@ -91,6 +92,7 @@ const makeResultFrame = (input: {
     result: input.result,
     stop_reason: "end_turn",
     ...(input.terminalReason === undefined ? {} : { terminal_reason: input.terminalReason }),
+    ...(input.userMessageUuids === undefined ? {} : { user_message_uuids: input.userMessageUuids }),
     total_cost_usd: 0.01,
     usage: input.usage,
     modelUsage: {},
@@ -328,6 +330,7 @@ const makeHarness = Effect.gen(function* () {
     offerAndWait,
     startTurn,
     steer,
+    promptUuid,
     offerLifecycle,
     terminalEvents: () =>
       events.filter(
@@ -568,5 +571,39 @@ describe("ClaudeAdapterV2 aborted result with dropped steer", () => {
           },
         );
       }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("ends a steered turn on an aborted result once no steer is left", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness;
+      const { turnInput, providerTurnId } = yield* harness.startTurn("steer-taken-abort");
+      yield* harness.steer(
+        turnInput,
+        providerTurnId,
+        "message-steer-taken-abort",
+        "Include the hierarchy mock.",
+      );
+      const steerUuid = harness.promptUuid(1);
+      yield* harness.offerAndWait(
+        makeAssistantFrame("00000000-0000-4000-8000-000000000910", "Checked the settings."),
+      );
+      yield* harness.offerAndWait(
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000911",
+          result: "",
+          terminalReason: "aborted_tools",
+          userMessageUuids: [harness.promptUuid(0), steerUuid],
+          usage: {
+            input_tokens: 100,
+            output_tokens: 20,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 0,
+          },
+        }),
+      );
+      const terminal = yield* harness.takeTerminal;
+      assert.equal(terminal.status, "interrupted");
+      assert.lengthOf(harness.terminalEvents(), 1);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 });
