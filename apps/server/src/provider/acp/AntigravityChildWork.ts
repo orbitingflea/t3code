@@ -18,7 +18,6 @@ import * as Schema from "effect/Schema";
 
 import {
   antigravityStateContainer,
-  type AntigravityStateLocation,
   type AntigravityStateOf,
   resolveAntigravityStateLocation,
 } from "../../fork/antigravityCliRuntime/antigravityStateContainer.ts";
@@ -1525,22 +1524,10 @@ async function readLastTranscriptLine(
  * The model named on the latest `PLANNER_RESPONSE` since the last user prompt in the session's
  * `transcript.jsonl` tail. agy reports the model it ran only there, not over ACP.
  */
-type ReadAntigravitySessionInput = AntigravityStateOf<{ readonly sessionId: string }>;
-
-export const readAntigravityExecutedModel: (
-  input: ReadAntigravitySessionInput,
-) => Effect.Effect<string | undefined> = Effect.fn("readAntigravityExecutedModel")(
-  function* (input: {
-    readonly state?: AntigravityStateLocation | undefined;
-    readonly profileDirectory?: string | undefined;
-    readonly sessionId: string;
-  }) {
+export const readAntigravityExecutedModel = Effect.fn("readAntigravityExecutedModel")(
+  function* readExecutedModel(input: AntigravityStateOf<{ readonly sessionId: string }>) {
     if (!NATIVE_ID.test(input.sessionId)) return undefined;
-    const state = resolveAntigravityStateLocation(
-      input.state !== undefined
-        ? { state: input.state }
-        : { profileDirectory: input.profileDirectory! },
-    );
+    const state = resolveAntigravityStateLocation(input);
     const read = async (): Promise<string | undefined> => {
       const brainRoot = await antigravityStateContainer(state, "brain");
       if (brainRoot === undefined) return undefined;
@@ -1585,36 +1572,28 @@ export const readAntigravityExecutedModel: (
  * the trailing `SYSTEM_MESSAGE` step in `transcript.jsonl` with no `PLANNER_RESPONSE` yet.
  * Fails closed when records are missing, linked, or unreadable.
  */
-export const readAntigravityPendingReply: (
-  input: ReadAntigravitySessionInput,
-) => Effect.Effect<boolean> = Effect.fn("readAntigravityPendingReply")(function* (input: {
-  readonly state?: AntigravityStateLocation | undefined;
-  readonly profileDirectory?: string | undefined;
-  readonly sessionId: string;
-}) {
-  if (!NATIVE_ID.test(input.sessionId)) return false;
-  const state = resolveAntigravityStateLocation(
-    input.state !== undefined
-      ? { state: input.state }
-      : { profileDirectory: input.profileDirectory! },
-  );
-  const read = async (): Promise<boolean> => {
-    const brainRoot = await antigravityStateContainer(state, "brain");
-    if (brainRoot === undefined) return false;
-    if (await hasUnreadWakingInboxMessage(brainRoot, input.sessionId)) return true;
-    const lastStep = await readLastTranscriptLine(brainRoot, input.sessionId);
-    if (lastStep === undefined || lastStep.type !== "SYSTEM_MESSAGE") return false;
-    return (
-      lastStep.content === undefined ||
-      lastStep.content.includes(`priority=${HIGH_PRIORITY_MESSAGE}`) ||
-      !lastStep.content.includes(`priority=${LOW_PRIORITY_MESSAGE}`)
-    );
-  };
-  return yield* Effect.tryPromise({
-    try: read,
-    catch: (cause) => new AntigravityChildWorkReadError({ cause }),
-  }).pipe(Effect.orElseSucceed(() => false));
-});
+export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingReply")(
+  function* readPendingReply(input: AntigravityStateOf<{ readonly sessionId: string }>) {
+    if (!NATIVE_ID.test(input.sessionId)) return false;
+    const state = resolveAntigravityStateLocation(input);
+    const read = async (): Promise<boolean> => {
+      const brainRoot = await antigravityStateContainer(state, "brain");
+      if (brainRoot === undefined) return false;
+      if (await hasUnreadWakingInboxMessage(brainRoot, input.sessionId)) return true;
+      const lastStep = await readLastTranscriptLine(brainRoot, input.sessionId);
+      if (lastStep === undefined || lastStep.type !== "SYSTEM_MESSAGE") return false;
+      return (
+        lastStep.content === undefined ||
+        lastStep.content.includes(`priority=${HIGH_PRIORITY_MESSAGE}`) ||
+        !lastStep.content.includes(`priority=${LOW_PRIORITY_MESSAGE}`)
+      );
+    };
+    return yield* Effect.tryPromise({
+      try: read,
+      catch: (cause) => new AntigravityChildWorkReadError({ cause }),
+    }).pipe(Effect.orElseSucceed(() => false));
+  },
+);
 
 /**
  * agy 1.5 children outlive their `invoke_subagent` call and the agent reports no end for them:
@@ -1622,28 +1601,16 @@ export const readAntigravityPendingReply: (
  * inbox or its record says it was killed. Returns the launching tool call ids of children with neither; none when the
  * records prove nothing.
  */
-type ReadAntigravityChildrenAtWorkInput = AntigravityStateOf<{
-  readonly rootSessionId: string;
-  readonly toolCallIds: ReadonlyArray<string>;
-  readonly childSessionIds?: ReadonlyMap<string, string>;
-}>;
-
-export const readAntigravityChildrenAtWork: (
-  input: ReadAntigravityChildrenAtWorkInput,
-) => Effect.Effect<ReadonlyArray<string>> = Effect.fn("readAntigravityChildrenAtWork")(
-  function* (input: {
-    readonly state?: AntigravityStateLocation | undefined;
-    readonly profileDirectory?: string | undefined;
-    readonly rootSessionId: string;
-    readonly toolCallIds: ReadonlyArray<string>;
-    readonly childSessionIds?: ReadonlyMap<string, string>;
-  }) {
+export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenAtWork")(
+  function* readChildrenAtWork(
+    input: AntigravityStateOf<{
+      readonly rootSessionId: string;
+      readonly toolCallIds: ReadonlyArray<string>;
+      readonly childSessionIds?: ReadonlyMap<string, string>;
+    }>,
+  ) {
     if (!NATIVE_ID.test(input.rootSessionId)) return [];
-    const state = resolveAntigravityStateLocation(
-      input.state !== undefined
-        ? { state: input.state }
-        : { profileDirectory: input.profileDirectory! },
-    );
+    const state = resolveAntigravityStateLocation(input);
     const read = async (): Promise<ReadonlyArray<string>> => {
       const brainRoot = await antigravityStateContainer(state, "brain");
       if (brainRoot === undefined) return [];
