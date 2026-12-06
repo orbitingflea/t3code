@@ -15840,6 +15840,25 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             return false;
           }),
+          isRolloverSafe: Effect.gen(function* () {
+            const current = yield* Ref.get(activeTurn);
+            if (
+              current === null ||
+              !(
+                current.promptStarted ||
+                current.promptEcho === "confirmed" ||
+                current.nativeWakeStarted
+              ) ||
+              current.steersClosed ||
+              current.toolCalls.size > 0 ||
+              current.pendingSteers.size > 0 ||
+              current.compaction?.status === "running"
+            ) {
+              return false;
+            }
+            if ((yield* Ref.get(queryContext))?.stopping === true) return false;
+            return (yield* Ref.get(pendingRuntimeRequests)).size === 0;
+          }),
           // Untraced: the run's event stream calls this once per provider event.
           hasPendingBackgroundWorkForThread: Effect.fnUntraced(function* (providerThread, options) {
             const nativeThreadId = providerThread.nativeThreadRef?.nativeId;

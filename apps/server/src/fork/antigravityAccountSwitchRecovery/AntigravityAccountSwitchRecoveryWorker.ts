@@ -1,4 +1,5 @@
 import * as C from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { routineSpan } from "@t3tools/shared/observability";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -20,6 +21,7 @@ import * as Scheduler from "../../scheduling/Scheduler.ts";
 import { forkParked } from "../../serverActivation.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as Cli from "../antigravityCliRuntime/antigravityCliRuntime.ts";
+import { isLaunchHookEnabled } from "../launchHook/launchHook.ts";
 import * as R from "./AntigravityAccountSwitchRecovery.ts";
 
 const readDiskCli = Effect.fnUntraced(
@@ -42,6 +44,7 @@ const readDiskCli = Effect.fnUntraced(
 
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
+    if (isLaunchHookEnabled(yield* HostProcess.Environment)) return;
     const sql = yield* SqlClient.SqlClient;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const threads = yield* ThreadManagement.ThreadManagementService;

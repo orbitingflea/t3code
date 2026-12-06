@@ -12344,6 +12344,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           ...(canReportBackgroundWork
             ? { hasPendingBackgroundWork: sessionHasPendingBackgroundWork }
             : {}),
+          isRolloverSafe: Effect.sync(() => rollover?.isSafeNow?.() ?? false),
           ...makeAcpIdlePinStateProbe({
             tracker: idlePinTracker,
             toolKeepsSessionAlive: flavor.toolKeepsSessionAlive,

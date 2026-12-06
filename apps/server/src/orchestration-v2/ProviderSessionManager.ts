@@ -71,6 +71,7 @@ import {
 import { readLoginShellVariables } from "../os-jank.ts";
 import * as ServerConfig from "../config.ts";
 import { LaunchHookSessionContext } from "../fork/launchHook/launchHook.ts";
+import { openSessionWithLaunchHookRollover } from "../fork/launchHook/launchHookSessionProxy.ts";
 import { makeLaunchHookCoordinator } from "../fork/launchHook/launchHookWatch.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
@@ -3688,7 +3689,10 @@ export const layerWithOptions = (
               const live = (yield* Ref.get(sessions)).get(key);
               if (live !== undefined) yield* releaseForLinkedEnvironments(live);
               const afterLinkCheck = (yield* Ref.get(sessions)).get(key);
-              if (afterLinkCheck !== undefined) yield* releaseIfAccountChanged(afterLinkCheck);
+              if (afterLinkCheck !== undefined) {
+                yield* releaseIfAccountChanged(afterLinkCheck);
+                yield* launchHook.releaseIfPendingRestart(afterLinkCheck.runtime.providerSessionId);
+              }
               const existing = (yield* Ref.get(sessions)).get(key);
               const target = {
                 providerSessionId: input.providerSessionId,
@@ -3753,75 +3757,87 @@ export const layerWithOptions = (
               const sessionClosed = yield* Deferred.make<void>();
               yield* Scope.addFinalizer(sessionScope, Deferred.done(sessionClosed, Exit.void));
               yield* agentScope.clear(input.threadId);
-              const runtime = yield* launchHook
-                .prepareForSession({
-                  providerSessionId: input.providerSessionId,
-                  threadId: input.threadId,
-                  driver: adapter.driver,
-                  modelSelection: input.modelSelection,
-                  cwd: input.runtimePolicy.cwd ?? process.cwd(),
-                  ...(input.initialNativeThreadId === undefined
-                    ? {}
-                    : { initialNativeThreadId: input.initialNativeThreadId }),
-                  sessionScope,
-                })
-                .pipe(
-                  Effect.flatMap((launchHookSession) =>
-                    installationGate
-                      .execute(
-                        input.modelSelection.instanceId,
-                        adapter.openSession({
-                          threadId: input.threadId,
-                          providerSessionId: input.providerSessionId,
-                          modelSelection: input.modelSelection,
-                          runtimePolicy: input.runtimePolicy,
-                          promptSuggestions: promptSuggestionsEnabled,
-                          ...(input.resumeFromSession === undefined
-                            ? {}
-                            : { resumeFromSession: input.resumeFromSession }),
-                          ...(input.initialNativeThreadId === undefined
-                            ? {}
-                            : { initialNativeThreadId: input.initialNativeThreadId }),
-                          ...(input.initialProviderItemIdentityVersion === undefined
+              const runtime = yield* openSessionWithLaunchHookRollover({
+                launchHook,
+                sessionScope,
+                providerSessionId: input.providerSessionId,
+                threadId: input.threadId,
+                driver: adapter.driver,
+                modelSelection: input.modelSelection,
+                cwd: input.runtimePolicy.cwd ?? process.cwd(),
+                ...(input.initialNativeThreadId === undefined
+                  ? {}
+                  : { initialNativeThreadId: input.initialNativeThreadId }),
+                openInnerSession: ({
+                  innerScope,
+                  launchHookSession,
+                  resumeNativeThreadId,
+                  resumeItemIdentityVersion,
+                }) =>
+                  installationGate
+                    .execute(
+                      input.modelSelection.instanceId,
+                      adapter.openSession({
+                        threadId: input.threadId,
+                        providerSessionId: input.providerSessionId,
+                        modelSelection: input.modelSelection,
+                        runtimePolicy: input.runtimePolicy,
+                        promptSuggestions: promptSuggestionsEnabled,
+                        ...(input.resumeFromSession === undefined
+                          ? {}
+                          : { resumeFromSession: input.resumeFromSession }),
+                        ...(resumeNativeThreadId === undefined
+                          ? {}
+                          : { initialNativeThreadId: resumeNativeThreadId }),
+                        ...(resumeItemIdentityVersion !== undefined
+                          ? { initialProviderItemIdentityVersion: resumeItemIdentityVersion }
+                          : input.initialProviderItemIdentityVersion === undefined
                             ? {}
                             : {
                                 initialProviderItemIdentityVersion:
                                   input.initialProviderItemIdentityVersion,
                               }),
-                        }),
-                      )
-                      .pipe(Effect.provideService(LaunchHookSessionContext, launchHookSession)),
-                  ),
-                  Effect.provideService(Scope.Scope, sessionScope),
-                  // Bound scope close after cleanup; a wedged finalizer must not hold the open lock or interrupter.
-                  Effect.onError(() =>
-                    dropReservation.pipe(
-                      Effect.andThen(
-                        prepared.issued
-                          ? clearMcpSession(input.threadId, mcpCredentialId)
-                          : Effect.void,
-                      ),
-                      Effect.ensuring(
-                        closeScopeWithin(sessionScope, {
-                          providerSessionId: input.providerSessionId,
-                          reason: "open_failed",
-                        }),
-                      ),
+                      }),
+                    )
+                    .pipe(
+                      Effect.provideService(LaunchHookSessionContext, launchHookSession),
+                      Effect.provideService(Scope.Scope, innerScope),
+                    ),
+                closeInnerScope: (innerScope, reason) =>
+                  closeScopeWithin(innerScope, {
+                    providerSessionId: input.providerSessionId,
+                    reason,
+                  }),
+              }).pipe(
+                // Bound scope close after cleanup; a wedged finalizer must not hold the open lock or interrupter.
+                Effect.onError(() =>
+                  dropReservation.pipe(
+                    Effect.andThen(
+                      prepared.issued
+                        ? clearMcpSession(input.threadId, mcpCredentialId)
+                        : Effect.void,
+                    ),
+                    Effect.ensuring(
+                      closeScopeWithin(sessionScope, {
+                        providerSessionId: input.providerSessionId,
+                        reason: "open_failed",
+                      }),
                     ),
                   ),
-                  Effect.mapError(
-                    (cause) =>
-                      new ProviderSessionOpenError({
-                        instanceId: input.modelSelection.instanceId,
-                        providerSessionId: input.providerSessionId,
-                        cause,
-                      }),
-                  ),
-                  withMetrics({
-                    counter: providerSessionsTotal,
-                    attributes: { provider: adapter.driver, operation: "open" },
-                  }),
-                );
+                ),
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderSessionOpenError({
+                      instanceId: input.modelSelection.instanceId,
+                      providerSessionId: input.providerSessionId,
+                      cause,
+                    }),
+                ),
+                withMetrics({
+                  counter: providerSessionsTotal,
+                  attributes: { provider: adapter.driver, operation: "open" },
+                }),
+              );
               const eventSubscribers = yield* Ref.make<
                 ReadonlyMap<number, Queue.Queue<ProviderSessionEventSignal, Cause.Done>>
               >(new Map());

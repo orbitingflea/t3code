@@ -3,6 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 
 import type {
   ModelSelection,
+  OrchestrationV2ProviderFailure,
   OrchestrationV2ProviderThread,
   ProviderDriverKind,
   ProviderSessionId,
@@ -397,6 +398,12 @@ interface ActiveSessionLease {
   readonly providerSessionId: ProviderSessionId;
   readonly prepared: LaunchHookPreparedSession;
   readonly sessionScope: Scope.Scope;
+  readonly onRestartRequired:
+    | ((event: LaunchHookRestartRequiredEvent) => Effect.Effect<void>)
+    | undefined;
+  readonly onRestartDeadline:
+    | ((event: LaunchHookRestartRequiredEvent) => Effect.Effect<boolean>)
+    | undefined;
   nativeSessionId: string | undefined;
   releaseReason: string;
   lastReport: LaunchHookReportPayload | undefined;
@@ -416,8 +423,19 @@ export interface LaunchHookCoordinator {
     readonly cwd: string;
     readonly initialNativeThreadId?: string | undefined;
     readonly sessionScope: Scope.Scope;
+    readonly onRestartRequired?:
+      | ((event: LaunchHookRestartRequiredEvent) => Effect.Effect<void>)
+      | undefined;
+    readonly onRestartDeadline?:
+      | ((event: LaunchHookRestartRequiredEvent) => Effect.Effect<boolean>)
+      | undefined;
   }) => Effect.Effect<LaunchHookPreparedSession | undefined, LaunchHookError>;
   readonly noteReleaseReason: (providerSessionId: ProviderSessionId, reason: string) => void;
+  readonly reportFailure: (
+    providerSessionId: ProviderSessionId,
+    failure: OrchestrationV2ProviderFailure,
+  ) => Effect.Effect<void>;
+  readonly releaseIfPendingRestart: (providerSessionId: ProviderSessionId) => Effect.Effect<void>;
   readonly observeProviderThread: (
     providerSessionId: ProviderSessionId,
     providerThread: Pick<OrchestrationV2ProviderThread, "ownerNodeId" | "nativeThreadRef">,
@@ -434,6 +452,8 @@ const NOOP_COORDINATOR: LaunchHookCoordinator = {
   enabled: false,
   prepareForSession: () => Effect.undefined,
   noteReleaseReason: () => {},
+  reportFailure: () => Effect.void,
+  releaseIfPendingRestart: () => Effect.void,
   observeProviderThread: () => Effect.void,
   observeEvent: () => Effect.void,
   onSessionMaybeIdle: () => Effect.void,
@@ -549,6 +569,29 @@ export const makeLaunchHookCoordinator = Effect.fn("launchHook.makeCoordinator")
             return;
           }
           pending.deadlineTriggered = true;
+          if (current.onRestartDeadline !== undefined) {
+            const handled = yield* current
+              .onRestartDeadline({
+                event: "restart_required",
+                leaseId: pending.leaseId,
+                leaseEpoch: pending.leaseEpoch,
+                reason: pending.reason,
+                deadlineAtMs: pending.deadlineAtMs,
+              })
+              .pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("launch-hook.restart-deadline-handler-failed", {
+                    providerSessionId: lease.providerSessionId,
+                    leaseId: pending.leaseId,
+                    leaseEpoch: pending.leaseEpoch,
+                    cause,
+                  }).pipe(Effect.as(false)),
+                ),
+              );
+            if (handled) {
+              return;
+            }
+          }
           const activeTurn = current.activeTurn;
           if (activeTurn !== undefined) {
             yield* options
@@ -617,6 +660,27 @@ export const makeLaunchHookCoordinator = Effect.fn("launchHook.makeCoordinator")
         deadlineTriggered: false,
       };
       lease.pendingRestart = pending;
+    }
+
+    if (lease.onRestartRequired !== undefined) {
+      yield* lease
+        .onRestartRequired({
+          event: "restart_required",
+          leaseId: pending.leaseId,
+          leaseEpoch: pending.leaseEpoch,
+          reason: pending.reason,
+          deadlineAtMs: pending.deadlineAtMs,
+        })
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("launch-hook.restart-listener-failed", {
+              providerSessionId: lease.providerSessionId,
+              leaseId: pending.leaseId,
+              leaseEpoch: pending.leaseEpoch,
+              cause,
+            }),
+          ),
+        );
     }
 
     const busy = yield* options.isSessionBusy(lease.providerSessionId);
@@ -765,6 +829,30 @@ export const makeLaunchHookCoordinator = Effect.fn("launchHook.makeCoordinator")
     });
   });
 
+  const reportFailureForLease = (
+    active: ActiveSessionLease,
+    failure: OrchestrationV2ProviderFailure,
+  ): Effect.Effect<void> => {
+    if (
+      (failure.class !== "usage_limit" && failure.class !== "permission_error") ||
+      failure.code === "no_available_account"
+    ) {
+      return Effect.void;
+    }
+    const resetAtSeconds = parseResetAtSeconds(failure.resetAt);
+    const errorKind = failure.class === "usage_limit" ? "quota_exhausted" : "auth_failed";
+    const prevResetAt = active.lastReport?.rate_limit?.reset_at;
+    if (active.lastReport?.error_kind === errorKind && prevResetAt === resetAtSeconds) {
+      return Effect.void;
+    }
+    const report: LaunchHookReportPayload = {
+      error_kind: errorKind,
+      ...(resetAtSeconds === undefined ? {} : { rate_limit: { reset_at: resetAtSeconds } }),
+    };
+    active.lastReport = report;
+    return watch.report(active.prepared.leaseId, active.prepared.leaseEpoch, report);
+  };
+
   return {
     enabled: true,
     prepareForSession: Effect.fn("launchHook.prepareForSession")(function* (input) {
@@ -787,6 +875,7 @@ export const makeLaunchHookCoordinator = Effect.fn("launchHook.makeCoordinator")
       const model = modelForPrepare(input.modelSelection);
       // Register the release finalizer uninterruptibly once prepare acquires a lease so
       // an interrupt during best-effort disk persistence or watch tracking cannot leak it.
+      let released = false;
       const prepared = yield* Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
           const result = yield* restore(
@@ -818,6 +907,8 @@ export const makeLaunchHookCoordinator = Effect.fn("launchHook.makeCoordinator")
             providerSessionId: input.providerSessionId,
             prepared: result,
             sessionScope: input.sessionScope,
+            onRestartRequired: input.onRestartRequired,
+            onRestartDeadline: input.onRestartDeadline,
             nativeSessionId: input.initialNativeThreadId,
             releaseReason: "manual_shutdown",
             lastReport: undefined,
@@ -832,6 +923,7 @@ export const makeLaunchHookCoordinator = Effect.fn("launchHook.makeCoordinator")
           yield* Scope.addFinalizer(
             input.sessionScope,
             Effect.gen(function* () {
+              released = true;
               if (activeBySessionId.get(key) === activeLease) {
                 activeBySessionId.delete(key);
               }
@@ -876,23 +968,30 @@ export const makeLaunchHookCoordinator = Effect.fn("launchHook.makeCoordinator")
             ),
           );
 
+          if (!released) {
+            yield* watch.track({
+              leaseId: result.leaseId,
+              leaseEpoch: result.leaseEpoch,
+              provider: result.provider,
+              hostConfigDir: result.hostConfigDir,
+            });
+            if (released) {
+              yield* watch.untrack(result.leaseId, result.leaseEpoch);
+            }
+          }
+
           return result;
         }),
       );
 
-      yield* persistHostConfigDirBestEffort({
-        provider,
-        providerSessionId: key,
-        hostConfigDir: prepared.hostConfigDir,
-        nativeSessionId: input.initialNativeThreadId,
-      });
-
-      yield* watch.track({
-        leaseId: prepared.leaseId,
-        leaseEpoch: prepared.leaseEpoch,
-        provider: prepared.provider,
-        hostConfigDir: prepared.hostConfigDir,
-      });
+      if (!released) {
+        yield* persistHostConfigDirBestEffort({
+          provider,
+          providerSessionId: key,
+          hostConfigDir: prepared.hostConfigDir,
+          nativeSessionId: input.initialNativeThreadId,
+        });
+      }
 
       return prepared;
     }),
@@ -900,9 +999,61 @@ export const makeLaunchHookCoordinator = Effect.fn("launchHook.makeCoordinator")
     noteReleaseReason: (providerSessionId, reason) => {
       const active = activeBySessionId.get(String(providerSessionId));
       if (active !== undefined) {
+        if (
+          reason === "credentials_changed" &&
+          (active.releaseReason === "quota_exhausted" || active.releaseReason === "auth_failed")
+        ) {
+          return;
+        }
         active.releaseReason = reason;
       }
     },
+
+    reportFailure: Effect.fnUntraced(function* (providerSessionId, failure) {
+      const active = activeBySessionId.get(String(providerSessionId));
+      if (active === undefined) return;
+      yield* reportFailureForLease(active, failure);
+    }),
+
+    releaseIfPendingRestart: Effect.fn("launchHook.releaseIfPendingRestart")(
+      function* (providerSessionId) {
+        const active = activeBySessionId.get(String(providerSessionId));
+        if (active === undefined) return;
+        const pending = active.pendingRestart;
+        const reportErrorKind = active.lastReport?.error_kind;
+        const needsRelease =
+          pending !== undefined ||
+          reportErrorKind === "quota_exhausted" ||
+          reportErrorKind === "auth_failed";
+        if (!needsRelease) return;
+        const busy = yield* options.isSessionBusy(providerSessionId);
+        if (busy) return;
+        active.releaseReason =
+          pending !== undefined
+            ? "credentials_changed"
+            : (reportErrorKind ?? "credentials_changed");
+        const detail =
+          pending !== undefined
+            ? `Launch hook requested restart before reuse (${pending.reason}).`
+            : `Launch hook lease reported ${reportErrorKind} before reuse.`;
+        yield* options
+          .releaseSessionForCredentialsChanged({
+            providerSessionId,
+            detail,
+            onlyIfIdle: true,
+          })
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("launch-hook.reuse-release-failed", {
+                providerSessionId,
+                leaseId: active.prepared.leaseId,
+                leaseEpoch: active.prepared.leaseEpoch,
+                cause,
+              }),
+            ),
+          );
+      },
+    ),
 
     observeProviderThread: recordProviderThreadNativeId,
 
@@ -932,6 +1083,9 @@ export const makeLaunchHookCoordinator = Effect.fn("launchHook.makeCoordinator")
         if (active.activeTurn?.providerThreadId === event.providerThreadId) {
           active.activeTurn = undefined;
         }
+        if (event.status === "failed") {
+          yield* reportFailureForLease(active, event.failure);
+        }
         return;
       }
 
@@ -940,16 +1094,7 @@ export const makeLaunchHookCoordinator = Effect.fn("launchHook.makeCoordinator")
         event.turnItem.type === "error" &&
         event.turnItem.failure !== undefined
       ) {
-        const failure = event.turnItem.failure;
-        if (failure.class === "usage_limit" || failure.class === "permission_error") {
-          const resetAtSeconds = parseResetAtSeconds(failure.resetAt);
-          const report: LaunchHookReportPayload = {
-            error_kind: failure.class === "usage_limit" ? "quota_exhausted" : "auth_failed",
-            ...(resetAtSeconds === undefined ? {} : { rate_limit: { reset_at: resetAtSeconds } }),
-          };
-          active.lastReport = report;
-          yield* watch.report(active.prepared.leaseId, active.prepared.leaseEpoch, report);
-        }
+        yield* reportFailureForLease(active, event.turnItem.failure);
       }
     }),
 

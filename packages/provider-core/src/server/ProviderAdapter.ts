@@ -794,6 +794,8 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly idlePinState?: Effect.Effect<ProviderAdapterV2IdlePinState>;
   /** True when the provider login on disk names another account than the one read just before spawn. */
   readonly accountChanged?: Effect.Effect<boolean>;
+  /** True when an active turn is at a safe step/tool boundary for graceful mid-turn rollover. */
+  readonly isRolloverSafe?: Effect.Effect<boolean>;
   /** Root-subscription probe; replacement checks opt in to subagents owned by the live process. */
   readonly hasPendingBackgroundWorkForThread?: (
     providerThread: OrchestrationV2ProviderThread,

@@ -8880,6 +8880,30 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             }
             return false;
           }),
+          isRolloverSafe: Effect.gen(function* () {
+            if (
+              (yield* Ref.get(pendingRootTurns)).size > 0 ||
+              (yield* Ref.get(pendingRuntimeRequests)).size > 0
+            ) {
+              return false;
+            }
+            const turns = Array.from((yield* Ref.get(activeTurns)).values()).filter(
+              (context) => context.subagent === null,
+            );
+            if (turns.length === 0) return false;
+            const commands = yield* Ref.get(runningCommandItemsByTurn);
+            const dynamicTools = yield* Ref.get(runningDynamicToolsByTurn);
+            return turns.every(
+              (context) =>
+                context.promptPending !== true &&
+                context.capacityRetryPending === undefined &&
+                context.fileChangeKindsByItem.size === 0 &&
+                context.runningCompactionItemIds.size === 0 &&
+                context.runningWebSearchItems.size === 0 &&
+                (commands.get(context.nativeTurnId)?.size ?? 0) === 0 &&
+                (dynamicTools.get(context.nativeTurnId)?.size ?? 0) === 0,
+            );
+          }),
           // Untraced: the run's event stream calls this once per provider event.
           hasPendingBackgroundWorkForThread: Effect.fnUntraced(function* (providerThread) {
             const contexts = [
