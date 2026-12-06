@@ -567,6 +567,22 @@ it("refreshes pinned links when an agent edits .t3/links.json and workspaceMutat
   await expect.element(page.getByRole("button", { name: "Agent note" })).toBeVisible();
 });
 
+it("refreshes pinned links on window focus and clears them when .t3/links.json is deleted", async () => {
+  using fixture = setup({ linksFile: null });
+  await using _screen = await render(<Panel fixture={fixture} />);
+  await expect.element(page.getByRole("button", { name: "External edit" })).not.toBeInTheDocument();
+
+  state.linksFileDisk = JSON.stringify({
+    links: [{ label: "External edit", target: "docs/external.md" }],
+  });
+  window.dispatchEvent(new Event("focus"));
+  await expect.element(page.getByRole("button", { name: "External edit" })).toBeVisible();
+
+  state.linksFileDisk = null;
+  document.dispatchEvent(new Event("visibilitychange"));
+  await expect.element(page.getByRole("button", { name: "External edit" })).not.toBeInTheDocument();
+});
+
 it("renders Chinese controls when the active locale is zh", async () => {
   using fixture = setup({
     linksFile: JSON.stringify({ links: [{ label: "设计文档", target: "docs/design.md" }] }),
