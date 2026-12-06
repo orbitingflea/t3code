@@ -58,13 +58,6 @@ function collectMentionTokens(text: string): ComposerInlineToken[] {
       (_match, escaped?: string, code?: string) => escaped ?? (code === "1" ? "[" : "]"),
     );
     const encodedPath = match[3] ?? "";
-    const start = (match.index ?? 0) + prefix.length;
-    const end = start + fullMatch.length - prefix.length;
-    if (encodedPath.startsWith("board://")) {
-      const source = text.slice(start, end);
-      matches.push({ type: "mention", value: source, source, start, end });
-      continue;
-    }
     if (encodedPath.startsWith("//")) {
       continue;
     }
@@ -79,6 +72,8 @@ function collectMentionTokens(text: string): ComposerInlineToken[] {
     if (!path || hasExternalScheme || label !== basename) {
       continue;
     }
+    const start = (match.index ?? 0) + prefix.length;
+    const end = start + fullMatch.length - prefix.length;
     matches.push({
       type: "mention",
       value: path,

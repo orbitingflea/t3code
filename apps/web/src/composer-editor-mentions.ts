@@ -8,6 +8,7 @@ import {
   type ComposerInlineToken,
 } from "@t3tools/shared/composerInlineTokens";
 import { markdownMathRanges } from "~/markdown/wordsHast";
+import { withWhiteboardComposerTokens } from "./fork/whiteboard/composerBoardTokens";
 
 export type ComposerPromptSegment =
   | {
@@ -99,7 +100,11 @@ function collectModelTokens(text: string, inlineTokens: ReadonlyArray<ComposerIn
 }
 
 export function collectComposerPromptInlineTokens(text: string) {
-  const inlineTokens = collectComposerInlineTokens(text, { findMath: markdownMathRanges });
+  const inlineTokens = withWhiteboardComposerTokens(
+    text,
+    collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
+    markdownMathRanges,
+  );
   const models = collectModelTokens(text, inlineTokens);
   const tokens =
     models.length === 0
