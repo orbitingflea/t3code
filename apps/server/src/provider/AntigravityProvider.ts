@@ -285,6 +285,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           : "Antigravity is disabled in T3 Code settings.",
       },
     }),
+    ...(options.externalAuth && settings.enabled ? { modelsIncomplete: true } : {}),
     setup: { canAuthenticate: true, canInstall: true },
     supportsConversationRollback: true,
     supportsTextGeneration: false,
@@ -413,10 +414,18 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const applyCheck = (state: AntigravityProviderState) => {
       if (state.authRevision !== before.authRevision) return state;
-      const { message: _previousMessage, ...draft } = state.draft;
+      const {
+        message: _previousMessage,
+        modelsIncomplete: previousModelsIncomplete,
+        ...draft
+      } = state.draft;
       const previousVersion =
         initialized?.invalidatedVersion === draft.version ? null : draft.version;
       const authenticated = draft.auth.status === "authenticated";
+      const keepModelsIncomplete =
+        !missingInstallation &&
+        (previousModelsIncomplete === true ||
+          (options.externalAuth !== undefined && draft.models.length === 0));
       const message =
         errorMessage ??
         (authenticated
@@ -434,6 +443,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           status: errorMessage ? "error" : authenticated ? "ready" : "warning",
           checkedAt: updatedAt,
           usageLimits: missingInstallation ? undefined : draft.usageLimits,
+          ...(keepModelsIncomplete ? { modelsIncomplete: true } : {}),
           ...(missingInstallation
             ? {
                 models: [],
@@ -516,27 +526,36 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       ) {
         return [supportedRuntimeModes, state] as const;
       }
-      const { message: _previousMessage, ...draft } = state.draft;
+      const {
+        message: _previousMessage,
+        modelsIncomplete: _previousModelsIncomplete,
+        ...draft
+      } = state.draft;
       const workspaces = draft.workspaceSnapshots ?? [];
       const workspace = cwd ? workspaces.find((entry) => entry.cwd === cwd) : undefined;
       const skills = cwd ? discoveredSkills.get(cwd) : undefined;
+      const models = buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {
+        defaultModel: defaultModelSlug,
+        authoritative,
+      });
+      const startedVersion = started.initializeResult.agentInfo?.version;
       const next = {
         authRevision: state.authRevision + 1,
         draft: {
           ...draft,
           installed: true,
           status: "ready",
-          version: started.initializeResult.agentInfo?.version || draft.version,
+          version: startedVersion && startedVersion !== "unknown" ? startedVersion : draft.version,
           auth: options.externalAuth ?? {
             status: "authenticated",
             type: options.auth?.type ?? "oauth-personal",
             label: options.auth?.label ?? "Google account",
           },
           checkedAt: updatedAt,
-          models: buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {
-            defaultModel: defaultModelSlug,
-            authoritative,
-          }),
+          models,
+          ...(options.externalAuth !== undefined && models.length === 0
+            ? { modelsIncomplete: true }
+            : {}),
           supportedRuntimeModes,
           supportsTextGeneration,
           ...(cwd
@@ -577,7 +596,17 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       if (state.draft.auth.status !== "authenticated" || Equal.equals(state.draft.models, models)) {
         return Option.none();
       }
-      return Option.some({ ...state, draft: { ...state.draft, models } });
+      const { modelsIncomplete: _previousModelsIncomplete, ...draft } = state.draft;
+      return Option.some({
+        ...state,
+        draft: {
+          ...draft,
+          models,
+          ...(options.externalAuth !== undefined && models.length === 0
+            ? { modelsIncomplete: true }
+            : {}),
+        },
+      });
     });
   });
 
@@ -622,29 +651,32 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     yield* resetUsage;
     if (!settings.enabled) return;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
-    const previousModes = yield* SubscriptionRef.modify(metadata, (state) => [
-      state.draft.supportedRuntimeModes,
-      {
-        authRevision: state.authRevision + 1,
-        draft: {
-          ...state.draft,
-          auth: {
-            status: "unauthenticated",
-            ...(usesCredentials ? options.auth : {}),
+    const previousModes = yield* SubscriptionRef.modify(metadata, (state) => {
+      const { modelsIncomplete: _previousModelsIncomplete, ...draft } = state.draft;
+      return [
+        draft.supportedRuntimeModes,
+        {
+          authRevision: state.authRevision + 1,
+          draft: {
+            ...draft,
+            auth: {
+              status: "unauthenticated",
+              ...(usesCredentials ? options.auth : {}),
+            },
+            status: "warning",
+            message: signInMessage,
+            checkedAt: updatedAt,
+            models: [],
+            slashCommands: [],
+            skills: [],
+            workspaceSnapshots: [],
+            supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO,
+            supportsTextGeneration: false,
+            usageLimits: undefined,
           },
-          status: "warning",
-          message: signInMessage,
-          checkedAt: updatedAt,
-          models: [],
-          slashCommands: [],
-          skills: [],
-          workspaceSnapshots: [],
-          supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO,
-          supportsTextGeneration: false,
-          usageLimits: undefined,
-        },
-      } satisfies AntigravityProviderState,
-    ]);
+        } satisfies AntigravityProviderState,
+      ] as const;
+    });
     yield* rememberRuntimeModes(previousModes, RUNTIME_MODES_WITHOUT_AUTO);
     // Enrichment keeps published limits, so only a health check removes the old account's.
     yield* Deferred.await(republish).pipe(
