@@ -191,6 +191,8 @@ async function scrollRowTo(
   top: number,
 ) {
   await vi.waitFor(() => expect(screen.list().getState().indexByKey(rowId)).toBeDefined());
+  // Standalone MessagesTimeline mounts with initialScrollAtEnd and no useTimelineFollow to cancel it.
+  screen.list().cancelScroll();
   const scroller = screen.scroller();
   await settle(() => {
     const row = scroller.querySelector(`[data-timeline-row-id="${rowId}"]`);
@@ -207,8 +209,10 @@ async function scrollRowTo(
   await nextRenderingUpdate();
 }
 
-// Rests the list `px` above its end, against LegendList's own scrolls to the end.
-async function restFromEnd(scroller: HTMLElement, px: number) {
+// Rests the list `px` above its end after cancelling LegendList's initial scroll to the end.
+async function restFromEnd(screen: Awaited<ReturnType<typeof renderTimeline>>, px: number) {
+  screen.list().cancelScroll();
+  const scroller = screen.scroller();
   await settle(() => {
     const away = distanceFromEnd(scroller) - px;
     const moves = Math.abs(away) > 0.5;
@@ -532,7 +536,7 @@ describe("timeline reader line", () => {
     await vi.waitFor(() => expect(tailHeight()).toBeGreaterThan(wideTail));
     const narrowTail = tailHeight();
     // The widen will leave the list 20 px from its end.
-    await restFromEnd(scroller, narrowTail - wideTail + 20);
+    await restFromEnd(screen, narrowTail - wideTail + 20);
     expect(distanceFromEnd(scroller), "distance from the end before the widen").toBeGreaterThan(44);
     const view = scroller.getBoundingClientRect();
     const line = [...scroller.querySelectorAll<HTMLElement>("[data-timeline-row-id]")].find(
@@ -574,7 +578,7 @@ describe("timeline reader line", () => {
     screen.container.style.height = `${scroller.scrollHeight - 6}px`;
     screen.container.style.width = NARROW;
     await vi.waitFor(() => expect(range()).toBeGreaterThan(110));
-    await restFromEnd(scroller, 70);
+    await restFromEnd(screen, 70);
 
     expect(range(), "scroll range before the widen").toBeGreaterThan(110);
     const height = scroller.scrollHeight;
