@@ -122,7 +122,8 @@ function sameAutoColors(left: AutoProjectColors, right: AutoProjectColors): bool
 /**
  * Returns automatic hues for a ready snapshot, or `autoColors` itself when unchanged. User picks
  * take priority, board picks reserve their hues, and invalid or duplicate saved hues are dropped.
- * Busiest projects claim free hues from a hash start, and `doneOmitted` skips exit-score removal.
+ * Busiest projects claim free hues from a hash start; `doneOmitted` skips exit-score removal but
+ * lets newly eligible board projects reclaim slots held by absent projects when the palette is full.
  */
 export function reconcileAutoProjectColors(
   tasks: ReadonlyArray<AnytaskSummary>,
@@ -142,21 +143,30 @@ export function reconcileAutoProjectColors(
   }
 
   const next: Record<string, number> = {};
+  const absentOwnerBySlot = new Map<number, string>();
   for (const project of Object.keys(autoColors).toSorted(busiestFirst)) {
     const slot = autoColors[project];
     if (hasManualPick(overrides, project) || !isPaletteSlot(slot) || claimed.has(slot)) continue;
     if (!options.doneOmitted && (scores.get(project) ?? 0) < AUTO_COLOR_EXIT_SCORE) continue;
     claimed.add(slot);
     next[project] = slot;
+    if (options.doneOmitted && !scores.has(project)) absentOwnerBySlot.set(slot, project);
   }
 
   for (const project of Array.from(scores.keys()).toSorted(busiestFirst)) {
-    if (claimed.size >= PROJECT_PALETTE.length) break;
+    if (claimed.size >= PROJECT_PALETTE.length && absentOwnerBySlot.size === 0) break;
     if ((scores.get(project) ?? 0) < AUTO_COLOR_ENTER_SCORE) break;
     if (hasManualPick(overrides, project) || Object.hasOwn(next, project)) continue;
     let slot = fnv1a(project) % PROJECT_PALETTE.length;
-    while (claimed.has(slot)) slot = (slot + 1) % PROJECT_PALETTE.length;
-    claimed.add(slot);
+    if (claimed.size < PROJECT_PALETTE.length) {
+      while (claimed.has(slot)) slot = (slot + 1) % PROJECT_PALETTE.length;
+      claimed.add(slot);
+    } else {
+      while (!absentOwnerBySlot.has(slot)) slot = (slot + 1) % PROJECT_PALETTE.length;
+      const evicted = absentOwnerBySlot.get(slot)!;
+      absentOwnerBySlot.delete(slot);
+      delete next[evicted];
+    }
     next[project] = slot;
   }
 
