@@ -2,6 +2,7 @@ import { secondTick } from "@t3tools/client-runtime/clock";
 import {
   AuthEnvironmentMaintainScope,
   type EnvironmentId,
+  type HostMonitorCgroup,
   type HostMonitorMode,
 } from "@t3tools/contracts";
 import { type ReactNode, useState, useSyncExternalStore } from "react";
@@ -30,6 +31,7 @@ const MODES: ReadonlyArray<{ readonly value: HostMonitorMode; readonly label: st
 ];
 
 const UNAVAILABLE_TEXT = "System monitor is unavailable on this host.";
+const EMPTY_CGROUPS: ReadonlyArray<HostMonitorCgroup> = [];
 
 export function HostMonitorPage() {
   const { environments } = useEnvironments();
@@ -192,6 +194,8 @@ function HostMonitorBody({
             <HostMonitorCards snapshot={shown.snapshot} mode={mode} />
             <HostMonitorProcessTable
               forest={forest}
+              cgroups={shown.snapshot.cgroups ?? EMPTY_CGROUPS}
+              mode={mode}
               memoryTotalBytes={shown.snapshot.memoryTotalBytes}
             />
           </div>

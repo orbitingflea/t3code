@@ -1063,4 +1063,129 @@ describe("HostMonitorPage", () => {
     await expect.element(dialog().getByRole("region", { name: "CPU" })).toBeVisible();
     await expect.element(dialog().getByText(/^Last updated .+ ago$/)).not.toBeInTheDocument();
   });
+
+  it("supports Programs and Cgroups grouped views with inline expansion, authoritative CPU, and context menus", async () => {
+    const base = hostMonitorFixture();
+    const fixture: HostMonitorSnapshot = {
+      ...base,
+      cgroups: [
+        {
+          path: "/user.slice/a/agent.scope",
+          cpuPercent: triplet(92.5, 80, 60),
+        },
+      ],
+      processes: [
+        proc(1, 0, "systemd", 0.2, 0.01, {
+          uid: 0,
+          user: "root",
+          command: "/sbin/init splash",
+          cgroup: "/",
+          uptimeSeconds: 86_400,
+        }),
+        proc(101, 1, "claude", 15, 1.2, {
+          command: "/usr/bin/claude --resume a",
+          cgroup: "/user.slice/a/agent.scope",
+          childrenCpuPercent: triplet(10, 5, 2),
+          uptimeSeconds: 3_600,
+        }),
+        proc(102, 101, "node", 5, 0.8, {
+          command: "/usr/bin/node bridge-a.js",
+          cgroup: "/user.slice/a/agent.scope",
+          uptimeSeconds: 1_800,
+        }),
+        proc(103, 1, "node", 8, 1.5, {
+          command: "/usr/bin/node bridge-b.js",
+          cgroup: "/user.slice/b/agent.scope",
+          uptimeSeconds: 900,
+        }),
+      ],
+    };
+    reset(ready(fixture));
+    await using _viewport = await useViewport(1280, 800);
+    await using _screen = await render(<HostMonitorPage />, { router: "/system" });
+    using _menu = { [Symbol.dispose]: () => dismissContextMenu(false) };
+    using clipboard = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+
+    // Default Processes view includes self + childrenCpuPercent (15 + 10 = 25.0%).
+    expect(
+      rowByProgram("claude").querySelectorAll<HTMLElement>('[role="cell"]')[3]!.textContent,
+    ).toBe("25.0%");
+
+    // Switch to Programs view: two `node` processes aggregate to 2.30 GiB / 13.0% CPU.
+    await dialog().getByRole("button", { name: "Programs", exact: true }).click();
+    await expect.element(dialog().getByText("3 programs", { exact: true })).toBeVisible();
+    await expect.element(dialog().getByRole("columnheader", { name: "Program" })).toBeVisible();
+
+    const nodeGroupRow = rowByProgram("node");
+    expect(nodeGroupRow.getAttribute("aria-expanded")).toBe("false");
+    expect(nodeGroupRow.querySelectorAll<HTMLElement>('[role="cell"]')[3]!.textContent).toBe(
+      "13.0%",
+    );
+
+    // Context menu on program group row copies the program name.
+    openRowContextMenu("node");
+    const copyProgram = page.getByRole("menuitem", { name: "Copy program", exact: true });
+    await expect.element(copyProgram).toBeVisible();
+    await userEvent.click(copyProgram);
+    await vi.waitFor(() => expect(clipboard).toHaveBeenCalledWith("node"));
+
+    // Expand `node` inline and open focused process tree from an expanded child row.
+    await nodeGroupRow.click();
+    expect(nodeGroupRow.getAttribute("aria-expanded")).toBe("true");
+    await expect.element(dialog().getByText("bridge-a.js", { exact: true })).toBeVisible();
+    await expect.element(dialog().getByText("bridge-b.js", { exact: true })).toBeVisible();
+
+    const bridgeRow = bodyRows().find((r) => r.textContent?.includes("bridge-a.js"))!;
+    bridgeRow.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        button: 2,
+        clientX: 120,
+        clientY: 160,
+      }),
+    );
+    await userEvent.click(page.getByRole("menuitem", { name: "Show process tree", exact: true }));
+    await expect.element(dialog().getByText("Process tree · node (PID 102)")).toBeVisible();
+
+    // Returning via Back restores Programs view with `node` still expanded.
+    await dialog().getByRole("button", { name: "Back" }).click();
+    await expect.element(dialog().getByText("3 programs", { exact: true })).toBeVisible();
+    await expect.element(dialog().getByText("bridge-a.js", { exact: true })).toBeVisible();
+
+    // Switch to Cgroups view: colliding `agent.scope` labels are disambiguated, top programs show in
+    // detail, and full-match cgroup uses authoritative cpu.stat (92.5%).
+    await dialog().getByRole("button", { name: "Cgroups", exact: true }).click();
+    await expect.element(dialog().getByText("3 cgroups", { exact: true })).toBeVisible();
+    await expect.element(dialog().getByRole("columnheader", { name: "Cgroup" })).toBeVisible();
+
+    const cgARow = rowByProgram("a/agent.scope");
+    expect(cgARow.textContent).toContain("claude, node");
+    expect(cgARow.querySelectorAll<HTMLElement>('[role="cell"]')[3]!.textContent).toBe("92.5%");
+    expect(
+      rowByProgram("b/agent.scope").querySelectorAll<HTMLElement>('[role="cell"]')[3]!.textContent,
+    ).toBe("8.0%");
+
+    // Context menu on cgroup row copies the full cgroup path.
+    openRowContextMenu("a/agent.scope");
+    const copyCgroup = page.getByRole("menuitem", { name: "Copy cgroup path", exact: true });
+    await expect.element(copyCgroup).toBeVisible();
+    await userEvent.click(copyCgroup);
+    await vi.waitFor(() => expect(clipboard).toHaveBeenCalledWith("/user.slice/a/agent.scope"));
+
+    // Partial search subset falls back to member CPU sum (25.0% for claude, not 92.5%).
+    const search = dialog().getByRole("searchbox", { name: "Filter processes..." });
+    await search.fill("claude");
+    await expect.element(dialog().getByText("1 cgroup", { exact: true })).toBeVisible();
+    expect(
+      rowByProgram("a/agent.scope").querySelectorAll<HTMLElement>('[role="cell"]')[3]!.textContent,
+    ).toBe("25.0%");
+
+    // Fits cleanly on a 361px phone without horizontal overflow.
+    await search.fill("");
+    await using _phone = await useViewport(361, 662);
+    await expect.element(dialog().getByText("a/agent.scope", { exact: true })).toBeVisible();
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+  });
 });

@@ -15,17 +15,20 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
   formatCommandLine,
+  parseCgroupCpuStatBytes,
   parsePasswd,
   parseProcAuxv,
   parseProcDiskstatsBytes,
   parseProcMeminfoBytes,
   parseProcMountinfo,
+  parseProcPidCgroupBytes,
   parseProcPidStatBytes,
   parseProcPidUidBytes,
   parseProcStatBytes,
   type HostSampleScope,
   type MountEntry,
   type MutablePidStat,
+  type RawCgroup,
   type RawHostSample,
   type RawProcess,
   type RawVitals,
@@ -42,10 +45,12 @@ const MOUNT_PROBE_TIMEOUT = "1 second";
 const MOUNT_STALL_GRACE_TIMEOUT = "250 millis";
 const DEFAULT_CLOCK_TICKS = 100;
 const DEFAULT_PAGE_SIZE = 4096;
+const DEFAULT_CGROUP_ROOT = "/sys/fs/cgroup";
 const ARCH_64BIT = new Set(["x64", "arm64", "ppc64", "s390x", "riscv64", "loong64", "mips64el"]);
 
 export interface LinuxHostInfo {
   readonly procRoot: string;
+  readonly cgroupRoot?: string;
   readonly clockTicks: number;
   readonly pageSize: number;
   readonly users: ReadonlyMap<number, string>;
@@ -67,6 +72,7 @@ const getconf = Effect.fn("HostMonitor.getconf")(function* (name: string) {
 
 export const resolveLinuxHostInfo = Effect.fn("HostMonitor.resolveLinuxHostInfo")(function* (
   procRoot = "/proc",
+  cgroupRoot = DEFAULT_CGROUP_ROOT,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const arch = yield* HostProcess.Architecture;
@@ -94,6 +100,7 @@ export const resolveLinuxHostInfo = Effect.fn("HostMonitor.resolveLinuxHostInfo"
   );
   return {
     procRoot,
+    cgroupRoot,
     clockTicks: clockTicks ?? DEFAULT_CLOCK_TICKS,
     pageSize: pageSize ?? DEFAULT_PAGE_SIZE,
     users: parsePasswd(passwd ?? ""),
@@ -219,6 +226,67 @@ class ReusableFileReader {
       }
     }
   }
+
+  /** Reads `/proc/<pid>/cgroup` and returns the unified (`0::`) path, or `null`. */
+  readPidCgroup(path: string): string | null {
+    let fd: number;
+    try {
+      fd = NodeFS.openSync(path, NodeFS.constants.O_RDONLY);
+    } catch {
+      return null;
+    }
+    try {
+      const firstRead = NodeFS.readSync(fd, this.buffer, 0, this.buffer.length, null);
+      if (firstRead <= 0) return null;
+      if (firstRead < this.buffer.length && this.buffer[firstRead - 1] === 0x0a) {
+        const cgroup = parseProcPidCgroupBytes(this.buffer, firstRead);
+        if (cgroup !== null) return cgroup;
+      }
+      const total = this.readRemaining(fd, firstRead, MAX_READ_BUFFER_BYTES);
+      return parseProcPidCgroupBytes(this.buffer, total);
+    } catch {
+      return null;
+    } finally {
+      try {
+        NodeFS.closeSync(fd);
+      } catch {
+        // Ignore close errors.
+      }
+    }
+  }
+
+  /** Reads a cgroup v2 `cpu.stat` file and its open fd inode to detect cgroup recreation. */
+  readCgroupCpuStat(path: string): { readonly usageUsec: number; readonly ino: number } | null {
+    let fd: number;
+    try {
+      fd = NodeFS.openSync(path, NodeFS.constants.O_RDONLY);
+    } catch {
+      return null;
+    }
+    try {
+      const firstRead = NodeFS.readSync(fd, this.buffer, 0, this.buffer.length, null);
+      if (firstRead <= 0) return null;
+      let usageUsec: number | null = null;
+      if (firstRead < this.buffer.length && this.buffer[firstRead - 1] === 0x0a) {
+        usageUsec = parseCgroupCpuStatBytes(this.buffer, firstRead);
+      }
+      if (usageUsec === null) {
+        const total = this.readRemaining(fd, firstRead, MAX_READ_BUFFER_BYTES);
+        usageUsec = parseCgroupCpuStatBytes(this.buffer, total);
+      }
+      if (usageUsec === null) return null;
+      const ino = NodeFS.fstatSync(fd).ino;
+      return { usageUsec, ino };
+    } catch {
+      return null;
+    } finally {
+      try {
+        NodeFS.closeSync(fd);
+      } catch {
+        // Ignore close errors.
+      }
+    }
+  }
 }
 
 function isPositivePidName(name: string): boolean {
@@ -273,25 +341,34 @@ function readProcessStatOnlySync(
   info: LinuxHostInfo,
   pidName: string,
 ): RawProcess | "kthread" | null {
-  if (!reader.readPidStat(`${info.procRoot}/${pidName}/stat`, stat)) {
+  const base = `${info.procRoot}/${pidName}`;
+  if (!reader.readPidStat(`${base}/stat`, stat)) {
     return null;
   }
   if (stat.isKernelThread) {
     return "kthread";
   }
+  const pid = stat.pid;
+  const ppid = stat.ppid;
+  const cpuSeconds = (stat.utime + stat.stime) / info.clockTicks;
+  const childrenCpuSeconds = (stat.cutime + stat.cstime) / info.clockTicks;
+  const rssBytes = stat.rssPages * info.pageSize;
   const name = reader.buffer.toString("utf8", stat.nameStart, stat.nameEnd);
   const startTimeTicks = reader.buffer.toString("ascii", stat.startTicksStart, stat.startTicksEnd);
+  const cgroup = reader.readPidCgroup(`${base}/cgroup`);
   return {
-    pid: stat.pid,
-    ppid: stat.ppid,
+    pid,
+    ppid,
     startTimeTicks,
     uid: null,
     user: null,
     name,
     command: name,
     uptimeSeconds: null,
-    cpuSeconds: (stat.utime + stat.stime) / info.clockTicks,
-    rssBytes: stat.rssPages * info.pageSize,
+    cgroup,
+    cpuSeconds,
+    childrenCpuSeconds,
+    rssBytes,
   };
 }
 
@@ -356,10 +433,11 @@ function readProcessFullSync(
       continue;
     }
 
-    // Extract stat fields before reading status/cmdline overwrites the shared buffer.
+    // Extract stat fields before reading status/cmdline/cgroup overwrites the shared buffer.
     const statPid = stat.pid;
     const ppid = stat.ppid;
     const cpuSeconds = (stat.utime + stat.stime) / info.clockTicks;
+    const childrenCpuSeconds = (stat.cutime + stat.cstime) / info.clockTicks;
     const rssBytes = stat.rssPages * info.pageSize;
     const name = reader.buffer.toString("utf8", stat.nameStart, stat.nameEnd);
     const startTimeTicks =
@@ -370,6 +448,7 @@ function readProcessFullSync(
 
     const uid = reader.readPidUid(`${base}/status`);
     const cmdlineText = reader.readString(`${base}/cmdline`, MAX_CMDLINE_READ_BYTES);
+    const cgroup = reader.readPidCgroup(`${base}/cgroup`);
 
     // Confirm `/proc/<pid>` still belongs to the same process directory inode/ctime seen before
     // reading `stat` so a PID reuse window never mixes counters with a replacement's metadata.
@@ -399,11 +478,51 @@ function readProcessFullSync(
       command: formatCommandLine(cmdlineText ?? "", name),
       uptimeSeconds:
         systemUptimeSeconds === null ? null : Math.max(0, systemUptimeSeconds - startedSeconds),
+      cgroup,
       cpuSeconds,
+      childrenCpuSeconds,
       rssBytes,
     };
   }
   return null;
+}
+
+/** Reads leaf cgroup `cpu.stat` counters, excluding `/` and any cgroup with observed descendants. */
+function readLeafCgroupsSync(
+  reader: ReusableFileReader,
+  cgroupRoot: string,
+  processes: ReadonlyArray<RawProcess>,
+): RawCgroup[] {
+  const observed = new Set<string>();
+  for (let i = 0; i < processes.length; i += 1) {
+    const path = processes[i]!.cgroup;
+    if (path !== null) observed.add(path);
+  }
+  if (observed.size === 0) return [];
+
+  const nonLeaf = new Set<string>();
+  for (const path of observed) {
+    let slash = path.lastIndexOf("/");
+    while (slash > 0) {
+      nonLeaf.add(path.slice(0, slash));
+      slash = path.lastIndexOf("/", slash - 1);
+    }
+  }
+
+  const rootPrefix =
+    cgroupRoot.length > 1 && cgroupRoot.endsWith("/") ? cgroupRoot.slice(0, -1) : cgroupRoot;
+  const cgroups: RawCgroup[] = [];
+  for (const path of observed) {
+    if (path === "/" || nonLeaf.has(path)) continue;
+    const stat = reader.readCgroupCpuStat(`${rootPrefix}${path}/cpu.stat`);
+    if (stat === null) continue;
+    cgroups.push({
+      path,
+      ino: stat.ino,
+      cpuSeconds: stat.usageUsec / 1_000_000,
+    });
+  }
+  return cgroups;
 }
 
 type MountProbeResult =
@@ -676,10 +795,13 @@ export function makeLinuxSampler(info: LinuxHostInfo): HostSampler {
     isKernelThread: false,
     utime: 0,
     stime: 0,
+    cutime: 0,
+    cstime: 0,
     startTicksStart: 0,
     startTicksEnd: 0,
     rssPages: 0,
   };
+  const cgroupRoot = info.cgroupRoot ?? DEFAULT_CGROUP_ROOT;
   const hostname = NodeOS.hostname();
   const fallbackCpuCount = NodeOS.availableParallelism();
   const fallbackTotalMem = NodeOS.totalmem();
@@ -817,12 +939,15 @@ export function makeLinuxSampler(info: LinuxHostInfo): HostSampler {
       pidIdentityCache = nextPidIdentity;
     }
 
+    const cgroups = metadataOnly ? null : readLeafCgroupsSync(reader, cgroupRoot, processes);
+
     return {
       vitalsMonoMs,
       processesMonoMs,
       vitals,
       mounts,
       processes,
+      cgroups,
       hasMetadata: includeMetadata,
       ...(metadataOnly ? { metadataOnly: true } : {}),
     } satisfies RawHostSample;
@@ -839,6 +964,7 @@ export function makeLinuxSampler(info: LinuxHostInfo): HostSampler {
             vitals,
             mounts: null,
             processes: null,
+            cgroups: null,
             hasMetadata: false,
           } satisfies RawHostSample;
         }),

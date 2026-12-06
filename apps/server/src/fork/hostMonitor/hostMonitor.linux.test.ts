@@ -38,6 +38,8 @@ function statLine(
   flags = 0x400100,
   utime = 200,
   stime = 100,
+  cutime = 0,
+  cstime = 0,
 ) {
   const fields = Array.from({ length: 50 }, () => "0");
   fields[0] = "S";
@@ -45,6 +47,8 @@ function statLine(
   fields[6] = String(flags);
   fields[11] = String(utime);
   fields[12] = String(stime);
+  fields[13] = String(cutime);
+  fields[14] = String(cstime);
   fields[19] = String(start);
   fields[21] = "10";
   return `${pid} (${comm}) ${fields.join(" ")}\n`;
@@ -988,6 +992,139 @@ describe("makeLinuxSampler", () => {
             uid: 2000,
             user: "worker",
             command: "warm-replacement --ok",
+          });
+        } finally {
+          openSpy.mockRestore();
+        }
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "samples cgroup paths, cutime/cstime, and leaf cpu.stat in active and fullIdle scans while excluding root and non-leaf cgroups",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const procRoot = yield* fakeProc;
+          const cgroupRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-host-cgroup-" });
+
+          // PID 1: root cgroup `/` (excluded from cpu.stat)
+          yield* fs.writeFileString(`${procRoot}/1/cgroup`, "0::/\n");
+          // PID 2: parent cgroup `/user.slice` (has strict descendant -> excluded from cpu.stat)
+          yield* fs.writeFileString(`${procRoot}/2/cgroup`, "0::/user.slice\n");
+          // PID 50: leaf cgroup `/user.slice/agent.scope` with cutime/cstime
+          yield* fs.writeFileString(
+            `${procRoot}/50/stat`,
+            statLine(50, "node app", 1, 50_000, 0x400100, 200, 100, 75, 25),
+          );
+          yield* fs.writeFileString(`${procRoot}/50/cgroup`, "0::/user.slice/agent.scope\n");
+          // PID 60: prefix-similar sibling `/user.slice2` (NOT a descendant of `/user.slice`)
+          yield* fs.writeFileString(`${procRoot}/60/cgroup`, "0::/user.slice2\n");
+
+          const writeCpuStat = (rel: string, usec: number) =>
+            Effect.gen(function* () {
+              yield* fs.makeDirectory(`${cgroupRoot}${rel}`, { recursive: true });
+              yield* fs.writeFileString(
+                `${cgroupRoot}${rel}/cpu.stat`,
+                `usage_usec ${usec}\nuser_usec ${usec}\n`,
+              );
+            });
+          yield* fs.writeFileString(`${cgroupRoot}/cpu.stat`, "usage_usec 999999999\n");
+          yield* writeCpuStat("/user.slice", 8_000_000);
+          yield* writeCpuStat("/user.slice/agent.scope", 2_500_000);
+          yield* writeCpuStat("/user.slice2", 1_200_000);
+
+          const sampler = makeLinuxSampler({
+            procRoot,
+            cgroupRoot,
+            clockTicks: 100,
+            pageSize: 4096,
+            users: new Map([[1000, "dev"]]),
+          });
+
+          const full = yield* sampler("full");
+          expect(full.processes!.find((p) => p.pid === 50)).toMatchObject({
+            cgroup: "/user.slice/agent.scope",
+            cpuSeconds: 3,
+            childrenCpuSeconds: 1,
+          });
+          expect(
+            full
+              .cgroups!.map((c) => [c.path, c.cpuSeconds])
+              .toSorted(([a], [b]) => String(a).localeCompare(String(b))),
+          ).toEqual([
+            ["/user.slice/agent.scope", 2.5],
+            ["/user.slice2", 1.2],
+          ]);
+
+          // fullIdle also reads cgroup paths and leaf cpu.stat so EWMA stays warm while idle.
+          const idle = yield* sampler("fullIdle");
+          expect(idle.processes!.find((p) => p.pid === 50)).toMatchObject({
+            cgroup: "/user.slice/agent.scope",
+            childrenCpuSeconds: 1,
+          });
+          expect(idle.cgroups!.map((c) => c.path).toSorted()).toEqual([
+            "/user.slice/agent.scope",
+            "/user.slice2",
+          ]);
+
+          // metadataOnly and vitalsOnly skip cpu.stat sampling.
+          const metaOnly = yield* sampler("metadataOnly");
+          expect(metaOnly.cgroups).toBeNull();
+          expect(metaOnly.processes!.find((p) => p.pid === 50)?.cgroup).toBe(
+            "/user.slice/agent.scope",
+          );
+          const vitalsOnly = yield* sampler("vitalsOnly");
+          expect(vitalsOnly.cgroups).toBeNull();
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("guards cgroup reads inside the dirAfter PID-reuse check on full scans", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const procRoot = yield* fakeProc;
+        yield* fs.writeFileString(`${procRoot}/50/cgroup`, "0::/old.scope\n");
+
+        const sampler = makeLinuxSampler({
+          procRoot,
+          clockTicks: 100,
+          pageSize: 4096,
+          users: new Map([[1000, "dev"]]),
+        });
+
+        const targetCgroupPath = `${procRoot}/50/cgroup`;
+        let reusedOnce = false;
+        const realOpenSync = NodeFS.openSync;
+        const openSpy = vi.spyOn(NodeFS, "openSync").mockImplementation(((
+          path: Parameters<typeof realOpenSync>[0],
+          flags: Parameters<typeof realOpenSync>[1],
+          mode?: Parameters<typeof realOpenSync>[2],
+        ) => {
+          if (!reusedOnce && path === targetCgroupPath) {
+            reusedOnce = true;
+            NodeFS.renameSync(`${procRoot}/50`, `${procRoot}/50.cgroup.old`);
+            NodeFS.mkdirSync(`${procRoot}/50`);
+            NodeFS.writeFileSync(
+              `${procRoot}/50/stat`,
+              statLine(50, "reused-cg", 1, 95_000, 0x400100, 10, 10),
+            );
+            NodeFS.writeFileSync(`${procRoot}/50/status`, "Uid:\t1000\t1000\t1000\t1000\n");
+            NodeFS.writeFileSync(`${procRoot}/50/cmdline`, "reused-cg\0--ok\0");
+            NodeFS.writeFileSync(`${procRoot}/50/cgroup`, "0::/new.scope\n");
+          }
+          return realOpenSync(path, flags, mode);
+        }) as typeof realOpenSync);
+
+        try {
+          const sample = yield* sampler("full");
+          expect(sample.processes!.find((p) => p.pid === 50)).toMatchObject({
+            pid: 50,
+            name: "reused-cg",
+            startTimeTicks: "95000",
+            cgroup: "/new.scope",
           });
         } finally {
           openSpy.mockRestore();
