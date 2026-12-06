@@ -4,7 +4,6 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -54,15 +53,11 @@ export const keepStartPage = (context: BrowserContext) => {
 };
 export const isStartPage = (page: Page) => startPages.has(page);
 
-class PreviewDisplayError extends Schema.TaggedError<PreviewDisplayError>()("PreviewDisplayError", {
-  message: Schema.String,
-}) {}
-
 /**
  * On Linux, each `env` call reads `enabled`. If true, it starts Xvfb when none is running and gives
  * Chrome's environment on that display. If false, it stops any running Xvfb and gives undefined.
- * Undefined means Chrome runs headless. Chrome also runs headless off Linux or without Xvfb.
- * Xvfb also stops with the scope.
+ * Undefined means Chrome runs headless. Chrome also runs headless off Linux, without Xvfb, or when
+ * Xvfb fails to start. Xvfb also stops with the scope.
  */
 export const make = Effect.fn("previewDisplay.make")(function* (
   directory: string,
@@ -105,6 +100,12 @@ export const make = Effect.fn("previewDisplay.make")(function* (
         Effect.asSome,
         // No Xvfb on this host: Chrome stays headless, and the next launch looks again.
         Effect.catchReason("PlatformError", "NotFound", () => Effect.succeedNone),
+        Effect.catch((error) =>
+          Effect.logWarning("preview display failed to spawn; falling back to headless Chrome", {
+            command,
+            error,
+          }).pipe(Effect.as(Option.none())),
+        ),
       );
     if (Option.isNone(spawned)) {
       yield* Scope.close(child, Exit.void);
@@ -128,9 +129,11 @@ export const make = Effect.fn("previewDisplay.make")(function* (
     );
     if (!/^\d+$/.test(display.trim())) {
       yield* Scope.close(child, Exit.void);
-      return yield* new PreviewDisplayError({
-        message: `T3's browser display did not start.\n${output}`.trim(),
+      yield* Effect.logWarning("preview display did not start; falling back to headless Chrome", {
+        command,
+        ...(output.trim() === "" ? {} : { output: output.trim() }),
       });
+      return undefined;
     }
     return {
       env: { DISPLAY: `:${display.trim()}`, XAUTHORITY: authority },
