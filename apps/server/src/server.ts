@@ -1025,9 +1025,6 @@ const layerMakeServer = Layer.unwrap(
     const routesReady = yield* Deferred.make<void>();
     const layerLauncher = ServiceLauncherClient.layer;
 
-    // Capture and strip the FYI forwarder command before fixPath or any child process starts.
-    const fyiForwardCommand =
-      (yield* FyiForwardCommand) ?? (yield* captureAndStripFyiForwardCommand);
     // fixPath rewrites PATH, so pin the launcher the shell chose before it does.
     const invokedAs = (yield* resolveLauncherPath) ?? (yield* HostProcess.InvokedAs);
     yield* fixPath({ shellEnvironmentPrepared: config.shellEnvironmentPrepared });
@@ -1482,7 +1479,6 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(layerPlatformServices),
       Layer.provideMerge(FeatureFlags.layer),
       Layer.provide(Layer.succeed(HostProcess.InvokedAs, invokedAs)),
-      Layer.provide(Layer.succeed(FyiForwardCommand, fyiForwardCommand)),
     );
   }),
 ).pipe(Layer.provide(ProcessRunner.layer));
