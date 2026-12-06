@@ -120,11 +120,14 @@ function TaskPill(props: {
         {task.title}
       </span>
       {unread ? (
-        <span
-          aria-hidden="true"
-          data-slot="anytask-unread"
-          className="pointer-events-none absolute -top-0.5 right-px size-[7px] rounded-full bg-success ring-2 ring-(--tb-card)"
-        />
+        <>
+          <span
+            aria-hidden="true"
+            data-slot="anytask-unread"
+            className="pointer-events-none absolute -top-0.5 right-px size-[7px] rounded-full bg-success ring-2 ring-(--tb-card)"
+          />
+          <span className="sr-only">unread</span>
+        </>
       ) : null}
     </button>
   );
@@ -302,7 +305,7 @@ export function TaskSectionCard(props: {
         type="button"
         aria-expanded={open}
         onClick={onToggleSection}
-        className="flex w-full cursor-pointer items-center gap-1.5 rounded-sm text-left text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:ring-inset"
+        className="relative flex w-full cursor-pointer items-center gap-1.5 rounded-sm text-left text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:ring-inset"
       >
         <ChevronRightIcon
           aria-hidden="true"
@@ -320,11 +323,14 @@ export function TaskSectionCard(props: {
         <span className="ml-auto flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
           {latestAge}
           {!open && hasUnread ? (
-            <span
-              aria-hidden="true"
-              data-slot="anytask-section-unread"
-              className="size-1.5 rounded-full bg-success"
-            />
+            <>
+              <span
+                aria-hidden="true"
+                data-slot="anytask-section-unread"
+                className="size-1.5 rounded-full bg-success"
+              />
+              <span className="sr-only">has unread tasks</span>
+            </>
           ) : null}
         </span>
       </button>
