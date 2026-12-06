@@ -246,7 +246,12 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
               />
             ) : null,
           quickOpen: visible.quickOpen ? (
-            <ThreadDetailsQuickOpen threadRef={activeThreadRef} hasProject={project !== null} />
+            <ThreadDetailsQuickOpen
+              threadRef={activeThreadRef}
+              hasProject={project !== null}
+              cwd={props.gitCwd}
+              workspaceMutationId={props.workspaceMutationId}
+            />
           ) : null,
           branch:
             show.branch || show.pullRequests ? (
