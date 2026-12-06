@@ -124,6 +124,7 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
       resumeMethod: input.resumeMethod ?? "resume",
       cancelBehavior: "wait-for-prompt",
       forceKillAfter: "1 second",
+      gracefulStdinEofExitTimeout: input.gracefulStdinEofExitTimeout ?? "5 seconds",
       clientInfo: { name: "t3-code", title: "T3 Code", version: packageJson.version },
       sessionMeta: (initializeResult) =>
         antigravitySessionMeta(initializeResult, input.sessionSystemPromptAppend),

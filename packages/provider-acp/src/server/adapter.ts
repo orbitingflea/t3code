@@ -12553,7 +12553,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             );
             // A session released mid-prompt (worktree handoff) never sees its prompt settle.
             const openTurn = yield* Ref.get(activeTurn);
-            if (openTurn !== null && !openTurn.finalized) {
+            const hadOpenTurn = openTurn !== null && !openTurn.finalized;
+            if (hadOpenTurn) {
               openTurn.interrupted = true;
               yield* finalizeTurn(openTurn, "interrupted");
             }
@@ -12595,6 +12596,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   yield* runtime
                     .closeSession()
                     .pipe(Effect.timeoutOption("10 seconds"), Effect.ignore);
+                  if (!hadOpenTurn && runtime.gracefulShutdown !== undefined) {
+                    yield* runtime.gracefulShutdown.pipe(Effect.ignore);
+                  }
                 }
               }),
             );
@@ -12669,6 +12673,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     : flavor.getModelContextWindow?.(selection, session);
                 },
               }),
+          ...(runtime.gracefulShutdown === undefined ? {} : { waitForCloseBeforeReopen: true }),
           ...(runtime.accountChanged === undefined
             ? {}
             : {
