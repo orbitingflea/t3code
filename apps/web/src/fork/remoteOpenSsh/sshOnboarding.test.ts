@@ -188,6 +188,10 @@ describe("sshOnboardingCopy and web URL resolution", () => {
     expect(zh.webEditorName).toBe("VSCode 网页版");
     expect(en.chooseTitle("Cursor")).toBe("Is Cursor installed on this computer?");
     expect(zh.chooseTitle("VSCode")).toBe("这台电脑装了 VSCode 吗？");
+    expect(en.launchHintTitle("VSCode")).toBe("Opening VSCode");
+    expect(zh.launchHintTitle("VSCode")).toBe("正在打开 VSCode");
+    expect(en.dismissLaunchHint).toBe("Dismiss");
+    expect(zh.dismissLaunchHint).toBe("关闭");
   });
 
   it("prefers explicit webEditorUrl, falls back to built-in /vscode/, and builds folder URLs", () => {

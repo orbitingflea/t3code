@@ -2,14 +2,16 @@ import { EnvironmentId, type EditorId, type RemoteOpenTarget } from "@t3tools/co
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { act, render as renderUi } from "../../../test/render";
+import { act, fakeTimers, render as renderUi } from "../../../test/render";
 import { ToastProvider } from "~/components/ui/toast";
 import type { RemoteOpenState } from "~/remoteOpen";
 import { REMOTE_OPEN_SSH_OVERRIDES_STORAGE_KEY } from "./remoteOpenSshOverride";
 import {
   REMOTE_OPEN_SSH_DEVICE_CONFIRMED_KEY,
+  REMOTE_OPEN_SSH_LAUNCH_HINT_SEEN_KEY,
   REMOTE_OPEN_SSH_PREFERENCE_KEY,
 } from "./sshDeviceStorage";
+import { SSH_LAUNCH_HINT_TIMEOUT_MS } from "./SshLaunchHintCard";
 import type { SshIdentityEntry } from "./sshIdentityClient";
 import { resetRemoteSshCapabilitiesCache } from "./useRemoteSshCapabilities";
 
@@ -464,7 +466,7 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
     );
   });
 
-  it("runs first-time CHOOSE -> ADD_KEY -> launch + first-launch toast flow with built-in VSCode Web", async () => {
+  it("runs first-time CHOOSE -> ADD_KEY -> launch + bottom-right first-launch hint card and suppresses hint on second launch", async () => {
     const api = makeMockApi({ webVscodeAvailable: true, entries: [] });
     using _scope = makeTestScope(api);
     state.remote = {
@@ -529,13 +531,210 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
     expect(JSON.parse(window.localStorage.getItem(REMOTE_OPEN_SSH_PREFERENCE_KEY) ?? "{}")).toEqual(
       { [envId]: "desktop" },
     );
+    expect(
+      JSON.parse(window.localStorage.getItem(REMOTE_OPEN_SSH_LAUNCH_HINT_SEEN_KEY) ?? "{}"),
+    ).toEqual({ [envId]: true });
 
-    // First-launch toast shows 3 numbered steps and Use VSCode Web fallback.
+    // First-launch hint renders in the fork-owned bottom-right card, not global top-right toastManager.
     await vi.waitFor(() => {
-      expect(document.body.textContent).toContain("Opening VSCode");
-      expect(document.body.textContent).toContain("Install Remote-SSH");
-      expect(document.body.textContent).toContain("Use VSCode Web");
+      const card = document.querySelector<HTMLElement>(
+        '[data-slot="ssh-launch-hint"][data-position="bottom-right"]',
+      );
+      expect(card).not.toBeNull();
+      expect(card!.textContent).toContain("Opening VSCode");
+      expect(card!.textContent).toContain("Install Remote-SSH");
+      expect(card!.textContent).toContain("Use VSCode Web");
+      expect(card!.textContent).toContain("Manage SSH keys");
     });
+    expect(document.querySelector('[data-slot="toast-title"]')).toBeNull();
+
+    // Manually closing the bottom-right card dismisses it immediately.
+    const closeBtn = document.querySelector<HTMLButtonElement>(
+      '[data-slot="ssh-launch-hint-close"]',
+    )!;
+    expect(closeBtn).not.toBeNull();
+    await act(async () => closeBtn.click());
+    expect(document.querySelector('[data-slot="ssh-launch-hint"]')).toBeNull();
+
+    // Second launch on this computer launches immediately without showing any hint card or toast.
+    await act(async () => primaryBtn.click());
+    await vi.waitFor(() => {
+      expect(state.openUrl).toHaveBeenCalledTimes(2);
+    });
+    expect(document.querySelector('[data-slot="ssh-launch-hint"]')).toBeNull();
+    expect(document.querySelector('[data-slot="toast-title"]')).toBeNull();
+  });
+
+  it("auto-dismisses the first-launch bottom-right card after 30s", async () => {
+    const api = makeMockApi({
+      webVscodeAvailable: false,
+      entries: [
+        {
+          id: "gh-seed",
+          kind: "github",
+          username: "alice",
+          keys: [
+            {
+              keyType: "ssh-ed25519",
+              keyData: "AAAAC3NzaC1lZDI1NTE5AAAAIMockKey",
+              fingerprint: "SHA256:mock",
+              comment: null,
+            },
+          ],
+          createdAt: "2026-12-06T00:00:00.000Z",
+          updatedAt: "2026-12-06T00:00:00.000Z",
+          lastSyncedAt: "2026-12-06T00:00:00.000Z",
+        },
+      ],
+    });
+    using _scope = makeTestScope(api);
+    window.localStorage.setItem(
+      REMOTE_OPEN_SSH_DEVICE_CONFIRMED_KEY,
+      JSON.stringify({ [envId]: true }),
+    );
+    window.localStorage.setItem(
+      REMOTE_OPEN_SSH_PREFERENCE_KEY,
+      JSON.stringify({ [envId]: "desktop" }),
+    );
+    state.remote = {
+      mode: "remote-links",
+      host: { kind: "configured", host: "dev.example.com", username: "alice" },
+    };
+    state.clientEditors = ["vscode"];
+    state.openUrl.mockResolvedValue(true);
+    state.environments = [{ environmentId: envId, label: "Remote Linux" }];
+
+    await using _screen = await renderUi(
+      <OpenInPicker
+        environmentId={envId}
+        keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+        availableEditors={[]}
+        openInCwd="/home/dev/project"
+        displayMode="panel"
+      />,
+    );
+
+    const primaryBtn = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Open in VS Code"]',
+    )!;
+    // Wait for capabilities fetch before switching to fake timers.
+    await vi.waitFor(() => {
+      expect(primaryBtn).not.toBeNull();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    using _timers = fakeTimers();
+    await act(async () => {
+      primaryBtn.click();
+    });
+    expect(state.openUrl).toHaveBeenCalledTimes(1);
+    expect(
+      document.querySelector('[data-slot="ssh-launch-hint"][data-position="bottom-right"]'),
+    ).not.toBeNull();
+
+    await act(async () => {
+      vi.advanceTimersByTime(SSH_LAUNCH_HINT_TIMEOUT_MS - 1);
+    });
+    expect(document.querySelector('[data-slot="ssh-launch-hint"]')).not.toBeNull();
+
+    await act(async () => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(document.querySelector('[data-slot="ssh-launch-hint"]')).toBeNull();
+  });
+
+  it("omits extra ASCII space after full-width Chinese colon in SSH host menu item", async () => {
+    using _scope = makeTestScope();
+    state.remote = {
+      mode: "remote-links",
+      host: { kind: "configured", host: "dev.example.com", username: "alice", port: 2222 },
+    };
+    state.clientEditors = ["vscode"];
+    state.environments = [{ environmentId: envId, label: "Remote Linux" }];
+
+    await using _screen = await renderUi(
+      <OpenInPicker
+        environmentId={envId}
+        keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+        availableEditors={[]}
+        openInCwd="/home/dev/project"
+      />,
+      { locale: "zh" },
+    );
+
+    const trigger = document.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!;
+    expect(trigger).not.toBeNull();
+    await act(async () => trigger.click());
+
+    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    expect(
+      items.some((item) => item.textContent?.trim() === "SSH 主机：alice@dev.example.com:2222"),
+    ).toBe(true);
+  });
+
+  it("defaults primary button to VSCode Web when SSH is unavailable and VSCode Web is available", async () => {
+    const api = makeMockApi({ webVscodeAvailable: true, entries: [] });
+    using scope = makeTestScope(api);
+    state.remote = { mode: "remote-unavailable" };
+    state.clientEditors = ["vscode"];
+    state.environments = [{ environmentId: envId, label: "Remote Linux" }];
+
+    await using screen = await renderUi(
+      <OpenInPicker
+        environmentId={envId}
+        keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+        availableEditors={[]}
+        openInCwd="/home/dev/project"
+        displayMode="panel"
+      />,
+    );
+
+    let primaryBtn: HTMLButtonElement | null = null;
+    await vi.waitFor(() => {
+      primaryBtn = document.querySelector<HTMLButtonElement>(
+        'button[aria-label="Open in VSCode Web"]',
+      );
+      expect(primaryBtn).not.toBeNull();
+      expect(primaryBtn!.disabled).toBe(false);
+    });
+
+    await act(async () => primaryBtn!.click());
+    expect(scope.openSpy).toHaveBeenCalledWith(
+      expect.stringContaining("/vscode/?folder=%2Fhome%2Fdev%2Fproject"),
+      "_blank",
+      "noopener,noreferrer",
+    );
+    // Does not persist a vscode-web override when falling back from remote-unavailable.
+    expect(window.localStorage.getItem(REMOTE_OPEN_SSH_PREFERENCE_KEY)).toBeNull();
+
+    // Also works when desktop was previously preferred before SSH became unavailable.
+    window.localStorage.setItem(
+      REMOTE_OPEN_SSH_PREFERENCE_KEY,
+      JSON.stringify({ [envId]: "desktop" }),
+    );
+    await act(async () => {
+      screen.rerender(
+        <OpenInPicker
+          environmentId={envId}
+          keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+          availableEditors={[]}
+          openInCwd="/home/dev/project"
+          displayMode="panel"
+        />,
+      );
+    });
+    const primaryBtnAfterPref = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Open in VSCode Web"]',
+    );
+    expect(primaryBtnAfterPref).not.toBeNull();
+    expect(primaryBtnAfterPref!.disabled).toBe(false);
+    await act(async () => primaryBtnAfterPref!.click());
+    expect(scope.openSpy).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(window.localStorage.getItem(REMOTE_OPEN_SSH_PREFERENCE_KEY) ?? "{}")).toEqual(
+      { [envId]: "desktop" },
+    );
   });
 
   it("launches immediately from toolbar dropdown, shares CONFIRM_DEVICE across Cursor, and adapts copy", async () => {

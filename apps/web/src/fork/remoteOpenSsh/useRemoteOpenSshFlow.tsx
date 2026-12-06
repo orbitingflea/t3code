@@ -1,15 +1,14 @@
 import { buildRemoteOpenUrl, type EditorId, type EnvironmentId } from "@t3tools/contracts";
-import { type ReactNode, useReducer, useRef } from "react";
+import { type ReactNode, useEffect, useReducer, useRef, useState } from "react";
 
 import { VisualStudioCode, type Icon } from "~/components/Icons";
-import { toastManager } from "~/components/ui/toast";
 import { openRemoteEditorUrl, type RemoteOpenState } from "~/remoteOpen";
 
 import {
+  claimRemoteSshLaunchHint,
   setDeviceKeyConfirmedStorage,
   useDeviceKeyConfirmed,
   useRemoteEditorModePreference,
-  useRemoteSshLaunchHintSeen,
 } from "./sshDeviceStorage";
 import {
   addGitHubSshIdentity,
@@ -23,12 +22,8 @@ import {
   parseGitHubUsernameInput,
   parsePastedPublicKey,
 } from "./sshKeyValidation";
-import {
-  formatDesktopEditorDisplayName,
-  isVsCodeFamilyEditor,
-  useSshOnboardingCopy,
-  type SshOnboardingCopy,
-} from "./sshOnboardingCopy";
+import { useSshOnboardingCopy, type SshOnboardingCopy } from "./sshOnboardingCopy";
+import { SSH_LAUNCH_HINT_TIMEOUT_MS, SshLaunchHintCard } from "./SshLaunchHintCard";
 import { SshOnboardingDialog } from "./SshOnboardingDialog";
 import {
   CLOSED_SSH_DIALOG_STATE,
@@ -263,28 +258,43 @@ export function useRemoteOpenSshFlow({
   const [deviceKeyConfirmed, setDeviceKeyConfirmed] = useDeviceKeyConfirmed(environmentId);
   const [remoteModePreference, setRemoteModePreference] =
     useRemoteEditorModePreference(environmentId);
-  const [launchHintSeen, markLaunchHintSeen] = useRemoteSshLaunchHintSeen(environmentId);
 
   const [dialogState, dispatch] = useReducer(reduceSshOnboardingDialog, CLOSED_SSH_DIALOG_STATE);
   const dialogSessionRef = useRef<symbol>(Symbol("closed"));
-  const activeToastIdRef = useRef<ReturnType<typeof toastManager.add> | null>(null);
+  const [launchHint, setLaunchHint] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly editorId: EditorId;
+  } | null>(null);
+  const launchHintTimerRef = useRef<number | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the first-launch hint auto-dismiss timer on unmount
+  useEffect(() => {
+    return () => {
+      if (launchHintTimerRef.current !== null) {
+        window.clearTimeout(launchHintTimerRef.current);
+      }
+    };
+  }, []);
 
   const webVscodeUrl = isRemote ? capabilities.webVscodeUrl : null;
   const webVscodeAvailable = webVscodeUrl !== null;
   const isTouchWebOnly = isRemote && isTouchNarrow && webVscodeAvailable;
   const webEditorSelected =
-    webVscodeAvailable && (isTouchWebOnly || remoteModePreference === "vscode-web");
+    webVscodeAvailable &&
+    (isTouchWebOnly ||
+      remote.mode === "remote-unavailable" ||
+      remoteModePreference === "vscode-web");
 
-  const dismissLaunchToast = () => {
-    const id = activeToastIdRef.current;
-    if (id !== null) {
-      toastManager.close(id);
-      activeToastIdRef.current = null;
+  const dismissLaunchHint = () => {
+    if (launchHintTimerRef.current !== null) {
+      window.clearTimeout(launchHintTimerRef.current);
+      launchHintTimerRef.current = null;
     }
+    setLaunchHint(null);
   };
 
   const openManageKeys = () => {
-    dismissLaunchToast();
+    dismissLaunchHint();
     const session = Symbol("manage");
     dialogSessionRef.current = session;
     dispatch({
@@ -310,105 +320,24 @@ export function useRemoteOpenSshFlow({
     }
     dialogSessionRef.current = Symbol("closed");
     dispatch({ type: "close" });
-    dismissLaunchToast();
+    dismissLaunchHint();
     return openWebVscodeTab(webVscodeUrl, openInCwd);
   };
 
-  const showLaunchToast = (editorId: EditorId, firstTime: boolean) => {
-    dismissLaunchToast();
-    const editorName = formatDesktopEditorDisplayName(editorId);
-    const hasWeb = webVscodeUrl !== null;
-    if (firstTime) {
-      activeToastIdRef.current = toastManager.add({
-        type: "info",
-        title: copy.toastTitle(editorName),
-        description: (
-          <span className="mt-1 flex flex-col gap-1 text-xs leading-relaxed">
-            {copy.toastFirstSteps(editorName, isVsCodeFamilyEditor(editorId)).map((step, index) => (
-              <span key={step}>
-                {index + 1}. {step}
-              </span>
-            ))}
-          </span>
-        ),
-        timeout: 12_000,
-        actionProps: hasWeb
-          ? {
-              children: copy.useWebEditor,
-              onClick: () => {
-                dismissLaunchToast();
-                openWebEditor(true);
-              },
-            }
-          : {
-              children: copy.manageKeysAction,
-              onClick: () => {
-                dismissLaunchToast();
-                openManageKeys();
-              },
-            },
-        data: {
-          actionLayout: "stacked-end",
-          actionVariant: "outline",
-          ...(hasWeb
-            ? {
-                secondaryActionVariant: "ghost" as const,
-                secondaryActionProps: {
-                  children: copy.manageKeysAction,
-                  onClick: () => {
-                    dismissLaunchToast();
-                    openManageKeys();
-                  },
-                },
-              }
-            : {}),
-        },
-      });
-      return;
+  const showLaunchHint = (editorId: EditorId) => {
+    if (launchHintTimerRef.current !== null) {
+      window.clearTimeout(launchHintTimerRef.current);
     }
-
-    activeToastIdRef.current = toastManager.add({
-      type: "info",
-      title: copy.toastTitle(editorName),
-      description: hasWeb ? copy.toastRepeatBodyWithWeb : copy.toastRepeatBodyDesktopOnly,
-      timeout: 8_000,
-      actionProps: hasWeb
-        ? {
-            children: copy.useWebEditor,
-            onClick: () => {
-              dismissLaunchToast();
-              openWebEditor(true);
-            },
-          }
-        : {
-            children: copy.checkKeys,
-            onClick: () => {
-              dismissLaunchToast();
-              openManageKeys();
-            },
-          },
-      data: {
-        actionLayout: "stacked-end",
-        actionVariant: "outline",
-        ...(hasWeb
-          ? {
-              secondaryActionVariant: "ghost" as const,
-              secondaryActionProps: {
-                children: copy.checkKeys,
-                onClick: () => {
-                  dismissLaunchToast();
-                  openManageKeys();
-                },
-              },
-            }
-          : {}),
-      },
-    });
+    setLaunchHint({ environmentId, editorId });
+    launchHintTimerRef.current = window.setTimeout(() => {
+      launchHintTimerRef.current = null;
+      setLaunchHint(null);
+    }, SSH_LAUNCH_HINT_TIMEOUT_MS);
   };
 
   const launchDesktopEditorDirect = async (
     editorId: EditorId,
-    options: { readonly showToast: boolean },
+    options: { readonly showLaunchHint: boolean },
   ): Promise<boolean> => {
     if (!openInCwd || remote.mode !== "remote-links") return false;
     const url = buildRemoteOpenUrl({
@@ -423,10 +352,8 @@ export function useRemoteOpenSshFlow({
     markRemoteHintSeen();
     setPreferredEditor(editorId);
     setRemoteModePreference("desktop");
-    if (options.showToast) {
-      const firstTime = !launchHintSeen;
-      markLaunchHintSeen();
-      showLaunchToast(editorId, firstTime);
+    if (options.showLaunchHint && claimRemoteSshLaunchHint(environmentId)) {
+      showLaunchHint(editorId);
     }
     return true;
   };
@@ -443,11 +370,11 @@ export function useRemoteOpenSshFlow({
 
     // Gracefully fall back to direct launch if the remote server does not expose /api/ssh-identities.
     if (snapshot.identitiesSupported !== true) {
-      return launchDesktopEditorDirect(editorId, { showToast: false });
+      return launchDesktopEditorDirect(editorId, { showLaunchHint: false });
     }
 
     if (snapshot.entries.length === 0) {
-      dismissLaunchToast();
+      dismissLaunchHint();
       dialogSessionRef.current = Symbol("add-key");
       dispatch({
         type: "open-add-key",
@@ -458,7 +385,7 @@ export function useRemoteOpenSshFlow({
     }
 
     if (!deviceKeyConfirmed) {
-      dismissLaunchToast();
+      dismissLaunchHint();
       dialogSessionRef.current = Symbol("confirm-device");
       dispatch({ type: "open-confirm-device", editorId });
       return false;
@@ -466,7 +393,7 @@ export function useRemoteOpenSshFlow({
 
     dialogSessionRef.current = Symbol("closed");
     dispatch({ type: "close" });
-    return launchDesktopEditorDirect(editorId, { showToast: true });
+    return launchDesktopEditorDirect(editorId, { showLaunchHint: true });
   };
 
   const handleRemotePrimaryClick = async (): Promise<boolean> => {
@@ -480,7 +407,7 @@ export function useRemoteOpenSshFlow({
       return webVscodeAvailable ? openWebEditor(false) : false;
     }
     if (webVscodeAvailable && remoteModePreference === null) {
-      dismissLaunchToast();
+      dismissLaunchHint();
       dialogSessionRef.current = Symbol("choose");
       dispatch({ type: "open-choose", editorId: preferredEditor });
       return false;
@@ -499,73 +426,87 @@ export function useRemoteOpenSshFlow({
     dispatch(event);
   };
 
+  const visibleLaunchHintEditorId =
+    launchHint !== null && launchHint.environmentId === environmentId ? launchHint.editorId : null;
+
   const dialogNode = isRemote ? (
-    <SshOnboardingDialog
-      dispatch={handleDialogDispatch}
-      entries={capabilities.entries}
-      ownerEmail={capabilities.ownerEmail}
-      state={dialogState}
-      webVscodeAvailable={webVscodeAvailable}
-      onAddKeyForDevice={(editorId) => {
-        dialogSessionRef.current = Symbol("add-key");
-        dispatch({
-          type: "open-add-key",
-          editorId,
-          defaultOs: detectDefaultHelperOs(),
-        });
-      }}
-      onConfirmDevice={(editorId) => {
-        setDeviceKeyConfirmed(true);
-        dialogSessionRef.current = Symbol("closed");
-        dispatch({ type: "close" });
-        void launchDesktopEditorDirect(editorId, { showToast: true });
-      }}
-      onConfirmRemove={(id) => {
-        const session = dialogSessionRef.current;
-        void removeSshIdentityEntry({
-          environmentId,
-          copy,
-          dispatch,
-          id,
-          isStillOpen: () => dialogSessionRef.current === session,
-        });
-      }}
-      onPickDesktop={(editorId) => {
-        void launchDesktopWithKeyCheck(editorId);
-      }}
-      onPickWeb={() => {
-        openWebEditor(true);
-      }}
-      onRetryLoad={() => {
-        const session = dialogSessionRef.current;
-        void refreshRemoteSshCapabilities(environmentId).then((fresh) => {
-          if (dialogSessionRef.current !== session) return;
+    <>
+      <SshOnboardingDialog
+        dispatch={handleDialogDispatch}
+        entries={capabilities.entries}
+        ownerEmail={capabilities.ownerEmail}
+        state={dialogState}
+        webVscodeAvailable={webVscodeAvailable}
+        onAddKeyForDevice={(editorId) => {
+          dialogSessionRef.current = Symbol("add-key");
           dispatch({
-            type: "manage-list-synced",
-            hasEntries: fresh.entries.length > 0,
-            ...(fresh.loadError !== null ? { listError: copy.manageLoadError } : {}),
+            type: "open-add-key",
+            editorId,
+            defaultOs: detectDefaultHelperOs(),
           });
-        });
-      }}
-      onSubmitForm={(mode) => {
-        if (dialogState.kind !== mode) return;
-        const session = dialogSessionRef.current;
-        const editorId = dialogState.kind === "add-key" ? dialogState.editorId : null;
-        void submitSshIdentityForm({
-          environmentId,
-          copy,
-          entries: capabilities.entries,
-          dispatch,
-          mode,
-          form: dialogState.form,
-          editorId,
-          isStillOpen: () => dialogSessionRef.current === session,
-          onAddKeySaved: (savedEditorId) => {
-            void launchDesktopEditorDirect(savedEditorId, { showToast: true });
-          },
-        });
-      }}
-    />
+        }}
+        onConfirmDevice={(editorId) => {
+          setDeviceKeyConfirmed(true);
+          dialogSessionRef.current = Symbol("closed");
+          dispatch({ type: "close" });
+          void launchDesktopEditorDirect(editorId, { showLaunchHint: true });
+        }}
+        onConfirmRemove={(id) => {
+          const session = dialogSessionRef.current;
+          void removeSshIdentityEntry({
+            environmentId,
+            copy,
+            dispatch,
+            id,
+            isStillOpen: () => dialogSessionRef.current === session,
+          });
+        }}
+        onPickDesktop={(editorId) => {
+          void launchDesktopWithKeyCheck(editorId);
+        }}
+        onPickWeb={() => {
+          openWebEditor(true);
+        }}
+        onRetryLoad={() => {
+          const session = dialogSessionRef.current;
+          void refreshRemoteSshCapabilities(environmentId).then((fresh) => {
+            if (dialogSessionRef.current !== session) return;
+            dispatch({
+              type: "manage-list-synced",
+              hasEntries: fresh.entries.length > 0,
+              ...(fresh.loadError !== null ? { listError: copy.manageLoadError } : {}),
+            });
+          });
+        }}
+        onSubmitForm={(mode) => {
+          if (dialogState.kind !== mode) return;
+          const session = dialogSessionRef.current;
+          const editorId = dialogState.kind === "add-key" ? dialogState.editorId : null;
+          void submitSshIdentityForm({
+            environmentId,
+            copy,
+            entries: capabilities.entries,
+            dispatch,
+            mode,
+            form: dialogState.form,
+            editorId,
+            isStillOpen: () => dialogSessionRef.current === session,
+            onAddKeySaved: (savedEditorId) => {
+              void launchDesktopEditorDirect(savedEditorId, { showLaunchHint: true });
+            },
+          });
+        }}
+      />
+      <SshLaunchHintCard
+        editorId={visibleLaunchHintEditorId}
+        webVscodeAvailable={webVscodeAvailable}
+        onDismiss={dismissLaunchHint}
+        onManageKeys={openManageKeys}
+        onUseWebEditor={() => {
+          openWebEditor(true);
+        }}
+      />
+    </>
   ) : null;
 
   return {

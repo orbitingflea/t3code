@@ -99,6 +99,10 @@ export function RemoteOpenSshWebMenuItem({
   );
 }
 
+function formatSshHostMenuLabel(prefix: string, target: string): string {
+  return prefix.endsWith("：") ? `${prefix}${target}` : `${prefix} ${target}`;
+}
+
 export function RemoteOpenSshMenuItem({
   remote,
   hasEditors,
@@ -116,7 +120,7 @@ export function RemoteOpenSshMenuItem({
 
   const hostLabel =
     remote.mode === "remote-links"
-      ? `${copy.sshHostMenuPrefix} ${formatRemoteOpenSshTarget(remote.host)}`
+      ? formatSshHostMenuLabel(copy.sshHostMenuPrefix, formatRemoteOpenSshTarget(remote.host))
       : copy.configureSshHostMenuItem;
 
   return (

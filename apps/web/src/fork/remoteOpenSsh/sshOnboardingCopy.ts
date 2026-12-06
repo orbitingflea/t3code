@@ -46,7 +46,6 @@ export interface SshOnboardingCopy {
   readonly manageKeysMenuItem: string;
   readonly manageKeysTitle: string;
   readonly manageKeysAction: string;
-  readonly checkKeys: string;
   readonly configureSshHostMenuItem: string;
   readonly sshHostMenuPrefix: string;
   readonly settingsSection: string;
@@ -117,10 +116,9 @@ export interface SshOnboardingCopy {
   readonly errPubkeyInvalidBody: string;
   readonly errPubkeyDuplicate: string;
   readonly errGenericRequest: string;
-  readonly toastTitle: (editorName: string) => string;
-  readonly toastFirstSteps: (editorName: string, vsCodeFamily: boolean) => readonly string[];
-  readonly toastRepeatBodyWithWeb: string;
-  readonly toastRepeatBodyDesktopOnly: string;
+  readonly launchHintTitle: (editorName: string) => string;
+  readonly launchHintSteps: (editorName: string, vsCodeFamily: boolean) => readonly string[];
+  readonly dismissLaunchHint: string;
 }
 
 const EN_COPY: SshOnboardingCopy = {
@@ -130,7 +128,6 @@ const EN_COPY: SshOnboardingCopy = {
   manageKeysMenuItem: "Manage SSH keys…",
   manageKeysTitle: "SSH public keys",
   manageKeysAction: "Manage SSH keys",
-  checkKeys: "Check keys",
   configureSshHostMenuItem: "Configure SSH host…",
   sshHostMenuPrefix: "SSH host:",
   settingsSection: "Open in editor (SSH)",
@@ -213,18 +210,15 @@ const EN_COPY: SshOnboardingCopy = {
     "The public key is incomplete or has extra characters. Copy the full line from your .pub file.",
   errPubkeyDuplicate: "This SSH public key is already in the list.",
   errGenericRequest: "Request failed. Try again.",
-  toastTitle: (editorName) => `Opening ${editorName}`,
-  toastFirstSteps: (editorName, vsCodeFamily) => [
+  launchHintTitle: (editorName) => `Opening ${editorName}`,
+  launchHintSteps: (editorName, vsCodeFamily) => [
     "When your browser asks to open the link, choose Open or Allow.",
     vsCodeFamily
       ? `If ${editorName} prompts on first connection, choose Install Remote-SSH, Continue, and Linux.`
       : `If ${editorName} prompts on first connection, accept the host fingerprint to continue.`,
     "If nothing opens or it asks for a password, this computer's public key is usually not active yet.",
   ],
-  toastRepeatBodyWithWeb:
-    "If nothing opens or it asks for a password, switch to VSCode Web or check this computer's public key.",
-  toastRepeatBodyDesktopOnly:
-    "If nothing opens or it asks for a password, check this computer's public key.",
+  dismissLaunchHint: "Dismiss",
 };
 
 const ZH_COPY: SshOnboardingCopy = {
@@ -234,7 +228,6 @@ const ZH_COPY: SshOnboardingCopy = {
   manageKeysMenuItem: "SSH 公钥设置",
   manageKeysTitle: "SSH 公钥设置",
   manageKeysAction: "SSH 公钥设置",
-  checkKeys: "检查公钥",
   configureSshHostMenuItem: "配置 SSH 主机…",
   sshHostMenuPrefix: "SSH 主机：",
   settingsSection: "用编辑器打开 (SSH)",
@@ -310,16 +303,15 @@ const ZH_COPY: SshOnboardingCopy = {
   errPubkeyInvalidBody: "公钥内容不完整或包含多余字符，请重新复制 .pub 文件中的完整一行。",
   errPubkeyDuplicate: "这条 SSH 公钥已在列表中。",
   errGenericRequest: "请求失败，请稍后重试。",
-  toastTitle: (editorName) => `正在打开 ${editorName}`,
-  toastFirstSteps: (editorName, vsCodeFamily) => [
+  launchHintTitle: (editorName) => `正在打开 ${editorName}`,
+  launchHintSteps: (editorName, vsCodeFamily) => [
     "浏览器询问是否打开链接时，点「打开」或「允许」。",
     vsCodeFamily
       ? `${editorName} 首次连接若弹出提示，依次选「安装 Remote-SSH」「Continue」「Linux」。`
       : `${editorName} 首次连接若提示确认主机指纹，选「Continue」继续连接。`,
     "若未弹出或要求输入密码，通常是这台电脑的公钥未生效。",
   ],
-  toastRepeatBodyWithWeb: "如果没有反应或提示输入密码，可切换网页版或检查这台电脑的公钥。",
-  toastRepeatBodyDesktopOnly: "如果没有反应或提示输入密码，请检查这台电脑的公钥。",
+  dismissLaunchHint: "关闭",
 };
 
 export function getSshOnboardingCopy(locale: string = getActiveLocale()): SshOnboardingCopy {
