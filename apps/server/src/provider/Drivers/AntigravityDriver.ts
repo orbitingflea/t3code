@@ -860,7 +860,7 @@ export const AntigravityDriver: ProviderDriver<
         ),
       ),
       probe,
-      ...(hasAntigravityUsageHub(processEnvironment) || launchHookEnabled
+      ...(hasAntigravityUsageHub(yield* HostProcess.Environment) || launchHookEnabled
         ? {}
         : { probeUsage: usage.probe }),
       clearUsage: usage.clear,
