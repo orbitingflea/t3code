@@ -27,7 +27,7 @@ interface ProjectLinksCopy {
 const EN_COPY: ProjectLinksCopy = {
   addLink: "Add link",
   targetLabel: "Path or URL",
-  targetPlaceholder: "docs/README.md, /port/3000/, or https://…",
+  targetPlaceholder: "File, /path, or https://…",
   nameLabel: "Label",
   namePlaceholder: "Label (optional)",
   save: "Save",
@@ -55,7 +55,7 @@ const EN_COPY: ProjectLinksCopy = {
 const ZH_COPY: ProjectLinksCopy = {
   addLink: "添加链接",
   targetLabel: "路径或网址",
-  targetPlaceholder: "docs/README.md、/port/3000/ 或 https://…",
+  targetPlaceholder: "文件路径、/路径 或 https://",
   nameLabel: "名称",
   namePlaceholder: "名称（可选）",
   save: "保存",

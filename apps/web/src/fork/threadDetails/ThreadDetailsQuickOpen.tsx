@@ -13,7 +13,7 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from "lucide-react";
-import { useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useEffectEvent, useState, type FormEvent, type KeyboardEvent } from "react";
 
 import { ThreadDetailsControl } from "../../components/chat/ThreadDetailsControl";
 import { ThreadDetailsSection } from "../../components/chat/ThreadDetailsSection";
@@ -102,13 +102,40 @@ export function ThreadDetailsQuickOpen(props: {
     resourceKey: `file:${threadRef.environmentId}:${cwd ?? ""}:${PROJECT_LINKS_FILE_PATH}`,
   });
 
-  const parsedFile = linksQuery.data?.truncated
+  const linksTargetKey = linksEnabled && cwd !== null ? `${threadRef.environmentId}:${cwd}` : null;
+
+  const refreshLinksIfReady = useEffectEvent((_targetKey: string) => {
+    if (document.visibilityState !== "visible") return;
+    if (linksQuery.isPending) return;
+    linksQuery.refresh();
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- external DOM focus/visibility events and popover reopen reload .t3/links.json edited outside a thread turn
+  useEffect(() => {
+    if (linksTargetKey === null) return;
+    const onExternalReturn = () => refreshLinksIfReady(linksTargetKey);
+    onExternalReturn();
+    window.addEventListener("focus", onExternalReturn);
+    document.addEventListener("visibilitychange", onExternalReturn);
+    return () => {
+      window.removeEventListener("focus", onExternalReturn);
+      document.removeEventListener("visibilitychange", onExternalReturn);
+    };
+  }, [linksTargetKey]);
+
+  const parsedFile = linksQuery.isNotFile
     ? {
-        status: "invalid" as const,
+        status: "empty" as const,
         links: [] as ReadonlyArray<ProjectQuickOpenLink>,
         extraFields: null,
       }
-    : parseProjectLinksFile(linksQuery.data?.contents ?? null);
+    : linksQuery.data?.truncated
+      ? {
+          status: "invalid" as const,
+          links: [] as ReadonlyArray<ProjectQuickOpenLink>,
+          extraFields: null,
+        }
+      : parseProjectLinksFile(linksQuery.data?.contents ?? null);
   const pinnedLinks = linksEnabled ? parsedFile.links : [];
   const initialReadPending =
     linksEnabled && linksQuery.isPending && linksQuery.data === null && linksQuery.error === null;
