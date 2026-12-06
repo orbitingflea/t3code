@@ -257,7 +257,7 @@ export const chatHiddenUserRecordSql = (idExpr: string, payloadExpr: string): st
  * Raw SQLite condition for FTS5 triggers, rebuilds, and search scans: excludes silent triggers,
  * unpublished raw assistant messages, and hidden internal user messages on `t3:chat` threads.
  */
-export const chatIndexedMessageGuardSqlString = (row = "messages"): string => `(
+const chatIndexedMessageGuardSqlString = (row = "messages"): string => `(
   NOT ${sqlGlobPrefix(`${row}.message_id`, SILENT_TRIGGER_MESSAGE_ID_PREFIX)}
   AND NOT (
     EXISTS (
@@ -281,3 +281,12 @@ export const chatIndexedMessageGuardSqlString = (row = "messages"): string => `(
  */
 export const chatIndexedMessageGuardSql = (sql: SqlClient.SqlClient, row = "messages") =>
   sql.literal(chatIndexedMessageGuardSqlString(row));
+
+/**
+ * Additional FTS5 update-trigger `WHEN` predicate so attachment-only edits on hidden
+ * `/compact` user messages re-index when they become Chat-visible.
+ */
+export const chatMessageSearchUpdateWhenSql = (sql: SqlClient.SqlClient) =>
+  sql.literal(
+    `(json_type(old.payload_json, '$.attachments') = 'array' AND json_array_length(old.payload_json, '$.attachments') > 0) IS NOT (json_type(new.payload_json, '$.attachments') = 'array' AND json_array_length(new.payload_json, '$.attachments') > 0)`,
+  );
