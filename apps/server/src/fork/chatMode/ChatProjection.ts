@@ -27,6 +27,7 @@ import {
   type SelectTimelinePageResult,
 } from "../../orchestration-v2/threadHistoryPaging.ts";
 import {
+  chatThreadTagSql,
   filterChatThreadProjection,
   isChatVisibleMessage,
   isChatVisibleTurnItem,
@@ -348,22 +349,33 @@ export const getThreadHistoryPage = Effect.fn("ChatProjection.getThreadHistoryPa
 });
 
 /**
- * Handles Chat message-view timeline paging inside `getTimelinePage` using an already-loaded
- * thread record (zero extra SQL read on Classic). Preserves deleted Chat -> NotFound regardless of
- * `itemId` or `view`.
+ * Handles Chat message-view timeline paging for `getTimelinePage`. Preserves deleted Chat ->
+ * NotFound regardless of `itemId` or `view`, and falls through (`null`) for Classic threads or
+ * Chat `itemId`/`activity` queries.
  */
 export const tryTimelinePage = Effect.fn("ChatProjection.tryTimelinePage")(function* <E>(
   sql: SqlClient.SqlClient,
-  thread: Pick<OrchestrationV2AppThread, "id" | "tags" | "deletedAt">,
+  threadId: ThreadId,
   options: ProjectionTimelinePageOptions,
   readVisible: () => Effect.Effect<ReadonlyArray<ChatHistory.ChatTimelineIndexRow>, E>,
 ): Effect.fn.Return<
   ProjectionTimelinePage | null,
   ProjectionStoreThreadNotFoundError | SqlError.SqlError | Schema.SchemaError | E
 > {
-  if (!isChatThread(thread)) return null;
-  if (thread.deletedAt !== null) {
-    return yield* new ProjectionStoreThreadNotFoundError({ threadId: thread.id });
+  const [row] = yield* sql<{
+    readonly deleted_at: string | null;
+    readonly is_chat: number;
+  }>`
+    SELECT
+      deleted_at,
+      CASE WHEN ${sql.literal(chatThreadTagSql("payload_json"))} THEN 1 ELSE 0 END AS is_chat
+    FROM orchestration_v2_projection_threads
+    WHERE thread_id = ${threadId}
+    LIMIT 1
+  `;
+  if (row === undefined || row.is_chat !== 1) return null;
+  if (row.deleted_at !== null) {
+    return yield* new ProjectionStoreThreadNotFoundError({ threadId });
   }
   if (options.itemId !== undefined || options.view === "activity") return null;
   return yield* ChatHistory.chatTimelineMessagePage(sql, yield* readVisible(), options);
