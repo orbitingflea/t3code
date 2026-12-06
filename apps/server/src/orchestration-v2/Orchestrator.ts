@@ -220,6 +220,10 @@ import {
 import { isStaleAccountSwitchRetryUnderLock } from "../fork/antigravityAccountSwitchRecovery/AntigravityAccountSwitchRecovery.ts";
 import { isStaleTransientRetryUnderLock } from "../fork/transientFailureRecovery/TransientFailureRecovery.ts";
 import {
+  isSteeredDeliveryTargetInterrupted,
+  notificationAcceptanceRunIds,
+} from "../fork/steerInterruptGuard.ts";
+import {
   archivedLifecycleTargetThreadIds,
   attachSqlClient,
   commandTargetThreadIds,
@@ -2413,15 +2417,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       return undefined;
     }
-    const targetRun =
-      message?.runId == null ? undefined : projection.runs.find((run) => run.id === message.runId);
-    if (
-      targetRun !== undefined &&
-      targetRun.userMessageId !== message!.id &&
-      targetRun.status === "interrupted"
-    ) {
-      return undefined;
-    }
+    if (isSteeredDeliveryTargetInterrupted(projection.runs, message)) return undefined;
     const threadId = projection.thread.id;
     const parentIsLive = hasLiveRun({ runs: [parentRun] });
     const pendingTaskIds =
@@ -16815,12 +16811,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return { thread, runs: [], messages: [], subagents: [] };
       }
       const ownership = message.delegatedCompletion;
-      const runIds =
-        message.runId !== null && message.runId !== ownership.parentRunId
-          ? [ownership.parentRunId, message.runId]
-          : [ownership.parentRunId];
       const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
-        runIds,
+        runIds: notificationAcceptanceRunIds(ownership.parentRunId, message.runId),
       });
       const parentRun = runs.find((run) => run.id === ownership.parentRunId);
       if (parentRun === undefined) {
