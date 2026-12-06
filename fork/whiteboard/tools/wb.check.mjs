@@ -117,8 +117,8 @@ const arrow = {
   scale: 1,
   elbowMidPoint: 0.5,
 };
-const binding = (arrowId, shapeId) => ({
-  id: `binding:${arrowId}`,
+const binding = (arrowId, shapeId, overrides = {}) => ({
+  id: `binding:${arrowId}-${overrides.terminal ?? "end"}`,
   typeName: "binding",
   type: "arrow",
   fromId: `shape:${arrowId}`,
@@ -129,6 +129,7 @@ const binding = (arrowId, shapeId) => ({
     isExact: false,
     isPrecise: false,
     snap: "none",
+    ...overrides,
   },
   meta: {},
 });
@@ -310,6 +311,140 @@ try {
       { x: 650, y: 100, rotation: 90, start: { x: 650, y: 100 }, end: { x: 650, y: 200 } },
       "rotated frame arrow endpoints set in page coordinates",
     );
+    checked++;
+  }
+
+  // A shape whose parent page is missing (direct or via a container) is skipped by wb read and wb pages.
+  {
+    ok(
+      ["write-raw"],
+      JSON.stringify({
+        puts: [
+          shape("pageOrphan", "note", "page:missing", 0, 0, note),
+          shape("pageOrphanGroup", "group", "page:missing", 0, 0, {}),
+          shape("pageOrphanChild", "note", "shape:pageOrphanGroup", 10, 10, note),
+        ],
+      }),
+    );
+    const ids = ok(["read"]).map((item) => item.id);
+    NodeAssert.equal(ids.includes("shape:pageOrphan"), false, "wb read skips missing-page shape");
+    NodeAssert.equal(
+      ids.includes("shape:pageOrphanGroup"),
+      false,
+      "wb read skips missing-page group",
+    );
+    NodeAssert.equal(
+      ids.includes("shape:pageOrphanChild"),
+      false,
+      "wb read skips nested shape under missing page",
+    );
+    NodeAssert.equal(ok(["pages"])[0].shapes, ids.length, "wb pages skips shapes on missing pages");
+    ok(["delete", "shape:pageOrphan", "shape:pageOrphanGroup"]);
+    checked++;
+  }
+
+  // Deleting the last child of a nested group leaves an empty group that does not corrupt its parent's bounds.
+  {
+    ok(
+      ["write-raw"],
+      JSON.stringify({
+        puts: [
+          shape("outer", "group", "page:page", 2000, 0, {}),
+          shape("inner", "group", "shape:outer", 100, 0, {}),
+          shape("leaf", "geo", "shape:inner", 0, 0, geo(80, 80)),
+          shape("sibling", "geo", "shape:outer", 300, 50, geo(100, 100)),
+        ],
+      }),
+    );
+    ok(["delete", "shape:leaf"]);
+    const hits = (region) =>
+      ok(["read", region])
+        .map((entry) => entry.id)
+        .sort();
+    NodeAssert.deepEqual(
+      hits("2320,70,10,10"),
+      ["shape:outer", "shape:sibling"],
+      "region read finds outer group and remaining child despite empty nested group",
+    );
+    NodeAssert.deepEqual(hits("2110,10,10,10"), [], "empty nested group matches no region");
+    ok(["delete", "shape:outer"]);
+    checked++;
+  }
+
+  // Deleting a bound target saves each unbound arrow terminal at its bound position instead of a stale draw-time point.
+  {
+    ok(
+      ["write-raw"],
+      JSON.stringify({
+        puts: [
+          shape("tKeep", "geo", "page:page", 0, 1500, geo(100, 100)),
+          shape("tGroup", "group", "page:page", 400, 1200, {}),
+          shape("tBox", "geo", "shape:tGroup", 100, 50, geo(100, 80)),
+          {
+            ...shape("rotTarget", "geo", "page:page", 300, 1400, geo(100, 60)),
+            rotation: Math.PI / 2,
+          },
+          shape("aEnd", "arrow", "page:page", 100, 1100, {
+            ...arrow,
+            start: { x: 0, y: 0 },
+            end: { x: 10, y: 0 },
+          }),
+          {
+            ...shape("aFrame", "frame", "page:page", 700, 1500, frame(300, 300)),
+            rotation: Math.PI / 2,
+          },
+          shape("aBoth", "arrow", "shape:aFrame", 10, 20, {
+            ...arrow,
+            start: { x: 0, y: 0 },
+            end: { x: 10, y: 0 },
+          }),
+          binding("aEnd", "tKeep", { terminal: "start" }),
+          binding("aEnd", "tBox", {
+            terminal: "end",
+            isPrecise: false,
+            normalizedAnchor: { x: 0.1, y: 0.9 },
+          }),
+          binding("aBoth", "rotTarget", {
+            terminal: "start",
+            isPrecise: true,
+            normalizedAnchor: { x: 0.2, y: 0.5 },
+          }),
+          binding("aBoth", "tBox", {
+            terminal: "end",
+            isPrecise: true,
+            normalizedAnchor: { x: 1, y: 0.25 },
+          }),
+        ],
+      }),
+    );
+    ok(["delete", "shape:tGroup", "shape:rotTarget"]);
+    const exact = (n) => Math.round(n * 1e6) / 1e6 + 0;
+    const ends = (id) => {
+      const found = ok(["read"]).find((entry) => entry.id === `shape:${id}`);
+      return {
+        start: { x: exact(found.start.x), y: exact(found.start.y) },
+        end: { x: exact(found.end.x), y: exact(found.end.y) },
+      };
+    };
+    NodeAssert.deepEqual(
+      ends("aEnd"),
+      { start: { x: 100, y: 1100 }, end: { x: 550, y: 1290 } },
+      "imprecise bound end saves target center while surviving start stays untouched",
+    );
+    NodeAssert.deepEqual(
+      ends("aBoth"),
+      { start: { x: 270, y: 1420 }, end: { x: 600, y: 1270 } },
+      "rotated arrow saves both precise bound endpoints across rotated and grouped targets",
+    );
+    const remainingBindings = ok(["read-raw"])
+      .filter((record) => record.typeName === "binding")
+      .map((record) => record.id);
+    NodeAssert.deepEqual(
+      remainingBindings,
+      ["binding:aEnd-start"],
+      "only the binding to the surviving shape remains",
+    );
+    ok(["delete", "shape:tKeep", "shape:aEnd", "shape:aFrame"]);
     checked++;
   }
 } finally {
