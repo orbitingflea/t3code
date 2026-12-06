@@ -12,12 +12,14 @@ import {
   SettingsSection,
 } from "~/components/settings/settingsLayout";
 import { useSearchableSetting } from "~/components/settings/settingsSearch";
+import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { useRemoteOpenState } from "~/remoteOpen";
 import { useEnvironments } from "~/state/environments";
 
-import { REMOTE_OPEN_SSH_COPY as COPY } from "../forkCopy";
 import { useRemoteOpenSshOverride } from "./remoteOpenSshOverride";
+import { useSshOnboardingCopy } from "./sshOnboardingCopy";
+import { useManageSshKeysDialog } from "./useRemoteOpenSshFlow";
 
 function formatServerTargetSource(kind: RemoteOpenTarget["kind"]): string {
   switch (kind) {
@@ -43,6 +45,7 @@ function RemoteOpenSshEnvironmentRow({
   readonly isPrimarySearchTarget: boolean;
   readonly showEnvironmentName: boolean;
 }) {
+  const copy = useSshOnboardingCopy();
   const setting = useSearchableSetting();
   const [override, setOverride] = useRemoteOpenSshOverride(environmentId);
   const remoteState = useRemoteOpenState(environmentId);
@@ -65,19 +68,24 @@ function RemoteOpenSshEnvironmentRow({
 
   const statusNote =
     remoteState.mode === "local-exec"
-      ? "Currently opens locally on this machine without SSH."
+      ? copy.settingsLocalStatus
       : serverDefault !== undefined
-        ? `Server default: ${formatRemoteOpenSshTarget(serverDefault)} (${formatServerTargetSource(serverDefault.kind)}).`
-        : "Server default: none. Set a host, user@host:port, or alias here, or run fork/scripts/setup-vscode-remote-ssh.sh locally.";
+        ? copy.settingsServerDefaultStatus(
+            formatRemoteOpenSshTarget(serverDefault),
+            formatServerTargetSource(serverDefault.kind),
+          )
+        : copy.settingsNoServerDefaultStatus;
 
   const rowIdentity = isPrimarySearchTarget
     ? {
         ...setting("remote-open-ssh"),
-        ...(showEnvironmentName ? { title: `${label} (${COPY.title})` } : {}),
+        title: showEnvironmentName
+          ? `${label} (${copy.settingsHostTitle})`
+          : copy.settingsHostTitle,
       }
     : {
         id: `remote-open-ssh-${environmentId}`,
-        title: `${label} (${COPY.title})`,
+        title: `${label} (${copy.settingsHostTitle})`,
       };
 
   return (
@@ -85,7 +93,7 @@ function RemoteOpenSshEnvironmentRow({
       {...rowIdentity}
       description={
         <>
-          <span>{COPY.description}</span>{" "}
+          <span>{copy.settingsHostDescription}</span>{" "}
           <span className="text-muted-foreground/80">{statusNote}</span>
           {validationError !== null ? (
             <span className="mt-1 block text-destructive" role="alert">
@@ -97,7 +105,7 @@ function RemoteOpenSshEnvironmentRow({
       resetAction={
         override !== null ? (
           <SettingResetButton
-            ariaLabel={COPY.reset}
+            ariaLabel={copy.settingsHostReset}
             onClick={() => {
               setOverride("");
               setEditingDraft(null);
@@ -110,9 +118,11 @@ function RemoteOpenSshEnvironmentRow({
         <Input
           size="sm"
           className="w-full sm:w-64"
-          placeholder={COPY.placeholder}
+          placeholder={copy.settingsHostPlaceholder}
           value={displayedValue}
-          aria-label={showEnvironmentName ? `${COPY.title} for ${label}` : COPY.title}
+          aria-label={
+            showEnvironmentName ? `${copy.settingsHostTitle} for ${label}` : copy.settingsHostTitle
+          }
           aria-invalid={validationError !== null}
           onChange={(event) => {
             setEditingDraft(event.target.value);
@@ -138,13 +148,59 @@ function RemoteOpenSshEnvironmentRow({
   );
 }
 
-/** Settings > General section for per-browser SSH host/alias overrides used by Open in VS Code. */
-export function RemoteOpenSshSetting() {
-  const { environments } = useEnvironments();
-  if (environments.length === 0) return null;
+function RemoteOpenSshKeysRow({
+  environmentId,
+  label,
+  isPrimarySearchTarget,
+  showEnvironmentName,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly isPrimarySearchTarget: boolean;
+  readonly showEnvironmentName: boolean;
+}) {
+  const copy = useSshOnboardingCopy();
+  const setting = useSearchableSetting();
+  const { openManageDialog, dialogNode } = useManageSshKeysDialog(environmentId);
+
+  const rowIdentity = isPrimarySearchTarget
+    ? {
+        ...setting("remote-open-ssh-keys"),
+        title: showEnvironmentName
+          ? `${label} (${copy.settingsKeysTitle})`
+          : copy.settingsKeysTitle,
+      }
+    : {
+        id: `remote-open-ssh-keys-${environmentId}`,
+        title: `${label} (${copy.settingsKeysTitle})`,
+      };
 
   return (
-    <SettingsSection id="remote-open-ssh-section" title={COPY.section}>
+    <>
+      <SettingsRow
+        {...rowIdentity}
+        description={copy.settingsKeysDescription}
+        control={
+          <Button size="sm" variant="outline" onClick={openManageDialog}>
+            {copy.settingsKeysButton}
+          </Button>
+        }
+      />
+      {dialogNode}
+    </>
+  );
+}
+
+/** Settings > General section for SSH host overrides and SSH public key management. */
+export function RemoteOpenSshSetting() {
+  const { environments } = useEnvironments();
+  const copy = useSshOnboardingCopy();
+  if (environments.length === 0) return null;
+
+  const showEnvironmentName = environments.length > 1;
+
+  return (
+    <SettingsSection id="remote-open-ssh-section" title={copy.settingsSection}>
       {environments.map((environment, index) => (
         <RemoteOpenSshEnvironmentRow
           key={environment.environmentId}
@@ -152,7 +208,16 @@ export function RemoteOpenSshSetting() {
           label={environment.label}
           serverDefault={environment.serverConfig?.remoteOpenTargets?.[0]}
           isPrimarySearchTarget={index === 0}
-          showEnvironmentName={environments.length > 1}
+          showEnvironmentName={showEnvironmentName}
+        />
+      ))}
+      {environments.map((environment, index) => (
+        <RemoteOpenSshKeysRow
+          key={`keys-${environment.environmentId}`}
+          environmentId={environment.environmentId}
+          label={environment.label}
+          isPrimarySearchTarget={index === 0}
+          showEnvironmentName={showEnvironmentName}
         />
       ))}
     </SettingsSection>

@@ -107,4 +107,10 @@ export const REMOTE_OPEN_SSH_SEARCH_ITEMS = [
     to: "/settings/general",
     searchTerms: [REMOTE_OPEN_SSH_COPY.searchTerms],
   },
+  {
+    id: "remote-open-ssh-keys",
+    title: "SSH public keys",
+    to: "/settings/general",
+    searchTerms: ["ssh public key keys authorized_keys github remote editor"],
+  },
 ] as const satisfies ReadonlyArray<SettingsSearchItem>;
