@@ -6,6 +6,10 @@ const useRenderedSplitStore = create<{ readonly threadKeys: ReadonlySet<string> 
   threadKeys: new Set(),
 }));
 
+export function isSplitRendered(threadKey: string): boolean {
+  return useRenderedSplitStore.getState().threadKeys.has(threadKey);
+}
+
 export function useSplitRendered(threadKey: string | null): boolean {
   return useRenderedSplitStore((state) => threadKey !== null && state.threadKeys.has(threadKey));
 }

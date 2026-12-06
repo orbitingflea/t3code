@@ -498,12 +498,14 @@ export function unfocusedPaneSurface(arrangement: PanelArrangement): RightPanelS
 }
 
 /** Kinds an open panel shows in either pane; an automatic open must not replace them. */
-export function shownPanelKinds(thread: ThreadRightPanelState): RightPanelKind[] {
+export function shownPanelKinds(
+  thread: ThreadRightPanelState,
+  splitRendered: boolean,
+): RightPanelKind[] {
   if (!thread.isOpen) return [];
   const active = thread.surfaces.find((surface) => surface.id === thread.activeSurfaceId);
-  return [active, unfocusedPaneSurface(thread)].flatMap((surface) =>
-    surface ? [surface.kind] : [],
-  );
+  const unfocused = splitRendered ? unfocusedPaneSurface(thread) : null;
+  return [active, unfocused].flatMap((surface) => (surface ? [surface.kind] : []));
 }
 
 export type SplitMenuAction = "split-right" | "split-left" | "move-to-other-pane" | "unsplit";
