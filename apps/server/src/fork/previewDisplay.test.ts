@@ -1,13 +1,17 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as PreviewDisplay from "./previewDisplay.ts";
 
@@ -67,6 +71,68 @@ it.layer(NodeServices.layer)("preview display", (it) => {
       yield* fs.symlink(xvfb!, command);
       expect((yield* Effect.promise(() => preview.env({})))?.DISPLAY).toMatch(/^:\d+$/);
     }),
+  );
+
+  it.effect.skipIf(!isLinux)(
+    "falls back to headless Chrome when Xvfb fails to spawn or exits without a display",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { root, display } = yield* directory;
+        const command = path.join(root, "Xvfb");
+
+        // Non-NotFound spawn error (PermissionDenied on a non-executable binary).
+        yield* fs.writeFileString(command, "#!/bin/sh\necho 42\n", { mode: 0o644 });
+        const preview = yield* PreviewDisplay.make(display, { command });
+        expect(yield* Effect.promise(() => preview.env({ LANG: "C.UTF-8" }))).toBeUndefined();
+
+        // Exits without printing a display number.
+        yield* fs.writeFileString(command, "#!/bin/sh\necho 'fatal error' >&2\nexit 1\n");
+        yield* fs.chmod(command, 0o755);
+        expect(yield* Effect.promise(() => preview.env({ LANG: "C.UTF-8" }))).toBeUndefined();
+
+        // Next launch recovers once Xvfb works again.
+        yield* fs.writeFileString(command, "#!/bin/sh\necho 42\nexec sleep 30\n");
+        yield* fs.chmod(command, 0o755);
+        expect(yield* Effect.promise(() => preview.env({ LANG: "C.UTF-8" }))).toMatchObject({
+          LANG: "C.UTF-8",
+          DISPLAY: ":42",
+        });
+      }),
+  );
+
+  it.effect.skipIf(!isLinux)(
+    "falls back to headless Chrome when Xvfb produces no display number within 10 seconds",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const clock = yield* Clock.Clock;
+        const { root, display } = yield* directory;
+        const command = path.join(root, "Xvfb");
+        yield* fs.writeFileString(command, "#!/bin/sh\nexec sleep 30\n", { mode: 0o755 });
+        const timeoutArmed = yield* Deferred.make<void>();
+        const watchingClock: Clock.Clock = {
+          currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe(),
+          currentTimeMillis: clock.currentTimeMillis,
+          currentTimeNanosUnsafe: () => clock.currentTimeNanosUnsafe(),
+          currentTimeNanos: clock.currentTimeNanos,
+          monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
+          monotonicTimeNanos: clock.monotonicTimeNanos,
+          sleep: (duration) =>
+            Deferred.succeed(timeoutArmed, undefined).pipe(Effect.andThen(clock.sleep(duration))),
+        };
+        const preview = yield* PreviewDisplay.make(display, { command }).pipe(
+          Effect.provideService(Clock.Clock, watchingClock),
+        );
+        const pending = yield* Effect.forkScoped(
+          Effect.promise(() => preview.env({ LANG: "C.UTF-8" })),
+        );
+        yield* Deferred.await(timeoutArmed);
+        yield* TestClock.adjust("10 seconds");
+        expect(yield* Fiber.join(pending)).toBeUndefined();
+      }),
   );
 
   it.effect.skipIf(!isLinux || !xvfb)(
