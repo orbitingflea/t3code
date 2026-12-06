@@ -3850,48 +3850,47 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // Stop drops a steer it reached; say so, as the adapter does for steers it still held.
       if (yield* projectionStore.hasRunInterruptRequest(threadId, run.id)) {
         const now = yield* DateTime.now;
-        yield* writeSystemEvents(
-          omitSilentSteerStopNotice(message.id, [
-            {
-              type: "turn-item.updated",
-              threadId,
-              runId: run.id,
-              ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
-              providerInstanceId: run.providerInstanceId,
-              occurredAt: now,
-              payload: { ...item, status: "cancelled" as const, completedAt: now, updatedAt: now },
-            },
-            {
-              type: "turn-item.updated",
-              threadId,
-              runId: run.id,
-              ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
-              providerInstanceId: run.providerInstanceId,
-              occurredAt: now,
-              payload: {
-                id: idAllocator.derive.runSignalTurnItem({
-                  runId: run.id,
-                  signal: `unread-steer:${message.id}`,
-                }),
-                threadId,
+        const writeStopEvents = omitSilentSteerStopNotice(writeSystemEvents, message.id);
+        yield* writeStopEvents([
+          {
+            type: "turn-item.updated",
+            threadId,
+            runId: run.id,
+            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+            payload: { ...item, status: "cancelled" as const, completedAt: now, updatedAt: now },
+          },
+          {
+            type: "turn-item.updated",
+            threadId,
+            runId: run.id,
+            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: idAllocator.derive.runSignalTurnItem({
                 runId: run.id,
-                nodeId: item.nodeId,
-                providerThreadId: item.providerThreadId ?? null,
-                providerTurnId: item.providerTurnId ?? null,
-                nativeItemRef: null,
-                parentItemId: null,
-                ordinal: item.ordinal,
-                type: "system_notice" as const,
-                status: "completed" as const,
-                title: "Steer delivery not confirmed",
-                message: `The agent did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: "${message.text}"`,
-                startedAt: now,
-                completedAt: now,
-                updatedAt: now,
-              },
+                signal: `unread-steer:${message.id}`,
+              }),
+              threadId,
+              runId: run.id,
+              nodeId: item.nodeId,
+              providerThreadId: item.providerThreadId ?? null,
+              providerTurnId: item.providerTurnId ?? null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: item.ordinal,
+              type: "system_notice" as const,
+              status: "completed" as const,
+              title: "Steer delivery not confirmed",
+              message: `The agent did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: "${message.text}"`,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
             },
-          ]),
-        );
+          },
+        ]);
         continue;
       }
       // The message's first steer effect recorded which runs were queued before it was sent; a

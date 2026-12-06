@@ -7,7 +7,6 @@ import {
   type MessageId,
   type ModelSelection,
   type OrchestrationV2Command,
-  type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadProjection,
@@ -86,11 +85,11 @@ export function validateThreadSendOptions(
 }
 
 /** Keeps the cancel update for an unread silent steer while omitting the user-visible Stop notice. */
-export function omitSilentSteerStopNotice(
+export function omitSilentSteerStopNotice<TEvent, TResult>(
+  writeEvents: (events: ReadonlyArray<TEvent>) => TResult,
   messageId: MessageId,
-  events: ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">>,
-): ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">> {
-  return isSilentTriggerMessageId(messageId) ? events.slice(0, 1) : events;
+): (events: ReadonlyArray<TEvent>) => TResult {
+  return (events) => writeEvents(isSilentTriggerMessageId(messageId) ? events.slice(0, 1) : events);
 }
 
 export function loadThreadSendTarget<E>(
