@@ -1,8 +1,15 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderTurnId } from "@t3tools/contracts";
+import {
+  type ModelSelection,
+  ProviderInstanceId,
+  ProviderTurnId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as TestClock from "effect/testing/TestClock";
@@ -14,6 +21,7 @@ import {
   ACCOUNT_SWITCH_ROLLOVER_SAFEPOINT_POLL_MS,
   MAX_ACCOUNT_SWITCH_ROLLOVERS_PER_TURN,
   buildAccountSwitchRolloverPrompt,
+  createAcpAccountSwitchRolloverAdapterController,
   createAcpAccountSwitchRolloverController,
 } from "./acpAccountSwitchRollover.ts";
 
@@ -459,5 +467,147 @@ describe("acpAccountSwitchRollover", () => {
       assert.strictEqual(h.getPollCalls(), 0);
       yield* Scope.close(h.scope, Exit.void);
     }),
+  );
+
+  it.effect(
+    "adapter controller reads replaced openAgentRequests Set dynamically for safepoint and quarantine",
+    () =>
+      Effect.gen(function* () {
+        const scope = yield* Scope.make();
+        const transitionPermit = yield* Semaphore.make(1);
+        const callbackPermit = yield* Semaphore.make(1);
+        const generation = yield* Ref.make(0);
+        const activeSessionId = yield* Ref.make<string | null>("sess-1");
+        const loadingSessionId = yield* Ref.make<string | null>(null);
+        const activeSelection = yield* Ref.make<ModelSelection | null>(null);
+        const runtimeRestartRequired = yield* Ref.make(false);
+        const pendingRuntimeRequests = yield* Ref.make(new Map<string, unknown>());
+        const runningBackgroundTaskIds = yield* Ref.make<ReadonlySet<string>>(new Set());
+
+        let openAgentRequests = new Set<string>();
+        let changed = false;
+        let spawns = 0;
+
+        const makeRt = () =>
+          ({
+            cancel: Effect.sync(() => {
+              controller.interceptPrompt(turn, turn.promptSequence, { stopReason: "cancelled" });
+            }),
+            accountChanged: Effect.sync(() => changed),
+            gracefulShutdown: Effect.void,
+            drainEvents: Effect.void,
+            prompt: () => Effect.succeed({ stopReason: "end_turn" as const }),
+          }) as unknown as AcpSessionRuntime.AcpSessionRuntime["Service"];
+
+        let runtime = makeRt();
+        const dispatched = Deferred.makeUnsafe<void, never>();
+        Deferred.doneUnsafe(dispatched, Exit.void);
+        const turn = {
+          providerTurnId: ProviderTurnId.make("turn-adapter-1"),
+          promptSequence: 1,
+          nativeThreadId: "sess-1",
+          input: {
+            threadId: ThreadId.make("thread-1"),
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("inst-1"),
+              model: "test-model",
+            },
+            runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              cwd: "/tmp",
+            }),
+          },
+          tools: new Map<string, unknown>(),
+          subagents: new Map(),
+          backgroundCommands: new Map<string, unknown>(),
+          runtime,
+          finalized: false,
+          interrupted: false,
+          interruptRequested: false,
+          promptSettled: false,
+          promptDispatched: dispatched,
+          promptWireSettled: Deferred.makeUnsafe<void, never>(),
+          foregroundIdle: Deferred.makeUnsafe<void>(),
+          replyOpen: false,
+          promptSentAt: null as number | null,
+          inactivityWatchdog: undefined,
+          turnOutcomeCheck: undefined,
+          inactivityOutcomeCheck: undefined,
+        };
+        const activeTurn = yield* Ref.make<typeof turn | null>(turn);
+
+        const controller = createAcpAccountSwitchRolloverAdapterController({
+          sessionScope: scope,
+          runtimeTransitionPermit: transitionPermit,
+          runtimeCallbackPermit: callbackPermit,
+          runtimeCallbackGeneration: generation,
+          activeTurn,
+          activeSessionId,
+          loadingSessionId,
+          activeSelection,
+          runtimeRestartRequired,
+          pendingRuntimeRequests,
+          runningBackgroundTaskIds,
+          openAgentRequests: () => openAgentRequests,
+          agentRequests: new Set(),
+          steerInjections: new Map(),
+          getRuntime: () => runtime,
+          takeRuntimeScope: () => undefined,
+          foregroundIdleController: undefined,
+          promptInactivityTimeoutMillis: undefined,
+          onTurnRuntimeReady: undefined,
+          watchPromptOutcome: undefined,
+          promptFailure: undefined,
+          clearPromptDelivery: () => {},
+          isBlockingTool: () => false,
+          subagentBlocksSettlement: () => false,
+          quarantineNativeTransport: () => Effect.void,
+          advanceCallbackGeneration: Ref.updateAndGet(generation, (n) => n + 1),
+          closeTextStreams: () => Effect.void,
+          emitSubagent: () => Effect.void,
+          stopSubagentTranscriptFollower: () => Effect.void,
+          startAcpRuntime: () =>
+            Effect.sync(() => {
+              spawns += 1;
+              openAgentRequests = new Set<string>();
+              runtime = makeRt();
+              return {
+                sessionId: "sess-1",
+                initializeResult: { protocolVersion: 1 },
+                sessionSetupResult: { sessionId: "sess-1" },
+                modelConfigId: "model",
+              } as unknown as AcpSessionRuntime.AcpSessionRuntimeStartResult;
+            }),
+          setActiveSessionSetup: () => Effect.void,
+          configureSession: () => Effect.void,
+          watchPromptInactivity: () => Effect.void,
+          followPrompt: (c) =>
+            Effect.sync(() => {
+              c.promptSequence += 1;
+              Deferred.doneUnsafe(c.promptDispatched, Exit.void);
+            }),
+          requireRuntimeRestart: Effect.void,
+          terminalizeOpenForegroundTools: () => Effect.void,
+          finalizeTurn: () => Effect.void,
+        });
+
+        yield* controller.onTurnStarted(turn);
+        openAgentRequests = new Set(["req-99"]);
+        changed = true;
+        yield* TestClock.adjust(`${ACCOUNT_SWITCH_ROLLOVER_POLL_MS} millis`);
+        assert.strictEqual(spawns, 0);
+
+        openAgentRequests.delete("req-99");
+        yield* TestClock.adjust(`${ACCOUNT_SWITCH_ROLLOVER_SAFEPOINT_POLL_MS} millis`);
+        assert.strictEqual(spawns, 1);
+
+        openAgentRequests.add("req-100");
+        yield* TestClock.adjust(`${ACCOUNT_SWITCH_ROLLOVER_POLL_MS} millis`);
+        assert.strictEqual(spawns, 1);
+
+        yield* controller.stopTracking();
+        yield* Scope.close(scope, Exit.void);
+      }),
   );
 });
