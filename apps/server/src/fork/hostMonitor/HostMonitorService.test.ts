@@ -71,11 +71,17 @@ const sampleForScope = (
             name: "worker",
             command: hasMetadata ? "worker --run" : "worker",
             uptimeSeconds: hasMetadata ? 10 : null,
+            cgroup: "/user.slice/worker.scope",
             cpuSeconds: procCpuSeconds,
+            childrenCpuSeconds: 0,
             rssBytes: 4_096,
           },
         ]
       : null,
+    cgroups:
+      includeProcesses && !metadataOnly
+        ? [{ path: "/user.slice/worker.scope", ino: 1, cpuSeconds: procCpuSeconds }]
+        : null,
     hasMetadata,
     ...(metadataOnly ? { metadataOnly: true } : {}),
   };

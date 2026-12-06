@@ -56,9 +56,17 @@ export const HostMonitorProcess = Schema.Struct({
   uptimeSeconds: Schema.NullOr(NonNegativeInt),
   isT3Process: Schema.Boolean,
   cpuPercent: HostMonitorMetricTriplet,
+  childrenCpuPercent: Schema.optionalKey(HostMonitorMetricTriplet),
+  cgroup: Schema.optionalKey(Schema.NullOr(Schema.String)),
   rssBytes: HostMonitorMetricTriplet,
 });
 export type HostMonitorProcess = typeof HostMonitorProcess.Type;
+
+export const HostMonitorCgroup = Schema.Struct({
+  path: Schema.String,
+  cpuPercent: HostMonitorMetricTriplet,
+});
+export type HostMonitorCgroup = typeof HostMonitorCgroup.Type;
 
 export const HostMonitorSnapshot = Schema.Struct({
   version: NonNegativeInt,
@@ -79,6 +87,7 @@ export const HostMonitorSnapshot = Schema.Struct({
   diskWriteBytesPerSec: HostMonitorMetricTriplet,
   history: Schema.Array(HostMonitorHistoryPoint),
   processes: Schema.Array(HostMonitorProcess),
+  cgroups: Schema.optionalKey(Schema.Array(HostMonitorCgroup)),
 });
 export type HostMonitorSnapshot = typeof HostMonitorSnapshot.Type;
 

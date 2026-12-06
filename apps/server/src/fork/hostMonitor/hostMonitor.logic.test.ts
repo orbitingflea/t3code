@@ -8,6 +8,7 @@ import {
   HISTORY_LIMIT,
   initialHostMonitorState,
   materializeHostMonitorSnapshot,
+  parseCgroupCpuStatBytes,
   parsePasswd,
   parseProcAuxv,
   parseProcDiskstats,
@@ -15,6 +16,7 @@ import {
   parseProcMeminfo,
   parseProcMeminfoBytes,
   parseProcMountinfo,
+  parseProcPidCgroupBytes,
   parseProcPidStat,
   parseProcPidStatBytes,
   parseProcPidUid,
@@ -24,6 +26,7 @@ import {
   reduceHostMonitorSample,
   type HostMonitorState,
   type MutablePidStat,
+  type RawCgroup,
   type RawHostSample,
   type RawProcess,
   type RawVitals,
@@ -35,6 +38,8 @@ function pidStatLine(options: {
   ppid: number;
   utime: number;
   stime: number;
+  cutime?: number;
+  cstime?: number;
   start: number;
   rss: number;
   flags?: number;
@@ -45,6 +50,8 @@ function pidStatLine(options: {
   fields[6] = String(options.flags ?? 0x400100);
   fields[11] = String(options.utime);
   fields[12] = String(options.stime);
+  fields[13] = String(options.cutime ?? 0);
+  fields[14] = String(options.cstime ?? 0);
   fields[19] = String(options.start);
   fields[21] = String(options.rss);
   return `${options.pid} (${options.comm}) ${fields.join(" ")}`;
@@ -310,6 +317,8 @@ describe("/proc parsers", () => {
       ppid: 7,
       utime: 10,
       stime: 5,
+      cutime: 25,
+      cstime: 8,
       start: 999,
       rss: 3,
     });
@@ -320,6 +329,8 @@ describe("/proc parsers", () => {
       isKernelThread: false,
       utime: 10,
       stime: 5,
+      cutime: 25,
+      cstime: 8,
       startTimeTicks: "999",
       rssPages: 3,
     });
@@ -334,6 +345,8 @@ describe("/proc parsers", () => {
       isKernelThread: false,
       utime: 0,
       stime: 0,
+      cutime: 0,
+      cstime: 0,
       startTicksStart: 0,
       startTicksEnd: 0,
       rssPages: 0,
@@ -345,6 +358,8 @@ describe("/proc parsers", () => {
     expect(out.isKernelThread).toBe(false);
     expect(out.utime).toBe(10);
     expect(out.stime).toBe(5);
+    expect(out.cutime).toBe(25);
+    expect(out.cstime).toBe(8);
     expect(buf.toString("ascii", out.startTicksStart, out.startTicksEnd)).toBe("999");
     expect(out.rssPages).toBe(3);
 
@@ -361,6 +376,8 @@ describe("/proc parsers", () => {
       isKernelThread: false,
       utime: 0,
       stime: 0,
+      cutime: 0,
+      cstime: 0,
       startTicksStart: 0,
       startTicksEnd: 0,
       rssPages: 0,
@@ -449,6 +466,46 @@ describe("/proc parsers", () => {
       clockTicks: null,
     });
   });
+
+  it("parses unified 0:: cgroup paths from bytes and rejects non-root and .. traversal segments", () => {
+    const parse = (text: string) => {
+      const buf = Buffer.from(text, "utf8");
+      return parseProcPidCgroupBytes(buf, buf.length);
+    };
+    expect(parse("0::/\n")).toBe("/");
+    expect(parse("0::/user.slice/user-1000.slice/session-1.scope\n")).toBe(
+      "/user.slice/user-1000.slice/session-1.scope",
+    );
+    expect(parse("12:memory:/legacy\n0::/system.slice/ssh.service\r\n")).toBe(
+      "/system.slice/ssh.service",
+    );
+    expect(parse("0::/a..b/..c/.../ok\n")).toBe("/a..b/..c/.../ok");
+    expect(parse("0::/system.slice/ssh.service/\n")).toBe("/system.slice/ssh.service");
+    // Missing 0:: or invalid paths return null.
+    expect(parse("12:memory:/legacy\n")).toBeNull();
+    expect(parse("0::\n")).toBeNull();
+    expect(parse("0::relative/path\n")).toBeNull();
+    expect(parse("0::/..\n")).toBeNull();
+    expect(parse("0::/../etc\n")).toBeNull();
+    expect(parse("0::/user.slice/../etc\n")).toBeNull();
+    expect(parse("0::/user.slice/..\n")).toBeNull();
+    expect(parse("0::/user.slice/bad\0path\n")).toBeNull();
+    expect(parse("0::/user.slice/bad\x01path\n")).toBeNull();
+    expect(parse("0::/user.slice//dup\n")).toBeNull();
+  });
+
+  it("parses usage_usec from cgroup v2 cpu.stat bytes", () => {
+    const parse = (text: string) => {
+      const buf = Buffer.from(text, "utf8");
+      return parseCgroupCpuStatBytes(buf, buf.length);
+    };
+    expect(parse("usage_usec 5790276\nuser_usec 3983241\nsystem_usec 1807034\n")).toBe(5790276);
+    expect(parse("usage_usec\t0\r\n")).toBe(0);
+    expect(parse("usage_usec_extra 999\nusage_usec 42\n")).toBe(42);
+    expect(parse("user_usec 100\n")).toBeNull();
+    expect(parse("usage_usec -5\n")).toBeNull();
+    expect(parse("usage_usec 12abc\n")).toBeNull();
+  });
 });
 
 function rawProcess(overrides: Partial<RawProcess> & { pid: number }): RawProcess {
@@ -460,7 +517,9 @@ function rawProcess(overrides: Partial<RawProcess> & { pid: number }): RawProces
     name: `proc-${overrides.pid}`,
     command: `proc-${overrides.pid}`,
     uptimeSeconds: 10,
+    cgroup: null,
     cpuSeconds: 0,
+    childrenCpuSeconds: 0,
     rssBytes: 1_000,
     ...overrides,
   };
@@ -494,12 +553,19 @@ function rawSample(
     vitals?: Partial<RawVitals> | null;
     mounts?: RawHostSample["mounts"];
     processes?: ReadonlyArray<RawProcess> | null;
+    cgroups?: ReadonlyArray<RawCgroup> | null;
     hasMetadata?: boolean;
     metadataOnly?: boolean;
   } = {},
 ): RawHostSample {
   const vitals = overrides.vitals === null ? null : rawVitals(overrides.vitals);
   const processes = overrides.processes === undefined ? [] : overrides.processes;
+  const cgroups =
+    overrides.cgroups !== undefined
+      ? overrides.cgroups
+      : processes !== null && !overrides.metadataOnly
+        ? []
+        : null;
   return {
     vitalsMonoMs: overrides.vitalsMonoMs !== undefined ? overrides.vitalsMonoMs : vitals ? 0 : null,
     processesMonoMs:
@@ -511,6 +577,7 @@ function rawSample(
     vitals,
     mounts: overrides.mounts === undefined ? [] : overrides.mounts,
     processes,
+    cgroups,
     hasMetadata: overrides.hasMetadata ?? true,
     ...(overrides.metadataOnly ? { metadataOnly: true } : {}),
   };
@@ -913,5 +980,157 @@ describe("reduceHostMonitorSample", () => {
     const snapshot = materializeHostMonitorSnapshot(state)!;
     expect(state.history).toHaveLength(HISTORY_LIMIT);
     expect(snapshot.history.at(-1)!.sampledAt).toBe(snapshot.sampledAt);
+  });
+
+  it("attributes short-lived child CPU without reap spikes from long-lived descendants", () => {
+    // At t=0: parent 10 -> middle 11 (self 5s, children 2s) -> leaf 12 (self 10s, children 1s).
+    const first = reduceAt(
+      initialHostMonitorState,
+      rawSample({
+        vitals: { cpuCount: 4 },
+        processes: [
+          rawProcess({ pid: 10, ppid: 1, cpuSeconds: 1, childrenCpuSeconds: 4 }),
+          rawProcess({ pid: 11, ppid: 10, cpuSeconds: 5, childrenCpuSeconds: 2 }),
+          rawProcess({ pid: 12, ppid: 11, cpuSeconds: 10, childrenCpuSeconds: 1 }),
+        ],
+      }),
+      0,
+    );
+
+    // Reaping 11+12 adds prior (5+2)+(10+1)=18s plus 0.9s new work; a short-lived helper adds 0.9s.
+    // Subtracting the 18s prior leaves 1.8s burned in this 3s interval (60% CPU).
+    const second = reduceAt(
+      first,
+      rawSample({
+        vitals: { cpuCount: 4 },
+        processes: [
+          rawProcess({ pid: 10, ppid: 1, cpuSeconds: 1.3, childrenCpuSeconds: 4 + 19.8 }),
+        ],
+      }),
+      3_000,
+    );
+    const snapshot = materializeHostMonitorSnapshot(second)!;
+    expect(snapshot.processes[0]!.cpuPercent.live).toBe(10);
+    expect(snapshot.processes[0]!.childrenCpuPercent!.live).toBe(60);
+  });
+
+  it("does not attribute disappeared child prior CPU to a reused ancestor PID", () => {
+    const first = reduceAt(
+      initialHostMonitorState,
+      rawSample({
+        vitals: { cpuCount: 4 },
+        processes: [
+          rawProcess({
+            pid: 10,
+            ppid: 1,
+            startTimeTicks: "100",
+            cpuSeconds: 0,
+            childrenCpuSeconds: 0,
+          }),
+          rawProcess({
+            pid: 11,
+            ppid: 10,
+            startTimeTicks: "200",
+            cpuSeconds: 20,
+            childrenCpuSeconds: 0,
+          }),
+          rawProcess({
+            pid: 12,
+            ppid: 11,
+            startTimeTicks: "300",
+            cpuSeconds: 15,
+            childrenCpuSeconds: 0,
+          }),
+        ],
+      }),
+      0,
+    );
+    // PID 11 exits and is reused by a brand new process (startTimeTicks "999"), while PID 12 also exits
+    // and was reaped by old PID 11 before PID 10 reaped old PID 11 (total prior 20 + 15 = 35s, + 1.5s new).
+    const second = reduceAt(
+      first,
+      rawSample({
+        vitals: { cpuCount: 4 },
+        processes: [
+          rawProcess({
+            pid: 10,
+            ppid: 1,
+            startTimeTicks: "100",
+            cpuSeconds: 0,
+            childrenCpuSeconds: 36.5,
+          }),
+          rawProcess({
+            pid: 11,
+            ppid: 1,
+            startTimeTicks: "999",
+            cpuSeconds: 0.1,
+            childrenCpuSeconds: 0,
+          }),
+        ],
+      }),
+      3_000,
+    );
+    const snapshot = materializeHostMonitorSnapshot(second)!;
+    const parent10 = snapshot.processes.find((p) => p.pid === 10)!;
+    const reused11 = snapshot.processes.find((p) => p.pid === 11)!;
+    // Both old 11 (20s) and 12 (15s) walk past reused 11 to surviving ancestor 10 -> 1.5s / 3s = 50%.
+    expect(parent10.childrenCpuPercent!.live).toBe(50);
+    expect(reused11.childrenCpuPercent!.live).toBeNull();
+  });
+
+  it("caps per-leaf-cgroup children deltas proportionally to remaining cpu.stat budget and resets on inode change", () => {
+    const cgPath = "/user.slice/agent.scope";
+    const first = reduceAt(
+      initialHostMonitorState,
+      rawSample({
+        vitals: { cpuCount: 4 },
+        processes: [
+          rawProcess({ pid: 10, cgroup: cgPath, cpuSeconds: 0, childrenCpuSeconds: 0 }),
+          rawProcess({ pid: 11, cgroup: cgPath, cpuSeconds: 0, childrenCpuSeconds: 0 }),
+        ],
+        cgroups: [{ path: cgPath, ino: 101, cpuSeconds: 10 }],
+      }),
+      0,
+    );
+
+    // Over 3s: cgroup cpu.stat advances +3.0s (100% CPU).
+    // Self deltas: pid 10 (+0.6s = 20%), pid 11 (+0.6s = 20%), sumSelf = 1.2s -> budget = 1.8s.
+    // Raw children deltas (e.g. from reparented processes): pid 10 (+3.0s), pid 11 (+1.5s), sum = 4.5s.
+    // Proportional scale = 1.8 / 4.5 = 0.4 -> pid 10 gets 1.2s (40%), pid 11 gets 0.6s (20%).
+    const second = reduceAt(
+      first,
+      rawSample({
+        vitals: { cpuCount: 4 },
+        processes: [
+          rawProcess({ pid: 10, cgroup: cgPath, cpuSeconds: 0.6, childrenCpuSeconds: 3.0 }),
+          rawProcess({ pid: 11, cgroup: cgPath, cpuSeconds: 0.6, childrenCpuSeconds: 1.5 }),
+        ],
+        cgroups: [{ path: cgPath, ino: 101, cpuSeconds: 13 }],
+      }),
+      3_000,
+    );
+    const snap2 = materializeHostMonitorSnapshot(second)!;
+    expect(snap2.cgroups).toEqual([
+      { path: cgPath, cpuPercent: { live: 100, ewma30s: 100, ewma5m: 100 } },
+    ]);
+    expect(snap2.processes.find((p) => p.pid === 10)!.childrenCpuPercent!.live).toBe(40);
+    expect(snap2.processes.find((p) => p.pid === 11)!.childrenCpuPercent!.live).toBe(20);
+
+    // Next sample: cgroup recreated at same path with new inode (ino: 202) and reset usage -> rate & EWMA reset to null.
+    const third = reduceAt(
+      second,
+      rawSample({
+        vitals: { cpuCount: 4 },
+        processes: [
+          rawProcess({ pid: 10, cgroup: cgPath, cpuSeconds: 0.6, childrenCpuSeconds: 3.0 }),
+        ],
+        cgroups: [{ path: cgPath, ino: 202, cpuSeconds: 0.5 }],
+      }),
+      6_000,
+    );
+    const snap3 = materializeHostMonitorSnapshot(third)!;
+    expect(snap3.cgroups).toEqual([
+      { path: cgPath, cpuPercent: { live: null, ewma30s: null, ewma5m: null } },
+    ]);
   });
 });

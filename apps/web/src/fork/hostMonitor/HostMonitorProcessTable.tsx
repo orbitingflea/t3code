@@ -1,4 +1,9 @@
-import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts";
+import type {
+  ContextMenuItem,
+  ContextMenuSource,
+  HostMonitorCgroup,
+  HostMonitorMode,
+} from "@t3tools/contracts";
 import {
   ArrowDownIcon,
   ArrowLeftIcon,
@@ -10,6 +15,7 @@ import { useEffect, useRef, useState, type MouseEvent, type PointerEvent } from 
 
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
+import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../../contextMenuSource";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { formatBytes } from "../../lib/formatBytes";
@@ -17,23 +23,34 @@ import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
 import {
   flattenFocusedProcessTree,
+  flattenGroupedProcessList,
   flattenProcessList,
   formatDuration,
   formatPercent,
   splitCommandDisplay,
+  type ProcessGroupMode,
+  type ProcessGroupRow,
+  type ProcessLeafRow,
   type ProcessNode,
-  type ProcessRow,
   type ProcessSortBy,
+  type ProcessTableItem,
   type SortDirection,
 } from "./hostMonitor.logic";
 
 type ProcessMenuAction = "show-tree" | "copy-pid" | "copy-command";
+type GroupMenuAction = "copy-group-value";
 
 interface FocusedTarget {
   readonly key: string;
   readonly program: string;
   readonly pid: number;
 }
+
+const GROUP_MODES: ReadonlyArray<{ readonly value: ProcessGroupMode; readonly label: string }> = [
+  { value: "processes", label: "Processes" },
+  { value: "programs", label: "Programs" },
+  { value: "cgroups", label: "Cgroups" },
+];
 
 const SORT_COLUMNS: ReadonlyArray<{ readonly value: ProcessSortBy; readonly label: string }> = [
   { value: "name", label: "Process" },
@@ -84,15 +101,35 @@ function memoryTone(rss: number, memoryTotalBytes: number): string {
 
 interface ProcessTableProps {
   readonly forest: ReadonlyArray<ProcessNode>;
+  readonly cgroups: ReadonlyArray<HostMonitorCgroup>;
+  readonly mode: HostMonitorMode;
   readonly memoryTotalBytes: number;
 }
 
-export function HostMonitorProcessTable({ forest, memoryTotalBytes }: ProcessTableProps) {
+function formatToolbarCount(mode: ProcessGroupMode, count: number): string {
+  if (mode === "programs") return count === 1 ? "1 program" : `${count} programs`;
+  if (mode === "cgroups") return count === 1 ? "1 cgroup" : `${count} cgroups`;
+  return count === 1 ? "1 process" : `${count} processes`;
+}
+
+function nameColumnLabel(inTree: boolean, groupMode: ProcessGroupMode): string {
+  if (inTree || groupMode === "processes") return "Process";
+  return groupMode === "programs" ? "Program" : "Cgroup";
+}
+
+export function HostMonitorProcessTable({
+  forest,
+  cgroups,
+  mode,
+  memoryTotalBytes,
+}: ProcessTableProps) {
+  const [groupMode, setGroupMode] = useState<ProcessGroupMode>("processes");
   const [sortBy, setSortBy] = useState<ProcessSortBy>("cpu");
   const [sortDir, setSortDir] = useState<SortDirection>("desc");
   const [searchQuery, setSearchQuery] = useState("");
   const [focused, setFocused] = useState<FocusedTarget | null>(null);
   const [collapsedKeys, setCollapsedKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [expandedGroupKeys, setExpandedGroupKeys] = useState<ReadonlySet<string>>(() => new Set());
   const rowsContainerRef = useRef<HTMLDivElement | null>(null);
   const longPressRef = useRef<LongPressState>({
     timer: null,
@@ -143,10 +180,25 @@ export function HostMonitorProcessTable({ forest, memoryTotalBytes }: ProcessTab
           sortDir,
           collapsedKeys,
         });
-  const rows =
-    focusedTree === null
-      ? flattenProcessList(forest, { sortBy, sortDir, searchQuery })
-      : focusedTree.rows;
+  const grouped =
+    focusedTree !== null || groupMode === "processes"
+      ? null
+      : flattenGroupedProcessList(forest, {
+          groupBy: groupMode,
+          sortBy,
+          sortDir,
+          searchQuery,
+          expandedGroupKeys,
+          cgroups,
+          mode,
+        });
+  const items: ReadonlyArray<ProcessTableItem> =
+    focusedTree !== null
+      ? focusedTree.rows
+      : grouped !== null
+        ? grouped.items
+        : flattenProcessList(forest, { sortBy, sortDir, searchQuery });
+  const toolbarCount = grouped !== null ? grouped.groupCount : items.length;
   const focusedProgram = focusedTree?.target
     ? splitCommandDisplay(focusedTree.target.process.command, focusedTree.target.process.name)
         .program
@@ -173,23 +225,30 @@ export function HostMonitorProcessTable({ forest, memoryTotalBytes }: ProcessTab
     setCollapsedKeys(next);
   };
 
+  const toggleExpandedGroup = (key: string) => {
+    const next = new Set(expandedGroupKeys);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    setExpandedGroupKeys(next);
+  };
+
   const openRowMenu = async (
-    row: ProcessRow,
+    row: ProcessLeafRow,
     program: string,
     position: { x: number; y: number },
     source: ContextMenuSource,
   ) => {
-    const items: Array<ContextMenuItem<ProcessMenuAction>> = [];
+    const menuItems: Array<ContextMenuItem<ProcessMenuAction>> = [];
     if (focused === null || row.key !== focused.key) {
-      items.push({ id: "show-tree", label: "Show process tree" });
+      menuItems.push({ id: "show-tree", label: "Show process tree" });
     }
-    items.push(
+    menuItems.push(
       { id: "copy-pid", label: "Copy PID" },
       { id: "copy-command", label: "Copy command" },
     );
     const menuToken = longPressRef.current.menuToken + 1;
     longPressRef.current.menuToken = menuToken;
-    const selected = await readLocalApi()?.contextMenu.show(items, position, source);
+    const selected = await readLocalApi()?.contextMenu.show(menuItems, position, source);
     if (longPressRef.current.menuToken === menuToken) {
       longPressRef.current.suppressClick = false;
     }
@@ -207,9 +266,28 @@ export function HostMonitorProcessTable({ forest, memoryTotalBytes }: ProcessTab
     }
   };
 
+  const openGroupMenu = async (
+    row: ProcessGroupRow,
+    position: { x: number; y: number },
+    source: ContextMenuSource,
+  ) => {
+    if (row.rawValue === null) return;
+    const label = row.groupBy === "programs" ? "Copy program" : "Copy cgroup path";
+    const menuItems: Array<ContextMenuItem<GroupMenuAction>> = [{ id: "copy-group-value", label }];
+    const menuToken = longPressRef.current.menuToken + 1;
+    longPressRef.current.menuToken = menuToken;
+    const selected = await readLocalApi()?.contextMenu.show(menuItems, position, source);
+    if (longPressRef.current.menuToken === menuToken) {
+      longPressRef.current.suppressClick = false;
+    }
+    if (selected === "copy-group-value") {
+      await writeTextToClipboard(row.rawValue).catch(() => {});
+    }
+  };
+
   const handleRowContextMenu = (
     event: MouseEvent<HTMLDivElement>,
-    row: ProcessRow,
+    row: ProcessLeafRow,
     program: string,
   ) => {
     event.preventDefault();
@@ -222,10 +300,16 @@ export function HostMonitorProcessTable({ forest, memoryTotalBytes }: ProcessTab
     );
   };
 
-  const handleRowPointerDown = (
+  const handleGroupContextMenu = (event: MouseEvent<HTMLDivElement>, row: ProcessGroupRow) => {
+    if (row.rawValue === null) return;
+    event.preventDefault();
+    cancelLongPress();
+    void openGroupMenu(row, { x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
+  };
+
+  const startLongPress = (
     event: PointerEvent<HTMLDivElement>,
-    row: ProcessRow,
-    program: string,
+    onTrigger: (position: { x: number; y: number }) => void,
   ) => {
     longPressRef.current.suppressClick = false;
     if (event.pointerType !== "touch" || !event.isPrimary) return;
@@ -238,8 +322,28 @@ export function HostMonitorProcessTable({ forest, memoryTotalBytes }: ProcessTab
       state.timer = null;
       state.pointerId = null;
       state.suppressClick = true;
-      void openRowMenu(row, program, { x: state.x, y: state.y }, "mouse");
+      onTrigger({ x: state.x, y: state.y });
     }, LONG_PRESS_MS);
+  };
+
+  const handleRowPointerDown = (
+    event: PointerEvent<HTMLDivElement>,
+    row: ProcessLeafRow,
+    program: string,
+  ) => {
+    startLongPress(event, (position) => {
+      void openRowMenu(row, program, position, "mouse");
+    });
+  };
+
+  const handleGroupPointerDown = (event: PointerEvent<HTMLDivElement>, row: ProcessGroupRow) => {
+    if (row.rawValue === null) {
+      longPressRef.current.suppressClick = false;
+      return;
+    }
+    startLongPress(event, (position) => {
+      void openGroupMenu(row, position, "mouse");
+    });
   };
 
   const handleRowPointerMove = (event: PointerEvent<HTMLDivElement>) => {
@@ -256,21 +360,41 @@ export function HostMonitorProcessTable({ forest, memoryTotalBytes }: ProcessTab
     return true;
   };
 
+  const firstColumnLabel = nameColumnLabel(focused !== null, groupMode);
+
   return (
     <section className="@container/process-table flex min-w-0 shrink-0 grow flex-col md:min-h-0 md:flex-1">
       {focused === null ? (
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b px-3 py-2.5 sm:px-5">
+        <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b px-3 py-2.5 sm:px-5">
+          <ToggleGroup
+            aria-label="Process view"
+            className="shrink-0"
+            value={[groupMode]}
+            onValueChange={(next) => {
+              const value = GROUP_MODES.find((entry) => entry.value === next[0]);
+              if (value) {
+                setGroupMode(value.value);
+                setExpandedGroupKeys(new Set());
+              }
+            }}
+          >
+            {GROUP_MODES.map((entry) => (
+              <Toggle key={entry.value} value={entry.value}>
+                {entry.label}
+              </Toggle>
+            ))}
+          </ToggleGroup>
           <Input
             type="search"
             size="sm"
-            className="min-w-0 max-w-64 flex-1"
+            className="min-w-36 max-w-64 flex-1"
             placeholder="Filter processes..."
             aria-label="Filter processes..."
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.currentTarget.value)}
           />
-          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-            {rows.length === 1 ? "1 process" : `${rows.length} processes`}
+          <span className="ms-auto shrink-0 text-xs text-muted-foreground tabular-nums">
+            {formatToolbarCount(groupMode, toolbarCount)}
           </span>
         </div>
       ) : (
@@ -325,7 +449,9 @@ export function HostMonitorProcessTable({ forest, memoryTotalBytes }: ProcessTab
                 sortBy === column.value && "text-foreground",
               )}
             >
-              <span className="truncate">{column.label}</span>
+              <span className="truncate">
+                {column.value === "name" ? firstColumnLabel : column.label}
+              </span>
               {sortBy === column.value ? (
                 sortDir === "asc" ? (
                   <ArrowUpIcon aria-hidden className="size-3 shrink-0" />
@@ -336,30 +462,144 @@ export function HostMonitorProcessTable({ forest, memoryTotalBytes }: ProcessTab
             </button>
           ))}
         </div>
-        {rows.length === 0 ? (
+        {items.length === 0 ? (
           <p className="px-3 py-9 text-center text-sm text-muted-foreground sm:px-5">
             {focused === null ? "No matching processes." : "This process is no longer running."}
           </p>
         ) : (
-          rows.map((row) => (
-            <ProcessTableRow
-              key={row.key}
-              row={row}
-              inTree={focused !== null}
-              memoryTotalBytes={memoryTotalBytes}
-              onToggleCollapsed={() => {
-                if (consumeSuppressedClick()) return;
-                toggleCollapsed(row.key);
-              }}
-              onContextMenu={handleRowContextMenu}
-              onPointerDown={handleRowPointerDown}
-              onPointerMove={handleRowPointerMove}
-              onPointerEnd={cancelLongPress}
-            />
-          ))
+          items.map((item) =>
+            item.kind === "group" ? (
+              <ProcessGroupTableRow
+                key={item.key}
+                row={item}
+                memoryTotalBytes={memoryTotalBytes}
+                onToggleExpanded={() => {
+                  if (consumeSuppressedClick()) return;
+                  toggleExpandedGroup(item.key);
+                }}
+                onContextMenu={handleGroupContextMenu}
+                onPointerDown={handleGroupPointerDown}
+                onPointerMove={handleRowPointerMove}
+                onPointerEnd={cancelLongPress}
+              />
+            ) : (
+              <ProcessTableRow
+                key={item.key}
+                row={item}
+                inTree={focused !== null}
+                memoryTotalBytes={memoryTotalBytes}
+                onToggleCollapsed={() => {
+                  if (consumeSuppressedClick()) return;
+                  toggleCollapsed(item.key);
+                }}
+                onContextMenu={handleRowContextMenu}
+                onPointerDown={handleRowPointerDown}
+                onPointerMove={handleRowPointerMove}
+                onPointerEnd={cancelLongPress}
+              />
+            ),
+          )
         )}
       </div>
     </section>
+  );
+}
+
+function ProcessGroupTableRow({
+  row,
+  memoryTotalBytes,
+  onToggleExpanded,
+  onContextMenu,
+  onPointerDown,
+  onPointerMove,
+  onPointerEnd,
+}: {
+  row: ProcessGroupRow;
+  memoryTotalBytes: number;
+  onToggleExpanded: () => void;
+  onContextMenu: (event: MouseEvent<HTMLDivElement>, row: ProcessGroupRow) => void;
+  onPointerDown: (event: PointerEvent<HTMLDivElement>, row: ProcessGroupRow) => void;
+  onPointerMove: (event: PointerEvent<HTMLDivElement>) => void;
+  onPointerEnd: () => void;
+}) {
+  const { metrics } = row;
+  return (
+    <div
+      role="row"
+      data-process-row="true"
+      aria-expanded={row.expanded}
+      tabIndex={0}
+      onClick={onToggleExpanded}
+      onKeyDown={(event) => {
+        openContextMenuFromKeyboard(event);
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onToggleExpanded();
+        }
+      }}
+      onContextMenu={(event) => onContextMenu(event, row)}
+      onPointerDown={(event) => onPointerDown(event, row)}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerEnd}
+      onPointerCancel={onPointerEnd}
+      className={cn(
+        GRID,
+        "min-h-8.5 cursor-pointer border-b px-3 text-sm outline-none transition-colors duration-100 last:border-b-0 hover:bg-accent/40 focus-visible:bg-accent/50 sm:px-5",
+      )}
+    >
+      <div
+        role="cell"
+        className="flex min-w-0 items-center gap-1 self-stretch overflow-hidden sm:gap-1.5"
+      >
+        <span
+          aria-hidden
+          className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground sm:size-4"
+        >
+          {row.expanded ? (
+            <ChevronDownIcon className="size-3.5" />
+          ) : (
+            <ChevronRightIcon className="size-3.5" />
+          )}
+        </span>
+        <span
+          className={cn(
+            "min-w-0 truncate font-medium text-foreground",
+            row.detail !== "" && "max-w-44 sm:max-w-64",
+          )}
+        >
+          {row.label}
+        </span>
+        <span className="shrink-0 rounded bg-foreground/8 px-1 py-px text-2xs font-medium text-muted-foreground tabular-nums sm:px-1.5">
+          {row.processCount}
+        </span>
+        {row.detail !== "" ? (
+          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+            {row.detail}
+          </span>
+        ) : null}
+      </div>
+      <div
+        role="cell"
+        className="hidden text-end text-muted-foreground tabular-nums @[38rem]/process-table:block"
+      >
+        –
+      </div>
+      <div
+        role="cell"
+        className="hidden text-end text-muted-foreground tabular-nums @[38rem]/process-table:block"
+      >
+        {formatDuration(row.maxUptimeSeconds)}
+      </div>
+      <div role="cell" className={cn("truncate text-end tabular-nums", cpuTone(metrics.cpu))}>
+        {formatPercent(metrics.cpu, 1)}
+      </div>
+      <div
+        role="cell"
+        className={cn("truncate text-end tabular-nums", memoryTone(metrics.rss, memoryTotalBytes))}
+      >
+        {formatBytes(metrics.rss)}
+      </div>
+    </div>
   );
 }
 
@@ -373,12 +613,16 @@ function ProcessTableRow({
   onPointerMove,
   onPointerEnd,
 }: {
-  row: ProcessRow;
+  row: ProcessLeafRow;
   inTree: boolean;
   memoryTotalBytes: number;
   onToggleCollapsed: () => void;
-  onContextMenu: (event: MouseEvent<HTMLDivElement>, row: ProcessRow, program: string) => void;
-  onPointerDown: (event: PointerEvent<HTMLDivElement>, row: ProcessRow, program: string) => void;
+  onContextMenu: (event: MouseEvent<HTMLDivElement>, row: ProcessLeafRow, program: string) => void;
+  onPointerDown: (
+    event: PointerEvent<HTMLDivElement>,
+    row: ProcessLeafRow,
+    program: string,
+  ) => void;
   onPointerMove: (event: PointerEvent<HTMLDivElement>) => void;
   onPointerEnd: () => void;
 }) {
@@ -415,7 +659,7 @@ function ProcessTableRow({
         role="cell"
         className="flex min-w-0 items-center gap-1 self-stretch overflow-hidden sm:gap-1.5"
       >
-        {inTree && row.depth > 0 ? (
+        {row.depth > 0 ? (
           <span aria-hidden className="flex shrink-0 self-stretch">
             {Array.from({ length: Math.min(row.depth, MAX_INDENT_DEPTH) }, (_, level) => (
               <span

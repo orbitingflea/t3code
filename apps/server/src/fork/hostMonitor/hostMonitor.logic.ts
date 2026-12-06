@@ -1,4 +1,5 @@
 import type {
+  HostMonitorCgroup,
   HostMonitorHistoryPoint,
   HostMonitorMetricTriplet,
   HostMonitorMount,
@@ -618,6 +619,8 @@ export interface PidStat {
   readonly isKernelThread: boolean;
   readonly utime: number;
   readonly stime: number;
+  readonly cutime: number;
+  readonly cstime: number;
   readonly startTimeTicks: string;
   readonly rssPages: number;
 }
@@ -631,6 +634,8 @@ export interface MutablePidStat {
   isKernelThread: boolean;
   utime: number;
   stime: number;
+  cutime: number;
+  cstime: number;
   startTicksStart: number;
   startTicksEnd: number;
   rssPages: number;
@@ -703,6 +708,8 @@ export function parseProcPidStatBytes(
   let flags = Number.NaN;
   let utime = Number.NaN;
   let stime = Number.NaN;
+  let cutime = Number.NaN;
+  let cstime = Number.NaN;
   let startTicksStart = -1;
   let startTicksEnd = -1;
   let rssPages = Number.NaN;
@@ -733,6 +740,8 @@ export function parseProcPidStatBytes(
         out.isKernelThread = true;
         out.utime = 0;
         out.stime = 0;
+        out.cutime = 0;
+        out.cstime = 0;
         out.startTicksStart = 0;
         out.startTicksEnd = 0;
         out.rssPages = 0;
@@ -742,6 +751,10 @@ export function parseProcPidStatBytes(
       utime = parseAsciiInt(bytes, tokenStart, tokenEnd);
     } else if (fieldIndex === 12) {
       stime = parseAsciiInt(bytes, tokenStart, tokenEnd);
+    } else if (fieldIndex === 13) {
+      cutime = parseAsciiInt(bytes, tokenStart, tokenEnd);
+    } else if (fieldIndex === 14) {
+      cstime = parseAsciiInt(bytes, tokenStart, tokenEnd);
     } else if (fieldIndex === 19) {
       if (!isAsciiDigits(bytes, tokenStart, tokenEnd)) return false;
       startTicksStart = tokenStart;
@@ -759,6 +772,8 @@ export function parseProcPidStatBytes(
     flags < 0 ||
     !Number.isFinite(utime) ||
     !Number.isFinite(stime) ||
+    !Number.isFinite(cutime) ||
+    !Number.isFinite(cstime) ||
     startTicksStart === -1 ||
     !Number.isFinite(rssPages)
   ) {
@@ -773,6 +788,8 @@ export function parseProcPidStatBytes(
   out.isKernelThread = Math.floor(flags / PF_KTHREAD) % 2 === 1;
   out.utime = utime;
   out.stime = stime;
+  out.cutime = cutime;
+  out.cstime = cstime;
   out.startTicksStart = startTicksStart;
   out.startTicksEnd = startTicksEnd;
   out.rssPages = rssPages;
@@ -794,6 +811,8 @@ export function parseProcPidStat(text: string): PidStat | null {
   const flags = Number(rest[6]);
   const utime = Number(rest[11]);
   const stime = Number(rest[12]);
+  const cutime = Number(rest[13]);
+  const cstime = Number(rest[14]);
   const startTimeTicks = rest[19];
   const rssPages = Number(rest[21]);
   if (
@@ -804,6 +823,8 @@ export function parseProcPidStat(text: string): PidStat | null {
     flags < 0 ||
     !Number.isFinite(utime) ||
     !Number.isFinite(stime) ||
+    !Number.isFinite(cutime) ||
+    !Number.isFinite(cstime) ||
     startTimeTicks === undefined ||
     !/^\d+$/.test(startTimeTicks) ||
     !Number.isFinite(rssPages)
@@ -812,7 +833,18 @@ export function parseProcPidStat(text: string): PidStat | null {
   }
   // `flags` is an unsigned 32-bit field; division keeps the PF_KTHREAD bit test free of sign issues.
   const isKernelThread = Math.floor(flags / PF_KTHREAD) % 2 === 1;
-  return { pid, name, ppid, isKernelThread, utime, stime, startTimeTicks, rssPages };
+  return {
+    pid,
+    name,
+    ppid,
+    isKernelThread,
+    utime,
+    stime,
+    cutime,
+    cstime,
+    startTimeTicks,
+    rssPages,
+  };
 }
 
 export function parseProcPidUid(statusText: string): number | null {
@@ -843,6 +875,92 @@ export function parseProcPidUidBytes(bytes: Uint8Array, length: number): number 
       if (cursor === numStart) return null;
       const uid = parseAsciiInt(bytes, numStart, cursor);
       return Number.isInteger(uid) ? uid : null;
+    }
+
+    pos = nextLine;
+  }
+  return null;
+}
+
+const utf8Decoder = new TextDecoder("utf-8");
+
+function utf8Slice(bytes: Uint8Array, start: number, end: number): string {
+  if (Buffer.isBuffer(bytes)) {
+    return bytes.toString("utf8", start, end);
+  }
+  return utf8Decoder.decode(bytes.subarray(start, end));
+}
+
+function isValidCgroupPathBytes(bytes: Uint8Array, start: number, end: number): boolean {
+  if (start >= end || bytes[start] !== 0x2f) return false;
+  if (end - start === 1) return true;
+  let segStart = start + 1;
+  for (let i = start + 1; i <= end; i += 1) {
+    if (i < end && bytes[i]! < 0x20) return false;
+    if (i === end || bytes[i] === 0x2f) {
+      const segLen = i - segStart;
+      if (segLen === 0) return false;
+      if (segLen === 2 && bytes[segStart] === 0x2e && bytes[segStart + 1] === 0x2e) {
+        return false;
+      }
+      segStart = i + 1;
+    }
+  }
+  return true;
+}
+
+/**
+ * Parses the unified cgroup v2 (`0::`) path from `/proc/<pid>/cgroup` bytes without regexes.
+ * Rejects paths that do not start with `/`, contain control characters, empty segments, or `..`.
+ */
+export function parseProcPidCgroupBytes(bytes: Uint8Array, length: number): string | null {
+  let pos = 0;
+  while (pos < length) {
+    let lineEnd = pos;
+    while (lineEnd < length && bytes[lineEnd] !== 0x0a) lineEnd += 1;
+    const nextLine = lineEnd + 1;
+    if (lineEnd > pos && bytes[lineEnd - 1] === 0x0d) lineEnd -= 1;
+
+    if (
+      lineEnd - pos >= 3 &&
+      bytes[pos] === 0x30 &&
+      bytes[pos + 1] === 0x3a &&
+      bytes[pos + 2] === 0x3a
+    ) {
+      const pathStart = pos + 3;
+      let pathEnd = lineEnd;
+      while (pathEnd - pathStart > 1 && bytes[pathEnd - 1] === 0x2f) pathEnd -= 1;
+      if (!isValidCgroupPathBytes(bytes, pathStart, pathEnd)) return null;
+      return utf8Slice(bytes, pathStart, pathEnd);
+    }
+
+    pos = nextLine;
+  }
+  return null;
+}
+
+/** Parses `usage_usec` from a cgroup v2 `cpu.stat` byte buffer without regexes or allocations. */
+export function parseCgroupCpuStatBytes(bytes: Uint8Array, length: number): number | null {
+  let pos = 0;
+  while (pos < length) {
+    let lineEnd = pos;
+    while (lineEnd < length && bytes[lineEnd] !== 0x0a) lineEnd += 1;
+    const nextLine = lineEnd + 1;
+    if (lineEnd > pos && bytes[lineEnd - 1] === 0x0d) lineEnd -= 1;
+
+    if (
+      lineEnd - pos > 11 &&
+      matchesAsciiPrefix(bytes, pos, lineEnd, "usage_usec") &&
+      (bytes[pos + 10] === 0x20 || bytes[pos + 10] === 0x09)
+    ) {
+      let cursor = pos + 11;
+      while (cursor < lineEnd && (bytes[cursor] === 0x20 || bytes[cursor] === 0x09)) cursor += 1;
+      const numStart = cursor;
+      while (cursor < lineEnd && bytes[cursor]! >= 0x30 && bytes[cursor]! <= 0x39) cursor += 1;
+      if (cursor === numStart) return null;
+      if (cursor < lineEnd && bytes[cursor] !== 0x20 && bytes[cursor] !== 0x09) return null;
+      const usec = parseAsciiInt(bytes, numStart, cursor);
+      return Number.isSafeInteger(usec) && usec >= 0 ? usec : null;
     }
 
     pos = nextLine;
@@ -913,9 +1031,19 @@ export interface RawProcess {
   readonly name: string;
   readonly command: string;
   readonly uptimeSeconds: number | null;
-  /** Cumulative CPU seconds. */
+  readonly cgroup: string | null;
+  /** Cumulative self CPU seconds (`utime + stime`). */
   readonly cpuSeconds: number;
+  /** Cumulative reaped-children CPU seconds (`cutime + cstime`). */
+  readonly childrenCpuSeconds: number;
   readonly rssBytes: number;
+}
+
+export interface RawCgroup {
+  readonly path: string;
+  readonly ino: number;
+  /** Cumulative cgroup CPU seconds from `cpu.stat` (`usage_usec / 1_000_000`). */
+  readonly cpuSeconds: number;
 }
 
 export interface RawVitals {
@@ -941,6 +1069,8 @@ export interface RawHostSample {
   readonly mounts: ReadonlyArray<HostMonitorMount> | null;
   /** Present on `fullIdle`, `full`, `processesOnly`, and `metadataOnly`; null on `vitalsOnly`. */
   readonly processes: ReadonlyArray<RawProcess> | null;
+  /** Present on `fullIdle`, `full`, and `processesOnly`; null on `vitalsOnly`/`metadataOnly`. */
+  readonly cgroups: ReadonlyArray<RawCgroup> | null;
   /** True when `processes` and `mounts` include live `status`/`cmdline`/`uptime` metadata. */
   readonly hasMetadata: boolean;
   /**
@@ -953,8 +1083,17 @@ export interface RawHostSample {
 interface ProcessMemory {
   readonly raw: RawProcess;
   readonly cpuSeconds: number;
+  readonly childrenCpuSeconds: number;
   readonly cpuPercent: MetricAccumulator;
+  readonly childrenCpuPercent: MetricAccumulator;
   readonly rssBytes: MetricAccumulator;
+}
+
+interface CgroupMemory {
+  readonly path: string;
+  readonly ino: number;
+  readonly cpuSeconds: number;
+  readonly cpuPercent: MetricAccumulator;
 }
 
 interface HostSampleMetadata {
@@ -987,6 +1126,7 @@ export interface HostMonitorState {
   readonly diskReadBytesPerSec: MetricAccumulator;
   readonly diskWriteBytesPerSec: MetricAccumulator;
   readonly processes: ReadonlyMap<string, ProcessMemory>;
+  readonly cgroups: ReadonlyMap<string, CgroupMemory>;
   readonly history: ReadonlyArray<HostMonitorHistoryPoint>;
   readonly latestMeta: HostSampleMetadata | null;
 }
@@ -1007,6 +1147,7 @@ export const initialHostMonitorState: HostMonitorState = {
   diskReadBytesPerSec: NULL_METRIC,
   diskWriteBytesPerSec: NULL_METRIC,
   processes: new Map(),
+  cgroups: new Map(),
   history: [],
   latestMeta: null,
 };
@@ -1150,6 +1291,7 @@ export function reduceHostMonitorSample(
                   name: fresh.name,
                   command: fresh.command,
                   uptimeSeconds: fresh.uptimeSeconds,
+                  cgroup: fresh.cgroup,
                 },
               },
         );
@@ -1284,6 +1426,7 @@ export function reduceHostMonitorSample(
   }
 
   let processes = prev.processes;
+  let cgroups = prev.cgroups;
   let processSampleCount = prev.processSampleCount;
   let processesHaveMetadata = prev.processesHaveMetadata;
   let lastProcessesMonoMs = prev.lastProcessesMonoMs;
@@ -1296,18 +1439,149 @@ export function reduceHostMonitorSample(
         : Math.max(0, processesMonoMs - prev.lastProcessesMonoMs);
     const dtProcessSec = dtProcessMs / 1000;
     const cpuCount = Math.max(1, latestMeta?.cpuCount ?? 1);
-    const nextProcesses = new Map<string, ProcessMemory>();
 
+    const nextCgroups = new Map<string, CgroupMemory>();
+    const cgroupDeltaByPath = new Map<string, number>();
+    if (raw.cgroups !== null) {
+      for (let i = 0; i < raw.cgroups.length; i += 1) {
+        const cg = raw.cgroups[i]!;
+        const before = prev.cgroups.get(cg.path);
+        const sameIno = before !== undefined && before.ino === cg.ino;
+        let cpuSample: number | null = null;
+        if (sameIno && dtProcessSec > 0) {
+          const deltaSec = cg.cpuSeconds - before.cpuSeconds;
+          if (deltaSec >= 0) {
+            cgroupDeltaByPath.set(cg.path, deltaSec);
+            cpuSample = clamp((deltaSec / dtProcessSec) * 100, 0, cpuCount * 100);
+          }
+        }
+        nextCgroups.set(cg.path, {
+          path: cg.path,
+          ino: cg.ino,
+          cpuSeconds: cg.cpuSeconds,
+          cpuPercent: stepMetric(sameIno ? before.cpuPercent : undefined, cpuSample, dtProcessMs),
+        });
+      }
+    }
+
+    const currentKeys = new Set<string>();
+    for (let i = 0; i < raw.processes.length; i += 1) {
+      const proc = raw.processes[i]!;
+      currentKeys.add(processKey(proc.pid, proc.startTimeTicks));
+    }
+
+    // Reaping a long-lived child dumps its full lifetime CPU into its parent's `cutime+cstime`.
+    // Subtract each disappeared descendant's prior `(self + children)` CPU from its nearest
+    // surviving ancestor so only CPU burned during this interval remains.
+    const disappearedCreditByAncestorKey = new Map<string, number>();
+    if (prev.processes.size > 0) {
+      const prevByPid = new Map<number, { readonly key: string; readonly entry: ProcessMemory }>();
+      for (const [key, entry] of prev.processes) {
+        prevByPid.set(entry.raw.pid, { key, entry });
+      }
+      for (const [key, entry] of prev.processes) {
+        if (currentKeys.has(key)) continue;
+        const priorTotal = entry.cpuSeconds + entry.childrenCpuSeconds;
+        if (priorTotal <= 0) continue;
+        let cursorPid = entry.raw.ppid;
+        const visited = new Set<number>([entry.raw.pid]);
+        while (cursorPid > 0 && !visited.has(cursorPid)) {
+          visited.add(cursorPid);
+          const parent = prevByPid.get(cursorPid);
+          if (parent === undefined) break;
+          if (currentKeys.has(parent.key)) {
+            disappearedCreditByAncestorKey.set(
+              parent.key,
+              (disappearedCreditByAncestorKey.get(parent.key) ?? 0) + priorTotal,
+            );
+            break;
+          }
+          cursorPid = parent.entry.raw.ppid;
+        }
+      }
+    }
+
+    interface PendingProcessDelta {
+      readonly key: string;
+      readonly process: RawProcess;
+      readonly before: ProcessMemory | undefined;
+      readonly selfDeltaSec: number | null;
+      childrenDeltaSec: number | null;
+    }
+
+    const pending: PendingProcessDelta[] = [];
+    const pendingByCgroup = new Map<string, PendingProcessDelta[]>();
     for (let i = 0; i < raw.processes.length; i += 1) {
       const process = raw.processes[i]!;
       const key = processKey(process.pid, process.startTimeTicks);
       const before = prev.processes.get(key);
-      const perSecond = rate(before?.cpuSeconds ?? null, process.cpuSeconds, dtProcessSec);
-      const cpuSample = perSecond === null ? null : clamp(perSecond * 100, 0, cpuCount * 100);
+      let selfDeltaSec: number | null = null;
+      let childrenDeltaSec: number | null = null;
+      if (before !== undefined && dtProcessSec > 0) {
+        const rawSelf = process.cpuSeconds - before.cpuSeconds;
+        if (rawSelf >= 0) selfDeltaSec = rawSelf;
+        const rawChildren = process.childrenCpuSeconds - before.childrenCpuSeconds;
+        if (rawChildren >= 0) {
+          childrenDeltaSec = Math.max(
+            0,
+            rawChildren - (disappearedCreditByAncestorKey.get(key) ?? 0),
+          );
+        }
+      }
+      const item: PendingProcessDelta = {
+        key,
+        process,
+        before,
+        selfDeltaSec,
+        childrenDeltaSec,
+      };
+      pending.push(item);
+      if (process.cgroup !== null && cgroupDeltaByPath.has(process.cgroup)) {
+        const list = pendingByCgroup.get(process.cgroup);
+        if (list === undefined) pendingByCgroup.set(process.cgroup, [item]);
+        else list.push(item);
+      }
+    }
+
+    // Cap per-leaf-cgroup children deltas to remaining `cpu.stat` budget to prevent over-attribution.
+    for (const [cgPath, items] of pendingByCgroup) {
+      const cgroupDelta = cgroupDeltaByPath.get(cgPath)!;
+      let sumSelfDelta = 0;
+      let sumChildrenDelta = 0;
+      for (let i = 0; i < items.length; i += 1) {
+        const item = items[i]!;
+        if (item.selfDeltaSec !== null) sumSelfDelta += item.selfDeltaSec;
+        if (item.childrenDeltaSec !== null) sumChildrenDelta += item.childrenDeltaSec;
+      }
+      const budget = Math.max(0, cgroupDelta - sumSelfDelta);
+      if (sumChildrenDelta > budget) {
+        const scale = budget / sumChildrenDelta;
+        for (let i = 0; i < items.length; i += 1) {
+          const item = items[i]!;
+          if (item.childrenDeltaSec !== null) {
+            item.childrenDeltaSec *= scale;
+          }
+        }
+      }
+    }
+
+    const nextProcesses = new Map<string, ProcessMemory>();
+    for (let i = 0; i < pending.length; i += 1) {
+      const { key, process, before, selfDeltaSec, childrenDeltaSec } = pending[i]!;
+      const cpuSample =
+        selfDeltaSec === null || dtProcessSec <= 0
+          ? null
+          : clamp((selfDeltaSec / dtProcessSec) * 100, 0, cpuCount * 100);
+      const childrenCpuSample =
+        childrenDeltaSec === null || dtProcessSec <= 0
+          ? null
+          : clamp((childrenDeltaSec / dtProcessSec) * 100, 0, cpuCount * 100);
       nextProcesses.set(key, {
         raw: process,
         cpuSeconds: process.cpuSeconds,
+        childrenCpuSeconds: process.childrenCpuSeconds,
         cpuPercent: stepMetric(before?.cpuPercent, cpuSample, dtProcessMs),
+        childrenCpuPercent: stepMetric(before?.childrenCpuPercent, childrenCpuSample, dtProcessMs),
         rssBytes: stepMetric(
           before?.rssBytes,
           process.rssBytes,
@@ -1317,6 +1591,7 @@ export function reduceHostMonitorSample(
     }
 
     processes = nextProcesses;
+    cgroups = nextCgroups;
     processSampleCount = prev.processSampleCount + 1;
     processesHaveMetadata = raw.hasMetadata;
     lastProcessesMonoMs = processesMonoMs;
@@ -1338,6 +1613,7 @@ export function reduceHostMonitorSample(
     diskReadBytesPerSec,
     diskWriteBytesPerSec,
     processes,
+    cgroups,
     history,
     latestMeta,
   };
@@ -1371,9 +1647,18 @@ export function materializeHostMonitorSnapshot(
       uptimeSeconds: process.uptimeSeconds === null ? null : Math.floor(process.uptimeSeconds),
       isT3Process: t3Pids.has(process.pid),
       cpuPercent: toRoundedTriplet(entry.cpuPercent, 1),
+      childrenCpuPercent: toRoundedTriplet(entry.childrenCpuPercent, 1),
+      cgroup: process.cgroup,
       rssBytes: toRoundedTriplet(entry.rssBytes, 0),
     });
   }
+
+  const cgroups: HostMonitorCgroup[] = [...state.cgroups.values()]
+    .toSorted((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0))
+    .map((entry) => ({
+      path: entry.path,
+      cpuPercent: toRoundedTriplet(entry.cpuPercent, 1),
+    }));
 
   const cpuCores = [...state.cores]
     .toSorted(([left], [right]) => left - right)
@@ -1398,5 +1683,6 @@ export function materializeHostMonitorSnapshot(
     diskWriteBytesPerSec: toRoundedTriplet(state.diskWriteBytesPerSec, 0),
     history: state.history,
     processes,
+    cgroups,
   };
 }

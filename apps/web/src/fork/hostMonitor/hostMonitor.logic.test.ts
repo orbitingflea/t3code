@@ -1,10 +1,12 @@
-import type { HostMonitorProcess } from "@t3tools/contracts";
+import type { HostMonitorCgroup, HostMonitorProcess } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildProcessTree,
   flattenFocusedProcessTree,
+  flattenGroupedProcessList,
   flattenProcessList,
+  formatCgroupLabels,
   formatDuration,
   pressureLevel,
   resolveSnapshotReceivedAt,
@@ -120,6 +122,30 @@ describe("buildProcessTree", () => {
       flattenProcessList(forest, { ...listDefaults, sortDir }).map((row) => row.process.pid);
     expect(order("desc")).toEqual([4, 2, 1, 3]);
     expect(order("asc")).toEqual([2, 4, 1, 3]);
+  });
+
+  it("includes exited-child childrenCpuPercent in each process's CPU without double-counting live children", () => {
+    const forest = buildProcessTree(
+      [
+        makeProcess(1, 0, {
+          cpuPercent: triplet(10, 5, 2),
+          childrenCpuPercent: triplet(25, 15, 8),
+        }),
+        makeProcess(2, 1, {
+          cpuPercent: triplet(30, 20, 10),
+          childrenCpuPercent: triplet(5, 5, 5),
+        }),
+        makeProcess(3, 0, {
+          cpuPercent: triplet(null),
+          childrenCpuPercent: triplet(null),
+        }),
+      ],
+      "live",
+    );
+    const byPid = new Map(forest.map((node) => [node.process.pid, node]));
+    expect(byPid.get(1)!.self.cpu).toBe(35);
+    expect(byPid.get(1)!.subtree.cpu).toBe(70);
+    expect(byPid.get(3)!.self.cpu).toBeNull();
   });
 });
 
@@ -406,5 +432,205 @@ describe("formatting helpers", () => {
       36_000,
     );
     expect(restarted).toEqual({ version: 1, sampledAt: 35_000, receivedAt: 36_000 });
+  });
+});
+
+describe("grouped process views", () => {
+  it("disambiguates colliding cgroup labels with minimal parent segments", () => {
+    const labels = formatCgroupLabels([
+      "/",
+      "/system.slice/ssh.service",
+      "/a/worker.scope",
+      "/b/worker.scope",
+      "/x/sub/app.scope",
+      "/y/sub/app.scope",
+      "/foo",
+      "/bar/foo",
+      "/user.slice/memgate.slice/memrun-123.scope/job",
+    ]);
+    expect(labels.get("/")).toBe("/");
+    expect(labels.get("/system.slice/ssh.service")).toBe("ssh.service");
+    expect(labels.get("/a/worker.scope")).toBe("a/worker.scope");
+    expect(labels.get("/b/worker.scope")).toBe("b/worker.scope");
+    expect(labels.get("/x/sub/app.scope")).toBe("x/sub/app.scope");
+    expect(labels.get("/y/sub/app.scope")).toBe("y/sub/app.scope");
+    expect(labels.get("/foo")).toBe("foo");
+    expect(labels.get("/bar/foo")).toBe("bar/foo");
+    expect(labels.get("/user.slice/memgate.slice/memrun-123.scope/job")).toBe(
+      "memrun-123.scope/job",
+    );
+  });
+
+  it("groups by splitCommandDisplay program name and expands sorted members inline", () => {
+    const groupedProcs = [
+      makeProcess(10, 1, {
+        name: "MainThread",
+        command: "/usr/bin/node server.js",
+        cpuPercent: triplet(10),
+        childrenCpuPercent: triplet(5),
+        rss: 300,
+        uptimeSeconds: 120,
+      }),
+      makeProcess(11, 1, {
+        name: "node",
+        command: "/opt/bin/node worker.js",
+        cpuPercent: triplet(20),
+        rss: 500,
+        uptimeSeconds: 600,
+      }),
+      makeProcess(12, 1, {
+        name: "python3",
+        command: "python3 train.py",
+        cpuPercent: triplet(50),
+        rss: 200,
+        uptimeSeconds: 30,
+      }),
+    ];
+    const forest = buildProcessTree(groupedProcs, "live");
+
+    const collapsed = flattenGroupedProcessList(forest, {
+      groupBy: "programs",
+      sortBy: "memory",
+      sortDir: "desc",
+      searchQuery: "",
+      expandedGroupKeys: new Set(),
+      cgroups: [],
+      mode: "live",
+    });
+    expect(collapsed.groupCount).toBe(2);
+    expect(collapsed.items).toHaveLength(2);
+    expect(collapsed.items[0]).toMatchObject({
+      kind: "group",
+      groupBy: "programs",
+      key: "program:node",
+      label: "node",
+      rawValue: "node",
+      detail: "",
+      processCount: 2,
+      expanded: false,
+      metrics: { cpu: 35, rss: 800 },
+      maxUptimeSeconds: 600,
+    });
+
+    const expanded = flattenGroupedProcessList(forest, {
+      groupBy: "programs",
+      sortBy: "memory",
+      sortDir: "desc",
+      searchQuery: "",
+      expandedGroupKeys: new Set(["program:node"]),
+      cgroups: [],
+      mode: "live",
+    });
+    expect(expanded.groupCount).toBe(2);
+    expect(expanded.items.map((item) => [item.kind, item.key])).toEqual([
+      ["group", "program:node"],
+      ["process", "11:110"],
+      ["process", "10:100"],
+      ["group", "program:python3"],
+    ]);
+    expect(expanded.items[1]!.kind === "process" && expanded.items[1]!.depth).toBe(1);
+  });
+
+  it("uses authoritative cgroup cpu.stat on full matches and falls back on partial subsets or missing cpu.stat", () => {
+    const cgProcs = [
+      makeProcess(20, 1, {
+        name: "claude",
+        command: "/usr/bin/claude --resume",
+        cgroup: "/user.slice/a/agent.scope",
+        cpuPercent: triplet(10),
+        rss: 400,
+      }),
+      makeProcess(21, 1, {
+        name: "node",
+        command: "/usr/bin/node bridge.js",
+        cgroup: "/user.slice/a/agent.scope",
+        cpuPercent: triplet(5),
+        rss: 200,
+      }),
+      makeProcess(22, 1, {
+        name: "node",
+        command: "/usr/bin/node worker.js",
+        cgroup: "/user.slice/b/agent.scope",
+        cpuPercent: triplet(8),
+        rss: 150,
+      }),
+      makeProcess(23, 1, {
+        name: "init",
+        command: "/sbin/init",
+        cgroup: null,
+        cpuPercent: triplet(1),
+        rss: 50,
+      }),
+    ];
+    const cgroups: ReadonlyArray<HostMonitorCgroup> = [
+      { path: "/user.slice/a/agent.scope", cpuPercent: triplet(85, 60, 40) },
+    ];
+    const forest = buildProcessTree(cgProcs, "live");
+
+    // Full view: /user.slice/a/agent.scope gets authoritative 85% (not member sum 15%);
+    // /user.slice/b/agent.scope has no cpu.stat so falls back to 8%; null goes to "No cgroup".
+    const full = flattenGroupedProcessList(forest, {
+      groupBy: "cgroups",
+      sortBy: "cpu",
+      sortDir: "desc",
+      searchQuery: "",
+      expandedGroupKeys: new Set(),
+      cgroups,
+      mode: "live",
+    });
+    expect(full.groupCount).toBe(3);
+    expect(full.items[0]).toMatchObject({
+      kind: "group",
+      label: "a/agent.scope",
+      rawValue: "/user.slice/a/agent.scope",
+      detail: "claude, node",
+      processCount: 2,
+      metrics: { cpu: 85, rss: 600 },
+    });
+    expect(full.items[1]).toMatchObject({
+      kind: "group",
+      label: "b/agent.scope",
+      rawValue: "/user.slice/b/agent.scope",
+      detail: "node",
+      processCount: 1,
+      metrics: { cpu: 8, rss: 150 },
+    });
+    expect(full.items[2]).toMatchObject({
+      kind: "group",
+      label: "No cgroup",
+      rawValue: null,
+      detail: "init",
+      metrics: { cpu: 1, rss: 50 },
+    });
+
+    // Searching by cgroup path matches all members of /a/agent.scope -> still authoritative 85%.
+    const fullMatchByCgroup = flattenGroupedProcessList(forest, {
+      groupBy: "cgroups",
+      sortBy: "cpu",
+      sortDir: "desc",
+      searchQuery: "/a/agent.scope",
+      expandedGroupKeys: new Set(),
+      cgroups,
+      mode: "live",
+    });
+    expect(fullMatchByCgroup.items[0]!.metrics.cpu).toBe(85);
+
+    // Partial search subset ("claude" matches 1 of 2 in /a/agent.scope) -> falls back to member sum 10%.
+    const partial = flattenGroupedProcessList(forest, {
+      groupBy: "cgroups",
+      sortBy: "cpu",
+      sortDir: "desc",
+      searchQuery: "claude",
+      expandedGroupKeys: new Set(),
+      cgroups,
+      mode: "live",
+    });
+    expect(partial.items).toHaveLength(1);
+    expect(partial.items[0]).toMatchObject({
+      kind: "group",
+      label: "a/agent.scope",
+      processCount: 1,
+      metrics: { cpu: 10, rss: 400 },
+    });
   });
 });
