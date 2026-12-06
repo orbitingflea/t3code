@@ -584,7 +584,8 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
           if (event.type === "provider_session.updated") {
             lastProviderSessionSnapshot = event.providerSession;
             if (
-              activeTurn?.rolloverState !== "idle" &&
+              activeTurn !== null &&
+              activeTurn.rolloverState !== "idle" &&
               event.providerSession.status === "stopped"
             ) {
               return;

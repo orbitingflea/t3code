@@ -1523,7 +1523,7 @@ it.layer(
       );
     });
 
-    it.each(["kiro", "claudeAgent"] as const)(
+    it.each(["kiro", "claudeAgent", "antigravity", "codex"] as const)(
       "keeps %s models a ready probe can omit",
       (driver) => {
         const previousProvider = {
@@ -1545,14 +1545,44 @@ it.layer(
         const partialProvider = {
           ...previousProvider,
           checkedAt: "2026-10-30T00:01:00.000Z",
-          models: [previousProvider.models[0]],
-          ...(driver === "claudeAgent" ? { modelsIncomplete: true } : {}),
+          models: driver === "antigravity" ? [] : [previousProvider.models[0]],
+          ...(driver === "kiro" ? {} : { modelsIncomplete: true }),
         } satisfies ServerProvider;
 
         assert.deepStrictEqual(
           ProviderRegistry.mergeProviderSnapshot(previousProvider, partialProvider).models,
           [...previousProvider.models],
         );
+
+        if (driver === "antigravity" || driver === "codex") {
+          // A ready authoritative snapshot without modelsIncomplete replaces cached models.
+          assert.deepStrictEqual(
+            ProviderRegistry.mergeProviderSnapshot(previousProvider, {
+              ...previousProvider,
+              checkedAt: "2026-10-30T00:02:00.000Z",
+              models: [previousProvider.models[0]],
+            }).models,
+            [previousProvider.models[0]],
+          );
+          // Unauthenticated or uninstalled snapshots must not retain stale models even if flagged.
+          assert.deepStrictEqual(
+            ProviderRegistry.mergeProviderSnapshot(previousProvider, {
+              ...partialProvider,
+              auth: { status: "unauthenticated" },
+              models: [],
+            }).models,
+            [],
+          );
+          assert.deepStrictEqual(
+            ProviderRegistry.mergeProviderSnapshot(previousProvider, {
+              ...partialProvider,
+              installed: false,
+              status: "error",
+              models: [],
+            }).models,
+            [],
+          );
+        }
       },
     );
 
