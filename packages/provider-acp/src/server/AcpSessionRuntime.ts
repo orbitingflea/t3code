@@ -34,6 +34,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
+import { makeAcpGracefulShutdownController } from "./fork/acpGracefulShutdown.ts";
 import { resolveAcpResumeMethod, type AcpResumeMode } from "./fork/acpResumeCapabilities.ts";
 import { makeAcpRuntimeContainment } from "./fork/acpRuntimeContainment.ts";
 import { appendAcpStderrTail, sanitizeAcpStderrExcerpt } from "./stderr.ts";
@@ -1323,7 +1324,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     Option.none(),
   );
   const stoppingRef = yield* Ref.make(false);
-  const gracefulShutdownInProgress = yield* Ref.make(false);
+  const gracefulShutdown = yield* makeAcpGracefulShutdownController;
   const terminationRecorded = yield* Deferred.make<void>();
   const stderrFailure = yield* Deferred.make<never, EffectAcpErrors.AcpError>();
   const stderrTailRef = yield* Ref.make("");
@@ -1781,15 +1782,8 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       onTermination: (error) =>
         recordTermination(error).pipe(
           Effect.ensuring(
-            Ref.get(gracefulShutdownInProgress).pipe(
-              Effect.flatMap((inProgress) =>
-                inProgress
-                  ? Effect.void
-                  : Scope.close(runtimeScope, Exit.fail(error)).pipe(
-                      Effect.forkDetach,
-                      Effect.asVoid,
-                    ),
-              ),
+            gracefulShutdown.runUnlessInProgress(
+              Scope.close(runtimeScope, Exit.fail(error)).pipe(Effect.forkDetach, Effect.asVoid),
             ),
           ),
         ),
@@ -2998,33 +2992,15 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       options.cancelBehavior === "wait-for-prompt" || options.interruptPromptOnCancel === false
         ? promptDispatchSemaphore.withPermit(cancel)
         : cancel,
-    ...(options.gracefulStdinEofExitTimeout === undefined
-      ? {}
-      : (() => {
-          const timeout = options.gracefulStdinEofExitTimeout;
-          return {
-            gracefulShutdown: Effect.uninterruptible(
-              Effect.gen(function* () {
-                if (
-                  (yield* Ref.get(stoppingRef)) ||
-                  Option.isSome(yield* Ref.get(terminationErrorRef)) ||
-                  Option.isSome(yield* Ref.get(activePromptRef)) ||
-                  (yield* Ref.get(startStateRef))._tag !== "Started"
-                ) {
-                  return;
-                }
-                yield* Ref.set(gracefulShutdownInProgress, true);
-                if (!(yield* acp.endOutgoingIfIdle)) return;
-                yield* Ref.set(stoppingRef, true);
-                yield* child.exitCode.pipe(
-                  Effect.ignore,
-                  Effect.timeoutOption(timeout),
-                  withWallClock,
-                );
-              }).pipe(Effect.ensuring(Ref.set(gracefulShutdownInProgress, false))),
-            ),
-          };
-        })()),
+    ...gracefulShutdown.makeGracefulShutdown({
+      timeout: options.gracefulStdinEofExitTimeout,
+      stoppingRef,
+      terminationErrorRef,
+      activePromptRef,
+      startStateRef,
+      endOutgoingIfIdle: acp.endOutgoingIfIdle,
+      child,
+    }),
     ...(options.ownDetachedProcessGroup === true ? { terminateProcessGroup } : {}),
     containAfterClose: makeAcpRuntimeContainment({
       child,
