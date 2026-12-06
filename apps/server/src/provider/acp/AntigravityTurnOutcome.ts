@@ -299,6 +299,8 @@ function turnFailure(
     : reusable(failure);
 }
 
+export { turnFailure as classifyAntigravityTurnFailure };
+
 type PromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
   options?: { readonly retired?: boolean },

@@ -11,6 +11,7 @@ import {
 } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -20,6 +21,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as ServerConfig from "../config.ts";
 import { readAgentScopeMemoryPolicy } from "../fork/agentScopeMemoryLimits.ts";
 import { prepareAgentParentSliceProperties } from "../fork/agentScopeTasksMax.ts";
+import { reapAgentScope } from "../fork/antigravityForegroundIdle/reapAgentScope.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
 
@@ -309,7 +311,8 @@ export const make = Effect.gen(function* () {
       oomPolicy: values.get("OOMPolicy") ?? "",
       oomKills: parseCgroupCounter(memoryEvents, "oom_kill"),
       populated: populated === undefined ? undefined : populated === 1,
-    } satisfies ScopeState;
+      controlGroup,
+    } satisfies ScopeState & { readonly controlGroup: string };
   });
 
   const clearFailed = Effect.fn("agentScope.clearFailed")(function* (
@@ -454,6 +457,31 @@ export const make = Effect.gen(function* () {
     return killed._tag === "Some" && killed.value.code === 0;
   });
 
+  const reapScope: NonNullable<AgentScopeShape["reapScope"]> = Effect.fn("AgentScope.reapScope")(
+    function* (unit, timeoutMs) {
+      const scope = yield* systemd;
+      if (scope === undefined) return true;
+      return yield* reapAgentScope(
+        {
+          readScope: (target) => readScope(scope.systemctl, target),
+          writeCgroupKill: (controlGroup) =>
+            fileSystem
+              .writeFileString(path.join("/sys/fs/cgroup", controlGroup, "cgroup.kill"), "1")
+              .pipe(
+                Effect.as(true),
+                Effect.orElseSucceed(() => false),
+              ),
+          sendSigkill: (target) =>
+            run(scope.systemctl, ["--user", "kill", "--signal=SIGKILL", target]).pipe(
+              Effect.map((result) => result._tag === "Some" && result.value.code === 0),
+            ),
+        },
+        unit,
+        timeoutMs,
+      ).pipe(Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()));
+    },
+  );
+
   let sliceControlGroup: string | undefined;
   const controlGroups: AgentScopeShape["controlGroups"] = Effect.gen(function* () {
     const scope = yield* systemd;
@@ -542,6 +570,7 @@ export const make = Effect.gen(function* () {
     }),
     oomKilled,
     stop,
+    reapScope,
     kill,
     controlGroups,
     clear,

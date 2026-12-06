@@ -28,6 +28,11 @@ import {
   type AntigravityRuntimeState,
 } from "../../fork/antigravityCliRuntime/antigravityCliRuntime.ts";
 import { antigravityToolKeepsSessionAlive } from "../../fork/acpIdlePinning/antigravityDaemonPin.ts";
+import { makeAntigravityForegroundIdleEarlyRelease } from "../../fork/antigravityForegroundIdle/antigravityForegroundIdle.ts";
+import {
+  antigravityAwaitedToolOutlivesPrompt,
+  antigravityToolDaemonOutlivesPrompt,
+} from "../../fork/antigravityForegroundIdle/toolClassification.ts";
 import type { AntigravityAuth } from "../../provider/AntigravityAuth.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
@@ -59,7 +64,6 @@ import {
   antigravitySwarmAddChildSessionId,
   antigravitySwarmAddModel,
   antigravityToolMayChangeOutlivingSubagents,
-  antigravityToolOutlivesPrompt,
   antigravityCommandOutlivesPrompt,
   antigravitySubagentOutput,
   classifyAntigravitySubagentToolCall,
@@ -290,7 +294,8 @@ export function makeAntigravityAcpAdapterFlavor(
     deferFinalizeForBackgroundWork: true,
     wakeOnDetachedRequest: true,
     replyEndsWithUsageUpdate: true,
-    toolOutlivesPrompt: antigravityToolOutlivesPrompt,
+    toolOutlivesPrompt: antigravityAwaitedToolOutlivesPrompt,
+    toolDaemonOutlivesPrompt: antigravityToolDaemonOutlivesPrompt,
     toolKeepsSessionAlive: antigravityToolKeepsSessionAlive,
     // agy sometimes loses the terminal update or wake for a background command, which would
     // hold the turn in Working forever. 30 minutes still leaves long commands room.
@@ -433,6 +438,9 @@ export function makeAntigravityAcpAdapterFlavor(
             resolveLiveState(runtime).pipe(
               Effect.flatMap((state) => readAntigravityExecutedModel({ state, sessionId })),
             ),
+          foregroundIdleEarlyRelease: makeAntigravityForegroundIdleEarlyRelease({
+            resolveLiveState,
+          }),
         }),
   };
 }

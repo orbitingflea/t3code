@@ -35,6 +35,7 @@ import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import { resolveAcpResumeMethod, type AcpResumeMode } from "./fork/acpResumeCapabilities.ts";
+import { makeAcpRuntimeContainment } from "./fork/acpRuntimeContainment.ts";
 import { appendAcpStderrTail, sanitizeAcpStderrExcerpt } from "./stderr.ts";
 import {
   collectSessionConfigOptionValues,
@@ -125,6 +126,7 @@ export interface AcpSessionRuntimeOptions {
   readonly ownDescendantProcessGroups?: boolean;
   readonly processGroupPlatform?: NodeJS.Platform;
   readonly processGroupTerminationGrace?: Duration.Input;
+  readonly forceKillAfter?: Duration.Input;
   readonly windowsProcessTreeTerminator?: (
     pid: number,
   ) => Effect.Effect<void, AcpProcessGroupTerminationError>;
@@ -1202,6 +1204,10 @@ export class AcpSessionRuntime extends Context.Service<
     ) => Effect.Effect<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>;
     readonly cancel: Effect.Effect<void, EffectAcpErrors.AcpError>;
     readonly terminateProcessGroup?: Effect.Effect<void, AcpProcessGroupTerminationError>;
+    readonly containAfterClose?: Effect.Effect<
+      void,
+      EffectAcpErrors.AcpError | AcpProcessGroupTerminationError
+    >;
     readonly setMode: (
       modeId: string,
     ) => Effect.Effect<EffectAcpSchema.SetSessionModeResponse, EffectAcpErrors.AcpError>;
@@ -1554,6 +1560,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         ...(options.ownDetachedProcessGroup === undefined
           ? {}
           : { detached: options.ownDetachedProcessGroup && hostPlatform !== "win32" }),
+        ...(options.forceKillAfter === undefined ? {} : { forceKillAfter: options.forceKillAfter }),
         shell: containedSpawnCommand.shell,
       }),
     )
@@ -2979,6 +2986,14 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         ? promptDispatchSemaphore.withPermit(cancel)
         : cancel,
     ...(options.ownDetachedProcessGroup === true ? { terminateProcessGroup } : {}),
+    containAfterClose: makeAcpRuntimeContainment({
+      child,
+      scopeUnit,
+      agentScope,
+      ...(options.ownDetachedProcessGroup === true
+        ? { terminateProcessGroup: Effect.uninterruptible(terminateOwnedProcessGroupImpl) }
+        : {}),
+    }),
     // A session's mode is its `category: "mode"` config option. ACP v1 agents
     // that only advertise `modes` (gemini-cli) take `session/set_mode`
     // instead, which ACP v2 removed.
