@@ -396,6 +396,72 @@ describe("previewPositionStorage", () => {
     ).toBeUndefined();
   });
 
+  it("excludes ephemeral blob PDF keys from persisted storage while keeping them in session memory", () => {
+    const storage = createMemoryStorage();
+    const now = () => 1_700_000_000_000;
+    const pdfMemory = createPersistedPositionMemory({
+      ...previewPositionPersistence.pdf,
+      limit: 50,
+      storage,
+      now,
+      debounceMs: 0,
+    });
+
+    const draftPosition = {
+      page: 3,
+      offset: 80,
+      zoom: 1.5,
+      left: 0,
+      width: 640,
+      ratios: [1.3, 1.3, 1.3, 1.3],
+    };
+    pdfMemory.set("blob:0", draftPosition);
+    pdfMemory.set("blob:https://app.test/ephemeral-draft", draftPosition);
+
+    // Draft blobs still restore within the same session
+    expect(pdfMemory.get("blob:0")).toEqual(draftPosition);
+    expect(pdfMemory.get("blob:https://app.test/ephemeral-draft")).toEqual(draftPosition);
+    // Ephemeral blob keys are never persisted to localStorage
+    expect(storage.setCalls).toBe(0);
+    expect(storage.getItem("t3code:fork:preview-positions:v1:pdf")).toBeNull();
+
+    // Pre-existing stale blob entries from earlier builds are ignored on hydration and dropped on flush
+    storage.setItem(
+      "t3code:fork:preview-positions:v1:pdf",
+      JSON.stringify({
+        v: 1,
+        entries: [
+          {
+            k: "blob:0",
+            v: { page: 5, offset: 40, zoom: 1.25, left: 0, width: 640 },
+            t: now(),
+          },
+          {
+            k: "env-1:attachment-42",
+            v: { page: 2, offset: 12, zoom: null, left: 0, width: 640 },
+            t: now(),
+          },
+        ],
+      }),
+    );
+
+    const afterReload = createPersistedPositionMemory({
+      ...previewPositionPersistence.pdf,
+      limit: 50,
+      storage,
+      now,
+      debounceMs: 0,
+    });
+    expect(afterReload.get("blob:0")).toBeUndefined();
+    expect(afterReload.get("env-1:attachment-42")?.page).toBe(2);
+
+    afterReload.set("env-1:attachment-99", draftPosition);
+    const persisted = storage.getItem("t3code:fork:preview-positions:v1:pdf")!;
+    expect(persisted).not.toContain("blob:0");
+    expect(persisted).toContain("env-1:attachment-42");
+    expect(persisted).toContain("env-1:attachment-99");
+  });
+
   it("validates markdown, table, and notebook shapes at the storage boundary", () => {
     expect(previewPositionPersistence.markdown.isValid({ index: 3, viewOffset: -12.5 })).toBe(true);
     expect(previewPositionPersistence.markdown.isValid({ index: -1, viewOffset: 0 })).toBe(false);
