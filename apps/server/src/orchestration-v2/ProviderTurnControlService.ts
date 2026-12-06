@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { makeSteerInterruptGuard } from "../fork/steerInterruptGuard.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -126,6 +127,7 @@ export const layer: Layer.Layer<
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
+    const steerInterrupt = makeSteerInterruptGuard(projections, ProviderTurnControlError);
 
     const load = Effect.fn("ProviderTurnControlService.load")(function* (input: {
       readonly threadId: ThreadId;
@@ -438,19 +440,7 @@ export const layer: Layer.Layer<
               cohort.delivery.taskIds.length === 0
             )
               return;
-            if (
-              context.run !== undefined &&
-              (yield* projections.hasRunInterruptRequest(input.threadId, context.run.id))
-            ) {
-              return yield* new ProviderTurnControlError({
-                threadId: input.threadId,
-                operation: "steer",
-                providerTurnId: input.providerTurnId,
-                turnInterrupted: true,
-                cause:
-                  "The target run is being interrupted before the steering message was delivered.",
-              });
-            }
+            yield* steerInterrupt.failIfInterrupted(input, context.run?.id, "beforeDelivery");
           }
           const loaded = yield* load({ ...input, operation: "steer" });
           if (Option.isNone(loaded.session)) return;
@@ -518,35 +508,26 @@ export const layer: Layer.Layer<
                     input,
                   );
                   const status = current.providerTurn?.status;
-                  const interruptRequested =
-                    ownership !== undefined &&
-                    status !== "completed" &&
-                    status !== "interrupted" &&
-                    current.run !== undefined &&
-                    (yield* projections.hasRunInterruptRequest(input.threadId, current.run.id));
                   return yield* new ProviderTurnControlError({
                     threadId: input.threadId,
                     operation: "steer",
                     providerTurnId: input.providerTurnId,
                     turnCompleted: status === "completed",
-                    turnInterrupted: status === "interrupted" || interruptRequested,
+                    turnInterrupted: yield* steerInterrupt.isInterrupted(
+                      input.threadId,
+                      status,
+                      ownership ? current.run?.id : undefined,
+                    ),
                     cause,
                   });
                 }),
               ),
             );
-          if (
-            ownership !== undefined &&
-            (yield* projections.hasRunInterruptRequest(input.threadId, run.id))
-          ) {
-            return yield* new ProviderTurnControlError({
-              threadId: input.threadId,
-              operation: "steer",
-              providerTurnId: input.providerTurnId,
-              turnInterrupted: true,
-              cause: "The target run was interrupted while the steering message was in flight.",
-            });
-          }
+          yield* steerInterrupt.failIfInterrupted(
+            input,
+            ownership ? run.id : undefined,
+            "inFlight",
+          );
         },
         (effect, input) =>
           effect.pipe(
