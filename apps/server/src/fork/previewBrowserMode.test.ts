@@ -77,7 +77,7 @@ it.layer(NodeServices.layer)("preview browser mode", (it) => {
       const mode = yield* Ref.make<PreviewBrowserMode>("native");
       const display = yield* PreviewDisplay.make(path.join(root, "display"), {
         command,
-        enabled: Effect.map(Ref.get(mode), (selected) => selected === "xvfb"),
+        enabled: Effect.map(Ref.get(mode), BrowserMode.usesDisplay),
       });
 
       expect(yield* Effect.promise(() => display.env({}))).toBeUndefined();
@@ -118,5 +118,36 @@ it.layer(NodeServices.layer)("preview browser mode", (it) => {
       yield* Queue.takeN(restarts, 3);
       expect(yield* Queue.size(restarts)).toBe(0);
     }).pipe(Effect.scoped, Effect.provide(ServerSettingsService.layerTest())),
+  );
+
+  it.effect(
+    "maps the configured browser mode to displayEnabled and defaults failures to false",
+    () =>
+      Effect.gen(function* () {
+        const base = yield* ServerSettingsService;
+        const mode = yield* Ref.make<PreviewBrowserMode>("native");
+        const enabled = yield* BrowserMode.displayEnabled.pipe(
+          Effect.provideService(ServerSettingsService, {
+            ...base,
+            getSettings: Effect.map(Ref.get(mode), (previewBrowserMode) => ({
+              ...DEFAULT_SERVER_SETTINGS,
+              previewBrowserMode,
+            })),
+          }),
+        );
+        expect(yield* enabled).toBe(false);
+        yield* Ref.set(mode, "xvfb");
+        expect(yield* enabled).toBe(true);
+        yield* Ref.set(mode, "native");
+        expect(yield* enabled).toBe(false);
+
+        const fallback = yield* BrowserMode.displayEnabled.pipe(
+          Effect.provideService(ServerSettingsService, {
+            ...base,
+            getSettings: Effect.fail("unavailable" as never),
+          }),
+        );
+        expect(yield* fallback).toBe(false);
+      }).pipe(Effect.provide(ServerSettingsService.layerTest())),
   );
 });

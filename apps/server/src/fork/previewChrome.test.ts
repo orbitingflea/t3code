@@ -8,10 +8,16 @@ import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
+import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as TestConsole from "effect/testing/TestConsole";
+import { Command } from "effect/cli";
 import { HttpClient, HttpClientResponse } from "effect/http";
+import { ChildProcessSpawner } from "effect/process";
 import * as NodeZlib from "node:zlib";
 
+import { browserCommand } from "../cli/browser.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
 import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
 import { chromeBrands, fullChromeRelease, HEADLESS_SHELL_PROFILE } from "./previewChrome.ts";
@@ -175,3 +181,93 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("full Chrome inst
     }).pipe(Effect.scoped),
   );
 });
+
+it.effect("t3 browser setup as root rewrites the profile an older T3 wrote", () =>
+  Effect.gen(function* () {
+    const browserRoot = "/home/me/.t3/tools/chrome-headless-shell";
+    const browser = `${browserRoot}/linux64/154/chrome-headless-shell`;
+    const files = new Map([
+      ["/proc/sys/kernel/apparmor_restrict_unprivileged_userns", "1\n"],
+      [browser, ""],
+      ["/usr/bin/apt-get", ""],
+      ["/usr/bin/Xvfb", ""],
+      [PreviewBrowserHost.APPARMOR_PROFILE_PATH, HEADLESS_SHELL_PROFILE],
+    ]);
+    const directories = new Map([
+      [browserRoot, ["linux64"]],
+      [`${browserRoot}/linux64`, ["154"]],
+    ]);
+    const notFound = (method: string, target: string) =>
+      PlatformError.systemError({
+        _tag: "NotFound",
+        module: "FileSystem",
+        method,
+        pathOrDescriptor: target,
+      });
+    const commands: Array<string> = [];
+    const fileSystem = FileSystem.makeNoop({
+      exists: (target) => Effect.succeed(files.has(target)),
+      readFileString: (target) => {
+        const content = files.get(target);
+        return content === undefined
+          ? Effect.fail(notFound("readFileString", target))
+          : Effect.succeed(content);
+      },
+      readDirectory: (target) => {
+        const entries = directories.get(target);
+        return entries === undefined
+          ? Effect.fail(notFound("readDirectory", target))
+          : Effect.succeed(entries);
+      },
+      writeFileString: (target, content) => Effect.sync(() => void files.set(target, content)),
+    });
+    const spawner = ChildProcessSpawner.make((command) =>
+      Effect.sync(() => {
+        if (command._tag !== "StandardCommand") throw new Error("Expected a standard command");
+        commands.push([command.command, ...command.args].join(" "));
+        const output =
+          command.command === "fc-match"
+            ? "/usr/share/fonts/sans.ttf"
+            : command.command === browser
+              ? "Chrome 154\n"
+              : "";
+        return ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(1),
+          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+          exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+          isRunning: Effect.succeed(false),
+          kill: () => Effect.void,
+          unref: Effect.succeed(Effect.void),
+          stdin: Sink.drain,
+          stdout: Stream.make(new TextEncoder().encode(output)),
+          stderr: Stream.empty,
+          all: Stream.make(new TextEncoder().encode(output)),
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+        });
+      }),
+    );
+
+    yield* Command.runWith(browserCommand, { version: "0.0.0" })([
+      "setup",
+      "--base-dir",
+      "/home/me/.t3",
+    ]).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.UserId, 0),
+      Effect.provideService(HostProcess.Environment, { SUDO_USER: "me" }),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+    );
+
+    const output = (yield* TestConsole.logLines).join("\n");
+    expect(commands.filter((command) => command.startsWith("apparmor_parser"))).toEqual([
+      `apparmor_parser -r ${PreviewBrowserHost.APPARMOR_PROFILE_PATH}`,
+    ]);
+    expect(files.get(PreviewBrowserHost.APPARMOR_PROFILE_PATH)).toBe(
+      PreviewBrowserHost.APPARMOR_PROFILE,
+    );
+    expect(output).toContain("Wrote and loaded");
+    expect(output).toContain("This host is ready for T3's browser.");
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, Layer.fresh(TestConsole.layer)))),
+);
