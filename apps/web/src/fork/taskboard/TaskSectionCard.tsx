@@ -7,7 +7,12 @@ import { observeResize } from "~/lib/observeResize";
 
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { cn } from "../../lib/utils";
-import { computeRowEndIndex, formatRelativeAge, type AnytaskSectionGroup } from "./anytaskState";
+import {
+  computeRowEndIndex,
+  formatRelativeAge,
+  taskIdentityKey,
+  type AnytaskSectionGroup,
+} from "./anytaskState";
 import {
   PROJECT_COLOR_VAR_CLASS,
   projectColorStyle,
@@ -180,8 +185,8 @@ export function TaskSectionCard(props: {
   readonly group: AnytaskSectionGroup;
   readonly open: boolean;
   readonly visible: boolean;
-  readonly expandedTaskId: string | null;
-  readonly animateOpenTaskId: string | null;
+  readonly expandedTaskKey: string | null;
+  readonly animateOpenTaskKey: string | null;
   readonly seen: TaskboardSeenState;
   readonly projectColors: ResolvedProjectColors;
   readonly tooltipsSuppressed: boolean;
@@ -196,8 +201,8 @@ export function TaskSectionCard(props: {
     group,
     open,
     visible,
-    expandedTaskId,
-    animateOpenTaskId,
+    expandedTaskKey,
+    animateOpenTaskKey,
     seen,
     projectColors,
     tooltipsSuppressed,
@@ -211,25 +216,28 @@ export function TaskSectionCard(props: {
   const [wall, setWall] = useState<HTMLDivElement | null>(null);
 
   // The tray keeps its task while it plays the close transition after the task is deselected.
-  const selectedTaskId =
-    expandedTaskId !== null && group.items.some((task) => task.id === expandedTaskId)
-      ? expandedTaskId
+  const selectedTaskKey =
+    expandedTaskKey !== null &&
+    group.items.some((task) => taskIdentityKey(task) === expandedTaskKey)
+      ? expandedTaskKey
       : null;
-  const [trayTaskId, setTrayTaskId] = useState(selectedTaskId);
-  if (selectedTaskId !== null && selectedTaskId !== trayTaskId) {
-    setTrayTaskId(selectedTaskId);
+  const [trayTaskKey, setTrayTaskKey] = useState(selectedTaskKey);
+  if (selectedTaskKey !== null && selectedTaskKey !== trayTaskKey) {
+    setTrayTaskKey(selectedTaskKey);
   }
-  const trayOpen = trayTaskId !== null && trayTaskId === selectedTaskId;
-  const trayClosing = trayTaskId !== null && !trayOpen;
+  const trayOpen = trayTaskKey !== null && trayTaskKey === selectedTaskKey;
+  const trayClosing = trayTaskKey !== null && !trayOpen;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops the closed tray after its close transition
   useEffect(() => {
     if (!trayClosing) return;
-    const handle = setTimeout(() => setTrayTaskId(null), TRAY_CLOSE_MS);
+    const handle = setTimeout(() => setTrayTaskKey(null), TRAY_CLOSE_MS);
     return () => clearTimeout(handle);
   }, [trayClosing]);
 
   const trayIndex =
-    trayTaskId === null ? -1 : group.items.findIndex((task) => task.id === trayTaskId);
+    trayTaskKey === null
+      ? -1
+      : group.items.findIndex((task) => taskIdentityKey(task) === trayTaskKey);
   const trayTask = trayIndex < 0 ? undefined : group.items[trayIndex];
   const rowEnd = useTrayRowEnd(wall, trayIndex, group.items);
 
@@ -248,24 +256,26 @@ export function TaskSectionCard(props: {
   const trayInsertIndex = Math.min(group.items.length - 1, Math.max(0, rowEnd));
   for (let index = 0; index < group.items.length; index += 1) {
     const task = group.items[index]!;
+    const taskKey = taskIdentityKey(task);
     wallChildren.push(
       <TaskPill
-        key={task.id}
+        key={taskKey}
         task={task}
-        selected={task.id === selectedTaskId}
+        selected={taskKey === selectedTaskKey}
         unread={isTaskUnread(seen, task)}
-        tooltipDisabled={task.id === selectedTaskId || tooltipsSuppressed}
+        tooltipDisabled={taskKey === selectedTaskKey || tooltipsSuppressed}
         projectColors={projectColors}
         onToggle={() => onToggleTask(task)}
       />,
     );
     if (trayTask !== undefined && index === trayInsertIndex) {
+      const trayKey = taskIdentityKey(trayTask);
       wallChildren.push(
         <TaskDetailTray
-          key={`tray:${trayTask.id}`}
+          key={`tray:${trayKey}`}
           task={trayTask}
           open={trayOpen}
-          animateOpen={animateOpenTaskId === trayTask.id}
+          animateOpen={animateOpenTaskKey === trayKey}
           visible={visible && open}
           blocked={blocked}
           selectedProject={selectedProject}

@@ -133,6 +133,7 @@ import {
   EMPTY_ANYTASK_INPUT,
   formatRelativeAge,
   groupAnytaskSections,
+  taskIdentityKey,
   UNAVAILABLE_POLL_INTERVAL_MS,
   useTaskboardUiStore,
 } from "./anytaskState";
@@ -243,43 +244,50 @@ describe("anytaskState helpers", () => {
   it("isolates Taskboard UI state per environment and keeps at most one open task", () => {
     const envA = EnvironmentId.make("env-a");
     const envB = EnvironmentId.make("env-b");
+    const task1Key = taskIdentityKey(makeSummary({ id: "t-1" }));
+    const task2Key = taskIdentityKey(makeSummary({ id: "t-2" }));
+    const task3Key = taskIdentityKey(makeSummary({ id: "t-3" }));
+    const reusedTask1Key = taskIdentityKey(
+      makeSummary({ id: "t-1", createdAt: "2026-11-30T10:00:00.000000Z" }),
+    );
+    expect(reusedTask1Key).not.toBe(task1Key);
     useTaskboardUiStore.setState({
       selectedProjectByEnv: {},
-      expandedTaskIdByEnv: {},
-      detailsExpandedTaskIdsByEnv: {},
+      expandedTaskKeyByEnv: {},
+      detailsExpandedTaskKeysByEnv: {},
       sectionOpenByEnv: {},
     });
 
     const store = useTaskboardUiStore.getState();
     store.setSelectedProject(envA, "t3code");
-    store.toggleTaskExpanded(envA, "t-1");
-    store.toggleTaskDetailsExpanded(envA, "t-1");
+    store.toggleTaskExpanded(envA, task1Key);
+    store.toggleTaskDetailsExpanded(envA, task1Key);
     store.toggleSectionOpen(envA, "done");
 
     const after = useTaskboardUiStore.getState();
     expect(after.selectedProjectByEnv[envA]).toBe("t3code");
     expect(after.selectedProjectByEnv[envB]).toBeUndefined();
-    expect(after.expandedTaskIdByEnv[envA]).toBe("t-1");
-    expect(after.expandedTaskIdByEnv[envB]).toBeUndefined();
-    expect(after.detailsExpandedTaskIdsByEnv[envA]).toEqual({ "t-1": true });
+    expect(after.expandedTaskKeyByEnv[envA]).toBe(task1Key);
+    expect(after.expandedTaskKeyByEnv[envB]).toBeUndefined();
+    expect(after.detailsExpandedTaskKeysByEnv[envA]).toEqual({ [task1Key]: true });
     expect(after.sectionOpenByEnv[envA]?.done).toBe(true);
     expect(after.sectionOpenByEnv[envB]).toBeUndefined();
 
     // Opening another task replaces the open one and resets Details.
-    after.toggleTaskExpanded(envA, "t-2");
-    expect(useTaskboardUiStore.getState().expandedTaskIdByEnv[envA]).toBe("t-2");
-    expect(useTaskboardUiStore.getState().detailsExpandedTaskIdsByEnv[envA]).toEqual({});
+    after.toggleTaskExpanded(envA, task2Key);
+    expect(useTaskboardUiStore.getState().expandedTaskKeyByEnv[envA]).toBe(task2Key);
+    expect(useTaskboardUiStore.getState().detailsExpandedTaskKeysByEnv[envA]).toEqual({});
 
-    after.toggleTaskDetailsExpanded(envA, "t-2");
-    after.toggleTaskExpanded(envA, "t-2");
-    expect(useTaskboardUiStore.getState().expandedTaskIdByEnv[envA]).toBeNull();
-    expect(useTaskboardUiStore.getState().detailsExpandedTaskIdsByEnv[envA]).toEqual({});
+    after.toggleTaskDetailsExpanded(envA, task2Key);
+    after.toggleTaskExpanded(envA, task2Key);
+    expect(useTaskboardUiStore.getState().expandedTaskKeyByEnv[envA]).toBeNull();
+    expect(useTaskboardUiStore.getState().detailsExpandedTaskKeysByEnv[envA]).toEqual({});
 
-    after.toggleTaskExpanded(envA, "t-3");
-    after.toggleTaskDetailsExpanded(envA, "t-3");
+    after.toggleTaskExpanded(envA, task3Key);
+    after.toggleTaskDetailsExpanded(envA, task3Key);
     after.collapseTask(envA);
-    expect(useTaskboardUiStore.getState().expandedTaskIdByEnv[envA]).toBeNull();
-    expect(useTaskboardUiStore.getState().detailsExpandedTaskIdsByEnv[envA]).toEqual({});
+    expect(useTaskboardUiStore.getState().expandedTaskKeyByEnv[envA]).toBeNull();
+    expect(useTaskboardUiStore.getState().detailsExpandedTaskKeysByEnv[envA]).toEqual({});
   });
 
   it("finds the last pill on the selected pill's wrapped row", () => {
@@ -377,6 +385,65 @@ describe("anytaskState helpers", () => {
       await vi.advanceTimersByTimeAsync(BOARD_POLL_INTERVAL_MS);
       expect(runtimeMock.getBoardCalls).toBe(3);
 
+      unmountBoard();
+    } finally {
+      runtimeMock.snapshot = originalSnapshot;
+      registry.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("refreshes task detail only when the same task identity updates, not when an ID is reused", async () => {
+    const testEnvId = EnvironmentId.make("env-anytask-test");
+    const originalSnapshot = runtimeMock.snapshot;
+    runtimeMock.getBoardCalls = 0;
+    runtimeMock.readTaskCalls = 0;
+    vi.useFakeTimers();
+    const registry = AtomRegistry.make();
+    try {
+      const unmountBoard = registry.mount(
+        anytaskBoardAtom({ environmentId: testEnvId, input: EMPTY_ANYTASK_INPUT }),
+      );
+      await vi.advanceTimersByTimeAsync(50);
+
+      const unmountDetail = registry.mount(
+        anytaskTaskDetailAtom({
+          environmentId: testEnvId,
+          input: { id: "t-1" },
+          createdAt: "2026-11-29T10:00:00.000000Z",
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(50);
+      expect(runtimeMock.readTaskCalls).toBe(1);
+
+      // Same task identity updates -> detail refreshes.
+      runtimeMock.snapshot = {
+        ...originalSnapshot,
+        tasks: [
+          {
+            ...originalSnapshot.tasks[0]!,
+            updatedAt: "2026-11-29T12:05:00.000000Z",
+          },
+        ],
+      };
+      await vi.advanceTimersByTimeAsync(BOARD_POLL_INTERVAL_MS);
+      expect(runtimeMock.readTaskCalls).toBe(2);
+
+      // Reused ID with a new createdAt -> mounted detail for old task does not fetch replacement body.
+      runtimeMock.snapshot = {
+        ...originalSnapshot,
+        tasks: [
+          {
+            ...originalSnapshot.tasks[0]!,
+            createdAt: "2026-11-30T10:00:00.000000Z",
+            updatedAt: "2026-11-30T10:00:00.000000Z",
+          },
+        ],
+      };
+      await vi.advanceTimersByTimeAsync(BOARD_POLL_INTERVAL_MS);
+      expect(runtimeMock.readTaskCalls).toBe(2);
+
+      unmountDetail();
       unmountBoard();
     } finally {
       runtimeMock.snapshot = originalSnapshot;

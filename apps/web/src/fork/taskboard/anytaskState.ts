@@ -3,6 +3,7 @@ import {
   ANYTASK_WS_METHODS,
   type AnytaskState,
   type AnytaskSummary,
+  AnytaskTaskId,
   EnvironmentId,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -23,19 +24,24 @@ export const SECTION_DEFAULT_OPEN: Readonly<Record<AnytaskState, boolean>> = {
   done: false,
 };
 
+/** Stable UI identity for a task instance so reusing a deleted ID never inherits old state. */
+export function taskIdentityKey(task: Pick<AnytaskSummary, "id" | "createdAt">): string {
+  return `${task.id}\u0000${task.createdAt}`;
+}
+
 interface TaskboardUiState {
   readonly selectedProjectByEnv: Readonly<Record<string, string | null>>;
-  /** At most one open task per environment. */
-  readonly expandedTaskIdByEnv: Readonly<Record<string, string | null>>;
-  readonly detailsExpandedTaskIdsByEnv: Readonly<Record<string, Readonly<Record<string, true>>>>;
+  /** At most one open task per environment, keyed by `taskIdentityKey`. */
+  readonly expandedTaskKeyByEnv: Readonly<Record<string, string | null>>;
+  readonly detailsExpandedTaskKeysByEnv: Readonly<Record<string, Readonly<Record<string, true>>>>;
   readonly sectionOpenByEnv: Readonly<
     Record<string, Readonly<Partial<Record<AnytaskState, boolean>>>>
   >;
   readonly setSelectedProject: (environmentId: EnvironmentId, project: string | null) => void;
-  /** Opens `taskId`, or closes it when it is already open. Either way Details starts collapsed. */
-  readonly toggleTaskExpanded: (environmentId: EnvironmentId, taskId: string) => void;
+  /** Opens `taskKey`, or closes it when it is already open. Either way Details starts collapsed. */
+  readonly toggleTaskExpanded: (environmentId: EnvironmentId, taskKey: string) => void;
   readonly collapseTask: (environmentId: EnvironmentId) => void;
-  readonly toggleTaskDetailsExpanded: (environmentId: EnvironmentId, taskId: string) => void;
+  readonly toggleTaskDetailsExpanded: (environmentId: EnvironmentId, taskKey: string) => void;
   readonly toggleSectionOpen: (environmentId: EnvironmentId, state: AnytaskState) => void;
 }
 
@@ -47,8 +53,8 @@ const EMPTY_DETAILS: Readonly<Record<string, true>> = {};
  */
 export const useTaskboardUiStore = create<TaskboardUiState>((set) => ({
   selectedProjectByEnv: {},
-  expandedTaskIdByEnv: {},
-  detailsExpandedTaskIdsByEnv: {},
+  expandedTaskKeyByEnv: {},
+  detailsExpandedTaskKeysByEnv: {},
   sectionOpenByEnv: {},
   setSelectedProject: (environmentId, project) =>
     set((state) => ({
@@ -57,41 +63,41 @@ export const useTaskboardUiStore = create<TaskboardUiState>((set) => ({
         [environmentId]: project,
       },
     })),
-  toggleTaskExpanded: (environmentId, taskId) =>
+  toggleTaskExpanded: (environmentId, taskKey) =>
     set((state) => ({
-      expandedTaskIdByEnv: {
-        ...state.expandedTaskIdByEnv,
-        [environmentId]: state.expandedTaskIdByEnv[environmentId] === taskId ? null : taskId,
+      expandedTaskKeyByEnv: {
+        ...state.expandedTaskKeyByEnv,
+        [environmentId]: state.expandedTaskKeyByEnv[environmentId] === taskKey ? null : taskKey,
       },
-      detailsExpandedTaskIdsByEnv: {
-        ...state.detailsExpandedTaskIdsByEnv,
+      detailsExpandedTaskKeysByEnv: {
+        ...state.detailsExpandedTaskKeysByEnv,
         [environmentId]: EMPTY_DETAILS,
       },
     })),
   collapseTask: (environmentId) =>
     set((state) => ({
-      expandedTaskIdByEnv: { ...state.expandedTaskIdByEnv, [environmentId]: null },
-      detailsExpandedTaskIdsByEnv: {
-        ...state.detailsExpandedTaskIdsByEnv,
+      expandedTaskKeyByEnv: { ...state.expandedTaskKeyByEnv, [environmentId]: null },
+      detailsExpandedTaskKeysByEnv: {
+        ...state.detailsExpandedTaskKeysByEnv,
         [environmentId]: EMPTY_DETAILS,
       },
     })),
-  toggleTaskDetailsExpanded: (environmentId, taskId) =>
+  toggleTaskDetailsExpanded: (environmentId, taskKey) =>
     set((state) => {
-      const current = state.detailsExpandedTaskIdsByEnv[environmentId] ?? EMPTY_DETAILS;
-      if (current[taskId]) {
-        const { [taskId]: _removed, ...rest } = current;
+      const current = state.detailsExpandedTaskKeysByEnv[environmentId] ?? EMPTY_DETAILS;
+      if (current[taskKey]) {
+        const { [taskKey]: _removed, ...rest } = current;
         return {
-          detailsExpandedTaskIdsByEnv: {
-            ...state.detailsExpandedTaskIdsByEnv,
+          detailsExpandedTaskKeysByEnv: {
+            ...state.detailsExpandedTaskKeysByEnv,
             [environmentId]: rest,
           },
         };
       }
       return {
-        detailsExpandedTaskIdsByEnv: {
-          ...state.detailsExpandedTaskIdsByEnv,
-          [environmentId]: { ...current, [taskId]: true },
+        detailsExpandedTaskKeysByEnv: {
+          ...state.detailsExpandedTaskKeysByEnv,
+          [environmentId]: { ...current, [taskKey]: true },
         },
       };
     }),
@@ -151,26 +157,53 @@ export function anytaskBoardAtom(target: {
   return pollingAnytaskBoardFamily(target.environmentId);
 }
 
-const taskUpdatedAtAtom = Atom.family((key: string) => {
-  const separator = key.indexOf("\u0000");
-  const environmentId = EnvironmentId.make(key.slice(0, separator));
-  const id = key.slice(separator + 1);
-  return Atom.make((get) => {
-    const result = get(anytaskBoardAtom({ environmentId, input: EMPTY_ANYTASK_INPUT }));
-    const snapshot = AsyncResult.getOrElse(result, () => null);
-    return snapshot?.tasks.find((task) => task.id === id)?.updatedAt ?? null;
-  }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-data:anytask-updated-at:${key}`));
-});
-
-export const anytaskTaskDetailAtom = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+const baseAnytaskTaskDetailAtom = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "environment-data:anytask-task-detail",
   tag: ANYTASK_WS_METHODS.readTask,
   staleTimeMs: Number.POSITIVE_INFINITY,
-  // Release taskUpdatedAtAtom on unmount so expanded tasks do not keep anytaskBoardAtom polling.
+  // Release on unmount so expanded tasks do not keep anytaskBoardAtom polling.
   idleTtlMs: 0,
-  refreshTrigger: ({ environmentId, input }) =>
-    taskUpdatedAtAtom(`${environmentId}\u0000${input.id}`),
 });
+
+const taskDetailFamily = Atom.family((key: string) => {
+  const [rawEnvironmentId = "", rawId = "", createdAt = ""] = key.split("\u0000");
+  const environmentId = EnvironmentId.make(rawEnvironmentId);
+  const id = AnytaskTaskId.make(rawId);
+  const base = baseAnytaskTaskDetailAtom(
+    { environmentId, input: { id } },
+    createdAt === "" ? undefined : createdAt,
+  );
+  let lastUpdatedAt: string | null = null;
+  return Atom.transform(
+    base,
+    (get) => {
+      const result = get(anytaskBoardAtom({ environmentId, input: EMPTY_ANYTASK_INPUT }));
+      const snapshot = AsyncResult.getOrElse(result, () => null);
+      const task = snapshot?.tasks.find(
+        (item) => item.id === id && (createdAt === "" || item.createdAt === createdAt),
+      );
+      if (task !== undefined) {
+        const previous = lastUpdatedAt;
+        lastUpdatedAt = task.updatedAt;
+        if (previous !== null && previous !== task.updatedAt) {
+          get.refresh(base);
+        }
+      }
+      return get(base);
+    },
+    { initialValueTarget: base },
+  ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-data:anytask-task-detail:${key}`));
+});
+
+export function anytaskTaskDetailAtom(target: {
+  readonly environmentId: EnvironmentId;
+  readonly input: { readonly id: AnytaskTaskId };
+  readonly createdAt?: string;
+}) {
+  return taskDetailFamily(
+    `${target.environmentId}\u0000${target.input.id}\u0000${target.createdAt ?? ""}`,
+  );
+}
 
 export interface AnytaskSectionDefinition {
   readonly state: AnytaskState;
