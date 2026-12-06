@@ -1,7 +1,6 @@
 import {
   type ChatAttachment,
   type ModelSelection,
-  type OrchestrationV2AcpPromptDelivery,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2PlanArtifact,
@@ -159,11 +158,8 @@ import {
   type AcpPromptDeliveryBaseline,
   type AcpPromptHistoryReadMode,
   type AcpPromptHistorySnapshot,
-  commitPromptDeliveryOnFinalize,
-  mergeNativeMetadata,
-  resolveOptedInPromptDeliveryParts,
+  createAcpPromptDeliveryController,
   stripAcpPromptDelivery,
-  verifyPromptDeliveryOnFinalize,
 } from "./fork/acpPromptDelivery.ts";
 import {
   ACP_EMPTY_OPTION_VALUE,
@@ -2106,9 +2102,7 @@ interface ActiveAcpTurn {
   interrupted: boolean;
   interruptRequested: boolean;
   finalized: boolean;
-  threadStateFinalized: boolean;
   finalizedStatus: "completed" | "interrupted" | "failed" | "cancelled" | null;
-  deliveryBaseline: AcpPromptDeliveryBaseline | undefined;
   promptSettled: boolean;
   promptSettledStatus: "completed" | "interrupted" | "failed" | "cancelled" | null;
   workAccepted: boolean;
@@ -2954,18 +2948,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         // session/load replays history before activeSessionId names the loaded session.
         const loadingSessionId = yield* Ref.make<string | null>(null);
         const isOptedIn = flavor.readPromptHistoryEpoch !== undefined;
-        const contextUsageBySessionId = new Map<string, ThreadTokenUsageSnapshot>();
-        const nativeMetadataBySessionId = new Map<
-          string,
-          OrchestrationV2ProviderThreadNativeMetadata
-        >();
-        const providerThreadByNativeSessionId = new Map<string, OrchestrationV2ProviderThread>();
-        const promptDeliveryBySessionId = new Map<
-          string,
-          OrchestrationV2AcpPromptDelivery | null
-        >();
-        let startingTurnSessionId: string | null = null;
-        let deferredPublishWhileStarting = false;
+        const contextUsageBySessionId = yield* Ref.make(
+          new Map<string, ThreadTokenUsageSnapshot>(),
+        );
+        const nativeMetadataBySessionId = yield* Ref.make(
+          new Map<string, OrchestrationV2ProviderThreadNativeMetadata>(),
+        );
+        const providerThreadByNativeSessionId = yield* Ref.make(
+          new Map<string, OrchestrationV2ProviderThread>(),
+        );
         const nativeBuildConfigurationBySessionId = new Map<string, AcpNativeBuildConfiguration>();
         const plansBySessionId = new Map<string, ActiveAcpTurn["plans"]>();
         const initialSessionActivationFailure = yield* Ref.make<{
@@ -3061,7 +3052,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const promptRuntimeInstructions = yield* Ref.make(new Map<string, string>());
         const deliveredAppContext = yield* Ref.make(new Map<string, ReadonlyMap<string, string>>());
         // Unique markers keep delayed prompt completions from clearing later compactions.
-        const compactionMarkers = new Map<string, symbol>();
+        const compactionMarkers = yield* Ref.make(new Map<string, symbol>());
         // ACP may patch a completed compaction again; each compaction id marks its session once.
         const completedCompactionIds = yield* Ref.make(new Set<string>());
         // The next prompt in a compacted session resends T3's instructions and runtime notes.
@@ -3079,22 +3070,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             );
             if (alreadyMarked) return;
           }
-          compactionMarkers.set(sessionId, Symbol());
-          if (isOptedIn) {
-            promptDeliveryBySessionId.set(sessionId, null);
-          } else {
-            yield* Ref.update(deliveredAppContext, (current) => {
-              if (!current.has(sessionId)) return current;
-              const updated = new Map(current);
-              updated.delete(sessionId);
-              return updated;
-            });
-          }
-          const currentTurn = Ref.getUnsafe(activeTurn);
+          yield* Ref.update(compactionMarkers, (current) =>
+            new Map(current).set(sessionId, Symbol()),
+          );
+          yield* Ref.update(deliveredAppContext, (current) => {
+            if (!current.has(sessionId)) return current;
+            const updated = new Map(current);
+            updated.delete(sessionId);
+            return updated;
+          });
+          const currentTurn = yield* Ref.get(activeTurn);
+          promptDelivery.onSessionCompacted(sessionId, currentTurn);
           if (currentTurn !== null && currentTurn.nativeThreadId === sessionId) {
             currentTurn.appContextOffered = undefined;
             currentTurn.appContextCommittedSequence.clear();
-            if (isOptedIn) currentTurn.deliveryBaseline = undefined;
           }
         });
         const advertisedCommandNames = yield* SubscriptionRef.make(
@@ -3511,103 +3500,57 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const maxTokens = flavor.getModelContextWindow?.(selection, setup);
           return maxTokens === undefined ? usage : { ...usage, maxTokens };
         });
-        const buildNativeMetadataWithDeliveryOverlay = (
+        const promptDelivery = createAcpPromptDeliveryController({
+          driver,
+          isOptedIn,
+          readPromptHistoryEpoch: flavor.readPromptHistoryEpoch,
+          activeTurn,
+          stoppedRunQuarantine,
+          runtimeRestartRequired,
+          contextUsageBySessionId,
+          nativeMetadataBySessionId,
+          providerThreadByNativeSessionId,
+          compactionMarkers,
+          events,
+          getForegroundIdleOverlay: () => foregroundIdleController?.overlayProviderThread,
+        });
+        const publishProviderThreadState = Effect.fnUntraced(function* (
           sessionId: string,
-          baseNativeMetadata: OrchestrationV2ProviderThreadNativeMetadata | null | undefined,
-        ): OrchestrationV2ProviderThreadNativeMetadata | null => {
-          const remembered = nativeMetadataBySessionId.get(sessionId);
-          if (!isOptedIn) {
-            return mergeNativeMetadata(baseNativeMetadata, remembered);
+          context: ActiveAcpTurn | null,
+        ) {
+          if (promptDelivery.shouldInterceptThreadPublish()) {
+            return yield* promptDelivery.publishProviderThreadState(sessionId);
           }
-          const base = mergeNativeMetadata(stripAcpPromptDelivery(baseNativeMetadata), remembered);
-          const delivery = promptDeliveryBySessionId.get(sessionId);
-          if (delivery == null) return base;
-          return base === null
-            ? { acpPromptDelivery: delivery }
-            : { ...base, acpPromptDelivery: delivery };
-        };
-        const emitProviderThreadWithDeliveryOverlay = (
-          sessionId: string,
-          baseProviderThread: OrchestrationV2ProviderThread,
-          options?: { readonly sessionScoped?: boolean | undefined },
-        ): OrchestrationV2ProviderThread => {
-          const withDelivery: OrchestrationV2ProviderThread = isOptedIn
-            ? {
-                ...baseProviderThread,
-                nativeMetadata: buildNativeMetadataWithDeliveryOverlay(
-                  sessionId,
-                  baseProviderThread.nativeMetadata,
-                ),
-              }
-            : baseProviderThread;
-          const providerThread =
-            foregroundIdleController === undefined
-              ? withDelivery
-              : foregroundIdleController.overlayProviderThread(sessionId, withDelivery);
-          providerThreadByNativeSessionId.set(sessionId, providerThread);
-          Queue.offerUnsafe(events, {
+          const knownProviderThread = (yield* Ref.get(providerThreadByNativeSessionId)).get(
+            sessionId,
+          );
+          if (knownProviderThread === undefined) return;
+          const now = yield* DateTime.now;
+          const providerThread: OrchestrationV2ProviderThread = {
+            ...knownProviderThread,
+            // The settled turn's snapshot is still cached as active; no turn runs now.
+            ...(context === null && knownProviderThread.status === "active"
+              ? { status: "idle" as const }
+              : {}),
+            contextUsage:
+              (yield* Ref.get(contextUsageBySessionId)).get(sessionId) ??
+              knownProviderThread.contextUsage ??
+              null,
+            nativeMetadata:
+              (yield* Ref.get(nativeMetadataBySessionId)).get(sessionId) ??
+              knownProviderThread.nativeMetadata ??
+              null,
+            updatedAt: now,
+          };
+          yield* Ref.update(providerThreadByNativeSessionId, (current) =>
+            new Map(current).set(sessionId, providerThread),
+          );
+          yield* emitProviderEvent({
             type: "provider_thread.updated",
             driver,
             providerThread,
-            ...(options?.sessionScoped === true ? { sessionScoped: true } : {}),
-          });
-          return providerThread;
-        };
-        const publishProviderThreadState = Effect.fnUntraced(function* (
-          sessionId: string,
-          publishOptions?: {
-            readonly sessionScoped?: boolean;
-            readonly status?: OrchestrationV2ProviderThread["status"];
-            readonly clearPendingBackgroundTasks?: boolean;
-          },
-        ) {
-          const now = yield* DateTime.now;
-          yield* Effect.sync(() => {
-            if (startingTurnSessionId === sessionId) {
-              deferredPublishWhileStarting = true;
-              return;
-            }
-            const live = Ref.getUnsafe(activeTurn);
-            if (
-              live !== null &&
-              live.nativeThreadId === sessionId &&
-              live.finalized &&
-              !live.threadStateFinalized
-            ) {
-              return;
-            }
-            const knownProviderThread = providerThreadByNativeSessionId.get(sessionId);
-            if (knownProviderThread === undefined) return;
-            const isIdle = live === null || live.threadStateFinalized;
-            emitProviderThreadWithDeliveryOverlay(
-              sessionId,
-              {
-                ...knownProviderThread,
-                // The settled turn's snapshot is still cached as active; no turn runs now.
-                ...(publishOptions?.status !== undefined
-                  ? { status: publishOptions.status }
-                  : isIdle && knownProviderThread.status === "active"
-                    ? { status: "idle" as const }
-                    : {}),
-                ...(publishOptions?.clearPendingBackgroundTasks === true
-                  ? { pendingBackgroundTasks: [] }
-                  : {}),
-                contextUsage:
-                  contextUsageBySessionId.get(sessionId) ??
-                  knownProviderThread.contextUsage ??
-                  null,
-                ...(isOptedIn
-                  ? {}
-                  : {
-                      nativeMetadata:
-                        nativeMetadataBySessionId.get(sessionId) ??
-                        knownProviderThread.nativeMetadata ??
-                        null,
-                    }),
-                updatedAt: now,
-              },
-              { sessionScoped: publishOptions?.sessionScoped ?? isIdle },
-            );
+            // Agents like Kimi report usage after the prompt settles, when no run receives it.
+            ...(context === null ? { sessionScoped: true } : {}),
           });
         });
         // Replayed history only records the snapshot; `ensureThread` publishes it.
@@ -3618,16 +3561,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (notification.update.sessionUpdate === "usage_update") return;
           const reportedUsage = flavor.extractContextUsage?.(notification);
           if (reportedUsage === undefined) return;
-          const previous = contextUsageBySessionId.get(notification.sessionId);
+          const previous = (yield* Ref.get(contextUsageBySessionId)).get(notification.sessionId);
           const usage = yield* withModelContextWindow(notification.sessionId, {
             ...previous,
             ...reportedUsage,
           });
           if (previous !== undefined && Equal.equals(previous, usage)) return;
-          contextUsageBySessionId.set(notification.sessionId, usage);
-          const context = Ref.getUnsafe(activeTurn);
+          yield* Ref.update(contextUsageBySessionId, (current) =>
+            new Map(current).set(notification.sessionId, usage),
+          );
+          const context = yield* Ref.get(activeTurn);
           if (context?.nativeThreadId === notification.sessionId) context.contextUsage = usage;
-          if (live) yield* publishProviderThreadState(notification.sessionId);
+          if (live) yield* publishProviderThreadState(notification.sessionId, context);
         });
         let scheduleDeferredFinalize: (context: ActiveAcpTurn) => Effect.Effect<void> = () =>
           Effect.void;
@@ -5340,8 +5285,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               now,
             });
             subagent.task = { ...subagent.task, providerThreadId: providerThread.id };
-            yield* Effect.sync(() => {
-              emitProviderThreadWithDeliveryOverlay(childSessionId, providerThread);
+            const emittedProviderThread = promptDelivery.overlayProviderThread(
+              childSessionId,
+              providerThread,
+            );
+            yield* Ref.update(providerThreadByNativeSessionId, (current) =>
+              new Map(current).set(childSessionId, emittedProviderThread),
+            );
+            yield* emitProviderEvent({
+              type: "provider_thread.updated",
+              driver,
+              providerThread: emittedProviderThread,
             });
             const buffered = context.pendingSubagentNotifications.get(childSessionId) ?? [];
             context.pendingSubagentNotifications.delete(childSessionId);
@@ -6394,7 +6348,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             };
             if (status === "completed") {
               context.contextUsage = null;
-              contextUsageBySessionId.delete(context.nativeThreadId);
+              yield* Ref.update(contextUsageBySessionId, (current) => {
+                const updated = new Map(current);
+                updated.delete(context.nativeThreadId);
+                return updated;
+              });
               // A completion projected at turn end must not swallow the agent's later real one.
               yield* markSessionCompacted(
                 context.nativeThreadId,
@@ -7504,26 +7462,28 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             );
             if (stateEvent === undefined) return;
             if (stateEvent._tag === "UsageUpdated") {
-              contextUsageBySessionId.set(notification.sessionId, stateEvent.usage);
+              yield* Ref.update(contextUsageBySessionId, (current) =>
+                new Map(current).set(notification.sessionId, stateEvent.usage),
+              );
               if (context?.nativeThreadId === notification.sessionId) {
                 context.contextUsage = stateEvent.usage;
               }
             } else {
-              const incomingMetadata = isOptedIn
-                ? stripAcpPromptDelivery(stateEvent.metadata)
-                : stateEvent.metadata;
-              const merged = mergeNativeMetadata(
-                nativeMetadataBySessionId.get(notification.sessionId),
-                incomingMetadata,
-              );
-              if (merged !== null) {
-                nativeMetadataBySessionId.set(notification.sessionId, merged);
-              }
+              const metadata = yield* Ref.modify(nativeMetadataBySessionId, (current) => {
+                const merged = promptDelivery.mergeSessionInfoMetadata(
+                  current.get(notification.sessionId),
+                  stateEvent.metadata,
+                );
+                return [
+                  merged,
+                  merged === null ? current : new Map(current).set(notification.sessionId, merged),
+                ] as const;
+              });
               if (context?.nativeThreadId === notification.sessionId) {
-                context.nativeMetadata = merged;
+                context.nativeMetadata = metadata;
               }
             }
-            yield* publishProviderThreadState(notification.sessionId);
+            yield* publishProviderThreadState(notification.sessionId, context);
             return;
           }
           if (yield* followNativeChild(notification, context)) return;
@@ -9729,8 +9689,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* Ref.set(promptInstructionStates, new Map());
             yield* Ref.set(promptRuntimeInstructions, new Map());
             yield* Ref.set(deliveredAppContext, new Map());
-            compactionMarkers.clear();
-            promptDeliveryBySessionId.clear();
+            yield* Ref.set(compactionMarkers, new Map());
+            promptDelivery.clearAll();
             yield* Ref.set(completedCompactionIds, new Set());
             yield* Ref.set(snapshot, emptySnapshotState());
             yield* failReleasedTools();
@@ -10507,7 +10467,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             !context.tools.keys().some((id) => id.startsWith("acp-compaction:"))
           ) {
             context.contextUsage = null;
-            contextUsageBySessionId.delete(context.nativeThreadId);
+            yield* Ref.update(contextUsageBySessionId, (current) => {
+              const updated = new Map(current);
+              updated.delete(context.nativeThreadId);
+              return updated;
+            });
             const nativeItemId = `${context.nativeTurnId}:compaction`;
             yield* emitProviderEvent({
               type: "turn_item.updated",
@@ -10556,20 +10520,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             threadId: context.input.threadId,
             providerTurn: turn,
           });
-          const baseline = isOptedIn ? context.deliveryBaseline : undefined;
-          const after = yield* verifyPromptDeliveryOnFinalize({
-            isOptedIn,
-            readPromptHistoryEpoch: flavor.readPromptHistoryEpoch,
-            nativeThreadId: context.nativeThreadId,
-            runtime: context.runtime,
+          const verification = yield* promptDelivery.verifyOnFinalize(
+            context,
             settledStatus,
-            interrupted: context.interrupted,
-            interruptRequested: context.interruptRequested,
             threadDisposition,
-            runtimeRestartRequired: Ref.getUnsafe(runtimeRestartRequired),
-            promptSequence: context.promptSequence,
-            baseline,
-          });
+          );
           const rootSessionId = yield* Ref.get(activeSessionId);
           const childTurnsContinue =
             settledStatus === "failed" &&
@@ -10577,87 +10532,49 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               (followsAgentWorkState &&
                 rootSessionId !== null &&
                 hasWorkingDescendant(rootSessionId)));
-          const failureItemOrdinal =
+          const terminalEvent: ProviderAdapter.ProviderAdapterV2Event =
             settledStatus === "failed"
-              ? yield* resolveItemOrdinal(context, `terminal-failure:${context.providerTurnId}`)
-              : undefined;
+              ? {
+                  type: "turn.terminal",
+                  driver,
+                  providerThreadId: context.input.providerThread.id,
+                  providerTurnId: context.providerTurnId,
+                  runOrdinal: context.input.runOrdinal,
+                  failureItemOrdinal: yield* resolveItemOrdinal(
+                    context,
+                    `terminal-failure:${context.providerTurnId}`,
+                  ),
+                  status: settledStatus,
+                  ...(childTurnsContinue ? { childTurnsContinue: true } : {}),
+                  failure: failure ?? makeProviderFailure({ class: "provider_error" }),
+                  ...(context.providerRetry === undefined
+                    ? {}
+                    : {
+                        retry: context.providerRetry.retry,
+                        retryStartedAt: context.providerRetry.startedAt,
+                      }),
+                  ...(options?.promptDropped === true ? { promptDropped: true as const } : {}),
+                  threadDisposition,
+                }
+              : {
+                  type: "turn.terminal",
+                  driver,
+                  providerThreadId: context.input.providerThread.id,
+                  providerTurnId: context.providerTurnId,
+                  runOrdinal: context.input.runOrdinal,
+                  status: settledStatus,
+                  failure: null,
+                  threadDisposition,
+                };
           const threadUpdatedAt = yield* DateTime.now;
-          yield* Effect.sync(() => {
-            if (isOptedIn) {
-              commitPromptDeliveryOnFinalize({
-                sessionId: context.nativeThreadId,
-                settledStatus,
-                interrupted: context.interrupted,
-                interruptRequested: context.interruptRequested,
-                threadDisposition,
-                runtimeRestartRequired: Ref.getUnsafe(runtimeRestartRequired),
-                promptSequence: context.promptSequence,
-                baseline,
-                currentDeliveryBaseline: context.deliveryBaseline,
-                after,
-                getCompactionMarker: (sid) => compactionMarkers.get(sid),
-                deleteCompactionMarker: (sid) => {
-                  compactionMarkers.delete(sid);
-                },
-                setStoredDelivery: (sid, delivery) => {
-                  promptDeliveryBySessionId.set(sid, delivery);
-                },
-              });
-            }
-            context.threadStateFinalized = true;
-            // A native /goal ends with the prompt that set it.
-            const goalEnded =
-              context.input.providerThread.goal != null ||
-              providerThreadByNativeSessionId.get(context.nativeThreadId)?.goal != null;
-            const latestContextUsage =
-              contextUsageBySessionId.get(context.nativeThreadId) ?? context.contextUsage;
-            context.contextUsage = latestContextUsage;
-            const updatedProviderThread: OrchestrationV2ProviderThread = {
-              ...context.input.providerThread,
-              providerSessionId: input.providerSessionId,
-              status: threadDisposition === "broken" ? "error" : "active",
-              lastRunOrdinal: context.input.runOrdinal,
-              firstRunOrdinal:
-                context.input.providerThread.firstRunOrdinal ?? context.input.runOrdinal,
-              contextUsage: latestContextUsage,
-              nativeMetadata: context.nativeMetadata,
-              ...(goalEnded ? { goal: null } : {}),
-              updatedAt: threadUpdatedAt,
-            };
-            emitProviderThreadWithDeliveryOverlay(context.nativeThreadId, updatedProviderThread);
-            Queue.offerUnsafe(
-              events,
-              settledStatus === "failed"
-                ? {
-                    type: "turn.terminal",
-                    driver,
-                    providerThreadId: context.input.providerThread.id,
-                    providerTurnId: context.providerTurnId,
-                    runOrdinal: context.input.runOrdinal,
-                    failureItemOrdinal: failureItemOrdinal!,
-                    status: settledStatus,
-                    ...(childTurnsContinue ? { childTurnsContinue: true } : {}),
-                    failure: failure ?? makeProviderFailure({ class: "provider_error" }),
-                    ...(context.providerRetry === undefined
-                      ? {}
-                      : {
-                          retry: context.providerRetry.retry,
-                          retryStartedAt: context.providerRetry.startedAt,
-                        }),
-                    ...(options?.promptDropped === true ? { promptDropped: true as const } : {}),
-                    threadDisposition,
-                  }
-                : {
-                    type: "turn.terminal",
-                    driver,
-                    providerThreadId: context.input.providerThread.id,
-                    providerTurnId: context.providerTurnId,
-                    runOrdinal: context.input.runOrdinal,
-                    status: settledStatus,
-                    failure: null,
-                    threadDisposition,
-                  },
-            );
+          yield* promptDelivery.commitFinalizedTurn({
+            context,
+            settledStatus,
+            threadDisposition,
+            verification,
+            providerSessionId: input.providerSessionId,
+            threadUpdatedAt,
+            terminalEvent,
           });
           const subagentsRequiringCarryover = [...context.subagents.values()].filter(
             acpSubagentHasPendingBackgroundWork,
@@ -10783,7 +10700,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           reconcileOutlivingSubagents,
           scheduleDeferredFinalize,
           finalizeTurn,
-          publishProviderThreadState,
+          publishProviderThreadState: promptDelivery.publishProviderThreadState,
           offerContinuationRun,
           classifyStopReasonError: stopReasonFailure,
         });
@@ -11062,10 +10979,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               flavor.sessionCarriesPullRequestLinking?.(sessionSetup.initializeResult) !== true,
           });
           if (isOptedIn && flavor.readPromptHistoryEpoch !== undefined) {
-            const readPromptHistoryEpoch = flavor.readPromptHistoryEpoch;
-            return yield* resolveOptedInPromptDeliveryParts({
-              driver,
+            return yield* promptDelivery.resolvePromptParts({
               sessionId,
+              runtime,
               messageText,
               isNativeSlashCommand,
               attachmentBlocks,
@@ -11074,18 +10990,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               appContext: turnInput.appContext,
               trimPromptText: Boolean(flavor.buildAttachmentPrompt),
               formatAppContextEntry: formatAcpAppContextEntry,
-              readPromptHistoryEpoch: (sid, mode) => readPromptHistoryEpoch(sid, mode, runtime),
-              getStoredDelivery: (sid) => promptDeliveryBySessionId.get(sid) ?? null,
-              clearStoredDelivery: (sid) => {
-                promptDeliveryBySessionId.set(sid, null);
-              },
-              getCompactionMarker: (sid) => compactionMarkers.get(sid),
             });
           }
           // Read delivery state after the awaits above, so a compaction that lands
           // while the prompt is prepared still resends the notes in this prompt.
           const previousInstructionState = (yield* Ref.get(promptInstructionStates)).get(sessionId);
-          const compactionMarker = compactionMarkers.get(sessionId);
+          const compactionMarker = (yield* Ref.get(compactionMarkers)).get(sessionId);
           const deliveredContext = (yield* Ref.get(deliveredAppContext)).get(sessionId);
           const appContextEntries = unsentAcpAppContext(
             turnInput.appContext,
@@ -11156,7 +11066,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           yield* Ref.set(promptInstructionStates, new Map());
           yield* Ref.set(promptRuntimeInstructions, new Map());
           yield* Ref.set(deliveredAppContext, new Map());
-          compactionMarkers.clear();
+          yield* Ref.set(compactionMarkers, new Map());
           yield* Ref.set(completedCompactionIds, new Set());
           yield* Ref.set(snapshot, emptySnapshotState());
           yield* continuationPermit.withPermit(Ref.set(lastTurnRoute, null));
@@ -11170,7 +11080,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           readonly sequence: number;
         }) {
           if (input.entries.length === 0) return;
-          if (compactionMarkers.get(input.context.nativeThreadId) !== input.compactionMarker) {
+          if (
+            (yield* Ref.get(compactionMarkers)).get(input.context.nativeThreadId) !==
+            input.compactionMarker
+          ) {
             return;
           }
           const freshEntries = input.entries.filter(
@@ -11260,7 +11173,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       result.stopReason === "refusal" ||
                       result.stopReason === "error"
                     ) {
-                      context.deliveryBaseline = undefined;
+                      promptDelivery.invalidateTurnBaseline(context);
                     }
                   } else if (
                     result.stopReason !== "cancelled" &&
@@ -11295,15 +11208,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     } else {
                       rollbackOfferedAppContext();
                     }
-                    if (promptParts?.instructionState !== undefined) {
+                    yield* Ref.update(compactionMarkers, (current) => {
+                      if (promptParts?.instructionState === undefined) return current;
                       const observedMarker = promptParts.compactionMarker;
                       if (
-                        observedMarker !== undefined &&
-                        compactionMarkers.get(context.nativeThreadId) === observedMarker
+                        observedMarker === undefined ||
+                        current.get(context.nativeThreadId) !== observedMarker
                       ) {
-                        compactionMarkers.delete(context.nativeThreadId);
+                        return current;
                       }
-                    }
+                      const updated = new Map(current);
+                      updated.delete(context.nativeThreadId);
+                      return updated;
+                    });
                   } else {
                     rollbackOfferedAppContext();
                   }
@@ -11322,8 +11239,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       : outcome === "completed"
                         ? undefined
                         : outcome;
-                  if (isOptedIn && hiddenFailure !== undefined) {
-                    context.deliveryBaseline = undefined;
+                  if (hiddenFailure !== undefined) {
+                    promptDelivery.invalidateTurnBaseline(context);
                   }
                   const resumeWith = hiddenFailure?.resumeWith;
                   if (
@@ -11442,7 +11359,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 settle.generation,
                 Effect.gen(function* () {
                   if (rollover?.interceptPrompt(context, sequence)) return;
-                  if (isOptedIn) context.deliveryBaseline = undefined;
+                  promptDelivery.invalidateTurnBaseline(context);
                   rollbackOfferedAppContext();
                   if (context.finalized || superseded()) return;
                   const error = Cause.findError(cause);
@@ -11522,11 +11439,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           onTurnRuntimeReady: flavor.onTurnRuntimeReady,
           watchPromptOutcome: flavor.watchPromptOutcome,
           promptFailure: flavor.promptFailure,
-          clearPromptDelivery: (c) => {
-            if (!isOptedIn) return;
-            c.deliveryBaseline = undefined;
-            promptDeliveryBySessionId.set(c.nativeThreadId, null);
-          },
+          clearPromptDelivery: (c) => promptDelivery.clearTurnDelivery(c),
           isBlockingTool: (tool) =>
             acpCompletedTurnShouldTerminalizeTool(tool, { ...flavor, extractSubagentUpdate }) ||
             toolStatus(tool.status) === "waiting",
@@ -11561,8 +11474,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             // load/resume can invoke client methods; install the incoming policy before activation.
             latestRuntimePolicy = turnInput.runtimePolicy;
             const requestedSessionId = yield* nativeThreadId(driver, turnInput.providerThread);
-            startingTurnSessionId = requestedSessionId;
-            deferredPublishWhileStarting = false;
+            promptDelivery.beginStartingTurn(requestedSessionId);
             const consumedPendingWakeFailure = yield* (
               foregroundIdleController?.consumePendingWakeFailureForTurnStart(
                 requestedSessionId,
@@ -11579,28 +11491,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 providerSessionId: input.providerSessionId,
                 driver,
                 deriveProviderTurnId,
-                resolveInitialMetadata: (sid, threadMetadata) => {
-                  const base = isOptedIn
-                    ? stripAcpPromptDelivery(threadMetadata)
-                    : (threadMetadata ?? null);
-                  const merged = mergeNativeMetadata(base, nativeMetadataBySessionId.get(sid));
-                  if (merged !== null) nativeMetadataBySessionId.set(sid, merged);
-                  return merged;
-                },
+                resolveInitialMetadata: (sid, threadMetadata) =>
+                  promptDelivery.resolveInitialMetadataSync(sid, threadMetadata),
                 resolveContextUsage: (sid, fallback) =>
-                  contextUsageBySessionId.get(sid) ?? fallback ?? null,
+                  Ref.getUnsafe(contextUsageBySessionId).get(sid) ?? fallback ?? null,
                 publishStartedTurn: (created, activeProviderThread) => {
-                  startingTurnSessionId = null;
-                  deferredPublishWhileStarting = false;
-                  activeTurn.ref.current = created;
-                  stoppedRunQuarantine.ref.current = false;
-                  Queue.offerUnsafe(events, {
-                    type: "provider_turn.updated",
-                    driver,
+                  promptDelivery.publishSyntheticStartedTurnSync({
+                    sessionId: requestedSessionId,
                     threadId: turnInput.threadId,
-                    providerTurn: providerTurnPayload(created, "running", null),
+                    created,
+                    runningTurn: providerTurnPayload(created, "running", null),
+                    activeProviderThread,
                   });
-                  emitProviderThreadWithDeliveryOverlay(requestedSessionId, activeProviderThread);
                 },
               });
               return;
@@ -11705,19 +11607,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 ),
               );
             }
-            if (isOptedIn && !promptDeliveryBySessionId.has(requestedSessionId)) {
-              if (
-                turnInput.providerThread.status !== "error" &&
-                turnInput.providerThread.nativeMetadata?.acpPromptDelivery !== undefined
-              ) {
-                promptDeliveryBySessionId.set(
-                  requestedSessionId,
-                  turnInput.providerThread.nativeMetadata.acpPromptDelivery,
-                );
-              } else if (turnInput.providerThread.status === "error") {
-                promptDeliveryBySessionId.set(requestedSessionId, null);
-              }
-            }
+            promptDelivery.seedFromThread(requestedSessionId, turnInput.providerThread);
             yield* Ref.set(lastTurnRoute, {
               threadId: turnInput.threadId,
               providerThreadId: turnInput.providerThread.id,
@@ -11767,16 +11657,95 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const promptWireSettled = yield* Deferred.make<void, never>();
             const promptDispatched = yield* Deferred.make<void, never>();
             const promptStarted = yield* Deferred.make<void, never>();
-            const foregroundIdle = yield* Deferred.make<void>();
-            const protocolVersion = (yield* Ref.get(activeSessionSetup))?.initializeResult
-              .protocolVersion;
-            const deliveredAppContextSnapshot = isOptedIn
-              ? undefined
-              : (yield* Ref.get(deliveredAppContext)).get(requestedSessionId);
+            const context: ActiveAcpTurn = {
+              input: turnInput,
+              runtime,
+              providerTurnId,
+              nativeThreadId: requestedSessionId,
+              nativeTurnId,
+              startedAt,
+              completed,
+              itemOrdinals: new Map(),
+              outgoingPrompt:
+                (yield* Ref.get(activeSessionSetup))?.initializeResult.protocolVersion === 2
+                  ? promptParts?.prompt
+                  : undefined,
+              appContextOffered:
+                !isOptedIn &&
+                promptParts !== null &&
+                promptParts.appContextEntries.length > 0 &&
+                (yield* Ref.get(compactionMarkers)).get(requestedSessionId) ===
+                  promptParts.compactionMarker
+                  ? mergeAcpAppContext(
+                      (yield* Ref.get(deliveredAppContext)).get(requestedSessionId),
+                      promptParts.appContextEntries,
+                    )
+                  : undefined,
+              appContextCommittedSequence: new Map(),
+              appContextSequence: 0,
+              user: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
+              assistant: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
+              reasoning: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
+              closingAssistantSegments: [],
+              contextUsage: null,
+              nativeMetadata: null,
+              tools: new Map(),
+              claimedToolResults: new Map(),
+              recoveredImageChars: 0,
+              drainedToolResultKeys: new Set(),
+              blockedInputRecoveryKeys: new Set(),
+              attemptedInputRecoveryKeys: new Set(),
+              stoppedToolCallIds: new Set(),
+              toolUpdatesSkipped: new Map(),
+              toolStartedAt: new Map(),
+              subagents: new Map(),
+              subagentsBySessionId: new Map(),
+              pendingSubagentNotifications: new Map(),
+              toolCallIdsByBackgroundTaskId: new Map(),
+              backgroundCommands: new Map(),
+              persistentBackgroundTaskIds: new Set(),
+              unawaitedToolCallIds: new Set(),
+              awaitingBackgroundHydration: new Set(),
+              pendingInjectedReport: new Set(),
+              earlyInjectedReportObserved: false,
+              plans: new Map(),
+              interrupted: false,
+              interruptRequested: false,
+              finalized: false,
+              finalizedStatus: null,
+              promptSettled: false,
+              promptSettledStatus: null,
+              workAccepted: false,
+              promptWireSettled,
+              promptDispatched,
+              foregroundIdle: yield* Deferred.make<void>(),
+              promptSequence: 0,
+              outcomeResumed: false,
+              promptSentAt: null,
+              promptStarted,
+              promptUsage: undefined,
+              backgroundFinalizeGeneration: 0,
+              replyOpen: false,
+              nativePromptId: undefined,
+              lastProgressAt: 0,
+              inactivityWatchdog: undefined,
+              inactivityOutcomeCheck: undefined,
+              turnOutcomeCheck: undefined,
+            };
             const carryover = yield* Ref.getAndSet(carryoverSubagents, null);
             let rehydratedCarryoverSubagents: ReadonlyArray<ActiveAcpSubagent> = [];
             if (carryover !== null && carryover.sessionId === requestedSessionId) {
               rehydratedCarryoverSubagents = carryover.subagents;
+              for (const subagent of carryover.subagents) {
+                subagent.runtime = runtime;
+                const nativeId = subagent.task.nativeTaskRef?.nativeId ?? null;
+                if (nativeId !== null) {
+                  context.subagents.set(nativeId, subagent);
+                }
+                if (subagent.childSessionId !== null) {
+                  context.subagentsBySessionId.set(subagent.childSessionId, subagent);
+                }
+              }
             } else if (carryover !== null) {
               yield* Effect.forEach(carryover.subagents, stopSubagentTranscriptFollower, {
                 discard: true,
@@ -11787,128 +11756,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               (yield* readCapabilities).turns.supportsNativeGoals === true
                 ? parseGoalCommand(turnInput.message)
                 : null;
-            const context = yield* Effect.sync(() => {
-              const turnBaseNativeMetadata = isOptedIn
-                ? stripAcpPromptDelivery(turnInput.providerThread.nativeMetadata)
-                : (turnInput.providerThread.nativeMetadata ?? null);
-              const rememberedNativeMetadata = nativeMetadataBySessionId.get(requestedSessionId);
-              const initialNativeMetadata = mergeNativeMetadata(
-                turnBaseNativeMetadata,
-                rememberedNativeMetadata,
-              );
-              if (initialNativeMetadata !== null) {
-                nativeMetadataBySessionId.set(requestedSessionId, initialNativeMetadata);
-              }
-              const latestContextUsage =
-                contextUsageBySessionId.get(requestedSessionId) ??
-                turnInput.providerThread.contextUsage ??
-                null;
-              const created: ActiveAcpTurn = {
-                input: turnInput,
-                runtime,
-                providerTurnId,
-                nativeThreadId: requestedSessionId,
-                nativeTurnId,
-                startedAt,
-                completed,
-                itemOrdinals: new Map(),
-                outgoingPrompt: protocolVersion === 2 ? promptParts?.prompt : undefined,
-                appContextOffered:
-                  !isOptedIn &&
-                  promptParts !== null &&
-                  promptParts.appContextEntries.length > 0 &&
-                  compactionMarkers.get(requestedSessionId) === promptParts.compactionMarker
-                    ? mergeAcpAppContext(deliveredAppContextSnapshot, promptParts.appContextEntries)
-                    : undefined,
-                appContextCommittedSequence: new Map(),
-                appContextSequence: 0,
-                user: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
-                assistant: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
-                reasoning: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
-                closingAssistantSegments: [],
-                contextUsage: latestContextUsage,
-                nativeMetadata: initialNativeMetadata,
-                tools: new Map(),
-                claimedToolResults: new Map(),
-                recoveredImageChars: 0,
-                drainedToolResultKeys: new Set(),
-                blockedInputRecoveryKeys: new Set(),
-                attemptedInputRecoveryKeys: new Set(),
-                stoppedToolCallIds: new Set(),
-                toolUpdatesSkipped: new Map(),
-                toolStartedAt: new Map(),
-                subagents: new Map(),
-                subagentsBySessionId: new Map(),
-                pendingSubagentNotifications: new Map(),
-                toolCallIdsByBackgroundTaskId: new Map(),
-                backgroundCommands: new Map(),
-                persistentBackgroundTaskIds: new Set(),
-                unawaitedToolCallIds: new Set(),
-                awaitingBackgroundHydration: new Set(),
-                pendingInjectedReport: new Set(),
-                earlyInjectedReportObserved: false,
-                plans: new Map(),
-                interrupted: false,
-                interruptRequested: false,
-                finalized: false,
-                threadStateFinalized: false,
-                finalizedStatus: null,
-                deliveryBaseline: promptParts?.deliveryBaseline,
-                promptSettled: false,
-                promptSettledStatus: null,
-                workAccepted: false,
-                promptWireSettled,
-                promptDispatched,
-                foregroundIdle,
-                promptSequence: 0,
-                outcomeResumed: false,
-                promptSentAt: null,
-                promptStarted,
-                promptUsage: undefined,
-                backgroundFinalizeGeneration: 0,
-                replyOpen: false,
-                nativePromptId: undefined,
-                lastProgressAt: 0,
-                inactivityWatchdog: undefined,
-                inactivityOutcomeCheck: undefined,
-                turnOutcomeCheck: undefined,
-              };
-              for (const subagent of rehydratedCarryoverSubagents) {
-                subagent.runtime = runtime;
-                const nativeId = subagent.task.nativeTaskRef?.nativeId ?? null;
-                if (nativeId !== null) {
-                  created.subagents.set(nativeId, subagent);
-                }
-                if (subagent.childSessionId !== null) {
-                  created.subagentsBySessionId.set(subagent.childSessionId, subagent);
-                }
-              }
-              startingTurnSessionId = null;
-              deferredPublishWhileStarting = false;
-              activeTurn.ref.current = created;
-              stoppedRunQuarantine.ref.current = false;
-              const runningTurn = providerTurnPayload(created, "running", null);
-              Queue.offerUnsafe(events, {
-                type: "provider_turn.updated",
-                driver,
-                threadId: turnInput.threadId,
-                providerTurn: runningTurn,
-              });
-              const activeProviderThread: OrchestrationV2ProviderThread = {
-                ...turnInput.providerThread,
-                providerSessionId: input.providerSessionId,
-                status: "active",
-                contextUsage: latestContextUsage,
-                nativeMetadata: initialNativeMetadata,
-                ...(goalCommand?.type === "set"
-                  ? { goal: { objective: goalCommand.objective, status: "active" as const } }
-                  : turnInput.providerThread.goal == null
-                    ? {}
-                    : { goal: null }),
-                updatedAt: startedAt,
-              };
-              emitProviderThreadWithDeliveryOverlay(requestedSessionId, activeProviderThread);
-              return created;
+            yield* promptDelivery.commitStartedTurn({
+              context,
+              sessionId: requestedSessionId,
+              providerSessionId: input.providerSessionId,
+              startedAt,
+              goalCommand,
+              deliveryBaseline: promptParts?.deliveryBaseline,
+              runningTurnPayload: () => providerTurnPayload(context, "running", null),
             });
             if (preparedUserTurn?.earlyFailure != null) {
               yield* finalizeTurn(context, "failed", preparedUserTurn.earlyFailure.failure, {
@@ -12110,16 +11965,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           },
           (effect, turnInput) =>
             effect.pipe(
-              Effect.ensuring(
-                Effect.suspend(() => {
-                  const sid = startingTurnSessionId;
-                  if (sid === null) return Effect.void;
-                  const shouldFlush = deferredPublishWhileStarting;
-                  startingTurnSessionId = null;
-                  deferredPublishWhileStarting = false;
-                  return shouldFlush ? publishProviderThreadState(sid) : Effect.void;
-                }),
-              ),
+              Effect.ensuring(promptDelivery.finishStartingTurn()),
               Effect.mapError(
                 (cause) =>
                   new ProviderAdapter.ProviderAdapterTurnStartError({
@@ -12170,10 +12016,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   detail: `Provider turn ${turnInput.providerTurnId} is not active and cannot be steered.`,
                 });
               }
-              if (isOptedIn) {
-                context.deliveryBaseline = undefined;
-                promptDeliveryBySessionId.set(context.nativeThreadId, null);
-              }
+              promptDelivery.clearTurnDelivery(context);
               const generation = yield* Ref.get(runtimeCallbackGeneration);
               const checkPromptOutcome =
                 flavor.watchPromptOutcome === undefined
@@ -12213,12 +12056,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       }
                     | undefined;
                   if (isOptedIn) {
-                    context.deliveryBaseline = undefined;
-                    promptDeliveryBySessionId.set(context.nativeThreadId, null);
+                    promptDelivery.clearTurnDelivery(context);
                     appContextEntries = isNativeSlashCommand ? [] : (turnInput.appContext ?? []);
                     steerAppContext = undefined;
                   } else {
-                    const compactionMarker = compactionMarkers.get(context.nativeThreadId);
+                    const compactionMarker = (yield* Ref.get(compactionMarkers)).get(
+                      context.nativeThreadId,
+                    );
                     const seenAppContext =
                       context.appContextOffered ??
                       (yield* Ref.get(deliveredAppContext)).get(context.nativeThreadId);
@@ -12571,19 +12415,23 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     ...(itemIdentityVersion === undefined ? {} : { itemIdentityVersion }),
                     now,
                   });
-                  const replayedUsage = contextUsageBySessionId.get(sessionId);
+                  const replayedUsage = (yield* Ref.get(contextUsageBySessionId)).get(sessionId);
                   const contextUsage =
                     replayedUsage === undefined
                       ? null
                       : yield* withModelContextWindow(sessionId, replayedUsage);
                   if (contextUsage !== null) {
-                    contextUsageBySessionId.set(sessionId, contextUsage);
+                    yield* Ref.update(contextUsageBySessionId, (current) =>
+                      new Map(current).set(sessionId, contextUsage),
+                    );
                   }
                   const providerThread =
                     threadInput.forceNewNativeThread && threadInput.existingProviderThread
                       ? { ...created, id: threadInput.existingProviderThread.id }
                       : { ...created, contextUsage };
-                  providerThreadByNativeSessionId.set(sessionId, providerThread);
+                  yield* Ref.update(providerThreadByNativeSessionId, (current) =>
+                    new Map(current).set(sessionId, providerThread),
+                  );
                   return providerThread;
                 }),
               );
@@ -12711,10 +12559,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   detail: `Provider turn ${turnInput.providerTurnId} is not active and cannot be steered.`,
                 });
               }
-              if (isOptedIn) {
-                context.deliveryBaseline = undefined;
-                promptDeliveryBySessionId.set(context.nativeThreadId, null);
-              }
+              promptDelivery.clearTurnDelivery(context);
               // An agent that drops an early cancel drops an early steer too.
               const startHold = flavor.cancelAfterPromptStarts;
               if (startHold !== undefined) {
@@ -12730,7 +12575,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               });
               const images = yield* imageAttachmentBlocks(turnInput.message.attachments);
               const isNativeSlashCommand = turnInput.message.text.trimStart().startsWith("/");
-              const compactionMarker = compactionMarkers.get(context.nativeThreadId);
+              const compactionMarker = (yield* Ref.get(compactionMarkers)).get(
+                context.nativeThreadId,
+              );
               const seenAppContext = isOptedIn
                 ? undefined
                 : (context.appContextOffered ??
@@ -12779,7 +12626,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 steerConfirmed &&
                 appContextEntries.length > 0 &&
                 !context.interrupted &&
-                compactionMarkers.get(context.nativeThreadId) === compactionMarker
+                (yield* Ref.get(compactionMarkers)).get(context.nativeThreadId) === compactionMarker
               ) {
                 context.appContextOffered = mergeAcpAppContext(
                   context.appContextOffered ??
@@ -12861,10 +12708,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   if (live?.providerTurnId === turnInput.providerTurnId) {
                     live.interruptRequested = true;
                     rollover?.abortActiveRollover(turnInput.providerTurnId);
-                    if (isOptedIn && !live.threadStateFinalized) {
-                      live.deliveryBaseline = undefined;
-                      promptDeliveryBySessionId.set(live.nativeThreadId, null);
-                    }
+                    promptDelivery.onInterruptRequested(live);
                   }
                   yield* restore(runtimeTransitionPermit.take(1));
                   // Stop's caller times out on this call. The transition runs in its own fiber so
@@ -13466,7 +13310,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     },
                     now,
                   });
-                  providerThreadByNativeSessionId.set(forked.sessionId, providerThread);
+                  yield* Ref.update(providerThreadByNativeSessionId, (current) =>
+                    new Map(current).set(forked.sessionId, providerThread),
+                  );
                   return providerThread;
                 }),
               );

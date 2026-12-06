@@ -1600,9 +1600,7 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
           interrupted: false,
           interruptRequested: false,
           finalized: false,
-          threadStateFinalized: false,
           finalizedStatus: null,
-          deliveryBaseline: undefined,
           promptSettled: false,
           promptSettledStatus: null,
           workAccepted: false,
@@ -1812,7 +1810,9 @@ export interface AcpForegroundIdleAdapterControllerInput<
   readonly detachedUnawaitedTools: Ref.Ref<ReadonlyMap<string, Turn>>;
   readonly carryoverSubagents: Ref.Ref<Carryover | null>;
   readonly idleOutlivingSubagents: ReadonlyMap<string, ReadonlyMap<string, Subagent>>;
-  readonly nativeMetadataBySessionId: Map<string, OrchestrationV2ProviderThreadNativeMetadata>;
+  readonly nativeMetadataBySessionId: Ref.Ref<
+    Map<string, OrchestrationV2ProviderThreadNativeMetadata>
+  >;
   readonly toolOutlivesPrompt?: ((tool: AcpToolCallState) => boolean) | undefined;
   readonly toolDaemonOutlivesPrompt?: ((tool: AcpToolCallState) => boolean) | undefined;
   readonly promptFailure?: ((cause: unknown) => OrchestrationV2ProviderFailure) | undefined;
@@ -1943,11 +1943,14 @@ export function createAcpForegroundIdleAdapterController<
       }
     }),
     clearPersistedPendingWakeFailureInCache: (sessionId) => {
-      const cached = input.nativeMetadataBySessionId.get(sessionId);
+      const current = Ref.getUnsafe(input.nativeMetadataBySessionId);
+      const cached = current.get(sessionId);
       if (cached !== undefined) {
         const stripped = stripPendingWakeFailureMetadata(cached);
-        if (stripped === null) input.nativeMetadataBySessionId.delete(sessionId);
-        else input.nativeMetadataBySessionId.set(sessionId, stripped);
+        const updated = new Map(current);
+        if (stripped === null) updated.delete(sessionId);
+        else updated.set(sessionId, stripped);
+        input.nativeMetadataBySessionId.ref.current = updated;
       }
     },
     classifyPromptError: (cause) =>
