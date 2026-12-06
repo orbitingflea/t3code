@@ -1,18 +1,172 @@
-import { EnvironmentId, ProviderDriverKind, UsageLimitSourceId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+  UsageLimitSourceId,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { collectLimitAccounts } from "../usageLimits.ts";
 import { collectLimitNotices } from "../usageLimitsCopy.ts";
 
+const checkedAt = "2026-09-03T11:00:00.000Z";
+const claude = ProviderDriverKind.make("claudeAgent");
+const codex = ProviderDriverKind.make("codex");
+const window = {
+  id: "five_hour",
+  kind: "session",
+  label: "Session",
+  usedPercent: 40,
+  windowDurationMins: 300,
+  resetsAt: "2026-09-03T14:00:00.000Z",
+} as const;
+
+function provider(overrides: Partial<ServerProvider>): ServerProvider {
+  return {
+    instanceId: ProviderInstanceId.make("codex"),
+    driver: codex,
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt,
+    models: [],
+    slashCommands: [],
+    skills: [],
+    ...overrides,
+  };
+}
+
+const source = {
+  id: UsageLimitSourceId.make("hub"),
+  kind: "cliproxy" as const,
+  label: "hub",
+  checkedAt,
+};
+
+const laptop = { entry: { target: { label: "Laptop" } } };
+
 describe("usage source account labels", () => {
+  it("names hub accounts by their label over the native instance name, else as upstream", () => {
+    const hubAccount = (id: string, driver: typeof claude, email: string, label?: string) => ({
+      id,
+      driver,
+      email,
+      ...(label ? { label } : {}),
+      ...(driver === codex ? { workspaceId: "ws" } : {}),
+      usageLimits: { checkedAt, windows: [window] },
+    });
+    const input = new Map([
+      [
+        EnvironmentId.make("env-a"),
+        {
+          ...laptop,
+          serverConfig: {
+            providers: [
+              provider({
+                driver: claude,
+                instanceId: ProviderInstanceId.make("claudeAgent"),
+                displayName: "Claude",
+                auth: { status: "authenticated", email: "a@example.com" },
+                usageLimits: { checkedAt, windows: [window] },
+              }),
+              provider({
+                displayName: "Codex",
+                auth: { status: "authenticated", email: "a@example.com", workspaceId: "ws" },
+                usageLimits: { checkedAt, windows: [window] },
+              }),
+            ],
+            usageLimitSources: [
+              {
+                ...source,
+                accounts: [
+                  hubAccount("work", claude, "a@example.com", "Work"),
+                  hubAccount("team", claude, "b@example.com", "Team"),
+                  hubAccount("work", codex, "a@example.com"),
+                  hubAccount("claude-c@example.com.json", claude, "c@example.com"),
+                  hubAccount("personal", claude, "d@example.com"),
+                  hubAccount("named", claude, "e@example.com", "Claude"),
+                ],
+              },
+              {
+                ...source,
+                id: UsageLimitSourceId.make("hub-2"),
+                accounts: [hubAccount("named", claude, "e@example.com")],
+              },
+            ],
+          },
+        },
+      ],
+    ]);
+    expect(
+      collectLimitAccounts(input).map((account) => [account.driver, account.displayName]),
+    ).toEqual([
+      ["claudeAgent", "Work"],
+      ["codex", null],
+      ["claudeAgent", "Team"],
+      ["claudeAgent", null],
+      ["claudeAgent", null],
+      ["claudeAgent", "Claude"],
+    ]);
+  });
+
+  it("lets a later hub label override an earlier label or a custom native name", () => {
+    const hubAccount = (id: string, email: string, label?: string) => ({
+      id,
+      driver: claude,
+      email,
+      ...(label ? { label } : {}),
+      usageLimits: { checkedAt, windows: [window] },
+    });
+    const input = new Map([
+      [
+        EnvironmentId.make("env-a"),
+        {
+          ...laptop,
+          serverConfig: {
+            providers: [
+              provider({
+                driver: claude,
+                instanceId: ProviderInstanceId.make("claudeAgent"),
+                displayName: "Custom Native",
+                auth: { status: "authenticated", email: "a@example.com" },
+                usageLimits: { checkedAt, windows: [window] },
+              }),
+            ],
+            usageLimitSources: [
+              {
+                ...source,
+                accounts: [hubAccount("first", "a@example.com", "First")],
+              },
+              {
+                ...source,
+                id: UsageLimitSourceId.make("hub-2"),
+                accounts: [hubAccount("second", "a@example.com", "Second")],
+              },
+              {
+                ...source,
+                id: UsageLimitSourceId.make("hub-3"),
+                accounts: [hubAccount("third", "a@example.com")],
+              },
+            ],
+          },
+        },
+      ],
+    ]);
+    expect(collectLimitAccounts(input).map((account) => account.displayName)).toEqual(["Second"]);
+  });
+
   it("names a failed hub account's notice by its label, as its row", () => {
     const failed = (id: string, workspaceId: string, label: string) => ({
       id,
-      driver: ProviderDriverKind.make("codex"),
+      driver: codex,
       email: "a@example.com",
       label,
       workspaceId,
       usageLimits: {
-        checkedAt: "2026-09-03T11:00:00.000Z",
+        checkedAt,
         windows: [],
         unavailable: { reason: "probeFailed" as const, message: "HTTP 429." },
       },
@@ -21,15 +175,12 @@ describe("usage source account labels", () => {
       [
         EnvironmentId.make("env-a"),
         {
-          entry: { target: { label: "Laptop" } },
+          ...laptop,
           serverConfig: {
             providers: [],
             usageLimitSources: [
               {
-                id: UsageLimitSourceId.make("hub"),
-                kind: "cliproxy" as const,
-                label: "hub",
-                checkedAt: "2026-09-03T11:00:00.000Z",
+                ...source,
                 accounts: [failed("work", "ws-1", "Work"), failed("home", "ws-2", "Home")],
               },
             ],

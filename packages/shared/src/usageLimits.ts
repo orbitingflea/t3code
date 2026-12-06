@@ -25,6 +25,7 @@ import {
   filterAntigravityHubAccount,
   sortAntigravityDisplayWindows,
 } from "./fork/antigravityUsageLimits.ts";
+import { createUsageSourceLabels } from "./fork/usageSourceLabel.ts";
 
 export { filterAntigravityHubAccount };
 
@@ -350,10 +351,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
   const creditSources = new Map<string, LimitAccount>();
   const hubRedeems = new Map<string, LimitAccount>();
   const planSources = new Map<string, LimitAccount>();
-  const labeledKeys = new Set<string>();
-  const merge = (key: string, next: LimitAccount, labeled = false) => {
-    const keptLabel = !labeled && labeledKeys.has(key);
-    if (labeled) labeledKeys.add(key);
+  const merge = (key: string, next: LimitAccount) => {
     // Prefer hub redemption to clear its routing cooldown too; displayed balance still follows the freshest read.
     const previousHub = hubRedeems.get(key);
     if (
@@ -401,14 +399,11 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     const displayName = previous.displayName ?? next.displayName;
     accounts.set(key, {
       ...previous,
-      displayName: labeled
-        ? next.displayName
-        : keptLabel
-          ? previous.displayName
-          : hubEmail &&
-              displayName?.toLowerCase() === PROVIDER_DISPLAY_NAMES[previous.driver]?.toLowerCase()
-            ? null
-            : displayName,
+      displayName:
+        hubEmail &&
+        displayName?.toLowerCase() === PROVIDER_DISPLAY_NAMES[previous.driver]?.toLowerCase()
+          ? null
+          : displayName,
       email: previous.email ?? next.email,
       plan: planSources.get(key)?.plan ?? previous.plan ?? next.plan,
       accentColor: previous.accentColor ?? next.accentColor,
@@ -445,6 +440,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     }
   }
   const labelEnvironment = presentations.size > 1;
+  const hubLabels = createUsageSourceLabels();
   for (const [environmentId, presentation] of presentations) {
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
       const sourceLabel = labelEnvironment
@@ -456,35 +452,33 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         // A resolved account already has an identity; its public key must stay distinct from others'.
         const hub = resolved ? `${environmentId}:${source.id}` : hubIdentity(environmentId, source);
         const key = `${hub}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
-        merge(
-          hubRowKey(resolveKey, environmentId, source, account),
-          {
-            key,
-            driver: account.driver,
-            displayName: account.label ?? (account.email ? null : hubAccountName(account)),
-            email: account.email,
-            plan: account.plan,
-            accentColor: undefined,
-            environments: [],
-            sourceLabel,
-            redeem: account.usageLimits.resetCredits?.nextCreditId
-              ? {
-                  environmentId,
-                  input: {
-                    sourceId: source.id,
-                    accountId: account.id,
-                    creditId: account.usageLimits.resetCredits.nextCreditId,
-                  },
-                }
-              : null,
-            limits: account.usageLimits,
-          },
-          account.label !== undefined,
-        );
+        const rowKey = hubRowKey(resolveKey, environmentId, source, account);
+        hubLabels.record(rowKey, account.label);
+        merge(rowKey, {
+          key,
+          driver: account.driver,
+          displayName: account.email ? null : hubAccountName(account),
+          email: account.email,
+          plan: account.plan,
+          accentColor: undefined,
+          environments: [],
+          sourceLabel,
+          redeem: account.usageLimits.resetCredits?.nextCreditId
+            ? {
+                environmentId,
+                input: {
+                  sourceId: source.id,
+                  accountId: account.id,
+                  creditId: account.usageLimits.resetCredits.nextCreditId,
+                },
+              }
+            : null,
+          limits: account.usageLimits,
+        });
       }
     }
   }
-  return [...accounts.values()];
+  return hubLabels.apply(accounts);
 }
 
 /** Hub accounts whose read failed and that no other report shows as a row, with their names. */
