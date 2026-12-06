@@ -1,6 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
-import { UsageLimitSourceError } from "@t3tools/contracts";
+import {
+  IsoDateTime,
+  type ServerProviderUsageLimits,
+  UsageLimitSourceError,
+} from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -9,7 +13,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 
 import { makeCliproxyApi } from "../../usage/cliproxyApi.ts";
-import { managementTimeout } from "./claudeHub.ts";
+import { managementTimeout, withClaudeUsageAnswer } from "./claudeHub.ts";
 
 const config = {
   kind: "cliproxy",
@@ -129,6 +133,58 @@ describe("Claude through a CLIProxyAPI hub", () => {
         "https://api.anthropic.com/api/oauth/usage?cedar_ember=1",
       );
     }),
+  );
+
+  it.effect(
+    "decodes only cedar_ember in withClaudeUsageAnswer and shares rate-limit decoding",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-10-31T12:00:00Z"));
+        const enriched = yield* withClaudeUsageAnswer(
+          JSON.stringify({
+            five_hour: { utilization: "unexpected-future-shape" },
+            cedar_ember: {
+              eligible: true,
+              next_grant_id: "grant_a",
+              grants: [{ id: "grant_a", resets_left: 1, usable_now: true }],
+            },
+          }),
+          {
+            usageLimits: {
+              checkedAt: IsoDateTime.make("2026-10-31T12:00:00.000Z"),
+              windows: [],
+            } as ServerProviderUsageLimits,
+          },
+        );
+        expect(enriched.usageLimits.resetCredits?.nextCreditId).toBe("grant_a");
+
+        const test = fixture({
+          accounts: [claude],
+          upstream: () => ({
+            status: 200,
+            body: {
+              five_hour: { utilization: 15, resets_at: "2099-01-01T00:00:00Z" },
+              seven_day: { utilization: 40, resets_at: null },
+              limits: [
+                {
+                  kind: "weekly_scoped",
+                  percent: 25,
+                  resets_at: "2099-01-02T00:00:00Z",
+                  scope: { model: { display_name: "Opus" } },
+                },
+              ],
+            },
+          }),
+        });
+        const loginUsage = yield* (yield* test.api).claude.usage(config, claude);
+        expect(loginUsage.response.rate_limits.model_scoped).toEqual([
+          {
+            display_name: "Opus",
+            utilization: 25,
+            resets_at: "2099-01-02T00:00:00Z",
+          },
+        ]);
+      }),
   );
 
   it.effect("keeps the time of a reading the hub served from its cache", () =>
