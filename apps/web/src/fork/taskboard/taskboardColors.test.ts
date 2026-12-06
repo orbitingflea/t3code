@@ -167,6 +167,64 @@ describe("reconcileAutoProjectColors and resolveProjectColors", () => {
     expect(settle(activeOnly, {}, auto, false).auto).toEqual({});
   });
 
+  it("reclaims slots from absent projects during active-only snapshots when all hues are full", () => {
+    const absentAuto: AutoProjectColors = Object.fromEntries(
+      Array.from({ length: PROJECT_PALETTE.length }, (_, slot) => [`absent-${slot}`, slot]),
+    );
+    const activeTasks = [
+      ...repeat(3, "active-top", "in_progress"),
+      ...repeat(2, "active-next", "blocked"),
+      makeTask(["quiet-new"], "todo"),
+    ];
+
+    const reclaimed = settle(activeTasks, {}, absentAuto, true);
+    expect(reclaimed.resolved.get("active-top")).toBeTypeOf("number");
+    expect(reclaimed.resolved.get("active-next")).toBeTypeOf("number");
+    expect(reclaimed.resolved.get("quiet-new")).toBeNull();
+    expectNoSharedHue(reclaimed.resolved);
+    expect(Object.keys(reclaimed.auto)).toHaveLength(PROJECT_PALETTE.length);
+    expect(
+      Object.keys(reclaimed.auto).filter((project) => project.startsWith("absent-")),
+    ).toHaveLength(PROJECT_PALETTE.length - 2);
+    // Reconciling the settled active-only board again is a no-op.
+    expect(settle(activeTasks, {}, reclaimed.auto, true).auto).toBe(reclaimed.auto);
+
+    // Free slots are used before evicting any absent project.
+    const partialAbsent: AutoProjectColors = Object.fromEntries(
+      Array.from({ length: PROJECT_PALETTE.length - 2 }, (_, slot) => [`absent-${slot}`, slot]),
+    );
+    const usedFree = settle(activeTasks, {}, partialAbsent, true);
+    for (const [project, slot] of Object.entries(partialAbsent)) {
+      expect(usedFree.auto[project]).toBe(slot);
+    }
+    expect(usedFree.resolved.get("active-top")).toBeTypeOf("number");
+    expect(usedFree.resolved.get("active-next")).toBeTypeOf("number");
+    expectNoSharedHue(usedFree.resolved);
+
+    // On-board projects (even below exit score) are never evicted when absent slots run out.
+    const mixedAuto: AutoProjectColors = {
+      ...Object.fromEntries(
+        Array.from({ length: PROJECT_PALETTE.length - 1 }, (_, slot) => [`cooling-${slot}`, slot]),
+      ),
+      "absent-only": PROJECT_PALETTE.length - 1,
+    };
+    const mixedTasks = [
+      ...Array.from({ length: PROJECT_PALETTE.length - 1 }, (_, slot) =>
+        makeTask([`cooling-${slot}`], "todo"),
+      ),
+      ...repeat(3, "winner", "in_progress"),
+      ...repeat(2, "runner-up", "in_progress"),
+    ];
+    const mixed = settle(mixedTasks, {}, mixedAuto, true);
+    expect(mixed.resolved.get("winner")).toBe(PROJECT_PALETTE.length - 1);
+    expect(mixed.resolved.get("runner-up")).toBeNull();
+    expect(Object.hasOwn(mixed.auto, "absent-only")).toBe(false);
+    for (let slot = 0; slot < PROJECT_PALETTE.length - 1; slot += 1) {
+      expect(mixed.resolved.get(`cooling-${slot}`)).toBe(slot);
+    }
+    expectNoSharedHue(mixed.resolved);
+  });
+
   it("gives at most one project each hue and leaves the quietest busy projects gray", () => {
     const projects = Array.from({ length: PROJECT_PALETTE.length + 2 }, (_, i) => `p${i}`);
     // p0 is the busiest, and each next project is quieter, all above the enter score.
