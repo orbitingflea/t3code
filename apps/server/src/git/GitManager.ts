@@ -97,9 +97,8 @@ import { extractBranchNameFromRemoteRef } from "./remoteRefs.ts";
 import { detachStackFrame } from "./detachStackFrame.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
-  checkoutCacheRetention,
   fastCheckoutFor,
-  sameCheckoutCacheRetention,
+  syncCheckoutCacheSettings,
 } from "../fork/reflinkWorktrees/fastCheckoutSetting.ts";
 import { GitManagerServiceError } from "@t3tools/contracts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -1104,19 +1103,10 @@ export const make = Effect.gen(function* () {
     })),
     Effect.orElseSucceed(() => ({ worktreesDirectory: "" })),
   );
-  // Settings changes move or delete checkout caches right away, and boot catches up on changes
-  // made while the server was down.
-  const settingsChanges = yield* serverSettingsService.subscribeChanges;
-  yield* serverSettingsService.getSettings.pipe(
-    Effect.option,
-    Effect.flatMap((initial) =>
-      Stream.concat(Stream.fromIterable(Option.toArray(initial)), settingsChanges).pipe(
-        Stream.map((settings) => checkoutCacheRetention(settings, hostPlatform)),
-        Stream.changesWith(sameCheckoutCacheRetention),
-        Stream.runForEach(gitCore.applyWorktreeCheckoutSettings),
-      ),
-    ),
-    Effect.forkScoped,
+  yield* syncCheckoutCacheSettings(
+    serverSettingsService,
+    hostPlatform,
+    gitCore.applyWorktreeCheckoutSettings,
   );
   const createWorktree: GitManager["Service"]["createWorktree"] = Effect.fn(
     "GitManager.createWorktree",
