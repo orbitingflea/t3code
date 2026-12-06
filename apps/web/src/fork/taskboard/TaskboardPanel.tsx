@@ -43,6 +43,7 @@ import {
   EMPTY_ANYTASK_INPUT,
   groupAnytaskSections,
   SECTION_DEFAULT_OPEN,
+  taskIdentityKey,
   useTaskboardUiStore,
 } from "./anytaskState";
 import { ProjectColorPicker } from "./ProjectColorPicker";
@@ -120,8 +121,8 @@ export function TaskboardPanel(props: {
   const selectedProject = useTaskboardUiStore(
     (state) => state.selectedProjectByEnv[environmentId] ?? null,
   );
-  const expandedTaskId = useTaskboardUiStore(
-    (state) => state.expandedTaskIdByEnv[environmentId] ?? null,
+  const expandedTaskKey = useTaskboardUiStore(
+    (state) => state.expandedTaskKeyByEnv[environmentId] ?? null,
   );
   const sectionOverrides = useTaskboardUiStore(
     (state) => state.sectionOpenByEnv[environmentId] ?? EMPTY_SECTION_MAP,
@@ -134,7 +135,7 @@ export function TaskboardPanel(props: {
   const [colorOverrides, setColorOverrides] = useProjectColorOverrides(environmentId);
   const [storedAutoColors, setAutoColors] = useAutoProjectColors(environmentId);
   const [colorPicker, setColorPicker] = useState<ColorPickerTarget | null>(null);
-  const [animateOpenTaskId, setAnimateOpenTaskId] = useState<string | null>(null);
+  const [animateOpenTaskKey, setAnimateOpenTaskKey] = useState<string | null>(null);
   const [lastReadyByEnv, setLastReadyByEnv] = useState<Readonly<Record<string, AnytaskSnapshot>>>(
     {},
   );
@@ -156,14 +157,15 @@ export function TaskboardPanel(props: {
   const sections = groupAnytaskSections(tasks, snapshot?.totalDoneCount ?? null, selectedProject);
   const isSectionOpen = (state: AnytaskState) =>
     sectionOverrides[state] ?? SECTION_DEFAULT_OPEN[state];
-  const openTaskOnScreen =
-    panelVisible &&
-    expandedTaskId !== null &&
-    sections.some(
-      (group) =>
-        isSectionOpen(group.state) && group.items.some((task) => task.id === expandedTaskId),
-    );
-  const seenOpenTaskId = openTaskOnScreen ? expandedTaskId : null;
+  const openTask =
+    panelVisible && expandedTaskKey !== null
+      ? (sections
+          .filter((group) => isSectionOpen(group.state))
+          .flatMap((group) => group.items)
+          .find((task) => taskIdentityKey(task) === expandedTaskKey) ?? null)
+      : null;
+  const openTaskOnScreen = openTask !== null;
+  const seenOpenTaskId = openTask?.id ?? null;
   // Derived during render so a fresh mount shows automatic hues at once, with no gray frame.
   const autoColors =
     rawSnapshot?.status === "ready"
@@ -221,10 +223,10 @@ export function TaskboardPanel(props: {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends the one-shot open animation so later tray remounts stay static
   useEffect(() => {
-    if (animateOpenTaskId === null) return;
-    const handle = setTimeout(() => setAnimateOpenTaskId(null), OPEN_ANIMATION_MS);
+    if (animateOpenTaskKey === null) return;
+    const handle = setTimeout(() => setAnimateOpenTaskKey(null), OPEN_ANIMATION_MS);
     return () => clearTimeout(handle);
-  }, [animateOpenTaskId]);
+  }, [animateOpenTaskKey]);
 
   const setSelectedProject = (project: string | null) => {
     setSelectedProjectForEnv(environmentId, project);
@@ -236,10 +238,11 @@ export function TaskboardPanel(props: {
   };
 
   const toggleTask = (task: AnytaskSummary) => {
-    const opening = expandedTaskId !== task.id;
-    toggleTaskExpandedForEnv(environmentId, task.id);
+    const key = taskIdentityKey(task);
+    const opening = expandedTaskKey !== key;
+    toggleTaskExpandedForEnv(environmentId, key);
     if (!opening) return;
-    setAnimateOpenTaskId(task.id);
+    setAnimateOpenTaskKey(key);
     if (seen.seenUpdatedAt[task.id] !== task.updatedAt) {
       setSeen((current) => markTasksSeen(current, [task]));
     }
@@ -249,10 +252,10 @@ export function TaskboardPanel(props: {
     const viewport = viewportState.element;
     const focused = document.activeElement;
     // Focus inside the tray would be lost when it turns inert, so hand it back to the pill.
-    if (expandedTaskId !== null && focused?.closest('[data-slot="anytask-detail"]')) {
+    if (openTask !== null && focused?.closest('[data-slot="anytask-detail"]')) {
       viewport
         ?.querySelector<HTMLElement>(
-          `[data-slot="anytask-row"][data-task-id="${CSS.escape(expandedTaskId)}"]`,
+          `[data-slot="anytask-row"][data-task-id="${CSS.escape(openTask.id)}"]`,
         )
         ?.focus();
     }
@@ -517,8 +520,8 @@ export function TaskboardPanel(props: {
                   group={group}
                   open={isSectionOpen(group.state)}
                   visible={panelVisible}
-                  expandedTaskId={expandedTaskId}
-                  animateOpenTaskId={animateOpenTaskId}
+                  expandedTaskKey={expandedTaskKey}
+                  animateOpenTaskKey={animateOpenTaskKey}
                   seen={seen}
                   projectColors={projectColors}
                   tooltipsSuppressed={activeColorPicker !== null}

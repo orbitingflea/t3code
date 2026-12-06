@@ -6,7 +6,12 @@ import { Spinner } from "../../components/ui/spinner";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { taskboardCitationSourceProps } from "../dashboard/dashboardCitation";
-import { anytaskTaskDetailAtom, formatRelativeAge, useTaskboardUiStore } from "./anytaskState";
+import {
+  anytaskTaskDetailAtom,
+  formatRelativeAge,
+  taskIdentityKey,
+  useTaskboardUiStore,
+} from "./anytaskState";
 import {
   PROJECT_COLOR_VAR_CLASS,
   projectColorStyle,
@@ -43,6 +48,7 @@ function TaskBodyDetail(props: {
       ? anytaskTaskDetailAtom({
           environmentId: threadRef.environmentId,
           input: { id: task.id },
+          createdAt: task.createdAt,
         })
       : null,
   );
@@ -134,8 +140,9 @@ export function TaskDetailTray(props: {
     onSelectProject,
     onClose,
   } = props;
+  const taskKey = taskIdentityKey(task);
   const detailsExpanded = useTaskboardUiStore(
-    (state) => state.detailsExpandedTaskIdsByEnv[threadRef.environmentId]?.[task.id] === true,
+    (state) => state.detailsExpandedTaskKeysByEnv[threadRef.environmentId]?.[taskKey] === true,
   );
   const toggleTaskDetailsExpanded = useTaskboardUiStore((state) => state.toggleTaskDetailsExpanded);
   const age = formatRelativeAge(task.updatedAt);
@@ -215,7 +222,7 @@ export function TaskDetailTray(props: {
                 <button
                   type="button"
                   aria-expanded={detailsExpanded}
-                  onClick={() => toggleTaskDetailsExpanded(threadRef.environmentId, task.id)}
+                  onClick={() => toggleTaskDetailsExpanded(threadRef.environmentId, taskKey)}
                   className="flex w-fit cursor-pointer items-center gap-1 rounded-sm text-2xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
                 >
                   <ChevronRightIcon

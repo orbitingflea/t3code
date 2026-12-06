@@ -94,7 +94,7 @@ import { observeAssistantCitationCommentSource } from "../../components/chat/Ass
 import { HiddenThreadContext } from "../../components/chat/backgroundThread";
 import { resolveAssistantCitationRange } from "../../lib/assistantTextSelection";
 import { useRightPanelStore } from "../../rightPanelStore";
-import { useTaskboardUiStore } from "./anytaskState";
+import { taskIdentityKey, useTaskboardUiStore } from "./anytaskState";
 import { TaskboardPanel } from "./TaskboardPanel";
 
 const threadRef = {
@@ -129,8 +129,8 @@ function resetMockState() {
   mockState.taskReadResults = new Map();
   useTaskboardUiStore.setState({
     selectedProjectByEnv: {},
-    expandedTaskIdByEnv: {},
-    detailsExpandedTaskIdsByEnv: {},
+    expandedTaskKeyByEnv: {},
+    detailsExpandedTaskKeysByEnv: {},
     sectionOpenByEnv: {},
   });
   window.localStorage.clear();
@@ -327,7 +327,9 @@ describe("TaskboardPanel", () => {
     expect(
       document.querySelectorAll('[data-slot="anytask-row"][aria-expanded="true"]'),
     ).toHaveLength(1);
-    expect(useTaskboardUiStore.getState().expandedTaskIdByEnv[threadRef.environmentId]).toBe("t-8");
+    expect(useTaskboardUiStore.getState().expandedTaskKeyByEnv[threadRef.environmentId]).toBe(
+      taskIdentityKey(makeTask({ id: "t-8" })),
+    );
   });
 
   it("keeps the open tray mounted without replaying its animation across section toggles, color changes, resizes, and polls", async () => {
@@ -491,7 +493,9 @@ describe("TaskboardPanel", () => {
     await expect.element(page.getByRole("dialog", { name: "Color for t3code" })).toBeVisible();
     await userEvent.keyboard("{Escape}");
     expect(document.querySelector('[data-slot="taskboard-color-picker"]')).toBeNull();
-    expect(useTaskboardUiStore.getState().expandedTaskIdByEnv[threadRef.environmentId]).toBe("t-2");
+    expect(useTaskboardUiStore.getState().expandedTaskKeyByEnv[threadRef.environmentId]).toBe(
+      taskIdentityKey(makeTask({ id: "t-2" })),
+    );
     expect(trayOf("t-2")?.dataset.state).toBe("open");
     expect(document.activeElement).toBe(projectChip("t3code"));
     // Escape reaches only the picker even when focus sits on a pill in the panel.
@@ -500,10 +504,12 @@ describe("TaskboardPanel", () => {
     pillOf("t-2")!.focus();
     await userEvent.keyboard("{Escape}");
     expect(document.querySelector('[data-slot="taskboard-color-picker"]')).toBeNull();
-    expect(useTaskboardUiStore.getState().expandedTaskIdByEnv[threadRef.environmentId]).toBe("t-2");
+    expect(useTaskboardUiStore.getState().expandedTaskKeyByEnv[threadRef.environmentId]).toBe(
+      taskIdentityKey(makeTask({ id: "t-2" })),
+    );
     expect(document.activeElement).toBe(projectChip("t3code"));
     await userEvent.keyboard("{Escape}");
-    expect(useTaskboardUiStore.getState().expandedTaskIdByEnv[threadRef.environmentId]).toBeNull();
+    expect(useTaskboardUiStore.getState().expandedTaskKeyByEnv[threadRef.environmentId]).toBeNull();
     await vi.waitFor(() => expect(trayOf("t-2")).toBeNull());
   });
 
@@ -1073,7 +1079,9 @@ describe("TaskboardPanel", () => {
     inProgressPill.focus();
     await userEvent.keyboard("{Escape}");
     expect(outerKeyDown).toHaveBeenCalledTimes(1);
-    expect(useTaskboardUiStore.getState().expandedTaskIdByEnv[threadRef.environmentId]).toBe("t-1");
+    expect(useTaskboardUiStore.getState().expandedTaskKeyByEnv[threadRef.environmentId]).toBe(
+      taskIdentityKey(makeTask({ id: "t-1" })),
+    );
 
     // Inside a Base UI portal, the color picker mounts inside that portal with data-base-ui-portal.
     const filterBar = screen.getByLabelText("Filter by project");
@@ -1282,12 +1290,11 @@ describe("TaskboardPanel", () => {
     // Manually opening the replacement task starts with Details collapsed and fetches nothing yet.
     await screen.getByRole("button", { name: "Replacement task" }).click();
     await expect.element(screen.getByText("Replacement overview")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Details" }).element().getAttribute("aria-expanded")).toBe(
-      "false",
-    );
+    const detailsButton = screen.getByRole("button", { name: "Details" });
+    expect(detailsButton.element().getAttribute("aria-expanded")).toBe("false");
     expect(mockState.detailQueryCalls).toBe(callsBeforeReuse);
 
-    await screen.getByRole("button", { name: "Details" }).click();
+    await detailsButton.click();
     await expect.element(screen.getByText("Replacement body")).toBeVisible();
     expect(mockState.detailQueryCalls).toBeGreaterThan(callsBeforeReuse);
   });
