@@ -87,6 +87,12 @@ import {
   mcpAppToolResourceUri,
 } from "@t3tools/shared/mcpApp";
 import { AgentScope } from "@t3tools/shared/AgentScope";
+import {
+  LaunchHookSessionContext,
+  applyLaunchHookClaudeEnvironment,
+  applyLaunchHookCommand,
+  claudeHostEnvironment,
+} from "../../fork/launchHook/launchHook.ts";
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
@@ -1787,6 +1793,7 @@ export const layerQueryRunner: Layer.Layer<
         ),
         Stream.toAsyncIterable,
       );
+      const launchHookSession = yield* LaunchHookSessionContext;
       // Send MCP credentials over stdin to keep them out of SDK argv and inherited command environments.
       const { mcpServers, ...sdkOptions } = input.options;
       // Jobs the agent starts inherit the thread, so port discovery can attribute their servers.
@@ -1797,7 +1804,7 @@ export const layerQueryRunner: Layer.Layer<
           method: "getSessionMessages",
           sessionId: sdkOptions.resume,
           options: sdkOptions.cwd === undefined ? {} : { dir: sdkOptions.cwd },
-          environment: sdkOptions.env ?? hostEnvironment,
+          environment: claudeHostEnvironment(sdkOptions.env ?? hostEnvironment, launchHookSession),
         }).pipe(
           Effect.flatMap(decodeClaudeHistoryMessages),
           Effect.mapError((cause) => queryRunnerError(cause, "getSessionMessages")),
@@ -1819,28 +1826,35 @@ export const layerQueryRunner: Layer.Layer<
           ...(sdkOptions.disallowedTools ?? []),
         ],
         ...(resumeSessionAt === undefined ? {} : { resumeSessionAt }),
-        env: {
-          ...(sdkOptions.env ?? hostEnvironment),
-          ...claudeTerminalToolEnvironment,
-          ...DELEGATE_ONLY_PROVIDERS.claudeAgent.hide.environment,
-          // The CLI would re-run a failed request by itself, then run the resume prompt as a second turn.
-          ...(input.resume && !endsOnFailedRequest
-            ? {
-                CLAUDE_CODE_RESUME_INTERRUPTED_TURN: "1",
-                CLAUDE_CODE_RESUME_REASON: "user_resume",
-              }
-            : {}),
-          [PortScanner.AGENT_THREAD_ENV]: input.threadId,
-        },
+        env: applyLaunchHookClaudeEnvironment(
+          {
+            ...(sdkOptions.env ?? hostEnvironment),
+            ...claudeTerminalToolEnvironment,
+            ...DELEGATE_ONLY_PROVIDERS.claudeAgent.hide.environment,
+            // The CLI would re-run a failed request by itself, then run the resume prompt as a second turn.
+            ...(input.resume && !endsOnFailedRequest
+              ? {
+                  CLAUDE_CODE_RESUME_INTERRUPTED_TURN: "1",
+                  CLAUDE_CODE_RESUME_REASON: "user_resume",
+                }
+              : {}),
+            [PortScanner.AGENT_THREAD_ENV]: input.threadId,
+          },
+          launchHookSession,
+        ),
       };
       // The SDK can prepend a scope wrapper to native binaries; script entries run through node.
       const binaryPath = queryOptions.pathToClaudeCodeExecutable;
-      const launch =
+      const hookedBinary =
         binaryPath === undefined || CLAUDE_SCRIPT_EXTENSIONS.some((ext) => binaryPath.endsWith(ext))
           ? undefined
+          : applyLaunchHookCommand({ command: binaryPath, args: [], session: launchHookSession });
+      const launch =
+        hookedBinary === undefined
+          ? undefined
           : yield* agentScope.wrap({
-              command: binaryPath,
-              args: [],
+              command: hookedBinary.command,
+              args: hookedBinary.args,
               name: "claude",
               threadId: input.threadId,
               env: queryOptions.env,
@@ -1906,7 +1920,22 @@ export const layerQueryRunner: Layer.Layer<
       let processExited = false;
       let processExit: Promise<void> | undefined;
       const spawnClaudeCodeProcess = (spawnOptions: ClaudeSpawnOptions) => {
-        const child = spawnProcess(spawnOptions);
+        const effectiveSpawn =
+          hookedBinary !== undefined || launchHookSession === undefined
+            ? spawnOptions
+            : (() => {
+                const wrapped = applyLaunchHookCommand({
+                  command: spawnOptions.command,
+                  args: spawnOptions.args,
+                  session: launchHookSession,
+                });
+                return {
+                  ...spawnOptions,
+                  command: wrapped.command,
+                  args: [...wrapped.args],
+                };
+              })();
+        const child = spawnProcess(effectiveSpawn);
         spawnedProcess = child;
         // A spawn that fails emits only "error".
         const releaseAgent = portDiscovery.trackAgent();
@@ -6632,6 +6661,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     openSession: Effect.fn("ClaudeAdapterV2.openSession")(
       function* (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) {
         const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
+        const launchHookSession = yield* LaunchHookSessionContext;
+        const hostEnvironmentForReads = claudeHostEnvironment(
+          adapterOptions.environment,
+          launchHookSession,
+        );
         const sessionScope = yield* Effect.scope;
         const now = yield* DateTime.now;
         const session = providerSession({
@@ -8670,12 +8704,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   transcriptDir,
                   agentId,
                   cursor,
-                  ...(adapterOptions.environment.CLAUDE_CONFIG_DIR === undefined
+                  ...(hostEnvironmentForReads.CLAUDE_CONFIG_DIR === undefined
                     ? {}
                     : {
                         configDir: path.resolve(
                           session.cwd,
-                          adapterOptions.environment.CLAUDE_CONFIG_DIR,
+                          hostEnvironmentForReads.CLAUDE_CONFIG_DIR,
                         ),
                       }),
                 }).pipe(Effect.option);
@@ -8838,7 +8872,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         ) {
           const cwd = context.input.runtimePolicy.cwd;
           if (cwd === null) return undefined;
-          const configured = adapterOptions.environment.CLAUDE_CONFIG_DIR?.trim();
+          const configured = hostEnvironmentForReads.CLAUDE_CONFIG_DIR?.trim();
           const configDir = configured ? path.resolve(cwd, configured) : undefined;
           const projectsDir = path.join(
             configDir ?? path.join(yield* HostProcess.HomeDirectory, ".claude"),
@@ -13079,7 +13113,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   Array.isArray(claudeTaskField(outputValue, "tasks"))
                 )
                   ? yield* readClaudeTaskList({
-                      environment: adapterOptions.environment,
+                      environment: hostEnvironmentForReads,
                       cwd: context.input.runtimePolicy.cwd,
                       nativeThreadId: liveQuery.nativeThreadId,
                     }).pipe(
@@ -14240,7 +14274,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         });
 
         const claudeProjectsDir = Effect.gen(function* () {
-          const configuredDir = adapterOptions.environment.CLAUDE_CONFIG_DIR?.trim() ?? "";
+          const configuredDir = hostEnvironmentForReads.CLAUDE_CONFIG_DIR?.trim() ?? "";
           return path.join(
             configuredDir.length > 0
               ? path.resolve(session.cwd, configuredDir)
@@ -14648,6 +14682,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   onStartupPhase: reportStartupPhase,
                 })
                 .pipe(
+                  Effect.provideService(LaunchHookSessionContext, launchHookSession),
                   Effect.map((querySession) => ({ program, querySession })),
                   Effect.ensuring(Effect.suspend(() => reportStartupPhase(undefined))),
                 ),
@@ -16423,7 +16458,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               const forked = yield* queryRunner.forkSession({
                 sessionId: sourceNativeThreadId,
                 options: forkOptions,
-                environment: adapterOptions.environment,
+                environment: hostEnvironmentForReads,
                 threadId: forkInput.targetThreadId,
                 providerSessionId: input.providerSessionId,
               });

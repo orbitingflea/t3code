@@ -1,0 +1,880 @@
+// @effect-diagnostics nodeBuiltinImport:off -- external launch hook spawns local binaries and uses host paths.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import type {
+  CodexSettings,
+  CustomModelSetting,
+  OrchestrationV2ProviderCapabilities,
+  OrchestrationV2ProviderFailure,
+  ProviderDriverKind,
+  ProviderSessionId,
+  ServerProvider,
+  ServerProviderSlashCommand,
+} from "@t3tools/contracts";
+import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import {
+  buildServerProvider,
+  DEFAULT_TIMEOUT_MS,
+  isCommandMissingCause,
+  providerModelsFromSettings,
+  resolveProviderProbeTimeoutMs,
+  spawnAndCollect,
+  type ServerProviderDraft,
+  type ServerProviderPresentation,
+} from "@t3tools/provider-core/server/snapshotProbe";
+import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
+import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import * as ChildProcess from "effect/process/ChildProcess";
+import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+
+import {
+  withUserAgyState,
+  type AntigravityRuntimeState,
+} from "../antigravityCliRuntime/antigravityCliRuntime.ts";
+
+export const LAUNCH_HOOK_ENV = "T3CODE_LAUNCH_HOOK";
+export const AGENT_LAUNCH_HOOK_ENV = "AGENT_LAUNCH_HOOK";
+
+const DEFAULT_PREPARE_TIMEOUT_MS = 15_000;
+const DEFAULT_RELEASE_TIMEOUT_MS = 10_000;
+const DEFAULT_RETRY_AFTER_SECONDS = 30;
+const MIN_RETRY_DELAY_MS = 1_000;
+const MAX_RETRY_DELAY_MS = 300_000;
+
+export const LaunchHookProvider = Schema.Literals(["claude", "codex", "agy"]);
+export type LaunchHookProvider = typeof LaunchHookProvider.Type;
+
+export const LaunchHookLane = Schema.Literals(["long", "short", "call"]);
+export type LaunchHookLane = typeof LaunchHookLane.Type;
+
+export const LaunchHookMount = Schema.Struct({
+  src: Schema.NonEmptyString,
+  dst: Schema.NonEmptyString,
+  rw: Schema.Boolean,
+});
+export type LaunchHookMount = typeof LaunchHookMount.Type;
+
+export interface LaunchHookPrepareInput {
+  readonly v: 1;
+  readonly session_id: string;
+  readonly provider: LaunchHookProvider;
+  readonly lane: LaunchHookLane;
+  readonly model?: string | undefined;
+  readonly cwd: string;
+  readonly mode: "host";
+  readonly ephemeral: boolean;
+  readonly resume_id?: string | undefined;
+  readonly fork_source_dir?: string | undefined;
+}
+
+const LaunchHookPrepareOutputSchema = Schema.Struct({
+  v: Schema.Literal(1),
+  lease_id: Schema.NonEmptyString,
+  lease_epoch: Schema.Number,
+  host_config_dir: Schema.NonEmptyString,
+  mounts: Schema.Array(LaunchHookMount),
+  env: Schema.Record(Schema.String, Schema.String),
+  extra_args: Schema.Array(Schema.String),
+});
+export type LaunchHookPrepareOutput = typeof LaunchHookPrepareOutputSchema.Type;
+const decodePrepareOutput = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(LaunchHookPrepareOutputSchema),
+);
+
+const LaunchHookNoAccountPayloadSchema = Schema.Struct({
+  error: Schema.Literal("no_available_account"),
+  retry_after_s: Schema.optional(Schema.NullOr(Schema.Number)),
+});
+const decodeNoAccountPayload = Schema.decodeUnknownOption(
+  Schema.fromJsonString(LaunchHookNoAccountPayloadSchema),
+);
+const encodeJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
+export interface LaunchHookReportPayload {
+  readonly rate_limit?: Readonly<Record<string, unknown>> | undefined;
+  readonly error_kind?: string | undefined;
+}
+
+export interface LaunchHookReleaseInput {
+  readonly v: 1;
+  readonly lease_id: string;
+  readonly lease_epoch: number;
+  readonly reason: string;
+  readonly native_session_id?: string | undefined;
+  readonly report?: LaunchHookReportPayload | undefined;
+}
+
+export interface LaunchHookPreparedSession {
+  readonly sessionId: string;
+  readonly provider: LaunchHookProvider;
+  readonly leaseId: string;
+  readonly leaseEpoch: number;
+  readonly hostConfigDir: string;
+  readonly mounts: ReadonlyArray<LaunchHookMount>;
+  readonly env: Readonly<Record<string, string>>;
+  readonly extraArgs: ReadonlyArray<string>;
+}
+
+export const LaunchHookSessionContext = Context.Reference<LaunchHookPreparedSession | undefined>(
+  "@t3tools/server/fork/launchHook/LaunchHookSessionContext",
+  { defaultValue: () => undefined },
+);
+
+export class LaunchHookNoAvailableAccountError extends Schema.TaggedError<LaunchHookNoAvailableAccountError>()(
+  "LaunchHookNoAvailableAccountError",
+  {
+    provider: LaunchHookProvider,
+    retryAfterSeconds: Schema.Number,
+    detail: Schema.String,
+  },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+export class LaunchHookCommandError extends Schema.TaggedError<LaunchHookCommandError>()(
+  "LaunchHookCommandError",
+  {
+    subcommand: Schema.String,
+    exitCode: Schema.NullOr(Schema.Number),
+    detail: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return `Launch hook ${this.subcommand} failed: ${this.detail}`;
+  }
+}
+
+export type LaunchHookError = LaunchHookNoAvailableAccountError | LaunchHookCommandError;
+
+const isLaunchHookNoAvailableAccountError = Schema.is(LaunchHookNoAvailableAccountError);
+
+export function findLaunchHookNoAvailableAccountError(
+  error: unknown,
+  seen = new Set<unknown>(),
+): LaunchHookNoAvailableAccountError | undefined {
+  if (error === null || error === undefined || seen.has(error)) return undefined;
+  seen.add(error);
+  if (isLaunchHookNoAvailableAccountError(error)) return error;
+  if (Predicate.hasProperty(error, "cause")) {
+    return findLaunchHookNoAvailableAccountError(error.cause, seen);
+  }
+  return undefined;
+}
+
+export function launchHookNoAvailableAccountFailure(
+  error: LaunchHookNoAvailableAccountError,
+  now: DateTime.Utc,
+): OrchestrationV2ProviderFailure {
+  const seconds = Math.max(1, Math.ceil(error.retryAfterSeconds));
+  const resetAt = DateTime.formatIso(DateTime.add(now, { seconds }));
+  return makeProviderFailure({
+    cause: error,
+    class: "usage_limit",
+    code: "no_available_account",
+    retryable: true,
+    resetAt,
+    message: `No healthy ${error.provider} account is currently available. Will retry after ${seconds}s.`,
+  });
+}
+
+export function launchHookRetryDelayMs(cause: Cause.Cause<unknown>): number | undefined {
+  const found = Cause.findErrorOption(cause).pipe(
+    Option.flatMap((error) => Option.fromNullishOr(findLaunchHookNoAvailableAccountError(error))),
+  );
+  if (Option.isNone(found)) return undefined;
+  const rawMs = Math.ceil(found.value.retryAfterSeconds * 1_000);
+  return Math.max(MIN_RETRY_DELAY_MS, Math.min(MAX_RETRY_DELAY_MS, rawMs));
+}
+
+function splitCommandTokens(raw: string): ReadonlyArray<string> {
+  const tokens: Array<string> = [];
+  let current = "";
+  let quote: "'" | '"' | null = null;
+  let escaping = false;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i]!;
+    if (escaping) {
+      current += ch;
+      escaping = false;
+      continue;
+    }
+    if (ch === "\\" && quote !== "'") {
+      escaping = true;
+      continue;
+    }
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+      else current += ch;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (current.length > 0) {
+        tokens.push(current);
+        current = "";
+      }
+      continue;
+    }
+    current += ch;
+  }
+  if (current.length > 0) tokens.push(current);
+  return tokens;
+}
+
+export type LaunchHookCommandSpec = readonly [
+  command: string,
+  ...prefixArgs: ReadonlyArray<string>,
+];
+
+export function resolveLaunchHookCommand(
+  env: NodeJS.ProcessEnv,
+): LaunchHookCommandSpec | undefined {
+  const raw = env[LAUNCH_HOOK_ENV]?.trim() || env[AGENT_LAUNCH_HOOK_ENV]?.trim();
+  if (!raw) return undefined;
+  if (!/\s/.test(raw) || NodeFS.existsSync(raw)) {
+    return [raw];
+  }
+  const tokens = splitCommandTokens(raw);
+  if (tokens.length === 0) return undefined;
+  const [command, ...prefixArgs] = tokens;
+  return [command!, ...prefixArgs];
+}
+
+export function isLaunchHookEnabled(env: NodeJS.ProcessEnv): boolean {
+  return resolveLaunchHookCommand(env) !== undefined;
+}
+
+export const EXTERNAL_LAUNCH_HOOK_AUTH = {
+  status: "authenticated" as const,
+  type: "external-launch-hook",
+  label: "External launch hook",
+} satisfies ServerProvider["auth"];
+
+/**
+ * Points CLI config/home env vars at a nonexistent tmpdir path during `--version` probes so bare
+ * startup checks never read or mutate default user CLI directories (`~/.claude`, `~/.codex`).
+ */
+export function launchHookIsolatedProbeEnvironment(
+  provider: "claude" | "codex",
+  environment: NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv {
+  const probeDir = NodePath.join(NodeOS.tmpdir(), `t3code-launch-hook-probe-${provider}-empty`);
+  if (provider === "claude") {
+    return { ...environment, CLAUDE_CONFIG_DIR: probeDir };
+  }
+  return { ...environment, CODEX_HOME: probeDir };
+}
+
+const CodexCatalogAdapterSchema = Schema.Struct({
+  codex: Schema.optional(Schema.Struct({ minVersion: Schema.optional(Schema.NonEmptyString) })),
+});
+const decodeCodexCatalogAdapter = Schema.decodeUnknownOption(CodexCatalogAdapterSchema);
+
+/**
+ * Supplies bundled/cached Codex catalog models when the external launch hook skips the bare
+ * `codex app-server` startup probe so the UI still has selectable Codex models.
+ */
+export function launchHookCodexFallbackModels(
+  draft: ServerProviderDraft,
+  catalog: ModelCatalog.ProviderCatalog | undefined,
+  customModels: ReadonlyArray<CustomModelSetting>,
+  env: NodeJS.ProcessEnv,
+): ServerProviderDraft {
+  if (
+    !isLaunchHookEnabled(env) ||
+    draft.status !== "ready" ||
+    catalog === undefined ||
+    draft.models.some((model) => !model.isCustom)
+  ) {
+    return draft;
+  }
+  const version = draft.version?.replace(/^v/, "");
+  const hasSemver = version !== undefined && parseSemver(version) !== null;
+  const builtInModels = catalog.models.flatMap((entry) => {
+    const minVersion = Option.getOrUndefined(decodeCodexCatalogAdapter(entry.adapter ?? {}))?.codex
+      ?.minVersion;
+    if (
+      hasSemver &&
+      minVersion !== undefined &&
+      parseSemver(minVersion) !== null &&
+      compareSemverVersions(version, minVersion) < 0
+    ) {
+      return [];
+    }
+    return [ModelCatalog.catalogServerModel(catalog, entry)];
+  });
+  return {
+    ...draft,
+    models: providerModelsFromSettings(builtInModels, customModels, null),
+    modelsIncomplete: true,
+  };
+}
+
+const CODEX_VERSION_PATTERN = /(?:^|\s)v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?=\s|$)/u;
+
+/**
+ * Checks Codex CLI availability with `codex --version` against an isolated nonexistent CODEX_HOME
+ * instead of spawning bare `codex app-server` against the user's default `~/.codex`.
+ */
+export const checkCodexProviderStatusWithLaunchHook = Effect.fn(
+  "launchHook.checkCodexProviderStatus",
+)(function* (input: {
+  readonly codexSettings: CodexSettings;
+  readonly environment: NodeJS.ProcessEnv;
+  readonly checkedAt: string;
+  readonly presentation: ServerProviderPresentation;
+  readonly models: ReadonlyArray<ServerProvider["models"][number]>;
+  readonly slashCommands: ReadonlyArray<ServerProviderSlashCommand>;
+  readonly managedAuth?: ServerProvider["auth"] | undefined;
+}): Effect.fn.Return<ServerProviderDraft, never, ChildProcessSpawner.ChildProcessSpawner> {
+  const isolatedEnv = launchHookIsolatedProbeEnvironment("codex", input.environment);
+  const versionResult = yield* resolveSpawnCommand(input.codexSettings.binaryPath, ["--version"], {
+    env: isolatedEnv,
+    extendEnv: true,
+  }).pipe(
+    Effect.flatMap((spawnCommand) =>
+      spawnAndCollect(
+        input.codexSettings.binaryPath,
+        ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+          cwd: process.cwd(),
+          env: isolatedEnv,
+          extendEnv: true,
+          forceKillAfter: "2 seconds",
+          shell: spawnCommand.shell,
+        }),
+      ),
+    ),
+    Effect.timeoutOption(
+      resolveProviderProbeTimeoutMs("codex", DEFAULT_TIMEOUT_MS, input.environment),
+    ),
+    Effect.result,
+  );
+  if (Result.isFailure(versionResult)) {
+    const installed = !isCommandMissingCause(versionResult.failure);
+    return buildServerProvider({
+      presentation: input.presentation,
+      enabled: input.codexSettings.enabled,
+      checkedAt: input.checkedAt,
+      models: input.models,
+      skills: [],
+      probe: {
+        installed,
+        version: null,
+        status: "error",
+        auth: { status: "unknown" },
+        message: installed
+          ? "Failed to execute Codex CLI version check."
+          : `Could not start Codex CLI (\`${input.codexSettings.binaryPath}\`). Check Settings → Providers → Codex → Binary path on the server.` +
+            (input.codexSettings.binaryPath === "codex"
+              ? " Installing ChatGPT or Codex desktop may not add codex to PATH."
+              : " Make sure the configured executable exists and can be run."),
+      },
+    });
+  }
+  if (Option.isNone(versionResult.success)) {
+    return buildServerProvider({
+      presentation: input.presentation,
+      enabled: input.codexSettings.enabled,
+      checkedAt: input.checkedAt,
+      models: input.models,
+      skills: [],
+      probe: {
+        installed: true,
+        version: null,
+        status: "error",
+        auth: { status: "unknown" },
+        message: "Timed out while checking Codex CLI status.",
+      },
+    });
+  }
+  const versionOutput = versionResult.success.value;
+  if (versionOutput.code !== 0) {
+    return buildServerProvider({
+      presentation: input.presentation,
+      enabled: input.codexSettings.enabled,
+      checkedAt: input.checkedAt,
+      models: input.models,
+      skills: [],
+      probe: {
+        installed: true,
+        version: null,
+        status: "error",
+        auth: { status: "unknown" },
+        message: "Codex CLI is installed but failed to run.",
+      },
+    });
+  }
+  const version = CODEX_VERSION_PATTERN.exec(versionOutput.stdout)?.[1] ?? null;
+  return buildServerProvider({
+    presentation: input.presentation,
+    enabled: input.codexSettings.enabled,
+    checkedAt: input.checkedAt,
+    models: input.models,
+    skills: [],
+    slashCommands: input.slashCommands,
+    probe: {
+      installed: true,
+      version,
+      status: "ready",
+      auth: input.managedAuth ?? EXTERNAL_LAUNCH_HOOK_AUTH,
+    },
+  });
+});
+
+export function mapDriverToLaunchHookProvider(
+  driver: ProviderDriverKind,
+): LaunchHookProvider | undefined {
+  switch (driver) {
+    case "claudeAgent":
+      return "claude";
+    case "codex":
+      return "codex";
+    case "antigravity":
+      return "agy";
+    default:
+      return undefined;
+  }
+}
+
+export interface LaunchHookProcessResult {
+  readonly code: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+export type LaunchHookSubprocessRunner = (input: {
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+  readonly stdin: string;
+  readonly env: NodeJS.ProcessEnv;
+  readonly timeoutMs: number;
+}) => Effect.Effect<LaunchHookProcessResult, LaunchHookCommandError>;
+
+const defaultLaunchHookSubprocessRunner: LaunchHookSubprocessRunner = ({
+  command,
+  args,
+  stdin,
+  env,
+  timeoutMs,
+}) =>
+  Effect.callback<LaunchHookProcessResult, LaunchHookCommandError>((resume) => {
+    const child = NodeChildProcess.spawn(command, args, {
+      env,
+      shell: false,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    const stdoutChunks: Array<Buffer> = [];
+    const stderrChunks: Array<Buffer> = [];
+    let settled = false;
+    const finish = (
+      outcome:
+        | { readonly ok: true; readonly result: LaunchHookProcessResult }
+        | { readonly ok: false; readonly error: LaunchHookCommandError },
+    ) => {
+      if (settled) return;
+      settled = true;
+      if (outcome.ok) resume(Effect.succeed(outcome.result));
+      else resume(Effect.fail(outcome.error));
+    };
+
+    child.stdout.on("data", (chunk: Buffer) => stdoutChunks.push(chunk));
+    child.stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
+    child.on("error", (cause) =>
+      finish({
+        ok: false,
+        error: new LaunchHookCommandError({
+          subcommand: args.at(-1) ?? command,
+          exitCode: null,
+          detail: cause.message,
+          cause,
+        }),
+      }),
+    );
+    child.on("close", (code) =>
+      finish({
+        ok: true,
+        result: {
+          code,
+          stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+          stderr: Buffer.concat(stderrChunks).toString("utf8"),
+        },
+      }),
+    );
+    child.stdin.on("error", () => {});
+    child.stdin.end(stdin, "utf8");
+
+    return Effect.sync(() => {
+      if (settled) return;
+      try {
+        child.kill("SIGTERM");
+      } catch {}
+    });
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: Duration.millis(timeoutMs),
+      orElse: () =>
+        Effect.fail(
+          new LaunchHookCommandError({
+            subcommand: args.at(-1) ?? command,
+            exitCode: null,
+            detail: `Timed out after ${timeoutMs}ms`,
+          }),
+        ),
+    }),
+  );
+
+function parseNoAvailableAccountStderr(stderr: string): number | undefined {
+  const trimmed = stderr.trim();
+  if (trimmed.length === 0) return undefined;
+  const candidates = [trimmed, ...trimmed.split(/\r?\n/).toReversed()];
+  for (const candidate of candidates) {
+    const line = candidate.trim();
+    if (!line.startsWith("{")) continue;
+    const decoded = decodeNoAccountPayload(line);
+    if (Option.isSome(decoded)) {
+      const retry = decoded.value.retry_after_s;
+      return typeof retry === "number" && Number.isFinite(retry) && retry > 0
+        ? retry
+        : DEFAULT_RETRY_AFTER_SECONDS;
+    }
+  }
+  return undefined;
+}
+
+export const runLaunchHookPrepare = Effect.fn("launchHook.prepare")(function* (input: {
+  readonly hookCommand: LaunchHookCommandSpec;
+  readonly payload: LaunchHookPrepareInput;
+  readonly env: NodeJS.ProcessEnv;
+  readonly runner?: LaunchHookSubprocessRunner | undefined;
+  readonly timeoutMs?: number | undefined;
+}): Effect.fn.Return<LaunchHookPreparedSession, LaunchHookError> {
+  const [command, ...prefixArgs] = input.hookCommand;
+  const run = input.runner ?? defaultLaunchHookSubprocessRunner;
+  const result = yield* run({
+    command,
+    args: [...prefixArgs, "prepare"],
+    stdin: `${encodeJsonString(input.payload)}\n`,
+    env: input.env,
+    timeoutMs: input.timeoutMs ?? DEFAULT_PREPARE_TIMEOUT_MS,
+  });
+  if (result.code !== 0) {
+    const retryAfterSeconds = parseNoAvailableAccountStderr(result.stderr);
+    if (retryAfterSeconds !== undefined) {
+      return yield* new LaunchHookNoAvailableAccountError({
+        provider: input.payload.provider,
+        retryAfterSeconds,
+        detail: `No available ${input.payload.provider} account (retry after ${Math.ceil(retryAfterSeconds)}s).`,
+      });
+    }
+    return yield* new LaunchHookCommandError({
+      subcommand: "prepare",
+      exitCode: result.code,
+      detail: result.stderr.trim() || `Exited with status ${result.code ?? "signal"}.`,
+    });
+  }
+  const parsed = yield* decodePrepareOutput(result.stdout.trim()).pipe(
+    Effect.mapError(
+      (cause) =>
+        new LaunchHookCommandError({
+          subcommand: "prepare",
+          exitCode: 0,
+          detail: "Invalid JSON payload returned by prepare.",
+          cause,
+        }),
+    ),
+  );
+  return {
+    sessionId: input.payload.session_id,
+    provider: input.payload.provider,
+    leaseId: parsed.lease_id,
+    leaseEpoch: parsed.lease_epoch,
+    hostConfigDir: parsed.host_config_dir,
+    mounts: parsed.mounts,
+    env: parsed.env,
+    extraArgs: parsed.extra_args,
+  } satisfies LaunchHookPreparedSession;
+});
+
+export const runLaunchHookRelease = Effect.fn("launchHook.release")(function* (input: {
+  readonly hookCommand: LaunchHookCommandSpec;
+  readonly payload: LaunchHookReleaseInput;
+  readonly env: NodeJS.ProcessEnv;
+  readonly runner?: LaunchHookSubprocessRunner | undefined;
+  readonly timeoutMs?: number | undefined;
+}): Effect.fn.Return<void, LaunchHookCommandError> {
+  const [command, ...prefixArgs] = input.hookCommand;
+  const run = input.runner ?? defaultLaunchHookSubprocessRunner;
+  const result = yield* run({
+    command,
+    args: [...prefixArgs, "release"],
+    stdin: `${encodeJsonString(input.payload)}\n`,
+    env: input.env,
+    timeoutMs: input.timeoutMs ?? DEFAULT_RELEASE_TIMEOUT_MS,
+  });
+  if (result.code !== 0) {
+    return yield* new LaunchHookCommandError({
+      subcommand: "release",
+      exitCode: result.code,
+      detail: result.stderr.trim() || `Exited with status ${result.code ?? "signal"}.`,
+    });
+  }
+});
+
+/**
+ * Wraps a provider command with bwrap bind mounts when the launch hook returned mounts.
+ * Callers run this BEFORE AgentScope.wrap so AgentScope (`systemd-run --scope`) stays outer
+ * and `bwrap` stays inner.
+ */
+export function applyLaunchHookCommand(input: {
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+  readonly session: LaunchHookPreparedSession | undefined;
+  readonly bwrapCommand?: string | undefined;
+}): { readonly command: string; readonly args: ReadonlyArray<string> } {
+  const { command, args, session } = input;
+  if (session === undefined) return { command, args };
+  const combinedArgs = session.extraArgs.length === 0 ? args : [...args, ...session.extraArgs];
+  if (session.mounts.length === 0) {
+    return { command, args: combinedArgs };
+  }
+  const mountArgs: Array<string> = [];
+  for (const mount of session.mounts) {
+    mountArgs.push(mount.rw ? "--bind" : "--ro-bind", mount.src, mount.dst);
+  }
+  return {
+    command: input.bwrapCommand ?? "bwrap",
+    args: [
+      "--dev-bind",
+      "/",
+      "/",
+      ...mountArgs,
+      "--die-with-parent",
+      "--",
+      command,
+      ...combinedArgs,
+    ],
+  };
+}
+
+/**
+ * Keeps CODEX_HOME unset when the launch hook is active (preserving trust hashes on the
+ * standard `$HOME/.codex` bind mount), then applies hook-supplied env overrides.
+ */
+export function applyLaunchHookCodexEnvironment(
+  environment: NodeJS.ProcessEnv,
+  session: LaunchHookPreparedSession | undefined,
+): NodeJS.ProcessEnv {
+  if (session === undefined) return environment;
+  const { CODEX_HOME: _suppressedCodexHome, ...rest } = environment;
+  return { ...rest, ...session.env };
+}
+
+/** Applies hook env (including standard CLAUDE_CONFIG_DIR inside bwrap) to the spawned CLI. */
+export function applyLaunchHookClaudeEnvironment(
+  environment: NodeJS.ProcessEnv,
+  session: LaunchHookPreparedSession | undefined,
+): NodeJS.ProcessEnv {
+  if (session === undefined) return environment;
+  return { ...environment, ...session.env };
+}
+
+/** Points host-side Claude readers/workers (outside bwrap) at the real host_config_dir. */
+export function claudeHostEnvironment(
+  environment: NodeJS.ProcessEnv,
+  session: LaunchHookPreparedSession | undefined,
+): NodeJS.ProcessEnv {
+  if (session === undefined) return environment;
+  return { ...environment, CLAUDE_CONFIG_DIR: session.hostConfigDir };
+}
+
+/**
+ * Suppresses custom `--gemini-dir`/`--app-data-dir` flags and profile `GEMINI_HOME`/synthetic
+ * `SSH_CONNECTION`, merges hook env, and wraps the command with `bwrap` mounts so
+ * AcpSessionRuntime then wraps `bwrap` inside `AgentScope`.
+ */
+export function applyLaunchHookAntigravitySpawn(
+  spawn: AcpSessionRuntime.AcpSpawnInput,
+  baseEnv: NodeJS.ProcessEnv,
+  session: LaunchHookPreparedSession | undefined,
+): AcpSessionRuntime.AcpSpawnInput {
+  if (session === undefined) return spawn;
+  const unprofiled = withUserAgyState(
+    { managedVersionDirectory: null },
+    { ...spawn, env: spawn.env ?? {} },
+    baseEnv,
+  );
+  const { GEMINI_HOME: _profileGeminiHome, ...cleanEnv } = unprofiled.env ?? {};
+  const wrapped = applyLaunchHookCommand({
+    command: unprofiled.command,
+    args: unprofiled.args,
+    session,
+  });
+  return {
+    ...unprofiled,
+    command: wrapped.command,
+    args: wrapped.args,
+    env: { ...cleanEnv, ...session.env },
+  };
+}
+
+export function launchHookAntigravityRuntimeState(
+  session: LaunchHookPreparedSession,
+): AntigravityRuntimeState {
+  return {
+    runtime: "cli",
+    root: session.hostConfigDir,
+    appFolder: "antigravity-cli",
+  };
+}
+
+/** Forces per-thread Codex sessions when the external launch hook is enabled. */
+export function codexCapabilitiesWithLaunchHook(
+  capabilities: OrchestrationV2ProviderCapabilities,
+  env: NodeJS.ProcessEnv,
+): OrchestrationV2ProviderCapabilities {
+  if (!isLaunchHookEnabled(env)) return capabilities;
+  return {
+    ...capabilities,
+    sessions: {
+      ...capabilities.sessions,
+      supportsMultipleProviderThreadsPerSession: false,
+    },
+  };
+}
+
+/**
+ * Prevents a thread that previously used a shared instance session ID from reusing it once
+ * the adapter requires per-thread sessions (e.g., Codex with external launch hook enabled).
+ */
+export function resolveReusableProviderSessionId(input: {
+  readonly existingProviderSessionId: ProviderSessionId | null | undefined;
+  readonly sharedProviderSessionId: ProviderSessionId;
+  readonly supportsMultipleProviderThreads: boolean;
+}): ProviderSessionId | undefined {
+  const existing = input.existingProviderSessionId;
+  if (existing == null) return undefined;
+  if (!input.supportsMultipleProviderThreads && existing === input.sharedProviderSessionId) {
+    return undefined;
+  }
+  return existing;
+}
+
+const PersistedHostConfigDirSchema = Schema.fromJsonString(
+  Schema.Struct({
+    provider: LaunchHookProvider,
+    hostConfigDir: Schema.NonEmptyString,
+    providerSessionId: Schema.optional(Schema.NonEmptyString),
+    nativeSessionId: Schema.optional(Schema.NonEmptyString),
+  }),
+);
+const encodePersistedHostConfigDir = Schema.encodeSync(PersistedHostConfigDirSchema);
+const decodePersistedHostConfigDir = Schema.decodeUnknownOption(PersistedHostConfigDirSchema);
+
+function hostConfigDirRecordPath(stateDir: string, key: string): string {
+  const hash = NodeCrypto.createHash("sha256").update(key).digest("hex");
+  return NodePath.join(stateDir, "launch-hook-sessions", `${hash}.json`);
+}
+
+const writeJsonFileAtomically = Effect.fn("launchHook.writeJsonFileAtomically")(function* (
+  filePath: string,
+  contents: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const dir = NodePath.dirname(filePath);
+  const tempPath = `${filePath}.${NodeCrypto.randomUUID()}.tmp`;
+  yield* fs.makeDirectory(dir, { recursive: true });
+  yield* fs.writeFileString(tempPath, contents);
+  yield* fs
+    .rename(tempPath, filePath)
+    .pipe(Effect.onError(() => fs.remove(tempPath, { force: true }).pipe(Effect.ignore)));
+});
+
+export const persistLaunchHookHostConfigDir = Effect.fn("launchHook.persistHostConfigDir")(
+  function* (input: {
+    readonly stateDir: string;
+    readonly provider: LaunchHookProvider;
+    readonly providerSessionId: string;
+    readonly hostConfigDir: string;
+    readonly nativeSessionId?: string | undefined;
+  }) {
+    const contents = `${encodePersistedHostConfigDir({
+      provider: input.provider,
+      hostConfigDir: input.hostConfigDir,
+      providerSessionId: input.providerSessionId,
+      ...(input.nativeSessionId === undefined ? {} : { nativeSessionId: input.nativeSessionId }),
+    })}\n`;
+    const sessionPath = hostConfigDirRecordPath(
+      input.stateDir,
+      `session:${input.providerSessionId}`,
+    );
+    yield* writeJsonFileAtomically(sessionPath, contents);
+    if (input.nativeSessionId !== undefined && input.nativeSessionId.length > 0) {
+      const nativePath = hostConfigDirRecordPath(
+        input.stateDir,
+        `native:${input.provider}:${input.nativeSessionId}`,
+      );
+      yield* writeJsonFileAtomically(nativePath, contents);
+    }
+  },
+);
+
+export const readLaunchHookHostConfigDir = Effect.fn("launchHook.readHostConfigDir")(
+  function* (input: {
+    readonly stateDir: string;
+    readonly provider: LaunchHookProvider;
+    readonly providerSessionId: string;
+  }) {
+    const fs = yield* FileSystem.FileSystem;
+    const filePath = hostConfigDirRecordPath(input.stateDir, `session:${input.providerSessionId}`);
+    const raw = yield* fs.readFileString(filePath).pipe(Effect.option);
+    if (Option.isNone(raw)) return undefined;
+    return decodePersistedHostConfigDir(raw.value).pipe(
+      Option.filter((record) => record.provider === input.provider),
+      Option.map((record) => record.hostConfigDir),
+      Option.getOrUndefined,
+    );
+  },
+);
+
+export const readLaunchHookHostConfigDirByNativeId = Effect.fn(
+  "launchHook.readHostConfigDirByNativeId",
+)(function* (input: {
+  readonly stateDir: string;
+  readonly provider: LaunchHookProvider;
+  readonly nativeSessionId: string;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const filePath = hostConfigDirRecordPath(
+    input.stateDir,
+    `native:${input.provider}:${input.nativeSessionId}`,
+  );
+  const raw = yield* fs.readFileString(filePath).pipe(Effect.option);
+  if (Option.isNone(raw)) return undefined;
+  return decodePersistedHostConfigDir(raw.value).pipe(
+    Option.filter((record) => record.provider === input.provider),
+    Option.map((record) => record.hostConfigDir),
+    Option.getOrUndefined,
+  );
+});

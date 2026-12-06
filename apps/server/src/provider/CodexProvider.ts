@@ -57,6 +57,10 @@ import {
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import {
+  checkCodexProviderStatusWithLaunchHook,
+  isLaunchHookEnabled,
+} from "../fork/launchHook/launchHook.ts";
+import {
   codexRateLimitsFailureMessage,
   codexRateLimitsToLimits,
   type CodexRateLimitSnapshot,
@@ -982,6 +986,7 @@ export const probeCodexUsageLimits = Effect.fn("probeCodexUsageLimits")(function
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   if (!input.codexSettings.enabled) return undefined;
   const resolvedEnvironment = providerProbeEnvironment(input.environment ?? process.env);
+  if (isLaunchHookEnabled(resolvedEnvironment)) return undefined;
   const probeTimeoutMs = resolveProviderProbeTimeoutMs(
     "codex",
     CODEX_AUTH_PROBE_TIMEOUT_MS,
@@ -1205,6 +1210,30 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
         auth: { status: "unknown" },
         message: "Codex is disabled in T3 Code settings.",
       },
+    });
+  }
+
+  if (isLaunchHookEnabled(resolvedEnvironment)) {
+    return yield* checkCodexProviderStatusWithLaunchHook({
+      codexSettings,
+      environment: resolvedEnvironment,
+      checkedAt,
+      presentation: CODEX_PRESENTATION,
+      models: emptyModels,
+      slashCommands: [
+        COMPACT_SLASH_COMMAND,
+        {
+          name: "goal",
+          description: "Set a goal Codex keeps working toward until it is done",
+          input: { hint: "Objective, or pause, resume, clear" },
+        },
+        {
+          name: "feedback",
+          description: "Send this thread and Codex logs to OpenAI",
+          input: { hint: "Describe the issue (optional)" },
+        },
+      ],
+      managedAuth,
     });
   }
 

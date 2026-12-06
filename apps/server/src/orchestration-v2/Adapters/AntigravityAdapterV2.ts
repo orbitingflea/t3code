@@ -5,6 +5,7 @@ import {
   type OrchestrationV2ProviderCapabilities,
   type ProviderSetupError,
 } from "@t3tools/contracts";
+import { AgentScopeThreadId } from "@t3tools/shared/AgentScope";
 import type { SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -32,6 +33,10 @@ import {
   antigravityAwaitedToolOutlivesPrompt,
   antigravityToolDaemonOutlivesPrompt,
 } from "../../fork/antigravityForegroundIdle/toolClassification.ts";
+import {
+  LaunchHookSessionContext,
+  type LaunchHookPreparedSession,
+} from "../../fork/launchHook/launchHook.ts";
 import type { AntigravityAuth } from "../../provider/AntigravityAuth.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
@@ -170,6 +175,7 @@ interface AntigravityFlavorServices {
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
   readonly host: ProviderHost.ProviderHost["Service"];
+  readonly activeLaunchHookByThreadId?: ReadonlyMap<string, LaunchHookPreparedSession>;
 }
 
 export function makeAntigravityAcpAdapterFlavor(
@@ -190,14 +196,20 @@ export function makeAntigravityAcpAdapterFlavor(
   const makeRuntime = Effect.fn("AntigravityAdapterV2.makeRuntime")(
     function* (input: AcpAdapterV2RuntimeInput) {
       const scope = yield* Scope.fork(yield* Effect.scope);
+      const threadId = yield* AgentScopeThreadId;
+      const launchHookSession =
+        (yield* LaunchHookSessionContext) ??
+        (threadId === undefined ? undefined : options.activeLaunchHookByThreadId?.get(threadId));
       const runtime = yield* options
         .withProcess(
           Scope.close(scope, Exit.void),
-          options.makeRuntime({
-            ...input,
-            clientFileReads: true,
-            sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
-          }),
+          options
+            .makeRuntime({
+              ...input,
+              clientFileReads: true,
+              sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
+            })
+            .pipe(Effect.provideService(LaunchHookSessionContext, launchHookSession)),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
       // Repair keeps state across updates, so each runtime must have one session-update handler.
@@ -238,6 +250,14 @@ export function makeAntigravityAcpAdapterFlavor(
             return update === undefined ? Effect.void : updates.withPermit(handler(update));
           });
         },
+        ...(launchHookSession === undefined
+          ? {}
+          : {
+              setModel: (model: string) =>
+                runtime
+                  .setConfigOption("model", model, { resendCurrentValue: true })
+                  .pipe(Effect.asVoid),
+            }),
         start: () =>
           runtime.start().pipe(
             Effect.tap(
@@ -446,14 +466,16 @@ export function makeAntigravityAcpAdapterFlavor(
 export const makeAntigravityAdapterV2 = Effect.fn("makeAntigravityAdapterV2")(function* (
   options: AntigravityAdapterV2Options,
 ) {
+  const activeLaunchHookByThreadId = new Map<string, LaunchHookPreparedSession>();
   const services: AntigravityFlavorServices = {
     digest: yield* Digest.Digest,
     random: yield* SecureRandom.SecureRandom,
     fileSystem: yield* FileSystem.FileSystem,
     path: yield* Path.Path,
     host: yield* ProviderHost.ProviderHost,
+    activeLaunchHookByThreadId,
   };
-  return yield* makeAcpAdapterV2({
+  const adapter = yield* makeAcpAdapterV2({
     instanceId: options.instanceId,
     flavor: makeAntigravityAcpAdapterFlavor({ ...options, ...services }),
     selfInvocation: options.selfInvocation,
@@ -462,4 +484,25 @@ export const makeAntigravityAdapterV2 = Effect.fn("makeAntigravityAdapterV2")(fu
       ? {}
       : { continuationRequests: options.continuationRequests }),
   });
+  return {
+    ...adapter,
+    openSession: Effect.fn("AntigravityAdapterV2.openSession")(function* (
+      input: ProviderAdapter.ProviderAdapterV2OpenSessionInput,
+    ) {
+      const launchHookSession = yield* LaunchHookSessionContext;
+      if (launchHookSession !== undefined) {
+        const key = String(input.threadId);
+        activeLaunchHookByThreadId.set(key, launchHookSession);
+        yield* Scope.addFinalizer(
+          yield* Effect.scope,
+          Effect.sync(() => {
+            if (activeLaunchHookByThreadId.get(key) === launchHookSession) {
+              activeLaunchHookByThreadId.delete(key);
+            }
+          }),
+        );
+      }
+      return yield* adapter.openSession(input);
+    }),
+  };
 });

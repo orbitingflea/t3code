@@ -59,6 +59,11 @@ import type { ProviderWorkspaceSnapshot } from "@t3tools/provider-core/server/dr
 import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import { withUsageReadAt } from "../fork/usageReadAt/usageReadAt.ts";
 import {
+  EXTERNAL_LAUNCH_HOOK_AUTH,
+  isLaunchHookEnabled,
+  launchHookIsolatedProbeEnvironment,
+} from "../fork/launchHook/launchHook.ts";
+import {
   type ClaudeScopedLimitNames,
   claudeUsageResponseToLimits,
   recordClaudeUsageResponse,
@@ -643,12 +648,23 @@ export const probeClaudeWorkspaceSnapshot = Effect.fn("probeClaudeWorkspaceSnaps
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > {
   if (!claudeSettings.enabled) return machineSnapshot;
-  const skills = yield* discoverClaudeSkills(claudeSettings, cwd, environment);
+  const resolvedEnvironment = environment ?? process.env;
+  const skills = yield* discoverClaudeSkills(claudeSettings, cwd, resolvedEnvironment);
+  if (isLaunchHookEnabled(resolvedEnvironment)) {
+    return {
+      ...machineSnapshot,
+      skills,
+      slashCommands: dedupeSlashCommands([COMPACT_SLASH_COMMAND, ...machineSnapshot.slashCommands]),
+      slashCommandsPending: false,
+    };
+  }
   const fileSystem = yield* FileSystem.FileSystem;
   // A deleted worktree can never answer the probe. Pending would make clients rescan it forever.
   const cwdExists = yield* fileSystem.exists(cwd).pipe(Effect.orElseSucceed(() => true));
   const probeResult = cwdExists
-    ? yield* probeClaudeCapabilities(claudeSettings, environment, cwd, false).pipe(Effect.result)
+    ? yield* probeClaudeCapabilities(claudeSettings, resolvedEnvironment, cwd, false).pipe(
+        Effect.result,
+      )
     : undefined;
   const capabilities =
     probeResult && Result.isSuccess(probeResult) ? probeResult.success : undefined;
@@ -704,10 +720,13 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     });
   }
 
+  const launchHookEnabled = isLaunchHookEnabled(resolvedEnvironment);
   const versionProbe = yield* runClaudeCommand(
-    claudeSettings,
+    launchHookEnabled ? { ...claudeSettings, homePath: "" } : claudeSettings,
     ["--version"],
-    providerProbeEnvironment(resolvedEnvironment),
+    launchHookEnabled
+      ? launchHookIsolatedProbeEnvironment("claude", providerProbeEnvironment(resolvedEnvironment))
+      : providerProbeEnvironment(resolvedEnvironment),
     cwd,
   ).pipe(
     Effect.timeoutOption(
@@ -780,6 +799,34 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
 
   const updateRequiredModels = resolveClaudeUpdateRequiredModels(modelCatalog, parsedVersion);
   const versionUpgradeMessage = formatClaudeVersionUpgradeMessage(modelCatalog, parsedVersion);
+
+  if (launchHookEnabled) {
+    const models = capClaudeCatalogEffort(
+      modelCatalog,
+      claudeProviderModels(
+        resolveClaudeModelsForVersion(modelCatalog, parsedVersion),
+        claudeSettings.customModels,
+      ),
+      [],
+    );
+    const provider = buildServerProvider({
+      presentation: CLAUDE_PRESENTATION,
+      enabled: claudeSettings.enabled,
+      checkedAt,
+      models,
+      updateRequiredModels,
+      slashCommands: [COMPACT_SLASH_COMMAND],
+      skills: [],
+      probe: {
+        installed: true,
+        version: parsedVersion,
+        status: "ready",
+        auth: EXTERNAL_LAUNCH_HOOK_AUTH,
+        ...(versionUpgradeMessage ? { message: versionUpgradeMessage } : {}),
+      },
+    });
+    return { ...provider, modelsIncomplete: true };
+  }
 
   const probeResult = resolveCapabilities
     ? yield* resolveCapabilities(claudeSettings).pipe(Effect.result)
