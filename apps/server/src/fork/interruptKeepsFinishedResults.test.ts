@@ -80,6 +80,8 @@ const layerTest = Layer.mergeAll(
   RuntimeLayer.layer,
   RuntimeLayer.layerEventSink,
   ThreadCommandExecutor.layer,
+  ProviderContinuationRequests.layer,
+  IdAllocator.layer,
 ).pipe(
   Layer.provideMerge(RuntimeLayer.layerProjectService),
   Layer.provide(
@@ -131,7 +133,6 @@ const layerTest = Layer.mergeAll(
 
 // ProviderContinuationService turns a reserved delivery into the queued wake, as in production.
 const layerContinuationWorkerTest = ProviderContinuationService.layer.pipe(
-  Layer.provide(Layer.merge(ProviderContinuationRequests.layer, IdAllocator.layer)),
   Layer.provideMerge(layerTest),
 );
 
@@ -284,6 +285,178 @@ it.layer(layerContinuationWorkerTest)(
             "the wake that carries the result starts once the interrupted run ends",
           );
         }),
+    );
+  },
+);
+
+it.layer(layerTest)(
+  "interrupting a run whose finished result is reserved but not yet dispatched",
+  (it) => {
+    it.effect(
+      "keeps the reserved delivery so the continuation offer dispatches and starts the wake",
+      () =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const orchestrator = yield* Orchestrator.OrchestratorV2;
+            const sink = yield* EventSink.EventSinkV2;
+            const projects = yield* ProjectService.ProjectService;
+            const projectId = ProjectId.make("project:interrupt-keeps-reserved");
+            const threadId = ThreadId.make("thread:interrupt-keeps-reserved");
+            yield* projects.create({
+              commandId: CommandId.make("create-project:interrupt-keeps-reserved"),
+              projectId,
+              title: "Interrupt keeps reserved",
+              workspaceRoot: "/workspace/interrupt-keeps-reserved",
+            });
+            yield* orchestrator.dispatch({
+              type: "thread.create",
+              createdBy: "user",
+              creationSource: "web",
+              commandId: CommandId.make("create-thread:interrupt-keeps-reserved"),
+              threadId,
+              projectId,
+              title: "Lead",
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+            });
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              createdBy: "user",
+              creationSource: "web",
+              commandId: CommandId.make("send:interrupt-keeps-reserved"),
+              threadId,
+              messageId: MessageId.make("message:interrupt-keeps-reserved:lead"),
+              text: "Delegate the work and keep going",
+              attachments: [],
+              modelSelection,
+              dispatchMode: { type: "start_immediately" },
+            });
+            const lead = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+            yield* orchestrator.dispatch({
+              type: "delegated_task.request",
+              createdBy: "agent",
+              creationSource: "mcp",
+              commandId: CommandId.make("delegate:interrupt-keeps-reserved:done"),
+              parentThreadId: threadId,
+              parentRunId: lead.id,
+              parentNodeId: lead.rootNodeId!,
+              task: "Write the report",
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              completionWake: "always",
+            });
+            yield* orchestrator.dispatch({
+              type: "delegated_task.request",
+              createdBy: "agent",
+              creationSource: "mcp",
+              commandId: CommandId.make("delegate:interrupt-keeps-reserved:running"),
+              parentThreadId: threadId,
+              parentRunId: lead.id,
+              parentNodeId: lead.rootNodeId!,
+              task: "Keep researching",
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              completionWake: "always",
+            });
+            const delegated = (yield* orchestrator.getThreadProjection(threadId)).subagents;
+            const task = delegated.find((candidate) => candidate.prompt === "Write the report")!;
+            const running = delegated.find((candidate) => candidate.prompt === "Keep researching")!;
+            const childRun = (yield* orchestrator.getThreadProjection(task.childThreadId!))
+              .runs[0]!;
+            const now = yield* DateTime.now;
+            const beforeResult = yield* sink.latestSequence();
+            yield* sink.write({
+              events: [
+                {
+                  id: EventId.make(`event:${childRun.id}:completed`),
+                  type: "run.updated",
+                  threadId: task.childThreadId!,
+                  runId: childRun.id,
+                  providerInstanceId: modelSelection.instanceId,
+                  occurredAt: now,
+                  payload: { ...childRun, status: "completed", completedAt: now },
+                },
+              ],
+            });
+            yield* sink.stream({ afterSequence: beforeResult, eventType: "subagent.updated" }).pipe(
+              Stream.filter(
+                (stored) =>
+                  stored.event.type === "subagent.updated" &&
+                  stored.event.payload.id === task.id &&
+                  stored.event.payload.completionDelivery?.state === "claimed",
+              ),
+              Stream.take(1),
+              Stream.runDrain,
+            );
+            const reserved = yield* orchestrator.getThreadProjection(threadId);
+            const delivery = reserved.runs.find((run) => run.id === lead.id)?.delegatedCompletion
+              ?.delivery;
+            assert.isNotNull(delivery);
+            assert.isUndefined(
+              reserved.messages.find((message) => message.id === delivery!.messageId),
+              "the wake message has not been dispatched yet",
+            );
+
+            const beforeInterrupt = yield* sink.latestSequence();
+            yield* orchestrator.dispatch({
+              type: "run.interrupt",
+              commandId: CommandId.make("interrupt:interrupt-keeps-reserved"),
+              threadId,
+              runId: lead.id,
+              reason: "Stopped by an agent: run open too long",
+            });
+
+            const afterInterrupt = yield* orchestrator.getThreadProjection(threadId);
+            assert.equal(
+              afterInterrupt.runs.find((run) => run.id === lead.id)?.status,
+              "interrupted",
+            );
+            assert.equal(
+              afterInterrupt.subagents.find((candidate) => candidate.id === task.id)
+                ?.completionDelivery?.state,
+              "claimed",
+              "the finished result stays claimed while its reserved delivery waits for dispatch",
+            );
+            assert.equal(
+              afterInterrupt.subagents.find((candidate) => candidate.id === running.id)
+                ?.completionDelivery?.state,
+              "disposed",
+              "a task still running at the interrupt no longer wakes the lead",
+            );
+            assert.deepEqual(
+              afterInterrupt.runs.find((run) => run.id === lead.id)?.delegatedCompletion?.delivery,
+              delivery,
+            );
+
+            // Start the continuation worker now, as when dispatch happens or retries after the interrupt.
+            yield* Layer.build(ProviderContinuationService.layer);
+            yield* sink
+              .stream({ afterSequence: beforeInterrupt, eventType: "message.updated" })
+              .pipe(
+                Stream.filter(
+                  (stored) =>
+                    stored.event.type === "message.updated" &&
+                    stored.event.payload.id === delivery!.messageId,
+                ),
+                Stream.take(1),
+                Stream.runDrain,
+              );
+            const afterDispatch = yield* orchestrator.getThreadProjection(threadId);
+            const wake = afterDispatch.runs.find(
+              (run) => run.userMessageId === delivery!.messageId,
+            );
+            assert.equal(
+              wake?.status,
+              "starting",
+              "the queued offer dispatches and starts the wake after the interrupted run ends",
+            );
+          }),
+        ),
     );
   },
 );
