@@ -2,14 +2,17 @@ import {
   ProviderDriverKind,
   UsageLimitSourceError,
   type ServerProviderUsageWindow,
+  type ServerSettings,
   type UsageLimitSourceAccount,
 } from "@t3tools/contracts";
+import type * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { makeUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { FetchHttpClient } from "effect/http";
 
 import { usageReadAt, withAccountReadAt } from "../usageReadAt/usageReadAt.ts";
@@ -68,11 +71,66 @@ function allowListedApiCallUrls(raw: string | undefined): ReadonlySet<string> {
 }
 
 /**
- * Returns true when at least one valid HTTP(S) Antigravity usage hub URL is allow-listed in
- * `T3CODE_HUB_ANTIGRAVITY_USAGE_URLS`.
+ * Returns true when an enabled CLIProxy usage source with a management key matches an
+ * allow-listed HTTP(S) hub URL in `T3CODE_HUB_ANTIGRAVITY_USAGE_URLS`.
  */
-export function hasAntigravityUsageHub(environment: NodeJS.ProcessEnv): boolean {
-  return allowListedApiCallUrls(environment.T3CODE_HUB_ANTIGRAVITY_USAGE_URLS).size > 0;
+export function hasAntigravityUsageHub(
+  environment: NodeJS.ProcessEnv,
+  settings: Pick<ServerSettings, "usageLimitSources">,
+): boolean {
+  const allowList = allowListedApiCallUrls(environment.T3CODE_HUB_ANTIGRAVITY_USAGE_URLS);
+  if (allowList.size === 0) return false;
+  return Object.values(settings.usageLimitSources).some(
+    (source) =>
+      source.enabled &&
+      source.kind === "cliproxy" &&
+      (typeof source.managementKey !== "string" || source.managementKey.trim().length > 0) &&
+      allowList.has(resolveHubApiCallUrl(source.url) ?? ""),
+  );
+}
+
+/**
+ * Dynamic local-usage probe gate for AntigravityDriver: suppresses local probing only while
+ * an enabled CLIProxy usage source matches `T3CODE_HUB_ANTIGRAVITY_USAGE_URLS`, and triggers
+ * a snapshot refresh whenever that configured state changes.
+ */
+export function makeAntigravityUsageHubGate(input: {
+  readonly environment: NodeJS.ProcessEnv;
+  readonly settings: Pick<ProviderHost.ProviderHost["Service"]["settings"], "get" | "subscribe">;
+}) {
+  if (allowListedApiCallUrls(input.environment.T3CODE_HUB_ANTIGRAVITY_USAGE_URLS).size === 0) {
+    return {
+      shouldProbeUsage: undefined,
+      watchChanges: () => Effect.void,
+    };
+  }
+  const isConfigured = (settings: Pick<ServerSettings, "usageLimitSources">) =>
+    hasAntigravityUsageHub(input.environment, settings);
+  return {
+    shouldProbeUsage: input.settings.get.pipe(
+      Effect.map((current) => !isConfigured(current)),
+      Effect.orElseSucceed(() => true),
+    ),
+    watchChanges: Effect.fn("AntigravityHub.watchUsageHubChanges")(function* (
+      onToggle: Effect.Effect<unknown>,
+    ) {
+      const changes = yield* input.settings.subscribe;
+      let configured = yield* input.settings.get.pipe(
+        Effect.map(isConfigured),
+        Effect.orElseSucceed(() => false),
+      );
+      yield* changes.pipe(
+        Stream.mapEffect((current) => {
+          const next = isConfigured(current);
+          if (next === configured) return Effect.void;
+          configured = next;
+          return onToggle.pipe(Effect.ignoreCause({ log: true }), Effect.asVoid);
+        }),
+        Stream.runDrain,
+        Effect.forkScoped,
+      );
+    }),
+  };
 }
 
 function iso(value: string | undefined): string | undefined {
