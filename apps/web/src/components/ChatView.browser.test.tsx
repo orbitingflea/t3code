@@ -258,6 +258,7 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    threadDetailsItems: { branch: true },
   });
   await page.viewport(1400, 900);
   const router = getRouter(
@@ -1486,6 +1487,7 @@ it("a new thread on a branch with changes opens them from thread details", async
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    threadDetailsItems: { changes: true },
   });
   const draftId = DraftId.make("draft-43905");
   useComposerDraftStore
