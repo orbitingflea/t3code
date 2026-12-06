@@ -13,6 +13,7 @@ import { useGT } from "gt-react";
 import { FolderIcon } from "lucide-react";
 
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../../contextMenuSource";
+import { FileLinkPathLabel } from "../../fork/FileLinkPathPrefix";
 import {
   hostFileLinkMenuItems,
   leavesFileChipClickToBrowser,
@@ -368,6 +369,8 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
     contentKey: `${iconPath}\u0000${targetPath}`,
     variant: "code",
   });
+  const chipLabel =
+    labelPrefix === undefined ? label : <FileLinkPathLabel prefix={labelPrefix} label={label} />;
   const chip = hasPrimaryAction ? (
     <ContextChip
       {...nativeDrag}
@@ -414,8 +417,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         }
         path={iconPath}
         environmentId={environmentId}
-        label={label}
-        labelPrefix={labelPrefix}
+        label={chipLabel}
         theme={theme}
       />
     </ContextChip>
@@ -439,8 +441,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         }
         path={iconPath}
         environmentId={environmentId}
-        label={label}
-        labelPrefix={labelPrefix}
+        label={chipLabel}
         theme={theme}
       />
     </ContextChip>
