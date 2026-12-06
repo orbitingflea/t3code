@@ -1,3 +1,4 @@
+import type { AntigravityAuthMethod } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Digest from "effect/crypto/Digest";
@@ -14,6 +15,7 @@ import type {
   AntigravityStateLocation,
 } from "./antigravityStateContainer.ts";
 import { removeAntigravitySessionFiles } from "../../provider/acp/AntigravitySessionFiles.ts";
+import { antigravityAuthUsesBrowser } from "../../provider/antigravityAuthSupport.ts";
 import type { AntigravityExecutable } from "../../provider/AntigravityInstallation.ts";
 
 /**
@@ -219,6 +221,35 @@ export function isAntigravityAccountChanged(
   if (current.key === baseline.key) return false;
   return baseline.email === null || current.email !== baseline.email;
 }
+
+export const makeAntigravityAccountChangedProbe = Effect.fn("makeAntigravityAccountChangedProbe")(
+  function* (input: {
+    readonly enabled: boolean;
+    readonly spawnState: AntigravityRuntimeState;
+    readonly authMethod: AntigravityAuthMethod;
+    readonly digest: Digest.Digest["Service"];
+    readonly fileSystem: FileSystem.FileSystem;
+    readonly path: Path.Path;
+  }): Effect.fn.Return<Effect.Effect<boolean>> {
+    if (
+      !input.enabled ||
+      input.spawnState.runtime !== "cli" ||
+      !antigravityAuthUsesBrowser(input.authMethod)
+    ) {
+      return Effect.succeed(false);
+    }
+    const tokenPath = input.path.join(
+      input.spawnState.root,
+      input.spawnState.appFolder,
+      ANTIGRAVITY_CLI_TOKEN_FILE,
+    );
+    const services = { digest: input.digest, fileSystem: input.fileSystem };
+    const baseline = yield* readAntigravityCliAccount(tokenPath, services);
+    return readAntigravityCliAccount(tokenPath, services).pipe(
+      Effect.map((current) => isAntigravityAccountChanged(baseline, current)),
+    );
+  },
+);
 
 const isNativeSessionId = Schema.is(Schema.String.check(Schema.isUUID(4)));
 

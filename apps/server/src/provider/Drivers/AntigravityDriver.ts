@@ -45,12 +45,10 @@ import {
   makeAntigravityTextGeneration,
 } from "../../textGeneration/AntigravityTextGeneration.ts";
 import {
-  ANTIGRAVITY_CLI_TOKEN_FILE,
   antigravityRuntimeState,
   bindAntigravityRuntimeState,
-  isAntigravityAccountChanged,
+  makeAntigravityAccountChangedProbe,
   profileAntigravityRuntimeState,
-  readAntigravityCliAccount,
   readAntigravityRuntimeState,
   removeAntigravityRuntimeSessionFiles,
   withUserAgyState,
@@ -526,19 +524,14 @@ export const AntigravityDriver: ProviderDriver<
               userHome: spawnUserHome,
               path,
             });
-      const shouldTrackAccount =
-        trackAccount &&
-        !launchHookEnabled &&
-        launchHookSession === undefined &&
-        spawnState.runtime === "cli" &&
-        antigravityAuthUsesBrowser(auth.authMethod);
-      const tokenPath = shouldTrackAccount
-        ? path.join(spawnState.root, spawnState.appFolder, ANTIGRAVITY_CLI_TOKEN_FILE)
-        : undefined;
-      const baseline =
-        tokenPath === undefined
-          ? null
-          : yield* readAntigravityCliAccount(tokenPath, { digest, fileSystem });
+      const accountChanged = yield* makeAntigravityAccountChangedProbe({
+        enabled: trackAccount && !launchHookEnabled && launchHookSession === undefined,
+        spawnState,
+        authMethod: auth.authMethod,
+        digest,
+        fileSystem,
+        path,
+      });
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,
         authMethod: auth.authMethod,
@@ -567,12 +560,7 @@ export const AntigravityDriver: ProviderDriver<
       return bindAntigravityRuntimeState(
         {
           ...runtime,
-          accountChanged:
-            tokenPath === undefined
-              ? Effect.succeed(false)
-              : readAntigravityCliAccount(tokenPath, { digest, fileSystem }).pipe(
-                  Effect.map((current) => isAntigravityAccountChanged(baseline, current)),
-                ),
+          accountChanged,
           setMode: (modeId: string) =>
             runtime.getModeState.pipe(
               Effect.flatMap((modeState) =>
