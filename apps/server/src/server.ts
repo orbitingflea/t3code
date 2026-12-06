@@ -123,6 +123,7 @@ import * as DesktopBrowserChannel from "./preview/DesktopBrowserChannel.ts";
 import * as ServerBrowserStream from "./preview/ServerBrowserStream.ts";
 import * as LastUserInput from "./fork/idleCompaction/lastUserInput.ts";
 import * as PreviewBrowserMode from "./fork/previewBrowserMode.ts";
+import * as BuiltinProxyHttp from "./fork/builtinProxy/http.ts";
 import * as ChatModeHttp from "./fork/chatMode/http.ts";
 import * as HostFilesHttp from "./fork/hostFiles/http.ts";
 import * as SshIdentitiesHttp from "./fork/sshIdentities/http.ts";
@@ -938,6 +939,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerDesktopReadinessProofRoute,
     ServerHttp.layerAssetRoute,
     HostFilesHttp.layer,
+    BuiltinProxyHttp.layer,
     ChatModeHttp.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
     SshIdentitiesHttp.layer,
     ServerHttp.layerAttachmentUploadRoute,

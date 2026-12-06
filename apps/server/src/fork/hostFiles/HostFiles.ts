@@ -137,14 +137,29 @@ export const toFileRoot = (path: Path.Path, directory: string): FileRoot => ({
   urlPrefix: path.sep === "\\" ? `/${directory.replaceAll("\\", "/")}` : `/${directory.slice(1)}`,
 });
 
-/** Home, the temp folder(s) and their real paths. Never fails: a bad input is dropped. */
+const parseExtraFileRoots = (
+  raw: string | undefined,
+  path: Path.Path,
+  platform: NodeJS.Platform,
+): ReadonlyArray<string> => {
+  if (!raw) return [];
+  const separator = platform === "win32" ? /[;,]/ : /[:,]/;
+  return raw
+    .split(separator)
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0 && path.isAbsolute(entry) && !isNetworkPath(entry));
+};
+
+/** Home, the temp folder(s), optional extra roots, and their real paths. Never fails: a bad input is dropped. */
 export const fileRoots = Effect.gen(function* () {
   const path = yield* Path.Path;
   const environment = yield* HostProcess.Environment;
+  const platform = yield* HostProcess.Platform;
   const candidates = [
     yield* HostProcess.HomeDirectory,
     environment.TMPDIR ?? environment.TMP ?? environment.TEMP,
-    (yield* HostProcess.Platform) === "win32" ? undefined : "/tmp",
+    platform === "win32" ? undefined : "/tmp",
+    ...parseExtraFileRoots(environment.T3CODE_HOST_FILES_EXTRA_ROOTS, path, platform),
   ].filter((value): value is string => !!value && !isNetworkPath(value));
   const directories = yield* Effect.forEach(candidates, (candidate) => {
     const lexical = path.resolve(candidate);
