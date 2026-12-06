@@ -16,12 +16,12 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import { antigravityTransportTimeoutFailure } from "../../fork/antigravityCliRuntime/antigravityTransportTimeout.ts";
 import {
-  antigravityManagedPath,
   antigravityStateContainer,
   type AntigravityStateLocation,
-} from "./AntigravityProfilePaths.ts";
+} from "../../fork/antigravityCliRuntime/antigravityStateContainer.ts";
+import { antigravityTransportTimeoutFailure } from "../../fork/antigravityCliRuntime/antigravityTransportTimeout.ts";
+import { antigravityManagedPath } from "./AntigravityProfilePaths.ts";
 
 // CORTEX_STEP_TYPE_ERROR_MESSAGE in the native trajectory.
 const ERROR_STEP_TYPE = 17;

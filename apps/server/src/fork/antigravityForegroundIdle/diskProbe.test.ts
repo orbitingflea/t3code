@@ -8,7 +8,7 @@ import { assert, describe, it } from "@effect/vitest";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 import * as Effect from "effect/Effect";
 
-import type { AntigravityStateLocation } from "../../provider/acp/AntigravityProfilePaths.ts";
+import type { AntigravityStateLocation } from "../antigravityCliRuntime/antigravityStateContainer.ts";
 import {
   checkAntigravityInboxFailClosed,
   countAntigravityUserInputs,

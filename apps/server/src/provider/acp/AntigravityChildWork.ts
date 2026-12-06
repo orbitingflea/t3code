@@ -17,10 +17,10 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 import {
-  antigravityManagedPath,
   antigravityStateContainer,
   type AntigravityStateLocation,
-} from "./AntigravityProfilePaths.ts";
+} from "../../fork/antigravityCliRuntime/antigravityStateContainer.ts";
+import { antigravityManagedPath } from "./AntigravityProfilePaths.ts";
 import {
   boundAntigravityToolText,
   isCutAntigravityToolText,
