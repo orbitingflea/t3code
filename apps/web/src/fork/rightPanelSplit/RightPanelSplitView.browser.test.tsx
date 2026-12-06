@@ -1,7 +1,7 @@
 import "~/index.css";
 
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -117,6 +117,7 @@ function StubSurface(props: {
 /** ChatView's wiring of the split view to the store, with stub surfaces. */
 function Panel(props: {
   width: number;
+  mode?: "inline" | "sheet";
   onRender: (id: string) => void;
   onMention?: (text: string) => void;
 }) {
@@ -129,7 +130,7 @@ function Panel(props: {
   return (
     <div style={{ display: "flex", justifyContent: "flex-end", width: 1200, height: 480 }}>
       <RightPanelSplitView
-        mode="inline"
+        mode={props.mode ?? "inline"}
         open
         maximized={false}
         inlineSize={{
@@ -706,5 +707,53 @@ describe("RightPanelSplitView", () => {
       ]);
     });
     expect(document.querySelector("[data-right-panel-drop-ghost]")).toBeNull();
+  });
+
+  it("refuses proactive diff when a wide split shows diff, but opens it when narrow or sheet collapses the split", async () => {
+    await page.viewport(1280, 800);
+    const splitWithHiddenDiff = (): ThreadRightPanelState => ({
+      isOpen: true,
+      activeSurfaceId: "file:a.ts",
+      surfaces: [file("a.ts"), { id: "diff", kind: "diff" }],
+      split: { rightIds: ["diff"], otherShownId: "diff", ratio: 0.5 },
+    });
+
+    setup(splitWithHiddenDiff());
+    {
+      await using _wide = await render(<Panel width={600} onRender={() => {}} />);
+      const store = useRightPanelStore.getState();
+      const revision = store.getUserActionRevision(ref);
+      expect(
+        store.openProactive(ref, { kind: "diff", turnId: RunId.make("turn-wide") }, revision),
+      ).toBe(false);
+      expect(thread().activeSurfaceId).toBe("file:a.ts");
+    }
+
+    setup(splitWithHiddenDiff());
+    {
+      await using _narrow = await render(<Panel width={360} onRender={() => {}} />);
+      const store = useRightPanelStore.getState();
+      const revision = store.getUserActionRevision(ref);
+      expect(
+        store.openProactive(ref, { kind: "diff", turnId: RunId.make("turn-narrow") }, revision),
+      ).toBe(true);
+      expect(thread().activeSurfaceId).toBe("diff");
+    }
+
+    setup({
+      isOpen: true,
+      activeSurfaceId: "file:a.ts",
+      surfaces: [file("a.ts"), { id: "pull-requests", kind: "pull-requests" }],
+      split: { rightIds: ["pull-requests"], otherShownId: "pull-requests", ratio: 0.5 },
+    });
+    {
+      await using _sheet = await render(<Panel width={600} mode="sheet" onRender={() => {}} />);
+      const store = useRightPanelStore.getState();
+      const revision = store.getUserActionRevision(ref);
+      expect(
+        store.openProactive(ref, { kind: "diff", turnId: RunId.make("turn-sheet") }, revision),
+      ).toBe(true);
+      expect(thread().activeSurfaceId).toBe("diff");
+    }
   });
 });
