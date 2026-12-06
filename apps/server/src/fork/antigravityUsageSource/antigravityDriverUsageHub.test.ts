@@ -49,7 +49,8 @@ const drainLocalUsageProbe = Effect.gen(function* () {
 });
 
 const makeDriverHarness = Effect.fn("makeAntigravityDriverUsageHubHarness")(function* (options: {
-  readonly hubUrlsEnv: string;
+  readonly hostHubUrlsEnv?: string;
+  readonly instanceHubUrlsEnv?: string;
   readonly withOAuthToken?: boolean;
   readonly withUsageHomeToken?: boolean;
   readonly withLogoutAgent?: boolean;
@@ -59,6 +60,7 @@ const makeDriverHarness = Effect.fn("makeAntigravityDriverUsageHubHarness")(func
   const config = yield* ServerConfig.ServerConfig;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const nodePath = yield* HostProcess.ExecutablePath;
+  const currentHostEnv = yield* HostProcess.Environment;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-antigravity-usage-hub-" });
   const instanceId = ProviderInstanceId.make(path.basename(root));
   const directories = yield* resolveAntigravityInstanceDirectories(config.stateDir, instanceId);
@@ -151,20 +153,31 @@ const makeDriverHarness = Effect.fn("makeAntigravityDriverUsageHubHarness")(func
     return spawner.spawn(command);
   });
 
+  const hostEnv: NodeJS.ProcessEnv = { ...currentHostEnv };
+  if (options.hostHubUrlsEnv === undefined) {
+    delete hostEnv.T3CODE_HUB_ANTIGRAVITY_USAGE_URLS;
+  } else {
+    hostEnv.T3CODE_HUB_ANTIGRAVITY_USAGE_URLS = options.hostHubUrlsEnv;
+  }
+
   const instance = yield* AntigravityDriver.create({
     instanceId,
     displayName: "Antigravity",
     enabled: true,
     config: AntigravityDriver.defaultConfig(),
-    environment: [
-      {
-        name: "T3CODE_HUB_ANTIGRAVITY_USAGE_URLS",
-        value: options.hubUrlsEnv,
-        sensitive: false,
-      },
-    ],
+    environment:
+      options.instanceHubUrlsEnv === undefined
+        ? []
+        : [
+            {
+              name: "T3CODE_HUB_ANTIGRAVITY_USAGE_URLS",
+              value: options.instanceHubUrlsEnv,
+              sensitive: false,
+            },
+          ],
   }).pipe(
     Effect.provide(layerInstallation),
+    Effect.provideService(HostProcess.Environment, hostEnv),
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, observedSpawner),
   );
 
@@ -208,7 +221,7 @@ it.layer(layerTest)("AntigravityDriver usage hub gating", (it) => {
     () =>
       Effect.gen(function* () {
         const harness = yield* makeDriverHarness({
-          hubUrlsEnv: "http://snapshot.test:8317",
+          hostHubUrlsEnv: "http://snapshot.test:8317",
         });
 
         yield* harness.instance.snapshot.refresh;
@@ -226,7 +239,7 @@ it.layer(layerTest)("AntigravityDriver usage hub gating", (it) => {
     () =>
       Effect.gen(function* () {
         const harness = yield* makeDriverHarness({
-          hubUrlsEnv: "http://snapshot.test:8317/management.html",
+          hostHubUrlsEnv: "http://snapshot.test:8317/management.html",
           withOAuthToken: true,
         });
 
@@ -246,7 +259,7 @@ it.layer(layerTest)("AntigravityDriver usage hub gating", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const harness = yield* makeDriverHarness({
-          hubUrlsEnv: "http://snapshot.test:8317",
+          hostHubUrlsEnv: "http://snapshot.test:8317",
           withUsageHomeToken: true,
           withLogoutAgent: true,
         });
@@ -257,14 +270,35 @@ it.layer(layerTest)("AntigravityDriver usage hub gating", (it) => {
       }),
   );
 
+  it.effect(
+    "ignores T3CODE_HUB_ANTIGRAVITY_USAGE_URLS set only in provider instance environment",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeDriverHarness({
+          instanceHubUrlsEnv: "http://snapshot.test:8317",
+        });
+        const nextWithLimits = yield* Stream.toPull(
+          harness.instance.snapshot.streamChanges.pipe(
+            Stream.filter((snapshot) => snapshot.usageLimits !== undefined),
+          ),
+        );
+
+        yield* harness.instance.snapshot.refresh;
+        const published = (yield* nextWithLimits)[0];
+
+        expect(published?.usageLimits?.windows).toEqual([]);
+        expect(published?.usageLimits?.unavailable?.reason).toBe("unsupported");
+      }),
+  );
+
   it.effect.each([
-    { name: "empty", hubUrlsEnv: "" },
-    { name: "invalid", hubUrlsEnv: "not-a-url" },
+    { name: "empty", hostHubUrlsEnv: "" },
+    { name: "invalid", hostHubUrlsEnv: "not-a-url" },
   ])(
     "runs the upstream local usage probe when T3CODE_HUB_ANTIGRAVITY_USAGE_URLS is $name",
-    ({ hubUrlsEnv }) =>
+    ({ hostHubUrlsEnv }) =>
       Effect.gen(function* () {
-        const harness = yield* makeDriverHarness({ hubUrlsEnv });
+        const harness = yield* makeDriverHarness({ hostHubUrlsEnv });
         const nextWithLimits = yield* Stream.toPull(
           harness.instance.snapshot.streamChanges.pipe(
             Stream.filter((snapshot) => snapshot.usageLimits !== undefined),
