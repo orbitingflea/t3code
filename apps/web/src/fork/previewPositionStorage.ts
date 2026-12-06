@@ -10,6 +10,7 @@ export interface PositionMemory<T> {
 export interface PersistedPositionOptions<T> {
   readonly storageName: string;
   readonly limit: number;
+  readonly shouldPersistKey?: (key: string) => boolean;
   readonly isValid?: (value: unknown) => value is T;
   readonly serialize?: (value: T) => unknown;
   readonly deserialize?: (raw: unknown) => T | undefined;
@@ -19,16 +20,36 @@ export interface PersistedPositionOptions<T> {
   readonly ttlMs?: number;
 }
 
+export interface CodePersistedPosition {
+  readonly scrollTop: number;
+  readonly handledRevealKey: string | null;
+}
+
 interface StoredEntry {
   readonly k: string;
   readonly v: unknown;
   readonly t: number;
 }
 
+interface ScrollContainerLike {
+  readonly isConnected: boolean;
+  readonly scrollTop: number;
+  readonly addEventListener?: (
+    type: "scroll",
+    listener: () => void,
+    options?: AddEventListenerOptions,
+  ) => void;
+  readonly removeEventListener?: (type: "scroll", listener: () => void) => void;
+}
+
 interface ActiveScrollState {
   scrollTop: number;
-  readonly scrollContainer: { readonly isConnected: boolean; readonly scrollTop: number } | null;
+  readonly scrollContainer: ScrollContainerLike | null;
   readonly restoreFrameId: number | null;
+  readonly frameId?: number | null;
+  readonly cancelGuard?: (() => void) | null;
+  readonly revealedScrollTop?: number | null;
+  readonly handledRevealKey?: string | null;
 }
 
 interface PdfPersistedPosition {
@@ -42,6 +63,8 @@ interface PdfPersistedPosition {
 
 const activeFlushes = new Set<() => void>();
 const flushHooks = new Set<() => void>();
+const codeScrollBaselines = new WeakMap<ActiveScrollState, number>();
+const codeScrollDetach = new WeakMap<ActiveScrollState, () => void>();
 let boundWindow: Window | null = null;
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -105,19 +128,92 @@ export function registerPreviewPositionFlushHook(hook: () => void): () => void {
   };
 }
 
+export function codeRevealKey(revealLine: number | null, revealRequestId: number): string | null {
+  return revealLine === null ? null : `${revealRequestId}:${revealLine}`;
+}
+
+function effectiveHandledRevealKey(state: ActiveScrollState, scrollTop: number): string | null {
+  if (state.revealedScrollTop != null && state.revealedScrollTop === scrollTop) return null;
+  return state.handledRevealKey ?? null;
+}
+
+function isCodeScrollInteractive(state: ActiveScrollState): boolean {
+  return (
+    Boolean(state.scrollContainer?.isConnected) &&
+    state.restoreFrameId === null &&
+    (state.frameId ?? null) === null &&
+    (state.cancelGuard ?? null) === null
+  );
+}
+
+export function syncCodeScrollBaseline(
+  state: ActiveScrollState,
+  scrollTop = state.scrollTop,
+): void {
+  codeScrollBaselines.set(state, scrollTop);
+}
+
+export function persistCodeScrollState(
+  positionKey: string | null,
+  state: ActiveScrollState,
+  memory: PositionMemory<CodePersistedPosition>,
+  scrollTop = state.scrollTop,
+): void {
+  if (positionKey === null) return;
+  const baseline = codeScrollBaselines.get(state) ?? state.scrollTop;
+  if (scrollTop === baseline) return;
+  state.scrollTop = scrollTop;
+  codeScrollBaselines.set(state, scrollTop);
+  memory.set(positionKey, {
+    scrollTop,
+    handledRevealKey: effectiveHandledRevealKey(state, scrollTop),
+  });
+}
+
+export function detachCodeScrollListener(state: ActiveScrollState): void {
+  const detach = codeScrollDetach.get(state);
+  if (!detach) return;
+  codeScrollDetach.delete(state);
+  detach();
+}
+
+export function attachCodeScrollListener(
+  positionKey: string | null,
+  state: ActiveScrollState,
+  memory: PositionMemory<CodePersistedPosition>,
+): void {
+  detachCodeScrollListener(state);
+  const container = state.scrollContainer;
+  if (positionKey === null || !container?.addEventListener || !container.removeEventListener) {
+    return;
+  }
+  const onScroll = () => {
+    if (!isCodeScrollInteractive(state)) return;
+    persistCodeScrollState(positionKey, state, memory, container.scrollTop);
+  };
+  container.addEventListener("scroll", onScroll, { passive: true });
+  codeScrollDetach.set(state, () => {
+    container.removeEventListener?.("scroll", onScroll);
+  });
+}
+
 export function registerScrollContainerFlushHook(
   positionKey: string | null,
   statesByKey: ReadonlyMap<string, ActiveScrollState>,
-  memory: PositionMemory<number>,
+  memory: PositionMemory<CodePersistedPosition>,
 ): (() => void) | undefined {
   if (positionKey === null) return undefined;
-  return registerPreviewPositionFlushHook(() => {
+  const unregister = registerPreviewPositionFlushHook(() => {
     const state = statesByKey.get(positionKey);
-    if (state?.scrollContainer?.isConnected && state.restoreFrameId === null) {
-      state.scrollTop = state.scrollContainer.scrollTop;
-      memory.set(positionKey, state.scrollTop);
+    if (state?.scrollContainer && isCodeScrollInteractive(state)) {
+      persistCodeScrollState(positionKey, state, memory, state.scrollContainer.scrollTop);
     }
   });
+  return () => {
+    unregister();
+    const state = statesByKey.get(positionKey);
+    if (state) detachCodeScrollListener(state);
+  };
 }
 
 export function flushAllPersistedPreviewPositions(): void {
@@ -138,9 +234,10 @@ export function createPersistedPositionMemory<T>(
   const storageKey = `${STORAGE_KEY_PREFIX}${options.storageName}`;
   const debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS;
   const ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
-  const now = options.now ?? Date.now;
+  const now = options.now ?? (() => Date.now());
   const resolveStorage = () =>
     options.storage !== undefined ? options.storage : getDefaultStorage();
+  const canPersist = (key: string) => !options.shouldPersistKey || options.shouldPersistKey(key);
 
   const positions = new Map<string, T>();
   const dirty = new Map<string, { readonly value: T; readonly updatedAt: number }>();
@@ -168,6 +265,7 @@ export function createPersistedPositionMemory<T>(
     const storage = resolveStorage();
     if (!storage || limit === 0) return;
     for (const entry of readStoredEntries(storage, storageKey, now(), ttlMs)) {
+      if (!canPersist(entry.k)) continue;
       const value = decode(entry.v);
       if (value === undefined) continue;
       positions.delete(entry.k);
@@ -187,7 +285,9 @@ export function createPersistedPositionMemory<T>(
     const storage = resolveStorage();
     if (!storage || limit === 0) return;
 
-    const latest = readStoredEntries(storage, storageKey, now(), ttlMs);
+    const latest = readStoredEntries(storage, storageKey, now(), ttlMs).filter((entry) =>
+      canPersist(entry.k),
+    );
     const merged = new Map<string, StoredEntry>(latest.map((entry) => [entry.k, entry]));
     for (const [key, update] of pending) {
       const existing = merged.get(key);
@@ -226,6 +326,8 @@ export function createPersistedPositionMemory<T>(
       positions.set(key, position);
       trimMap(positions, limit);
 
+      if (!canPersist(key)) return;
+
       dirty.delete(key);
       dirty.set(key, { value: position, updatedAt: now() });
       trimMap(dirty, limit);
@@ -250,7 +352,24 @@ export const previewPositionPersistence = {
   },
   code: {
     storageName: "code",
-    isValid: isNonNegNum,
+    serialize: ({ scrollTop, handledRevealKey }: CodePersistedPosition) =>
+      handledRevealKey === null ? scrollTop : { scrollTop, handledRevealKey },
+    deserialize: (raw: unknown): CodePersistedPosition | undefined => {
+      if (isNonNegNum(raw)) return { scrollTop: raw, handledRevealKey: null };
+      if (
+        isRecord(raw) &&
+        isNonNegNum(raw.scrollTop) &&
+        (raw.handledRevealKey === null ||
+          raw.handledRevealKey === undefined ||
+          typeof raw.handledRevealKey === "string")
+      ) {
+        return {
+          scrollTop: raw.scrollTop,
+          handledRevealKey: raw.handledRevealKey ?? null,
+        };
+      }
+      return undefined;
+    },
   },
   table: {
     storageName: "table",
@@ -272,6 +391,7 @@ export const previewPositionPersistence = {
   },
   pdf: {
     storageName: "pdf",
+    shouldPersistKey: (key: string) => !key.startsWith("blob:"),
     serialize: ({ page, offset, zoom, left, width }: PdfPersistedPosition) => ({
       page,
       offset,

@@ -106,8 +106,14 @@ import { FileBreadcrumbs } from "./FileBreadcrumbs";
 import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
 import {
+  attachCodeScrollListener,
+  codeRevealKey,
+  type CodePersistedPosition,
+  detachCodeScrollListener,
+  persistCodeScrollState,
   previewPositionPersistence,
   registerScrollContainerFlushHook,
+  syncCodeScrollBaseline,
 } from "~/fork/previewPositionStorage";
 import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
@@ -647,9 +653,13 @@ interface FileRevealState {
   restoreFrameId: number | null;
   /** Where CodeView settled on the revealed line, while the view is still there. */
   revealedScrollTop: number | null;
+  handledRevealKey: string | null;
 }
 
-const codeScrollPositions = createPositionMemory<number>(100, previewPositionPersistence.code);
+const codeScrollPositions = createPositionMemory<CodePersistedPosition>(
+  100,
+  previewPositionPersistence.code,
+);
 
 function useFileLineReveal(
   relativePath: string | null,
@@ -668,19 +678,26 @@ function useFileLineReveal(
   return (scroller, complete) => (fileContainer, instance, phase) => {
     if (relativePath === null) return;
 
+    const revealKey = codeRevealKey(revealLine, revealRequestId);
     const stateKey = positionKey ?? relativePath;
     const existingState = revealStatesByPath.get(stateKey);
+    const saved = existingState ? undefined : codeScrollPositions.get(positionKey);
+    const savedHandledReveal = revealKey !== null && saved?.handledRevealKey === revealKey;
     const state: FileRevealState = existingState ?? {
       frameId: null,
       cancelGuard: null,
-      handledRequestId: null,
-      latestRequestId: null,
-      scrollTop: codeScrollPositions.get(positionKey) ?? 0,
+      handledRequestId: savedHandledReveal ? revealRequestId : null,
+      latestRequestId: savedHandledReveal ? revealRequestId : null,
+      scrollTop: saved?.scrollTop ?? 0,
       scrollContainer: null,
       restoreFrameId: null,
       revealedScrollTop: null,
+      handledRevealKey: savedHandledReveal ? revealKey : null,
     };
-    if (!existingState) revealStatesByPath.set(stateKey, state);
+    if (!existingState) {
+      syncCodeScrollBaseline(state);
+      revealStatesByPath.set(stateKey, state);
+    }
 
     const cancelPendingReveal = () => {
       if (state.frameId !== null) {
@@ -699,13 +716,18 @@ function useFileLineReveal(
     if (phase === "unmount") {
       // A view torn down before its restore ran never showed the saved offset, so keep it.
       const restorePending = state.restoreFrameId !== null;
+      const revealPending = state.frameId !== null || state.cancelGuard !== null;
       cancelPendingReveal();
+      detachCodeScrollListener(state);
       if (scrollContainer && !restorePending) state.scrollTop = scrollContainer.scrollTop;
-      codeScrollPositions.set(positionKey, state.scrollTop);
       // A rebuilt CodeView estimates its line heights again, so a saved offset no longer points at
       // the line. Starting the worker pool rebuilds the viewer right after its first render.
       if (state.revealedScrollTop !== null && state.revealedScrollTop === state.scrollTop) {
         state.handledRequestId = null;
+        state.handledRevealKey = null;
+      }
+      if (!restorePending && !revealPending) {
+        persistCodeScrollState(positionKey, state, codeScrollPositions);
       }
       state.revealedScrollTop = null;
       state.scrollContainer = null;
@@ -722,10 +744,12 @@ function useFileLineReveal(
       cancelPendingReveal();
       state.latestRequestId = revealRequestId;
       state.handledRequestId = null;
+      if (revealLine !== null) state.handledRevealKey = null;
     }
 
     if (scrollContainer && state.scrollContainer !== scrollContainer) {
       state.scrollContainer = scrollContainer;
+      attachCodeScrollListener(positionKey, state, codeScrollPositions);
       const savedScrollTop = state.scrollTop;
       // A pending line reveal owns the scroll position.
       if (
@@ -741,12 +765,15 @@ function useFileLineReveal(
               scrollContainer.scrollHeight - scrollContainer.clientHeight >= savedScrollTop;
             if (fits || attempt >= REVEAL_MAX_ATTEMPTS) {
               scrollContainer.scrollTop = savedScrollTop;
+              syncCodeScrollBaseline(state, scrollContainer.scrollTop);
               return;
             }
             restoreScroll(attempt + 1);
           });
         };
         restoreScroll(0);
+      } else {
+        syncCodeScrollBaseline(state, scrollContainer.scrollTop);
       }
     }
 
@@ -826,6 +853,9 @@ function useFileLineReveal(
         guardFrameId = null;
         framesLeft -= 1;
         if (framesLeft <= 0 || !scrollContainer.isConnected) {
+          if (scrollContainer.isConnected) {
+            syncCodeScrollBaseline(state, scrollContainer.scrollTop);
+          }
           cancelGuard();
           return;
         }
@@ -840,6 +870,7 @@ function useFileLineReveal(
           Math.abs(scrollContainer.scrollTop - targetTop) > REVEAL_GUARD_TOLERANCE_PX
         ) {
           scrollContainer.scrollTop = targetTop;
+          syncCodeScrollBaseline(state, scrollContainer.scrollTop);
         }
         if (scroller === "codeView") state.revealedScrollTop = scrollContainer.scrollTop;
         guardFrameId = requestAnimationFrame(holdTarget);
@@ -868,17 +899,25 @@ function useFileLineReveal(
         updateFileLinkReveal(fileContainer, line);
 
         state.handledRequestId = revealRequestId;
+        state.handledRevealKey = revealKey;
         if (scroller === "codeView") {
           // That window's geometry cannot place the line, so the viewer scrolls to it.
           // It centers its estimate of the line, and rows it mounts on arrival can still move it.
+          const clearScrollToLineGuard = () => {
+            if (state.cancelGuard === clearScrollToLineGuard) state.cancelGuard = null;
+          };
+          state.cancelGuard = clearScrollToLineGuard;
           instance.scrollToLine(line, "center", (result) => {
+            clearScrollToLineGuard();
             if (result !== "settled") return;
             state.revealedScrollTop = scrollContainer.scrollTop;
+            syncCodeScrollBaseline(state, scrollContainer.scrollTop);
             guardScrollTarget(line);
           });
           return;
         }
         scrollContainer.scrollTop = targetTop;
+        syncCodeScrollBaseline(state, scrollContainer.scrollTop);
         guardScrollTarget(line);
       });
     };
