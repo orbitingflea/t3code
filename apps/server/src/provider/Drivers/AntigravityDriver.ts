@@ -820,19 +820,16 @@ export const AntigravityDriver: ProviderDriver<
       };
     });
 
-    const usage =
-      hasAntigravityUsageHub(processEnvironment) || launchHookEnabled
-        ? undefined
-        : yield* makeAntigravityUsageProbe({
-            profileDirectory,
-            authMethod: auth.authMethod,
-            environment: processEnvironment,
-            executable: installation.acquire(settings.binaryPath, processEnvironment),
-          }).pipe(
-            Effect.provideService(FileSystem.FileSystem, fileSystem),
-            Effect.provideService(Path.Path, path),
-            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-          );
+    const usage = yield* makeAntigravityUsageProbe({
+      profileDirectory,
+      authMethod: auth.authMethod,
+      environment: processEnvironment,
+      executable: installation.acquire(settings.binaryPath, processEnvironment),
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
     const provider = yield* makeAntigravityProvider(settings, {
       environment: processEnvironment,
       ...(launchHookEnabled ? { externalAuth: EXTERNAL_LAUNCH_HOOK_AUTH } : {}),
@@ -863,7 +860,10 @@ export const AntigravityDriver: ProviderDriver<
         ),
       ),
       probe,
-      ...(usage ? { probeUsage: usage.probe, clearUsage: usage.clear } : {}),
+      ...(hasAntigravityUsageHub(processEnvironment) || launchHookEnabled
+        ? {}
+        : { probeUsage: usage.probe }),
+      clearUsage: usage.clear,
       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
       ...(rememberedRuntimeModes ? { rememberedRuntimeModes } : {}),
       rememberRuntimeModes: (modes) =>
