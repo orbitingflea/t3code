@@ -10,6 +10,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
+import { useLayoutEffect } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -549,19 +550,30 @@ describe("TaskboardPanel", () => {
     expect(pillOf("t-3")!.dataset.unread).toBe("true");
     expect(pillOf("t-1")!.dataset.unread).toBeUndefined();
     expect(pillOf("t-done-12")!.dataset.unread).toBeUndefined();
+    expect(
+      screen.getByRole("button", { name: "Run benchmarks unread", exact: true }).element(),
+    ).toBe(pillOf("t-2"));
+    expect(screen.getByRole("button", { name: "Approve rollout", exact: true }).element()).toBe(
+      pillOf("t-1"),
+    );
     const pip = pillOf("t-2")!.querySelector<HTMLElement>('[data-slot="anytask-unread"]')!;
     expect(getComputedStyle(pip).position).toBe("absolute");
     expect(pillOf("t-2")!.getBoundingClientRect().width).toBe(pillWidthBefore);
     expect((markAllRead.element() as HTMLButtonElement).disabled).toBe(false);
 
-    // A collapsed section with unread tasks shows a pip in its header.
+    // A collapsed section with unread tasks shows a pip and announces unread state in its header.
     const todoHeader = screen.getByRole("button", { name: /Todo/ });
     expect(todoHeader.element().querySelector('[data-slot="anytask-section-unread"]')).toBeNull();
+    expect(todoHeader.element().textContent).not.toContain("unread");
     await todoHeader.click();
     expect(
       todoHeader.element().querySelector('[data-slot="anytask-section-unread"]'),
     ).not.toBeNull();
+    expect(screen.getByRole("button", { name: /Todo.*has unread tasks/i }).element()).toBe(
+      todoHeader.element(),
+    );
     await todoHeader.click();
+    expect(todoHeader.element().textContent).not.toContain("unread");
 
     // A transient error snapshot does not reset what was seen.
     mockState.boardSnapshot = { status: "error", tasks: [], totalDoneCount: null, message: "boom" };
@@ -578,14 +590,72 @@ describe("TaskboardPanel", () => {
     );
     await vi.waitFor(() => expect(pillOf("t-2")!.dataset.unread).toBe("true"));
 
-    // Opening a task marks it seen; the pip leaves without moving the pill.
-    await screen.getByRole("button", { name: "Run benchmarks" }).click();
+    // Opening a task marks it seen; the pip and unread label leave without moving the pill.
+    await screen.getByRole("button", { name: /Run benchmarks/ }).click();
     await vi.waitFor(() => expect(pillOf("t-2")!.dataset.unread).toBeUndefined());
-    await screen.getByRole("button", { name: "Run benchmarks" }).click();
+    expect(screen.getByRole("button", { name: "Run benchmarks", exact: true }).element()).toBe(
+      pillOf("t-2"),
+    );
+    await screen.getByRole("button", { name: "Run benchmarks", exact: true }).click();
 
     await markAllRead.click();
     await vi.waitFor(() => expect(document.querySelectorAll("[data-unread]")).toHaveLength(0));
     expect((markAllRead.element() as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("preserves concurrent cross-tab seen updates when reconciling a snapshot", async () => {
+    resetMockState();
+    const seenStorageKey = `t3code:fork:taskboard:seen:${threadRef.environmentId}`;
+    function ConcurrentTabWrite(props: { readonly active: boolean }) {
+      // Runs after render and before TaskboardPanel's passive useEffect, matching a cross-tab write
+      // that lands before syncSeenForSnapshot flushes.
+      useLayoutEffect(() => {
+        if (!props.active) return;
+        window.localStorage.setItem(
+          seenStorageKey,
+          JSON.stringify({
+            initialized: true,
+            seenUpdatedAt: {
+              "t-1": "2026-11-29T12:00:00.000000Z",
+              "t-2": "2026-11-30T11:00:00.000000Z",
+              "t-other-tab": "2026-11-30T11:00:00.000000Z",
+            },
+          }),
+        );
+      }, [props.active]);
+      return null;
+    }
+
+    await using screen = await render(
+      <>
+        <TaskboardPanel threadRef={threadRef} />
+        <ConcurrentTabWrite active={false} />
+      </>,
+    );
+    await screen.getByRole("button", { name: "Approve rollout" }).click();
+    await vi.waitFor(() => expect(window.localStorage.getItem(seenStorageKey)).not.toBeNull());
+
+    mockState.boardSnapshot = withTasks(
+      mockState.boardSnapshot!.tasks.map((task) =>
+        task.id === "t-1" ? { ...task, updatedAt: "2026-11-30T12:00:00.000000Z" } : task,
+      ),
+      15,
+    );
+    await screen.rerender(
+      <>
+        <TaskboardPanel threadRef={threadRef} />
+        <ConcurrentTabWrite active />
+      </>,
+    );
+
+    await vi.waitFor(() => {
+      const stored = JSON.parse(window.localStorage.getItem(seenStorageKey) ?? "{}") as {
+        seenUpdatedAt?: Record<string, string>;
+      };
+      expect(stored.seenUpdatedAt?.["t-1"]).toBe("2026-11-30T12:00:00.000000Z");
+      expect(stored.seenUpdatedAt?.["t-2"]).toBe("2026-11-30T11:00:00.000000Z");
+      expect(stored.seenUpdatedAt?.["t-other-tab"]).toBe("2026-11-30T11:00:00.000000Z");
+    });
   });
 
   it("keeps an open task seen while it updates", async () => {
@@ -1282,13 +1352,13 @@ describe("TaskboardPanel", () => {
     });
     await screen.rerender(<TaskboardPanel threadRef={threadRef} visible />);
 
-    await expect.element(screen.getByRole("button", { name: "Replacement task" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: /Replacement task/ })).toBeVisible();
     expect(pillOf("t-5")?.getAttribute("aria-expanded")).toBe("false");
     expect(trayOf("t-5")).toBeNull();
     expect(mockState.detailQueryCalls).toBe(callsBeforeReuse);
 
     // Manually opening the replacement task starts with Details collapsed and fetches nothing yet.
-    await screen.getByRole("button", { name: "Replacement task" }).click();
+    await screen.getByRole("button", { name: /Replacement task/ }).click();
     await expect.element(screen.getByText("Replacement overview")).toBeVisible();
     const detailsButton = screen.getByRole("button", { name: "Details" });
     expect(detailsButton.element().getAttribute("aria-expanded")).toBe("false");

@@ -81,4 +81,25 @@ describe("taskboardUnread", () => {
     expect(markTasksSeen(seenLater, [first])).toBe(seenLater);
     expect(reconcileSeenState(seenLater, [first], "t-1")).toBe(seenLater);
   });
+
+  it("compares mixed-precision timestamps within the same millisecond accurately", () => {
+    const msOnly = makeTask("t-1", "2026-11-29T12:00:00.123Z");
+    const sameMsMicroLater = makeTask("t-1", "2026-11-29T12:00:00.123999Z");
+    const sameMsMicroEqual = makeTask("t-1", "2026-11-29T12:00:00.123000Z");
+    const wholeSecond = makeTask("t-2", "2026-11-29T12:00:00Z");
+    const subMsAfterWhole = makeTask("t-2", "2026-11-29T12:00:00.000500Z");
+
+    const seenMs = reconcileSeenState(FRESH, [msOnly, wholeSecond], null);
+    expect(isTaskUnread(seenMs, sameMsMicroLater)).toBe(true);
+    expect(isTaskUnread(seenMs, sameMsMicroEqual)).toBe(false);
+    expect(isTaskUnread(seenMs, subMsAfterWhole)).toBe(true);
+
+    const seenMicroEqual = reconcileSeenState(FRESH, [sameMsMicroEqual], null);
+    expect(isTaskUnread(seenMicroEqual, msOnly)).toBe(false);
+
+    const seenMicroLater = markTasksSeen(seenMs, [sameMsMicroLater, subMsAfterWhole]);
+    expect(isTaskUnread(seenMicroLater, msOnly)).toBe(false);
+    expect(isTaskUnread(seenMicroLater, wholeSecond)).toBe(false);
+    expect(markTasksSeen(seenMicroLater, [msOnly, wholeSecond])).toBe(seenMicroLater);
+  });
 });
