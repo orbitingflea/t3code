@@ -315,7 +315,7 @@ function ComposerMentionNodeView({ node }: NodeViewProps) {
   const mentionPath = (node.attrs.path as string) ?? "";
   const boardMatch = /^\[([^\]]+)\]\((board:\/\/[^)]+)\)$/.exec(mentionPath);
   const path = boardMatch?.[2] ?? mentionPath;
-  const nativeDrag = useNativeFileDrag(actions.environmentId, () =>
+  const nativeDrag = useNativeFileDrag(boardMatch ? null : actions.environmentId, () =>
     resolvePathLinkTarget(path, actions.cwd ?? ""),
   );
   const chip = (
