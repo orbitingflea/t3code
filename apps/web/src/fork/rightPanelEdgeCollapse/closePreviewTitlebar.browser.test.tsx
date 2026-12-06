@@ -9,6 +9,7 @@ import { page } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
+import "~/components/DiffPanel";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
@@ -74,8 +75,9 @@ function expectNoOverlap(left: HTMLElement, right: HTMLElement) {
 
 async function mountThreadWithOpenPanel(threadId: string) {
   await page.viewport(1280, 800);
+  await using stack = new AsyncDisposableStack();
   const thread = threadWithHistory(threadId, 1);
-  const environment = installFakeEnvironment([thread]);
+  stack.use(installFakeEnvironment([thread]));
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -83,36 +85,47 @@ async function mountThreadWithOpenPanel(threadId: string) {
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
   const storageKey = `t3code:preview-panel-width:${scopedThreadKey(threadRef)}`;
   localStorage.setItem(storageKey, "500");
+  stack.defer(() => {
+    localStorage.removeItem(storageKey);
+  });
   useRightPanelStore.getState().open(threadRef, "diff");
+  stack.defer(() => {
+    useRightPanelStore.getState().close(threadRef);
+  });
 
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
   );
   await router.load();
-  const app = await render(<AppRoot router={router} />, { router: false });
+  stack.use(
+    await render(<AppRoot router={router} />, {
+      // AppRoot brings its own router.
+      router: false,
+    }),
+  );
 
-  await vi.waitFor(() => {
-    expect(document.querySelector('[data-preview-panel-mode="inline"]')).not.toBeNull();
-    expect(document.querySelector('[role="separator"]')).not.toBeNull();
-    expect(getTopRightControls().threadDetails).not.toBeNull();
-    expect(getTopRightControls().rightPanel).not.toBeNull();
+  await expect.element(page.getByRole("separator")).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Toggle thread details panel" }))
+    .toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Toggle right panel" })).toBeVisible();
+
+  const panel = document.querySelector<HTMLElement>('[data-preview-panel-mode="inline"]');
+  const handle = document.querySelector<HTMLElement>('[role="separator"]');
+  if (!panel || !handle) {
+    throw new Error("Expected inline preview panel and resize separator to be mounted.");
+  }
+  const captureSpy = vi.spyOn(handle, "setPointerCapture").mockImplementation(() => {});
+  stack.defer(() => {
+    captureSpy.mockRestore();
   });
 
-  const panel = document.querySelector<HTMLElement>('[data-preview-panel-mode="inline"]')!;
-  const handle = document.querySelector<HTMLElement>('[role="separator"]')!;
-  const captureSpy = vi.spyOn(handle, "setPointerCapture").mockImplementation(() => {});
-
+  const resources = stack.move();
   return {
     threadRef,
     panel,
     handle,
-    [Symbol.asyncDispose]: async () => {
-      captureSpy.mockRestore();
-      localStorage.removeItem(storageKey);
-      useRightPanelStore.getState().close(threadRef);
-      await app[Symbol.asyncDispose]();
-      environment[Symbol.dispose]();
-    },
+    [Symbol.asyncDispose]: () => resources.disposeAsync(),
   };
 }
 
