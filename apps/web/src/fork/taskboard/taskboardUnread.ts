@@ -16,6 +16,11 @@ type SeenTask = Pick<AnytaskSummary, "id" | "updatedAt">;
 
 const EMPTY_SEEN_STATE: TaskboardSeenState = { initialized: false, seenUpdatedAt: {} };
 
+function fractionalSecondDigits(isoTimestamp: string): string {
+  const match = /\.(\d+)/.exec(isoTimestamp);
+  return (match?.[1] ?? "").padEnd(9, "0").slice(0, 9);
+}
+
 function isNewerTimestamp(candidate: string, saved: string | undefined): boolean {
   if (saved === undefined) return true;
   if (candidate === saved) return false;
@@ -23,8 +28,8 @@ function isNewerTimestamp(candidate: string, saved: string | undefined): boolean
   const savedMs = Date.parse(saved);
   if (Number.isFinite(candidateMs) && Number.isFinite(savedMs)) {
     if (candidateMs !== savedMs) return candidateMs > savedMs;
-    // Preserve sub-millisecond ordering on microsecond ISO timestamps from anytask.
-    return candidate > saved;
+    // Preserve sub-millisecond ordering across mixed-precision ISO timestamps.
+    return fractionalSecondDigits(candidate) > fractionalSecondDigits(saved);
   }
   return true;
 }

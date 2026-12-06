@@ -191,8 +191,9 @@ export function TaskboardPanel(props: {
       readyTasks: ReadonlyArray<AnytaskSummary>,
       openTaskId: string | null,
     ) => {
-      const next = reconcileSeenState(seen, readyTasks, openTaskId);
-      if (next !== seen) setSeen(next);
+      if (reconcileSeenState(seen, readyTasks, openTaskId) !== seen) {
+        setSeen((current) => reconcileSeenState(current, readyTasks, openTaskId));
+      }
     },
   );
 
