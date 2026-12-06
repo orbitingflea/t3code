@@ -69,6 +69,10 @@ import {
   expandEnvironmentReferences,
 } from "../mcp/mcpEnvironmentReferences.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
+import * as ServerConfig from "../config.ts";
+import { LaunchHookSessionContext } from "../fork/launchHook/launchHook.ts";
+import { openSessionWithLaunchHookRollover } from "../fork/launchHook/launchHookSessionProxy.ts";
+import { makeLaunchHookCoordinator } from "../fork/launchHook/launchHookWatch.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -506,6 +510,7 @@ export const layerWithOptions = (
       const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
+      const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
       const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
@@ -1750,6 +1755,7 @@ export const layerWithOptions = (
                       input.detachedThreadId,
                     );
                   }
+                  launchHook.noteReleaseReason(input.providerSessionId, input.reason);
                   const closeExit = yield* closeScopeWithin(entry.scope, {
                     providerSessionId: input.providerSessionId,
                     reason: input.reason,
@@ -1835,6 +1841,61 @@ export const layerWithOptions = (
             ),
           ),
         );
+
+      const isSessionBusyForRollover = Effect.fnUntraced(function* (
+        providerSessionId: ProviderSessionId,
+      ) {
+        const entry = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId));
+        if (entry === undefined) return false;
+        if (entry.busyTurns.size > 0) return true;
+        if (entry.runtime.hasPendingBackgroundWork === undefined) return false;
+        return yield* entry.runtime.hasPendingBackgroundWork.pipe(
+          Effect.catchCause(() => Effect.succeed(true)),
+        );
+      });
+
+      const launchHook = yield* makeLaunchHookCoordinator({
+        env: yield* HostProcess.Environment,
+        stateDir: Option.map(serverConfig, (config) => config.stateDir).pipe(Option.getOrUndefined),
+        layerScope,
+        fileSystem,
+        projectionStore,
+        isSessionBusy: isSessionBusyForRollover,
+        interruptActiveTurn: Effect.fn("ProviderSessionManager.launchHookInterruptActiveTurn")(
+          function* ({ providerSessionId, providerThreadId, providerTurnId }) {
+            const entry = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId));
+            const threadId = entry === undefined ? undefined : [...entry.attachedThreadIds][0];
+            if (entry === undefined || threadId === undefined) return;
+            const { providerThread } = yield* projectionStore.getProviderControlContext(threadId, {
+              providerThreadId,
+              providerTurnId,
+            });
+            if (providerThread !== undefined) {
+              yield* entry.exposedRuntime.interruptTurn({ providerThread, providerTurnId });
+            }
+          },
+          (effect) => Effect.ignore(effect),
+        ),
+        releaseSessionForCredentialsChanged: ({ providerSessionId, detail, onlyIfIdle }) =>
+          releaseEntry({
+            providerSessionId,
+            reason: "credentials_changed",
+            detail,
+            ...(onlyIfIdle
+              ? {
+                  keepIf: isSessionBusyForRollover(providerSessionId),
+                  gracefulSubscribers: true,
+                }
+              : {}),
+          }).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("launch-hook.credentials-release-failed", {
+                providerSessionId,
+                cause,
+              }),
+            ),
+          ),
+      });
 
       const releaseIfStillIdle = Effect.fn("ProviderSessionManager.releaseIfStillIdle")(
         function* (input: {
@@ -2874,6 +2935,7 @@ export const layerWithOptions = (
                             runtime,
                           }),
                         ),
+                        Effect.andThen(launchHook.onSessionMaybeIdle(providerSessionId)),
                       )
                     : Effect.void,
               ),
@@ -2910,14 +2972,24 @@ export const layerWithOptions = (
                     runtimePolicy: input.runtimePolicy,
                   }),
                   linkedEnvironments,
-                }),
+                }).pipe(
+                  Effect.andThen(
+                    launchHook.observeProviderThread(providerSessionId, providerThread),
+                  ),
+                ),
               ),
               Effect.map(({ loaded }) => loaded),
             ),
           resumeThread: (input) => {
             const threadId = input.threadId ?? input.providerThread.appThreadId;
             if (threadId === null || threadId === undefined) {
-              return runtime.resumeThread(input);
+              return runtime
+                .resumeThread(input)
+                .pipe(
+                  Effect.tap((providerThread) =>
+                    launchHook.observeProviderThread(providerSessionId, providerThread),
+                  ),
+                );
             }
             const providerThreadKey = providerThreadLoadKey({
               runtime,
@@ -2975,7 +3047,11 @@ export const layerWithOptions = (
                       : { runtimePolicy: input.runtimePolicy }),
                   }),
                   linkedEnvironments,
-                }),
+                }).pipe(
+                  Effect.andThen(
+                    launchHook.observeProviderThread(providerSessionId, providerThread),
+                  ),
+                ),
               ),
               Effect.map(({ loaded }) => loaded),
             );
@@ -3005,7 +3081,11 @@ export const layerWithOptions = (
                       : { runtimePolicy: input.runtimePolicy }),
                   }),
                   linkedEnvironments,
-                }),
+                }).pipe(
+                  Effect.andThen(
+                    launchHook.observeProviderThread(providerSessionId, providerThread),
+                  ),
+                ),
               ),
               Effect.map(({ loaded }) => loaded),
             ),
@@ -3013,6 +3093,9 @@ export const layerWithOptions = (
             busyTurn(input, () =>
               agentFeedbackMode.pipe(
                 Effect.flatMap((agentFeedback) => runtime.startTurn({ ...input, agentFeedback })),
+                Effect.tap(() =>
+                  launchHook.observeProviderThread(providerSessionId, input.providerThread),
+                ),
                 turnMetrics("send", input.modelSelection.model),
               ),
             ),
@@ -3371,6 +3454,7 @@ export const layerWithOptions = (
                   ? Effect.void
                   : touchActivity(entry.runtime.providerSessionId, { providerActivity: true }),
             ).pipe(
+              Effect.andThen(launchHook.observeEvent(entry.runtime.providerSessionId, event)),
               Effect.andThen(armRetryStall),
               Effect.andThen(
                 event.type === "provider_session.updated"
@@ -3439,6 +3523,7 @@ export const layerWithOptions = (
                   yield* releaseLiveOutput;
                 }),
               ),
+              Effect.andThen(launchHook.onSessionMaybeIdle(entry.runtime.providerSessionId)),
             );
           }),
           Effect.exit,
@@ -3521,6 +3606,7 @@ export const layerWithOptions = (
       // Shutdown must fit the launcher's 5 s deadline with up to 15 sessions.
       const sessionScopes = yield* Scope.make("parallel");
       const shutdown = Effect.gen(function* () {
+        yield* launchHook.shutdown;
         const activeSessions = [...(yield* Ref.get(sessions)).values()];
         yield* Effect.forEach(
           activeSessions,
@@ -3603,7 +3689,10 @@ export const layerWithOptions = (
               const live = (yield* Ref.get(sessions)).get(key);
               if (live !== undefined) yield* releaseForLinkedEnvironments(live);
               const afterLinkCheck = (yield* Ref.get(sessions)).get(key);
-              if (afterLinkCheck !== undefined) yield* releaseIfAccountChanged(afterLinkCheck);
+              if (afterLinkCheck !== undefined) {
+                yield* releaseIfAccountChanged(afterLinkCheck);
+                yield* launchHook.releaseIfPendingRestart(afterLinkCheck.runtime.providerSessionId);
+              }
               const existing = (yield* Ref.get(sessions)).get(key);
               const target = {
                 providerSessionId: input.providerSessionId,
@@ -3668,60 +3757,87 @@ export const layerWithOptions = (
               const sessionClosed = yield* Deferred.make<void>();
               yield* Scope.addFinalizer(sessionScope, Deferred.done(sessionClosed, Exit.void));
               yield* agentScope.clear(input.threadId);
-              const runtime = yield* installationGate
-                .execute(
-                  input.modelSelection.instanceId,
-                  adapter.openSession({
-                    threadId: input.threadId,
+              const runtime = yield* openSessionWithLaunchHookRollover({
+                launchHook,
+                sessionScope,
+                providerSessionId: input.providerSessionId,
+                threadId: input.threadId,
+                driver: adapter.driver,
+                modelSelection: input.modelSelection,
+                cwd: input.runtimePolicy.cwd ?? process.cwd(),
+                ...(input.initialNativeThreadId === undefined
+                  ? {}
+                  : { initialNativeThreadId: input.initialNativeThreadId }),
+                openInnerSession: ({
+                  innerScope,
+                  launchHookSession,
+                  resumeNativeThreadId,
+                  resumeItemIdentityVersion,
+                }) =>
+                  installationGate
+                    .execute(
+                      input.modelSelection.instanceId,
+                      adapter.openSession({
+                        threadId: input.threadId,
+                        providerSessionId: input.providerSessionId,
+                        modelSelection: input.modelSelection,
+                        runtimePolicy: input.runtimePolicy,
+                        promptSuggestions: promptSuggestionsEnabled,
+                        ...(input.resumeFromSession === undefined
+                          ? {}
+                          : { resumeFromSession: input.resumeFromSession }),
+                        ...(resumeNativeThreadId === undefined
+                          ? {}
+                          : { initialNativeThreadId: resumeNativeThreadId }),
+                        ...(resumeItemIdentityVersion !== undefined
+                          ? { initialProviderItemIdentityVersion: resumeItemIdentityVersion }
+                          : input.initialProviderItemIdentityVersion === undefined
+                            ? {}
+                            : {
+                                initialProviderItemIdentityVersion:
+                                  input.initialProviderItemIdentityVersion,
+                              }),
+                      }),
+                    )
+                    .pipe(
+                      Effect.provideService(LaunchHookSessionContext, launchHookSession),
+                      Effect.provideService(Scope.Scope, innerScope),
+                    ),
+                closeInnerScope: (innerScope, reason) =>
+                  closeScopeWithin(innerScope, {
                     providerSessionId: input.providerSessionId,
-                    modelSelection: input.modelSelection,
-                    runtimePolicy: input.runtimePolicy,
-                    promptSuggestions: promptSuggestionsEnabled,
-                    ...(input.resumeFromSession === undefined
-                      ? {}
-                      : { resumeFromSession: input.resumeFromSession }),
-                    ...(input.initialNativeThreadId === undefined
-                      ? {}
-                      : { initialNativeThreadId: input.initialNativeThreadId }),
-                    ...(input.initialProviderItemIdentityVersion === undefined
-                      ? {}
-                      : {
-                          initialProviderItemIdentityVersion:
-                            input.initialProviderItemIdentityVersion,
-                        }),
+                    reason,
                   }),
-                )
-                .pipe(
-                  Effect.provideService(Scope.Scope, sessionScope),
-                  // Bound scope close after cleanup; a wedged finalizer must not hold the open lock or interrupter.
-                  Effect.onError(() =>
-                    dropReservation.pipe(
-                      Effect.andThen(
-                        prepared.issued
-                          ? clearMcpSession(input.threadId, mcpCredentialId)
-                          : Effect.void,
-                      ),
-                      Effect.ensuring(
-                        closeScopeWithin(sessionScope, {
-                          providerSessionId: input.providerSessionId,
-                          reason: "open_failed",
-                        }),
-                      ),
+              }).pipe(
+                // Bound scope close after cleanup; a wedged finalizer must not hold the open lock or interrupter.
+                Effect.onError(() =>
+                  dropReservation.pipe(
+                    Effect.andThen(
+                      prepared.issued
+                        ? clearMcpSession(input.threadId, mcpCredentialId)
+                        : Effect.void,
+                    ),
+                    Effect.ensuring(
+                      closeScopeWithin(sessionScope, {
+                        providerSessionId: input.providerSessionId,
+                        reason: "open_failed",
+                      }),
                     ),
                   ),
-                  Effect.mapError(
-                    (cause) =>
-                      new ProviderSessionOpenError({
-                        instanceId: input.modelSelection.instanceId,
-                        providerSessionId: input.providerSessionId,
-                        cause,
-                      }),
-                  ),
-                  withMetrics({
-                    counter: providerSessionsTotal,
-                    attributes: { provider: adapter.driver, operation: "open" },
-                  }),
-                );
+                ),
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderSessionOpenError({
+                      instanceId: input.modelSelection.instanceId,
+                      providerSessionId: input.providerSessionId,
+                      cause,
+                    }),
+                ),
+                withMetrics({
+                  counter: providerSessionsTotal,
+                  attributes: { provider: adapter.driver, operation: "open" },
+                }),
+              );
               const eventSubscribers = yield* Ref.make<
                 ReadonlyMap<number, Queue.Queue<ProviderSessionEventSignal, Cause.Done>>
               >(new Map());

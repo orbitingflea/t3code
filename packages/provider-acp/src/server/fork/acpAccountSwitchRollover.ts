@@ -161,6 +161,7 @@ export function createAcpAccountSwitchRolloverController<Turn extends TurnView, 
     setSteerPending: (c: Turn, pending: boolean) => {
       if (trackedId === c.providerTurnId) steer = pending;
     },
+    isSafeTurn: (c: Turn) => safe(c),
     abortActiveRollover: (id: ProviderTurnId) => abort(id),
     interceptPrompt: (c: Turn, seq: number, res?: { readonly stopReason: string }) => {
       if (active?.turnId !== c.providerTurnId || active.seq !== seq) return false;
@@ -184,7 +185,9 @@ export function createAcpAccountSwitchRolloverController<Turn extends TurnView, 
 
 export type AcpAccountSwitchRolloverController<Turn extends TurnView> = ReturnType<
   typeof createAcpAccountSwitchRolloverController<Turn, unknown>
->;
+> & {
+  readonly isSafeNow?: () => boolean;
+};
 
 type Rt = AcpSessionRuntime.AcpSessionRuntime["Service"];
 type StartRes = AcpSessionRuntime.AcpSessionRuntimeStartResult;
@@ -316,7 +319,7 @@ export function createAcpAccountSwitchRolloverAdapterController<
     host.openAgentRequests().clear();
   });
 
-  return createAcpAccountSwitchRolloverController<Turn, EStart | EConfig | EReady>({
+  const controller = createAcpAccountSwitchRolloverController<Turn, EStart | EConfig | EReady>({
     scope: host.sessionScope,
     transitionPermit: host.runtimeTransitionPermit,
     callbackPermit: host.runtimeCallbackPermit,
@@ -421,4 +424,11 @@ export function createAcpAccountSwitchRolloverAdapterController<
       yield* host.finalizeTurn(c, "failed", failure);
     }),
   });
+  return {
+    ...controller,
+    isSafeNow: () => {
+      const c = Ref.getUnsafe(host.activeTurn);
+      return c !== null && controller.isSafeTurn(c);
+    },
+  };
 }

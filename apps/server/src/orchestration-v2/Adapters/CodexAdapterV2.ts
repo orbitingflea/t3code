@@ -59,6 +59,12 @@ import {
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { AgentScope } from "@t3tools/shared/AgentScope";
+import {
+  LaunchHookSessionContext,
+  applyLaunchHookCodexEnvironment,
+  applyLaunchHookCommand,
+  codexCapabilitiesWithLaunchHook,
+} from "../../fork/launchHook/launchHook.ts";
 import { AGENT_BASE_DIR_ENV } from "@t3tools/shared/agentEnvironment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
@@ -1070,6 +1076,7 @@ function providerSession(input: {
   readonly cwd: string | null;
   readonly model: string;
   readonly now: DateTime.Utc;
+  readonly capabilities?: OrchestrationV2ProviderCapabilities;
 }): OrchestrationV2ProviderSession {
   return {
     id: input.providerSessionId,
@@ -1078,7 +1085,7 @@ function providerSession(input: {
     status: "ready",
     cwd: input.cwd ?? process.cwd(),
     model: input.model,
-    capabilities: CodexProviderCapabilitiesV2,
+    capabilities: input.capabilities ?? CodexProviderCapabilitiesV2,
     createdAt: input.now,
     updatedAt: input.now,
     lastError: null,
@@ -1901,13 +1908,19 @@ export const makeCodexAppServerSpawnCommand = Effect.fn(
   readonly extendEnv?: boolean | undefined;
   readonly threadId?: string | undefined;
 }) {
-  const launch = yield* (yield* AgentScope).wrap({
+  const launchHookSession = yield* LaunchHookSessionContext;
+  const hooked = applyLaunchHookCommand({
     command: input.command,
     args: input.args,
+    session: launchHookSession,
+  });
+  const launch = yield* (yield* AgentScope).wrap({
+    command: hooked.command,
+    args: hooked.args,
     name: "codex",
     threadId: input.threadId,
     env: input.env,
-    shared: true,
+    shared: launchHookSession === undefined,
   });
   const spawnCommand = yield* resolveSpawnCommand(launch.command, launch.args, {
     ...(input.env === undefined ? {} : { env: input.env }),
@@ -2103,10 +2116,16 @@ export const layerAppServerClientFactory: Layer.Layer<
     return CodexAppServerClientFactory.of({
       open: Effect.fn("CodexAdapterV2.open")(function* (input) {
         const scope = yield* Scope.Scope;
-        const environment = {
-          ...codexAppServerEnvironment(input.environment),
-          ...(input.settings.homePath ? { CODEX_HOME: input.settings.homePath } : {}),
-        };
+        const launchHookSession = yield* LaunchHookSessionContext;
+        const environment = applyLaunchHookCodexEnvironment(
+          {
+            ...codexAppServerEnvironment(input.environment),
+            ...(launchHookSession === undefined && input.settings.homePath
+              ? { CODEX_HOME: input.settings.homePath }
+              : {}),
+          },
+          launchHookSession,
+        );
         const binaryPath = input.settings.binaryPath || "codex";
         const args = yield* resolveCodexAppServerArgs({
           binaryPath,
@@ -2261,13 +2280,18 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   const shownMcpStartupFailures = new Map<string, Map<string, string>>();
   const pathService = yield* Path.Path;
   const homeDirectory = yield* HostProcess.HomeDirectory;
+  const hostEnvironment = yield* HostProcess.Environment;
+  const effectiveCapabilities = codexCapabilitiesWithLaunchHook(
+    CodexProviderCapabilitiesV2,
+    hostEnvironment,
+  );
 
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
     driver: CODEX_PROVIDER,
     checksVersionAtHandshake: adapterOptions.compatibility !== undefined,
     getCapabilities: Effect.fn("CodexAdapterV2.getCapabilities")(function () {
-      return Effect.succeed(CodexProviderCapabilitiesV2);
+      return Effect.succeed(effectiveCapabilities);
     }),
     planSelectionTransition: Effect.fn("CodexAdapterV2.planSelectionTransition")(function () {
       return Effect.succeed(turnScopedSelectionTransition());
@@ -2293,6 +2317,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           [AGENT_BASE_DIR_ENV]: serverConfig.baseDir,
         };
         const clientSettings = resolvedRuntime?.config ?? adapterOptions.settings;
+        const launchHookSession = yield* LaunchHookSessionContext;
         const authPath = pathService.join(
           clientSettings.homePath ||
             clientEnvironment.CODEX_HOME ||
@@ -2300,15 +2325,20 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           "auth.json",
         );
         // Read before spawn: a switch during startup costs one extra restart, never a missed one.
-        const spawnedAccount = yield* readCodexAccount(fileSystem, authPath);
-        const client = yield* clientFactory.open({
-          instanceId: adapterOptions.instanceId,
-          threadId: input.threadId,
-          providerSessionId: input.providerSessionId,
-          runtimePolicy: input.runtimePolicy,
-          settings: clientSettings,
-          environment: clientEnvironment,
-        });
+        const spawnedAccount =
+          launchHookSession !== undefined
+            ? Option.none<string>()
+            : yield* readCodexAccount(fileSystem, authPath);
+        const client = yield* clientFactory
+          .open({
+            instanceId: adapterOptions.instanceId,
+            threadId: input.threadId,
+            providerSessionId: input.providerSessionId,
+            runtimePolicy: input.runtimePolicy,
+            settings: clientSettings,
+            environment: clientEnvironment,
+          })
+          .pipe(Effect.provideService(LaunchHookSessionContext, launchHookSession));
         const codexZone = codexTimeZone(resolvedRuntime?.environment ?? adapterOptions.environment);
         const additionalContextByThread = yield* Ref.make(
           new Map<string, NonNullable<CodexTurnStartParams["additionalContext"]>>(),
@@ -2488,6 +2518,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           cwd: input.runtimePolicy.cwd,
           model: input.modelSelection.model,
           now,
+          capabilities: effectiveCapabilities,
         });
         const rateLimitSnapshot = yield* Ref.make<CodexRateLimitSnapshot | undefined>(undefined);
         const limitedTurnItems = yield* Ref.make(
@@ -8811,13 +8842,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           },
           events: Stream.fromEffectRepeat(Queue.take(events)),
           canReuseContextUsage: canReuseCodexContextUsage,
-          accountChanged: readCodexAccount(fileSystem, authPath).pipe(
-            Effect.map(
-              (current) =>
-                Option.isSome(current) &&
-                (Option.isNone(spawnedAccount) || current.value !== spawnedAccount.value),
-            ),
-          ),
+          accountChanged:
+            launchHookSession !== undefined
+              ? Effect.succeed(false)
+              : readCodexAccount(fileSystem, authPath).pipe(
+                  Effect.map(
+                    (current) =>
+                      Option.isSome(current) &&
+                      (Option.isNone(spawnedAccount) || current.value !== spawnedAccount.value),
+                  ),
+                ),
           normalizeThreadLoadModelSelection: normalizeCodexThreadLoadModelSelection,
           // Exec sessions, background terminals and subagents all live in the app-server process.
           backgroundTasksEndWithProcess: true,
@@ -8845,6 +8879,30 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               }
             }
             return false;
+          }),
+          isRolloverSafe: Effect.gen(function* () {
+            if (
+              (yield* Ref.get(pendingRootTurns)).size > 0 ||
+              (yield* Ref.get(pendingRuntimeRequests)).size > 0
+            ) {
+              return false;
+            }
+            const turns = Array.from((yield* Ref.get(activeTurns)).values()).filter(
+              (context) => context.subagent === null,
+            );
+            if (turns.length === 0) return false;
+            const commands = yield* Ref.get(runningCommandItemsByTurn);
+            const dynamicTools = yield* Ref.get(runningDynamicToolsByTurn);
+            return turns.every(
+              (context) =>
+                context.promptPending !== true &&
+                context.capacityRetryPending === undefined &&
+                context.fileChangeKindsByItem.size === 0 &&
+                context.runningCompactionItemIds.size === 0 &&
+                context.runningWebSearchItems.size === 0 &&
+                (commands.get(context.nativeTurnId)?.size ?? 0) === 0 &&
+                (dynamicTools.get(context.nativeTurnId)?.size ?? 0) === 0,
+            );
           }),
           // Untraced: the run's event stream calls this once per provider event.
           hasPendingBackgroundWorkForThread: Effect.fnUntraced(function* (providerThread) {

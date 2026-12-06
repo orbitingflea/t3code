@@ -34,6 +34,7 @@ import { makeClaudeScopedLimitNames, recordClaudeUsageResponse } from "../claude
 import * as ClaudeResetCredits from "../claudeResetCredits.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import { makeClaudeLoginSource } from "../../fork/claudeUsageSource/claudeLoginSource.ts";
+import { isLaunchHookEnabled } from "../../fork/launchHook/launchHook.ts";
 import { withUsageReadAt } from "../../fork/usageReadAt/usageReadAt.ts";
 import {
   checkClaudeProviderStatus,
@@ -341,7 +342,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
 
     let readCurrentSnapshot: Effect.Effect<ServerProvider | undefined> = Effect.undefined;
     const checkUsageLimits = Effect.gen(function* () {
-      if (!effectiveConfig.enabled) return undefined;
+      if (!effectiveConfig.enabled || isLaunchHookEnabled(processEnv)) return undefined;
       const current = yield* readCurrentSnapshot;
       const version = current?.version ?? undefined;
       const checkedAt = DateTime.formatIso(yield* DateTime.now);

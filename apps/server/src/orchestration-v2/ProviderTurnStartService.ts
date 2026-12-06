@@ -38,6 +38,10 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as EffectAcpErrors from "effect-acp/errors";
 
+import {
+  findLaunchHookNoAvailableAccountError,
+  launchHookNoAvailableAccountFailure,
+} from "../fork/launchHook/launchHook.ts";
 import * as ServerConfig from "../config.ts";
 import {
   CLAUDE_PROVIDER,
@@ -1202,7 +1206,28 @@ export const layer: Layer.Layer<
           isProviderAdapterOpenSessionError(failure.cause) &&
           failure.cause.requiresSignIn === true;
         const workspaceMissing = failure._tag === "ProviderWorkspaceMissingError";
+        const noAvailableAccount = findLaunchHookNoAvailableAccountError(failure);
         if (input.willRetry === true && !requiresSignIn && !workspaceMissing) return yield* failure;
+        if (noAvailableAccount !== undefined) {
+          const now = yield* DateTime.now;
+          yield* settleRunBeforeStart({
+            run,
+            rootNode,
+            attempt,
+            turnItems: projection.turnItems,
+            signal: "provider-session-open-failure",
+            status: "failed",
+            now,
+            providerInstanceId: run.providerInstanceId,
+            itemProviderThreadId: providerThread.id,
+            item: {
+              type: "error",
+              title: "No provider account currently available",
+              failure: launchHookNoAvailableAccountFailure(noAvailableAccount, now),
+            },
+          });
+          return;
+        }
         yield* settleStartFailure({
           signal: "provider-session-open-failure",
           title: "Provider session failed to open",

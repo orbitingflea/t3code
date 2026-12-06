@@ -57,6 +57,13 @@ import {
   type AntigravityRuntimeState,
 } from "../../fork/antigravityCliRuntime/antigravityCliRuntime.ts";
 import { hasAntigravityUsageHub } from "../../fork/antigravityUsageSource/antigravityHub.ts";
+import {
+  EXTERNAL_LAUNCH_HOOK_AUTH,
+  LaunchHookSessionContext,
+  applyLaunchHookAntigravitySpawn,
+  isLaunchHookEnabled,
+  launchHookAntigravityRuntimeState,
+} from "../../fork/launchHook/launchHook.ts";
 import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
@@ -236,6 +243,7 @@ export const AntigravityDriver: ProviderDriver<
     const hostPlatform = yield* HostProcess.Platform;
     const hostHomeDirectory = yield* HostProcess.HomeDirectory;
     const processEnvironment = yield* mergeProviderInstanceEnvironment(environment);
+    const launchHookEnabled = isLaunchHookEnabled(processEnvironment);
     const userHome = resolveAntigravityUserHome(
       hostPlatform,
       processEnvironment,
@@ -496,17 +504,34 @@ export const AntigravityDriver: ProviderDriver<
         ...threadEnvironment,
       };
       const { executable, spawn } = yield* prepareSpawn(runtimeInput.cwd, spawnBaseEnv);
+      const launchHookSession = yield* LaunchHookSessionContext;
+      const effectiveSpawn = applyLaunchHookAntigravitySpawn(
+        spawn,
+        spawnBaseEnv,
+        launchHookSession,
+      );
       const spawnUserHome = path.resolve(
         runtimeInput.cwd,
-        resolveAntigravityUserHome(hostPlatform, spawn.env ?? spawnBaseEnv, hostHomeDirectory),
+        resolveAntigravityUserHome(
+          hostPlatform,
+          effectiveSpawn.env ?? spawnBaseEnv,
+          hostHomeDirectory,
+        ),
       );
-      const spawnState = antigravityRuntimeState(executable, {
-        profileDirectory,
-        userHome: spawnUserHome,
-        path,
-      });
+      const spawnState =
+        launchHookSession !== undefined
+          ? launchHookAntigravityRuntimeState(launchHookSession)
+          : antigravityRuntimeState(executable, {
+              profileDirectory,
+              userHome: spawnUserHome,
+              path,
+            });
       const shouldTrackAccount =
-        trackAccount && spawnState.runtime === "cli" && antigravityAuthUsesBrowser(auth.authMethod);
+        trackAccount &&
+        !launchHookEnabled &&
+        launchHookSession === undefined &&
+        spawnState.runtime === "cli" &&
+        antigravityAuthUsesBrowser(auth.authMethod);
       const tokenPath = shouldTrackAccount
         ? path.join(spawnState.root, spawnState.appFolder, ANTIGRAVITY_CLI_TOKEN_FILE)
         : undefined;
@@ -518,7 +543,7 @@ export const AntigravityDriver: ProviderDriver<
         ...runtimeInput,
         authMethod: auth.authMethod,
         childProcessSpawner: spawner,
-        spawn,
+        spawn: effectiveSpawn,
       }).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
       const startCompatible = Effect.fn("AntigravityDriver.startCompatible")(function* () {
         // A launcher can select a different runtime based on the thread's environment.
@@ -810,20 +835,22 @@ export const AntigravityDriver: ProviderDriver<
       };
     });
 
-    const usage = hasAntigravityUsageHub(processEnvironment)
-      ? undefined
-      : yield* makeAntigravityUsageProbe({
-          profileDirectory,
-          authMethod: auth.authMethod,
-          environment: processEnvironment,
-          executable: installation.acquire(settings.binaryPath, processEnvironment),
-        }).pipe(
-          Effect.provideService(FileSystem.FileSystem, fileSystem),
-          Effect.provideService(Path.Path, path),
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        );
+    const usage =
+      hasAntigravityUsageHub(processEnvironment) || launchHookEnabled
+        ? undefined
+        : yield* makeAntigravityUsageProbe({
+            profileDirectory,
+            authMethod: auth.authMethod,
+            environment: processEnvironment,
+            executable: installation.acquire(settings.binaryPath, processEnvironment),
+          }).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          );
     const provider = yield* makeAntigravityProvider(settings, {
       environment: processEnvironment,
+      ...(launchHookEnabled ? { externalAuth: EXTERNAL_LAUNCH_HOOK_AUTH } : {}),
       stampIdentity: classifyModels,
       resolveMaintenance,
       snapshotInputChanges: Stream.merge(
