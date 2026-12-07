@@ -36,6 +36,8 @@ describe("chatModeInstructions", () => {
       assert.include(instructions, "<t3_chat_mode>");
       assert.include(instructions, "</t3_chat_mode>");
       assert.include(instructions, "chat_reply");
+      assert.include(instructions, "after");
+      assert.include(instructions, "t3_chat_msg_id");
       assert.include(instructions, "paths");
       assert.include(instructions, "chat_reply_edit");
       assert.include(instructions, "omit `id`");

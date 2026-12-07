@@ -22,6 +22,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import { excludedChatReceiptRunIds, validateChatReplyAfter } from "./ChatReplyReceipt.ts";
 
 export function chatThreadInitialTags(chat: boolean | undefined): {
   readonly tags?: ReadonlyArray<string>;
@@ -84,6 +85,8 @@ function planChatReplyPublish(input: {
   readonly providerTurnId: OrchestrationV2ProviderTurn["id"] | null;
   readonly existingMessage: OrchestrationV2ConversationMessage | undefined;
   readonly existingTurnItem: OrchestrationV2TurnItem | undefined;
+  readonly userMessages: ReadonlyArray<OrchestrationV2ConversationMessage>;
+  readonly excludedRunIds: ReadonlySet<RunId>;
   readonly ordinal: number;
   readonly now: DateTime.Utc;
 }): ChatReplyPlanResult {
@@ -117,6 +120,15 @@ function planChatReplyPublish(input: {
   }
   if (input.existingMessage !== undefined || input.existingTurnItem !== undefined) {
     return { ok: false, reason: `Chat reply ${command.messageId} already exists.` };
+  }
+  const afterCheck = validateChatReplyAfter({
+    threadId: command.threadId,
+    after: command.after,
+    userMessages: input.userMessages,
+    excludedRunIds: input.excludedRunIds,
+  });
+  if (!afterCheck.ok) {
+    return afterCheck;
   }
 
   const message: OrchestrationV2ConversationMessage = {
@@ -288,21 +300,28 @@ const planChatReplyCommand = Effect.fn("chatMode.planChatReplyCommand")(function
   const { command, projectionStore } = input;
   const now = yield* DateTime.now;
   if (command.type === "chat.reply.publish") {
-    const [projection, existingTurnItem, ordinal] = yield* Effect.all([
-      projectionStore.getThreadRecords(
-        command.threadId,
-        ["runs", "providerTurns", "attempts", "messages"],
-        {
-          runIds: [command.runId],
-          messageIds: [command.messageId],
-        },
-      ),
-      projectionStore.getTurnItem({
-        threadId: command.threadId,
-        itemId: command.turnItemId,
-      }),
-      projectionStore.getNextTurnItemOrdinal(command.threadId),
-    ]);
+    const [projection, userMessagesProjection, excludedRunsProjection, existingTurnItem, ordinal] =
+      yield* Effect.all([
+        projectionStore.getThreadRecords(
+          command.threadId,
+          ["runs", "providerTurns", "attempts", "messages"],
+          {
+            runIds: [command.runId],
+            messageIds: [command.messageId],
+          },
+        ),
+        projectionStore.getThreadRecords(command.threadId, ["messages"], {
+          messageRoles: ["user"],
+        }),
+        projectionStore.getThreadRecords(command.threadId, ["runs"], {
+          runStatuses: ["rolled_back", "cancelled"],
+        }),
+        projectionStore.getTurnItem({
+          threadId: command.threadId,
+          itemId: command.turnItemId,
+        }),
+        projectionStore.getNextTurnItemOrdinal(command.threadId),
+      ]);
     const run = projection.runs.find((candidate) => candidate.id === command.runId);
     return planChatReplyPublish({
       command,
@@ -312,6 +331,8 @@ const planChatReplyCommand = Effect.fn("chatMode.planChatReplyCommand")(function
         run === undefined ? null : (input.providerTurnForRun(projection, run)?.id ?? null),
       existingMessage: projection.messages.find((candidate) => candidate.id === command.messageId),
       existingTurnItem: existingTurnItem ?? undefined,
+      userMessages: userMessagesProjection.messages,
+      excludedRunIds: excludedChatReceiptRunIds(excludedRunsProjection.runs),
       ordinal,
       now,
     });

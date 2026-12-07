@@ -77,6 +77,7 @@ import {
 } from "../../provider/CodexDeveloperInstructions.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import { chatUserMessageReceiptId } from "./ChatReplyReceipt.ts";
 import { refuseSendToUserInChatThread } from "./ChatReplyTools.ts";
 
 const PNG_BYTES = new Uint8Array([
@@ -555,7 +556,7 @@ it.effect(
 
           const hiddenChatError = yield* callTool(
             "chat_reply",
-            { text: "Not a chat thread" },
+            { after: "none", text: "Not a chat thread" },
             classicScope,
           ).pipe(Effect.flip);
           expect(hiddenChatError).toMatchObject({ _tag: "InvalidParams" });
@@ -570,7 +571,7 @@ it.effect(
           });
           const refusedClassicChat = yield* callTool(
             "chat_reply",
-            { text: "Not a chat thread" },
+            { after: "none", text: "Not a chat thread" },
             { ...classicScope, chatThread: true },
           );
           expect(declaredFailure(refusedClassicChat)).toMatchObject({ code: "invalid_request" });
@@ -579,7 +580,11 @@ it.effect(
             ...chatScope,
             thread: { ...chatScope.thread!, providerSessionId: "mcp-session-stale" },
           };
-          const refusedStale = yield* callTool("chat_reply", { text: "Stale call" }, staleScope);
+          const refusedStale = yield* callTool(
+            "chat_reply",
+            { after: "none", text: "Stale call" },
+            staleScope,
+          );
           expect(declaredFailure(refusedStale)).toMatchObject({ code: "parent_not_active" });
 
           const wrongProviderScope: McpInvocationContext.McpInvocationScope = {
@@ -591,20 +596,25 @@ it.effect(
           };
           const refusedWrongProvider = yield* callTool(
             "chat_reply",
-            { text: "Wrong provider" },
+            { after: "none", text: "Wrong provider" },
             wrongProviderScope,
           );
           expect(declaredFailure(refusedWrongProvider)).toMatchObject({
             code: "parent_not_active",
           });
 
-          const refusedEmpty = yield* callTool("chat_reply", { text: "   " }, chatScope);
+          const refusedEmpty = yield* callTool(
+            "chat_reply",
+            { after: "none", text: "   " },
+            chatScope,
+          );
           expect(declaredFailure(refusedEmpty)).toMatchObject({ code: "invalid_request" });
 
           const svgPath = NodePath.join(tmpFiles, "vector.svg");
           const firstReply = yield* callTool(
             "chat_reply",
             {
+              after: "none",
               text: "Here are the files",
               paths: ["shot.png", svgPath],
               clientRequestId: "reply-req-1",
@@ -625,6 +635,7 @@ it.effect(
           const replayReply = yield* callTool(
             "chat_reply",
             {
+              after: "none",
               text: "Here are the files",
               paths: ["shot.png", svgPath],
               clientRequestId: "reply-req-1",
@@ -664,6 +675,7 @@ it.effect(
           const crossRunReplay = yield* callTool(
             "chat_reply",
             {
+              after: "none",
               text: "Here are the files",
               paths: ["shot.png", svgPath],
               clientRequestId: "reply-req-1",
@@ -740,7 +752,11 @@ it.effect(
           const report =
             "The migration finished on all three shards. Shard A moved 1.2 million rows in 14 minutes, shard B moved 900 thousand rows in 11 minutes, and shard C moved 2.1 million rows in 25 minutes. No row failed validation. The old tables stay in place until the nightly backup has run.";
 
-          const reportReply = yield* callTool("chat_reply", { text: report }, chatScope);
+          const reportReply = yield* callTool(
+            "chat_reply",
+            { after: "none", text: report },
+            chatScope,
+          );
           expect(reportReply.isError).not.toBe(true);
           const reportId = (reportReply.structuredContent as { id: MessageId }).id;
 
@@ -759,7 +775,11 @@ it.effect(
             "Updated files note",
           );
 
-          const followUp = yield* callTool("chat_reply", { text: "Still checking." }, chatScope);
+          const followUp = yield* callTool(
+            "chat_reply",
+            { after: "none", text: "Still checking." },
+            chatScope,
+          );
           expect(followUp.isError).not.toBe(true);
           const followUpId = (followUp.structuredContent as { id: MessageId }).id;
 
@@ -778,7 +798,11 @@ it.effect(
           );
 
           const repost = report.replace("14 minutes", "16 minutes");
-          const refusedRepost = yield* callTool("chat_reply", { text: repost }, chatScope);
+          const refusedRepost = yield* callTool(
+            "chat_reply",
+            { after: "none", text: repost },
+            chatScope,
+          );
           const repostFailure = declaredFailure(refusedRepost);
           expect(repostFailure).toMatchObject({ code: "invalid_request" });
           expect(repostFailure.message).toContain(reportId);
@@ -789,7 +813,7 @@ it.effect(
 
           const forcedRepost = yield* callTool(
             "chat_reply",
-            { text: repost, forceNoEdit: true, clientRequestId: "repost-req-1" },
+            { after: "none", text: repost, forceNoEdit: true, clientRequestId: "repost-req-1" },
             chatScope,
           );
           expect(forcedRepost.isError).not.toBe(true);
@@ -800,14 +824,14 @@ it.effect(
             "Deploy status: the build passed, the canary has served 5 percent of traffic for 20 minutes with no new errors, and the full rollout starts once the on-call engineer confirms. I will update this message when the rollout is complete or when anything fails.";
           const statusReply = yield* callTool(
             "chat_reply",
-            { text: status, clientRequestId: "status-req-1" },
+            { after: "none", text: status, clientRequestId: "status-req-1" },
             chatScope,
           );
           expect(statusReply.isError).not.toBe(true);
           const statusId = (statusReply.structuredContent as { id: MessageId }).id;
           const statusReplay = yield* callTool(
             "chat_reply",
-            { text: status, clientRequestId: "status-req-1" },
+            { after: "none", text: status, clientRequestId: "status-req-1" },
             chatScope,
           );
           expect(statusReplay.structuredContent).toEqual(statusReply.structuredContent);
@@ -815,7 +839,7 @@ it.effect(
           // Reposting the latest reply points to omitting `id`.
           const refusedLatestRepost = yield* callTool(
             "chat_reply",
-            { text: status.replace("20 minutes", "25 minutes") },
+            { after: "none", text: status.replace("20 minutes", "25 minutes") },
             chatScope,
           );
           const latestRepostFailure = declaredFailure(refusedLatestRepost);
@@ -825,7 +849,7 @@ it.effect(
 
           const repostWithFile = yield* callTool(
             "chat_reply",
-            { text: status, paths: ["shot.png"] },
+            { after: "none", text: status, paths: ["shot.png"] },
             chatScope,
           );
           expect(repostWithFile.isError).not.toBe(true);
@@ -872,6 +896,101 @@ it.effect(
             chatScope,
           );
           expect(editedAcrossPages.structuredContent).toMatchObject({ ok: true, id: fileReplyId });
+
+          // Unread follow-up interception via MCP tool: conflict rejects without leaking attachments,
+          // preserves full >1000 char conflict body + bottom msg_id, allows retry with same
+          // clientRequestId and updated after, and keeps chat_reply_edit exempt.
+          const filesBeforeConflict = NodeFS.readdirSync(config.attachmentsDir).sort();
+          const longFollowUpId = MessageId.make("user:chat-tools-long-followup");
+          const longFollowUpReceipt = chatUserMessageReceiptId(chatThreadId, longFollowUpId);
+          const longFollowUpBody = `Please update the plan: ${"detail ".repeat(220)}FINAL_MARKER`;
+          yield* projections.apply({
+            id: EventId.make("evt:msg:long-followup"),
+            type: "message.updated",
+            threadId: chatThreadId,
+            runId: RunId.make("run:chat-2"),
+            nodeId: NodeId.make("node:chat-2"),
+            occurredAt: DateTime.makeUnsafe("2026-12-02T10:02:00.000Z"),
+            payload: {
+              id: longFollowUpId,
+              threadId: chatThreadId,
+              runId: RunId.make("run:chat-2"),
+              nodeId: NodeId.make("node:chat-2"),
+              role: "user",
+              text: longFollowUpBody,
+              attachments: [],
+              streaming: false,
+              createdBy: "user",
+              creationSource: "web",
+              createdAt: DateTime.makeUnsafe("2026-12-02T10:02:00.000Z"),
+              updatedAt: DateTime.makeUnsafe("2026-12-02T10:02:00.000Z"),
+            },
+          });
+
+          const conflictRes = yield* callTool(
+            "chat_reply",
+            {
+              after: "none",
+              text: "Old draft",
+              paths: ["shot.png"],
+              clientRequestId: "reply-after-conflict",
+            },
+            chatScope,
+          );
+          const conflictFailure = declaredFailure(conflictRes) as
+            | { code: string; message: string }
+            | undefined;
+          expect(conflictFailure?.code).toBe("invalid_request");
+          assert.isAbove(conflictFailure!.message.length, 1_500);
+          assert.include(conflictFailure!.message, "FINAL_MARKER");
+          assert.include(conflictFailure!.message, "stale");
+          assert.include(conflictFailure!.message, `Latest user msg_id: ${longFollowUpReceipt}`);
+          // Attachment ingested before conflict rejection must be cleaned up on disk.
+          expect(NodeFS.readdirSync(config.attachmentsDir).sort()).toEqual(filesBeforeConflict);
+
+          // chat_reply_edit remains exempt even while an unread user follow-up exists.
+          const exemptEdit = yield* callTool(
+            "chat_reply_edit",
+            { id: firstResult.id, text: "Edit still allowed with unread follow-up" },
+            chatScope,
+          );
+          expect(exemptEdit.isError).not.toBe(true);
+
+          // Reusing the same clientRequestId with the updated `after` succeeds.
+          const revisedReply = yield* callTool(
+            "chat_reply",
+            {
+              after: longFollowUpReceipt,
+              text: "Rewritten reply addressing FINAL_MARKER",
+              clientRequestId: "reply-after-conflict",
+            },
+            chatScope,
+          );
+          expect(revisedReply.isError).not.toBe(true);
+
+          // Receipt id is never persisted into stored messages or turn items.
+          const finalRecords = yield* projections.getThreadRecords(chatThreadId, [
+            "messages",
+            "turnItems",
+          ]);
+          const serialized = JSON.stringify(finalRecords);
+          assert.notInclude(serialized, longFollowUpReceipt);
+          assert.notInclude(serialized, "t3_chat_msg_id");
+
+          // Chat reply MCP tool schemas stay comfortably under the 8 KB proxy cap.
+          const chatToolsSchemaBytes = Buffer.byteLength(
+            JSON.stringify(
+              server.tools
+                .filter(({ tool }) => tool.name === "chat_reply" || tool.name === "chat_reply_edit")
+                .map(({ tool }) => ({
+                  name: tool.name,
+                  description: tool.description,
+                  inputSchema: tool.inputSchema,
+                })),
+            ),
+            "utf8",
+          );
+          assert.isBelow(chatToolsSchemaBytes, 8_000);
 
           // Forked child thread does not edit inherited parent replies or block reposting parent text.
           yield* projections.apply({
@@ -940,7 +1059,7 @@ it.effect(
           expect(declaredFailure(refusedForkEdit)).toMatchObject({ code: "invalid_request" });
           const forkPublishParentText = yield* callTool(
             "chat_reply",
-            { text: status },
+            { after: "none", text: status },
             forkedScope,
           );
           expect(forkPublishParentText.isError).not.toBe(true);
@@ -1067,7 +1186,7 @@ it.effect(
               const config = yield* ServerConfig.ServerConfig;
               const server = yield* McpServer.McpServer;
               const res = yield* server
-                .callTool({ name: "chat_reply", arguments: { paths: ["img.png"] } })
+                .callTool({ name: "chat_reply", arguments: { after: "none", paths: ["img.png"] } })
                 .pipe(
                   Effect.provideService(McpInvocationContext.McpInvocationContext, chatScope),
                   Effect.provideService(McpSchema.McpServerClient, mcpClient),
@@ -1142,7 +1261,10 @@ it.effect(
                 const server = yield* McpServer.McpServer;
                 const fiber = yield* Effect.forkChild(
                   server
-                    .callTool({ name: "chat_reply", arguments: { paths: ["img.png"] } })
+                    .callTool({
+                      name: "chat_reply",
+                      arguments: { after: "none", paths: ["img.png"] },
+                    })
                     .pipe(
                       Effect.provideService(McpInvocationContext.McpInvocationContext, chatScope),
                       Effect.provideService(McpSchema.McpServerClient, mcpClient),
@@ -1229,7 +1351,7 @@ it.effect(
             const res = yield* server
               .callTool({
                 name: "chat_reply",
-                arguments: { paths: ["img.png"], clientRequestId: "retry-err-1" },
+                arguments: { after: "none", paths: ["img.png"], clientRequestId: "retry-err-1" },
               })
               .pipe(
                 Effect.provideService(McpInvocationContext.McpInvocationContext, chatScope),
