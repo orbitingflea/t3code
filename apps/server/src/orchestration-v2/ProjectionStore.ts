@@ -337,6 +337,7 @@ export interface ProjectionCheckpointRollbackContext {
 }
 
 export interface ProjectionProviderControlContext {
+  readonly thread?: OrchestrationV2AppThread;
   readonly providerThread: OrchestrationV2ThreadProjection["providerThreads"][number] | undefined;
   readonly providerTurn: OrchestrationV2ProviderTurn | undefined;
   readonly attempt: OrchestrationV2ThreadProjection["attempts"][number] | undefined;
@@ -6365,7 +6366,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       sql
         .withTransaction(
           Effect.gen(function* () {
-            yield* requireThread(threadId);
+            const thread = yield* getThread(threadId);
             const [threadRows, turnRows, attemptRows, messageRows] = yield* Effect.all([
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_provider_threads
             WHERE provider_thread_id = ${target.providerThreadId} AND (
@@ -6408,7 +6409,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ORDER BY ordinal ASC LIMIT 1`;
               if (rows[0] !== undefined) run = yield* decodeRunPayload(rows[0].payload_json);
             }
-            return { providerThread, providerTurn, attempt, message, run };
+            return { thread, providerThread, providerTurn, attempt, message, run };
           }),
         )
         .pipe(Effect.mapError(controlReadError(threadId)));

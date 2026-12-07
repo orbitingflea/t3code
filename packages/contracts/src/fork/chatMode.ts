@@ -65,6 +65,7 @@ export const ChatReplyPublishCommand = Schema.Struct({
   nodeId: NodeId,
   messageId: MessageId,
   turnItemId: TurnItemId,
+  after: Schema.String,
   text: Schema.String,
   attachments: Schema.Array(ChatAttachment),
   expectedProviderSessionId: Schema.optional(Schema.String),

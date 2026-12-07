@@ -29,6 +29,7 @@ import {
   type ChatAttachment,
   CommandId,
   type GuestMessageId,
+  isChatThread,
   isCompactionCommandMessage,
   isDeliveredProviderTurn,
   isOrchestrationV2WorkActive,
@@ -3192,6 +3193,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     coveredRuns.map((run) => run.id),
                   )),
                 ],
+                ...(isChatThread(projection.thread) ? { chatMode: true } : {}),
                 createdAt: now,
               })
               .pipe(
@@ -3213,6 +3215,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 toProviderThreadId: queuedProviderThread.id,
                 toProviderInstanceId: queuedRun.providerInstanceId,
                 items: legacyImportItems,
+                ...(isChatThread(projection.thread) ? { chatMode: true } : {}),
                 createdAt: now,
               })
               .pipe(
@@ -7367,6 +7370,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   .map((run) => run.id),
           ),
           runs: input.projection.runs,
+          ...(isChatThread(input.projection.thread) ? { chatMode: true } : {}),
           createdAt: now,
         })
         .pipe(mapDispatchError(input.command));
@@ -9131,6 +9135,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               toProviderThreadId: providerThreadId,
               toProviderInstanceId: modelSelection.instanceId,
               items: legacyImportItems,
+              ...(isChatThread(projection.thread) ? { chatMode: true } : {}),
               createdAt: now,
             })
             .pipe(mapDispatchError(command))
@@ -9834,6 +9839,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 : "delta_since_target_last_seen",
               items: providerSwitchItems,
               runs: projection.runs,
+              ...(isChatThread(projection.thread) ? { chatMode: true } : {}),
               createdAt: now,
             })
             .pipe(
@@ -9859,6 +9865,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               toProviderThreadId: ensuredProviderThread.id,
               toProviderInstanceId: modelSelection.instanceId,
               items: legacyImportItems,
+              ...(isChatThread(projection.thread) ? { chatMode: true } : {}),
               createdAt: now,
             })
             .pipe(mapDispatchError(command))

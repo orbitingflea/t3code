@@ -18,6 +18,7 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
+  isChatThread,
   isDeliveredProviderTurn,
   parseGoalCommand,
   RunId,
@@ -38,6 +39,10 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as EffectAcpErrors from "effect-acp/errors";
 
+import {
+  annotateChatUserMessageForProvider,
+  chatHistoricalMessage,
+} from "../fork/chatMode/ChatReplyReceipt.ts";
 import {
   findLaunchHookNoAvailableAccountError,
   launchHookNoAvailableAccountFailure,
@@ -1405,10 +1410,17 @@ export const layer: Layer.Layer<
         session.providerSession.capabilities.turns.supportsNativeGoals === true;
       const goalCommand = goalDriver && parseGoalCommand(providerMessage) !== null;
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
-      const userText =
+      const baseUserText =
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
           ? messageText
           : `${messageText}\n\n${outputInstructions(run.outputSchema)}`;
+      const chatThread = isChatThread(projection.thread);
+      const userText = annotateChatUserMessageForProvider({
+        chatThread,
+        message: providerMessage,
+        text: baseUserText,
+        skipAnnotation: goalCommand,
+      });
       // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.
       const noteContinuation = isRestartNoteContinuation(
         run,
@@ -1563,7 +1575,7 @@ export const layer: Layer.Layer<
                       !legacyRecoveredRunIds.has(item.runId)));
                 if (item.runId === run.id || (!acceptedNatively && !deliveredItemIds.has(item.id)))
                   return sum;
-                const historical = historicalMessage(item);
+                const historical = chatHistoricalMessage(item, projection.thread.id, chatThread);
                 const nativeAttachments =
                   item.type === "user_message" && acceptedNatively
                     ? attachmentTokenAllowance(item.attachments)
@@ -1651,6 +1663,7 @@ export const layer: Layer.Layer<
                     strategy: "delta_since_target_last_seen",
                     items: missedItems,
                     runs: projection.runs,
+                    ...(chatThread ? { chatMode: true } : {}),
                     createdAt: yield* DateTime.now,
                   }),
                 ];
@@ -1700,6 +1713,7 @@ export const layer: Layer.Layer<
             coveredRunOrdinals: { from, to: Math.max(from, run.ordinal - 1) },
             strategy: "full_thread_summary",
             runs: projection.runs,
+            ...(chatThread ? { chatMode: true } : {}),
             items: [
               ...(boundary === 0
                 ? yield* ContextHandoffService.readInheritedHandoffItems(

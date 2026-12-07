@@ -43,6 +43,7 @@ import {
   ingestChatReplyAttachments,
   releaseUnusedChatReplyAttachments,
 } from "./ChatReplyAttachments.ts";
+import { CHAT_REPLY_DISPATCH_ERROR_MAX_CHARS } from "./ChatReplyReceipt.ts";
 import { findRepostedReply, mayBeRepost } from "./ChatReplyRepost.ts";
 
 const RECENT_VISIBLE_MESSAGES = 12;
@@ -50,8 +51,12 @@ const LATEST_REPLY_PAGE_SIZE = 20;
 
 const ChatReplyTool = Tool.make(CHAT_REPLY_TOOL_NAME, {
   description:
-    "Send a visible reply in this Chat thread (text, workspace or /tmp paths, or both). Use chat_reply_edit to correct or update a sent reply.",
+    "Send a visible reply in this Chat thread (pass `after` plus text, workspace or /tmp paths, or both). Use chat_reply_edit to correct or update a sent reply.",
   parameters: Schema.Struct({
+    after: TrimmedNonEmptyString.annotate({
+      description:
+        'Latest user message receipt id from `[t3_chat_msg_id:<id>]`, or `"none"` if no user messages exist.',
+    }),
     text: Schema.optional(
       Schema.String.check(Schema.isMaxLength(CHAT_REPLY_MAX_TEXT_LENGTH)).annotate({
         description: "Markdown reply text.",
@@ -207,13 +212,13 @@ function chatReplyDispatchFailure(
   ) {
     return new OrchestratorMcpFailure({
       code: "invalid_request",
-      message: Array.from(error.cause).slice(0, 1000).join(""),
+      message: Array.from(error.cause).slice(0, CHAT_REPLY_DISPATCH_ERROR_MAX_CHARS).join(""),
     });
   }
   if (error._tag === "OrchestratorCommandPreviouslyRejectedError") {
     return new OrchestratorMcpFailure({
       code: "invalid_request",
-      message: Array.from(error.detail).slice(0, 1000).join(""),
+      message: Array.from(error.detail).slice(0, CHAT_REPLY_DISPATCH_ERROR_MAX_CHARS).join(""),
     });
   }
   return dispatchFailure(error);
@@ -383,7 +388,10 @@ const handlers = {
       const commandId = stableCommandId({
         scope,
         operation: "chat-reply-publish",
-        requestKey,
+        requestKey:
+          input.clientRequestId === undefined
+            ? requestKey
+            : `${requestKey}:${stablePart(input.after)}`,
       });
       const replyKey =
         input.clientRequestId === undefined
@@ -459,6 +467,7 @@ const handlers = {
           nodeId,
           messageId,
           turnItemId,
+          after: input.after,
           text,
           attachments: ingested.attachments,
           expectedProviderSessionId: scope.thread.providerSessionId,
