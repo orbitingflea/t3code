@@ -25,6 +25,7 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
+  TurnItemId,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -288,7 +289,7 @@ it.effect(
 );
 
 it.effect(
-  "publishes, edits, deduplicates by clientRequestId, enforces run/session/mode guards, and keeps Classic send_to_user intact",
+  "publishes, edits by id or latest, refuses reposts unless forced, deduplicates by clientRequestId, enforces run/session/mode guards, and keeps Classic send_to_user intact",
   () =>
     Effect.acquireUseRelease(
       Effect.promise(async () => {
@@ -472,7 +473,8 @@ it.effect(
               });
             });
 
-          yield* seedRun(chatThreadId, RunId.make("run:chat-1"), NodeId.make("node:chat-1"));
+          const chatRunId = RunId.make("run:chat-1");
+          yield* seedRun(chatThreadId, chatRunId, NodeId.make("node:chat-1"));
           yield* seedRun(
             classicThreadId,
             RunId.make("run:classic-1"),
@@ -726,6 +728,270 @@ it.effect(
             chatScope,
           );
           expect(declaredFailure(refusedNonChatEdit)).toMatchObject({ code: "invalid_request" });
+
+          const storedReplies = () =>
+            projections
+              .getThreadRecords(chatThreadId, ["messages"])
+              .pipe(
+                Effect.map(({ messages }) =>
+                  messages.filter((m) => m.id.startsWith(CHAT_REPLY_MESSAGE_ID_PREFIX)),
+                ),
+              );
+          const report =
+            "The migration finished on all three shards. Shard A moved 1.2 million rows in 14 minutes, shard B moved 900 thousand rows in 11 minutes, and shard C moved 2.1 million rows in 25 minutes. No row failed validation. The old tables stay in place until the nightly backup has run.";
+
+          const reportReply = yield* callTool("chat_reply", { text: report }, chatScope);
+          expect(reportReply.isError).not.toBe(true);
+          const reportId = (reportReply.structuredContent as { id: MessageId }).id;
+
+          const editedLatest = yield* callTool(
+            "chat_reply_edit",
+            {
+              text: report.replace("14 minutes", "15 minutes"),
+              clientRequestId: "edit-latest-replay-1",
+            },
+            chatScope,
+          );
+          expect(editedLatest.structuredContent).toMatchObject({ ok: true, id: reportId });
+          const afterLatestEdit = yield* storedReplies();
+          expect(afterLatestEdit.find((m) => m.id === reportId)?.text).toContain("15 minutes");
+          expect(afterLatestEdit.find((m) => m.id === firstResult.id)?.text).toBe(
+            "Updated files note",
+          );
+
+          const followUp = yield* callTool("chat_reply", { text: "Still checking." }, chatScope);
+          expect(followUp.isError).not.toBe(true);
+          const followUpId = (followUp.structuredContent as { id: MessageId }).id;
+
+          // Replaying the earlier omitted-id edit keeps its original target and leaves followUp intact.
+          const replayedLatestEdit = yield* callTool(
+            "chat_reply_edit",
+            {
+              text: report.replace("14 minutes", "15 minutes"),
+              clientRequestId: "edit-latest-replay-1",
+            },
+            chatScope,
+          );
+          expect(replayedLatestEdit.structuredContent).toMatchObject({ ok: true, id: reportId });
+          expect((yield* storedReplies()).find((m) => m.id === followUpId)?.text).toBe(
+            "Still checking.",
+          );
+
+          const repost = report.replace("14 minutes", "16 minutes");
+          const refusedRepost = yield* callTool("chat_reply", { text: repost }, chatScope);
+          const repostFailure = declaredFailure(refusedRepost);
+          expect(repostFailure).toMatchObject({ code: "invalid_request" });
+          expect(repostFailure.message).toContain(reportId);
+          expect(repostFailure.message).toContain("chat_reply_edit");
+          expect(repostFailure.message).not.toContain("omit `id`");
+          expect(repostFailure.message).toContain("forceNoEdit");
+          expect(yield* storedReplies()).toHaveLength(afterLatestEdit.length + 1);
+
+          const forcedRepost = yield* callTool(
+            "chat_reply",
+            { text: repost, forceNoEdit: true, clientRequestId: "repost-req-1" },
+            chatScope,
+          );
+          expect(forcedRepost.isError).not.toBe(true);
+          const forcedId = (forcedRepost.structuredContent as { id: MessageId }).id;
+          expect(forcedId).not.toBe(reportId);
+
+          const status =
+            "Deploy status: the build passed, the canary has served 5 percent of traffic for 20 minutes with no new errors, and the full rollout starts once the on-call engineer confirms. I will update this message when the rollout is complete or when anything fails.";
+          const statusReply = yield* callTool(
+            "chat_reply",
+            { text: status, clientRequestId: "status-req-1" },
+            chatScope,
+          );
+          expect(statusReply.isError).not.toBe(true);
+          const statusId = (statusReply.structuredContent as { id: MessageId }).id;
+          const statusReplay = yield* callTool(
+            "chat_reply",
+            { text: status, clientRequestId: "status-req-1" },
+            chatScope,
+          );
+          expect(statusReplay.structuredContent).toEqual(statusReply.structuredContent);
+
+          // Reposting the latest reply points to omitting `id`.
+          const refusedLatestRepost = yield* callTool(
+            "chat_reply",
+            { text: status.replace("20 minutes", "25 minutes") },
+            chatScope,
+          );
+          const latestRepostFailure = declaredFailure(refusedLatestRepost);
+          expect(latestRepostFailure).toMatchObject({ code: "invalid_request" });
+          expect(latestRepostFailure.message).toContain(statusId);
+          expect(latestRepostFailure.message).toContain("omit `id`");
+
+          const repostWithFile = yield* callTool(
+            "chat_reply",
+            { text: status, paths: ["shot.png"] },
+            chatScope,
+          );
+          expect(repostWithFile.isError).not.toBe(true);
+          const fileReplyId = (repostWithFile.structuredContent as { id: MessageId }).id;
+
+          // Omitted-id edit pages backward past more than 20 intervening user messages.
+          const fillerTime = DateTime.makeUnsafe("2026-12-03T00:05:00.000Z");
+          for (let i = 1; i <= 22; i += 1) {
+            yield* projections.apply({
+              id: EventId.make(`evt:chat-tools-user-filler:${i}`),
+              type: "turn-item.updated",
+              threadId: chatThreadId,
+              runId: chatRunId,
+              nodeId: NodeId.make("node:chat-1"),
+              occurredAt: fillerTime,
+              payload: {
+                id: TurnItemId.make(`turn-item:chat-tools-user-filler:${i}`),
+                threadId: chatThreadId,
+                runId: chatRunId,
+                nodeId: NodeId.make("node:chat-1"),
+                providerThreadId: ProviderThreadId.make(`pthread:${chatThreadId}`),
+                providerTurnId: ProviderTurnId.make(`pturn:${chatRunId}`),
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 500 + i,
+                status: "completed",
+                title: null,
+                startedAt: fillerTime,
+                completedAt: fillerTime,
+                updatedAt: fillerTime,
+                type: "user_message",
+                messageId: MessageId.make(`user:chat-tools-filler:${i}`),
+                text: `User follow-up ${i}`,
+                attachments: [],
+                inputIntent: "turn_start",
+                createdBy: "user",
+                creationSource: "web",
+              },
+            });
+          }
+          const editedAcrossPages = yield* callTool(
+            "chat_reply_edit",
+            { text: "Updated across user message pages" },
+            chatScope,
+          );
+          expect(editedAcrossPages.structuredContent).toMatchObject({ ok: true, id: fileReplyId });
+
+          // Forked child thread does not edit inherited parent replies or block reposting parent text.
+          yield* projections.apply({
+            id: EventId.make("evt:chat-1-completed-for-fork"),
+            type: "run.updated",
+            threadId: chatThreadId,
+            runId: chatRunId,
+            occurredAt: fillerTime,
+            payload: {
+              id: chatRunId,
+              threadId: chatThreadId,
+              ordinal: 1,
+              providerInstanceId: instanceId,
+              modelSelection,
+              providerThreadId: ProviderThreadId.make(`pthread:${chatRunId}`),
+              userMessageId: MessageId.make(`user:${chatRunId}`),
+              rootNodeId: NodeId.make("node:chat-1"),
+              activeAttemptId: RunAttemptId.make(`attempt:${chatRunId}`),
+              status: "completed",
+              requestedAt: now,
+              startedAt: now,
+              completedAt: fillerTime,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          });
+          const forkedChatThreadId = ThreadId.make("thread:chat-forked-child");
+          yield* orchestrator.dispatch({
+            type: "thread.fork",
+            commandId: CommandId.make("cmd:fork-chat-child"),
+            sourceThreadId: chatThreadId,
+            targetThreadId: forkedChatThreadId,
+            sourcePoint: { type: "run", runId: chatRunId },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* seedRun(
+            forkedChatThreadId,
+            RunId.make("run:chat-forked-1"),
+            NodeId.make("node:chat-forked-1"),
+          );
+          yield* mcpSessions.set({
+            environmentId,
+            threadId: forkedChatThreadId,
+            providerSessionId: "mcp-session-forked",
+            providerInstanceId: instanceId,
+            endpoint: "http://127.0.0.1/mcp",
+            authorizationHeader: "Bearer forked",
+            browserToolsAvailable: false,
+            capabilities: new Set(["orchestration"]),
+          });
+          const forkedScope = {
+            ...chatScope,
+            requestNamespace: "mcp-session-forked",
+            thread: {
+              threadId: forkedChatThreadId,
+              providerSessionId: "mcp-session-forked",
+              providerInstanceId: instanceId,
+            },
+          };
+          const refusedForkEdit = yield* callTool(
+            "chat_reply_edit",
+            { text: "Should not touch inherited parent reply" },
+            forkedScope,
+          );
+          expect(declaredFailure(refusedForkEdit)).toMatchObject({ code: "invalid_request" });
+          const forkPublishParentText = yield* callTool(
+            "chat_reply",
+            { text: status },
+            forkedScope,
+          );
+          expect(forkPublishParentText.isError).not.toBe(true);
+
+          const emptyChatThreadId = ThreadId.make("thread:chat-empty");
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("cmd:create-chat-empty"),
+            threadId: emptyChatThreadId,
+            projectId,
+            title: "Empty Chat",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            chat: true,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* seedRun(
+            emptyChatThreadId,
+            RunId.make("run:chat-empty-1"),
+            NodeId.make("node:chat-empty-1"),
+          );
+          yield* mcpSessions.set({
+            environmentId,
+            threadId: emptyChatThreadId,
+            providerSessionId: "mcp-session-empty",
+            providerInstanceId: instanceId,
+            endpoint: "http://127.0.0.1/mcp",
+            authorizationHeader: "Bearer empty",
+            browserToolsAvailable: false,
+            capabilities: new Set(["orchestration"]),
+          });
+          const refusedEditWithoutReply = yield* callTool(
+            "chat_reply_edit",
+            { text: "Nothing to edit yet" },
+            {
+              ...chatScope,
+              requestNamespace: "mcp-session-empty",
+              thread: {
+                threadId: emptyChatThreadId,
+                providerSessionId: "mcp-session-empty",
+                providerInstanceId: instanceId,
+              },
+            },
+          );
+          expect(declaredFailure(refusedEditWithoutReply)).toMatchObject({
+            code: "invalid_request",
+          });
         }).pipe(Effect.provide(layerServer));
       },
       ({ base }) =>

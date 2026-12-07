@@ -38,6 +38,8 @@ describe("chatModeInstructions", () => {
       assert.include(instructions, "chat_reply");
       assert.include(instructions, "paths");
       assert.include(instructions, "chat_reply_edit");
+      assert.include(instructions, "omit `id`");
+      assert.include(instructions, "After the user's latest message");
       assert.include(instructions, "End your turn with no text when done.");
     }
   });
