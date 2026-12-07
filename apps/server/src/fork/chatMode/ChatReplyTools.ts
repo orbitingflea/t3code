@@ -7,6 +7,7 @@ import {
   chatReplyTurnItemIdForMessageId,
   CommandId,
   isChatReplyMessageId,
+  isChatReplyTurnItemId,
   isChatThread,
   MessageId,
   OrchestratorMcpClientRequestId,
@@ -42,10 +43,14 @@ import {
   ingestChatReplyAttachments,
   releaseUnusedChatReplyAttachments,
 } from "./ChatReplyAttachments.ts";
+import { findRepostedReply, mayBeRepost } from "./ChatReplyRepost.ts";
+
+const RECENT_VISIBLE_MESSAGES = 12;
+const LATEST_REPLY_PAGE_SIZE = 20;
 
 const ChatReplyTool = Tool.make(CHAT_REPLY_TOOL_NAME, {
   description:
-    "Send a reply visible to the user in this Chat thread. Pass text, local file paths inside the workspace or /tmp, or both.",
+    "Send a visible reply in this Chat thread (text, workspace or /tmp paths, or both). Use chat_reply_edit to correct or update a sent reply.",
   parameters: Schema.Struct({
     text: Schema.optional(
       Schema.String.check(Schema.isMaxLength(CHAT_REPLY_MAX_TEXT_LENGTH)).annotate({
@@ -58,6 +63,11 @@ const ChatReplyTool = Tool.make(CHAT_REPLY_TOOL_NAME, {
         .annotate({
           description: "Local file paths (inside the thread workspace or /tmp) to attach.",
         }),
+    ),
+    forceNoEdit: Schema.optional(
+      Schema.Boolean.annotate({
+        description: "Send a new reply even when it closely repeats a recent reply.",
+      }),
     ),
     clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
   }),
@@ -90,9 +100,13 @@ const ChatReplyTool = Tool.make(CHAT_REPLY_TOOL_NAME, {
 
 const ChatReplyEditTool = Tool.make(CHAT_REPLY_EDIT_TOOL_NAME, {
   description:
-    "Edit a previously sent Chat reply by its id. Keeps any existing attachments unchanged.",
+    "Edit a sent Chat reply in place. Keeps existing attachments unchanged and sends no user notification.",
   parameters: Schema.Struct({
-    id: MessageId.annotate({ description: "Id returned by chat_reply." }),
+    id: Schema.optional(
+      MessageId.annotate({
+        description: "Id returned by chat_reply. Omit to edit your latest reply.",
+      }),
+    ),
     text: Schema.String.check(
       Schema.isMinLength(1),
       Schema.isMaxLength(CHAT_REPLY_MAX_TEXT_LENGTH),
@@ -276,6 +290,80 @@ const resolveActiveChatRun = Effect.fn("ChatReplyTools.resolveActiveChatRun")(fu
   } as const;
 });
 
+type TimelinePageReader = Pick<
+  ThreadManagementService.ThreadManagementService["Service"],
+  "getTimelinePage"
+>;
+
+function extractLocalOwnReply(
+  row: {
+    readonly sourceThreadId: ThreadId;
+    readonly item: {
+      readonly type: string;
+      readonly id: string;
+      readonly messageId?: MessageId;
+      readonly text?: string;
+    };
+  },
+  threadId: ThreadId,
+): { readonly id: MessageId; readonly text: string } | undefined {
+  if (
+    row.sourceThreadId !== threadId ||
+    row.item.type !== "assistant_message" ||
+    !isChatReplyTurnItemId(row.item.id) ||
+    row.item.messageId === undefined ||
+    !isChatReplyMessageId(row.item.messageId)
+  ) {
+    return undefined;
+  }
+  return { id: row.item.messageId, text: row.item.text ?? "" };
+}
+
+/** Return the caller's own local replies among the newest visible messages, newest first. */
+const recentOwnReplies = Effect.fn("ChatReplyTools.recentOwnReplies")(function* (
+  threads: TimelinePageReader,
+  threadId: ThreadId,
+) {
+  const page = yield* threads
+    .getTimelinePage(threadId, {
+      view: "messages",
+      beforePosition: Number.POSITIVE_INFINITY,
+      limit: RECENT_VISIBLE_MESSAGES,
+    })
+    .pipe(Effect.mapError(unavailable));
+  const replies: Array<{ readonly id: MessageId; readonly text: string }> = [];
+  for (let i = page.items.length - 1; i >= 0; i -= 1) {
+    const reply = extractLocalOwnReply(page.items[i]!, threadId);
+    if (reply !== undefined) replies.push(reply);
+  }
+  return replies;
+});
+
+/** Page backward through visible messages to find the thread's newest local editable Chat reply. */
+const findLatestOwnReply = Effect.fn("ChatReplyTools.findLatestOwnReply")(function* (
+  threads: TimelinePageReader,
+  threadId: ThreadId,
+) {
+  let beforePosition = Number.POSITIVE_INFINITY;
+  while (true) {
+    const page = yield* threads
+      .getTimelinePage(threadId, {
+        view: "messages",
+        beforePosition,
+        limit: LATEST_REPLY_PAGE_SIZE,
+      })
+      .pipe(Effect.mapError(unavailable));
+    for (let i = page.items.length - 1; i >= 0; i -= 1) {
+      const reply = extractLocalOwnReply(page.items[i]!, threadId);
+      if (reply !== undefined) return reply.id;
+    }
+    if (!page.hasEarlier || page.items.length === 0) return undefined;
+    const nextBefore = page.items[0]!.position;
+    if (nextBefore >= beforePosition) return undefined;
+    beforePosition = nextBefore;
+  }
+});
+
 const handlers = {
   [CHAT_REPLY_TOOL_NAME]: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
@@ -303,6 +391,24 @@ const handlers = {
           : yield* deterministicReplyKey(thread.id, scope.requestNamespace, input.clientRequestId);
       const messageId = MessageId.make(`${CHAT_REPLY_MESSAGE_ID_PREFIX}${replyKey}`);
       const turnItemId = chatReplyTurnItemIdForMessageId(messageId);
+
+      // Editing cannot add files, so a reply with files always goes out as sent.
+      if (input.forceNoEdit !== true && paths.length === 0 && mayBeRepost(text)) {
+        const recent = (yield* recentOwnReplies(threads, thread.id)).filter(
+          (reply) => reply.id !== messageId,
+        );
+        const reposted = findRepostedReply(text, recent);
+        if (reposted !== undefined) {
+          const isLatest = reposted.id === recent[0]?.id;
+          const editHint = isLatest
+            ? `Call \`chat_reply_edit\` (omit \`id\` or pass \`id: "${reposted.id}"\`)`
+            : `Call \`chat_reply_edit\` with \`id: "${reposted.id}"\``;
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `Not sent. This closely repeats your reply \`${reposted.id}\`. ${editHint} to update it in place, and send a short \`chat_reply\` only if the user needs an alert. Pass \`forceNoEdit: true\` to send as a new message anyway.`,
+          });
+        }
+      }
 
       const replayingWithPaths =
         paths.length > 0 && input.clientRequestId !== undefined
@@ -404,7 +510,7 @@ const handlers = {
   ),
   [CHAT_REPLY_EDIT_TOOL_NAME]: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
-      if (!isChatReplyMessageId(input.id)) {
+      if (input.id !== undefined && !isChatReplyMessageId(input.id)) {
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message: `Message \`${input.id}\` is not a Chat reply id.`,
@@ -419,29 +525,43 @@ const handlers = {
 
       const { scope, threads, thread, run } =
         yield* resolveActiveChatRun(CHAT_REPLY_EDIT_TOOL_NAME);
+      const messageId = input.id ?? (yield* findLatestOwnReply(threads, thread.id));
+      if (messageId === undefined) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message:
+            "No editable Chat reply was found in this thread. Pass a reply `id` or send a new message with `chat_reply`.",
+        });
+      }
       const random = yield* SecureRandom.SecureRandom;
       const requestKey = input.clientRequestId ?? (yield* random.uuidV4());
       const commandId = stableCommandId({
         scope,
         operation: "chat-reply-edit",
-        requestKey: `${input.id}:${requestKey}`,
+        requestKey: `${input.id ?? "latest"}:${requestKey}`,
       });
 
-      yield* threads
+      const dispatched = yield* threads
         .dispatch({
           type: "chat.reply.edit",
           commandId,
           threadId: thread.id,
           runId: run.id,
-          messageId: input.id,
+          messageId,
           text: input.text,
           expectedProviderSessionId: scope.thread.providerSessionId,
         })
         .pipe(Effect.mapError(chatReplyDispatchFailure));
 
+      const messageUpdated = dispatched.storedEvents.find(
+        ({ event }) => event.type === "message.updated",
+      )?.event;
+      const committedMessageId =
+        messageUpdated?.type === "message.updated" ? messageUpdated.payload.id : messageId;
+
       return {
         ok: true as const,
-        id: input.id,
+        id: committedMessageId,
         message: "Chat reply updated.",
       };
     }),
