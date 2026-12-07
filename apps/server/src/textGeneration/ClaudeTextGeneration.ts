@@ -41,6 +41,12 @@ import { readClaudeUserSettings } from "../provider/Drivers/ClaudeSkills.ts";
 import { readClaudeLaunchArgSettings } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
+import {
+  acquireEphemeralLaunchHookSession,
+  applyLaunchHookClaudeEnvironment,
+  applyLaunchHookCommand,
+  claudeHostEnvironment,
+} from "../fork/launchHook/launchHook.ts";
 
 const CLAUDE_TIMEOUT_MS = 180_000;
 /** `--tools` takes bare names; patterns go in the allow list. */
@@ -278,10 +284,28 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
         (cause) => new TextGenerationError({ operation, detail: cause.message, cause }),
       ),
     );
+    const apiModelId = resolveClaudeCatalogApiModelId(catalog, resolvedModelSelection);
+    const launchHookSession = yield* acquireEphemeralLaunchHookSession({
+      provider: "claude",
+      cwd: workingDirectory,
+      env: claudeEnvironment,
+      model: apiModelId,
+    }).pipe(
+      Effect.mapError(
+        (cause) => new TextGenerationError({ operation, detail: cause.message, cause }),
+      ),
+    );
+    const spawnEnvironment = applyLaunchHookClaudeEnvironment(claudeEnvironment, launchHookSession);
     const settings = {
       ...(investigate
         ? investigationSettings(
-            yield* readClaudeUserSettings(claudeSettings, workingDirectory, claudeEnvironment).pipe(
+            yield* readClaudeUserSettings(
+              launchHookSession === undefined
+                ? claudeSettings
+                : { ...claudeSettings, homePath: "" },
+              workingDirectory,
+              claudeHostEnvironment(claudeEnvironment, launchHookSession),
+            ).pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               Effect.provideService(Path.Path, path),
             ),
@@ -311,7 +335,6 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       : settingsJson;
 
     // `claude -p` accepts images only as content blocks of a stream-json user message.
-    const apiModelId = resolveClaudeCatalogApiModelId(catalog, resolvedModelSelection);
     const imageBlocks = textOnlyModels.has(apiModelId) ? [] : yield* readImageBlocks(attachments);
     const imageStdin =
       imageBlocks.length > 0
@@ -364,12 +387,21 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
           "--permission-mode",
           "dontAsk",
         ],
-        { env: claudeEnvironment },
+        {
+          env: spawnEnvironment,
+          ...(launchHookSession !== undefined ? { extendEnv: false } : {}),
+        },
       );
-      const command = ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-        env: claudeEnvironment,
+      const hooked = applyLaunchHookCommand({
+        command: spawnCommand.command,
+        args: spawnCommand.args,
+        session: launchHookSession,
+      });
+      const command = ChildProcess.make(hooked.command, hooked.args, {
+        env: spawnEnvironment,
         cwd: workingDirectory,
-        shell: spawnCommand.shell,
+        ...(launchHookSession !== undefined ? { extendEnv: false } : {}),
+        shell: hooked.command === spawnCommand.command ? spawnCommand.shell : false,
         stdin: {
           stream: Stream.encodeText(Stream.make(stdin)),
         },
