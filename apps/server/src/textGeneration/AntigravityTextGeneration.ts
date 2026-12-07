@@ -1,4 +1,8 @@
-import { ProviderSetupError, TextGenerationError } from "@t3tools/contracts";
+import {
+  ANTIGRAVITY_DEFAULT_MODEL,
+  ProviderSetupError,
+  TextGenerationError,
+} from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -21,6 +25,11 @@ import {
   removeAntigravityRuntimeSessionFiles,
   type AntigravityRuntimeState,
 } from "../fork/antigravityCliRuntime/antigravityCliRuntime.ts";
+import {
+  LaunchHookSessionContext,
+  acquireEphemeralLaunchHookSession,
+  launchHookAntigravityRuntimeState,
+} from "../fork/launchHook/launchHook.ts";
 import {
   ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
   isAntigravitySignInRequiredError,
@@ -66,6 +75,7 @@ export interface AntigravityTextGenerationOptions {
   /** Where the running runtime keeps its state; the managed profile when absent. */
   readonly runtimeState?: Effect.Effect<AntigravityRuntimeState>;
   readonly defaultModel?: Effect.Effect<string | undefined>;
+  readonly environment?: NodeJS.ProcessEnv | undefined;
   readonly makeRuntime: (
     cwd: string,
   ) => Effect.Effect<AntigravityTextRuntime, AcpError | ProviderSetupError, Scope.Scope>;
@@ -144,19 +154,37 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
     return true;
   });
 
-  const available = antigravityRuntimeStateOf(options).pipe(
-    Effect.flatMap((state) => isAntigravityTextGenerationAvailable(state.root)),
-    Effect.provideService(FileSystem.FileSystem, fs),
-    Effect.provideService(Path.Path, path),
-  );
-
   const runAntigravityJson = Effect.fn("AntigravityTextGeneration.runJson")(
     function* <S extends Schema.Top>(input: TextGenerationOperations.Request<S>) {
       const { operation } = input;
       const scope = yield* Scope.make();
       yield* Effect.addFinalizer((exit) => Scope.close(scope, exit));
       const helper = Effect.gen(function* () {
-        if (!(yield* available)) {
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-antigravity-text-" });
+        const requestedModel =
+          input.modelSelection.model === ANTIGRAVITY_DEFAULT_MODEL
+            ? yield* options.defaultModel ?? Effect.undefined
+            : input.modelSelection.model;
+        const launchHookSession = yield* acquireEphemeralLaunchHookSession({
+          provider: "agy",
+          cwd,
+          env: options.environment,
+          model: requestedModel,
+        }).pipe(
+          Effect.mapError(
+            (cause) => new TextGenerationError({ operation, detail: cause.message, cause }),
+          ),
+        );
+        const effectiveState =
+          launchHookSession !== undefined
+            ? launchHookAntigravityRuntimeState(launchHookSession)
+            : yield* antigravityRuntimeStateOf(options);
+        if (
+          !(yield* isAntigravityTextGenerationAvailable(effectiveState.root).pipe(
+            Effect.provideService(FileSystem.FileSystem, fs),
+            Effect.provideService(Path.Path, path),
+          ))
+        ) {
           return yield* new TextGenerationError({
             operation,
             detail:
@@ -164,9 +192,9 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
           });
         }
 
-        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-antigravity-text-" });
         let sessionId: string | undefined;
-        let boundRuntimeState: AntigravityRuntimeState | undefined;
+        let boundRuntimeState: AntigravityRuntimeState | undefined =
+          launchHookSession === undefined ? undefined : effectiveState;
         yield* Effect.addFinalizer(() =>
           removeAntigravityRuntimeSessionFiles({
             runtimeState:
@@ -183,7 +211,7 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
 
         const rawResult = yield* Effect.gen(function* () {
           const runtime = yield* options.makeRuntime(cwd);
-          boundRuntimeState = readAntigravityRuntimeState(runtime);
+          boundRuntimeState = readAntigravityRuntimeState(runtime) ?? boundRuntimeState;
           yield* runtime.getEvents().pipe(
             Stream.runForEach((event) =>
               event._tag === "EventStreamBarrier"
@@ -330,7 +358,12 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
             ),
             Effect.raceFirst(Deferred.await(rejected)),
           );
-        }).pipe(Effect.scoped);
+        }).pipe(
+          launchHookSession === undefined
+            ? (effect) => effect
+            : Effect.provideService(LaunchHookSessionContext, launchHookSession),
+          Effect.scoped,
+        );
 
         if (!(yield* hasOnlyRuntimeDirectories(cwd))) {
           return yield* new TextGenerationError({

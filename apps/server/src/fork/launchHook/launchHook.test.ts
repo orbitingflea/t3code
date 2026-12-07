@@ -7,6 +7,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 import {
+  ANTIGRAVITY_DEFAULT_MODEL,
   AntigravitySettings,
   ClaudeSettings,
   CodexSettings,
@@ -108,8 +109,12 @@ import {
   withCodexAppServerClient,
 } from "../../provider/CodexProvider.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
+import { makeAntigravityTextGeneration } from "../../textGeneration/AntigravityTextGeneration.ts";
+import { makeClaudeTextGeneration } from "../../textGeneration/ClaudeTextGeneration.ts";
+import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneration.ts";
 import {
   ANTIGRAVITY_CLI_TOKEN_FILE,
+  bindAntigravityRuntimeState,
   readAntigravitySessionState,
   writeAntigravitySessionState,
 } from "../antigravityCliRuntime/antigravityCliRuntime.ts";
@@ -140,6 +145,7 @@ import {
   resolveLaunchHookCommand,
   resolveReusableProviderSessionId,
   runLaunchHookPrepare,
+  withOptionalEphemeralLaunchHookSession,
   type LaunchHookPreparedSession,
 } from "./launchHook.ts";
 import {
@@ -3612,7 +3618,7 @@ describe("provider startup status probes with external launch hook", () => {
   );
 
   it.effect(
-    "acquireEphemeralLaunchHookSession prepares ephemeral short-lane lease and releases on scope exit",
+    "acquireEphemeralLaunchHookSession prepares ephemeral call-lane lease and releases on scope exit",
     () =>
       Effect.gen(function* () {
         const dir = createTempDir("t3-lh-ephemeral-");
@@ -3625,6 +3631,7 @@ describe("provider startup status probes with external launch hook", () => {
               provider: "agy",
               cwd: dir,
               env,
+              model: "gemini-pro",
             }),
           );
           assert.isDefined(prepared);
@@ -3639,7 +3646,8 @@ describe("provider startup status probes with external launch hook", () => {
             | undefined;
           assert.isDefined(prepareEntry);
           assert.strictEqual(prepareEntry.input.ephemeral, true);
-          assert.strictEqual(prepareEntry.input.lane, "short");
+          assert.strictEqual(prepareEntry.input.lane, "call");
+          assert.strictEqual(prepareEntry.input.model, "gemini-pro");
           assert.strictEqual(prepareEntry.input.provider, "agy");
           assert.strictEqual(prepareEntry.input.command_kind, "acp");
           assert.isDefined(releaseEntry);
@@ -3859,7 +3867,7 @@ describe("provider startup status probes with external launch hook", () => {
             | undefined;
           assert.isDefined(prepareEntry);
           assert.strictEqual(prepareEntry.input.ephemeral, true);
-          assert.strictEqual(prepareEntry.input.lane, "short");
+          assert.strictEqual(prepareEntry.input.lane, "call");
           assert.strictEqual(prepareEntry.input.provider, "codex");
           assert.isDefined(releaseEntry);
           assert.strictEqual(releaseEntry.input.reason, "normal");
@@ -4027,7 +4035,7 @@ describe("provider startup status probes with external launch hook", () => {
           assert.strictEqual(coldPrepares.length, 1);
           const coldPrepareInput = coldPrepares[0]!.input as Record<string, unknown>;
           assert.strictEqual(coldPrepareInput.ephemeral, true);
-          assert.strictEqual(coldPrepareInput.lane, "short");
+          assert.strictEqual(coldPrepareInput.lane, "call");
           assert.strictEqual(coldPrepareInput.provider, "agy");
           assert.strictEqual(coldPrepareInput.command_kind, "acp");
 
@@ -4090,6 +4098,20 @@ describe("provider startup status probes with external launch hook", () => {
           const afterDenied = yield* warmInstance.snapshot.getSnapshot;
           assert.deepStrictEqual(afterDenied.auth, EXTERNAL_LAUNCH_HOOK_AUTH);
           assert.strictEqual(afterDenied.modelsIncomplete, true);
+
+          // Driver-wired textGeneration also routes through the launch hook when enabled.
+          const deniedTextGen = yield* Effect.flip(
+            warmInstance.textGeneration.generateThreadTitle({
+              cwd: root,
+              message: "Check driver-wired Antigravity textGeneration launch hook",
+              modelSelection: {
+                instanceId: warmInstanceId,
+                model: "gemini-cached",
+              },
+            }),
+          );
+          assert.strictEqual(deniedTextGen._tag, "TextGenerationError");
+          assert.include(deniedTextGen.detail, "No available agy account");
         }).pipe(
           Effect.provide(
             ProviderHostLive.layer.pipe(
@@ -4274,5 +4296,515 @@ describe("provider startup status probes with external launch hook", () => {
           assert.strictEqual(spawned[1]!.extendEnv, false);
         }),
       ),
+  );
+
+  it.effect(
+    "withOptionalEphemeralLaunchHookSession falls back directly when unset and finalizes inner scope before release when set",
+    () =>
+      Effect.gen(function* () {
+        const dir = createTempDir("t3-lh-opt-ephemeral-");
+        try {
+          const mock = writeMockHookScript(dir);
+          const hostEnv = yield* HostProcess.Environment;
+          const events: Array<string> = [];
+
+          // Unset env: runs directly with undefined session and never calls hook.
+          const directResult = yield* withOptionalEphemeralLaunchHookSession({
+            provider: "claude",
+            cwd: dir,
+            env: { PATH: hostEnv.PATH },
+            mapHookError: (error) => error.message,
+            run: (session) =>
+              Effect.gen(function* () {
+                const ctx = yield* LaunchHookSessionContext;
+                assert.isUndefined(session);
+                assert.isUndefined(ctx);
+                return "direct-ok";
+              }),
+          });
+          assert.strictEqual(directResult, "direct-ok");
+          assert.strictEqual(mock.readLog().length, 0);
+
+          // Set via AGENT_LAUNCH_HOOK: acquires call-lane lease, closes inner finalizer before release.
+          const hookedResult = yield* withOptionalEphemeralLaunchHookSession({
+            provider: "claude",
+            cwd: dir,
+            env: { ...process.env, [AGENT_LAUNCH_HOOK_ENV]: mock.hookCommand },
+            model: "claude-sonnet-4-6",
+            mapHookError: (error) => error.message,
+            run: (session) =>
+              Effect.gen(function* () {
+                const ctx = yield* LaunchHookSessionContext;
+                assert.isDefined(session);
+                assert.strictEqual(ctx, session);
+                yield* Effect.addFinalizer(() =>
+                  Effect.sync(() => {
+                    const releaseCount = mock
+                      .readLog()
+                      .filter((entry) => entry.op === "release").length;
+                    events.push(`inner-finalizer:releases=${releaseCount}`);
+                  }),
+                );
+                return "hooked-ok";
+              }),
+          });
+          assert.strictEqual(hookedResult, "hooked-ok");
+          assert.deepStrictEqual(events, ["inner-finalizer:releases=0"]);
+          const log = mock.readLog();
+          const prepareEntry = log.find((entry) => entry.op === "prepare") as {
+            readonly input: Record<string, unknown>;
+          };
+          const releaseEntry = log.find((entry) => entry.op === "release") as {
+            readonly input: Record<string, unknown>;
+          };
+          assert.strictEqual(prepareEntry.input.lane, "call");
+          assert.strictEqual(prepareEntry.input.ephemeral, true);
+          assert.strictEqual(prepareEntry.input.model, "claude-sonnet-4-6");
+          assert.strictEqual(releaseEntry.input.reason, "normal");
+        } finally {
+          NodeFS.rmSync(dir, { recursive: true, force: true });
+        }
+      }),
+  );
+
+  it.effect(
+    "makeClaudeTextGeneration routes through ephemeral call-lane launch hook when configured and falls back directly when unset",
+    () =>
+      Effect.gen(function* () {
+        const dir = createTempDir("t3-lh-claude-textgen-");
+        try {
+          const mock = writeMockHookScript(dir);
+          const spawned: Array<{
+            readonly command: string;
+            readonly args: ReadonlyArray<string>;
+            readonly env: Readonly<Record<string, unknown>> | undefined;
+            readonly extendEnv: unknown;
+            readonly shell: unknown;
+          }> = [];
+          let nextExitCode = 0;
+          let nextStdout = JSON.stringify({ structured_output: { title: "Hooked Claude title" } });
+          let nextStderr = "";
+          const spawner = makeFakeSpawner((command) => {
+            spawned.push({
+              command: command.command,
+              args: command.args.map(String),
+              env: command.options.env,
+              extendEnv: command.options.extendEnv,
+              shell: command.options.shell,
+            });
+            return Effect.succeed({
+              stdout: nextStdout,
+              stderr: nextStderr,
+              exitCode: nextExitCode,
+            });
+          });
+          const testLayer = ServerConfig.layerTest(dir, {
+            prefix: "t3-lh-claude-tg-cfg-",
+          }).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, spawner)));
+
+          const settings = decodeClaudeSettings({
+            binaryPath: "/usr/local/bin/claude",
+            homePath: "/tmp/should-be-overridden-by-hook",
+          });
+          const titleInput = {
+            cwd: dir,
+            message: "Wire text generation through launch hook",
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("claudeAgent"),
+              model: "claude-sonnet-4-6",
+            },
+          };
+
+          // 1. Configured via AGENT_LAUNCH_HOOK -> bwrap mounts, hook env, call lane, normal release.
+          yield* Effect.gen(function* () {
+            const hostEnv = yield* HostProcess.Environment;
+            const hookedGen = yield* makeClaudeTextGeneration(settings, {
+              PATH: hostEnv.PATH,
+              [AGENT_LAUNCH_HOOK_ENV]: mock.hookCommand,
+            });
+            const title = yield* hookedGen.generateThreadTitle(titleInput);
+            assert.strictEqual(title.title, "Hooked Claude title");
+            assert.strictEqual(spawned.length, 1);
+            assert.strictEqual(spawned[0]!.command, "bwrap");
+            assert.include(spawned[0]!.args, "--bind");
+            assert.include(spawned[0]!.args, "/usr/local/bin/claude");
+            assert.strictEqual(spawned[0]!.extendEnv, false);
+            assert.strictEqual(spawned[0]!.shell, false);
+            assert.isDefined(spawned[0]!.env?.HOOK_TEST_LEASE);
+
+            const log1 = mock.readLog();
+            const prepare1 = log1.find((entry) => entry.op === "prepare") as {
+              readonly input: Record<string, unknown>;
+            };
+            const release1 = log1.find((entry) => entry.op === "release") as {
+              readonly input: Record<string, unknown>;
+            };
+            assert.strictEqual(prepare1.input.provider, "claude");
+            assert.strictEqual(prepare1.input.lane, "call");
+            assert.strictEqual(prepare1.input.ephemeral, true);
+            assert.strictEqual(prepare1.input.model, "claude-sonnet-4-6");
+            assert.strictEqual(release1.input.reason, "normal");
+
+            // 2. CLI failure -> releases lease with reason: "error" and returns TextGenerationError.
+            nextExitCode = 1;
+            nextStdout = "";
+            nextStderr = "simulated claude failure";
+            const failedExit = yield* Effect.exit(hookedGen.generateThreadTitle(titleInput));
+            assert.isTrue(Exit.isFailure(failedExit));
+            const releasesAfterFail = mock.readLog().filter((entry) => entry.op === "release");
+            assert.strictEqual(releasesAfterFail.length, 2);
+            assert.strictEqual(
+              (releasesAfterFail[1]!.input as Record<string, unknown>).reason,
+              "error",
+            );
+
+            // 3. Hook prepare denied -> fails with TextGenerationError and does not spawn claude.
+            mock.setMode({ noAvailableAccount: true, retryAfterSeconds: 30 });
+            const countBeforeDenied = spawned.length;
+            const deniedErr = yield* Effect.flip(hookedGen.generateThreadTitle(titleInput));
+            assert.strictEqual(deniedErr._tag, "TextGenerationError");
+            assert.include(deniedErr.detail, "No available claude account");
+            assert.strictEqual(spawned.length, countBeforeDenied);
+
+            // 4. Unset hook env -> direct CLI spawn without calling hook.
+            nextExitCode = 0;
+            nextStdout = JSON.stringify({ structured_output: { title: "Direct Claude title" } });
+            nextStderr = "";
+            const logCountBeforeDirect = mock.readLog().length;
+            const directGen = yield* makeClaudeTextGeneration(settings, {
+              PATH: hostEnv.PATH,
+            });
+            const directTitle = yield* directGen.generateThreadTitle(titleInput);
+            assert.strictEqual(directTitle.title, "Direct Claude title");
+            assert.strictEqual(mock.readLog().length, logCountBeforeDirect);
+            assert.strictEqual(spawned.at(-1)!.command, "/usr/local/bin/claude");
+          }).pipe(Effect.provide(testLayer));
+        } finally {
+          NodeFS.rmSync(dir, { recursive: true, force: true });
+        }
+      }),
+  );
+
+  it.effect(
+    "makeCodexTextGeneration routes through ephemeral call-lane launch hook when configured, skips managed runtime, and falls back directly when unset",
+    () =>
+      Effect.gen(function* () {
+        const dir = createTempDir("t3-lh-codex-textgen-");
+        try {
+          const mock = writeMockHookScript(dir);
+          mock.setMode({ extraArgs: ["-c", "hook_extra=true"] });
+          const spawned: Array<{
+            readonly command: string;
+            readonly args: ReadonlyArray<string>;
+            readonly env: Readonly<Record<string, unknown>> | undefined;
+            readonly extendEnv: unknown;
+            readonly shell: unknown;
+          }> = [];
+          let execExitCode = 0;
+          let execOutput = JSON.stringify({ title: "Hooked Codex title" });
+          const spawner = makeFakeSpawner((command) => {
+            const args = command.args.map(String);
+            spawned.push({
+              command: command.command,
+              args,
+              env: command.options.env,
+              extendEnv: command.options.extendEnv,
+              shell: command.options.shell,
+            });
+            const isMcpList = args.includes("mcp") && args.includes("list");
+            if (isMcpList) {
+              return Effect.succeed({ stdout: "[]\n", stderr: "", exitCode: 0 });
+            }
+            const outFlagIndex = args.indexOf("--output-last-message");
+            const outPath = outFlagIndex >= 0 ? args[outFlagIndex + 1] : undefined;
+            if (execExitCode === 0 && outPath) {
+              NodeFS.writeFileSync(outPath, `${execOutput}\n`, "utf8");
+            }
+            return Effect.succeed({
+              stdout: "",
+              stderr: execExitCode === 0 ? "" : "simulated codex exec failure",
+              exitCode: execExitCode,
+            });
+          });
+          const testLayer = ServerConfig.layerTest(dir, {
+            prefix: "t3-lh-codex-tg-cfg-",
+          }).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, spawner)));
+
+          const settings = decodeCodexSettings({
+            binaryPath: "/usr/local/bin/codex",
+            homePath: "/tmp/should-be-suppressed-by-hook",
+          });
+          const titleInput = {
+            cwd: dir,
+            message: "Wire codex text generation through launch hook",
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("codex"),
+              model: "gpt-5-codex",
+            },
+          };
+
+          const hostEnv = yield* HostProcess.Environment;
+
+          // 1. Configured via T3CODE_LAUNCH_HOOK -> wraps both mcp list and exec via bwrap,
+          // suppresses CODEX_HOME, places extraArgs before trailing "-", releases normally.
+          const hookedGen = yield* makeCodexTextGeneration(settings, {
+            PATH: hostEnv.PATH,
+            CODEX_HOME: "/tmp/ambient-codex-home",
+            [LAUNCH_HOOK_ENV]: mock.hookCommand,
+          }).pipe(Effect.provide(testLayer));
+          const title = yield* hookedGen.generateThreadTitle(titleInput);
+          assert.strictEqual(title.title, "Hooked Codex title");
+          assert.strictEqual(spawned.length, 2);
+          const mcpSpawn = spawned[0]!;
+          const execSpawn = spawned[1]!;
+          assert.strictEqual(mcpSpawn.command, "bwrap");
+          assert.isUndefined(mcpSpawn.env?.CODEX_HOME);
+          assert.strictEqual(mcpSpawn.extendEnv, false);
+          assert.strictEqual(execSpawn.command, "bwrap");
+          assert.isUndefined(execSpawn.env?.CODEX_HOME);
+          assert.isDefined(execSpawn.env?.HOOK_TEST_LEASE);
+          assert.strictEqual(execSpawn.extendEnv, false);
+          assert.strictEqual(execSpawn.shell, false);
+          assert.strictEqual(execSpawn.args.at(-1), "-");
+          assert.strictEqual(execSpawn.args.at(-3), "-c");
+          assert.strictEqual(execSpawn.args.at(-2), "hook_extra=true");
+
+          const log1 = mock.readLog();
+          const prepare1 = log1.find((entry) => entry.op === "prepare") as {
+            readonly input: Record<string, unknown>;
+          };
+          const release1 = log1.find((entry) => entry.op === "release") as {
+            readonly input: Record<string, unknown>;
+          };
+          assert.strictEqual(prepare1.input.provider, "codex");
+          assert.strictEqual(prepare1.input.lane, "call");
+          assert.strictEqual(prepare1.input.ephemeral, true);
+          assert.strictEqual(prepare1.input.model, "gpt-5-codex");
+          assert.strictEqual(release1.input.reason, "normal");
+
+          // 2. CLI failure -> releases lease with reason: "error".
+          execExitCode = 1;
+          const failExit = yield* Effect.exit(hookedGen.generateThreadTitle(titleInput));
+          assert.isTrue(Exit.isFailure(failExit));
+          const releasesAfterFail = mock.readLog().filter((entry) => entry.op === "release");
+          assert.strictEqual(releasesAfterFail.length, 2);
+          assert.strictEqual(
+            (releasesAfterFail[1]!.input as Record<string, unknown>).reason,
+            "error",
+          );
+
+          // 3. Hook prepare denied -> fails with TextGenerationError and never spawns codex.
+          mock.setMode({ noAvailableAccount: true, retryAfterSeconds: 20 });
+          const countBeforeDenied = spawned.length;
+          const deniedErr = yield* Effect.flip(hookedGen.generateThreadTitle(titleInput));
+          assert.strictEqual(deniedErr._tag, "TextGenerationError");
+          assert.include(deniedErr.detail, "No available codex account");
+          assert.strictEqual(spawned.length, countBeforeDenied);
+
+          // 4. Managed runtime (`resolveRuntime`) bypasses external launch hook even if env is set.
+          execExitCode = 0;
+          execOutput = JSON.stringify({ title: "Managed Codex title" });
+          const logCountBeforeManaged = mock.readLog().length;
+          const managedGen = yield* makeCodexTextGeneration(
+            settings,
+            {
+              PATH: hostEnv.PATH,
+              [LAUNCH_HOOK_ENV]: mock.hookCommand,
+            },
+            undefined,
+            Effect.succeed({
+              config: settings,
+              environment: { PATH: hostEnv.PATH, [LAUNCH_HOOK_ENV]: mock.hookCommand },
+              revision: "managed-rev",
+            }),
+          ).pipe(Effect.provide(testLayer));
+          const managedTitle = yield* managedGen.generateThreadTitle(titleInput);
+          assert.strictEqual(managedTitle.title, "Managed Codex title");
+          assert.strictEqual(mock.readLog().length, logCountBeforeManaged);
+          assert.strictEqual(spawned.at(-1)!.command, "/usr/local/bin/codex");
+
+          // 5. Unset hook env -> direct CLI spawn without calling hook.
+          execOutput = JSON.stringify({ title: "Direct Codex title" });
+          const logCountBeforeDirect = mock.readLog().length;
+          const directGen = yield* makeCodexTextGeneration(settings, {
+            PATH: hostEnv.PATH,
+          }).pipe(Effect.provide(testLayer));
+          const directTitle = yield* directGen.generateThreadTitle(titleInput);
+          assert.strictEqual(directTitle.title, "Direct Codex title");
+          assert.strictEqual(mock.readLog().length, logCountBeforeDirect);
+          assert.strictEqual(spawned.at(-1)!.command, "/usr/local/bin/codex");
+        } finally {
+          NodeFS.rmSync(dir, { recursive: true, force: true });
+        }
+      }),
+  );
+
+  it.effect(
+    "makeAntigravityTextGeneration routes through ephemeral call-lane launch hook when configured and falls back directly when unset",
+    () =>
+      Effect.gen(function* () {
+        const dir = createTempDir("t3-lh-agy-textgen-");
+        try {
+          const mock = writeMockHookScript(dir);
+          const profileDirectory = NodePath.join(dir, "profile");
+          NodeFS.mkdirSync(NodePath.join(profileDirectory, "config"), { recursive: true });
+          // Host profile has a hook, so direct mode would reject it — while the leased container is clean.
+          NodeFS.writeFileSync(
+            NodePath.join(profileDirectory, "config", "hooks.json"),
+            JSON.stringify({ hooks: { PreInvocation: [{ command: "do-not-run" }] } }),
+          );
+
+          const observedSessions: Array<LaunchHookPreparedSession | undefined> = [];
+          const order: Array<string> = [];
+          let shouldFailPrompt = false;
+          const makeMockRuntime = (cwd: string) =>
+            Effect.gen(function* () {
+              const session = yield* LaunchHookSessionContext;
+              observedSessions.push(session);
+              let updateHandler:
+                | ((notification: {
+                    readonly sessionId: string;
+                    readonly update: {
+                      readonly sessionUpdate: "agent_message_chunk";
+                      readonly content: { readonly type: "text"; readonly text: string };
+                    };
+                  }) => Effect.Effect<void>)
+                | undefined;
+              const sessionId = "047c62f6-607b-44db-bfbe-f83b67e9e8b1";
+              yield* Effect.addFinalizer(() =>
+                Effect.sync(() => {
+                  const releaseCount = mock
+                    .readLog()
+                    .filter((entry) => entry.op === "release").length;
+                  order.push(`runtime-closed:releases=${releaseCount}`);
+                }),
+              );
+              const runtime = {
+                start: () => Effect.succeed({ sessionId, configOptions: [], modes: null }),
+                setMode: () => Effect.void,
+                getConfigOptions: Effect.succeed([]),
+                getEvents: () => Stream.empty,
+                setModel: () => Effect.void,
+                setConfigOption: () => Effect.void,
+                prompt: () =>
+                  Effect.gen(function* () {
+                    if (shouldFailPrompt) {
+                      return { stopReason: "cancelled" as const };
+                    }
+                    if (updateHandler) {
+                      yield* updateHandler({
+                        sessionId,
+                        update: {
+                          sessionUpdate: "agent_message_chunk",
+                          content: {
+                            type: "text",
+                            text: JSON.stringify({ title: "Hooked Agy title" }),
+                          },
+                        },
+                      });
+                    }
+                    return { stopReason: "end_turn" as const };
+                  }),
+                cancel: Effect.void,
+                handleSessionUpdate: (handler: typeof updateHandler) =>
+                  Effect.sync(() => {
+                    updateHandler = handler;
+                  }),
+                handleRequestPermission: () => Effect.void,
+                handleElicitation: () => Effect.void,
+                handleReadTextFile: () => Effect.void,
+                handleWriteTextFile: () => Effect.void,
+                handleCreateTerminal: () => Effect.void,
+                handleTerminalOutput: () => Effect.void,
+                handleTerminalWaitForExit: () => Effect.void,
+                handleTerminalKill: () => Effect.void,
+                handleTerminalRelease: () => Effect.void,
+                handleUnknownExtRequest: () => Effect.void,
+              };
+              void cwd;
+              return session !== undefined
+                ? bindAntigravityRuntimeState(runtime, launchHookAntigravityRuntimeState(session))
+                : runtime;
+            });
+
+          const hookedGen = yield* makeAntigravityTextGeneration({
+            profileDirectory,
+            defaultModel: Effect.succeed("gemini-default-slug"),
+            environment: { ...process.env, [LAUNCH_HOOK_ENV]: mock.hookCommand },
+            withProcess: (_stop, task) => task,
+            makeRuntime: makeMockRuntime as never,
+          }).pipe(Effect.provide(NodeServices.layer));
+
+          const titleInput = {
+            cwd: dir,
+            message: "Wire Antigravity text generation through launch hook",
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("antigravity"),
+              model: ANTIGRAVITY_DEFAULT_MODEL,
+            },
+          };
+
+          // 1. Configured via T3CODE_LAUNCH_HOOK -> prepares agy/call/acp with resolved defaultModel,
+          // checks availability on leased hostConfigDir (not host profile), closes runtime before release.
+          const title = yield* hookedGen.generateThreadTitle(titleInput);
+          assert.strictEqual(title.title, "Hooked Agy title");
+          assert.strictEqual(observedSessions.length, 1);
+          assert.isDefined(observedSessions[0]);
+          assert.strictEqual(observedSessions[0]!.provider, "agy");
+          assert.deepStrictEqual(order, ["runtime-closed:releases=0"]);
+
+          const log1 = mock.readLog();
+          const prepare1 = log1.find((entry) => entry.op === "prepare") as {
+            readonly input: Record<string, unknown>;
+          };
+          const release1 = log1.find((entry) => entry.op === "release") as {
+            readonly input: Record<string, unknown>;
+          };
+          assert.strictEqual(prepare1.input.provider, "agy");
+          assert.strictEqual(prepare1.input.lane, "call");
+          assert.strictEqual(prepare1.input.ephemeral, true);
+          assert.strictEqual(prepare1.input.command_kind, "acp");
+          assert.strictEqual(prepare1.input.model, "gemini-default-slug");
+          assert.strictEqual(release1.input.reason, "normal");
+
+          // 2. Cancelled prompt -> releases lease with reason: "error".
+          shouldFailPrompt = true;
+          const failExit = yield* Effect.exit(hookedGen.generateThreadTitle(titleInput));
+          assert.isTrue(Exit.isFailure(failExit));
+          const releasesAfterFail = mock.readLog().filter((entry) => entry.op === "release");
+          assert.strictEqual(releasesAfterFail.length, 2);
+          assert.strictEqual(
+            (releasesAfterFail[1]!.input as Record<string, unknown>).reason,
+            "error",
+          );
+
+          // 3. Hook prepare denied -> fails with TextGenerationError and never calls makeRuntime.
+          mock.setMode({ noAvailableAccount: true, retryAfterSeconds: 25 });
+          const countBeforeDenied = observedSessions.length;
+          const deniedErr = yield* Effect.flip(hookedGen.generateThreadTitle(titleInput));
+          assert.strictEqual(deniedErr._tag, "TextGenerationError");
+          assert.include(deniedErr.detail, "No available agy account");
+          assert.strictEqual(observedSessions.length, countBeforeDenied);
+
+          // 4. Unset hook env -> direct fallback (checks profileDirectory directly, no hook call).
+          shouldFailPrompt = false;
+          const cleanProfile = NodePath.join(dir, "clean-profile");
+          NodeFS.mkdirSync(cleanProfile, { recursive: true });
+          const logCountBeforeDirect = mock.readLog().length;
+          const hostEnv = yield* HostProcess.Environment;
+          const directGen = yield* makeAntigravityTextGeneration({
+            profileDirectory: cleanProfile,
+            environment: { PATH: hostEnv.PATH },
+            withProcess: (_stop, task) => task,
+            makeRuntime: makeMockRuntime as never,
+          }).pipe(Effect.provide(NodeServices.layer));
+          const directTitle = yield* directGen.generateThreadTitle(titleInput);
+          assert.strictEqual(directTitle.title, "Hooked Agy title");
+          assert.strictEqual(mock.readLog().length, logCountBeforeDirect);
+          assert.isUndefined(observedSessions.at(-1));
+        } finally {
+          NodeFS.rmSync(dir, { recursive: true, force: true });
+        }
+      }),
   );
 });

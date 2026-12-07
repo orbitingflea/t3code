@@ -953,6 +953,7 @@ export const AntigravityDriver: ProviderDriver<
       profileDirectory,
       runtimeState,
       defaultModel,
+      environment: processEnvironment,
       withProcess: authFlow.withProcess,
       makeRuntime: (cwd) =>
         makeRuntime({
