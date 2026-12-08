@@ -124,6 +124,7 @@ const decodeToolsList = Schema.decodeUnknownEffect(
       tools: Schema.Array(
         Schema.Struct({
           name: Schema.String,
+          description: Schema.optional(Schema.String),
         }),
       ),
     }),
@@ -269,12 +270,25 @@ it.effect(
               ),
             });
             const decoded = yield* decodeToolsList(yield* listed.json);
-            return decoded.result.tools.map((tool) => tool.name).sort();
+            return decoded.result.tools;
           });
 
-        expect(yield* listTools("outsideToken")).toEqual([]);
-        expect(yield* listTools("classicToken")).toEqual(["send_to_user"]);
-        expect(yield* listTools("chatToken")).toEqual(["chat_reply", "chat_reply_edit"]);
+        const listToolNames = (token: string, extraHeaders: Record<string, string> = {}) =>
+          listTools(token, extraHeaders).pipe(
+            Effect.map((tools) => tools.map((tool) => tool.name).sort()),
+          );
+
+        expect(yield* listToolNames("outsideToken")).toEqual([]);
+        expect(yield* listToolNames("classicToken")).toEqual(["send_to_user"]);
+        const chatTools = yield* listTools("chatToken");
+        expect(chatTools.map((tool) => tool.name).sort()).toEqual([
+          "chat_reply",
+          "chat_reply_edit",
+        ]);
+        const editTool = chatTools.find((tool) => tool.name === "chat_reply_edit");
+        assert.isDefined(editTool?.description);
+        assert.include(editTool!.description!, "in place");
+        assert.notMatch(editTool!.description!, /\bnotif(?:y|ication)\b/i);
         // C1: deferred and deferred-proxy modes expose chat_reply and chat_reply_edit directly.
         const exposure = McpToolExposure.make(
           () => [],
@@ -809,6 +823,8 @@ it.effect(
           expect(repostFailure.message).toContain("chat_reply_edit");
           expect(repostFailure.message).not.toContain("omit `id`");
           expect(repostFailure.message).toContain("forceNoEdit");
+          expect(repostFailure.message).not.toMatch(/\b(alert|notif(?:y|ication))\b/i);
+          expect(repostFailure.message).not.toContain("short `chat_reply`");
           expect(yield* storedReplies()).toHaveLength(afterLatestEdit.length + 1);
 
           const forcedRepost = yield* callTool(
@@ -846,6 +862,8 @@ it.effect(
           expect(latestRepostFailure).toMatchObject({ code: "invalid_request" });
           expect(latestRepostFailure.message).toContain(statusId);
           expect(latestRepostFailure.message).toContain("omit `id`");
+          expect(latestRepostFailure.message).not.toMatch(/\b(alert|notif(?:y|ication))\b/i);
+          expect(latestRepostFailure.message).not.toContain("short `chat_reply`");
 
           const repostWithFile = yield* callTool(
             "chat_reply",
