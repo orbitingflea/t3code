@@ -1,4 +1,8 @@
-import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
+import { request } from "@t3tools/client-runtime/rpc";
+import {
+  createEnvironmentQueryAtomFamily,
+  createEnvironmentRpcQueryAtomFamily,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   ANYTASK_WS_METHODS,
   type AnytaskState,
@@ -6,7 +10,8 @@ import {
   AnytaskTaskId,
   EnvironmentId,
 } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as Option from "effect/Option";
+import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import { create } from "zustand";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
@@ -121,8 +126,6 @@ const baseAnytaskBoardAtom = createEnvironmentRpcQueryAtomFamily(connectionAtomR
   label: "environment-data:anytask-board",
   tag: ANYTASK_WS_METHODS.getBoard,
   staleTimeMs: 0,
-  // Stop polling as soon as no Taskboard tab is visible.
-  idleTtlMs: 0,
 });
 
 /**
@@ -157,23 +160,27 @@ export function anytaskBoardAtom(target: {
   return pollingAnytaskBoardFamily(target.environmentId);
 }
 
-const baseAnytaskTaskDetailAtom = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+const baseAnytaskTaskDetailAtom = createEnvironmentQueryAtomFamily(connectionAtomRuntime, {
   label: "environment-data:anytask-task-detail",
-  tag: ANYTASK_WS_METHODS.readTask,
   staleTimeMs: Number.POSITIVE_INFINITY,
-  // Release on unmount so expanded tasks do not keep anytaskBoardAtom polling.
-  idleTtlMs: 0,
+  execute: (input: { readonly id: AnytaskTaskId; readonly createdAt: string }) =>
+    request(ANYTASK_WS_METHODS.readTask, { id: input.id }),
 });
+
+// Keyed per registry and base cache atom so wrapper eviction never loses updates seen while unmounted.
+const lastSeenTaskUpdatedAtByRegistry = new WeakMap<
+  AtomRegistry.AtomRegistry,
+  WeakMap<object, string>
+>();
 
 const taskDetailFamily = Atom.family((key: string) => {
   const [rawEnvironmentId = "", rawId = "", createdAt = ""] = key.split("\u0000");
   const environmentId = EnvironmentId.make(rawEnvironmentId);
   const id = AnytaskTaskId.make(rawId);
-  const base = baseAnytaskTaskDetailAtom(
-    { environmentId, input: { id } },
-    createdAt === "" ? undefined : createdAt,
-  );
-  let lastUpdatedAt: string | null = null;
+  const base = baseAnytaskTaskDetailAtom({
+    environmentId,
+    input: { id, createdAt },
+  });
   return Atom.transform(
     base,
     (get) => {
@@ -183,9 +190,23 @@ const taskDetailFamily = Atom.family((key: string) => {
         (item) => item.id === id && (createdAt === "" || item.createdAt === createdAt),
       );
       if (task !== undefined) {
-        const previous = lastUpdatedAt;
-        lastUpdatedAt = task.updatedAt;
-        if (previous !== null && previous !== task.updatedAt) {
+        const current = get.once(base);
+        let seenByAtom = lastSeenTaskUpdatedAtByRegistry.get(get.registry);
+        if (seenByAtom === undefined) {
+          seenByAtom = new WeakMap();
+          lastSeenTaskUpdatedAtByRegistry.set(get.registry, seenByAtom);
+        }
+        const previous = seenByAtom.get(base);
+        seenByAtom.set(base, task.updatedAt);
+        const cachedDetail = AsyncResult.getOrElse(current, () => null);
+        const isFreshBuild = Option.isNone(get.self()) && current._tag === "Initial";
+        const updatedSinceLastSeen = previous !== undefined && previous !== task.updatedAt;
+        const staleCachedDetail =
+          previous === undefined &&
+          cachedDetail?.status === "ok" &&
+          cachedDetail.detail !== null &&
+          cachedDetail.detail.updatedAt !== task.updatedAt;
+        if (!isFreshBuild && (updatedSinceLastSeen || staleCachedDetail)) {
           get.refresh(base);
         }
       }
