@@ -80,7 +80,7 @@ const timestamp = (value: Fields) => {
 
 // Offline fallback for records without names. New names are learned from the scanned metadata.
 // Cross-checked against ccusage's Antigravity parser and mrexodia/agent-cost-dashboard.
-const MODEL_IDS: Record<number, string> = {
+export const MODEL_IDS: Record<number, string> = {
   246: "gemini-2.5-pro",
   312: "gemini-2.5-flash",
   313: "gemini-2.5-flash-thinking",
@@ -160,7 +160,7 @@ export const antigravityRateModel = (model: string) => {
               : base;
 };
 
-function withRateModel(record: UsageRecord): UsageRecord {
+export function withRateModel(record: UsageRecord): UsageRecord {
   const rateModel = antigravityRateModel(record.model);
   return rateModel === record.model ? record : { ...record, rateModel };
 }
@@ -188,7 +188,11 @@ function isConcreteModel(model: string): boolean {
   );
 }
 
-function rememberModel(models: Map<number, string | null>, id: number, model: string | null) {
+export function rememberModel(
+  models: Map<number, string | null>,
+  id: number,
+  model: string | null,
+) {
   const previous = models.get(id);
   if (previous === undefined) models.set(id, model);
   else if (
@@ -241,7 +245,7 @@ function blob(value: unknown): Uint8Array {
   return value;
 }
 
-interface UsageCandidate {
+export interface UsageCandidate {
   record: UsageRecord;
   modelId: number;
   modelQuality: number;
@@ -262,7 +266,7 @@ class AntigravityDatabaseDecodeError extends Schema.TaggedError<AntigravityDatab
 const GENERATION_PAGE_ROWS = 1;
 const STEP_PAGE_ROWS = 64;
 
-const readDatabase = Effect.fn("readDatabase")(function* (
+export const readDatabase = Effect.fn("readDatabase")(function* (
   path: string,
   sessionId: string,
   fallbackTimestamp: number,
@@ -425,7 +429,7 @@ function usageCandidates(
   return records;
 }
 
-interface CachedDatabase {
+export interface CachedDatabase {
   readonly fingerprint: string;
   readonly data: Effect.Success<ReturnType<typeof readDatabase>>;
 }
