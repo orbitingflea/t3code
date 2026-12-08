@@ -5,6 +5,11 @@ import { POSIX_FILE_ROOT_PREFIXES, safeDecodeURIComponent } from "../markdownLin
 // paths already use. App routes (`/assets/`, `/api/`, `/chat/`) stay web links.
 const HOST_FILE_ROOTS = [...POSIX_FILE_ROOT_PREFIXES, "/work/"];
 
+/** Whether a decoded absolute POSIX path sits beneath a known host filesystem root. */
+export function isHostFileRootPath(path: string): boolean {
+  return HOST_FILE_ROOTS.some((root) => path.startsWith(root) && path.length > root.length);
+}
+
 /**
  * The file-link href (`/abs/path#L1`, still percent-encoded) that `href` names on the
  * environment served at `environmentOrigins`, or null when `href` is not such a URL.
@@ -24,7 +29,5 @@ export function hostFileUrlPath(
     return null;
   }
   const path = safeDecodeURIComponent(url.pathname);
-  return HOST_FILE_ROOTS.some((root) => path.startsWith(root) && path.length > root.length)
-    ? `${url.pathname}${url.hash}`
-    : null;
+  return isHostFileRootPath(path) ? `${url.pathname}${url.hash}` : null;
 }

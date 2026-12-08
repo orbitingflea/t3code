@@ -41,11 +41,11 @@ const EN_COPY: ProjectLinksCopy = {
       case "empty_target":
         return "Enter a file path or URL.";
       case "unsafe_scheme":
-        return "Only project paths, /paths, or http(s) URLs are allowed.";
+        return "Only file paths, /paths, or http(s) URLs are allowed.";
       case "invalid_url":
         return "Enter a valid /path or http(s) URL.";
       case "invalid_path":
-        return "Use a path inside this project.";
+        return "Enter a valid file path.";
       case "duplicate_target":
         return "This link is already pinned.";
     }
@@ -69,11 +69,11 @@ const ZH_COPY: ProjectLinksCopy = {
       case "empty_target":
         return "请输入文件路径或网址。";
       case "unsafe_scheme":
-        return "仅支持项目路径、/ 开头路径或 http(s) 网址。";
+        return "仅支持文件路径、/ 开头路径或 http(s) 网址。";
       case "invalid_url":
         return "请输入有效的 / 路径或 http(s) 网址。";
       case "invalid_path":
-        return "请使用当前项目内的路径。";
+        return "请输入有效的文件路径。";
       case "duplicate_target":
         return "该链接已存在。";
     }
