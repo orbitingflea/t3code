@@ -14,16 +14,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
-import {
-  collapseSessionHomeScans,
-  sessionHomeConversationDirs,
-} from "../../fork/extraUsageSources/sessionHomes.ts";
+import { makeAntigravityUsageCacheStore } from "../../fork/antigravityUsageCache/index.ts";
+import { sessionHomeConversationDirs } from "../../fork/extraUsageSources/sessionHomes.ts";
 import { resolveAntigravityInstanceDirectories } from "../antigravityAuthSupport.ts";
-import {
-  antigravityRateModel,
-  makeAntigravityUsageCache,
-  readAntigravityUsage,
-} from "./antigravityUsageReader.ts";
+import { antigravityRateModel } from "./antigravityUsageReader.ts";
 
 export class AntigravityUsage extends Context.Service<
   AntigravityUsage,
@@ -42,7 +36,7 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const host = yield* ProviderHost.ProviderHost;
-  const cache = makeAntigravityUsageCache();
+  const cache = yield* makeAntigravityUsageCacheStore(host.paths.stateDir);
 
   const dataRoots = Effect.fn("AntigravityUsage.dataRoots")(function* (
     environment: NodeJS.ProcessEnv,
@@ -90,6 +84,12 @@ const make = Effect.gen(function* () {
   }) {
     // No allowed instance means nothing to count, not even T3's own Antigravity profiles.
     if (instances.length === 0) return [];
+    const provisional = yield* cache.tryProvisionalScan({
+      instances,
+      unreadInstanceIds,
+      windowStartMs,
+    });
+    if (provisional !== null) return provisional;
     const roots: Array<string> = [];
     for (const instance of instances) roots.push(...(yield* dataRoots(instance.environment)));
     for (const { instanceId } of instances) {
@@ -120,26 +120,13 @@ const make = Effect.gen(function* () {
     }
     const sessionHomeDirs = yield* sessionHomeConversationDirs;
     for (const dir of sessionHomeDirs.keys()) conversationDirs.add(dir);
-    const result = yield* readAntigravityUsage([...conversationDirs], windowStartMs, cache).pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
-    );
-    const scanned: ProviderUsageScan[] = [];
-    for (const dir of conversationDirs) {
-      const exists = yield* fileSystem
-        .exists(dir)
-        .pipe(Effect.catchCause(() => Effect.succeed(false)));
-      const failed = result.errors.some(
-        (error) => error === dir || error.startsWith(`${dir}${path.sep}`),
-      );
-      scanned.push({
-        dir,
-        files: !exists && !failed ? null : result.files.filter((file) => file.root === dir),
-        status: failed ? "partial" : "ok",
-        ...(failed ? { message: "Some Antigravity history could not be read." } : {}),
-      });
-    }
-    return collapseSessionHomeScans(scanned, sessionHomeDirs);
+    return yield* cache.scanFull({
+      instances,
+      unreadInstanceIds,
+      conversationDirs: [...conversationDirs],
+      sessionHomeDirs,
+      windowStartMs,
+    });
   });
 
   return AntigravityUsage.of({ scan });

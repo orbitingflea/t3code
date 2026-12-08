@@ -43,6 +43,7 @@ import type {
   TranscriptUsageFormat,
   UsageRecord,
 } from "@t3tools/provider-core/server/usage";
+import { AntigravityUsageProvisional } from "../fork/antigravityUsageCache/index.ts";
 import { makeCallLedgerUsage } from "../fork/extraUsageSources/callLedger.ts";
 import { withSessionHomeSources } from "../fork/extraUsageSources/sessionHomes.ts";
 import { grokUsageFormat } from "./grokTranscriptUsage.ts";
@@ -872,13 +873,16 @@ export const make = Effect.gen(function* () {
     retentionCutoffMs: number,
     awaitRefresh: boolean,
     fromMemory: boolean,
+    provisional: boolean,
   ) {
     const scans = Effect.forEach(
       scanReaders,
       ({ driver, reader }) =>
         usageInstances(driver, settings).pipe(
           Effect.flatMap((instances) =>
-            reader.scan({ instances, settings, windowStartMs, retentionCutoffMs, awaitRefresh }),
+            reader
+              .scan({ instances, settings, windowStartMs, retentionCutoffMs, awaitRefresh })
+              .pipe(Effect.provideService(AntigravityUsageProvisional, provisional)),
           ),
           Effect.flatMap((sources) =>
             Effect.forEach(sources, ({ volumeId, ...source }) =>
@@ -1002,6 +1006,7 @@ export const make = Effect.gen(function* () {
             retentionCutoffMs,
             awaitRefresh,
             fromMemory,
+            provisional,
           ),
         ],
         { concurrency: 2 },
