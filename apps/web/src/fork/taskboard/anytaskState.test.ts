@@ -20,13 +20,23 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const runtimeMock = vi.hoisted(() => ({
   getBoardCalls: 0,
   readTaskCalls: 0,
   boardGate: null as Deferred.Deferred<void> | null,
+  readTaskGate: null as Deferred.Deferred<void> | null,
+  taskReadResult: {
+    status: "ok",
+    detail: {
+      id: "t-1",
+      updatedAt: "2026-11-29T12:00:00.000000Z",
+      body: "Detailed body",
+    },
+    message: null,
+  } as AnytaskTaskReadResult,
   snapshot: {
     status: "ready",
     tasks: [
@@ -78,17 +88,12 @@ vi.mock(import("../../connection/runtime"), () => {
               return runtimeMock.snapshot;
             }),
           [ANYTASK_WS_METHODS.readTask]: () =>
-            Effect.sync((): AnytaskTaskReadResult => {
+            Effect.gen(function* () {
               runtimeMock.readTaskCalls += 1;
-              return {
-                status: "ok",
-                detail: {
-                  id: "t-1",
-                  updatedAt: "2026-11-29T12:00:00.000000Z",
-                  body: "Detailed body",
-                },
-                message: null,
-              };
+              if (runtimeMock.readTaskGate !== null) {
+                yield* Deferred.await(runtimeMock.readTaskGate);
+              }
+              return runtimeMock.taskReadResult;
             }),
         },
       };
@@ -447,6 +452,261 @@ describe("anytaskState helpers", () => {
       unmountBoard();
     } finally {
       runtimeMock.snapshot = originalSnapshot;
+      registry.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("retains cached board and task detail across unmount/remount while stopping polling while unmounted", async () => {
+    const testEnvId = EnvironmentId.make("env-anytask-remount-test");
+    const originalSnapshot = runtimeMock.snapshot;
+    const originalTaskReadResult = runtimeMock.taskReadResult;
+    runtimeMock.getBoardCalls = 0;
+    runtimeMock.readTaskCalls = 0;
+    runtimeMock.boardGate = null;
+    runtimeMock.readTaskGate = null;
+    vi.useFakeTimers();
+    const registry = AtomRegistry.make();
+    const boardAtom = anytaskBoardAtom({ environmentId: testEnvId, input: EMPTY_ANYTASK_INPUT });
+    const detailAtom = anytaskTaskDetailAtom({
+      environmentId: testEnvId,
+      input: { id: "t-1" },
+      createdAt: "2026-11-29T10:00:00.000000Z",
+    });
+    try {
+      const unmountBoard = registry.mount(boardAtom);
+      const unmountDetail = registry.mount(detailAtom);
+      await vi.advanceTimersByTimeAsync(50);
+
+      expect(runtimeMock.getBoardCalls).toBe(1);
+      expect(runtimeMock.readTaskCalls).toBe(1);
+      expect(AsyncResult.getOrElse(registry.get(boardAtom), () => null)?.tasks[0]?.title).toBe(
+        "Expanded task",
+      );
+      expect(AsyncResult.getOrElse(registry.get(detailAtom), () => null)?.detail?.body).toBe(
+        "Detailed body",
+      );
+
+      unmountDetail();
+      unmountBoard();
+
+      await vi.advanceTimersByTimeAsync(BOARD_POLL_INTERVAL_MS * 4);
+      expect(runtimeMock.getBoardCalls).toBe(1);
+      expect(runtimeMock.readTaskCalls).toBe(1);
+
+      // Gate the background revalidation on remount to verify cached board and detail stay visible.
+      const remountGate = Deferred.makeUnsafe<void>();
+      runtimeMock.boardGate = remountGate;
+      runtimeMock.snapshot = {
+        ...originalSnapshot,
+        tasks: [
+          {
+            ...originalSnapshot.tasks[0]!,
+            title: "Refreshed title",
+          },
+        ],
+      };
+
+      const remountBoard = registry.mount(boardAtom);
+      const remountDetail = registry.mount(detailAtom);
+
+      const immediateBoard = registry.get(boardAtom);
+      const immediateDetail = registry.get(detailAtom);
+      expect(immediateBoard._tag).toBe("Success");
+      expect(AsyncResult.getOrElse(immediateBoard, () => null)?.tasks[0]?.title).toBe(
+        "Expanded task",
+      );
+      expect(immediateDetail._tag).toBe("Success");
+      expect(AsyncResult.getOrElse(immediateDetail, () => null)?.detail?.body).toBe(
+        "Detailed body",
+      );
+
+      await vi.advanceTimersByTimeAsync(50);
+      expect(runtimeMock.getBoardCalls).toBe(2);
+      expect(runtimeMock.readTaskCalls).toBe(1);
+      const pendingBoard = registry.get(boardAtom);
+      expect(pendingBoard._tag).toBe("Success");
+      expect(pendingBoard.waiting).toBe(true);
+      expect(AsyncResult.getOrElse(pendingBoard, () => null)?.tasks[0]?.title).toBe(
+        "Expanded task",
+      );
+
+      runtimeMock.boardGate = null;
+      Deferred.doneUnsafe(remountGate, Exit.void);
+      await vi.advanceTimersByTimeAsync(50);
+
+      const settledBoard = registry.get(boardAtom);
+      expect(settledBoard._tag).toBe("Success");
+      expect(settledBoard.waiting).toBe(false);
+      expect(AsyncResult.getOrElse(settledBoard, () => null)?.tasks[0]?.title).toBe(
+        "Refreshed title",
+      );
+      expect(runtimeMock.readTaskCalls).toBe(1);
+
+      remountDetail();
+      remountBoard();
+    } finally {
+      runtimeMock.boardGate = null;
+      runtimeMock.readTaskGate = null;
+      runtimeMock.snapshot = originalSnapshot;
+      runtimeMock.taskReadResult = originalTaskReadResult;
+      registry.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("refreshes cached task detail when updated while unmounted and isolates cache on reused task IDs", async () => {
+    const testEnvId = EnvironmentId.make("env-anytask-detail-update-test");
+    const originalSnapshot = runtimeMock.snapshot;
+    const originalTaskReadResult = runtimeMock.taskReadResult;
+    runtimeMock.getBoardCalls = 0;
+    runtimeMock.readTaskCalls = 0;
+    runtimeMock.boardGate = null;
+    runtimeMock.readTaskGate = null;
+    vi.useFakeTimers();
+    const registry = AtomRegistry.make();
+    const boardAtom = anytaskBoardAtom({ environmentId: testEnvId, input: EMPTY_ANYTASK_INPUT });
+    const firstDetailAtom = anytaskTaskDetailAtom({
+      environmentId: testEnvId,
+      input: { id: "t-1" },
+      createdAt: "2026-11-29T10:00:00.000000Z",
+    });
+    const reusedDetailAtom = anytaskTaskDetailAtom({
+      environmentId: testEnvId,
+      input: { id: "t-1" },
+      createdAt: "2026-11-30T10:00:00.000000Z",
+    });
+    try {
+      const unmountBoard = registry.mount(boardAtom);
+      const unmountDetail = registry.mount(firstDetailAtom);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(runtimeMock.readTaskCalls).toBe(1);
+      expect(AsyncResult.getOrElse(registry.get(firstDetailAtom), () => null)?.detail?.body).toBe(
+        "Detailed body",
+      );
+
+      // Detail unmounts while board stays mounted and polls an update for the same task.
+      unmountDetail();
+      await vi.advanceTimersByTimeAsync(50);
+      runtimeMock.snapshot = {
+        ...originalSnapshot,
+        tasks: [
+          {
+            ...originalSnapshot.tasks[0]!,
+            updatedAt: "2026-11-29T12:05:00.000000Z",
+          },
+        ],
+      };
+      runtimeMock.taskReadResult = {
+        status: "ok",
+        detail: {
+          id: "t-1",
+          updatedAt: "2026-11-29T12:05:00.000000Z",
+          body: "Updated while detail unmounted",
+        },
+        message: null,
+      };
+      await vi.advanceTimersByTimeAsync(BOARD_POLL_INTERVAL_MS);
+      expect(runtimeMock.readTaskCalls).toBe(1);
+
+      // Remounting detail keeps the previous body visible while refreshing to the new body.
+      const detailGate = Deferred.makeUnsafe<void>();
+      runtimeMock.readTaskGate = detailGate;
+      const remountDetail = registry.mount(firstDetailAtom);
+      const refreshingDetail = registry.get(firstDetailAtom);
+      expect(refreshingDetail._tag).toBe("Success");
+      expect(AsyncResult.getOrElse(refreshingDetail, () => null)?.detail?.body).toBe(
+        "Detailed body",
+      );
+      expect(runtimeMock.readTaskCalls).toBe(2);
+
+      runtimeMock.readTaskGate = null;
+      Deferred.doneUnsafe(detailGate, Exit.void);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(AsyncResult.getOrElse(registry.get(firstDetailAtom), () => null)?.detail?.body).toBe(
+        "Updated while detail unmounted",
+      );
+
+      // Both board and detail unmount, task updates on server, then both remount.
+      remountDetail();
+      unmountBoard();
+      await vi.advanceTimersByTimeAsync(50);
+      runtimeMock.snapshot = {
+        ...originalSnapshot,
+        tasks: [
+          {
+            ...originalSnapshot.tasks[0]!,
+            updatedAt: "2026-11-29T12:10:00.000000Z",
+          },
+        ],
+      };
+      runtimeMock.taskReadResult = {
+        status: "ok",
+        detail: {
+          id: "t-1",
+          updatedAt: "2026-11-29T12:10:00.000000Z",
+          body: "Updated while tab unmounted",
+        },
+        message: null,
+      };
+
+      const remountBoard2 = registry.mount(boardAtom);
+      const remountDetail2 = registry.mount(firstDetailAtom);
+      expect(AsyncResult.getOrElse(registry.get(firstDetailAtom), () => null)?.detail?.body).toBe(
+        "Updated while detail unmounted",
+      );
+      await vi.advanceTimersByTimeAsync(50);
+      expect(runtimeMock.readTaskCalls).toBe(3);
+      expect(AsyncResult.getOrElse(registry.get(firstDetailAtom), () => null)?.detail?.body).toBe(
+        "Updated while tab unmounted",
+      );
+
+      // Reused task ID with a new createdAt must not reuse the warm cache from the prior task.
+      remountDetail2();
+      await vi.advanceTimersByTimeAsync(50);
+      runtimeMock.snapshot = {
+        ...originalSnapshot,
+        tasks: [
+          {
+            ...originalSnapshot.tasks[0]!,
+            createdAt: "2026-11-30T10:00:00.000000Z",
+            updatedAt: "2026-11-30T10:00:00.000000Z",
+          },
+        ],
+      };
+      runtimeMock.taskReadResult = {
+        status: "ok",
+        detail: {
+          id: "t-1",
+          updatedAt: "2026-11-30T10:00:00.000000Z",
+          body: "Reused task body",
+        },
+        message: null,
+      };
+      await vi.advanceTimersByTimeAsync(BOARD_POLL_INTERVAL_MS);
+
+      const reusedGate = Deferred.makeUnsafe<void>();
+      runtimeMock.readTaskGate = reusedGate;
+      const mountReusedDetail = registry.mount(reusedDetailAtom);
+      const initialReused = registry.get(reusedDetailAtom);
+      expect(initialReused._tag).toBe("Initial");
+      expect(AsyncResult.getOrElse(initialReused, () => null)).toBeNull();
+      expect(runtimeMock.readTaskCalls).toBe(4);
+
+      runtimeMock.readTaskGate = null;
+      Deferred.doneUnsafe(reusedGate, Exit.void);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(AsyncResult.getOrElse(registry.get(reusedDetailAtom), () => null)?.detail?.body).toBe(
+        "Reused task body",
+      );
+
+      mountReusedDetail();
+      remountBoard2();
+    } finally {
+      runtimeMock.boardGate = null;
+      runtimeMock.readTaskGate = null;
+      runtimeMock.snapshot = originalSnapshot;
+      runtimeMock.taskReadResult = originalTaskReadResult;
       registry.dispose();
       vi.useRealTimers();
     }
