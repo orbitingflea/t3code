@@ -21,6 +21,7 @@ import {
 } from "../../markdown-links";
 import { serverEnvironment } from "../../state/server";
 import { hostFileAnchorHref, hostFileLinkLabel, useHostFileOrigins } from "../hostFileLinks";
+import { VerifiedFileLink } from "../VerifiedFileLink";
 
 const HIERARCHICAL_EXTERNAL_PROTOCOL = /^(?:https?|ircs?):\/\//i;
 const OPAQUE_EXTERNAL_PROTOCOL = /^(?:mailto|xmpp):[^\s]+/i;
@@ -168,10 +169,10 @@ const renderMarkdown = createMarkdownRenderer({
           const end = node?.position?.end.offset;
           const source =
             start !== undefined && end !== undefined ? scope.text.slice(start, end) : "";
-          const copyMarkdown =
-            source.startsWith("[") && source.includes("](")
-              ? source
-              : `[${(label || fileLinkMeta.basename).replace(/[\\[\]]/g, "\\$&")}](${href})`;
+          const isExplicitMarkdownLink = source.startsWith("[") && source.includes("](");
+          const copyMarkdown = isExplicitMarkdownLink
+            ? source
+            : `[${(label || fileLinkMeta.basename).replace(/[\\[\]]/g, "\\$&")}](${href})`;
           const chip = (
             <ChatFileChip
               markdown={`[](<${linkDestination(expandedPath)}>)`}
@@ -182,13 +183,26 @@ const renderMarkdown = createMarkdownRenderer({
             hostFileLinkLabel(label, scope.hostFileOrigins),
             scope.homeDirectory,
           );
-          return isMarkdownFileLinkLabel(normalizedLabel, expandedPath) ? (
+          const linkChip = isMarkdownFileLinkLabel(normalizedLabel, expandedPath) ? (
             <span data-markdown-copy={copyMarkdown}>{chip}</span>
           ) : (
             <span data-markdown-copy={copyMarkdown}>
               <span className="whitespace-normal">{children} </span>
               {chip}
             </span>
+          );
+          return (
+            <VerifiedFileLink
+              environmentId={scope.threadRef.environmentId}
+              fileLinkMeta={fileLinkMeta}
+              fallback={
+                <span data-markdown-copy={isExplicitMarkdownLink ? source : undefined}>
+                  {label ? children : href}
+                </span>
+              }
+            >
+              {linkChip}
+            </VerifiedFileLink>
           );
         }
       }
@@ -203,14 +217,24 @@ const renderMarkdown = createMarkdownRenderer({
     },
     code: function TaskboardCode({ node, children, ...props }) {
       const scope = use(TaskboardMarkdownContext);
+      const inlineCode = <code {...props}>{children}</code>;
       if (scope !== null && node?.properties?.dataInlineCode != null) {
         const codeText = nodeToPlainText(children);
         const expanded = expandHomeRelativePath(codeText, scope.homeDirectory);
-        if (resolveInlineCodeFileLinkMeta(expanded, undefined) !== null) {
-          return <ChatFileChip markdown={codeSpan(expanded)} threadRef={scope.threadRef} />;
+        const fileLinkMeta = resolveInlineCodeFileLinkMeta(expanded, undefined);
+        if (fileLinkMeta !== null) {
+          return (
+            <VerifiedFileLink
+              environmentId={scope.threadRef.environmentId}
+              fileLinkMeta={fileLinkMeta}
+              fallback={inlineCode}
+            >
+              <ChatFileChip markdown={codeSpan(expanded)} threadRef={scope.threadRef} />
+            </VerifiedFileLink>
+          );
         }
       }
-      return <code {...props}>{children}</code>;
+      return inlineCode;
     },
     img: function TaskboardImage({ node: _node, ...props }) {
       if (!props.src) return props.alt ? <span>{props.alt}</span> : null;
