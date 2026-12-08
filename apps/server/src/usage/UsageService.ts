@@ -43,6 +43,8 @@ import type {
   TranscriptUsageFormat,
   UsageRecord,
 } from "@t3tools/provider-core/server/usage";
+import { makeCallLedgerUsage } from "../fork/extraUsageSources/callLedger.ts";
+import { withSessionHomeSources } from "../fork/extraUsageSources/sessionHomes.ts";
 import { grokUsageFormat } from "./grokTranscriptUsage.ts";
 import {
   canonicalModelFilter,
@@ -117,6 +119,7 @@ interface TranscriptSource {
   readonly volumeId: string;
   readonly physicalSourceId?: string;
   readonly fileName?: string;
+  readonly listFiles?: typeof listTranscriptFiles;
 }
 
 const RatesCacheFile = Schema.Struct({
@@ -202,6 +205,7 @@ export const make = Effect.gen(function* () {
     });
   const hostname = yield* HostProcess.Hostname;
   const readerContext = yield* Effect.context<BuiltInUsageReadersEnv>();
+  const callLedgers = yield* makeCallLedgerUsage;
 
   const fileCache: ScanCache = new Map();
   // Reads from concurrent windows can still hold the original record after it is corrected.
@@ -482,8 +486,9 @@ export const make = Effect.gen(function* () {
         }),
     );
     sources.push({ provider: "grok", format: grokUsageFormat, directories: grokDirectories });
-    for (const { provider, format, directories } of sources) {
-      for (const { dir: directory, fileName, refreshing } of directories) {
+    const allSources = yield* withSessionHomeSources(sources, settings);
+    for (const { provider, format, directories } of allSources) {
+      for (const { dir: directory, fileName, refreshing, listFiles } of directories) {
         if (refreshing) {
           const key = `${provider}\0${directory}`;
           if (seen.has(key)) continue;
@@ -526,6 +531,7 @@ export const make = Effect.gen(function* () {
           volumeId,
           ...(sourceId === undefined ? {} : { physicalSourceId: sourceId }),
           ...(fileName === undefined ? {} : { fileName }),
+          ...(listFiles === undefined ? {} : { listFiles }),
         });
       }
     }
@@ -786,6 +792,7 @@ export const make = Effect.gen(function* () {
     fromMemory: boolean,
   ) {
     const { provider, format, dir, volumeId, physicalSourceId, fileName } = source;
+    const listFiles = source.listFiles ?? listTranscriptFiles;
     const identity = {
       provider,
       dir,
@@ -802,7 +809,7 @@ export const make = Effect.gen(function* () {
     // scanSummary aggregates the saved files, as it does for a deleted directory.
     if (fromMemory) return { ...identity, files: [] } satisfies ScannedDir;
     const { files, walked, failedPaths } = yield* Effect.promise(() =>
-      listTranscriptFiles(dir, windowStartMs, fileName === undefined ? undefined : { fileName }),
+      listFiles(dir, windowStartMs, fileName === undefined ? undefined : { fileName }),
     );
     const read = yield* Effect.forEach(
       files,
@@ -903,7 +910,9 @@ export const make = Effect.gen(function* () {
       [Effect.forEach(dirs, (dir) => scanTranscriptDir(dir, windowStartMs, fromMemory)), scans],
       { concurrency: "unbounded" },
     );
-    const scanned: readonly ScannedDir[] = [...transcripts, ...pending, ...scanDirs.flat()];
+    const disk: readonly ScannedDir[] = [...transcripts, ...pending, ...scanDirs.flat()];
+    const ledgers = yield* callLedgers.scan(settings, windowStartMs, [disk, fileCache.values()]);
+    const scanned: readonly ScannedDir[] = [...disk, ...ledgers];
     return scanned;
   });
 
@@ -976,7 +985,10 @@ export const make = Effect.gen(function* () {
       const fromMemory =
         provisional &&
         resolved.dirs.length > 0 &&
-        new Set(resolved.dirs.map((source) => source.dir)).size === resolved.dirs.length &&
+        // A source with its own file listing reads only its provider's files below its directory.
+        new Set(
+          resolved.dirs.map((source) => (source.listFiles ? coverageKey(source) : source.dir)),
+        ).size === resolved.dirs.length &&
         resolved.dirs.every(
           (source) => (coveredSince.get(coverageKey(source)) ?? Infinity) <= windowStartMs,
         );

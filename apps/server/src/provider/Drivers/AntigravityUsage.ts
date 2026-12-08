@@ -14,6 +14,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
+import {
+  collapseSessionHomeScans,
+  sessionHomeConversationDirs,
+} from "../../fork/extraUsageSources/sessionHomes.ts";
 import { resolveAntigravityInstanceDirectories } from "../antigravityAuthSupport.ts";
 import {
   antigravityRateModel,
@@ -114,6 +118,8 @@ const make = Effect.gen(function* () {
         : resolvedRoot;
       conversationDirs.add(yield* fileSystem.realPath(dir).pipe(Effect.orElseSucceed(() => dir)));
     }
+    const sessionHomeDirs = yield* sessionHomeConversationDirs;
+    for (const dir of sessionHomeDirs.keys()) conversationDirs.add(dir);
     const result = yield* readAntigravityUsage([...conversationDirs], windowStartMs, cache).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
@@ -133,7 +139,7 @@ const make = Effect.gen(function* () {
         ...(failed ? { message: "Some Antigravity history could not be read." } : {}),
       });
     }
-    return scanned;
+    return collapseSessionHomeScans(scanned, sessionHomeDirs);
   });
 
   return AntigravityUsage.of({ scan });

@@ -1,0 +1,133 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { describe, expect, it } from "@effect/vitest";
+import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import type { AnyProviderDriver } from "@t3tools/provider-core/server/driver";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { HttpClient, HttpClientResponse } from "effect/http";
+
+import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
+import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
+import * as ServerConfig from "../../config.ts";
+import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as PortScanner from "../../preview/PortScanner.ts";
+import * as CodexInstallation from "../../provider/CodexInstallation.ts";
+import * as CodexManagedTokenBroker from "../../provider/CodexManagedTokenBroker.ts";
+import { ClaudeDriver, type ClaudeDriverEnv } from "../../provider/Drivers/ClaudeDriver.ts";
+import { CodexDriver, type CodexDriverEnv } from "../../provider/Drivers/CodexDriver.ts";
+import * as ModelManifest from "../../provider/ModelManifest.ts";
+import * as ProviderHostLive from "../../provider/ProviderHostLive.ts";
+import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
+import { makeProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
+import * as ProviderOrchestrationAdapterInfrastructure from "../../provider/ProviderOrchestrationAdapterInfrastructure.ts";
+import * as ResetCreditCoordinator from "../../provider/resetCreditCoordinator.ts";
+import * as ServerSettings from "../../serverSettings.ts";
+import { AGENT_LAUNCH_HOOK_ENV, LAUNCH_HOOK_ENV } from "./launchHook.ts";
+
+const layerTest = ProviderOrchestrationAdapterInfrastructure.layer.pipe(
+  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provideMerge(PortScanner.layerTest),
+  Layer.provideMerge(ProviderHostLive.layer),
+  Layer.provideMerge(
+    ServerConfig.layerTest(process.cwd(), { prefix: "launch-hook-reset-credit-test" }).pipe(
+      Layer.provideMerge(
+        Layer.mock(CodexManagedTokenBroker.CodexManagedTokenBroker)({
+          endpoint: Effect.succeed("unused-private-pipe"),
+        }),
+      ),
+      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      Layer.provideMerge(
+        Layer.mock(CodexInstallation.CodexInstallation)({
+          managedDirectory: "unused-managed-installation",
+        }),
+      ),
+      Layer.provideMerge(Layer.mock(ServerSecretStore.ServerSecretStore)({})),
+      Layer.provideMerge(Layer.mock(SecretResolver.SecretResolver)({})),
+      Layer.provideMerge(
+        Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+          getEnvironmentId: Effect.succeed(
+            EnvironmentId.make("00000000-0000-4000-8000-000000000001"),
+          ),
+        }),
+      ),
+      Layer.provideMerge(Layer.mock(BackgroundPolicy.BackgroundPolicy)({})),
+      Layer.provideMerge(ServerSettings.layerTest()),
+      Layer.provideMerge(
+        Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({}))),
+          ),
+        ),
+      ),
+      Layer.provideMerge(
+        Layer.succeed(
+          ProviderEventLoggers.ProviderEventLoggers,
+          ProviderEventLoggers.NoOpProviderEventLoggers,
+        ),
+      ),
+      Layer.provideMerge(
+        Layer.succeed(ProviderLatestVersions.ProviderLatestVersions, {
+          cached: () => Effect.succeed(null),
+          lastKnown: () => Effect.succeed(null),
+          invalidate: () => Effect.void,
+          invalidateAll: Effect.void,
+        }),
+      ),
+      Layer.provideMerge(McpProviderSessions.layer),
+      Layer.provideMerge(ProviderInstallationGate.layer),
+      Layer.provideMerge(ModelManifest.layerTest),
+      Layer.provideMerge(ResetCreditCoordinator.layerTest),
+      // The suite's own environment may name a launch hook.
+      Layer.provideMerge(Layer.succeed(HostProcess.Environment, {})),
+    ),
+  ),
+);
+
+const drivers: ReadonlyArray<AnyProviderDriver<ClaudeDriverEnv | CodexDriverEnv>> = [
+  ClaudeDriver,
+  CodexDriver,
+];
+
+describe("reset credits under the launch hook", () => {
+  it.effect.each([LAUNCH_HOOK_ENV, AGENT_LAUNCH_HOOK_ENV])(
+    "offers no direct redemption for Claude or Codex when %s is set",
+    (variable) =>
+      Effect.gen(function* () {
+        const hooked = [{ name: variable, value: "launch-hook", sensitive: false }];
+        const entries = [ClaudeDriver, CodexDriver].flatMap((driver) =>
+          [
+            { suffix: "direct", environment: [] },
+            { suffix: "hooked", environment: hooked },
+          ].map(({ suffix, environment }) => ({
+            instanceId: ProviderInstanceId.make(`${driver.driverKind}_${suffix}`),
+            hooked: suffix === "hooked",
+            entry: {
+              driver: driver.driverKind,
+              enabled: false,
+              environment,
+              config: { ...driver.defaultConfig(), enabled: false },
+            },
+          })),
+        );
+        const { registry } = yield* makeProviderInstanceRegistry({
+          drivers,
+          configMap: Object.fromEntries(
+            entries.map(({ instanceId, entry }) => [instanceId, entry]),
+          ),
+        });
+        for (const { instanceId, hooked } of entries) {
+          const instance = yield* registry.getInstance(instanceId);
+          expect(instance).toBeDefined();
+          expect(instance?.consumeResetCredit === undefined, instanceId).toBe(hooked);
+        }
+      }).pipe(Effect.provide(layerTest)),
+  );
+});
