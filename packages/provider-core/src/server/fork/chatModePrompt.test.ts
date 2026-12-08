@@ -42,7 +42,12 @@ describe("chatModeInstructions", () => {
       assert.include(instructions, "chat_reply_edit");
       assert.include(instructions, "omit `id`");
       assert.include(instructions, "After the user's latest message");
+      assert.include(instructions, "Fix older replies in place too.");
       assert.include(instructions, "End your turn with no text when done.");
     }
+
+    const chatBlock = chatModeInstructions(true);
+    assert.notMatch(chatBlock, /\bnotif(?:y|ication)\b/i);
+    assert.notMatch(chatBlock, /follow the edit/i);
   });
 });
