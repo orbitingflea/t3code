@@ -596,3 +596,71 @@ it("renders Chinese controls when the active locale is zh", async () => {
   await expect.element(page.getByRole("button", { name: "保存" })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "取消" })).toBeVisible();
 });
+
+it("opens added absolute host file paths in the right panel while keeping same-origin and http(s) URLs as external links", async () => {
+  using fixture = setup({ linksFile: null });
+  useRightPanelStore.getState().setThreadPanelOpen(threadRef, "popover", true);
+  await using _screen = await render(<Panel fixture={fixture} />);
+
+  // External absolute host file path opens in the right panel as a file button, not a new browser window.
+  await page.getByRole("button", { name: "Add link" }).click();
+  await page.getByRole("textbox", { name: "Path or URL" }).fill("/home/user/notes.md");
+  await page.getByRole("button", { name: "Save" }).click();
+
+  const hostFileButton = page.getByRole("button", { name: "notes.md" });
+  await expect.element(hostFileButton).toBeVisible();
+  await expect
+    .element(page.getByRole("link", { name: "/home/user/notes.md" }))
+    .not.toBeInTheDocument();
+
+  await hostFileButton.click();
+  expect(
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef),
+  ).toMatchObject({
+    isOpen: true,
+    activeSurfaceId: "file:/home/user/notes.md",
+  });
+  expect(
+    selectThreadPanelOpen(
+      useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
+      threadRef,
+      "popover",
+    ),
+  ).toBe(false);
+
+  // Absolute path inside the current project cwd opens as a workspace-relative file in the right panel.
+  await page.getByRole("button", { name: "Add link" }).click();
+  await page.getByRole("textbox", { name: "Path or URL" }).fill("/work/repo/docs/design.md");
+  await page.getByRole("button", { name: "Save" }).click();
+
+  const projectFileButton = page.getByRole("button", { name: "design.md" });
+  await expect.element(projectFileButton).toBeVisible();
+  await projectFileButton.click();
+  expect(
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef),
+  ).toMatchObject({
+    isOpen: true,
+    activeSurfaceId: "file:docs/design.md",
+  });
+
+  // Same-origin web paths (even with file-like extensions) and http(s) URLs continue opening in a new window.
+  await page.getByRole("button", { name: "Add link" }).click();
+  await page.getByRole("textbox", { name: "Path or URL" }).fill("/port/8080/index.html");
+  await page.getByRole("textbox", { name: "Label" }).fill("Preview page");
+  await page.getByRole("button", { name: "Save" }).click();
+
+  const sameOriginLink = page.getByRole("link", { name: "Preview page" });
+  await expect.element(sameOriginLink).toHaveAttribute("href", "/port/8080/index.html");
+  await expect.element(sameOriginLink).toHaveAttribute("target", "_blank");
+  await expect.element(sameOriginLink).toHaveAttribute("rel", "noopener noreferrer");
+
+  await page.getByRole("button", { name: "Add link" }).click();
+  await page.getByRole("textbox", { name: "Path or URL" }).fill("https://example.com/docs");
+  await page.getByRole("textbox", { name: "Label" }).fill("External docs");
+  await page.getByRole("button", { name: "Save" }).click();
+
+  const externalLink = page.getByRole("link", { name: "External docs" });
+  await expect.element(externalLink).toHaveAttribute("href", "https://example.com/docs");
+  await expect.element(externalLink).toHaveAttribute("target", "_blank");
+  await expect.element(externalLink).toHaveAttribute("rel", "noopener noreferrer");
+});

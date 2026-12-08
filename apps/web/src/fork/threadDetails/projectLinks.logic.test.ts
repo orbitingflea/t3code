@@ -250,4 +250,64 @@ describe("project quick-open links logic", () => {
     expect(zh.removeLinkAria("计划")).toBe("移除 计划");
     expect(zh.validationError("unsafe_scheme")).toContain("http(s)");
   });
+
+  it("classifies absolute host, home, and Windows file paths as files while keeping same-origin web paths as URLs", () => {
+    expect(classifyProjectQuickOpenLinkTarget("/home/user/notes.md")).toEqual({
+      ok: true,
+      kind: "file",
+      target: "/home/user/notes.md",
+    });
+    expect(classifyProjectQuickOpenLinkTarget("/Users/alice/project/README.md")).toEqual({
+      ok: true,
+      kind: "file",
+      target: "/Users/alice/project/README.md",
+    });
+    expect(classifyProjectQuickOpenLinkTarget("/work/repo/docs//design.md/")).toEqual({
+      ok: true,
+      kind: "file",
+      target: "/work/repo/docs/design.md",
+    });
+    expect(classifyProjectQuickOpenLinkTarget("/tmp/report.txt")).toEqual({
+      ok: true,
+      kind: "file",
+      target: "/tmp/report.txt",
+    });
+    expect(classifyProjectQuickOpenLinkTarget("~/docs/plan.md")).toEqual({
+      ok: true,
+      kind: "file",
+      target: "~/docs/plan.md",
+    });
+    expect(classifyProjectQuickOpenLinkTarget("C:\\Users\\alice\\notes.md")).toEqual({
+      ok: true,
+      kind: "file",
+      target: "C:\\Users\\alice\\notes.md",
+    });
+    expect(classifyProjectQuickOpenLinkTarget("C:/Users/alice/notes.md")).toEqual({
+      ok: true,
+      kind: "file",
+      target: "C:/Users/alice/notes.md",
+    });
+
+    expect(deriveProjectQuickOpenLinkLabel("/home/user/notes.md", "file")).toBe("notes.md");
+    expect(deriveProjectQuickOpenLinkLabel("~/docs/plan.md", "file")).toBe("plan.md");
+    expect(deriveProjectQuickOpenLinkLabel("C:\\Users\\alice\\notes.md", "file")).toBe("notes.md");
+
+    for (const url of [
+      "/port/3000/",
+      "/port/8080/index.html",
+      "/vscode/?folder=/workspace",
+      "/api/x.json",
+      "/assets/index.js",
+      "/chat/",
+      "/home/",
+      "/home/me/a.md?download=1",
+      "https://example.com/home/user/notes.md",
+    ]) {
+      expect(classifyProjectQuickOpenLinkTarget(url), url).toEqual({
+        ok: true,
+        kind: "url",
+        target: url,
+      });
+    }
+  });
 });
