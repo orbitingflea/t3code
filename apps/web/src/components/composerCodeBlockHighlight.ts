@@ -7,6 +7,7 @@ import type { DiffThemeName } from "~/lib/diffRendering";
 import { languageOfInfoString } from "~/composer-code-languages";
 import { getSyntaxHighlighterPromise } from "~/lib/syntaxHighlighting";
 import { subscribeToThemeSyntax } from "~/themePalette";
+import { createComposerImeDeferredDispatch } from "~/fork/composerImeComposition";
 import { highlighterLanguageOf } from "./chat/MarkdownCodeBlock.logic";
 
 interface HighlightedBlock {
@@ -80,6 +81,11 @@ export function composerCodeBlockHighlight(options: {
             let paintedTheme = options.resolveTheme();
             let scannedDoc: ProseMirrorNode | null = null;
             let deferredRefresh: ReturnType<typeof setTimeout> | undefined;
+            const imeRepaint = createComposerImeDeferredDispatch(view, () => {
+              if (!disposed) {
+                view.dispatch(view.state.tr.setMeta(composerCodeBlockHighlightKey, true));
+              }
+            });
 
             // Repaint dispatches and selection changes must not restart the debounce.
             const refresh = (deferLong: boolean) => {
@@ -115,7 +121,7 @@ export function composerCodeBlockHighlight(options: {
               }
               if (pending.length === 0) {
                 if (themeChanged) {
-                  view.dispatch(view.state.tr.setMeta(composerCodeBlockHighlightKey, true));
+                  imeRepaint.dispatch();
                 }
                 return;
               }
@@ -140,7 +146,7 @@ export function composerCodeBlockHighlight(options: {
                 }),
               ).then(() => {
                 if (disposed || live !== signatures) return;
-                view.dispatch(view.state.tr.setMeta(composerCodeBlockHighlightKey, true));
+                imeRepaint.dispatch();
               });
             };
 
@@ -160,6 +166,7 @@ export function composerCodeBlockHighlight(options: {
                 clearTimeout(deferredRefresh);
                 themeObserver.disconnect();
                 unsubscribeSyntax();
+                imeRepaint.dispose();
               },
             };
           },

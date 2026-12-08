@@ -34,6 +34,7 @@ const CHIP = "[Seed · 2](t3-context://v1/thread/thread_seed)";
 interface HarnessControls {
   setExternal: (nextValue: string, nextCursor?: number) => void;
   setDraft: (nextDraftKey: string, nextValue: string) => void;
+  setDisabledState: (nextDisabled: boolean, nextWorkspaceUnavailable?: boolean) => void;
   getControlledValue: () => string;
 }
 
@@ -53,6 +54,10 @@ function ComposerHarness({
   const editorRef = useRef<ComposerPromptEditorHandle>(null);
   const [draftKey, setDraftKey] = useState(initialDraftKey);
   const [prompt, setPrompt] = useState({ value: initialValue, cursor: initialValue.length });
+  const [disabledState, setDisabledState] = useState({
+    disabled: false,
+    workspaceUnavailable: false,
+  });
 
   useImperativeHandle(controlsRef, () => ({
     setExternal: (nextValue, nextCursor) => {
@@ -61,6 +66,12 @@ function ComposerHarness({
     setDraft: (nextDraftKey, nextValue) => {
       setDraftKey(nextDraftKey);
       setPrompt({ value: nextValue, cursor: nextValue.length });
+    },
+    setDisabledState: (nextDisabled, nextWorkspaceUnavailable = false) => {
+      setDisabledState({
+        disabled: nextDisabled,
+        workspaceUnavailable: nextWorkspaceUnavailable,
+      });
     },
     getControlledValue: () => prompt.value,
   }));
@@ -74,7 +85,8 @@ function ComposerHarness({
       richTextEnabled={richTextEnabled}
       contextRecords={new Map()}
       skills={[]}
-      disabled={false}
+      disabled={disabledState.disabled}
+      workspaceUnavailable={disabledState.workspaceUnavailable}
       placeholder="Ask anything..."
       onChange={(nextValue, nextCursor) => {
         setPrompt({ value: nextValue, cursor: nextCursor });
@@ -125,6 +137,10 @@ async function mountComposer(options?: {
       setDraft: (nextDraftKey: string, nextValue: string) => {
         if (!controlsRef.current) throw new Error("Harness controls are not mounted");
         controlsRef.current.setDraft(nextDraftKey, nextValue);
+      },
+      setDisabledState: (nextDisabled: boolean, nextWorkspaceUnavailable = false) => {
+        if (!controlsRef.current) throw new Error("Harness controls are not mounted");
+        controlsRef.current.setDisabledState(nextDisabled, nextWorkspaceUnavailable);
       },
       getControlledValue: () => {
         if (!controlsRef.current) throw new Error("Harness controls are not mounted");
@@ -550,6 +566,28 @@ describe("web composer multiline and streaming IME composition", () => {
     await vi.waitFor(() => {
       expect(readValue(editor)).toBe("前面直接第一行\n直接第二行。后面");
       expect(editor.view.composing).toBe(false);
+    });
+  });
+
+  it("preserves updated editor DOM attributes when disabled and workspaceUnavailable toggle", async () => {
+    await using screen = await mountComposer({ initialValue: "" });
+    const { editor } = screen;
+    expect(editor.view.dom.getAttribute("data-workspace-unavailable")).toBeNull();
+
+    await act(async () => {
+      screen.controls.setDisabledState(true, true);
+    });
+    await vi.waitFor(() => {
+      expect(editor.isEditable).toBe(false);
+      expect(editor.view.dom.getAttribute("data-workspace-unavailable")).toBe("true");
+    });
+
+    await act(async () => {
+      screen.controls.setDisabledState(false, false);
+    });
+    await vi.waitFor(() => {
+      expect(editor.isEditable).toBe(true);
+      expect(editor.view.dom.getAttribute("data-workspace-unavailable")).toBeNull();
     });
   });
 });
