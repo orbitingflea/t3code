@@ -21,6 +21,7 @@ import { MuseUsageHome } from "@t3tools/provider-muse/server";
 import * as CursorAccountReader from "@t3tools/provider-cursor/server/CursorAccountReader";
 import * as CursorUsageAccounts from "@t3tools/provider-cursor/server/CursorUsageAccounts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { usageSourceMessages } from "@t3tools/shared/usageFormat";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -68,18 +69,18 @@ const claudeTranscript = (sessionId: string, outputTokens: number) =>
     },
   })}\n`;
 
-const codexRollout = (sessionId: string, outputTokens: number) =>
+const codexRollout = (sessionId: string, ...outputTokens: ReadonlyArray<number>) =>
   [
     { type: "session_meta", payload: { id: sessionId, model_provider: "openai" } },
     { type: "turn_context", payload: { model: "gpt-6-astra", turn_id: "turn" } },
-    {
+    ...outputTokens.map((tokens, index) => ({
       type: "event_msg",
-      timestamp: "2026-08-01T10:00:00Z",
+      timestamp: `2026-08-01T10:00:0${index}Z`,
       payload: {
         type: "token_count",
-        info: { last_token_usage: { input_tokens: 0, output_tokens: outputTokens } },
+        info: { last_token_usage: { input_tokens: 0, output_tokens: tokens } },
       },
-    },
+    })),
   ]
     .map((record) => JSON.stringify(record))
     .join("\n") + "\n";
@@ -712,5 +713,155 @@ describe("extra usage sources", () => {
         ),
       );
     }),
+  );
+
+  it.effect(
+    "reads Codex archived_sessions in standard homes without double-counting moved rollouts",
+    () =>
+      Effect.gen(function* () {
+        const { home, ledger, everyone } = yield* setup;
+        const sessionsRoot = NodePath.join(home, "codex", "sessions");
+        const sessions = NodePath.join(sessionsRoot, "2026", "08", "01");
+        const archived = NodePath.join(home, "codex", "archived_sessions");
+        const activePath = NodePath.join(sessions, "active.jsonl");
+        const growingPath = NodePath.join(sessions, "growing.jsonl");
+        yield* Effect.promise(async () => {
+          await writeFile(activePath, codexRollout("active", 5));
+          await writeFile(growingPath, codexRollout("growing", 7));
+          await appendLedgerCalls(ledger, [
+            { runner: "codex", session: "pre-archived", output: 1000 },
+            { runner: "codex", session: "active", output: 1000 },
+          ]);
+        });
+        const layer = layerService({
+          prefix: "codex-archived-standard",
+          home,
+          settings: everyone,
+          environment: { [USAGE_CALL_LEDGER_ENV]: ledger },
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          // Without archived_sessions on disk, scanning succeeds cleanly and supports provisional reads.
+          const beforeArchive = yield* service.readSummary(WINDOW);
+          assert.strictEqual(outputTokens(beforeArchive, "codex", sessionsRoot), 12);
+          assert.deepStrictEqual(usageSourceMessages(beforeArchive.sources), []);
+          yield* service.awaitPersisted;
+          const provisional = yield* service.readSummary({ ...WINDOW, provisional: true });
+          assert.isTrue(provisional.sources.some((source) => source.refreshing === true));
+          assert.deepStrictEqual(provisional.buckets, beforeArchive.buckets);
+
+          // Moving an already-scanned rollout unchanged into archived_sessions does not double-count tokens or sessions.
+          yield* Effect.promise(async () => {
+            await NodeFSP.mkdir(archived, { recursive: true });
+            await NodeFSP.rename(activePath, NodePath.join(archived, "active.jsonl"));
+          });
+          const afterUnchangedMove = yield* service.readSummary(WINDOW);
+          assert.strictEqual(outputTokens(afterUnchangedMove, "codex", sessionsRoot), 12);
+          assert.strictEqual(outputTokens(afterUnchangedMove, "codex", archived), 0);
+          assert.strictEqual(sourcesAt(afterUnchangedMove, sessionsRoot)[0]?.distinctSessions, 2);
+          assert.strictEqual(sourcesAt(afterUnchangedMove, archived)[0]?.distinctSessions, 0);
+
+          // Archive growing with an extra turn plus a rollout that was archived before any scan.
+          yield* Effect.promise(async () => {
+            await writeFile(
+              NodePath.join(archived, "growing.jsonl"),
+              codexRollout("growing", 7, 11),
+            );
+            await NodeFSP.rm(growingPath);
+            await writeFile(
+              NodePath.join(archived, "pre-archived.jsonl"),
+              codexRollout("pre-archived", 13),
+            );
+          });
+          const afterArchive = yield* service.readSummary(WINDOW);
+          assert.strictEqual(outputTokens(afterArchive, "codex"), 36);
+          assert.strictEqual(outputTokens(afterArchive, "codex", ledger), 0);
+          assert.deepStrictEqual(usageSourceMessages(afterArchive.sources), []);
+          yield* service.awaitPersisted;
+        }).pipe(Effect.provide(layer));
+
+        // Retained archived history survives deletion and server restart.
+        yield* Effect.promise(() => NodeFSP.rm(archived, { recursive: true, force: true }));
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const restarted = yield* service.readSummary(WINDOW);
+          assert.strictEqual(outputTokens(restarted, "codex"), 36);
+          assert.strictEqual(outputTokens(restarted, "codex", ledger), 0);
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect(
+    "reads Codex archived_sessions in session homes without double-counting moved rollouts",
+    () =>
+      Effect.gen(function* () {
+        const { home, roots, ledger, everyone } = yield* setup;
+        const activePath = NodePath.join(roots, "one", "codex", "sessions", "2026", "active.jsonl");
+        const archivedOne = NodePath.join(roots, "one", "codex", "archived_sessions");
+        const archivedTwo = NodePath.join(roots, "two", "codex", "archived_sessions");
+        yield* Effect.promise(async () => {
+          await writeFile(activePath, codexRollout("session-one", 5));
+          // Session home two has only archived_sessions and no sessions directory.
+          await writeFile(
+            NodePath.join(archivedTwo, "only-archived.jsonl"),
+            codexRollout("session-two", 13),
+          );
+          await appendLedgerCalls(ledger, [
+            { runner: "codex", session: "session-one", output: 1000 },
+            { runner: "codex", session: "session-two", output: 1000 },
+          ]);
+        });
+        const layer = layerService({
+          prefix: "codex-archived-session-homes",
+          home,
+          settings: everyone,
+          environment: { [USAGE_SESSION_HOMES_ENV]: roots, [USAGE_CALL_LEDGER_ENV]: ledger },
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const before = yield* service.readSummary(WINDOW);
+          assert.strictEqual(outputTokens(before, "codex", roots), 18);
+          assert.strictEqual(outputTokens(before, "codex", ledger), 0);
+          assert.strictEqual(
+            sourcesAt(before, roots).find((source) => source.fingerprint.provider === "codex")
+              ?.distinctSessions,
+            2,
+          );
+
+          // Move session-one into archived_sessions with an extra turn appended before archiving.
+          yield* Effect.promise(async () => {
+            await NodeFSP.rm(activePath);
+            await writeFile(
+              NodePath.join(archivedOne, "active.jsonl"),
+              codexRollout("session-one", 5, 11),
+            );
+          });
+          const afterMove = yield* service.readSummary(WINDOW);
+          assert.strictEqual(outputTokens(afterMove, "codex", roots), 29);
+          assert.strictEqual(outputTokens(afterMove, "codex", ledger), 0);
+          assert.strictEqual(
+            sourcesAt(afterMove, roots).find((source) => source.fingerprint.provider === "codex")
+              ?.distinctSessions,
+            2,
+          );
+          yield* service.awaitPersisted;
+        }).pipe(Effect.provide(layer));
+
+        // Deleting both session homes preserves archived usage across restart.
+        yield* Effect.promise(async () => {
+          await NodeFSP.rm(NodePath.join(roots, "one"), { recursive: true, force: true });
+          await NodeFSP.rm(NodePath.join(roots, "two"), { recursive: true, force: true });
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const restarted = yield* service.readSummary(WINDOW);
+          assert.strictEqual(outputTokens(restarted, "codex", roots), 29);
+          assert.strictEqual(
+            sourcesAt(restarted, roots).find((source) => source.fingerprint.provider === "codex")
+              ?.distinctSessions,
+            2,
+          );
+        }).pipe(Effect.provide(layer));
+      }),
   );
 });

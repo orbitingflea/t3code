@@ -12,7 +12,7 @@ import { allowedUsageProviders, configuredPaths } from "./usageSourceConfig.ts";
 export const USAGE_SESSION_HOMES_ENV = "T3CODE_USAGE_SESSION_HOMES_DIR";
 
 // A root holds one private provider home per agent session:
-// <root>/<session>/claude/projects, <root>/<session>/codex/sessions and
+// <root>/<session>/claude/projects, <root>/<session>/codex/{sessions,archived_sessions} and
 // <root>/<session>/gemini/antigravity-cli/conversations.
 const ANTIGRAVITY_CONVERSATIONS = ["gemini", "antigravity-cli", "conversations"];
 
@@ -58,16 +58,18 @@ async function listSessionHomes(root: string) {
 async function forEachSessionHome<A>(
   root: string,
   homes: ReadonlyArray<string>,
-  subdirectory: ReadonlyArray<string>,
+  subdirectories: ReadonlyArray<ReadonlyArray<string>>,
   read: (dir: string) => Promise<A>,
 ): Promise<ReadonlyArray<A>> {
+  const dirs = homes.flatMap((home) =>
+    subdirectories.map((subdirectory) => NodePath.join(root, home, ...subdirectory)),
+  );
   const results: Array<A> = [];
-  for (let start = 0; start < homes.length; start += HOME_CONCURRENCY) {
+  for (let start = 0; start < dirs.length; start += HOME_CONCURRENCY) {
     const batch = await Promise.all(
-      homes.slice(start, start + HOME_CONCURRENCY).map(async (home) => {
-        const dir = NodePath.join(root, home, ...subdirectory);
-        return (await isDirectory(dir)) ? [await read(dir)] : [];
-      }),
+      dirs
+        .slice(start, start + HOME_CONCURRENCY)
+        .map(async (dir) => ((await isDirectory(dir)) ? [await read(dir)] : [])),
     );
     results.push(...batch.flat());
   }
@@ -77,10 +79,10 @@ async function forEachSessionHome<A>(
 // One source per root: a deleted session home then keeps its saved history, which the scan
 // cache retains for any file below a scanned directory.
 const sessionHomeLister =
-  (subdirectory: ReadonlyArray<string>): TranscriptLister =>
+  (...subdirectories: ReadonlyArray<ReadonlyArray<string>>): TranscriptLister =>
   async (root, sinceMs) => {
     const { homes, failed } = await listSessionHomes(root);
-    const listings = await forEachSessionHome(root, homes, subdirectory, (dir) =>
+    const listings = await forEachSessionHome(root, homes, subdirectories, (dir) =>
       listTranscriptFiles(dir, sinceMs),
     );
     return {
@@ -92,7 +94,7 @@ const sessionHomeLister =
 
 const TRANSCRIPT_LISTERS = new Map<UsageProviderKind, TranscriptLister>([
   ["claude", sessionHomeLister(["claude", "projects"])],
-  ["codex", sessionHomeLister(["codex", "sessions"])],
+  ["codex", sessionHomeLister(["codex", "sessions"], ["codex", "archived_sessions"])],
 ]);
 
 const existingRoots = Effect.gen(function* () {
@@ -129,7 +131,12 @@ export const sessionHomeConversationDirs = Effect.gen(function* () {
     for (const configured of roots) {
       const root = await realPath(configured);
       const { homes } = await listSessionHomes(root);
-      for (const dir of await forEachSessionHome(root, homes, ANTIGRAVITY_CONVERSATIONS, realPath))
+      for (const dir of await forEachSessionHome(
+        root,
+        homes,
+        [ANTIGRAVITY_CONVERSATIONS],
+        realPath,
+      ))
         dirs.set(dir, root);
     }
   });
