@@ -104,8 +104,7 @@ const ChatReplyTool = Tool.make(CHAT_REPLY_TOOL_NAME, {
   .annotate(Tool.Meta, { "anthropic/alwaysLoad": true });
 
 const ChatReplyEditTool = Tool.make(CHAT_REPLY_EDIT_TOOL_NAME, {
-  description:
-    "Edit a sent Chat reply in place. Keeps existing attachments unchanged and sends no user notification.",
+  description: "Edit a sent Chat reply in place. Keeps existing attachments unchanged.",
   parameters: Schema.Struct({
     id: Schema.optional(
       MessageId.annotate({
@@ -413,7 +412,7 @@ const handlers = {
             : `Call \`chat_reply_edit\` with \`id: "${reposted.id}"\``;
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
-            message: `Not sent. This closely repeats your reply \`${reposted.id}\`. ${editHint} to update it in place, and send a short \`chat_reply\` only if the user needs an alert. Pass \`forceNoEdit: true\` to send as a new message anyway.`,
+            message: `Not sent. This closely repeats your reply \`${reposted.id}\`. ${editHint} to update it in place. Pass \`forceNoEdit: true\` to send as a new message anyway.`,
           });
         }
       }
