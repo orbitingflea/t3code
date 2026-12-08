@@ -71,6 +71,15 @@ import {
   pastedPathQueryLength,
 } from "~/composer-logic";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import {
+  ComposerImeCompositionExtension,
+  shouldDeferComposerImeControlledSync,
+  shouldDeferComposerImeSync,
+  shouldIgnoreKeyDownDuringIme,
+  syncComposerEditorAttributes,
+  useComposerImeIdleTick,
+  useStableInitialValue,
+} from "~/fork/composerImeComposition";
 import { preserveReadingPosition } from "~/lib/preserveReadingPosition";
 import { caretLineDirection, ComposerTextDirectionExtension } from "~/composer-text-direction";
 import {
@@ -968,6 +977,7 @@ function createComposerExtensions(richText: boolean) {
     ComposerCitationExtension,
     ComposerContextReferenceExtension,
     ComposerChipSelectionExtension,
+    ComposerImeCompositionExtension,
     ...(richText
       ? [
           ComposerMarkdownSourceExtension,
@@ -1367,19 +1377,22 @@ function ComposerPromptEditorTiptapInner(
     }
     return true;
   };
+  const insertClipboardTextStable = useStableCallback(insertClipboardText);
 
   const editor = useEditor(
     {
       extensions: richText ? RICH_TEXT_EXTENSIONS : PLAIN_TEXT_EXTENSIONS,
-      content: buildDocJson(value, (name) => composerSkillMeta(skills, name), {
-        styling: richText,
-        literalText,
-        isKnownModel: (instanceId, model) => modelKeys.has(modelMentionKey(instanceId, model)),
-      }),
-      editable: !disabled,
+      content: useStableInitialValue(() =>
+        buildDocJson(value, (name) => composerSkillMeta(skills, name), {
+          styling: richText,
+          literalText,
+          isKnownModel: (instanceId, model) => modelKeys.has(modelMentionKey(instanceId, model)),
+        }),
+      ),
+      editable: useStableInitialValue(() => !disabled),
       // The composer parses pasted and dropped text itself; paste rules would restyle literal `*`.
       enablePasteRules: false,
-      editorProps: {
+      editorProps: useStableInitialValue(() => ({
         attributes: editorAttributes,
         handleDOMEvents: {
           // Composer commands keep precedence; otherwise true skips the editor's keymaps without
@@ -1523,7 +1536,7 @@ function ComposerPromptEditorTiptapInner(
               }
             }
           }
-          if (event.key === "Enter" && (event.isComposing || event.keyCode === 229)) {
+          if (shouldIgnoreKeyDownDuringIme(view, event)) {
             event.stopPropagation();
             return true;
           }
@@ -1669,7 +1682,7 @@ function ComposerPromptEditorTiptapInner(
             captured ?? readPastedComposerClipboard(clipboardData, literalText || isInCode(view));
           if (!captured && clipboardData.files.length > 0 && !paste.context?.records.length)
             return false;
-          if (!insertClipboardText(view, paste)) return false;
+          if (!insertClipboardTextStable(view, paste)) return false;
           event.preventDefault();
           return true;
         },
@@ -1694,18 +1707,22 @@ function ComposerPromptEditorTiptapInner(
               // Between list items a paragraph does not fit; ProseMirror's drop adds an item there.
               if (!$target.parent.canReplaceWith(index, index, paragraph)) return false;
               view.focus();
-              return insertClipboardText(view, readPastedComposerClipboard(data, literalText), pos);
+              return insertClipboardTextStable(
+                view,
+                readPastedComposerClipboard(data, literalText),
+                pos,
+              );
             }
           }
           view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos)));
           // Handling the drop skips ProseMirror's own focus call.
           view.focus();
-          return insertClipboardText(
+          return insertClipboardTextStable(
             view,
             readPastedComposerClipboard(data, literalText || isInCode(view)),
           );
         },
-      },
+      })),
       onUpdate: ({ editor: updated, transaction }) => {
         // Undo can restore a chip for a skill or model the environment no longer offers.
         if (!literalText && isHistoryTransaction(transaction)) {
@@ -1769,11 +1786,13 @@ function ComposerPromptEditorTiptapInner(
     }
   }, [disabled, editor]);
 
+  const imeIdleTick = useComposerImeIdleTick(editor);
+
   // Push attributes before layout measurements; Tiptap updates them later in a passive effect.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes DOM attributes into the ProseMirror view before layout measurements read them
   useLayoutEffect(() => {
     if (!editor?.isInitialized) return;
-    editor.view.setProps({ attributes: editorAttributes });
+    syncComposerEditorAttributes(editor.view, editorAttributes);
   }, [editor, editorAttributes]);
 
   const readSnapshot = () => {
@@ -1847,11 +1866,16 @@ function ComposerPromptEditorTiptapInner(
     hasAppliedControlledSelectionRef.current = true;
     const normalizedCursor = clampEditorCursor(value, cursor);
     const previousSnapshot = snapshotRef.current;
+    const needsSync =
+      initialSelection ||
+      previousSnapshot.value !== value ||
+      previousSnapshot.cursor !== normalizedCursor;
     if (
-      !initialSelection &&
-      previousSnapshot.value === value &&
-      previousSnapshot.cursor === normalizedCursor
+      shouldDeferComposerImeControlledSync(editor.view, imeIdleTick, { draftChanged, needsSync })
     ) {
+      return;
+    }
+    if (!needsSync) {
       return;
     }
     const normalizedExpandedCursor = initialSelection
@@ -1957,6 +1981,7 @@ function ComposerPromptEditorTiptapInner(
     draftKey,
     editor,
     expandEditorCursor,
+    imeIdleTick,
     initialExpandedCursor,
     literalText,
     richText,
@@ -1981,13 +2006,14 @@ function ComposerPromptEditorTiptapInner(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- replaces skill and model chip nodes in the Tiptap document when the provider skill or model list loads or changes
   useEffect(() => {
     if (!editor || literalText) return;
+    if (shouldDeferComposerImeSync(editor.view, imeIdleTick)) return;
     const replacements = skillChipReplacements(
       editor.state.doc,
       (name) => composerSkillMeta(skills, name),
       (instanceId, model) => modelKeys.has(modelMentionKey(instanceId, model)),
     );
     if (replacements.length > 0) replaceSkillChips(editor, replacements);
-  }, [editor, literalText, modelKeys, skills]);
+  }, [editor, imeIdleTick, literalText, modelKeys, skills]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the mounted editor's visible text anchored while its DOM width changes
   useLayoutEffect(() => {

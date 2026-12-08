@@ -1803,6 +1803,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const updateTrigger = textChanged ? setComposerTrigger : followComposerCaret;
     if (activePendingProgress?.activeQuestion && pendingUserInputs.length > 0) {
       if (activePendingProgress.activeQuestion.allowCustomAnswer === false) return;
+      promptRef.current = nextPrompt;
       setComposerCursor(nextCursor);
       updateTrigger(trigger);
       onChangeActivePendingUserInputCustomAnswer(
