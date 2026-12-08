@@ -5,6 +5,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
+import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import {
   ExternalLinkIcon,
   FileTextIcon,
@@ -135,7 +136,7 @@ export function ThreadDetailsQuickOpen(props: {
           links: [] as ReadonlyArray<ProjectQuickOpenLink>,
           extraFields: null,
         }
-      : parseProjectLinksFile(linksQuery.data?.contents ?? null);
+      : parseProjectLinksFile(linksQuery.data?.contents ?? null, { cwd });
   const pinnedLinks = linksEnabled ? parsedFile.links : [];
   const initialReadPending =
     linksEnabled && linksQuery.isPending && linksQuery.data === null && linksQuery.error === null;
@@ -173,9 +174,11 @@ export function ThreadDetailsQuickOpen(props: {
     store.setThreadPanelOpen(threadRef, "popover", false);
   };
 
-  const openProjectFile = (relativePath: string) => {
+  const openProjectFile = (targetPath: string) => {
     const store = useRightPanelStore.getState();
-    store.openFile(threadRef, relativePath);
+    const resolvedPath =
+      cwd !== null ? (workspaceRelativeFilePath(targetPath, cwd) ?? targetPath) : targetPath;
+    store.openFile(threadRef, resolvedPath);
     dockFloatingPreviewInPanel(rightPanelHostRef(threadRef));
     store.setThreadPanelOpen(threadRef, "popover", false);
   };
@@ -250,10 +253,14 @@ export function ThreadDetailsQuickOpen(props: {
   const handleAddSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (isSaving || parsedFile.status === "invalid") return;
-    const next = appendProjectQuickOpenLink(pinnedLinks, {
-      target: targetInput,
-      label: labelInput,
-    });
+    const next = appendProjectQuickOpenLink(
+      pinnedLinks,
+      {
+        target: targetInput,
+        label: labelInput,
+      },
+      { cwd },
+    );
     if (!next.ok) {
       setFormError(copy.validationError(next.reason));
       return;

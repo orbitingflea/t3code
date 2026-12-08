@@ -489,7 +489,7 @@ it("adds, validates, and removes pinned links by writing .t3/links.json", async 
   await page.getByRole("button", { name: "Save" }).click();
   await expect
     .element(page.getByRole("alert"))
-    .toHaveTextContent("Only project paths, /paths, or http(s) URLs are allowed.");
+    .toHaveTextContent("Only file paths, /paths, or http(s) URLs are allowed.");
   expect(state.writeCalls).toHaveLength(0);
 
   // Saves a valid project file link with derived label when label is omitted.

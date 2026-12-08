@@ -114,7 +114,27 @@ describe("project quick-open links logic", () => {
       ok: false,
       reason: "invalid_path",
     });
-    expect(classifyProjectQuickOpenLinkTarget("~/notes.md")).toEqual({
+    expect(classifyProjectQuickOpenLinkTarget("~")).toEqual({
+      ok: false,
+      reason: "invalid_path",
+    });
+    expect(classifyProjectQuickOpenLinkTarget("~/")).toEqual({
+      ok: false,
+      reason: "invalid_path",
+    });
+    expect(classifyProjectQuickOpenLinkTarget("~alice/notes.md")).toEqual({
+      ok: false,
+      reason: "invalid_path",
+    });
+    expect(classifyProjectQuickOpenLinkTarget("~/../secret.txt")).toEqual({
+      ok: false,
+      reason: "invalid_path",
+    });
+    expect(classifyProjectQuickOpenLinkTarget("/home/user/../etc/passwd")).toEqual({
+      ok: false,
+      reason: "invalid_path",
+    });
+    expect(classifyProjectQuickOpenLinkTarget("C:\\Users\\..\\Windows")).toEqual({
       ok: false,
       reason: "invalid_path",
     });
@@ -309,5 +329,39 @@ describe("project quick-open links logic", () => {
         target: url,
       });
     }
+
+    // Paths inside a custom cwd root classify as files and preserve explicit kind on serialize.
+    const customCwd = appendProjectQuickOpenLink(
+      [],
+      { target: "/custom/project/notes" },
+      { cwd: "/custom/project" },
+    );
+    expect(customCwd).toEqual({
+      ok: true,
+      link: { label: "notes", target: "/custom/project/notes", kind: "file" },
+      links: [{ label: "notes", target: "/custom/project/notes", kind: "file" }],
+    });
+    if (customCwd.ok) {
+      const roundTripped = parseProjectLinksFile(serializeProjectLinksFile(customCwd.links));
+      expect(roundTripped.links).toEqual(customCwd.links);
+    }
+
+    // Explicit path/url/kind fields in .t3/links.json disambiguate non-standard leading-slash targets.
+    const disambiguated = parseProjectLinksFile(
+      JSON.stringify({
+        links: [
+          { label: "Custom file", path: "/data/notes.md" },
+          { label: "Home web app", url: "/home/dashboard" },
+          { label: "Invalid mismatch", path: "README.md", kind: "url" },
+        ],
+      }),
+    );
+    expect(disambiguated.links).toEqual([
+      { label: "Custom file", target: "/data/notes.md", kind: "file" },
+      { label: "Home web app", target: "/home/dashboard", kind: "url" },
+    ]);
+    expect(parseProjectLinksFile(serializeProjectLinksFile(disambiguated.links)).links).toEqual(
+      disambiguated.links,
+    );
   });
 });
