@@ -575,7 +575,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         ),
       orchestrationAdapter,
       textGeneration,
-      consumeResetCredit,
+      ...(isLaunchHookEnabled(processEnv) ? {} : { consumeResetCredit }),
     } satisfies ProviderInstance;
   }),
 };

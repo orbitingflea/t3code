@@ -460,7 +460,7 @@ export const CodexDriver: ProviderDriver<
       enabled,
       snapshot,
       snapshotForCwd,
-      consumeResetCredit,
+      ...(launchHookEnabled ? {} : { consumeResetCredit }),
       orchestrationAdapter,
       textGeneration,
     } satisfies ProviderInstance;
