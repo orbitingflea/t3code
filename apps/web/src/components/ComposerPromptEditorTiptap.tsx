@@ -73,11 +73,13 @@ import {
 import { useStableCallback } from "~/hooks/useStableCallback";
 import {
   ComposerImeCompositionExtension,
+  finalizeComposerImeComposition,
   shouldDeferComposerImeControlledSync,
   shouldDeferComposerImeSync,
   shouldIgnoreKeyDownDuringIme,
   syncComposerEditorAttributes,
   useComposerImeIdleTick,
+  useStableComposerEditorOptions,
   useStableInitialValue,
 } from "~/fork/composerImeComposition";
 import { preserveReadingPosition } from "~/lib/preserveReadingPosition";
@@ -1261,7 +1263,7 @@ function ComposerPromptEditorTiptapInner(
   const capturedPastes = useRef(new WeakMap<ClipboardEvent, PastedComposerClipboard>());
 
   /** `newLineAt` inserts on a fresh line created at that block boundary, in the same undo step. */
-  const insertClipboardText = (
+  const insertClipboardTextRaw = (
     view: EditorView,
     paste: PastedComposerClipboard,
     newLineAt?: number,
@@ -1377,22 +1379,24 @@ function ComposerPromptEditorTiptapInner(
     }
     return true;
   };
-  const insertClipboardTextStable = useStableCallback(insertClipboardText);
+  const insertClipboardText = useStableCallback(insertClipboardTextRaw);
+
+  const initialContent = useStableInitialValue(() =>
+    buildDocJson(value, (name) => composerSkillMeta(skills, name), {
+      styling: richText,
+      literalText,
+      isKnownModel: (instanceId, model) => modelKeys.has(modelMentionKey(instanceId, model)),
+    }),
+  );
 
   const editor = useEditor(
-    {
+    useStableComposerEditorOptions({
       extensions: richText ? RICH_TEXT_EXTENSIONS : PLAIN_TEXT_EXTENSIONS,
-      content: useStableInitialValue(() =>
-        buildDocJson(value, (name) => composerSkillMeta(skills, name), {
-          styling: richText,
-          literalText,
-          isKnownModel: (instanceId, model) => modelKeys.has(modelMentionKey(instanceId, model)),
-        }),
-      ),
-      editable: useStableInitialValue(() => !disabled),
+      content: initialContent,
+      editable: !disabled,
       // The composer parses pasted and dropped text itself; paste rules would restyle literal `*`.
       enablePasteRules: false,
-      editorProps: useStableInitialValue(() => ({
+      editorProps: {
         attributes: editorAttributes,
         handleDOMEvents: {
           // Composer commands keep precedence; otherwise true skips the editor's keymaps without
@@ -1682,7 +1686,7 @@ function ComposerPromptEditorTiptapInner(
             captured ?? readPastedComposerClipboard(clipboardData, literalText || isInCode(view));
           if (!captured && clipboardData.files.length > 0 && !paste.context?.records.length)
             return false;
-          if (!insertClipboardTextStable(view, paste)) return false;
+          if (!insertClipboardText(view, paste)) return false;
           event.preventDefault();
           return true;
         },
@@ -1707,22 +1711,18 @@ function ComposerPromptEditorTiptapInner(
               // Between list items a paragraph does not fit; ProseMirror's drop adds an item there.
               if (!$target.parent.canReplaceWith(index, index, paragraph)) return false;
               view.focus();
-              return insertClipboardTextStable(
-                view,
-                readPastedComposerClipboard(data, literalText),
-                pos,
-              );
+              return insertClipboardText(view, readPastedComposerClipboard(data, literalText), pos);
             }
           }
           view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos)));
           // Handling the drop skips ProseMirror's own focus call.
           view.focus();
-          return insertClipboardTextStable(
+          return insertClipboardText(
             view,
             readPastedComposerClipboard(data, literalText || isInCode(view)),
           );
         },
-      })),
+      },
       onUpdate: ({ editor: updated, transaction }) => {
         // Undo can restore a chip for a skill or model the environment no longer offers.
         if (!literalText && isHistoryTransaction(transaction)) {
@@ -1741,7 +1741,7 @@ function ComposerPromptEditorTiptapInner(
       onSelectionUpdate: ({ editor: updated, transaction }) => {
         handleEditorChange(updated, transaction);
       },
-    },
+    }),
     [],
   );
 
@@ -1762,6 +1762,7 @@ function ComposerPromptEditorTiptapInner(
   useEffect(() => {
     if (!editor) return;
     if (disabled && editor.isEditable) resumeEditingFocusRef.current = editor.view.hasFocus();
+    if (disabled) finalizeComposerImeComposition(editor.view);
     editor.setEditable(!disabled);
     if (!resumeEditingFocusRef.current) return;
 
@@ -1866,16 +1867,18 @@ function ComposerPromptEditorTiptapInner(
     hasAppliedControlledSelectionRef.current = true;
     const normalizedCursor = clampEditorCursor(value, cursor);
     const previousSnapshot = snapshotRef.current;
-    const needsSync =
-      initialSelection ||
-      previousSnapshot.value !== value ||
-      previousSnapshot.cursor !== normalizedCursor;
     if (
-      shouldDeferComposerImeControlledSync(editor.view, imeIdleTick, { draftChanged, needsSync })
+      !initialSelection &&
+      previousSnapshot.value === value &&
+      previousSnapshot.cursor === normalizedCursor
     ) {
       return;
     }
-    if (!needsSync) {
+    if (
+      shouldDeferComposerImeControlledSync(editor.view, imeIdleTick, {
+        valueChanged: draftChanged || previousSnapshot.value !== value,
+      })
+    ) {
       return;
     }
     const normalizedExpandedCursor = initialSelection
