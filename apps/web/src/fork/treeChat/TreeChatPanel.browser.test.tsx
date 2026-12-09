@@ -4,6 +4,7 @@ import { RegistryContext } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   EnvironmentId,
+  TREE_CHAT_MAX_QUOTE_LENGTH,
   ThreadId,
   TreeNodeId,
   type TreeChatNode,
@@ -20,6 +21,7 @@ const mockState = vi.hoisted(() => ({
   treeChatPanel: true as boolean | undefined,
   snapshot: null as TreeChatSnapshot | null,
   posted: [] as Array<TreeChatPostUserNodeInput>,
+  postFailNext: false,
   nextSeq: 10,
   capabilityAtom: null as Atom.Writable<number> | null,
   snapshotAtom: null as Atom.Writable<number> | null,
@@ -77,6 +79,10 @@ vi.mock(import("./treeChatState"), async (importOriginal) => {
       input: TreeChatPostUserNodeInput,
     ) => {
       mockState.posted.push(input);
+      if (mockState.postFailNext) {
+        mockState.postFailNext = false;
+        return { _tag: "Failure" as const, cause: new Error("Simulated RPC failure") };
+      }
       const seq = mockState.nextSeq;
       mockState.nextSeq = seq + 1;
       const node: TreeChatNode = {
@@ -135,6 +141,7 @@ function setSnapshot(snapshot: TreeChatSnapshot | null) {
 function useTreeChatTestScope(): Disposable {
   const reset = () => {
     mockState.posted = [];
+    mockState.postFailNext = false;
     mockState.nextSeq = 10;
     mockState.snapshot = null;
     bumpCapability(true);
@@ -442,5 +449,551 @@ describe("TreeChatPanel browser behavior", () => {
     expect(panelEl.getAttribute("data-camera-x")).toBe(cameraBefore.x);
     expect(panelEl.getAttribute("data-camera-y")).toBe(cameraBefore.y);
     expect(panelEl.getAttribute("data-camera-zoom")).toBe(cameraBefore.zoom);
+  });
+
+  it("places quote-reply clear of line-1 text, clamps oversized quotes, and keeps draft when clearing quote", async () => {
+    using _scope = useTreeChatTestScope();
+    const oversized = "Q".repeat(TREE_CHAT_MAX_QUOTE_LENGTH + 250);
+    const rootId = TreeNodeId.make("tc-quote-root");
+    setSnapshot({
+      threadId,
+      latestSeq: 1,
+      compactions: [],
+      nodes: [
+        {
+          id: rootId,
+          threadId,
+          parents: [],
+          role: "assistant",
+          text: `收到，右侧 Tree Chat 可以正常联通。\n\n${oversized}`,
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-09T01:00:00.000Z",
+          seq: 1,
+        },
+      ],
+    });
+
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <div style={{ width: "900px", height: "640px", display: "flex" }}>
+          <TreeChatPanel threadRef={threadRef} visible={true} />
+        </div>
+      </RegistryContext.Provider>,
+    );
+
+    const card = screen.container.querySelector<HTMLElement>(`[data-node-id="${rootId}"]`)!;
+    await userEvent.click(card);
+
+    // Select line-1 text inside the card.
+    const firstParagraph = card.querySelector("p")!;
+    const textNode = firstParagraph.firstChild!;
+    let rangeRect!: DOMRect;
+    await act(async () => {
+      const range = document.createRange();
+      range.setStart(textNode, 0);
+      range.setEnd(textNode, (textNode.textContent ?? "").length);
+      rangeRect = range.getBoundingClientRect();
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      card.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    });
+
+    const quoteButton = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLButtonElement>('[data-slot="tree-chat-quote-action"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+
+    // Quote button must not overlap the selected line-1 text vertically.
+    const btnRect = quoteButton.getBoundingClientRect();
+    const overlapsVertically = btnRect.bottom > rangeRect.top + 1 && btnRect.top < rangeRect.bottom - 1;
+    expect(overlapsVertically).toBe(false);
+
+    // Click quote button, type a draft, then click "Clear quote" -> draft must remain intact.
+    await userEvent.click(quoteButton);
+    const input = card.querySelector<HTMLTextAreaElement>('[data-slot="tree-chat-composer-input"]')!;
+    await userEvent.type(input, "Keep this draft text");
+    const clearButton = card.querySelector<HTMLButtonElement>('button[aria-label="Clear quote"]')!;
+    await userEvent.click(clearButton);
+
+    const inputAfterClear = card.querySelector<HTMLTextAreaElement>(
+      '[data-slot="tree-chat-composer-input"]',
+    )!;
+    expect(inputAfterClear.value).toBe("Keep this draft text");
+
+    // Selecting > TREE_CHAT_MAX_QUOTE_LENGTH characters clamps the submitted quote.
+    const secondParagraph = card.querySelectorAll("p")[1]!;
+    const longNode = secondParagraph.firstChild!;
+    await act(async () => {
+      const range = document.createRange();
+      range.setStart(longNode, 0);
+      range.setEnd(longNode, (longNode.textContent ?? "").length);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      card.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    });
+    const longQuoteButton = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLButtonElement>('[data-slot="tree-chat-quote-action"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    await userEvent.click(longQuoteButton);
+    await userEvent.click(
+      card.querySelector<HTMLButtonElement>('[data-slot="tree-chat-composer-submit"]')!,
+    );
+    await vi.waitFor(() => expect(mockState.posted).toHaveLength(1));
+    expect(mockState.posted[0]?.quote?.length).toBeLessThanOrEqual(TREE_CHAT_MAX_QUOTE_LENGTH);
+  });
+
+  it("handles non-passive wheel zoom, yields wheel to scrollable code blocks, and ignores NaN deltas", async () => {
+    using _scope = useTreeChatTestScope();
+    const rootId = TreeNodeId.make("tc-wheel-root");
+    const wideCode = `\`\`\`ts\n${"const veryLongIdentifierName = 1234567890; ".repeat(12)}\n\`\`\``;
+    setSnapshot({
+      threadId,
+      latestSeq: 1,
+      compactions: [],
+      nodes: [
+        {
+          id: rootId,
+          threadId,
+          parents: [],
+          role: "assistant",
+          text: wideCode,
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-09T01:00:00.000Z",
+          seq: 1,
+        },
+      ],
+    });
+
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <div style={{ width: "900px", height: "640px", display: "flex" }}>
+          <TreeChatPanel threadRef={threadRef} visible={true} />
+        </div>
+      </RegistryContext.Provider>,
+    );
+
+    const panelEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-panel"]')!;
+
+    // Ctrl+wheel must call preventDefault() (requires non-passive native wheel listener).
+    const zoomEvent = new WheelEvent("wheel", {
+      bubbles: true,
+      cancelable: true,
+      ctrlKey: true,
+      deltaY: -120,
+      clientX: 400,
+      clientY: 300,
+    });
+    await act(async () => {
+      panelEl.dispatchEvent(zoomEvent);
+    });
+    expect(zoomEvent.defaultPrevented).toBe(true);
+
+    // NaN wheel delta must never poison camera coordinates.
+    const xBeforeNaN = panelEl.getAttribute("data-camera-x");
+    const yBeforeNaN = panelEl.getAttribute("data-camera-y");
+    const zoomBeforeNaN = panelEl.getAttribute("data-camera-zoom");
+    await act(async () => {
+      panelEl.dispatchEvent(
+        new WheelEvent("wheel", {
+          bubbles: true,
+          cancelable: true,
+          deltaX: Number.NaN,
+          deltaY: Number.NaN,
+        }),
+      );
+    });
+    expect(panelEl.getAttribute("data-camera-x")).toBe(xBeforeNaN);
+    expect(panelEl.getAttribute("data-camera-y")).toBe(yBeforeNaN);
+    expect(panelEl.getAttribute("data-camera-zoom")).toBe(zoomBeforeNaN);
+
+    // Horizontal wheel over a scrollable <pre> must not pan the canvas.
+    const preEl = screen.container.querySelector<HTMLElement>("pre");
+    if (preEl && preEl.scrollWidth > preEl.clientWidth) {
+      const xBeforePreWheel = panelEl.getAttribute("data-camera-x");
+      await act(async () => {
+        preEl.dispatchEvent(
+          new WheelEvent("wheel", {
+            bubbles: true,
+            cancelable: true,
+            deltaX: 40,
+            deltaY: 0,
+          }),
+        );
+      });
+      expect(panelEl.getAttribute("data-camera-x")).toBe(xBeforePreWheel);
+    }
+  });
+
+  it("avoids loading empty-composer flash, preserves drafts on RPC failure/unmount, and guards IME Enter", async () => {
+    using _scope = useTreeChatTestScope();
+
+    // While snapshot is null (loading), empty-tree composer must not flash.
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <div style={{ width: "900px", height: "640px", display: "flex" }}>
+          <TreeChatPanel threadRef={threadRef} visible={true} />
+        </div>
+      </RegistryContext.Provider>,
+    );
+    expect(screen.container.querySelector('[data-slot="tree-chat-empty"]')).toBeNull();
+
+    const rootId = TreeNodeId.make("tc-draft-root");
+    await act(async () => {
+      setSnapshot({
+        threadId,
+        latestSeq: 1,
+        compactions: [],
+        nodes: [
+          {
+            id: rootId,
+            threadId,
+            parents: [],
+            role: "user",
+            text: "Original prompt",
+            quote: null,
+            sourceRunId: null,
+            editedFromId: null,
+            createdAt: "2026-12-09T01:00:00.000Z",
+            seq: 1,
+          },
+        ],
+      });
+    });
+
+    const card = screen.container.querySelector<HTMLElement>(`[data-node-id="${rootId}"]`)!;
+    await userEvent.click(card);
+    await userEvent.click(
+      card.querySelector<HTMLButtonElement>('[data-slot="tree-chat-reply-trigger"]')!,
+    );
+    const input = card.querySelector<HTMLTextAreaElement>('[data-slot="tree-chat-composer-input"]')!;
+    await userEvent.type(input, "Important unsent reply");
+
+    // Safari IME Enter (keyCode === 229) must NOT submit.
+    await act(async () => {
+      const imeEvent = new KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+        cancelable: true,
+      });
+      Object.defineProperty(imeEvent, "keyCode", { value: 229 });
+      input.dispatchEvent(imeEvent);
+    });
+    expect(mockState.posted).toHaveLength(0);
+
+    // Failed submit must preserve draft and keep composer open.
+    mockState.postFailNext = true;
+    await userEvent.click(
+      card.querySelector<HTMLButtonElement>('[data-slot="tree-chat-composer-submit"]')!,
+    );
+    await vi.waitFor(() => expect(mockState.posted).toHaveLength(1));
+    const inputAfterFailure = card.querySelector<HTMLTextAreaElement>(
+      '[data-slot="tree-chat-composer-input"]',
+    );
+    expect(inputAfterFailure).not.toBeNull();
+    expect(inputAfterFailure?.value).toBe("Important unsent reply");
+
+    // Pan canvas, unmount TreeChatPanel, and remount -> camera and draft survive.
+    const panelEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-panel"]')!;
+    await act(async () => {
+      panelEl.dispatchEvent(
+        new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaX: 60, deltaY: 40 }),
+      );
+    });
+    const savedCameraX = panelEl.getAttribute("data-camera-x");
+    const savedCameraY = panelEl.getAttribute("data-camera-y");
+
+    await screen.rerender(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <div style={{ width: "900px", height: "640px", display: "flex" }} />
+      </RegistryContext.Provider>,
+    );
+    await screen.rerender(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <div style={{ width: "900px", height: "640px", display: "flex" }}>
+          <TreeChatPanel threadRef={threadRef} visible={true} />
+        </div>
+      </RegistryContext.Provider>,
+    );
+
+    const remountedPanel = screen.container.querySelector<HTMLElement>(
+      '[data-slot="tree-chat-panel"]',
+    )!;
+    expect(remountedPanel.getAttribute("data-camera-x")).toBe(savedCameraX);
+    expect(remountedPanel.getAttribute("data-camera-y")).toBe(savedCameraY);
+    const remountedInput = screen.container.querySelector<HTMLTextAreaElement>(
+      '[data-slot="tree-chat-composer-input"]',
+    );
+    expect(remountedInput?.value).toBe("Important unsent reply");
+  });
+
+  it("contains wide tables, caps expanded card height, hides unfocused action bars, and renders left speaker avatars", async () => {
+    using _scope = useTreeChatTestScope();
+    const tableId = TreeNodeId.make("tc-table");
+    const hugeId = TreeNodeId.make("tc-huge");
+    const wideTable = [
+      "| ColumnAlpha | ColumnBravo | ColumnCharlie | ColumnDelta | ColumnEcho | ColumnFoxtrot |",
+      "| --- | --- | --- | --- | --- | --- |",
+      "| Value123456 | Value234567 | Value345678 | Value456789 | Value567890 | Value678901 |",
+    ].join("\n");
+    const hugeText = Array.from(
+      { length: 80 },
+      (_, index) => `Paragraph ${index + 1}: Long detailed explanation block for stress testing.`,
+    ).join("\n\n");
+
+    setSnapshot({
+      threadId,
+      latestSeq: 2,
+      compactions: [],
+      nodes: [
+        {
+          id: tableId,
+          threadId,
+          parents: [],
+          role: "user",
+          text: wideTable,
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-09T01:00:00.000Z",
+          seq: 1,
+        },
+        {
+          id: hugeId,
+          threadId,
+          parents: [tableId],
+          role: "assistant",
+          text: hugeText,
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-09T01:00:05.000Z",
+          seq: 2,
+        },
+      ],
+    });
+
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <div style={{ width: "900px", height: "640px", display: "flex" }}>
+          <TreeChatPanel threadRef={threadRef} visible={true} />
+        </div>
+      </RegistryContext.Provider>,
+    );
+
+    const tableCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${tableId}"]`)!;
+    const hugeCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${hugeId}"]`)!;
+
+    // Left circular speaker avatar sits inside each card to the left of the body.
+    const avatar = tableCard.querySelector<HTMLElement>('[data-slot="tree-chat-card-avatar"]');
+    const body = tableCard.querySelector<HTMLElement>('[data-slot="tree-chat-card-body"]')!;
+    expect(avatar).not.toBeNull();
+    expect(avatar!.getBoundingClientRect().right).toBeLessThanOrEqual(
+      body.getBoundingClientRect().left + 1,
+    );
+
+    // Unfocused cards do not render hidden action bar buttons.
+    expect(tableCard.querySelector('[data-slot="tree-chat-reply-trigger"]')).toBeNull();
+
+    // Wide table must stay within the card's right boundary.
+    const tableContainer = tableCard.querySelector<HTMLElement>(".chat-markdown-table-container");
+    expect(tableContainer).not.toBeNull();
+    expect(tableContainer!.getBoundingClientRect().right).toBeLessThanOrEqual(
+      tableCard.getBoundingClientRect().right + 1,
+    );
+
+    // Expanding a huge card caps body height with inner scrolling.
+    await userEvent.click(hugeCard);
+    const hugeBody = hugeCard.querySelector<HTMLElement>('[data-slot="tree-chat-card-body"]')!;
+    expect(hugeBody.getBoundingClientRect().height).toBeLessThanOrEqual(500);
+    expect(hugeBody.scrollHeight).toBeGreaterThan(hugeBody.clientHeight);
+  });
+
+  it("re-centers after width-0 mount, prevents focus scroll, supports touch pan on cards, and has recenter button", async () => {
+    using _scope = useTreeChatTestScope();
+    const rootId = TreeNodeId.make("tc-zero-root");
+    setSnapshot({
+      threadId,
+      latestSeq: 1,
+      compactions: [],
+      nodes: [
+        {
+          id: rootId,
+          threadId,
+          parents: [],
+          role: "assistant",
+          text: "Card mounted while hidden at zero width",
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-09T01:00:00.000Z",
+          seq: 1,
+        },
+      ],
+    });
+
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <div data-testid="shell" style={{ width: "0px", height: "640px", display: "flex" }}>
+          <TreeChatPanel threadRef={threadRef} visible={true} />
+        </div>
+      </RegistryContext.Provider>,
+    );
+
+    const panelEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-panel"]')!;
+    expect(panelEl.getAttribute("data-camera-x")).toBe("0");
+
+    // Expand container from 0px to 800px -> ResizeObserver centers the tree.
+    const shell = screen.container.querySelector<HTMLElement>('[data-testid="shell"]')!;
+    shell.style.width = "800px";
+    await vi.waitFor(() => {
+      expect(Number(panelEl.getAttribute("data-camera-x"))).not.toBe(0);
+    });
+    const centeredX = panelEl.getAttribute("data-camera-x");
+
+    // Touch pan starting on a card must move camera without throwing.
+    const card = screen.container.querySelector<HTMLElement>(`[data-node-id="${rootId}"]`)!;
+    await act(async () => {
+      card.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          pointerId: 7,
+          pointerType: "touch",
+          button: 0,
+          clientX: 300,
+          clientY: 120,
+        }),
+      );
+      panelEl.dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          pointerId: 7,
+          pointerType: "touch",
+          clientX: 420,
+          clientY: 180,
+        }),
+      );
+      panelEl.dispatchEvent(
+        new PointerEvent("pointerup", {
+          bubbles: true,
+          pointerId: 7,
+          pointerType: "touch",
+          clientX: 420,
+          clientY: 180,
+        }),
+      );
+    });
+    expect(panelEl.getAttribute("data-camera-x")).not.toBe(centeredX);
+
+    // Recenter button brings camera back to centeredX.
+    const recenterButton = screen.container.querySelector<HTMLButtonElement>(
+      '[data-slot="tree-chat-recenter-trigger"]',
+    );
+    expect(recenterButton).not.toBeNull();
+    await userEvent.click(recenterButton!);
+    await vi.waitFor(() => {
+      expect(panelEl.getAttribute("data-camera-x")).toBe(centeredX);
+    });
+
+    // Focusing an inline composer never scrolls the viewport container.
+    await userEvent.click(card);
+    await userEvent.click(
+      card.querySelector<HTMLButtonElement>('[data-slot="tree-chat-reply-trigger"]')!,
+    );
+    expect(panelEl.scrollTop).toBe(0);
+    expect(panelEl.scrollLeft).toBe(0);
+  });
+
+  it("seeds tab unread dot on unvisited thread and keeps per-card unread dot visible on avatar until focused", async () => {
+    using _scope = useTreeChatTestScope();
+    const rootId = TreeNodeId.make("tc-unread-root");
+    const replyId = TreeNodeId.make("tc-unread-reply");
+    setSnapshot({
+      threadId,
+      latestSeq: 1,
+      compactions: [],
+      nodes: [
+        {
+          id: rootId,
+          threadId,
+          parents: [],
+          role: "user",
+          text: "First question",
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-09T01:00:00.000Z",
+          seq: 1,
+        },
+      ],
+    });
+
+    // Mount ONLY TreeChatTabIcon (TreeChatPanel unmounted, simulating an unvisited thread).
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <div className="relative inline-flex" data-testid="tab-icon">
+          <TreeChatTabIcon threadRef={threadRef} />
+        </div>
+      </RegistryContext.Provider>,
+    );
+    expect(screen.container.querySelector('[data-slot="tree-chat-tab-unread"]')).toBeNull();
+
+    // New assistant card arrives while TreeChatPanel is still unmounted -> tab dot MUST appear.
+    await act(async () => {
+      setSnapshot({
+        threadId,
+        latestSeq: 2,
+        compactions: [],
+        nodes: [
+          ...mockState.snapshot!.nodes,
+          {
+            id: replyId,
+            threadId,
+            parents: [rootId],
+            role: "assistant",
+            text: "这是一条新的中文回复，用于测试未读红点不遮挡文字。",
+            quote: null,
+            sourceRunId: null,
+            editedFromId: null,
+            createdAt: "2026-12-09T01:00:05.000Z",
+            seq: 2,
+          },
+        ],
+      });
+    });
+
+    await vi.waitFor(() => {
+      expect(screen.container.querySelector('[data-slot="tree-chat-tab-unread"]')).not.toBeNull();
+    });
+
+    // Now open TreeChatPanel -> tab dot clears, per-card dot stays visible on the avatar corner until focused.
+    await screen.rerender(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <div style={{ width: "800px", height: "500px", display: "flex", flexDirection: "column" }}>
+          <div className="relative inline-flex" data-testid="tab-icon">
+            <TreeChatTabIcon threadRef={threadRef} />
+          </div>
+          <TreeChatPanel threadRef={threadRef} visible={true} />
+        </div>
+      </RegistryContext.Provider>,
+    );
+
+    const replyCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${replyId}"]`)!;
+    const cardDot = replyCard.querySelector<HTMLElement>('[data-slot="tree-chat-card-unread"]');
+    const cardAvatar = replyCard.querySelector<HTMLElement>('[data-slot="tree-chat-card-avatar"]');
+    expect(cardDot).not.toBeNull();
+    expect(cardAvatar?.contains(cardDot)).toBe(true);
+
+    // Focusing the unread card clears its per-card dot.
+    await userEvent.click(replyCard);
+    expect(replyCard.querySelector('[data-slot="tree-chat-card-unread"]')).toBeNull();
   });
 });

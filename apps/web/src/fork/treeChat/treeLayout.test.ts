@@ -123,4 +123,112 @@ describe("computeTreeLayout", () => {
     // Second root tree sits cleanly to the right of the first root tree.
     expect(r2.x).toBeGreaterThan(c2.x + TREE_CARD_WIDTH);
   });
+
+  it("handles deep chains iteratively without stack overflow and deduplicates repeated parents", () => {
+    const depth = 5_000;
+    const chain: Array<TreeChatNode> = [];
+    for (let index = 0; index < depth; index += 1) {
+      chain.push(
+        makeNode(`n-${index}`, index + 1, {
+          parents: index === 0 ? [] : [`n-${index - 1}`, `n-${index - 1}`],
+          role: index % 2 === 0 ? "user" : "assistant",
+        }),
+      );
+    }
+
+    const layout = computeTreeLayout(chain);
+    expect(layout.nodes).toHaveLength(depth);
+    expect(layout.edges).toHaveLength(depth - 1);
+    const uniqueEdgeIds = new Set(layout.edges.map((edge) => edge.id));
+    expect(uniqueEdgeIds.size).toBe(layout.edges.length);
+  });
+
+  it("routes multi-parent merge edges around unrelated intermediate cards", () => {
+    const nodes = [
+      makeNode("root", 1, { role: "user" }),
+      makeNode("left", 2, { parents: ["root"] }),
+      makeNode("middle", 3, { parents: ["root"] }),
+      makeNode("right", 4, { parents: ["root"] }),
+      makeNode("left-child", 5, { parents: ["left"], role: "user" }),
+      makeNode("middle-child", 6, { parents: ["middle"], role: "user" }),
+      makeNode("merge", 7, { parents: ["left-child", "right"] }),
+    ];
+
+    const layout = computeTreeLayout(nodes, {
+      root: 100,
+      left: 120,
+      middle: 120,
+      right: 120,
+      "left-child": 140,
+      "middle-child": 140,
+      merge: 120,
+    });
+    assertNoOverlaps(layout);
+
+    const middleChild = layout.nodeById.get(TreeNodeId.make("middle-child"))!;
+    const rightEdge = layout.edges.find(
+      (edge) => edge.fromId === TreeNodeId.make("right") && edge.toId === TreeNodeId.make("merge"),
+    )!;
+    expect(rightEdge).toBeDefined();
+
+    // Sample points along the SVG path commands and verify none cut through the middle-child box.
+    const tokens = rightEdge.path.match(/[MLCQ]|-?\d+(?:\.\d+)?/g) ?? [];
+    const points: Array<{ readonly x: number; readonly y: number }> = [];
+    let current = { x: 0, y: 0 };
+    for (let i = 0; i < tokens.length; ) {
+      const cmd = tokens[i]!;
+      i += 1;
+      if (cmd === "M" || cmd === "L") {
+        const x = Number(tokens[i++]);
+        const y = Number(tokens[i++]);
+        if (cmd === "L") {
+          for (let step = 1; step <= 16; step += 1) {
+            const t = step / 16;
+            points.push({ x: current.x + (x - current.x) * t, y: current.y + (y - current.y) * t });
+          }
+        }
+        current = { x, y };
+        points.push(current);
+      } else if (cmd === "C") {
+        const x1 = Number(tokens[i++]);
+        const y1 = Number(tokens[i++]);
+        const x2 = Number(tokens[i++]);
+        const y2 = Number(tokens[i++]);
+        const x3 = Number(tokens[i++]);
+        const y3 = Number(tokens[i++]);
+        for (let step = 1; step <= 24; step += 1) {
+          const t = step / 24;
+          const mt = 1 - t;
+          points.push({
+            x: mt * mt * mt * current.x + 3 * mt * mt * t * x1 + 3 * mt * t * t * x2 + t * t * t * x3,
+            y: mt * mt * mt * current.y + 3 * mt * mt * t * y1 + 3 * mt * t * t * y2 + t * t * t * y3,
+          });
+        }
+        current = { x: x3, y: y3 };
+      } else if (cmd === "Q") {
+        const x1 = Number(tokens[i++]);
+        const y1 = Number(tokens[i++]);
+        const x2 = Number(tokens[i++]);
+        const y2 = Number(tokens[i++]);
+        for (let step = 1; step <= 16; step += 1) {
+          const t = step / 16;
+          const mt = 1 - t;
+          points.push({
+            x: mt * mt * current.x + 2 * mt * t * x1 + t * t * x2,
+            y: mt * mt * current.y + 2 * mt * t * y1 + t * t * y2,
+          });
+        }
+        current = { x: x2, y: y2 };
+      }
+    }
+
+    const hitsMiddleChild = points.some(
+      (pt) =>
+        pt.x > middleChild.x + 2 &&
+        pt.x < middleChild.x + middleChild.width - 2 &&
+        pt.y > middleChild.y + 2 &&
+        pt.y < middleChild.y + middleChild.height - 2,
+    );
+    expect(hitsMiddleChild).toBe(false);
+  });
 });
