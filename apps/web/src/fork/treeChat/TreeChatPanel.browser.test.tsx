@@ -168,6 +168,40 @@ function ModeActionsProbe() {
   );
 }
 
+function dragPanCanvas(panelEl: HTMLElement, dx: number, dy: number, pointerId = 11) {
+  const startX = 20;
+  const startY = 20;
+  panelEl.dispatchEvent(
+    new PointerEvent("pointerdown", {
+      bubbles: true,
+      pointerId,
+      pointerType: "mouse",
+      button: 0,
+      clientX: startX,
+      clientY: startY,
+    }),
+  );
+  panelEl.dispatchEvent(
+    new PointerEvent("pointermove", {
+      bubbles: true,
+      pointerId,
+      pointerType: "mouse",
+      clientX: startX + dx,
+      clientY: startY + dy,
+    }),
+  );
+  panelEl.dispatchEvent(
+    new PointerEvent("pointerup", {
+      bubbles: true,
+      pointerId,
+      pointerType: "mouse",
+      button: 0,
+      clientX: startX + dx,
+      clientY: startY + dy,
+    }),
+  );
+}
+
 describe("TreeChatPanel browser behavior", () => {
   it("hides Tree from + menu and sanitizes persisted right-panel/closed-view state when disabled", async () => {
     using _scope = useTreeChatTestScope();
@@ -555,9 +589,18 @@ describe("TreeChatPanel browser behavior", () => {
     expect(mockState.posted[0]?.quote?.length).toBeLessThanOrEqual(TREE_CHAT_MAX_QUOTE_LENGTH);
   });
 
-  it("handles non-passive wheel zoom, yields wheel to scrollable code blocks, and ignores NaN deltas", async () => {
+  it("zooms around cursor on plain and Ctrl/Cmd wheel, yields to scrollable descendants, and ignores NaN deltas", async () => {
     using _scope = useTreeChatTestScope();
     const rootId = TreeNodeId.make("tc-wheel-root");
+    const longParagraphs = Array.from(
+      { length: 45 },
+      (_, index) => `Paragraph ${index + 1}: Scrollable expanded body content for wheel checks.`,
+    ).join("\n\n");
+    const wideTable = [
+      "| ColumnAlpha | ColumnBravo | ColumnCharlie | ColumnDelta | ColumnEcho | ColumnFoxtrot |",
+      "| --- | --- | --- | --- | --- | --- |",
+      "| Value123456 | Value234567 | Value345678 | Value456789 | Value567890 | Value678901 |",
+    ].join("\n");
     const wideCode = `\`\`\`ts\n${"const veryLongIdentifierName = 1234567890; ".repeat(12)}\n\`\`\``;
     setSnapshot({
       threadId,
@@ -569,7 +612,7 @@ describe("TreeChatPanel browser behavior", () => {
           threadId,
           parents: [],
           role: "assistant",
-          text: wideCode,
+          text: `${wideCode}\n\n${wideTable}\n\n${longParagraphs}`,
           quote: null,
           sourceRunId: null,
           editedFromId: null,
@@ -588,20 +631,86 @@ describe("TreeChatPanel browser behavior", () => {
     );
 
     const panelEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-panel"]')!;
+    const cardEl = screen.container.querySelector<HTMLElement>(`[data-node-id="${rootId}"]`)!;
+    const rect = panelEl.getBoundingClientRect();
 
-    // Ctrl+wheel must call preventDefault() (requires non-passive native wheel listener).
-    const zoomEvent = new WheelEvent("wheel", {
+    // Plain mouse wheel on empty canvas zooms in around cursor without Ctrl/Cmd.
+    const xBeforePlain = Number(panelEl.getAttribute("data-camera-x"));
+    const yBeforePlain = Number(panelEl.getAttribute("data-camera-y"));
+    const zoomBeforePlain = Number(panelEl.getAttribute("data-camera-zoom"));
+    const cursorClientX = rect.left + 260;
+    const cursorClientY = rect.top + 180;
+    const cursorX = cursorClientX - rect.left;
+    const cursorY = cursorClientY - rect.top;
+    const anchorWorldX = (cursorX - xBeforePlain) / zoomBeforePlain;
+    const anchorWorldY = (cursorY - yBeforePlain) / zoomBeforePlain;
+
+    const plainZoomIn = new WheelEvent("wheel", {
+      bubbles: true,
+      cancelable: true,
+      deltaY: -120,
+      clientX: cursorClientX,
+      clientY: cursorClientY,
+    });
+    await act(async () => {
+      panelEl.dispatchEvent(plainZoomIn);
+    });
+    expect(plainZoomIn.defaultPrevented).toBe(true);
+    const zoomAfterPlainIn = Number(panelEl.getAttribute("data-camera-zoom"));
+    const xAfterPlainIn = Number(panelEl.getAttribute("data-camera-x"));
+    const yAfterPlainIn = Number(panelEl.getAttribute("data-camera-y"));
+    expect(zoomAfterPlainIn).toBeGreaterThan(zoomBeforePlain);
+    expect(Math.abs(anchorWorldX * zoomAfterPlainIn + xAfterPlainIn - cursorX)).toBeLessThanOrEqual(
+      3,
+    );
+    expect(Math.abs(anchorWorldY * zoomAfterPlainIn + yAfterPlainIn - cursorY)).toBeLessThanOrEqual(
+      3,
+    );
+
+    // Plain mouse wheel down zooms out.
+    const plainZoomOut = new WheelEvent("wheel", {
+      bubbles: true,
+      cancelable: true,
+      deltaY: 160,
+      clientX: cursorClientX,
+      clientY: cursorClientY,
+    });
+    await act(async () => {
+      panelEl.dispatchEvent(plainZoomOut);
+    });
+    expect(plainZoomOut.defaultPrevented).toBe(true);
+    expect(Number(panelEl.getAttribute("data-camera-zoom"))).toBeLessThan(zoomAfterPlainIn);
+
+    // Ctrl+wheel and Cmd+wheel still zoom and call preventDefault().
+    const zoomBeforeCtrl = Number(panelEl.getAttribute("data-camera-zoom"));
+    const ctrlZoomEvent = new WheelEvent("wheel", {
       bubbles: true,
       cancelable: true,
       ctrlKey: true,
       deltaY: -120,
-      clientX: 400,
-      clientY: 300,
+      clientX: rect.left + 400,
+      clientY: rect.top + 300,
     });
     await act(async () => {
-      panelEl.dispatchEvent(zoomEvent);
+      panelEl.dispatchEvent(ctrlZoomEvent);
     });
-    expect(zoomEvent.defaultPrevented).toBe(true);
+    expect(ctrlZoomEvent.defaultPrevented).toBe(true);
+    const zoomAfterCtrl = Number(panelEl.getAttribute("data-camera-zoom"));
+    expect(zoomAfterCtrl).toBeGreaterThan(zoomBeforeCtrl);
+
+    const metaZoomEvent = new WheelEvent("wheel", {
+      bubbles: true,
+      cancelable: true,
+      metaKey: true,
+      deltaY: 120,
+      clientX: rect.left + 400,
+      clientY: rect.top + 300,
+    });
+    await act(async () => {
+      panelEl.dispatchEvent(metaZoomEvent);
+    });
+    expect(metaZoomEvent.defaultPrevented).toBe(true);
+    expect(Number(panelEl.getAttribute("data-camera-zoom"))).toBeLessThan(zoomAfterCtrl);
 
     // NaN wheel delta must never poison camera coordinates.
     const xBeforeNaN = panelEl.getAttribute("data-camera-x");
@@ -617,21 +726,202 @@ describe("TreeChatPanel browser behavior", () => {
     expect(panelEl.getAttribute("data-camera-y")).toBe(yBeforeNaN);
     expect(panelEl.getAttribute("data-camera-zoom")).toBe(zoomBeforeNaN);
 
-    // Horizontal wheel over a scrollable <pre> must not pan the canvas.
-    const preEl = screen.container.querySelector<HTMLElement>("pre");
-    if (preEl && preEl.scrollWidth > preEl.clientWidth) {
-      const xBeforePreWheel = panelEl.getAttribute("data-camera-x");
-      await act(async () => {
-        preEl.dispatchEvent(
-          new WheelEvent("wheel", {
-            bubbles: true,
-            cancelable: true,
-            deltaX: 40,
-            deltaY: 0,
-          }),
-        );
-      });
-      expect(panelEl.getAttribute("data-camera-x")).toBe(xBeforePreWheel);
+    // Expand card so its body becomes scrollable.
+    await userEvent.click(cardEl);
+    const bodyEl = cardEl.querySelector<HTMLElement>('[data-slot="tree-chat-card-body"]')!;
+    expect(bodyEl.scrollHeight).toBeGreaterThan(bodyEl.clientHeight + 1);
+
+    // Vertical wheel down over a scrollable expanded card body yields to native scroll (no zoom).
+    bodyEl.scrollTop = 0;
+    const zoomBeforeBodyDown = panelEl.getAttribute("data-camera-zoom");
+    const bodyScrollDown = new WheelEvent("wheel", {
+      bubbles: true,
+      cancelable: true,
+      deltaY: 120,
+      clientX: rect.left + 450,
+      clientY: rect.top + 200,
+    });
+    await act(async () => {
+      bodyEl.dispatchEvent(bodyScrollDown);
+    });
+    expect(bodyScrollDown.defaultPrevented).toBe(false);
+    expect(panelEl.getAttribute("data-camera-zoom")).toBe(zoomBeforeBodyDown);
+
+    // At top of expanded body (scrollTop === 0), wheel UP cannot scroll body -> zooms canvas instead.
+    const bodyTopZoomIn = new WheelEvent("wheel", {
+      bubbles: true,
+      cancelable: true,
+      deltaY: -120,
+      clientX: rect.left + 450,
+      clientY: rect.top + 200,
+    });
+    await act(async () => {
+      bodyEl.dispatchEvent(bodyTopZoomIn);
+    });
+    expect(bodyTopZoomIn.defaultPrevented).toBe(true);
+    expect(Number(panelEl.getAttribute("data-camera-zoom"))).toBeGreaterThan(
+      Number(zoomBeforeBodyDown),
+    );
+
+    // Ctrl+wheel over a scrollable expanded card body still zooms canvas (overrides descendant).
+    const zoomBeforeCtrlBody = Number(panelEl.getAttribute("data-camera-zoom"));
+    const ctrlBodyZoom = new WheelEvent("wheel", {
+      bubbles: true,
+      cancelable: true,
+      ctrlKey: true,
+      deltaY: 120,
+      clientX: rect.left + 450,
+      clientY: rect.top + 200,
+    });
+    await act(async () => {
+      bodyEl.dispatchEvent(ctrlBodyZoom);
+    });
+    expect(ctrlBodyZoom.defaultPrevented).toBe(true);
+    expect(Number(panelEl.getAttribute("data-camera-zoom"))).toBeLessThan(zoomBeforeCtrlBody);
+
+    // Horizontal wheel over a scrollable table viewport yields to horizontal scroll (no preventDefault).
+    const tableViewport = cardEl.querySelector<HTMLElement>(
+      '.chat-markdown-table-container [data-slot="scroll-area-viewport"]',
+    )!;
+    expect(tableViewport).not.toBeNull();
+    expect(tableViewport.scrollWidth).toBeGreaterThan(tableViewport.clientWidth + 1);
+    const tableWheel = new WheelEvent("wheel", {
+      bubbles: true,
+      cancelable: true,
+      deltaX: 40,
+      deltaY: 0,
+    });
+    await act(async () => {
+      tableViewport.dispatchEvent(tableWheel);
+    });
+    expect(tableWheel.defaultPrevented).toBe(false);
+
+    // Horizontal wheel over a scrollable <pre> yields to horizontal scroll.
+    const wrapToggle = cardEl.querySelector<HTMLButtonElement>(
+      'button[aria-label="Disable line wrap"]',
+    );
+    if (wrapToggle) {
+      await userEvent.click(wrapToggle);
+    }
+    const preEl = cardEl.querySelector<HTMLElement>("pre");
+    expect(preEl).not.toBeNull();
+    expect(preEl!.scrollWidth).toBeGreaterThan(preEl!.clientWidth + 1);
+    const preWheel = new WheelEvent("wheel", {
+      bubbles: true,
+      cancelable: true,
+      deltaX: 40,
+      deltaY: 0,
+    });
+    await act(async () => {
+      preEl!.dispatchEvent(preWheel);
+    });
+    expect(preWheel.defaultPrevented).toBe(false);
+
+    // Vertical wheel over an overflowing <textarea> yields to textarea scroll (no zoom).
+    await userEvent.click(
+      cardEl.querySelector<HTMLButtonElement>('[data-slot="tree-chat-reply-trigger"]')!,
+    );
+    const textareaEl = cardEl.querySelector<HTMLTextAreaElement>(
+      '[data-slot="tree-chat-composer-input"]',
+    )!;
+    await userEvent.fill(
+      textareaEl,
+      "Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6\nLine 7\nLine 8",
+    );
+    expect(textareaEl.scrollHeight).toBeGreaterThan(textareaEl.clientHeight + 1);
+    textareaEl.scrollTop = 0;
+    const zoomBeforeTextarea = panelEl.getAttribute("data-camera-zoom");
+    const textareaWheel = new WheelEvent("wheel", {
+      bubbles: true,
+      cancelable: true,
+      deltaY: 80,
+    });
+    await act(async () => {
+      textareaEl.dispatchEvent(textareaWheel);
+    });
+    expect(textareaWheel.defaultPrevented).toBe(false);
+    expect(panelEl.getAttribute("data-camera-zoom")).toBe(zoomBeforeTextarea);
+  });
+
+  it("defaults initial camera zoom to 1.0 whenever viewport fits a single card and shrinks only below card width", async () => {
+    using _scope = useTreeChatTestScope();
+    const rootId = TreeNodeId.make("tc-zoom-root");
+    const branchNodes: Array<TreeChatNode> = [
+      {
+        id: rootId,
+        threadId,
+        parents: [],
+        role: "user",
+        text: "Compare four parallel branches at 1:1 text scale",
+        quote: null,
+        sourceRunId: null,
+        editedFromId: null,
+        createdAt: "2026-12-09T01:00:00.000Z",
+        seq: 1,
+      },
+      ...Array.from({ length: 4 }, (_, index) => ({
+        id: TreeNodeId.make(`tc-zoom-b${index + 1}`),
+        threadId,
+        parents: [rootId],
+        role: "assistant" as const,
+        text: `Branch ${index + 1} response with standard main-chat typography.`,
+        quote: null,
+        sourceRunId: null,
+        editedFromId: null,
+        createdAt: `2026-12-09T01:00:0${index + 1}.000Z`,
+        seq: index + 2,
+      })),
+    ];
+    setSnapshot({
+      threadId,
+      latestSeq: branchNodes.length,
+      compactions: [],
+      nodes: branchNodes,
+    });
+
+    const cases: ReadonlyArray<{
+      readonly width: number;
+      readonly height: number;
+      readonly expectedZoom: string;
+    }> = [
+      // Wide desktop (1280px) with 4-branch tree wider than viewport -> stays 1.00.
+      { width: 1280, height: 800, expectedZoom: "1.00" },
+      // Narrow desktop right-panel (560px) -> stays 1.00 (1:1 main-chat text size).
+      { width: 560, height: 800, expectedZoom: "1.00" },
+      // Phone viewport (361px >= 320 + 24 = 344) -> stays 1.00.
+      { width: 361, height: 662, expectedZoom: "1.00" },
+      // Viewport narrower than single card + 24px (300px < 344px) -> shrinks to fit single card.
+      { width: 300, height: 662, expectedZoom: "0.86" },
+    ];
+
+    for (const testCase of cases) {
+      resetTreeChatViewStore();
+      await using screen = await render(
+        <RegistryContext.Provider value={appAtomRegistry}>
+          <div
+            style={{
+              width: `${testCase.width}px`,
+              height: `${testCase.height}px`,
+              display: "flex",
+            }}
+          >
+            <TreeChatPanel threadRef={threadRef} visible={true} />
+          </div>
+        </RegistryContext.Provider>,
+      );
+
+      const panelEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-panel"]')!;
+      expect(panelEl.getAttribute("data-camera-zoom")).toBe(testCase.expectedZoom);
+
+      const rootCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${rootId}"]`)!;
+      const panelRect = panelEl.getBoundingClientRect();
+      const rootRect = rootCard.getBoundingClientRect();
+      // First root card fits within viewport horizontally without clipping.
+      expect(rootRect.left).toBeGreaterThanOrEqual(panelRect.left + 8);
+      expect(rootRect.right).toBeLessThanOrEqual(panelRect.right - 8);
+      if (testCase.expectedZoom === "1.00") {
+        expect(Math.round(rootRect.width)).toBe(320);
+      }
     }
   });
 
@@ -705,15 +995,23 @@ describe("TreeChatPanel browser behavior", () => {
     expect(inputAfterFailure).not.toBeNull();
     expect(inputAfterFailure?.value).toBe("Important unsent reply");
 
-    // Pan canvas, unmount TreeChatPanel, and remount -> camera and draft survive.
+    // Pan and zoom canvas, unmount TreeChatPanel, and remount -> camera and draft survive.
     const panelEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-panel"]')!;
     await act(async () => {
+      dragPanCanvas(panelEl, -60, -40, 21);
       panelEl.dispatchEvent(
-        new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaX: 60, deltaY: 40 }),
+        new WheelEvent("wheel", {
+          bubbles: true,
+          cancelable: true,
+          deltaY: -100,
+          clientX: 300,
+          clientY: 200,
+        }),
       );
     });
     const savedCameraX = panelEl.getAttribute("data-camera-x");
     const savedCameraY = panelEl.getAttribute("data-camera-y");
+    const savedCameraZoom = panelEl.getAttribute("data-camera-zoom");
 
     await screen.rerender(
       <RegistryContext.Provider value={appAtomRegistry}>
@@ -733,6 +1031,7 @@ describe("TreeChatPanel browser behavior", () => {
     )!;
     expect(remountedPanel.getAttribute("data-camera-x")).toBe(savedCameraX);
     expect(remountedPanel.getAttribute("data-camera-y")).toBe(savedCameraY);
+    expect(remountedPanel.getAttribute("data-camera-zoom")).toBe(savedCameraZoom);
     const remountedInput = screen.container.querySelector<HTMLTextAreaElement>(
       '[data-slot="tree-chat-composer-input"]',
     );
@@ -1110,9 +1409,7 @@ describe("TreeChatPanel browser behavior", () => {
 
     // Pan far left so Branch 3 is guaranteed off-screen to the right.
     await act(async () => {
-      panelEl.dispatchEvent(
-        new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaX: -600, deltaY: 0 }),
-      );
+      dragPanCanvas(panelEl, 600, 0, 31);
     });
 
     // Assistant reply arrives under Branch 3 (off-screen) -> offscreen dot appears.
@@ -1147,9 +1444,7 @@ describe("TreeChatPanel browser behavior", () => {
 
     // Pan the WRONG way (further left, away from farReplyId) -> offscreen dot MUST stay on.
     await act(async () => {
-      panelEl.dispatchEvent(
-        new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaX: -200, deltaY: 0 }),
-      );
+      dragPanCanvas(panelEl, 200, 0, 32);
     });
     expect(
       screen.container.querySelector('[data-slot="tree-chat-offscreen-unread"]'),
@@ -1157,9 +1452,7 @@ describe("TreeChatPanel browser behavior", () => {
 
     // Pan RIGHT until farReplyId enters the visible viewport -> offscreen dot clears.
     await act(async () => {
-      panelEl.dispatchEvent(
-        new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaX: 1200, deltaY: 180 }),
-      );
+      dragPanCanvas(panelEl, -1200, -180, 33);
     });
     await vi.waitFor(() => {
       expect(screen.container.querySelector('[data-slot="tree-chat-offscreen-unread"]')).toBeNull();
