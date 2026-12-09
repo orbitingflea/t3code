@@ -17,6 +17,7 @@ import SideThreadPane from "./SideThreadPane";
 import type { CiteAssistantText } from "../../fork/dashboard/dashboardCitation";
 import { TaskboardPanel } from "../../fork/taskboard/TaskboardPanel";
 import { WhiteboardPanel } from "../../fork/whiteboard/WhiteboardPanel";
+import { TreeChatPanel } from "../../fork/treeChat/TreeChatPanel";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
@@ -247,6 +248,8 @@ export function RightPanelSurfaceContent(props: {
       );
     case "whiteboard":
       return <WhiteboardPanel threadRef={threadRef} />;
+    case "tree-chat":
+      return <TreeChatPanel threadRef={threadRef} visible={visible} />;
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (

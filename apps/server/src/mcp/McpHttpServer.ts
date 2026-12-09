@@ -122,6 +122,7 @@ import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
 import * as ChatReplyTools from "../fork/chatMode/ChatReplyTools.ts";
+import * as TreeChatTools from "../fork/treeChat/TreeChatTools.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
 import { requestUrl } from "../requestUrl.ts";
 import { routineSpan } from "@t3tools/shared/observability";
@@ -1548,6 +1549,10 @@ export const layerChatReplyToolkit = toolkitRegistration(
   ChatReplyTools.ChatReplyToolkit,
   ChatReplyTools.layerHandlers,
 );
+export const layerTreeChatToolkit = toolkitRegistration(
+  TreeChatTools.TreeChatToolkit,
+  TreeChatTools.layerHandlers,
+);
 
 const layerWorktreeToolkitRegistration = toolkitRegistration(
   WorktreeToolkit,
@@ -1916,7 +1921,7 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 );
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents).pipe(
+  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents, layerTreeChatToolkit).pipe(
     Layer.provide(ToolFailures.layer),
   ),
 );

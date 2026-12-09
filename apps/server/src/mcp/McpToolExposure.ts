@@ -3,6 +3,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
 import { CHAT_REPLY_DIRECT_TOOLS } from "../fork/chatMode/ChatMcpAccess.ts";
+import { TREE_CHAT_DIRECT_TOOLS } from "../fork/treeChat/TreeChatMcpAccess.ts";
 
 export const TOOL_SEARCH = "tool_search";
 export const TOOL_CALL = "tool_call";
@@ -14,6 +15,7 @@ const DIRECT_TOOLS: ReadonlySet<string> = new Set([
   "task_status",
   TOOL_SEARCH,
   ...CHAT_REPLY_DIRECT_TOOLS,
+  ...TREE_CHAT_DIRECT_TOOLS,
 ]);
 
 const PROXY_DIRECT_TOOLS: ReadonlySet<string> = new Set([...DIRECT_TOOLS, TOOL_CALL]);

@@ -116,6 +116,7 @@ import {
   type PullRequestRef,
   ANYTASK_WS_METHODS,
   HOST_MONITOR_WS_METHODS,
+  TREE_CHAT_WS_METHODS,
   WS_METHODS,
   WsRpcGroup,
 } from "@t3tools/contracts";
@@ -224,6 +225,7 @@ import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as AnytaskBoard from "./fork/anytask/AnytaskBoard.ts";
 import * as HostMonitor from "./fork/hostMonitor/HostMonitorService.ts";
+import * as TreeChatService from "./fork/treeChat/TreeChatService.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import { issueAssetUrl } from "./assets/AssetAccess.ts";
@@ -1584,6 +1586,7 @@ export const layerWsRpc = (
       const deviceService = yield* DeviceService.DeviceService;
       const anytaskBoard = yield* AnytaskBoard.orUnavailable;
       const hostMonitor = yield* HostMonitor.orUnavailable;
+      const treeChat = yield* TreeChatService.orUnavailable;
       const deviceHostContext =
         yield* Effect.context<Effect.Services<ReturnType<typeof remoteSshDeviceHosts>>>();
       const orchestrationEngine = yield* Orchestrator.OrchestratorV2;
@@ -3705,6 +3708,9 @@ export const layerWsRpc = (
         [WS_METHODS.subscribeDeviceState]: (_input) => DeviceService.stateStream(deviceService),
         [ANYTASK_WS_METHODS.getBoard]: () => anytaskBoard.getBoard,
         [ANYTASK_WS_METHODS.readTask]: (input) => anytaskBoard.readTask(input.id),
+        [TREE_CHAT_WS_METHODS.getTree]: (input) => treeChat.getTree(input.threadId),
+        [TREE_CHAT_WS_METHODS.postUserNode]: (input) => treeChat.postUserNode(input),
+        [TREE_CHAT_WS_METHODS.subscribe]: (input) => treeChat.subscribe(input.threadId),
         [HOST_MONITOR_WS_METHODS.getSnapshot]: (input) => hostMonitor.getSnapshot(input),
         [WS_METHODS.previewStopLocalServer]: (input) => portDiscovery.stopServer(input),
         [WS_METHODS.subscribeDiscoveredLocalServers]: (input) =>
@@ -4040,6 +4046,7 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const treeChat = yield* TreeChatService.orUnavailable;
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -4149,6 +4156,7 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
               Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
+              Layer.provide(Layer.succeed(TreeChatService.TreeChatService, treeChat)),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(
                   Layer.provide(

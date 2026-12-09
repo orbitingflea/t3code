@@ -12,6 +12,7 @@ export const RIGHT_PANEL_MENU_ITEM_IDS = [
   "side-chat",
   "taskboard",
   "whiteboard",
+  "tree-chat",
 ] as const;
 export type RightPanelMenuItemId = (typeof RIGHT_PANEL_MENU_ITEM_IDS)[number];
 

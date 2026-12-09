@@ -6,6 +6,7 @@ import {
   createMessageSearchTriggers,
   rebuildMessageSearch,
 } from "../orchestration-v2/messageSearchIndex.ts";
+import { ensureTreeChatSchema } from "./treeChat/TreeChatStore.ts";
 import { ensureSealedWorkerThreadsSchema } from "./workerThreadPrune/sealedWorkerThreads.ts";
 
 interface CapturedTriggerDefinition {
@@ -117,4 +118,5 @@ export const runForkSqliteStartup = Effect.fn("ForkSqliteStartup.run")(function*
   yield* cleanupLegacyFyiIndex(sql);
   yield* syncChatMessageSearchTriggers(sql);
   yield* ensureSealedWorkerThreadsSchema(sql);
+  yield* ensureTreeChatSchema(sql);
 });

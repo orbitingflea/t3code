@@ -9,6 +9,7 @@ import {
   isChatReplyMessageId,
   isChatReplyTurnItemId,
   isChatThread,
+  isSilentTriggerMessageId,
   type ChatAttachment,
   type OrchestrationV2Actor,
   type OrchestrationV2ConversationMessage,
@@ -40,6 +41,7 @@ interface ChatUserRecordFields {
 }
 
 function isHiddenInternalUserRecord(record: ChatUserRecordFields): boolean {
+  if (isSilentTriggerMessageId(record.id)) return true;
   if (record.idleCompaction != null) return true;
   if (
     idleCompactionOf({

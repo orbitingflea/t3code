@@ -47,6 +47,10 @@ import {
   widthToGiveBack,
 } from "./splitLayout.logic";
 import { RightPanelPaneContext, type RightPanelTabMenu } from "./tabStrip";
+import {
+  filterDisabledTreeChatSurfaces,
+  useSanitizeDisabledTreeChat,
+} from "../treeChat/treeChatCapability";
 
 type RenderPanelSurface = (surface: RightPanelSurface, visible: boolean) => ReactNode;
 
@@ -72,12 +76,14 @@ const UNFOCUSED_PANE_CLASS =
  */
 export function RightPanelSplitView(props: RightPanelSplitViewProps) {
   const { threadRef, split, renderSurface, layoutControls, surfaceHidden, ...tabs } = props;
+  const treeChatStatus = useSanitizeDisabledTreeChat(threadRef.environmentId);
+  const visibleSurfaces = filterDisabledTreeChatSurfaces(props.surfaces, treeChatStatus);
   const sheetQuery = useMediaQuery(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY);
   const splitAllowed =
     props.mode === "inline" &&
     !sheetQuery &&
     (props.maximized === true || (props.inlineSize?.width ?? 0) >= SPLIT_MIN_PANEL_WIDTH);
-  const arrangement = { surfaces: props.surfaces, activeSurfaceId: props.activeSurfaceId, split };
+  const arrangement = { surfaces: visibleSurfaces, activeSurfaceId: props.activeSurfaceId, split };
   const layout = paneLayout(arrangement);
   const panes = splitAllowed && layout.kind === "split" ? layout : null;
   const threadKey = scopedThreadKey(threadRef);
@@ -154,9 +160,10 @@ export function RightPanelSplitView(props: RightPanelSplitViewProps) {
             <PaneSection
               key="left"
               side={panes ? "left" : null}
+              threadRef={threadRef}
               focused={panes ? panes.focused === "left" : true}
               shown={leftShown}
-              tabs={{ ...tabs, surfaces: panes ? panes.left.surfaces : props.surfaces }}
+              tabs={{ ...tabs, surfaces: panes ? panes.left.surfaces : visibleSurfaces }}
               tabMenu={tabMenu}
               layoutControls={panes ? undefined : layoutControls}
               content={leftShown ? renderSurface(leftShown, visible) : null}
@@ -173,6 +180,7 @@ export function RightPanelSplitView(props: RightPanelSplitViewProps) {
               <PaneSection
                 key="right"
                 side="right"
+                threadRef={threadRef}
                 focused={panes.focused === "right"}
                 shown={panes.right.shown}
                 tabs={{ ...tabs, surfaces: panes.right.surfaces }}
@@ -191,6 +199,7 @@ export function RightPanelSplitView(props: RightPanelSplitViewProps) {
 
 function PaneSection(props: {
   readonly side: PaneSide | null;
+  readonly threadRef: ScopedThreadRef;
   readonly focused: boolean;
   readonly shown: RightPanelSurface | null;
   readonly tabs: Omit<RightPanelTabsProps, "children" | "activeSurfaceId">;
@@ -237,7 +246,14 @@ function PaneSection(props: {
       }
     >
       <RightPanelPaneContext
-        value={{ side, focused, focus: props.onFocus, tabMenu: props.tabMenu, notePress }}
+        value={{
+          side,
+          threadRef: props.threadRef,
+          focused,
+          focus: props.onFocus,
+          tabMenu: props.tabMenu,
+          notePress,
+        }}
       >
         <RightPanelTabs
           {...tabs}

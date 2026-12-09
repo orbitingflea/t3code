@@ -2,6 +2,7 @@ import {
   ANYTASK_WS_METHODS,
   HOST_MONITOR_WS_METHODS,
   ORCHESTRATION_V2_WS_METHODS,
+  TREE_CHAT_WS_METHODS,
   WS_METHODS,
   type WsRpcGroup,
 } from "@t3tools/contracts";
@@ -285,6 +286,9 @@ const RPC_AGGREGATES = {
   [WS_METHODS.subscribeDeviceState]: "device",
   [ANYTASK_WS_METHODS.getBoard]: "anytask",
   [ANYTASK_WS_METHODS.readTask]: "anytask",
+  [TREE_CHAT_WS_METHODS.getTree]: "treeChat",
+  [TREE_CHAT_WS_METHODS.postUserNode]: "treeChat",
+  [TREE_CHAT_WS_METHODS.subscribe]: "treeChat",
   [HOST_MONITOR_WS_METHODS.getSnapshot]: "hostMonitor",
   [WS_METHODS.subscribeServerConfig]: "server",
   [WS_METHODS.subscribeServerLifecycle]: "server",
