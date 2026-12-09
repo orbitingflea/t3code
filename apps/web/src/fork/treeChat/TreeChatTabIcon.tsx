@@ -1,11 +1,17 @@
 import { EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { GitBranch } from "lucide-react";
+import { useEffect } from "react";
 
 import { useRightPanelPane } from "../rightPanelSplit/tabStrip";
 import { useTreeChatOfferedFor } from "./treeChatCapabilityRead";
 import { useTreeChatSnapshot } from "./treeChatState";
-import { hasUnseenAssistantNodes, useTreeChatSeenState } from "./treeChatUnread";
+import {
+  hasUnseenAssistantNodes,
+  isTreeChatThreadInitialized,
+  reconcileTreeChatSeenState,
+  useTreeChatSeenState,
+} from "./treeChatUnread";
 
 const FALLBACK_ENV_ID = EnvironmentId.make("__none__");
 
@@ -16,8 +22,20 @@ export function TreeChatTabIcon(props: {
   const parsedScope = props.threadRef ?? pane?.threadRef ?? null;
   const offered = useTreeChatOfferedFor(parsedScope);
   const result = useTreeChatSnapshot(parsedScope, offered);
-  const [seen] = useTreeChatSeenState(parsedScope?.environmentId ?? FALLBACK_ENV_ID);
+  const [seen, setSeen] = useTreeChatSeenState(parsedScope?.environmentId ?? FALLBACK_ENV_ID);
   const snapshot = offered ? AsyncResult.getOrElse(result, () => null) : null;
+
+  // Seed baseline on first snapshot even while TreeChatPanel is unmounted so subsequent
+  // assistant replies light up the tab dot on previously unvisited threads.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- seeds browser-local unread baseline on first loaded snapshot while panel is unmounted
+  useEffect(() => {
+    if (parsedScope === null || snapshot === null) return;
+    if (isTreeChatThreadInitialized(seen, parsedScope.threadId)) return;
+    setSeen((prev) =>
+      reconcileTreeChatSeenState(prev, parsedScope.threadId, snapshot.latestSeq, false),
+    );
+  }, [parsedScope, snapshot, seen, setSeen]);
+
   const hasUnread =
     parsedScope !== null &&
     snapshot !== null &&

@@ -175,7 +175,7 @@ describe("computeTreeLayout", () => {
     const tokens = rightEdge.path.match(/[MLCQ]|-?\d+(?:\.\d+)?/g) ?? [];
     const points: Array<{ readonly x: number; readonly y: number }> = [];
     let current = { x: 0, y: 0 };
-    for (let i = 0; i < tokens.length; ) {
+    for (let i = 0; i < tokens.length;) {
       const cmd = tokens[i]!;
       i += 1;
       if (cmd === "M" || cmd === "L") {
@@ -200,8 +200,16 @@ describe("computeTreeLayout", () => {
           const t = step / 24;
           const mt = 1 - t;
           points.push({
-            x: mt * mt * mt * current.x + 3 * mt * mt * t * x1 + 3 * mt * t * t * x2 + t * t * t * x3,
-            y: mt * mt * mt * current.y + 3 * mt * mt * t * y1 + 3 * mt * t * t * y2 + t * t * t * y3,
+            x:
+              mt * mt * mt * current.x +
+              3 * mt * mt * t * x1 +
+              3 * mt * t * t * x2 +
+              t * t * t * x3,
+            y:
+              mt * mt * mt * current.y +
+              3 * mt * mt * t * y1 +
+              3 * mt * t * t * y2 +
+              t * t * t * y3,
           });
         }
         current = { x: x3, y: y3 };

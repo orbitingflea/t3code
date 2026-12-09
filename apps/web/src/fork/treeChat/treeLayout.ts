@@ -54,7 +54,8 @@ export interface TreeLayoutResult {
 
 /**
  * Orders siblings by `seq`, placing edit-siblings (`editedFromId`) immediately after the card
- * they edited so alternative edits read side-by-side.
+ * they edited so alternative edits read side-by-side. Uses an explicit stack to avoid recursion
+ * limits on deep edit chains.
  */
 function orderSiblings(siblings: ReadonlyArray<TreeChatNode>): Array<TreeChatNode> {
   const bySeq = [...siblings].toSorted((left, right) => left.seq - right.seq);
@@ -74,23 +75,27 @@ function orderSiblings(siblings: ReadonlyArray<TreeChatNode>): Array<TreeChatNod
 
   const ordered: Array<TreeChatNode> = [];
   const emitted = new Set<TreeNodeId>();
-  const appendWithEdits = (node: TreeChatNode) => {
-    if (emitted.has(node.id)) return;
-    emitted.add(node.id);
-    ordered.push(node);
-    const edits = editsByOrigin.get(node.id);
-    if (edits !== undefined) {
-      for (const edit of edits) {
-        appendWithEdits(edit);
+  const appendIterative = (start: TreeChatNode) => {
+    const stack: Array<TreeChatNode> = [start];
+    while (stack.length > 0) {
+      const current = stack.pop()!;
+      if (emitted.has(current.id)) continue;
+      emitted.add(current.id);
+      ordered.push(current);
+      const edits = editsByOrigin.get(current.id);
+      if (edits !== undefined) {
+        for (let index = edits.length - 1; index >= 0; index -= 1) {
+          stack.push(edits[index]!);
+        }
       }
     }
   };
 
   for (const node of baseNodes) {
-    appendWithEdits(node);
+    appendIterative(node);
   }
   for (const node of bySeq) {
-    appendWithEdits(node);
+    appendIterative(node);
   }
   return ordered;
 }
@@ -100,9 +105,202 @@ function bezierEdgePath(x1: number, y1: number, x2: number, y2: number): string 
   return `M ${x1} ${y1} C ${x1} ${y1 + dy}, ${x2} ${y2 - dy}, ${x2} ${y2}`;
 }
 
+function roundedOrthogonalPath(
+  points: ReadonlyArray<{ readonly x: number; readonly y: number }>,
+): string {
+  if (points.length < 2) return "";
+  const first = points[0]!;
+  let d = `M ${first.x} ${first.y}`;
+  for (let i = 1; i < points.length - 1; i += 1) {
+    const prev = points[i - 1]!;
+    const curr = points[i]!;
+    const next = points[i + 1]!;
+    const dx1 = curr.x - prev.x;
+    const dy1 = curr.y - prev.y;
+    const dx2 = next.x - curr.x;
+    const dy2 = next.y - curr.y;
+    const len1 = Math.hypot(dx1, dy1);
+    const len2 = Math.hypot(dx2, dy2);
+    if (len1 < 0.5 || len2 < 0.5) continue;
+    const radius = Math.min(12, len1 * 0.4, len2 * 0.4);
+    const p1x = Math.round((curr.x - (dx1 / len1) * radius) * 10) / 10;
+    const p1y = Math.round((curr.y - (dy1 / len1) * radius) * 10) / 10;
+    const p2x = Math.round((curr.x + (dx2 / len2) * radius) * 10) / 10;
+    const p2y = Math.round((curr.y + (dy2 / len2) * radius) * 10) / 10;
+    d += ` L ${p1x} ${p1y} Q ${curr.x} ${curr.y} ${p2x} ${p2y}`;
+  }
+  const last = points[points.length - 1]!;
+  d += ` L ${last.x} ${last.y}`;
+  return d;
+}
+
+function segmentIntersectsBox(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  box: {
+    readonly minX: number;
+    readonly maxX: number;
+    readonly minY: number;
+    readonly maxY: number;
+  },
+): boolean {
+  // Liang-Barsky line segment vs axis-aligned box test.
+  let t0 = 0;
+  let t1 = 1;
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const checks: ReadonlyArray<readonly [number, number]> = [
+    [-dx, x1 - box.minX],
+    [dx, box.maxX - x1],
+    [-dy, y1 - box.minY],
+    [dy, box.maxY - y1],
+  ];
+  for (const [p, q] of checks) {
+    if (p === 0) {
+      if (q < 0) return false;
+    } else {
+      const r = q / p;
+      if (p < 0) {
+        if (r > t1) return false;
+        if (r > t0) t0 = r;
+      } else {
+        if (r < t0) return false;
+        if (r < t1) t1 = r;
+      }
+    }
+  }
+  return t0 <= t1;
+}
+
+function bezierCrossesAnyObstacle(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  obstacles: ReadonlyArray<TreeLayoutNode>,
+): boolean {
+  if (obstacles.length === 0) return false;
+  const dy = Math.max(24, (y2 - y1) * 0.5);
+  const cy1 = y1 + dy;
+  const cy2 = y2 - dy;
+  const steps = 16;
+  let prevX = x1;
+  let prevY = y1;
+  for (let step = 1; step <= steps; step += 1) {
+    const t = step / steps;
+    const mt = 1 - t;
+    const x = mt * mt * mt * x1 + 3 * mt * mt * t * x1 + 3 * mt * t * t * x2 + t * t * t * x2;
+    const y = mt * mt * mt * y1 + 3 * mt * mt * t * cy1 + 3 * mt * t * t * cy2 + t * t * t * y2;
+    for (const obs of obstacles) {
+      if (
+        segmentIntersectsBox(prevX, prevY, x, y, {
+          minX: obs.x - 4,
+          maxX: obs.x + obs.width + 4,
+          minY: obs.y - 4,
+          maxY: obs.y + obs.height + 4,
+        })
+      ) {
+        return true;
+      }
+    }
+    prevX = x;
+    prevY = y;
+  }
+  return false;
+}
+
+function routeEdgePath(
+  parent: TreeLayoutNode,
+  placed: TreeLayoutNode,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  allNodes: ReadonlyArray<TreeLayoutNode>,
+  horizontalGap: number,
+  verticalGap: number,
+): string {
+  const minX = Math.min(x1, x2) - 8;
+  const maxX = Math.max(x1, x2) + 8;
+  const minY = Math.min(y1, y2);
+  const maxY = Math.max(y1, y2);
+
+  const obstacles: Array<TreeLayoutNode> = [];
+  for (const candidate of allNodes) {
+    if (candidate.node.id === parent.node.id || candidate.node.id === placed.node.id) continue;
+    if (candidate.y + candidate.height <= minY || candidate.y >= maxY) continue;
+    if (candidate.x + candidate.width <= minX || candidate.x >= maxX) continue;
+    obstacles.push(candidate);
+  }
+
+  if (!bezierCrossesAnyObstacle(x1, y1, x2, y2, obstacles)) {
+    return bezierEdgePath(x1, y1, x2, y2);
+  }
+
+  // Route through clear inter-card gutters: drop below parent, travel vertically through a clear
+  // corridor beside obstacles, then cross horizontally in the clear gutter just above `placed`.
+  const stubY = Math.round(y1 + Math.min(18, verticalGap * 0.32));
+  const channelY = Math.round(y2 - Math.min(22, verticalGap * 0.42));
+
+  const verticalClear = (corridorX: number): boolean => {
+    for (const candidate of allNodes) {
+      if (candidate.node.id === parent.node.id || candidate.node.id === placed.node.id) continue;
+      if (candidate.y + candidate.height <= stubY || candidate.y >= channelY) continue;
+      if (corridorX >= candidate.x - 4 && corridorX <= candidate.x + candidate.width + 4) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  let corridorX = x1;
+  if (!verticalClear(corridorX)) {
+    const dir = x2 < x1 ? -1 : 1;
+    const candidates = [
+      dir < 0 ? parent.x - horizontalGap / 2 : parent.x + parent.width + horizontalGap / 2,
+      dir < 0 ? parent.x + parent.width + horizontalGap / 2 : parent.x - horizontalGap / 2,
+    ];
+    for (const obs of obstacles) {
+      candidates.push(obs.x - horizontalGap / 2, obs.x + obs.width + horizontalGap / 2);
+    }
+    let bestX = candidates[0]!;
+    let bestCost = Number.POSITIVE_INFINITY;
+    for (const candidateX of candidates) {
+      if (!verticalClear(candidateX)) continue;
+      const cost = Math.abs(candidateX - x1) + Math.abs(candidateX - x2) * 0.25;
+      if (cost < bestCost) {
+        bestCost = cost;
+        bestX = candidateX;
+      }
+    }
+    corridorX = Math.round(bestX);
+  }
+
+  if (corridorX === x1) {
+    return roundedOrthogonalPath([
+      { x: x1, y: y1 },
+      { x: x1, y: channelY },
+      { x: x2, y: channelY },
+      { x: x2, y: y2 },
+    ]);
+  }
+
+  return roundedOrthogonalPath([
+    { x: x1, y: y1 },
+    { x: x1, y: stubY },
+    { x: corridorX, y: stubY },
+    { x: corridorX, y: channelY },
+    { x: x2, y: channelY },
+    { x: x2, y: y2 },
+  ]);
+}
+
 /**
  * Pure deterministic top-down tidy tree layout for a forest of 0+ roots with dynamic per-card
- * measured heights and support for multi-parent merge nodes. Guarantees zero bounding-box overlap.
+ * measured heights and support for multi-parent merge nodes. Guarantees zero bounding-box overlap
+ * and runs fully iteratively so arbitrarily deep chains never overflow the call stack.
  */
 export function computeTreeLayout(
   nodes: ReadonlyArray<TreeChatNode>,
@@ -138,28 +336,49 @@ export function computeTreeLayout(
       : defaultCardHeight;
   };
 
-  // Build spanning forest: each node attaches to its first existing parent for horizontal layout,
-  // avoiding cycles even if corrupted data appears.
+  // Disjoint-set union checks cycle creation in O(alpha(N)) amortized time while building the
+  // spanning forest (every node attaches to at most one primary parent).
+  const ufParent = new Map<TreeNodeId, TreeNodeId>();
+  const ufRank = new Map<TreeNodeId, number>();
+  const ufFind = (id: TreeNodeId): TreeNodeId => {
+    let root = id;
+    while (true) {
+      const next = ufParent.get(root);
+      if (next === undefined || next === root) break;
+      root = next;
+    }
+    let cursor = id;
+    while (cursor !== root) {
+      const next = ufParent.get(cursor)!;
+      ufParent.set(cursor, root);
+      cursor = next;
+    }
+    return root;
+  };
+  const ufUnion = (a: TreeNodeId, b: TreeNodeId) => {
+    const rootA = ufFind(a);
+    const rootB = ufFind(b);
+    if (rootA === rootB) return;
+    const rankA = ufRank.get(rootA) ?? 0;
+    const rankB = ufRank.get(rootB) ?? 0;
+    if (rankA < rankB) {
+      ufParent.set(rootA, rootB);
+    } else if (rankA > rankB) {
+      ufParent.set(rootB, rootA);
+    } else {
+      ufParent.set(rootB, rootA);
+      ufRank.set(rootA, rankA + 1);
+    }
+  };
+
   const primaryParent = new Map<TreeNodeId, TreeNodeId | null>();
   const childrenByParent = new Map<TreeNodeId, Array<TreeChatNode>>();
   const roots: Array<TreeChatNode> = [];
 
-  const createsCycle = (childId: TreeNodeId, candidateParentId: TreeNodeId): boolean => {
-    let cursor: TreeNodeId | null | undefined = candidateParentId;
-    const visited = new Set<TreeNodeId>();
-    while (cursor !== null && cursor !== undefined) {
-      if (cursor === childId) return true;
-      if (visited.has(cursor)) return false;
-      visited.add(cursor);
-      cursor = primaryParent.get(cursor);
-    }
-    return false;
-  };
-
   for (const node of sortedNodes) {
     let chosen: TreeNodeId | null = null;
     for (const parentId of node.parents) {
-      if (byId.has(parentId) && !createsCycle(node.id, parentId)) {
+      if (parentId !== node.id && byId.has(parentId) && ufFind(node.id) !== ufFind(parentId)) {
         chosen = parentId;
         break;
       }
@@ -168,6 +387,7 @@ export function computeTreeLayout(
     if (chosen === null) {
       roots.push(node);
     } else {
+      ufUnion(node.id, chosen);
       const list = childrenByParent.get(chosen) ?? [];
       list.push(node);
       childrenByParent.set(chosen, list);
@@ -180,39 +400,51 @@ export function computeTreeLayout(
     orderedChildren.set(parentId, orderSiblings(children));
   }
 
-  // Bottom-up subtree widths guarantee zero horizontal overlap between sibling subtrees.
+  // Iterative post-order bottom-up subtree widths guarantee zero horizontal overlap.
   const subtreeWidth = new Map<TreeNodeId, number>();
-  const measureSubtree = (nodeId: TreeNodeId): number => {
-    const existing = subtreeWidth.get(nodeId);
-    if (existing !== undefined) return existing;
-    const children = orderedChildren.get(nodeId) ?? [];
+  const postOrderStack: Array<{ readonly id: TreeNodeId; readonly expanded: boolean }> = [];
+  for (let index = orderedRoots.length - 1; index >= 0; index -= 1) {
+    postOrderStack.push({ id: orderedRoots[index]!.id, expanded: false });
+  }
+  while (postOrderStack.length > 0) {
+    const frame = postOrderStack.pop()!;
+    if (subtreeWidth.has(frame.id)) continue;
+    const children = orderedChildren.get(frame.id) ?? [];
+    if (!frame.expanded && children.length > 0) {
+      postOrderStack.push({ id: frame.id, expanded: true });
+      for (let index = children.length - 1; index >= 0; index -= 1) {
+        postOrderStack.push({ id: children[index]!.id, expanded: false });
+      }
+      continue;
+    }
     if (children.length === 0) {
-      subtreeWidth.set(nodeId, cardWidth);
-      return cardWidth;
+      subtreeWidth.set(frame.id, cardWidth);
+    } else {
+      let childrenSpan = 0;
+      for (let index = 0; index < children.length; index += 1) {
+        childrenSpan += subtreeWidth.get(children[index]!.id) ?? cardWidth;
+        if (index > 0) childrenSpan += horizontalGap;
+      }
+      subtreeWidth.set(frame.id, Math.max(cardWidth, childrenSpan));
     }
-    let childrenSpan = 0;
-    for (let index = 0; index < children.length; index += 1) {
-      const child = children[index]!;
-      childrenSpan += measureSubtree(child.id);
-      if (index > 0) childrenSpan += horizontalGap;
-    }
-    const width = Math.max(cardWidth, childrenSpan);
-    subtreeWidth.set(nodeId, width);
-    return width;
-  };
-
-  for (const root of orderedRoots) {
-    measureSubtree(root.id);
   }
 
-  // Top-down X assignment: center each parent over its children span.
+  // Iterative top-down X assignment: center each parent over its children span.
   const xById = new Map<TreeNodeId, number>();
-  const assignX = (nodeId: TreeNodeId, leftEdge: number) => {
-    const width = subtreeWidth.get(nodeId) ?? cardWidth;
-    xById.set(nodeId, leftEdge + (width - cardWidth) / 2);
+  const xStack: Array<{ readonly id: TreeNodeId; readonly leftEdge: number }> = [];
+  let rootCursorX = padding;
+  for (const root of orderedRoots) {
+    const rootSpan = subtreeWidth.get(root.id) ?? cardWidth;
+    xStack.push({ id: root.id, leftEdge: rootCursorX });
+    rootCursorX += rootSpan + rootGap;
+  }
+  while (xStack.length > 0) {
+    const { id, leftEdge } = xStack.pop()!;
+    const width = subtreeWidth.get(id) ?? cardWidth;
+    xById.set(id, leftEdge + (width - cardWidth) / 2);
 
-    const children = orderedChildren.get(nodeId) ?? [];
-    if (children.length === 0) return;
+    const children = orderedChildren.get(id) ?? [];
+    if (children.length === 0) continue;
 
     let childrenSpan = 0;
     for (let index = 0; index < children.length; index += 1) {
@@ -220,47 +452,51 @@ export function computeTreeLayout(
       if (index > 0) childrenSpan += horizontalGap;
     }
     let cursorX = leftEdge + (width - childrenSpan) / 2;
+    const childPlacements: Array<{ readonly id: TreeNodeId; readonly leftEdge: number }> = [];
     for (const child of children) {
       const childSpan = subtreeWidth.get(child.id) ?? cardWidth;
-      assignX(child.id, cursorX);
+      childPlacements.push({ id: child.id, leftEdge: cursorX });
       cursorX += childSpan + horizontalGap;
     }
-  };
-
-  let rootCursorX = padding;
-  for (let index = 0; index < orderedRoots.length; index += 1) {
-    const root = orderedRoots[index]!;
-    const rootSpan = subtreeWidth.get(root.id) ?? cardWidth;
-    assignX(root.id, rootCursorX);
-    rootCursorX += rootSpan + rootGap;
+    for (let index = childPlacements.length - 1; index >= 0; index -= 1) {
+      xStack.push(childPlacements[index]!);
+    }
   }
 
-  // Top-down Y assignment in topological (seq) order so multi-parent nodes always sit below
-  // every parent with at least `verticalGap` clearance.
+  // Iterative DAG longest-path Y assignment so multi-parent nodes always sit below every parent
+  // with at least `verticalGap` clearance, without recursion stack overflow.
   const yById = new Map<TreeNodeId, number>();
-  const resolveY = (nodeId: TreeNodeId, visiting: Set<TreeNodeId>): number => {
-    const cached = yById.get(nodeId);
-    if (cached !== undefined) return cached;
-    if (visiting.has(nodeId)) return padding;
-    visiting.add(nodeId);
-
-    const node = byId.get(nodeId);
-    let y = padding;
-    if (node !== undefined) {
-      for (const parentId of node.parents) {
-        if (!byId.has(parentId)) continue;
-        const parentY = resolveY(parentId, visiting);
-        const candidateY = parentY + heightOf(parentId) + verticalGap;
-        if (candidateY > y) y = candidateY;
-      }
+  const yVisiting = new Set<TreeNodeId>();
+  const yStack: Array<{ readonly id: TreeNodeId; readonly expanded: boolean }> = [];
+  for (let index = sortedNodes.length - 1; index >= 0; index -= 1) {
+    yStack.push({ id: sortedNodes[index]!.id, expanded: false });
+  }
+  while (yStack.length > 0) {
+    const frame = yStack.pop()!;
+    if (yById.has(frame.id)) continue;
+    const node = byId.get(frame.id);
+    if (node === undefined) {
+      yById.set(frame.id, padding);
+      continue;
     }
-    visiting.delete(nodeId);
-    yById.set(nodeId, y);
-    return y;
-  };
-
-  for (const node of sortedNodes) {
-    resolveY(node.id, new Set());
+    if (!frame.expanded) {
+      yVisiting.add(frame.id);
+      yStack.push({ id: frame.id, expanded: true });
+      for (const parentId of node.parents) {
+        if (!byId.has(parentId) || yById.has(parentId) || yVisiting.has(parentId)) continue;
+        yStack.push({ id: parentId, expanded: false });
+      }
+      continue;
+    }
+    let y = padding;
+    for (const parentId of node.parents) {
+      const parentY = yById.get(parentId);
+      if (parentY === undefined) continue;
+      const candidateY = parentY + heightOf(parentId) + verticalGap;
+      if (candidateY > y) y = candidateY;
+    }
+    yVisiting.delete(frame.id);
+    yById.set(frame.id, y);
   }
 
   const layoutNodes: Array<TreeLayoutNode> = [];
@@ -294,12 +530,32 @@ export function computeTreeLayout(
 
   const edges: Array<TreeLayoutEdge> = [];
   for (const placed of layoutNodes) {
+    const seenParents = new Set<TreeNodeId>();
+    const uniqueParents: Array<TreeLayoutNode> = [];
     for (const parentId of placed.node.parents) {
+      if (seenParents.has(parentId)) continue;
+      seenParents.add(parentId);
       const parent = nodeById.get(parentId);
-      if (parent === undefined) continue;
+      if (parent !== undefined) {
+        uniqueParents.push(parent);
+      }
+    }
+    if (uniqueParents.length === 0) continue;
+
+    // Order multiple incoming edges left-to-right so arrival ports never cross unnecessarily.
+    if (uniqueParents.length > 1) {
+      uniqueParents.sort((left, right) => left.x - right.x);
+    }
+
+    for (let index = 0; index < uniqueParents.length; index += 1) {
+      const parent = uniqueParents[index]!;
       const x1 = parent.x + parent.width / 2;
       const y1 = parent.y + parent.height;
-      const x2 = placed.x + placed.width / 2;
+      const portSpread =
+        uniqueParents.length > 1
+          ? (index - (uniqueParents.length - 1) / 2) * Math.min(28, Math.round(placed.width * 0.14))
+          : 0;
+      const x2 = Math.round(placed.x + placed.width / 2 + portSpread);
       const y2 = placed.y;
       edges.push({
         id: `${parent.node.id}->${placed.node.id}`,
@@ -309,7 +565,17 @@ export function computeTreeLayout(
         y1,
         x2,
         y2,
-        path: bezierEdgePath(x1, y1, x2, y2),
+        path: routeEdgePath(
+          parent,
+          placed,
+          x1,
+          y1,
+          x2,
+          y2,
+          layoutNodes,
+          horizontalGap,
+          verticalGap,
+        ),
       });
     }
   }

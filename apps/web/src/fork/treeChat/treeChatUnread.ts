@@ -16,7 +16,7 @@ const TreeChatSeenStateSchema = Schema.Struct({
   seenSeqByThread: Schema.Record(Schema.String, Schema.Number),
 });
 
-function isTreeChatThreadInitialized(seen: TreeChatSeenState, threadId: ThreadId): boolean {
+export function isTreeChatThreadInitialized(seen: TreeChatSeenState, threadId: ThreadId): boolean {
   return Object.hasOwn(seen.seenSeqByThread, threadId);
 }
 
@@ -83,6 +83,27 @@ export function reconcileTreeChatSeenState(
   }
   if (!visible) return seen;
   return markTreeChatThreadSeen(seen, threadId, latestSeq);
+}
+
+export function isTreeCardVisibleInViewport(input: {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly cameraX: number;
+  readonly cameraY: number;
+  readonly zoom: number;
+  readonly viewportWidth: number;
+  readonly viewportHeight: number;
+}): boolean {
+  if (input.viewportWidth <= 0 || input.viewportHeight <= 0) return false;
+  const screenLeft = input.x * input.zoom + input.cameraX;
+  const screenRight = (input.x + input.width) * input.zoom + input.cameraX;
+  const screenTop = input.y * input.zoom + input.cameraY;
+  const screenBottom = (input.y + input.height) * input.zoom + input.cameraY;
+  const visibleWidth = Math.min(screenRight, input.viewportWidth) - Math.max(screenLeft, 0);
+  const visibleHeight = Math.min(screenBottom, input.viewportHeight) - Math.max(screenTop, 0);
+  return visibleWidth > 16 && visibleHeight > 16;
 }
 
 export function useTreeChatSeenState(environmentId: EnvironmentId) {
