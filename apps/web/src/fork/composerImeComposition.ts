@@ -10,6 +10,7 @@ import {
   type Transaction,
 } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
+import type { UseEditorOptions } from "@tiptap/react";
 import { useState, useSyncExternalStore } from "react";
 
 import { MARKDOWN_SOURCE_MARK } from "~/composer-rich-text";
@@ -44,9 +45,10 @@ interface ImeRuntime {
   pendingMultilineData: string | null;
   suppressDomChanges: boolean;
   reconcileScheduled: boolean;
+  pendingManagedStart: boolean;
   synthesizingEnd: boolean;
   nextCompositionId: number;
-  channel: MessageChannel;
+  channel: MessageChannel | null;
   idleListeners: Set<() => void>;
   idleTickListeners: Set<() => void>;
   idleEpoch: number;
@@ -62,14 +64,14 @@ const getZeroSnapshot = () => 0;
 function getRuntime(view: EditorView): ImeRuntime {
   let rt = runtimes.get(view);
   if (!rt) {
-    const channel = new MessageChannel();
     rt = {
       pendingMultilineData: null,
       suppressDomChanges: false,
       reconcileScheduled: false,
+      pendingManagedStart: false,
       synthesizingEnd: false,
       nextCompositionId: 100_000,
-      channel,
+      channel: null,
       idleListeners: new Set(),
       idleTickListeners: new Set(),
       idleEpoch: 0,
@@ -77,7 +79,6 @@ function getRuntime(view: EditorView): ImeRuntime {
       appliedAttrs: null,
       pendingAttrs: null,
     };
-    channel.port1.onmessage = () => flushPendingMultiline(view);
     runtimes.set(view, rt);
   }
   return rt;
@@ -85,6 +86,15 @@ function getRuntime(view: EditorView): ImeRuntime {
 
 function scheduleMultilineReconcile(view: EditorView, data: string): void {
   const rt = getRuntime(view);
+  const phase = getComposerImePhase(view.state);
+  if (phase.kind === "native" && !view.composing && rt.pendingMultilineData === null) {
+    view.dispatch(
+      view.state.tr
+        .setMeta(IME_META_KEY, { kind: "idle" } satisfies ComposerImePhase)
+        .setMeta("addToHistory", false),
+    );
+  }
+  rt.pendingManagedStart = false;
   rt.pendingMultilineData = data;
   rt.suppressDomChanges = true;
   // Clear ProseMirror's native composing state immediately so a DOMObserver flush
@@ -93,6 +103,11 @@ function scheduleMultilineReconcile(view: EditorView, data: string): void {
   clearProseMirrorComposing(view);
   if (!rt.reconcileScheduled) {
     rt.reconcileScheduled = true;
+    if (!rt.channel) {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => flushPendingMultiline(view);
+      rt.channel = channel;
+    }
     rt.channel.port2.postMessage(null);
   }
 }
@@ -104,7 +119,7 @@ export function getComposerImePhase(state: EditorState): ComposerImePhase {
 export function isComposerImeComposing(view: EditorView): boolean {
   const phase = getComposerImePhase(view.state);
   const rt = getRuntime(view);
-  return view.composing || phase.kind !== "idle" || rt.pendingMultilineData !== null;
+  return view.composing || phase.kind === "managed-multiline" || rt.pendingMultilineData !== null;
 }
 
 export function onComposerImeIdle(view: EditorView, listener: () => void): () => void {
@@ -126,15 +141,13 @@ function markComposerImeDeferredSync(view: EditorView): void {
 export function shouldDeferComposerImeControlledSync(
   view: EditorView,
   idleTick: number,
-  options: { readonly draftChanged: boolean; readonly needsSync: boolean },
+  options: { readonly valueChanged: boolean },
 ): boolean {
-  if (!options.draftChanged && isComposerImeSyncBlocked(view, idleTick)) {
-    if (options.needsSync) {
-      markComposerImeDeferredSync(view);
-    }
+  if (!options.valueChanged && isComposerImeSyncBlocked(view, idleTick)) {
+    markComposerImeDeferredSync(view);
     return true;
   }
-  if (options.draftChanged && isComposerImeComposing(view)) {
+  if (options.valueChanged && isComposerImeComposing(view)) {
     finalizeComposerImeComposition(view);
   }
   return false;
@@ -182,7 +195,7 @@ function subscribeIdleTick(view: EditorView, listener: () => void): () => void {
 }
 
 export function useComposerImeIdleTick(editor: Editor | null): number {
-  const view = editor && !editor.isDestroyed ? editor.view : null;
+  const view = editor?.isInitialized && !editor.isDestroyed ? editor.view : null;
   return useSyncExternalStore(
     (onStoreChange) => (view ? subscribeIdleTick(view, onStoreChange) : subscribeNoop()),
     () => (view ? getRuntime(view).idleEpoch : 0),
@@ -195,8 +208,33 @@ export function useStableInitialValue<T>(factory: () => T): T {
   return initial;
 }
 
+export function useStableComposerEditorOptions(options: UseEditorOptions): UseEditorOptions {
+  const [initial] = useState(() => ({
+    content: options.content,
+    editable: options.editable,
+    editorProps: options.editorProps,
+  }));
+  return {
+    ...options,
+    ...(initial.content !== undefined ? { content: initial.content } : {}),
+    ...(initial.editable !== undefined ? { editable: initial.editable } : {}),
+    ...(initial.editorProps !== undefined ? { editorProps: initial.editorProps } : {}),
+  };
+}
+
 function notifyIdle(view: EditorView): void {
   if (view.isDestroyed || isComposerImeComposing(view)) return;
+  const phase = getComposerImePhase(view.state);
+  if (phase.kind === "native") {
+    const storedMarks = view.state.storedMarks;
+    const tr = view.state.tr
+      .setMeta(IME_META_KEY, { kind: "idle" } satisfies ComposerImePhase)
+      .setMeta("addToHistory", false);
+    if (storedMarks) {
+      tr.setStoredMarks(storedMarks);
+    }
+    view.dispatch(tr);
+  }
   const rt = getRuntime(view);
   if (rt.pendingAttrs !== null) {
     syncComposerEditorAttributes(view, rt.pendingAttrs);
@@ -223,10 +261,128 @@ function scheduleNotifyIdle(view: EditorView): void {
 
 function clearProseMirrorComposing(view: EditorView): void {
   if (view.isDestroyed || !view.composing) return;
+  if (view.editable === false) {
+    // prosemirror-view skips editHandlers.compositionend when !view.editable,
+    // but updateStateInner always clears composition when state.storedMarks is non-null.
+    const previousStoredMarks = view.state.storedMarks;
+    view.dispatch(
+      view.state.tr.setStoredMarks(previousStoredMarks ?? []).setMeta("addToHistory", false),
+    );
+    if (previousStoredMarks === null && !view.isDestroyed) {
+      view.dispatch(view.state.tr.setStoredMarks(null).setMeta("addToHistory", false));
+    }
+    return;
+  }
   const rt = getRuntime(view);
   rt.synthesizingEnd = true;
   view.dom.dispatchEvent(new CompositionEvent("compositionend", { data: "" }));
   rt.synthesizingEnd = false;
+}
+
+function normalizeCompositionContent(text: string): string {
+  return text.replace(/[\s\p{P}\p{S}]+/gu, "").toLowerCase();
+}
+
+function longestCommonSubsequenceLength(a: string, b: string): number {
+  const aChars = Array.from(a);
+  const bChars = Array.from(b);
+  let start = 0;
+  const minLen = Math.min(aChars.length, bChars.length);
+  while (start < minLen && aChars[start] === bChars[start]) start += 1;
+
+  let aEnd = aChars.length;
+  let bEnd = bChars.length;
+  while (aEnd > start && bEnd > start && aChars[aEnd - 1] === bChars[bEnd - 1]) {
+    aEnd -= 1;
+    bEnd -= 1;
+  }
+
+  const fixed = start + (aChars.length - aEnd);
+  const aMid = aChars.slice(start, aEnd);
+  const bMid = bChars.slice(start, bEnd);
+  if (aMid.length === 0 || bMid.length === 0) return fixed;
+
+  const short = aMid.length <= bMid.length ? aMid : bMid;
+  const long = aMid.length <= bMid.length ? bMid : aMid;
+  const maxShort = Math.min(short.length, 256);
+  const maxLong = Math.min(long.length, 256);
+
+  const prevRow = new Uint16Array(maxShort + 1);
+  const currRow = new Uint16Array(maxShort + 1);
+  for (let i = 1; i <= maxLong; i += 1) {
+    const ch = long[i - 1]!;
+    for (let j = 1; j <= maxShort; j += 1) {
+      if (ch === short[j - 1]) {
+        currRow[j] = prevRow[j - 1]! + 1;
+      } else {
+        const up = prevRow[j]!;
+        const left = currRow[j - 1]!;
+        currRow[j] = up >= left ? up : left;
+      }
+    }
+    prevRow.set(currRow);
+  }
+  return fixed + prevRow[maxShort]!;
+}
+
+function isLikelyMultilineCollapse(previous: string, next: string): boolean {
+  const prevNorm = normalizeCompositionContent(previous);
+  const nextNorm = normalizeCompositionContent(next);
+  if (prevNorm.length === 0) {
+    const prevFlat = previous.replace(/\s+/g, "");
+    const nextFlat = next.replace(/\s+/g, "");
+    return prevFlat.length > 0 && prevFlat === nextFlat;
+  }
+  if (nextNorm.length === 0) return false;
+  if (prevNorm === nextNorm) return true;
+  const prevCount = Array.from(prevNorm).length;
+  const nextCount = Array.from(nextNorm).length;
+  if (nextCount * 5 < prevCount * 3 || prevCount * 2 < nextCount) {
+    return false;
+  }
+  const lcs = longestCommonSubsequenceLength(prevNorm, nextNorm);
+  return lcs * 5 >= prevCount * 3 && lcs * 2 >= nextCount;
+}
+
+function shouldContinueManagedMultiline(lastData: string, nextData: string): boolean {
+  return nextData.includes("\n") || isLikelyMultilineCollapse(lastData, nextData);
+}
+
+function isLikelyMultilineCommit(lastData: string, nextText: string): boolean {
+  if (nextText.length === 0 || nextText.includes("\n") || !lastData.includes("\n")) {
+    return true;
+  }
+  return isLikelyMultilineCollapse(lastData, nextText);
+}
+
+function transitionManagedToNative(view: EditorView): void {
+  const rt = getRuntime(view);
+  rt.pendingManagedStart = false;
+  rt.pendingMultilineData = null;
+  rt.suppressDomChanges = false;
+  rt.reconcileScheduled = false;
+  clearProseMirrorComposing(view);
+  const sel = view.state.selection;
+  view.dispatch(
+    view.state.tr
+      .setMeta(IME_META_KEY, {
+        kind: "native",
+        from: sel.from,
+        to: sel.to,
+        inCodeBlock: sel.$from.parent.type.spec.code === true,
+        marks: sel.$from.marks(),
+      } satisfies ComposerImePhase)
+      .setMeta("addToHistory", false),
+  );
+}
+
+function handleCompositionInterrupt(view: EditorView): boolean {
+  if (getComposerImePhase(view.state).kind === "managed-multiline") {
+    finalizeComposerImeComposition(view);
+  } else if (isComposerImeComposing(view)) {
+    scheduleNotifyIdle(view);
+  }
+  return false;
 }
 
 export function buildMultilineReplacementTransaction(
@@ -252,15 +408,32 @@ export function buildMultilineReplacementTransaction(
     const lines = text.split(/\r?\n/);
     const effectiveMarks =
       lines.length > 1 ? marks.filter((mark) => mark.type.name !== MARKDOWN_SOURCE_MARK) : marks;
-    const paragraphType = state.schema.nodes.paragraph!;
-    const nodes: ProseMirrorNode[] = lines.map((line) =>
-      paragraphType.create(
-        null,
-        line.length > 0 ? state.schema.text(line, effectiveMarks) : undefined,
-      ),
-    );
-    const slice = new Slice(Fragment.from(nodes), 1, 1);
-    tr = tr.replace(clampedFrom, clampedTo, slice);
+    const $from = state.doc.resolve(clampedFrom);
+    const $to = state.doc.resolve(clampedTo);
+    const hardBreakType = state.schema.nodes.hardBreak;
+    const inListItem =
+      $from.depth > 1 &&
+      $from.sameParent($to) &&
+      ($from.node(-1).type.name === "listItem" || $from.node(-1).type.name === "taskItem");
+    if (inListItem && lines.length > 1 && hardBreakType) {
+      const inlineNodes: ProseMirrorNode[] = [];
+      for (let i = 0; i < lines.length; i += 1) {
+        if (i > 0) inlineNodes.push(hardBreakType.create());
+        const line = lines[i]!;
+        if (line.length > 0) inlineNodes.push(state.schema.text(line, effectiveMarks));
+      }
+      tr = tr.replaceWith(clampedFrom, clampedTo, inlineNodes);
+    } else {
+      const paragraphType = state.schema.nodes.paragraph!;
+      const nodes: ProseMirrorNode[] = lines.map((line) =>
+        paragraphType.create(
+          null,
+          line.length > 0 ? state.schema.text(line, effectiveMarks) : undefined,
+        ),
+      );
+      const slice = new Slice(Fragment.from(nodes), 1, 1);
+      tr = tr.replace(clampedFrom, clampedTo, slice);
+    }
   }
 
   const nextFrom = tr.mapping.map(clampedFrom, -1);
@@ -281,6 +454,7 @@ export function finalizeComposerImeComposition(view: EditorView): void {
   rt.pendingMultilineData = null;
   rt.suppressDomChanges = false;
   rt.reconcileScheduled = false;
+  rt.pendingManagedStart = false;
   // Clear ProseMirror's native composing state before removing inline decorations
   // so CustomNodeViewDesc.protectLocalComposition never runs against a split NodeView DOM.
   clearProseMirrorComposing(view);
@@ -299,8 +473,6 @@ export function shouldIgnoreKeyDownDuringIme(view: EditorView, event: KeyboardEv
   const rt = getRuntime(view);
   if (rt.suppressDomChanges || rt.pendingMultilineData !== null) return true;
   if (event.key === "Enter" && (event.isComposing || event.keyCode === 229)) return true;
-  // prosemirror-view readDOMChange synthesizes untrusted Enter/Backspace key events mid-composition.
-  if (!event.isTrusted && isComposerImeComposing(view)) return true;
   return false;
 }
 
@@ -477,11 +649,26 @@ export const ComposerImeCompositionExtension = Extension.create({
       return;
     }
 
+    const phase = getComposerImePhase(view.state);
+
+    // Drop empty deferred-normalization flushes (e.g. listNormalizationPlugin after
+    // synthetic compositionend) while managed multiline frames are still active.
+    if (
+      (phase.kind === "managed-multiline" || rt.pendingMultilineData !== null) &&
+      !transaction.docChanged &&
+      !transaction.selectionSet &&
+      !transaction.storedMarksSet &&
+      transaction.getMeta(IME_META_KEY) === undefined &&
+      transaction.getMeta("composition") === undefined
+    ) {
+      return;
+    }
+
     // Preserve valid Chromium mid-composition caret offsets that prosemirror-view's mkTr
     // heuristic otherwise moves to the end of the composition diff.
-    const phase = getComposerImePhase(view.state);
     if (
       phase.kind === "native" &&
+      view.composing &&
       transaction.docChanged &&
       transaction.getMeta("composition") != null &&
       transaction.getMeta(IME_META_KEY) === undefined
@@ -505,7 +692,11 @@ export const ComposerImeCompositionExtension = Extension.create({
           transaction.selection.empty &&
           transaction.selection.head !== truePos
         ) {
+          const storedMarks = transaction.storedMarks;
           transaction.setSelection(TextSelection.create(transaction.doc, truePos));
+          if (storedMarks) {
+            transaction.setStoredMarks(storedMarks);
+          }
         }
       }
     }
@@ -550,21 +741,36 @@ export const ComposerImeCompositionExtension = Extension.create({
             ]);
           },
           handleDOMEvents: {
-            compositionstart(view) {
+            compositionstart(view, event) {
+              const rt = getRuntime(view);
               const phase = getComposerImePhase(view.state);
               if (phase.kind === "managed-multiline") {
-                // Reuse the existing managed range when Blink opens a fresh composition
-                // after our clean DOM redraw detached its prior composition range.
+                // Defer deciding whether this fresh Blink composition continues the managed
+                // multiline utterance or starts a new single-line utterance until data arrives.
+                rt.pendingManagedStart = true;
                 return false;
               }
+              rt.pendingManagedStart = false;
               const sel = view.state.selection;
+              let from = sel.from;
+              if (sel.empty && event.data && event.data.length > 0) {
+                const textBefore = sel.$from.parent.textBetween(
+                  Math.max(0, sel.$from.parentOffset - event.data.length),
+                  sel.$from.parentOffset,
+                  undefined,
+                  "\uFFFC",
+                );
+                if (textBefore === event.data) {
+                  from = sel.from - event.data.length;
+                }
+              }
               const inCodeBlock = sel.$from.parent.type.spec.code === true;
               const marks = sel.$from.marks();
               view.dispatch(
                 view.state.tr
                   .setMeta(IME_META_KEY, {
                     kind: "native",
-                    from: sel.from,
+                    from,
                     to: sel.to,
                     inCodeBlock,
                     marks,
@@ -574,18 +780,33 @@ export const ComposerImeCompositionExtension = Extension.create({
               return false;
             },
             compositionupdate(view, event) {
+              const rt = getRuntime(view);
               const data = event.data ?? "";
               const phase = getComposerImePhase(view.state);
+              if (phase.kind === "managed-multiline" && rt.pendingManagedStart) {
+                rt.pendingManagedStart = false;
+                if (!shouldContinueManagedMultiline(phase.lastData, data)) {
+                  transitionManagedToNative(view);
+                  return false;
+                }
+              }
               if (!data.includes("\n") && phase.kind !== "managed-multiline") {
                 return false;
               }
               scheduleMultilineReconcile(view, data);
-              return false;
+              return true;
             },
             beforeinput(view, event) {
               const rt = getRuntime(view);
               const phase = getComposerImePhase(view.state);
               if (event.inputType === "insertCompositionText" && typeof event.data === "string") {
+                if (phase.kind === "managed-multiline" && rt.pendingManagedStart) {
+                  rt.pendingManagedStart = false;
+                  if (!shouldContinueManagedMultiline(phase.lastData, event.data)) {
+                    transitionManagedToNative(view);
+                    return false;
+                  }
+                }
                 if (event.data.includes("\n") || phase.kind === "managed-multiline") {
                   scheduleMultilineReconcile(view, event.data);
                 }
@@ -598,10 +819,19 @@ export const ComposerImeCompositionExtension = Extension.create({
                   (phase.kind === "native" && rt.pendingMultilineData !== null))
               ) {
                 const finalText = event.data ?? "";
+                if (
+                  phase.kind === "managed-multiline" &&
+                  rt.pendingMultilineData === null &&
+                  !isLikelyMultilineCommit(phase.lastData, finalText)
+                ) {
+                  finalizeComposerImeComposition(view);
+                  return false;
+                }
                 event.preventDefault();
                 rt.pendingMultilineData = null;
                 rt.suppressDomChanges = false;
                 rt.reconcileScheduled = false;
+                rt.pendingManagedStart = false;
                 const compositionId =
                   phase.kind === "managed-multiline"
                     ? phase.compositionId
@@ -621,11 +851,19 @@ export const ComposerImeCompositionExtension = Extension.create({
                 notifyIdle(view);
                 return true;
               }
+              if (
+                phase.kind === "managed-multiline" &&
+                !event.isComposing &&
+                rt.pendingMultilineData === null
+              ) {
+                finalizeComposerImeComposition(view);
+              }
               return false;
             },
             compositionend(view, event) {
               const rt = getRuntime(view);
               if (rt.synthesizingEnd) return false;
+              rt.pendingManagedStart = false;
               const phase = getComposerImePhase(view.state);
               if (
                 phase.kind === "managed-multiline" ||
@@ -658,14 +896,17 @@ export const ComposerImeCompositionExtension = Extension.create({
                 scheduleNotifyIdle(view);
                 return false;
               }
+              if (view.editable === false && view.composing) {
+                clearProseMirrorComposing(view);
+              }
               if (phase.kind === "native") {
                 view.dispatch(
                   view.state.tr
                     .setMeta(IME_META_KEY, { kind: "idle" } satisfies ComposerImePhase)
                     .setMeta("addToHistory", false),
                 );
-                scheduleNotifyIdle(view);
               }
+              scheduleNotifyIdle(view);
               return false;
             },
             keydown(view, event) {
@@ -679,52 +920,38 @@ export const ComposerImeCompositionExtension = Extension.create({
               }
               return false;
             },
-            mousedown(view) {
-              if (getComposerImePhase(view.state).kind === "managed-multiline") {
-                finalizeComposerImeComposition(view);
-              }
-              return false;
-            },
-            pointerdown(view) {
-              if (getComposerImePhase(view.state).kind === "managed-multiline") {
-                finalizeComposerImeComposition(view);
-              }
-              return false;
-            },
-            blur(view) {
-              if (getComposerImePhase(view.state).kind === "managed-multiline") {
-                finalizeComposerImeComposition(view);
-              }
-              return false;
-            },
-            paste(view) {
-              if (getComposerImePhase(view.state).kind === "managed-multiline") {
-                finalizeComposerImeComposition(view);
-              }
-              return false;
-            },
-            drop(view) {
-              if (getComposerImePhase(view.state).kind === "managed-multiline") {
-                finalizeComposerImeComposition(view);
-              }
-              return false;
-            },
+            touchstart: handleCompositionInterrupt,
+            mousedown: handleCompositionInterrupt,
+            pointerdown: handleCompositionInterrupt,
+            contextmenu: handleCompositionInterrupt,
+            blur: handleCompositionInterrupt,
+            paste: handleCompositionInterrupt,
+            drop: handleCompositionInterrupt,
           },
         },
         view(view) {
-          const rt = getRuntime(view);
+          let wasComposing = isComposerImeComposing(view);
           return {
+            update(currentView) {
+              const nowComposing = isComposerImeComposing(currentView);
+              if (wasComposing && !nowComposing) {
+                scheduleNotifyIdle(currentView);
+              }
+              wasComposing = nowComposing;
+            },
             destroy() {
+              const rt = runtimes.get(view);
+              if (!rt) return;
               rt.pendingMultilineData = null;
               rt.suppressDomChanges = false;
               rt.reconcileScheduled = false;
-              rt.deferredSync = false;
-              rt.pendingAttrs = null;
-              rt.idleListeners.clear();
-              rt.idleTickListeners.clear();
-              rt.channel.port1.onmessage = null;
-              rt.channel.port1.close();
-              rt.channel.port2.close();
+              rt.pendingManagedStart = false;
+              if (rt.channel) {
+                rt.channel.port1.onmessage = null;
+                rt.channel.port1.close();
+                rt.channel.port2.close();
+                rt.channel = null;
+              }
             },
           };
         },
