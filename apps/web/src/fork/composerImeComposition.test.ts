@@ -341,6 +341,7 @@ describe("composerImeComposition", () => {
       } as KeyboardEvent),
     ).toBe(false);
 
+    // Plain single-line native composition does not swallow synthetic readDOMChange Enter/Backspace.
     view.composing = true;
     expect(
       shouldIgnoreKeyDownDuringIme(view, {
@@ -349,7 +350,15 @@ describe("composerImeComposition", () => {
         keyCode: 13,
         isTrusted: false,
       } as KeyboardEvent),
-    ).toBe(true);
+    ).toBe(false);
+    expect(
+      shouldIgnoreKeyDownDuringIme(view, {
+        key: "Backspace",
+        isComposing: false,
+        keyCode: 8,
+        isTrusted: false,
+      } as KeyboardEvent),
+    ).toBe(false);
     expect(
       shouldIgnoreKeyDownDuringIme(view, {
         key: "Backspace",
@@ -358,5 +367,23 @@ describe("composerImeComposition", () => {
         isTrusted: true,
       } as KeyboardEvent),
     ).toBe(false);
+  });
+
+  it("treats stale native phase as idle once ProseMirror clears view.composing", () => {
+    const state = createState().apply(
+      createState().tr.setMeta("composerImePhaseTransition", {
+        kind: "native",
+        from: 1,
+        to: 1,
+        inCodeBlock: false,
+        marks: [],
+      }),
+    );
+    const { view } = createMockView(state, false);
+    expect(getComposerImePhase(view.state).kind).toBe("native");
+    expect(isComposerImeComposing(view)).toBe(false);
+
+    view.composing = true;
+    expect(isComposerImeComposing(view)).toBe(true);
   });
 });
