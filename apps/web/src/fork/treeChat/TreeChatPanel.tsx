@@ -116,11 +116,8 @@ function computeCenteredCamera(
   const firstRoot =
     layout.nodes.find((placed) => placed.primaryParentId === null) ?? layout.nodes[0]!;
   const treeSpanWidth = Math.max(layout.bounds.width, TREE_CARD_WIDTH);
-  const singleCardFit = (viewportWidth - 24) / TREE_CARD_WIDTH;
-  const minReadableZoom =
-    viewportWidth < 440 ? clampZoom(Math.min(0.92, Math.max(0.8, singleCardFit))) : 0.78;
-  const fitTreeZoom = (viewportWidth - 32) / treeSpanWidth;
-  const initialZoom = clampZoom(Math.min(1, Math.max(minReadableZoom, fitTreeZoom)));
+  const initialZoom =
+    viewportWidth >= TREE_CARD_WIDTH + 24 ? 1 : clampZoom((viewportWidth - 24) / TREE_CARD_WIDTH);
   const fitsHorizontally = treeSpanWidth * initialZoom <= viewportWidth - 16;
   const focusCenterX = fitsHorizontally
     ? layout.bounds.minX + layout.bounds.width / 2
@@ -154,7 +151,8 @@ function canDescendantConsumeWheel(
   deltaX: number,
   deltaY: number,
 ): boolean {
-  let el: Element | null = target instanceof Element ? target : null;
+  let el: Element | null =
+    target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
   while (el !== null && el !== boundary) {
     const style = window.getComputedStyle(el);
     const verticalScrollable =
@@ -590,9 +588,9 @@ export function TreeChatPanel(props: {
     );
   }, [snapshot, threadRef.threadId, visible, setSeenState]);
 
-  // Attach native non-passive wheel listener so Ctrl+wheel / trackpad pinch zooms the canvas
-  // instead of the browser window and scrollable card descendants keep native scroll.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches native non-passive wheel listener to prevent browser page zoom on Ctrl+wheel
+  // Attach native non-passive wheel listener so wheel and Ctrl/Cmd+wheel zoom the canvas around
+  // the cursor while scrollable card descendants keep native scroll.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches native non-passive wheel listener to zoom canvas and prevent browser page zoom on Ctrl+wheel
   useEffect(() => {
     const viewport = viewportEl;
     if (!viewport) return;
@@ -610,38 +608,31 @@ export function TreeChatPanel(props: {
       const deltaY = event.deltaY * modeScale;
       if (!Number.isFinite(deltaX) || !Number.isFinite(deltaY)) return;
 
-      const isZoom = event.ctrlKey || event.metaKey;
-      if (!isZoom && canDescendantConsumeWheel(event.target, viewport, deltaX, deltaY)) {
+      const isExplicitZoom = event.ctrlKey || event.metaKey;
+      if (!isExplicitZoom && canDescendantConsumeWheel(event.target, viewport, deltaX, deltaY)) {
         return;
       }
 
       event.preventDefault();
+      if (deltaY === 0) return;
+
+      const cursorX = event.clientX - rect.left;
+      const cursorY = event.clientY - rect.top;
+      const factor = Math.exp(-deltaY * 0.0025);
+      if (!Number.isFinite(factor)) return;
+
       cameraInteractionVersionRef.current += 1;
       setPendingUserFocusId(null);
       setAnimateCamera(false);
-
-      if (isZoom) {
-        const cursorX = event.clientX - rect.left;
-        const cursorY = event.clientY - rect.top;
-        const factor = Math.exp(-deltaY * 0.0025);
-        if (!Number.isFinite(factor)) return;
-        setCamera((prev) => {
-          const nextZoom = clampZoom(prev.zoom * factor);
-          const worldX = (cursorX - prev.x) / prev.zoom;
-          const worldY = (cursorY - prev.y) / prev.zoom;
-          const nextX = Math.round(cursorX - worldX * nextZoom);
-          const nextY = Math.round(cursorY - worldY * nextZoom);
-          if (!Number.isFinite(nextX) || !Number.isFinite(nextY)) return prev;
-          return { zoom: nextZoom, x: nextX, y: nextY };
-        });
-        return;
-      }
-
       setCamera((prev) => {
-        const nextX = Math.round(prev.x - deltaX);
-        const nextY = Math.round(prev.y - deltaY);
+        const nextZoom = clampZoom(prev.zoom * factor);
+        if (nextZoom === prev.zoom) return prev;
+        const worldX = (cursorX - prev.x) / prev.zoom;
+        const worldY = (cursorY - prev.y) / prev.zoom;
+        const nextX = Math.round(cursorX - worldX * nextZoom);
+        const nextY = Math.round(cursorY - worldY * nextZoom);
         if (!Number.isFinite(nextX) || !Number.isFinite(nextY)) return prev;
-        return { ...prev, x: nextX, y: nextY };
+        return { zoom: nextZoom, x: nextX, y: nextY };
       });
     };
 
