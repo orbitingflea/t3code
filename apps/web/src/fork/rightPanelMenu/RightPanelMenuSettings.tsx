@@ -60,6 +60,7 @@ const MENU_ITEM_ROWS = {
   "side-chat": { label: "Side chat", icon: MessagesSquare, builtInKey: "S" },
   taskboard: forkRow("taskboard"),
   whiteboard: forkRow("whiteboard"),
+  "tree-chat": forkRow("tree-chat"),
 } satisfies Record<RightPanelMenuItemId, Omit<MenuItemRow, "id">>;
 
 const MENU_ITEMS: ReadonlyArray<MenuItemRow> = RIGHT_PANEL_MENU_ITEM_IDS.map((id) => ({

@@ -1,0 +1,22 @@
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Effect from "effect/Effect";
+
+export const TREE_CHAT_PANEL_ENV = "T3CODE_TREE_CHAT_PANEL" as const;
+
+export function parseTreeChatPanelEnabled(raw: string | undefined): boolean {
+  if (raw === undefined) return false;
+  const normalized = raw.trim().toLowerCase();
+  return normalized === "1" || normalized === "true";
+}
+
+/** Synchronous check for `McpSchema.EnabledWhen` callbacks where Effect services are unavailable. */
+export function isTreeChatPanelEnvEnabled(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): boolean {
+  return parseTreeChatPanelEnabled(env[TREE_CHAT_PANEL_ENV]);
+}
+
+export const treeChatPanelCapabilities = Effect.fn("treeChat.capabilities")(function* () {
+  const env = yield* HostProcess.Environment;
+  return parseTreeChatPanelEnabled(env[TREE_CHAT_PANEL_ENV]) ? { treeChatPanel: true } : {};
+});

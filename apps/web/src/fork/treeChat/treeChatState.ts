@@ -1,0 +1,95 @@
+import { useAtomValue } from "@effect/atom-react";
+import {
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcSubscriptionAtomFamily,
+  runAtomCommand,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  type EnvironmentId,
+  type ScopedThreadRef,
+  TREE_CHAT_WS_METHODS,
+  type TreeChatPostUserNodeInput,
+  type TreeChatSnapshot,
+  type TreeChatStreamEvent,
+} from "@t3tools/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
+import * as Stream from "effect/Stream";
+
+import { connectionAtomRuntime } from "../../connection/runtime";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+
+export function applyTreeChatStreamEvent(
+  current: TreeChatSnapshot | null,
+  event: TreeChatStreamEvent,
+): TreeChatSnapshot | null {
+  if (event.type === "snapshot") {
+    return event.snapshot;
+  }
+  if (current === null) {
+    return {
+      threadId: event.threadId,
+      nodes: [event.node],
+      compactions: [],
+      latestSeq: event.latestSeq,
+    };
+  }
+  if (current.nodes.some((existing) => existing.id === event.node.id)) {
+    return current.latestSeq >= event.latestSeq
+      ? current
+      : { ...current, latestSeq: event.latestSeq };
+  }
+  return {
+    ...current,
+    nodes: [...current.nodes, event.node].toSorted((left, right) => left.seq - right.seq),
+    latestSeq: Math.max(current.latestSeq, event.latestSeq),
+  };
+}
+
+export const treeChatSubscriptionAtom = createEnvironmentRpcSubscriptionAtomFamily(
+  connectionAtomRuntime,
+  {
+    label: "environment-data:tree-chat-stream",
+    tag: TREE_CHAT_WS_METHODS.subscribe,
+    idleTtlMs: 30_000,
+    transform: (stream) =>
+      stream.pipe(
+        Stream.scan((): TreeChatSnapshot | null => null, applyTreeChatStreamEvent),
+        Stream.filter((snapshot): snapshot is TreeChatSnapshot => snapshot !== null),
+      ),
+  },
+);
+
+export const postTreeChatUserNodeCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "fork:tree-chat:post-user-node",
+  tag: TREE_CHAT_WS_METHODS.postUserNode,
+});
+
+export function postTreeChatUserNode(
+  environmentId: EnvironmentId,
+  input: TreeChatPostUserNodeInput,
+) {
+  return runAtomCommand(
+    appAtomRegistry,
+    postTreeChatUserNodeCommand,
+    { environmentId, input },
+    { reportFailure: false },
+  );
+}
+
+const EMPTY_RESULT_ATOM = Atom.make<AsyncResult.AsyncResult<TreeChatSnapshot, unknown>>(
+  AsyncResult.initial(),
+);
+
+export function useTreeChatSnapshot(
+  threadRef: ScopedThreadRef | null,
+  enabled: boolean,
+): AsyncResult.AsyncResult<TreeChatSnapshot, unknown> {
+  const atom =
+    enabled && threadRef !== null
+      ? treeChatSubscriptionAtom({
+          environmentId: threadRef.environmentId,
+          input: { threadId: threadRef.threadId },
+        })
+      : EMPTY_RESULT_ATOM;
+  return useAtomValue(atom);
+}

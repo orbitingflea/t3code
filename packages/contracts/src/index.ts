@@ -41,6 +41,7 @@ export * from "./fork/compactIdleChoice.ts";
 export * from "./fork/rightPanelMenu.ts";
 export * from "./fork/fileLinkPathDepth.ts";
 export * from "./fork/anytaskDashboard.ts";
+export * from "./fork/treeChat.ts";
 export * from "./fork/hostMonitor.ts";
 export * from "./fork/chatMode.ts";
 export * from "./fork/threadSendOptions.ts";

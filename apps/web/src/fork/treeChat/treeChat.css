@@ -1,0 +1,24 @@
+[data-slot="tree-chat-card"] {
+  transition:
+    transform 500ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 420ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+[data-slot="tree-chat-stage"][data-animate-pan="true"] {
+  transition: transform 450ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-slot="tree-chat-edge"] {
+  transition:
+    stroke 280ms ease,
+    stroke-opacity 280ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="tree-chat-card"],
+  [data-slot="tree-chat-stage"][data-animate-pan="true"],
+  [data-slot="tree-chat-edge"] {
+    transition: none;
+  }
+}

@@ -47,6 +47,7 @@ const RIGHT_PANEL_KINDS = [
   "workflow-run",
   "taskboard",
   "whiteboard",
+  "tree-chat",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -134,7 +135,8 @@ export type RightPanelSurface =
       title: string;
     }
   | { id: "taskboard"; kind: "taskboard" }
-  | { id: "whiteboard"; kind: "whiteboard" };
+  | { id: "whiteboard"; kind: "whiteboard" }
+  | { id: "tree-chat"; kind: "tree-chat" };
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
 
@@ -366,6 +368,8 @@ const singletonSurface = (
       return { id: "taskboard", kind };
     case "whiteboard":
       return { id: "whiteboard", kind };
+    case "tree-chat":
+      return { id: "tree-chat", kind };
   }
 };
 

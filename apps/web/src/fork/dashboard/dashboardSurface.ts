@@ -1,9 +1,11 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { ListTodo, Presentation } from "lucide-react";
+import { GitBranch, ListTodo, Presentation } from "lucide-react";
 import { createElement } from "react";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useRightPanelStore } from "../../rightPanelStore";
+import { treeChatOfferedFor, useTreeChatOfferedFor } from "../treeChat/treeChatCapabilityRead";
+import { TreeChatTabIcon } from "../treeChat/TreeChatTabIcon";
 import {
   boardOfferedFor,
   isBoardHost,
@@ -16,7 +18,8 @@ import {
 export const FORK_SURFACES = {
   taskboard: { label: "Taskboard", icon: ListTodo, shortcut: "A" },
   whiteboard: { label: "Whiteboard", icon: Presentation, shortcut: "W" },
-} as const satisfies Record<"taskboard" | "whiteboard", unknown>;
+  "tree-chat": { label: "Tree", icon: GitBranch, shortcut: "G" },
+} as const satisfies Record<"taskboard" | "whiteboard" | "tree-chat", unknown>;
 
 type ForkSurfaceKind = keyof typeof FORK_SURFACES;
 
@@ -36,20 +39,24 @@ export type ModeSurfaceAction = ReturnType<typeof forkSurfaceAction>;
 export const modeSurfaceLabel = (kind: ForkSurfaceKind) => FORK_SURFACES[kind].label;
 
 export const ModeSurfaceIcon = (props: { readonly kind: ForkSurfaceKind }) =>
-  createElement(FORK_SURFACES[props.kind].icon, { className: "size-3 shrink-0" });
+  props.kind === "tree-chat"
+    ? createElement(TreeChatTabIcon)
+    : createElement(FORK_SURFACES[props.kind].icon, { className: "size-3 shrink-0" });
 
 /** Whether the thread offers the tab `kind`, read outside React. Upstream tabs always pass. */
 export function threadHasModeSurface(threadRef: ScopedThreadRef, kind: string): boolean {
   if (kind === "whiteboard") return boardOfferedFor(threadRef);
+  if (kind === "tree-chat") return treeChatOfferedFor(threadRef);
   return true;
 }
 
-/** The fork's "+" items: Taskboard, then Whiteboard on a board host. */
+/** The fork's "+" items: Taskboard, Whiteboard on a board host, and Tree when enabled. */
 export function useModeSurfaceActions(
   threadRef: ScopedThreadRef | null,
 ): ReadonlyArray<ModeSurfaceAction> {
   const boardPanel = isBoardHost(useBoardHostRole()) && isTopWindow();
   const boardOffered = useBoardOfferedFor(threadRef);
+  const treeChatOffered = useTreeChatOfferedFor(threadRef);
   const open = useStableCallback((kind: ForkSurfaceKind) => {
     if (threadRef !== null) useRightPanelStore.getState().open(threadRef, kind);
   });
@@ -58,5 +65,6 @@ export function useModeSurfaceActions(
     ...(boardPanel
       ? [forkSurfaceAction("whiteboard", boardOffered, () => open("whiteboard"))]
       : []),
+    ...(treeChatOffered ? [forkSurfaceAction("tree-chat", true, () => open("tree-chat"))] : []),
   ];
 }

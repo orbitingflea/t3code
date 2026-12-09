@@ -676,6 +676,7 @@ function surfaceTitle(
       return linkedThreadTitle(surface, resolve(msg`Thread on ${{ label: surface.label }}`));
     case "taskboard":
     case "whiteboard":
+    case "tree-chat":
       return modeSurfaceLabel(surface.kind);
     case "preview": {
       const snapshot = surface.resourceId ? sessions[surface.resourceId] : null;
@@ -775,6 +776,7 @@ function SurfaceIcon({
       return <WorkflowIcon className="size-3 shrink-0" />;
     case "taskboard":
     case "whiteboard":
+    case "tree-chat":
       return <ModeSurfaceIcon kind={surface.kind} />;
     case "device":
       return surface.target?.platform === "ios" ? (

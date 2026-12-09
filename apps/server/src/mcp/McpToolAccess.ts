@@ -19,6 +19,7 @@ import { McpSchema } from "effect/ai";
 import type { Tool, Toolkit } from "effect/ai";
 
 import { CHAT_THREAD_ONLY_GUARDS } from "../fork/chatMode/ChatMcpAccess.ts";
+import { treeChatThreadsOnly } from "../fork/treeChat/TreeChatMcpAccess.ts";
 import {
   DispatchModeLimit,
   type DispatchModeRefusal,
@@ -441,6 +442,7 @@ const THREAD_ONLY = new Set<unknown>([
   McpInvocationContext.hiddenFromOutsideClients,
   McpInvocationContext.hiddenWithoutBackgroundWait,
   ...CHAT_THREAD_ONLY_GUARDS,
+  treeChatThreadsOnly,
 ]);
 
 /**

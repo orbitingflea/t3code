@@ -98,6 +98,11 @@ import {
 } from "./acpRegistry.ts";
 import { ExternalLauncherError, LaunchEditorInput } from "./editor.ts";
 import { WsAnytaskGetBoardRpc, WsAnytaskReadTaskRpc } from "./fork/anytaskDashboard.ts";
+import {
+  WsTreeChatGetTreeRpc,
+  WsTreeChatPostUserNodeRpc,
+  WsTreeChatSubscribeRpc,
+} from "./fork/treeChat.ts";
 import { WsHostMonitorGetSnapshotRpc } from "./fork/hostMonitor.ts";
 import {
   AuthAccessStreamError,
@@ -2850,6 +2855,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsSubscribeDeviceStateRpc,
   WsAnytaskGetBoardRpc,
   WsAnytaskReadTaskRpc,
+  WsTreeChatGetTreeRpc,
+  WsTreeChatPostUserNodeRpc,
+  WsTreeChatSubscribeRpc,
   WsHostMonitorGetSnapshotRpc,
   WsSubscribeServerConfigRpc,
   WsSubscribeServerLifecycleRpc,

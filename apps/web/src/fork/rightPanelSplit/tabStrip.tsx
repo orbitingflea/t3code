@@ -7,7 +7,7 @@ import {
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
-import type { ContextMenuItem } from "@t3tools/contracts";
+import type { ContextMenuItem, ScopedThreadRef } from "@t3tools/contracts";
 import {
   type ComponentProps,
   createContext,
@@ -46,6 +46,7 @@ export interface TabDragData {
 export interface RightPanelPane {
   /** Null for the only pane. */
   readonly side: PaneSide | null;
+  readonly threadRef: ScopedThreadRef;
   readonly focused: boolean;
   readonly focus: () => void;
   readonly tabMenu: RightPanelTabMenu;

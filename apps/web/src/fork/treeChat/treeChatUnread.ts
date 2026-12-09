@@ -1,0 +1,94 @@
+import type { EnvironmentId, ThreadId, TreeChatNode, TreeNodeId } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+
+import { useLocalStorage } from "../../hooks/useLocalStorage";
+
+/** Browser-local seen sequence watermark per thread for read-only unread dots. */
+export interface TreeChatSeenState {
+  readonly seenSeqByThread: Readonly<Record<string, number>>;
+}
+
+const EMPTY_TREE_CHAT_SEEN_STATE: TreeChatSeenState = {
+  seenSeqByThread: {},
+};
+
+const TreeChatSeenStateSchema = Schema.Struct({
+  seenSeqByThread: Schema.Record(Schema.String, Schema.Number),
+});
+
+function isTreeChatThreadInitialized(seen: TreeChatSeenState, threadId: ThreadId): boolean {
+  return Object.hasOwn(seen.seenSeqByThread, threadId);
+}
+
+/**
+ * Assistant cards with `seq` strictly above this browser's seen watermark trigger the read-only
+ * emerald dot. User cards never trigger unread dots.
+ */
+export function hasUnseenAssistantNodes(
+  seen: TreeChatSeenState,
+  threadId: ThreadId,
+  nodes: ReadonlyArray<Pick<TreeChatNode, "role" | "seq">>,
+): boolean {
+  if (!isTreeChatThreadInitialized(seen, threadId)) return false;
+  const seenSeq = seen.seenSeqByThread[threadId] ?? 0;
+  return nodes.some((node) => node.role === "assistant" && node.seq > seenSeq);
+}
+
+export function getUnseenAssistantNodeIds(
+  seen: TreeChatSeenState,
+  threadId: ThreadId,
+  nodes: ReadonlyArray<Pick<TreeChatNode, "id" | "role" | "seq">>,
+): ReadonlySet<TreeNodeId> {
+  if (!isTreeChatThreadInitialized(seen, threadId)) return new Set();
+  const seenSeq = seen.seenSeqByThread[threadId] ?? 0;
+  const unseen = new Set<TreeNodeId>();
+  for (const node of nodes) {
+    if (node.role === "assistant" && node.seq > seenSeq) {
+      unseen.add(node.id);
+    }
+  }
+  return unseen;
+}
+
+export function markTreeChatThreadSeen(
+  seen: TreeChatSeenState,
+  threadId: ThreadId,
+  latestSeq: number,
+): TreeChatSeenState {
+  const existing = seen.seenSeqByThread[threadId];
+  const nextSeq = existing === undefined ? latestSeq : Math.max(existing, latestSeq);
+  if (existing === nextSeq) return seen;
+  return {
+    seenSeqByThread: {
+      ...seen.seenSeqByThread,
+      [threadId]: nextSeq,
+    },
+  };
+}
+
+/**
+ * Folds a loaded snapshot into seen state:
+ * - First snapshot for a thread seeds the baseline (`latestSeq`) so existing history stays quiet.
+ * - While the Tree panel is visible, advances seen watermark to `latestSeq`.
+ * - While hidden, leaves the watermark unchanged so newly arriving assistant cards show the dot.
+ */
+export function reconcileTreeChatSeenState(
+  seen: TreeChatSeenState,
+  threadId: ThreadId,
+  latestSeq: number,
+  visible: boolean,
+): TreeChatSeenState {
+  if (!isTreeChatThreadInitialized(seen, threadId)) {
+    return markTreeChatThreadSeen(seen, threadId, latestSeq);
+  }
+  if (!visible) return seen;
+  return markTreeChatThreadSeen(seen, threadId, latestSeq);
+}
+
+export function useTreeChatSeenState(environmentId: EnvironmentId) {
+  return useLocalStorage(
+    `t3code:fork:tree-chat:seen:${environmentId}`,
+    EMPTY_TREE_CHAT_SEEN_STATE,
+    TreeChatSeenStateSchema,
+  );
+}
