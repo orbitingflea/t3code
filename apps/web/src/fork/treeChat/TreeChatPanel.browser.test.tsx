@@ -116,6 +116,7 @@ import { threadHasModeSurface, useModeSurfaceActions } from "../dashboard/dashbo
 import { sanitizeDisabledTreeChatState } from "./treeChatCapability";
 import { TreeChatPanel } from "./TreeChatPanel";
 import { TreeChatTabIcon } from "./TreeChatTabIcon";
+import { resetTreeChatViewStore } from "./treeChatViewStore";
 
 const environmentId = EnvironmentId.make("env-tree-browser");
 const threadId = ThreadId.make("thread-tree-browser");
@@ -146,6 +147,7 @@ function useTreeChatTestScope(): Disposable {
     mockState.snapshot = null;
     bumpCapability(true);
     window.localStorage.clear();
+    resetTreeChatViewStore();
     useRightPanelStore.setState({ byThreadKey: {} });
     useClosedViewStore.setState({ entries: [] });
   };
@@ -292,11 +294,12 @@ describe("TreeChatPanel browser behavior", () => {
       childCard.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
     });
 
-    const quoteButton = childCard.querySelector<HTMLButtonElement>(
-      '[data-slot="tree-chat-quote-action"]',
-    );
-    expect(quoteButton).not.toBeNull();
-    await userEvent.click(quoteButton!);
+    const quoteButton = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLButtonElement>('[data-slot="tree-chat-quote-action"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    await userEvent.click(quoteButton);
 
     const composerInput = childCard.querySelector<HTMLTextAreaElement>(
       '[data-slot="tree-chat-composer-input"]',
@@ -509,12 +512,15 @@ describe("TreeChatPanel browser behavior", () => {
 
     // Quote button must not overlap the selected line-1 text vertically.
     const btnRect = quoteButton.getBoundingClientRect();
-    const overlapsVertically = btnRect.bottom > rangeRect.top + 1 && btnRect.top < rangeRect.bottom - 1;
+    const overlapsVertically =
+      btnRect.bottom > rangeRect.top + 1 && btnRect.top < rangeRect.bottom - 1;
     expect(overlapsVertically).toBe(false);
 
     // Click quote button, type a draft, then click "Clear quote" -> draft must remain intact.
     await userEvent.click(quoteButton);
-    const input = card.querySelector<HTMLTextAreaElement>('[data-slot="tree-chat-composer-input"]')!;
+    const input = card.querySelector<HTMLTextAreaElement>(
+      '[data-slot="tree-chat-composer-input"]',
+    )!;
     await userEvent.type(input, "Keep this draft text");
     const clearButton = card.querySelector<HTMLButtonElement>('button[aria-label="Clear quote"]')!;
     await userEvent.click(clearButton);
@@ -602,14 +608,10 @@ describe("TreeChatPanel browser behavior", () => {
     const yBeforeNaN = panelEl.getAttribute("data-camera-y");
     const zoomBeforeNaN = panelEl.getAttribute("data-camera-zoom");
     await act(async () => {
-      panelEl.dispatchEvent(
-        new WheelEvent("wheel", {
-          bubbles: true,
-          cancelable: true,
-          deltaX: Number.NaN,
-          deltaY: Number.NaN,
-        }),
-      );
+      const nanWheel = new WheelEvent("wheel", { bubbles: true, cancelable: true });
+      Object.defineProperty(nanWheel, "deltaX", { value: Number.NaN });
+      Object.defineProperty(nanWheel, "deltaY", { value: Number.NaN });
+      panelEl.dispatchEvent(nanWheel);
     });
     expect(panelEl.getAttribute("data-camera-x")).toBe(xBeforeNaN);
     expect(panelEl.getAttribute("data-camera-y")).toBe(yBeforeNaN);
@@ -674,7 +676,9 @@ describe("TreeChatPanel browser behavior", () => {
     await userEvent.click(
       card.querySelector<HTMLButtonElement>('[data-slot="tree-chat-reply-trigger"]')!,
     );
-    const input = card.querySelector<HTMLTextAreaElement>('[data-slot="tree-chat-composer-input"]')!;
+    const input = card.querySelector<HTMLTextAreaElement>(
+      '[data-slot="tree-chat-composer-input"]',
+    )!;
     await userEvent.type(input, "Important unsent reply");
 
     // Safari IME Enter (keyCode === 229) must NOT submit.
@@ -995,5 +999,170 @@ describe("TreeChatPanel browser behavior", () => {
     // Focusing the unread card clears its per-card dot.
     await userEvent.click(replyCard);
     expect(replyCard.querySelector('[data-slot="tree-chat-card-unread"]')).toBeNull();
+  });
+
+  it("only flags off-screen unread dot when visible with non-zero size and clears only when panned into view", async () => {
+    using _scope = useTreeChatTestScope();
+    const rootId = TreeNodeId.make("tc-off-root");
+    const c1Id = TreeNodeId.make("tc-off-c1");
+    const c2Id = TreeNodeId.make("tc-off-c2");
+    const c3Id = TreeNodeId.make("tc-off-c3");
+    const farReplyId = TreeNodeId.make("tc-off-far-reply");
+
+    setSnapshot({
+      threadId,
+      latestSeq: 4,
+      compactions: [],
+      nodes: [
+        {
+          id: rootId,
+          threadId,
+          parents: [],
+          role: "user",
+          text: "Root question",
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-09T01:00:00.000Z",
+          seq: 1,
+        },
+        {
+          id: c1Id,
+          threadId,
+          parents: [rootId],
+          role: "user",
+          text: "Branch 1",
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-09T01:00:01.000Z",
+          seq: 2,
+        },
+        {
+          id: c2Id,
+          threadId,
+          parents: [rootId],
+          role: "user",
+          text: "Branch 2",
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-09T01:00:02.000Z",
+          seq: 3,
+        },
+        {
+          id: c3Id,
+          threadId,
+          parents: [rootId],
+          role: "user",
+          text: "Branch 3 far right",
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-09T01:00:03.000Z",
+          seq: 4,
+        },
+      ],
+    });
+
+    // First verify 0x0 hidden mount never fires a false-positive offscreen dot.
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <div data-testid="shell" style={{ width: "0px", height: "0px", display: "flex" }}>
+          <TreeChatPanel threadRef={threadRef} visible={true} />
+        </div>
+      </RegistryContext.Provider>,
+    );
+
+    const hiddenReplyId = TreeNodeId.make("tc-off-hidden-reply");
+    await act(async () => {
+      setSnapshot({
+        threadId,
+        latestSeq: 5,
+        compactions: [],
+        nodes: [
+          ...mockState.snapshot!.nodes,
+          {
+            id: hiddenReplyId,
+            threadId,
+            parents: [c1Id],
+            role: "assistant",
+            text: "Arrived while collapsed at 0x0",
+            quote: null,
+            sourceRunId: null,
+            editedFromId: null,
+            createdAt: "2026-12-09T01:00:04.000Z",
+            seq: 5,
+          },
+        ],
+      });
+    });
+    expect(screen.container.querySelector('[data-slot="tree-chat-offscreen-unread"]')).toBeNull();
+
+    // Expand viewport to narrow 400x400 so Branch 3's child will arrive off-screen to the right.
+    const shell = screen.container.querySelector<HTMLElement>('[data-testid="shell"]')!;
+    shell.style.width = "400px";
+    shell.style.height = "400px";
+    const panelEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-panel"]')!;
+    await vi.waitFor(() => {
+      expect(Number(panelEl.getAttribute("data-camera-x"))).not.toBe(0);
+    });
+
+    // Pan far left so Branch 3 is guaranteed off-screen to the right.
+    await act(async () => {
+      panelEl.dispatchEvent(
+        new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaX: -600, deltaY: 0 }),
+      );
+    });
+
+    // Assistant reply arrives under Branch 3 (off-screen) -> offscreen dot appears.
+    await act(async () => {
+      setSnapshot({
+        threadId,
+        latestSeq: 6,
+        compactions: [],
+        nodes: [
+          ...mockState.snapshot!.nodes,
+          {
+            id: farReplyId,
+            threadId,
+            parents: [c3Id],
+            role: "assistant",
+            text: "Far right off-screen assistant reply",
+            quote: null,
+            sourceRunId: null,
+            editedFromId: null,
+            createdAt: "2026-12-09T01:00:05.000Z",
+            seq: 6,
+          },
+        ],
+      });
+    });
+
+    await vi.waitFor(() => {
+      expect(
+        screen.container.querySelector('[data-slot="tree-chat-offscreen-unread"]'),
+      ).not.toBeNull();
+    });
+
+    // Pan the WRONG way (further left, away from farReplyId) -> offscreen dot MUST stay on.
+    await act(async () => {
+      panelEl.dispatchEvent(
+        new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaX: -200, deltaY: 0 }),
+      );
+    });
+    expect(
+      screen.container.querySelector('[data-slot="tree-chat-offscreen-unread"]'),
+    ).not.toBeNull();
+
+    // Pan RIGHT until farReplyId enters the visible viewport -> offscreen dot clears.
+    await act(async () => {
+      panelEl.dispatchEvent(
+        new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaX: 1200, deltaY: 180 }),
+      );
+    });
+    await vi.waitFor(() => {
+      expect(screen.container.querySelector('[data-slot="tree-chat-offscreen-unread"]')).toBeNull();
+    });
   });
 });

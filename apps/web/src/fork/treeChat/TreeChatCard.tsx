@@ -1,23 +1,42 @@
-import type { TreeChatNode, TreeNodeId } from "@t3tools/contracts";
-import { CornerDownRight, Pencil, SendHorizontal, X } from "lucide-react";
+import type { ProviderDriverKind, TreeChatNode, TreeNodeId } from "@t3tools/contracts";
+import { BotIcon, CornerDownRight, Pencil, SendHorizontal, UserRoundIcon, X } from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type TransitionEvent as ReactTransitionEvent,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
 
+import { ProviderInstanceIcon } from "../../components/chat/ProviderInstanceIcon";
+import { Button } from "../../components/ui/button";
 import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import { TreeChatMarkdown } from "./TreeChatMarkdown";
 
 const TREE_CARD_COLLAPSED_MAX_HEIGHT = 180;
+const TREE_CARD_EXPANDED_MAX_HEIGHT = 360;
+const TREE_CARD_COLLAPSED_FADE_MASK =
+  "linear-gradient(to bottom, black calc(100% - 2.25rem), transparent)";
 
 export type TreeCardComposerMode =
   | { readonly kind: "reply"; readonly quote: string | null }
   | { readonly kind: "edit" };
+
+export interface TreeChatAssistantAvatarInfo {
+  readonly driver?: ProviderDriverKind | undefined;
+  readonly displayName?: string | undefined;
+  readonly accentColor?: string | undefined;
+  readonly iconUrl?: string | undefined;
+}
+
+export function isImeComposingKeyEvent(event: ReactKeyboardEvent): boolean {
+  return (
+    event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.key === "Process"
+  );
+}
 
 export interface TreeChatCardProps {
   readonly node: TreeChatNode;
@@ -29,56 +48,86 @@ export interface TreeChatCardProps {
   readonly compacted: boolean;
   readonly unseen: boolean;
   readonly composer: TreeCardComposerMode | null;
+  readonly draft: string;
+  readonly assistantAvatar?: TreeChatAssistantAvatarInfo | undefined;
   readonly onFocus: (nodeId: TreeNodeId) => void;
   readonly onOpenComposer: (nodeId: TreeNodeId, mode: TreeCardComposerMode) => void;
+  readonly onClearQuote: (nodeId: TreeNodeId) => void;
+  readonly onDraftChange: (nodeId: TreeNodeId, draft: string) => void;
   readonly onCloseComposer: (nodeId: TreeNodeId) => void;
   readonly onSubmitReply: (input: {
     readonly parentIds: ReadonlyArray<TreeNodeId>;
     readonly text: string;
     readonly quote: string | null;
     readonly editedFromId: TreeNodeId | null;
-  }) => void;
+  }) => Promise<boolean>;
   readonly onHeightChange: (nodeId: TreeNodeId, height: number) => void;
 }
 
-interface SelectionQuote {
-  readonly text: string;
-  readonly top: number;
-  readonly left: number;
+function TreeChatSpeakerAvatar(props: {
+  readonly role: TreeChatNode["role"];
+  readonly unseen: boolean;
+  readonly assistantAvatar?: TreeChatAssistantAvatarInfo | undefined;
+}) {
+  const isUser = props.role === "user";
+  const info = props.assistantAvatar;
+
+  return (
+    <span
+      data-slot="tree-chat-card-avatar"
+      data-speaker-role={props.role}
+      aria-hidden="true"
+      className={cn(
+        "relative mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-full border",
+        isUser
+          ? "border-border/70 bg-background/80 text-muted-foreground"
+          : "border-border/70 bg-muted text-muted-foreground",
+      )}
+    >
+      {isUser ? (
+        <UserRoundIcon className="size-3.5" />
+      ) : info?.driver ? (
+        <ProviderInstanceIcon
+          driverKind={info.driver}
+          displayName={info.displayName ?? info.driver}
+          accentColor={info.accentColor}
+          acpRegistryIconUrl={info.iconUrl}
+          showBadge={false}
+          size="compact"
+          className="z-auto"
+          iconClassName="size-3.5"
+        />
+      ) : (
+        <BotIcon className="size-3.5" />
+      )}
+      {props.unseen ? (
+        <span
+          data-slot="tree-chat-card-unread"
+          aria-hidden="true"
+          className={cn(
+            "pointer-events-none absolute -top-0.5 -right-0.5 size-2 rounded-full bg-success ring-2",
+            isUser ? "ring-message" : "ring-card",
+          )}
+        />
+      ) : null}
+    </span>
+  );
 }
 
 export function TreeChatCard(props: TreeChatCardProps) {
-  const { node, focused, composer, onHeightChange } = props;
+  const { node, focused, composer, draft, onHeightChange } = props;
   const cardRef = useRef<HTMLDivElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const [spawning, setSpawning] = useState(props.spawnOrigin !== undefined);
+  const [entering, setEntering] = useState(props.spawnOrigin !== undefined);
   const [overflows, setOverflows] = useState(false);
-  const [selectionQuote, setSelectionQuote] = useState<SelectionQuote | null>(null);
-  const [draft, setDraft] = useState(() => (composer?.kind === "edit" ? node.text : ""));
-  const [composerKey, setComposerKey] = useState(() =>
-    composer === null
-      ? "closed"
-      : `${composer.kind}:${composer.kind === "reply" ? (composer.quote ?? "") : ""}`,
-  );
+  const [submitting, setSubmitting] = useState(false);
 
-  // Sync draft when composer mode changes (e.g. reply -> edit or new quote attached).
-  const nextComposerKey =
-    composer === null
-      ? "closed"
-      : `${composer.kind}:${composer.kind === "reply" ? (composer.quote ?? "") : ""}`;
-  if (nextComposerKey !== composerKey) {
-    setComposerKey(nextComposerKey);
-    if (composer === null) {
-      setDraft("");
-    } else if (composer.kind === "edit") {
-      setDraft(node.text);
-    } else {
-      setDraft("");
-    }
-  }
+  const composerKind = composer?.kind ?? null;
 
-  // Trigger a single-frame glide from parent coordinates to target slot for newly spawned cards.
+  // Trigger a brief glide from parent coordinates to target slot for newly spawned cards only.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- one-shot animation frame to transition newly spawned cards from parent origin into computed layout slot
   useEffect(() => {
     if (!spawning) return;
@@ -93,6 +142,19 @@ export function TreeChatCard(props: TreeChatCardProps) {
       if (frameB !== 0) cancelAnimationFrame(frameB);
     };
   }, [spawning]);
+
+  // Focus inline composer without letting the browser scroll the clipped canvas viewport.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the newly opened inline composer textarea with preventScroll so canvas coordinates stay intact
+  useLayoutEffect(() => {
+    if (composerKind === null) return;
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+    textarea.focus({ preventScroll: true });
+    if (composerKind === "edit") {
+      const length = textarea.value.length;
+      textarea.setSelectionRange(length, length);
+    }
+  }, [composerKind]);
 
   // Measure unscaled world-space card height via shared observeResize so layout reflows cleanly.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to DOM size changes via observeResize to feed the top-down layout and detect overflow fade
@@ -116,49 +178,8 @@ export function TreeChatCard(props: TreeChatCardProps) {
     return observeResize(observed, report);
   }, [node.id, onHeightChange]);
 
-  // Clear floating quote pill when card loses focus.
-  if (!focused && selectionQuote !== null) {
-    setSelectionQuote(null);
-  }
-
-  const readSelectionQuote = () => {
-    const bodyEl = bodyRef.current;
-    const cardEl = cardRef.current;
-    if (!bodyEl || !cardEl) return;
-    const selection = window.getSelection();
-    if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
-      setSelectionQuote(null);
-      return;
-    }
-    const text = selection.toString().trim();
-    if (text.length === 0) {
-      setSelectionQuote(null);
-      return;
-    }
-    const range = selection.getRangeAt(0);
-    if (!bodyEl.contains(range.commonAncestorContainer)) {
-      setSelectionQuote(null);
-      return;
-    }
-    const rangeRect = range.getBoundingClientRect();
-    const cardRect = cardEl.getBoundingClientRect();
-    const scaleX = cardEl.offsetWidth > 0 ? cardRect.width / cardEl.offsetWidth : 1;
-    const scaleY = cardEl.offsetHeight > 0 ? cardRect.height / cardEl.offsetHeight : 1;
-    const top = Math.max(8, (rangeRect.top - cardRect.top) / scaleY - 34);
-    const left = Math.max(
-      12,
-      Math.min(
-        props.width - 130,
-        (rangeRect.left - cardRect.left + rangeRect.width / 2) / scaleX - 52,
-      ),
-    );
-    setSelectionQuote({ text, top, left });
-  };
-
-  const handleCardMouseUp = (event: ReactMouseEvent) => {
-    event.stopPropagation();
+  const handleCardMouseUp = () => {
     props.onFocus(node.id);
-    readSelectionQuote();
   };
 
   const handleCardClick = (event: ReactMouseEvent) => {
@@ -166,31 +187,49 @@ export function TreeChatCard(props: TreeChatCardProps) {
     props.onFocus(node.id);
   };
 
+  const handleTransitionEnd = (event: ReactTransitionEvent<HTMLDivElement>) => {
+    if (
+      entering &&
+      !spawning &&
+      event.target === cardRef.current &&
+      event.propertyName === "transform"
+    ) {
+      setEntering(false);
+    }
+  };
+
   const handleSubmit = () => {
     const trimmed = draft.trim();
-    if (trimmed.length === 0 || composer === null) return;
+    if (trimmed.length === 0 || composer === null || submitting) return;
     const parentIds = composer.kind === "edit" ? node.parents : [node.id];
     const quote = composer.kind === "reply" ? composer.quote : null;
     const editedFromId = composer.kind === "edit" ? node.id : null;
-    setDraft("");
-    setSelectionQuote(null);
-    props.onSubmitReply({
-      parentIds,
-      text: trimmed,
-      quote,
-      editedFromId,
-    });
-    props.onCloseComposer(node.id);
+    setSubmitting(true);
+    void props
+      .onSubmitReply({
+        parentIds,
+        text: trimmed,
+        quote,
+        editedFromId,
+      })
+      .then((succeeded) => {
+        setSubmitting(false);
+        if (succeeded) {
+          props.onDraftChange(node.id, "");
+          props.onCloseComposer(node.id);
+        }
+      });
   };
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (isImeComposingKeyEvent(event)) return;
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
       props.onCloseComposer(node.id);
       return;
     }
-    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+    if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       handleSubmit();
     }
@@ -200,6 +239,7 @@ export function TreeChatCard(props: TreeChatCardProps) {
   const renderX = spawning && props.spawnOrigin ? props.spawnOrigin.x : props.x;
   const renderY = spawning && props.spawnOrigin ? props.spawnOrigin.y : props.y;
   const clamped = !focused && overflows;
+  const showActions = focused || composer !== null;
 
   return (
     <div
@@ -211,121 +251,107 @@ export function TreeChatCard(props: TreeChatCardProps) {
       data-expanded={focused ? "true" : "false"}
       data-compacted={props.compacted ? "true" : "false"}
       data-unseen={props.unseen ? "true" : "false"}
+      data-entering={entering ? "true" : "false"}
       style={{
         width: `${props.width}px`,
         transform: `translate3d(${renderX}px, ${renderY}px, 0)${spawning ? " scale(0.96)" : ""}`,
         opacity: spawning ? 0 : 1,
       }}
       className={cn("absolute top-0 left-0 select-text", focused && "z-10")}
-      onPointerDown={(event) => event.stopPropagation()}
       onMouseUp={handleCardMouseUp}
       onClick={handleCardClick}
+      onTransitionEnd={handleTransitionEnd}
     >
       <article
         className={cn(
-          "group relative rounded-xl border px-3.5 py-3 shadow-xs transition-colors duration-200",
+          "group relative rounded-xl border px-3 py-2.5 shadow-xs transition-colors duration-150",
           isUser
-            ? "border-primary/25 bg-primary/[0.055] dark:border-primary/30 dark:bg-primary/[0.09]"
-            : "border-border/75 bg-card",
+            ? "border-border/60 bg-message text-message-foreground"
+            : "border-border/75 bg-card text-card-foreground",
           focused && "ring-1 ring-ring/45",
           props.compacted && "border-dashed opacity-75",
         )}
       >
-        {props.unseen ? (
-          <span
-            data-slot="tree-chat-card-unread"
-            aria-hidden
-            className="pointer-events-none absolute top-2.5 right-2.5 size-2 rounded-full bg-success"
+        <span className="sr-only">{isUser ? "You" : "Assistant"}</span>
+        <div className="flex items-start gap-2.5">
+          <TreeChatSpeakerAvatar
+            role={node.role}
+            unseen={props.unseen}
+            assistantAvatar={props.assistantAvatar}
           />
-        ) : null}
+          <div className="min-w-0 flex-1">
+            {node.quote ? (
+              <blockquote
+                data-slot="tree-chat-quote"
+                className="mb-2 line-clamp-2 border-l-2 border-muted-foreground/35 pl-2 text-xs leading-snug text-muted-foreground [overflow-wrap:anywhere] [word-break:break-word]"
+              >
+                {node.quote}
+              </blockquote>
+            ) : null}
 
-        {node.quote ? (
-          <blockquote
-            data-slot="tree-chat-quote"
-            className="mb-2 line-clamp-2 border-l-2 border-muted-foreground/35 pl-2 text-2xs leading-snug text-muted-foreground"
-          >
-            {node.quote}
-          </blockquote>
-        ) : null}
-
-        <div
-          ref={bodyRef}
-          data-slot="tree-chat-card-body"
-          style={clamped ? { maxHeight: `${TREE_CARD_COLLAPSED_MAX_HEIGHT}px` } : undefined}
-          className={cn("relative min-w-0", clamped && "overflow-hidden")}
-        >
-          <TreeChatMarkdown text={node.text} />
-          {clamped ? (
             <div
-              aria-hidden
+              ref={bodyRef}
+              data-slot="tree-chat-card-body"
+              style={
+                clamped
+                  ? {
+                      maxHeight: `${TREE_CARD_COLLAPSED_MAX_HEIGHT}px`,
+                      WebkitMaskImage: TREE_CARD_COLLAPSED_FADE_MASK,
+                      maskImage: TREE_CARD_COLLAPSED_FADE_MASK,
+                    }
+                  : focused
+                    ? { maxHeight: `${TREE_CARD_EXPANDED_MAX_HEIGHT}px` }
+                    : undefined
+              }
               className={cn(
-                "pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t to-transparent",
-                isUser ? "from-background/90" : "from-card",
+                "relative min-w-0 overflow-x-clip",
+                clamped && "overflow-y-hidden",
+                focused && "overflow-y-auto overscroll-contain",
               )}
-            />
-          ) : null}
-        </div>
-
-        <div
-          className={cn(
-            "mt-2 flex items-center justify-end gap-1 transition-opacity duration-150",
-            focused ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100",
-          )}
-        >
-          <button
-            type="button"
-            data-slot="tree-chat-reply-trigger"
-            aria-label="Reply to card"
-            className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-2xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-            onClick={(event) => {
-              event.stopPropagation();
-              props.onFocus(node.id);
-              props.onOpenComposer(node.id, { kind: "reply", quote: null });
-            }}
-          >
-            <CornerDownRight className="size-3" />
-            <span>Reply</span>
-          </button>
-          {isUser ? (
-            <button
-              type="button"
-              data-slot="tree-chat-edit-trigger"
-              aria-label="Edit card as sibling"
-              className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-2xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-              onClick={(event) => {
-                event.stopPropagation();
-                props.onFocus(node.id);
-                props.onOpenComposer(node.id, { kind: "edit" });
-              }}
             >
-              <Pencil className="size-3" />
-              <span>Edit</span>
-            </button>
-          ) : null}
-        </div>
+              <TreeChatMarkdown text={node.text} role={node.role} />
+            </div>
 
-        {selectionQuote !== null ? (
-          <button
-            type="button"
-            data-slot="tree-chat-quote-action"
-            style={{ top: `${selectionQuote.top}px`, left: `${selectionQuote.left}px` }}
-            className="absolute z-20 inline-flex h-7 items-center gap-1 rounded-md border border-border bg-popover px-2 text-xs text-popover-foreground shadow-md transition-colors hover:bg-accent"
-            onMouseDown={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-            }}
-            onClick={(event) => {
-              event.stopPropagation();
-              const quote = selectionQuote.text;
-              setSelectionQuote(null);
-              window.getSelection()?.removeAllRanges();
-              props.onOpenComposer(node.id, { kind: "reply", quote });
-            }}
-          >
-            <CornerDownRight className="size-3" />
-            <span>Reply to quote</span>
-          </button>
-        ) : null}
+            {showActions ? (
+              <div className="mt-2 flex items-center justify-end gap-1">
+                <Button
+                  type="button"
+                  size="micro"
+                  variant="ghost-muted"
+                  data-slot="tree-chat-reply-trigger"
+                  aria-label="Reply to card"
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    props.onFocus(node.id);
+                    props.onOpenComposer(node.id, { kind: "reply", quote: null });
+                  }}
+                >
+                  <CornerDownRight className="size-3" />
+                  <span>Reply</span>
+                </Button>
+                {isUser ? (
+                  <Button
+                    type="button"
+                    size="micro"
+                    variant="ghost-muted"
+                    data-slot="tree-chat-edit-trigger"
+                    aria-label="Edit card as sibling"
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      props.onFocus(node.id);
+                      props.onOpenComposer(node.id, { kind: "edit" });
+                    }}
+                  >
+                    <Pencil className="size-3" />
+                    <span>Edit</span>
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        </div>
       </article>
 
       {composer !== null ? (
@@ -333,50 +359,56 @@ export function TreeChatCard(props: TreeChatCardProps) {
           data-slot="tree-chat-inline-composer"
           className="mt-2 rounded-xl border border-border bg-popover p-2.5 shadow-sm"
           onPointerDown={(event) => event.stopPropagation()}
+          onMouseUp={(event) => event.stopPropagation()}
           onClick={(event) => event.stopPropagation()}
         >
           {composer.kind === "reply" && composer.quote !== null ? (
-            <div className="mb-2 flex items-start justify-between gap-2 border-l-2 border-primary/40 pl-2 text-2xs text-muted-foreground">
-              <span className="line-clamp-2">{composer.quote}</span>
-              <button
+            <div className="mb-2 flex items-start justify-between gap-2 border-l-2 border-primary/40 pl-2 text-xs text-muted-foreground">
+              <span className="line-clamp-2 min-w-0 flex-1 [overflow-wrap:anywhere] [word-break:break-word]">
+                {composer.quote}
+              </span>
+              <Button
                 type="button"
+                size="icon-micro"
+                variant="ghost-muted"
                 aria-label="Clear quote"
-                className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-                onClick={() => props.onOpenComposer(node.id, { kind: "reply", quote: null })}
+                className="shrink-0"
+                onClick={() => props.onClearQuote(node.id)}
               >
                 <X className="size-3" />
-              </button>
+              </Button>
             </div>
           ) : null}
           <textarea
-            key={composerKey}
-            autoFocus
+            ref={textareaRef}
             data-slot="tree-chat-composer-input"
             rows={2}
             value={draft}
             placeholder={composer.kind === "edit" ? "Edit as new sibling..." : "Reply..."}
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => props.onDraftChange(node.id, event.target.value)}
             onKeyDown={handleKeyDown}
-            className="w-full resize-none bg-transparent text-xs leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/70"
+            className="w-full resize-none bg-transparent font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) leading-relaxed text-foreground outline-none placeholder:text-placeholder max-sm:pointer-coarse:text-(length:--font-size-prompt-touch)"
           />
           <div className="mt-1.5 flex items-center justify-end gap-1.5">
-            <button
+            <Button
               type="button"
-              className="inline-flex h-6 items-center rounded-md px-2 text-2xs text-muted-foreground hover:bg-accent hover:text-foreground"
+              size="xs"
+              variant="ghost-muted"
               onClick={() => props.onCloseComposer(node.id)}
             >
               Cancel
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
+              size="xs"
+              variant="default"
               data-slot="tree-chat-composer-submit"
-              disabled={draft.trim().length === 0}
-              className="inline-flex h-6 items-center gap-1 rounded-md bg-primary px-2 text-2xs font-medium text-primary-foreground transition-opacity disabled:opacity-40"
+              disabled={submitting || draft.trim().length === 0}
               onClick={handleSubmit}
             >
               <SendHorizontal className="size-3" />
               <span>{composer.kind === "edit" ? "Save sibling" : "Send"}</span>
-            </button>
+            </Button>
           </div>
         </div>
       ) : null}
