@@ -633,17 +633,16 @@ const make = Effect.gen(function* () {
     const untilExpiry = Effect.sleep(
       Math.max(0, Date.parse(share.expiresAt) - DateTime.toEpochMillis(yield* DateTime.now)),
     );
-    const bounded = ChatGuestShare.filterOpeningSnapshot(
-      buildBoundedThreadProjection({
-        snapshotSequence: snapshot.snapshotSequence,
-        window: ChatGuestShare.chatWindow(snapshot),
-        projection: projectThreadProjectionForWire({
-          ...snapshot.projection,
-          turnItems: snapshot.projection.turnItems.map(withoutFileText),
-          visibleTurnItems: snapshot.projection.visibleTurnItems.map(rowWithoutFileText),
-        }),
+    let bounded = buildBoundedThreadProjection({
+      snapshotSequence: snapshot.snapshotSequence,
+      window: ChatGuestShare.chatWindow(snapshot),
+      projection: projectThreadProjectionForWire({
+        ...snapshot.projection,
+        turnItems: snapshot.projection.turnItems.map(withoutFileText),
+        visibleTurnItems: snapshot.projection.visibleTurnItems.map(rowWithoutFileText),
       }),
-    );
+    });
+    bounded = ChatGuestShare.filterOpeningSnapshot(bounded);
     const openingSnapshot = {
       kind: "snapshot" as const,
       snapshotSequence: snapshot.snapshotSequence,

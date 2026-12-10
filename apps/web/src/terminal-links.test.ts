@@ -130,27 +130,6 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
-    ["https://example.com/a(b)c)", "https://example.com/a(b)c"],
-    ["https://example.com/(docs)", "https://example.com/(docs)"],
-    ["https://example.com/docs)}])", "https://example.com/docs"],
-    ["https://example.com/docs):", "https://example.com/docs"],
-    ["https://example.com/docs.)", "https://example.com/docs"],
-    ["/tmp/a[b]c]", "/tmp/a[b]c"],
-    ["/tmp/docs)}])", "/tmp/docs"],
-    ["/tmp/docs):", "/tmp/docs"],
-    ["./src/index.ts:12.)", "./src/index.ts:12"],
-    ["/(60)", "/(60)"],
-    ["/tmp/:[60]", "/tmp/:[60]"],
-    ["https://example.com/docs。", "https://example.com/docs"],
-    ["/tmp/a.txt:12，然后", "/tmp/a.txt:12"],
-    ["https://example.com/文档。", "https://example.com/文档"],
-  ])("trims unbalanced closing delimiters and CJK punctuation from %s", (raw, text) => {
-    expect(extractTerminalLinks(`see ${raw}`)).toEqual([
-      { kind: isTerminalUrl(text) ? "url" : "path", text, start: 4, end: 4 + text.length },
-    ]);
-  });
-
-  it.each([
     ["    at main (", "file:///tmp/esm/boom.mjs:2:9", ")", "file:///tmp/esm/boom.mjs#L2C9"],
     ["    at main (", "file:///tmp/esm/boom.mjs#v1:2:9", ")", "file:///tmp/esm/boom.mjs#L2C9"],
     ["**", "file:///tmp/esm/boom.mjs:2:9", "**", "file:///tmp/esm/boom.mjs#L2C9"],

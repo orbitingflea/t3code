@@ -129,7 +129,7 @@ describe("AcpAdapterV2 fork accountChanged swap re-probe", () => {
         yield* Deferred.await(firstProbeStarted);
 
         yield* runtime.ensureThread({
-          threadId,
+          threadId: ThreadId.make("thread-acp-account-swap-reprobe-2"),
           modelSelection,
           runtimePolicy,
           existingProviderThread: { ...providerThread, nativeThreadRef: null },

@@ -14829,6 +14829,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       readonly parentRunId: RunId;
       readonly now: DateTime.Utc;
       readonly interruptedWakeTaskIds?: ReadonlyArray<NodeId>;
+      readonly keepQueuedDelivery?: boolean;
     }) {
       const { projection, parentRunId, command, events } = input;
       const parentRun =
@@ -15446,6 +15447,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 projection,
                 parentRunId,
                 now,
+                keepQueuedDelivery: true,
                 ...(parentRunId !== run.id && completionMessage?.delegatedCompletion !== undefined
                   ? { interruptedWakeTaskIds: completionMessage.delegatedCompletion.taskIds }
                   : {}),
