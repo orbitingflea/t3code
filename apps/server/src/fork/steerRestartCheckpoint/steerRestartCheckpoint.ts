@@ -11,12 +11,29 @@ export function checkpointCaptureEffectId(attemptId: RunAttemptId): string {
 }
 
 function unsettledCheckpointCapture(
-  effectOutbox: Pick<EffectOutbox.EffectOutboxV2Shape, "listByCommandId">,
+  effectOutbox: Pick<EffectOutbox.EffectOutboxV2Shape, "listByCommandId"> &
+    Partial<Pick<EffectOutbox.EffectOutboxV2Shape, "get">>,
   run: CheckpointCaptureRun,
 ): Effect.Effect<Option.Option<string>> {
-  return run.status !== "completed" || run.checkpointId !== null
-    ? Effect.succeed(Option.none<string>())
-    : effectOutbox
+  if (run.status !== "completed" || run.checkpointId !== null) {
+    return Effect.succeed(Option.none<string>());
+  }
+  const runScopedId = `effect:checkpoint.capture:${run.id}`;
+  const directLookup =
+    effectOutbox.get !== undefined
+      ? effectOutbox.get(runScopedId)
+      : Effect.succeed(Option.none<never>());
+  return directLookup.pipe(
+    Effect.flatMap((direct) => {
+      if (
+        Option.exists(
+          direct,
+          (effect) => effect.status === "pending" || effect.status === "running",
+        )
+      ) {
+        return Effect.succeedSome(runScopedId);
+      }
+      return effectOutbox
         .listByCommandId(CommandId.make(`command:effect:checkpoint.capture:${run.id}`))
         .pipe(
           Effect.map((effects) =>
@@ -25,19 +42,23 @@ function unsettledCheckpointCapture(
                 ?.id,
             ),
           ),
-          Effect.orElseSucceed(() => Option.none<string>()),
         );
+    }),
+    Effect.orElseSucceed(() => Option.none<string>()),
+  );
 }
 
 export function awaitsCheckpointCapture(
-  effectOutbox: Pick<EffectOutbox.EffectOutboxV2Shape, "listByCommandId">,
+  effectOutbox: Pick<EffectOutbox.EffectOutboxV2Shape, "listByCommandId"> &
+    Partial<Pick<EffectOutbox.EffectOutboxV2Shape, "get">>,
   run: CheckpointCaptureRun,
 ): Effect.Effect<boolean> {
   return Effect.map(unsettledCheckpointCapture(effectOutbox, run), Option.isSome);
 }
 
 export function awaitUnsettledCheckpointCapture(
-  effectOutbox: Pick<EffectOutbox.EffectOutboxV2Shape, "listByCommandId" | "awaitSettled">,
+  effectOutbox: Pick<EffectOutbox.EffectOutboxV2Shape, "listByCommandId" | "awaitSettled"> &
+    Partial<Pick<EffectOutbox.EffectOutboxV2Shape, "get">>,
   run: CheckpointCaptureRun | undefined,
 ): Effect.Effect<boolean, EffectOutbox.EffectOutboxError> {
   if (run === undefined) return Effect.succeed(false);
@@ -47,6 +68,24 @@ export function awaitUnsettledCheckpointCapture(
         onNone: () => Effect.succeed(false),
         onSome: (effectId) => effectOutbox.awaitSettled(effectId).pipe(Effect.as(true)),
       }),
+    ),
+  );
+}
+
+export function awaitFailedCheckpointCapture(
+  effectOutbox: Pick<EffectOutbox.EffectOutboxV2Shape, "get" | "listByCommandId" | "awaitSettled">,
+  run: CheckpointCaptureRun,
+): Effect.Effect<boolean, EffectOutbox.EffectOutboxError> {
+  const runScopedId = `effect:checkpoint.capture:${run.id}`;
+  return unsettledCheckpointCapture(effectOutbox, run).pipe(
+    Effect.map(Option.getOrElse(() => runScopedId)),
+    Effect.flatMap((captureId) =>
+      effectOutbox
+        .awaitSettled(captureId)
+        .pipe(
+          Effect.andThen(effectOutbox.get(captureId)),
+          Effect.map(Option.exists((effect) => effect.status === "failed")),
+        ),
     ),
   );
 }

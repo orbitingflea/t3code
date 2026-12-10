@@ -2403,8 +2403,9 @@ export default function Sidebar({
     previousShelfLayoutKeyRef.current = shelfLayoutKey;
     listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged);
   }, [listMotionPass, shelfLayoutKey]);
-  const canThreadDropInActive = (key: string) =>
-    canDropSidebarThreadInActive(threadByKey.get(key), workersShelfEnabled);
+  const canThreadDropInActive = useStableCallback((key: string) =>
+    canDropSidebarThreadInActive(threadByKey.get(key), workersShelfEnabled),
+  );
   const handleThreadDragOver = (event: DragOverEvent) => {
     const activeKey = String(event.active.id);
     const target = event.over

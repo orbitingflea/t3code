@@ -15,7 +15,7 @@ describe("thread details items", () => {
       items: { usage: false, repositories: false },
       usage: false,
       context: true,
-      gitActions: true,
+      gitActions: false,
     },
     {
       legacy: false,

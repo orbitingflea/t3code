@@ -50,10 +50,12 @@ const withoutProfileHooks = ({
   watchPromptOutcome: _watchPromptOutcome,
   readPromptHistoryEpoch: _readPromptHistoryEpoch,
   subagentsOutlivingPrompt: _subagentsOutlivingPrompt,
+  outlivingSubagentsAtWork: _outlivingSubagentsAtWork,
   toolMayChangeOutlivingSubagents: _toolMayChangeOutlivingSubagents,
   readSubagentTranscript: _readSubagentTranscript,
   hasPendingReply: _hasPendingReply,
   executedModel: _executedModel,
+  foregroundIdleEarlyRelease: _foregroundIdleEarlyRelease,
   ...profileless
 }: AcpAdapterV2Flavor): AcpAdapterV2Flavor => profileless;
 
@@ -599,6 +601,13 @@ describe("AntigravityAdapterV2 bound runtime state and session state", () => {
                 sessionSetupResult: { sessionId },
                 modelConfigId: "model",
               }),
+            newSession: () =>
+              Effect.succeed({
+                sessionId,
+                initializeResult: { protocolVersion: 1 },
+                sessionSetupResult: { sessionId },
+                modelConfigId: "model",
+              }),
             loadSession: () => Effect.die("unused"),
             resumeSession: () => Effect.die("unused"),
             forkSession: () => Effect.die("unused"),
@@ -606,6 +615,7 @@ describe("AntigravityAdapterV2 bound runtime state and session state", () => {
             setMode: () => Effect.succeed({}),
             getModeState: Effect.undefined,
             getConfigOptions: Effect.succeed([]),
+            configOptionChanges: Stream.empty,
             getEvents: () => Stream.empty,
             drainEvents: Effect.void,
             setModel: () => Effect.void,

@@ -18932,13 +18932,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const reactAfterFailedCapture = (stored: OrchestrationV2StoredEvent): Effect.Effect<void> => {
     if (stored.event.type !== "run.updated") return Effect.void;
     const { threadId, payload: run } = stored.event;
-    const captureId = `effect:checkpoint.capture:${run.id}`;
-    return effectOutbox.awaitSettled(captureId).pipe(
-      Effect.andThen(effectOutbox.get(captureId)),
-      Effect.flatMap((capture) =>
-        Option.exists(capture, (effect) => effect.status === "failed")
-          ? threadReactions.run(threadId, handleRunUpdate(stored, true))
-          : Effect.void,
+    return SteerRestartCheckpoint.awaitFailedCheckpointCapture(effectOutbox, run).pipe(
+      Effect.flatMap((failed) =>
+        failed ? threadReactions.run(threadId, handleRunUpdate(stored, true)) : Effect.void,
       ),
       Effect.catchCause((cause) =>
         Effect.logWarning("Failed to react to a failed checkpoint capture", {

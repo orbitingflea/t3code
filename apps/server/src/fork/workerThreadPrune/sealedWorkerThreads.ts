@@ -1233,11 +1233,15 @@ export const assertScheduledTaskUpsertAllowed = Effect.fnUntraced(function* (
   if (
     existing !== undefined &&
     existing.last_run_status === "running" &&
+    existing.thread_id !== null &&
     existing.thread_id !== effectiveThreadId
   ) {
-    return yield* Effect.fail(
-      "Cannot change a scheduled task's target thread while it is running.",
-    );
+    const existingSealed = yield* getPrunedWorkerRecord(sql, existing.thread_id).pipe(Effect.orDie);
+    if (existingSealed !== null) {
+      return yield* Effect.fail(
+        "Cannot change a scheduled task's target thread while it is running.",
+      );
+    }
   }
 
   if (effectiveThreadId === null) return;

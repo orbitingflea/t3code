@@ -3661,9 +3661,11 @@ it.effect("thread resume replays a deleted thread's deletion and nothing recorde
 
 it.effect("subscribeOrchestrationV2Thread emits text-deltas only when opted in", () =>
   Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
     const now = DateTime.makeUnsafe("2026-10-13T00:00:00.000Z");
     const later = DateTime.makeUnsafe("2026-10-13T00:00:01.000Z");
     const threadId = ThreadId.make("thread:text-deltas-opt-in");
+    yield* insertClassicThreadProjection(sql, threadId, DateTime.formatIso(now));
     const messageId = MessageId.make("message:text-deltas");
     const itemId = TurnItemId.make("item:text-deltas");
     const stored = (
@@ -3839,6 +3841,7 @@ it.effect(
       const now = DateTime.makeUnsafe("2026-10-13T00:00:00.000Z");
       const later = DateTime.makeUnsafe("2026-10-13T00:00:01.000Z");
       const threadId = ThreadId.make("thread:reasoning-compact-delta");
+      yield* insertClassicThreadProjection(sql, threadId, DateTime.formatIso(now));
       const itemId = TurnItemId.make("item:reasoning-compact-delta");
       // Longer than the compaction threshold, so the settled body would become a preview.
       const streamedText = "Reasoning step that keeps going. ".repeat(10);
@@ -3935,6 +3938,7 @@ it.effect(
       const t3 = DateTime.makeUnsafe("2026-10-13T00:00:03.000Z");
       const t4 = DateTime.makeUnsafe("2026-10-13T00:00:04.000Z");
       const threadId = ThreadId.make("thread:text-deltas-resume");
+      yield* insertClassicThreadProjection(sql, threadId, DateTime.formatIso(t0));
       const projectId = ProjectId.make("project:text-deltas-resume");
       const messageId = MessageId.make("message:text-deltas-resume");
       const itemId = TurnItemId.make("item:text-deltas-resume");

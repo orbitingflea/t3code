@@ -108,6 +108,14 @@ vi.mock("../../state/server", async () => {
   return { serverEnvironment: { configValueAtom: Atom.family(() => Atom.make(null)) } };
 });
 vi.mock("../../state/git", () => ({ gitEnvironment: {} }));
+vi.mock("../../state/orchestration", async () => {
+  const { AsyncResult, Atom } = await import("effect/reactivity");
+  return {
+    orchestrationEnvironment: {
+      threadLinkMetadata: () => Atom.make(() => AsyncResult.success(null)),
+    },
+  };
+});
 vi.mock("../../state/threads", async () => {
   const { Atom } = await import("effect/reactivity");
   return {

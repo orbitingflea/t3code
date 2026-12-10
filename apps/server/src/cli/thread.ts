@@ -1169,7 +1169,9 @@ const threadSendCommand = Command.make("send", {
         Effect.fn("cli.thread.send")(function* (tools) {
           // Work already running when this is sent is not this message's to wait for.
           const followWakes = flags.wait ? yield* threadIsIdle(tools, threadId) : false;
-          const requestId = yield* answerPendingQuestion(tools, threadId, message);
+          const requestId = flags.idleOnly
+            ? null
+            : yield* answerPendingQuestion(tools, threadId, message);
           if (requestId !== null) {
             if (flags.wait) {
               const { thread } = yield* tools.call(

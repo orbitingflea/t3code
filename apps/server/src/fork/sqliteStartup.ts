@@ -5,6 +5,7 @@ import type * as Statement from "effect/sql/Statement";
 import {
   createMessageSearchTriggers,
   rebuildMessageSearch,
+  recreateMessageSearchTriggers,
 } from "../orchestration-v2/messageSearchIndex.ts";
 import { ensureTreeChatSchema } from "./treeChat/TreeChatStore.ts";
 import { ensureSealedWorkerThreadsSchema } from "./workerThreadPrune/sealedWorkerThreads.ts";
@@ -15,6 +16,7 @@ interface CapturedTriggerDefinition {
 }
 
 const CREATE_TRIGGER_NAME_PATTERN = /^\s*CREATE\s+TRIGGER\s+(\S+)/i;
+const DROP_TRIGGER_PATTERN = /^\s*DROP\s+TRIGGER\b/i;
 
 const captureCanonicalMessageSearchTriggers = Effect.fn(
   "ForkSqliteStartup.captureCanonicalMessageSearchTriggers",
@@ -22,6 +24,12 @@ const captureCanonicalMessageSearchTriggers = Effect.fn(
   const captured: Array<CapturedTriggerDefinition> = [];
   const capturingSql = new Proxy(sql, {
     apply(target, thisArg, argArray) {
+      if (
+        Array.isArray(argArray[0]) &&
+        DROP_TRIGGER_PATTERN.test((argArray[0] as ReadonlyArray<string>).join(""))
+      ) {
+        return Effect.succeed([]);
+      }
       const result: unknown = Reflect.apply(target, thisArg, argArray);
       if (
         typeof result === "object" &&
@@ -30,6 +38,9 @@ const captureCanonicalMessageSearchTriggers = Effect.fn(
         typeof (result as Statement.Statement<unknown>).compile === "function"
       ) {
         const [compiledSql] = (result as Statement.Statement<unknown>).compile();
+        if (DROP_TRIGGER_PATTERN.test(compiledSql)) {
+          return Effect.succeed([]);
+        }
         const match = CREATE_TRIGGER_NAME_PATTERN.exec(compiledSql);
         if (match?.[1]) {
           captured.push({ name: match[1], sql: compiledSql });
@@ -75,10 +86,7 @@ export const syncChatMessageSearchTriggers = Effect.fn(
 
   yield* sql.withTransaction(
     Effect.gen(function* () {
-      yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_search_insert`;
-      yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_search_update`;
-      yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_search_delete`;
-      yield* createMessageSearchTriggers(sql);
+      yield* recreateMessageSearchTriggers(sql);
       yield* rebuildMessageSearch(sql);
     }),
   );

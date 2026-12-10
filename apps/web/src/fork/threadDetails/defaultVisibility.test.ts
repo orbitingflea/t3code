@@ -25,6 +25,7 @@ describe("fork thread details default visibility", () => {
       quickOpen: true,
       branch: false,
       gitActions: false,
+      repositories: true,
       changes: false,
       servers: true,
       automations: true,
@@ -65,14 +66,20 @@ describe("fork thread details default visibility", () => {
       ),
     ).toEqual({});
 
-    expect(setThreadDetailsItem(base, itemById("gitActions"), true)).toEqual({ gitActions: true });
+    expect(setThreadDetailsItem(base, itemById("gitActions"), true)).toEqual({
+      gitActions: true,
+      repositories: true,
+    });
     expect(
       setThreadDetailsItem(
-        { threadDetailsItems: { gitActions: true }, threadDetailsUsageEnabled: false },
+        {
+          threadDetailsItems: { gitActions: true, repositories: true },
+          threadDetailsUsageEnabled: false,
+        },
         itemById("gitActions"),
         false,
       ),
-    ).toEqual({});
+    ).toEqual({ repositories: true });
 
     expect(setThreadDetailsItem(base, itemById("changes"), true)).toEqual({ changes: true });
     expect(
@@ -97,7 +104,13 @@ describe("fork thread details default visibility", () => {
 
   it("treats stored overrides matching the fork defaults as default visibility and resets cleanly", () => {
     const matchingStored = resolveThreadDetailsVisibility({
-      threadDetailsItems: { branch: false, gitActions: false, changes: false, machineLoad: true },
+      threadDetailsItems: {
+        branch: false,
+        gitActions: false,
+        repositories: true,
+        changes: false,
+        machineLoad: true,
+      },
       threadDetailsUsageEnabled: false,
     });
     expect(isDefaultThreadDetailsVisibility(matchingStored)).toBe(true);

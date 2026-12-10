@@ -123,7 +123,7 @@ describe("right panel split in the store", () => {
     const saved = thread().split;
     const { storage, name } = useRightPanelStore.persist.getOptions();
     const persisted = (await storage!.getItem(name!))!;
-    expect(persisted.version).toBe(16);
+    expect(persisted.version).toBe(17);
     // Resetting the store writes it to storage, so the saved value goes back before rehydrating.
     const reload = async (value: typeof persisted) => {
       useRightPanelStore.setState(useRightPanelStore.getInitialState());

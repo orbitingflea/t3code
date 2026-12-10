@@ -79,6 +79,9 @@ describe("DraftHeroHeadline Classic toggle reachability (B2)", () => {
               serverVersion: "1.0.0",
               platform: { machine: "linux" },
             },
+            settings: {
+              threadGroupsEnabled: false,
+            },
           },
         },
       ],

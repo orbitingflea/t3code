@@ -70,6 +70,7 @@ const withoutProfileHooks = ({
 
 function makeInMemoryAcpRuntime(options: {
   readonly sessionId: string;
+  readonly nextSessionId?: () => string;
   readonly onPrompt?: (
     send: (notification: EffectAcpSchema.SessionNotification) => Effect.Effect<void>,
   ) => Effect.Effect<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>;
@@ -143,6 +144,8 @@ function makeInMemoryAcpRuntime(options: {
     handleExtNotification: () => Effect.void,
     initialize: () => Effect.succeed(initializeResult),
     start: () => Effect.succeed(makeStartResult(options.sessionId)),
+    newSession: () =>
+      Effect.succeed(makeStartResult(options.nextSessionId?.() ?? options.sessionId)),
     getEvents: () => Stream.empty,
     drainEvents: Effect.void,
     getModeState: Effect.undefined,
@@ -215,6 +218,10 @@ const openAntigravitySession = Effect.fnUntraced(function* (options: {
         terminate = input.onTermination;
         return makeInMemoryAcpRuntime({
           sessionId: `mock-session-${runtimeCount}`,
+          nextSessionId: () => {
+            runtimeCount += 1;
+            return `mock-session-${runtimeCount}`;
+          },
           ...(options.onPrompt === undefined ? {} : { onPrompt: options.onPrompt }),
           ...(options.onLoadSession === undefined ? {} : { onLoadSession: options.onLoadSession }),
           onSessionUpdateRegistered: (emit) => {

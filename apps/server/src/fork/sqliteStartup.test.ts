@@ -293,6 +293,8 @@ describe("fork/sqliteStartup", () => {
       yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_search_insert`;
       yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_search_update`;
       yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_search_delete`;
+      yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_search_thread_exclude`;
+      yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_search_thread_include`;
       yield* sql`DROP TABLE IF EXISTS orchestration_v2_message_search`;
 
       yield* syncChatMessageSearchTriggers(sql);

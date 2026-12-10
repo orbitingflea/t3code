@@ -865,7 +865,7 @@ describe("fork/workerThreadPrune/sealedWorkerThreads", () => {
         }).pipe(Effect.flip);
         assert.include(enableErr, "pruned");
 
-        // 3. Running schedule cannot change thread_id.
+        // 3. Running schedule bound to a sealed worker cannot change thread_id, while unsealed retargeting is allowed.
         yield* sql`
           INSERT INTO scheduled_tasks (
             task_id, title, prompt, enabled, schedule_json, project_id, thread_id, thread_mode,
@@ -874,7 +874,7 @@ describe("fork/workerThreadPrune/sealedWorkerThreads", () => {
             last_run_status, last_run_error, run_count
           ) VALUES (
             'task:running', 't', 'p', 1, '{"type":"interval","intervalMinutes":60}',
-            'project:seal', ${parentId}, 'continue', '{"type":"root"}',
+            'project:seal', ${workerId}, 'continue', '{"type":"root"}',
             '{"instanceId":"codex","model":"gpt-5.1-codex"}', 'full-access', 'default',
             'user', 'web', ${OLD}, ${OLD}, NULL, ${NOW}, 'running', NULL, 1
           )
@@ -885,9 +885,31 @@ describe("fork/workerThreadPrune/sealedWorkerThreads", () => {
           threadId: null,
           threadMode: "new_thread",
           enabled: true,
-          unboundThreadId: parentId,
+          unboundThreadId: workerId,
         }).pipe(Effect.flip);
         assert.include(runningRebindErr, "running");
+
+        yield* sql`
+          INSERT INTO scheduled_tasks (
+            task_id, title, prompt, enabled, schedule_json, project_id, thread_id, thread_mode,
+            workspace_strategy_json, model_selection_json, runtime_mode, interaction_mode,
+            created_by, creation_source, created_at, updated_at, next_run_at, last_run_at,
+            last_run_status, last_run_error, run_count
+          ) VALUES (
+            'task:running-unsealed', 't', 'p', 1, '{"type":"interval","intervalMinutes":60}',
+            'project:seal', ${parentId}, 'continue', '{"type":"root"}',
+            '{"instanceId":"codex","model":"gpt-5.1-codex"}', 'full-access', 'default',
+            'user', 'web', ${OLD}, ${OLD}, NULL, ${NOW}, 'running', NULL, 1
+          )
+        `;
+        yield* assertScheduledTaskUpsertAllowed(sql, {
+          taskId: "task:running-unsealed",
+          projectId: "project:seal",
+          threadId: null,
+          threadMode: "new_thread",
+          enabled: true,
+          unboundThreadId: parentId,
+        });
       }).pipe(Effect.provide(makeSinkLayer())),
   );
 
