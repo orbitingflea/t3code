@@ -86,7 +86,6 @@ export function createSidebarCollisionDetection(
   options: {
     items?: readonly SidebarListItem[];
     activationY?: number | null;
-    canDropInActive?: (key: string) => boolean;
   } = {},
 ): CollisionDetection {
   const validity = new Map<string, boolean>();
@@ -107,40 +106,6 @@ export function createSidebarCollisionDetection(
       .find((container) => container.id === dividerId)
       ?.node.current?.querySelector(".sidebar-drag-boundary-label")
       ?.getBoundingClientRect();
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-    if (items && boundary && source?.kind === "thread" && pointer) {
-      boundarySection ??= source.section === "pinned" ? "pinned" : "active";
-      // Only pointer movement changes sections; opening the destination moves rows under stationary gestures.
-      const previousY = previousPointerY ?? pointer.y;
-      previousPointerY = pointer.y;
-      if (pointer.x >= boundary.left && pointer.x <= boundary.right) {
-        if (pointer.y < previousY && pointer.y <= boundary.bottom) boundarySection = "pinned";
-        else if (pointer.y > previousY && pointer.y >= boundary.top) boundarySection = "active";
-        const nextHeader = (
-          ["working-header", "workers-header", "snoozed-header", "settled-header"] as const
-        )
-          .map((marker) =>
-            args.droppableContainers.find((container) => container.id === sidebarMarkerId(marker)),
-          )
-          .find((container) => container !== undefined);
-        const activeBottom = nextHeader?.node.current?.getBoundingClientRect().top;
-        if (boundarySection === "pinned" || (activeBottom != null && pointer.y < activeBottom)) {
-          const target = collisions.find((collision) => {
-            const id = String(collision.id);
-            if (!sections.has(id)) {
-              const activeKey = String(args.active.id);
-              sections.set(
-                id,
-                resolveSidebarDropTarget(items, activeKey, id, {
-                  canDropInActive: options.canDropInActive?.(activeKey) ?? true,
-                })?.section ?? null,
-              );
-            }
-            return sections.get(id) === boundarySection;
-          });
-          if (target)
-            collisions = [target, ...collisions.filter((collision) => collision !== target)];
-=======
     let nearest: string | number | undefined;
     const valid = (id: string) => {
       const known = validity.get(id) ?? isValidTarget(id);
@@ -181,7 +146,6 @@ export function createSidebarCollisionDetection(
           if (next > distance) break;
           nearest = id;
           distance = next;
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
         }
       }
     }
@@ -202,11 +166,7 @@ export function createSidebarSortingStrategy(input: {
   snoozedThreadCount?: number;
   cardHeight?: number;
   slimHeight?: number;
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-  boundaryLabelHeight?: number;
   canDropInActive?: (key: string) => boolean;
-=======
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
 }): SortingStrategy {
   if (input.enabled === false) return () => stationary;
   const { items } = input;
@@ -217,15 +177,10 @@ export function createSidebarSortingStrategy(input: {
   function project({ rects, activeIndex, overIndex }: Layout) {
     const active = items[activeIndex];
     const over = items[overIndex] ?? active;
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-    if (active?.kind !== "thread" || !over || !rects[0]) return [];
+    if (!active || active.kind === "marker" || !over || !rects[0]) return [];
     const target = resolveSidebarDropTarget(items, active.key, sidebarListItemId(over), {
       canDropInActive: input.canDropInActive?.(active.key) ?? true,
     });
-=======
-    if (!active || active.kind === "marker" || !over || !rects[0]) return [];
-    const target = resolveSidebarDropTarget(items, active.key, sidebarListItemId(over));
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
     if (!target) return [];
     // A heading drags its members with it.
     const block: Row[] = [active];

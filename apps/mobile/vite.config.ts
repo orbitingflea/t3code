@@ -57,12 +57,8 @@ const reactTests = [
   "src/features/connection/ConnectionsNewRouteScreen.test.tsx",
   "src/features/devices/device-stream.browser.test.ts",
   "src/features/keyboard/keyboardControllerState.test.tsx",
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-  "src/features/voice-input/useVoiceInputController.test.tsx",
   "src/fork/chatMode/ClassicThreadToggle.test.tsx",
-=======
   "src/widgets/SubscriptionUsageCoordinator.test.tsx",
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
 ];
 
 const sourceRoot = `${normalizePath(NodeURL.fileURLToPath(new URL("./src", import.meta.url)))}/`;

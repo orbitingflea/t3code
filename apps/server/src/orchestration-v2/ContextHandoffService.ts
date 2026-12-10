@@ -88,12 +88,8 @@ export interface ContextHandoffServiceV2Shape {
       OrchestrationV2ContextHandoff["strategy"],
       "delta_since_target_last_seen" | "full_thread_summary"
     >;
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-    readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
-    readonly chatMode?: boolean;
-=======
     readonly items: ReadonlyArray<ProviderSwitchHistoryItem>;
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+    readonly chatMode?: boolean;
     readonly createdAt: DateTime.Utc;
   }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
   /** Parent activity after the fork point, prepended to a side chat's first provider turn. */
@@ -415,11 +411,11 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         const coverage = handoffCoverage({ ...input, coveredRunOrdinals: { from: 1, to: 1 } });
         const selected = selectHistory({
           messages: input.items.flatMap((item) => {
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-            const message = chatHistoricalMessage(item, input.threadId, input.chatMode);
-=======
-            const message = historicalMessage(limitCommandOutput(item));
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+            const message = chatHistoricalMessage(
+              limitCommandOutput(item),
+              input.threadId,
+              input.chatMode,
+            );
             return message === null ? [] : [message];
           }),
           coverage,
@@ -537,12 +533,8 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         OrchestrationV2ContextHandoff["strategy"],
         "delta_since_target_last_seen" | "full_thread_summary"
       >;
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-      readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
-      readonly chatMode?: boolean;
-=======
       readonly items: ReadonlyArray<ProviderSwitchHistoryItem>;
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+      readonly chatMode?: boolean;
       readonly createdAt: DateTime.Utc;
     }) {
       const handoffId = yield* idAllocator.allocate
@@ -570,12 +562,12 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
       });
       const selected = selectHistory({
         messages: input.items.flatMap((item) => {
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-          const message = chatHistoricalMessage(item, input.threadId, input.chatMode);
-=======
           if ("skipped" in item) return [];
-          const message = historicalMessage(limitCommandOutput(item));
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+          const message = chatHistoricalMessage(
+            limitCommandOutput(item),
+            input.threadId,
+            input.chatMode,
+          );
           return message === null
             ? []
             : [

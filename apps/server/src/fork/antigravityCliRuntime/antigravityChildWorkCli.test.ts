@@ -110,7 +110,7 @@ it.layer(NodeServices.layer)("AntigravityChildWork CLI state container", (it) =>
           siblings: [],
           finalize: true,
         });
-        expect(cliTranscript.map((entry) => entry.kind)).toEqual(["assistant_message"]);
+        expect(cliTranscript.entries.map((entry) => entry.kind)).toEqual(["assistant_message"]);
 
         // Removing conversations/ still allows detached subagents/ reads in both child work & transcript.
         yield* fs.remove(path.join(cliRoot, "antigravity-cli", "conversations"));
@@ -130,7 +130,7 @@ it.layer(NodeServices.layer)("AntigravityChildWork CLI state container", (it) =>
             launch: { title: "CLI Worker", prompt: "Inspect CLI state" },
             siblings: [],
             finalize: true,
-          })).length,
+          })).entries.length,
         ).toBe(1);
 
         // Absent brain/ still allows reading children from conversations/<rootSessionId>.db.

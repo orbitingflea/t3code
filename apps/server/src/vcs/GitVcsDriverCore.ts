@@ -56,11 +56,6 @@ import { branchNameFromHeadRef } from "./gitRefs.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEmptyDirectory.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-import { gitConfigEnv, serverGitConfigEnv, unsetInheritedRepositoryEnv } from "./VcsProcess.ts";
-import { makeWorktreeCheckoutSites } from "../fork/reflinkWorktrees/worktreeCheckoutSites.ts";
-import { makeWorktreeDeduper } from "../fork/reflinkWorktrees/worktreeDeduper.ts";
-=======
 import { CHECKPOINT_REFS_PREFIX } from "./VcsDriver.ts";
 import {
   gitConfigEnv,
@@ -68,8 +63,8 @@ import {
   unsetInheritedRepositoryEnv,
   WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
 } from "./VcsProcess.ts";
-import { makeWorktreeCheckoutCache } from "./worktreeCheckoutCache.ts";
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+import { makeWorktreeCheckoutSites } from "../fork/reflinkWorktrees/worktreeCheckoutSites.ts";
+import { makeWorktreeDeduper } from "../fork/reflinkWorktrees/worktreeDeduper.ts";
 import { removeLinkedWorktree, WORKTREE_REMOVE_TIMEOUT_MS } from "./worktreeRemoval.ts";
 import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 import {

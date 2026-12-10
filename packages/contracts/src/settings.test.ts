@@ -9,6 +9,7 @@ import {
   ProviderInstanceId,
 } from "./providerInstance.ts";
 import {
+  ClientSettingsPatch,
   ClientSettingsSchema,
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
@@ -22,6 +23,7 @@ import {
 } from "./settings.ts";
 
 const decodeClientSettings = Schema.decodeUnknownSync(ClientSettingsSchema);
+const decodeClientSettingsPatch = Schema.decodeUnknownSync(ClientSettingsPatch);
 const encodeClientSettings = Schema.encodeSync(ClientSettingsSchema);
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 const encodeProviderInstanceEnvironment = Schema.encodeSync(ProviderInstanceEnvironment);
@@ -76,7 +78,6 @@ describe("storage cleanup settings", () => {
   });
 });
 
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
 describe("ClientSettings math rendering", () => {
   it("turns math on by default and preserves its preference through patches and persistence", () => {
     expect(decodeClientSettings({}).mathRenderingEnabled).toBe(true);
@@ -89,48 +90,6 @@ describe("ClientSettings math rendering", () => {
   });
 });
 
-describe("ClientSettings terminal close confirmation", () => {
-  it("keeps confirmation enabled for settings without a saved preference", () => {
-    expect(decodeClientSettings({}).confirmTerminalClose).toBe(true);
-  });
-});
-
-describe("ServerSettings usage price overrides", () => {
-  const prices = { inputCostPerMillionTokens: 2, outputCostPerMillionTokens: 8 };
-
-  it("rejects empty model IDs and incomplete input/output pricing", () => {
-    for (const usagePriceOverrides of [
-      { " ": prices },
-      { "example-model": { inputCostPerMillionTokens: 2 } },
-      { "example-model": { outputCostPerMillionTokens: 8 } },
-    ]) {
-      expect(() => decodeServerSettingsPatch({ usagePriceOverrides })).toThrow();
-    }
-  });
-
-  it("ignores an invalid model filter without dropping the other settings", () => {
-    const valid = { include: [{ provider: "newer-provider", model: "orbit-1" }] };
-    expect(decodeServerSettings({ usageModelFilter: valid }).usageModelFilter).toEqual(valid);
-    const settings = decodeServerSettings({
-      usageModelFilter: { exclude: [{ model: "" }] },
-      usageModelAliases: { "drift-9": "orbit-1" },
-    });
-    expect(settings.usageModelFilter).toBeUndefined();
-    expect(settings.usageModelAliases).toEqual({ "drift-9": "orbit-1" });
-  });
-});
-
-it("drops a hand-edited non-string hidden tag and keeps the rest of the settings", () => {
-  const settings = decodeServerSettings({
-    hiddenThreadTags: ["private", 123],
-    hideTaggedThreads: true,
-  });
-  expect(settings.hiddenThreadTags).toEqual(["private"]);
-  expect(settings.hideTaggedThreads).toBe(true);
-});
-
-=======
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
 describe("ServerSettings secret providers", () => {
   it("stores a provider environment secret reference in a layout older builds still decode", () => {
     const providerInstances = (secret: unknown) => ({

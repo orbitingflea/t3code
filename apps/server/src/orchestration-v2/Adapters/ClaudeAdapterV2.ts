@@ -1909,7 +1909,6 @@ export const layerQueryRunner: Layer.Layer<
           ...(sdkOptions.disallowedTools ?? []),
         ],
         ...(resumeSessionAt === undefined ? {} : { resumeSessionAt }),
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
         env: applyLaunchHookClaudeEnvironment(
           {
             ...(sdkOptions.env ?? hostEnvironment),
@@ -1923,27 +1922,14 @@ export const layerQueryRunner: Layer.Layer<
                 }
               : {}),
             [PortScanner.AGENT_THREAD_ENV]: input.threadId,
+            // Claude keys task lists by session, so /clear would start an empty one.
+            CLAUDE_CODE_TASK_LIST_ID: claudeTaskListId(
+              sdkOptions.env ?? hostEnvironment,
+              input.threadId,
+            ),
           },
           launchHookSession,
         ),
-=======
-        env: {
-          ...(sdkOptions.env ?? hostEnvironment),
-          // The CLI would re-run a failed request by itself, then run the resume prompt as a second turn.
-          ...(input.resume && !endsOnFailedRequest
-            ? {
-                CLAUDE_CODE_RESUME_INTERRUPTED_TURN: "1",
-                CLAUDE_CODE_RESUME_REASON: "user_resume",
-              }
-            : {}),
-          [PortScanner.AGENT_THREAD_ENV]: input.threadId,
-          // Claude keys task lists by session, so /clear would start an empty one.
-          CLAUDE_CODE_TASK_LIST_ID: claudeTaskListId(
-            sdkOptions.env ?? hostEnvironment,
-            input.threadId,
-          ),
-        },
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
       };
       // The SDK can prepend a scope wrapper to native binaries; script entries run through node.
       const binaryPath = queryOptions.pathToClaudeCodeExecutable;
@@ -2957,12 +2943,8 @@ export function makeClaudeQueryOptions(input: {
             ? ""
             : t3OrchestrationInstructions(CLAUDE_PROVIDER) +
               CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
               (input.chatMode === true ? "" : CLAUDE_SEND_TO_USER_INSTRUCTIONS) +
-=======
-              CLAUDE_SEND_TO_USER_INSTRUCTIONS +
               (browserInstructions ? `\n${CLAUDE_BROWSER_INSTRUCTIONS}\n` : "") +
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
               (deviceInstructions
                 ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
                 : "")),

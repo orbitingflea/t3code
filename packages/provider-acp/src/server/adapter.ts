@@ -503,14 +503,12 @@ type AcpPromptOutcomeCheck = (
   options?: { readonly retired?: boolean },
 ) => Effect.Effect<AcpPromptOutcomeFailure | "completed" | undefined>;
 
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
 export type { AcpPromptHistoryReadMode, AcpPromptHistorySnapshot };
-=======
+
 export interface AcpApprovalPresentation {
   readonly requestKind?: ProviderRequestKind;
   readonly prompt?: string;
 }
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
 
 export interface AcpAdapterV2Flavor {
   readonly readPromptHistoryEpoch?: (
@@ -737,15 +735,11 @@ export interface AcpAdapterV2Flavor {
       readonly prompt: string;
     }>;
     readonly finalize: boolean;
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
     readonly runtime?: AcpSessionRuntime.AcpSessionRuntime["Service"];
-  }) => Effect.Effect<ReadonlyArray<AcpSubagentTranscriptEntry>>;
-=======
   }) => Effect.Effect<{
     readonly entries: ReadonlyArray<AcpSubagentTranscriptEntry>;
     readonly model?: string | undefined;
   }>;
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
   readonly supportsCompaction?: boolean;
   /** Sends `/compact` as a prompt, only to sessions whose advertised commands include `compact`. */
   readonly compactViaAdvertisedCommand?: boolean;
@@ -3832,11 +3826,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             runtimeGeneration,
             Effect.gen(function* () {
               yield* requireRuntimeRestart;
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
               idlePinTracker.reset();
-              yield* failReleasedTools();
-=======
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
               if (!followsAgentWorkState) {
                 // An open prompt fails with its transport. A turn held open after the prompt
                 // settled (running tool, pending request, or open reply) has no prompt to fail it.
@@ -5215,16 +5205,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 launch: { title: subagent.task.title, prompt: subagent.task.prompt },
                 siblings,
                 finalize,
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
                 runtime: subagent.runtime,
-              }).pipe(
-                Effect.catchCause(() =>
-                  Effect.succeed([] as ReadonlyArray<AcpSubagentTranscriptEntry>),
-                ),
-              );
-=======
               }).pipe(Effect.catchCause(() => Effect.succeed({ entries: [], model: undefined })));
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
               if (stop !== undefined && (yield* Deferred.isDone(stop))) return false;
               if (model !== undefined && model !== subagent.task.model) {
                 subagent.task = { ...subagent.task, model, updatedAt: yield* DateTime.now };
@@ -10323,7 +10305,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const init =
               (yield* Ref.get(activeSessionSetup))?.initializeResult ??
               (yield* runtime.initialize());
-            const op = resolveAcpResumeMethod(init, flavor.resumeMethod);
+            const op =
+              flavor.resumeMethod !== undefined
+                ? resolveAcpResumeMethod(init, flavor.resumeMethod)
+                : init.agentCapabilities?.sessionCapabilities?.resume != null &&
+                    flavor.preferResumeSession === true
+                  ? "resume"
+                  : resolveAcpResumeMethod(init, undefined);
             if (op === null) {
               return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                 driver,
@@ -10331,7 +10319,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               });
             }
             yield* reportStartupPhase("resume");
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
             const result = yield* (
               op === "load"
                 ? runtime.loadSession(sessionId, activationOptions)
@@ -10350,11 +10337,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             );
             resumeCapabilityTracker.clearRejection(result.initializeResult, op);
             return result;
-=======
-            return canResumeSession && (flavor.preferResumeSession === true || !canLoadSession)
-              ? yield* runtime.resumeSession(sessionId, activationOptions)
-              : yield* runtime.loadSession(sessionId, activationOptions);
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
           }).pipe(
             Effect.onError(() => Ref.set(loadingSessionId, null)),
             Effect.ensuring(Effect.suspend(() => reportStartupPhase(undefined))),
@@ -11246,7 +11228,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           quarantineNativeTransport: quarantineNativeTransportAtGeneration,
           requireRuntimeRestart,
           cancelPendingRuntimeRequests,
-          failReleasedTools,
+          failReleasedTools: () => endReleasedTools("failed"),
           terminalizeOpenForegroundTools,
           terminalizeOpenRunOwnedItems,
           quarantineStoppedRun,
@@ -13619,11 +13601,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           yield* requireRuntimeRestart;
                           yield* Ref.set(runtimeTeardownState, { _tag: "Idle" });
                           yield* Deferred.succeed(teardownBarrier, undefined).pipe(Effect.ignore);
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-                        } else if (context === null && turnInput.requestRuntimeRestart === true) {
-                          idlePinTracker.dismissTracked();
-=======
                         } else if (clearSettledBackgroundWork) {
+                          if (context === null && turnInput.requestRuntimeRestart === true) {
+                            idlePinTracker.dismissTracked();
+                          }
                           // Work that outlived its turn runs in the agent process, so Stop retires it.
                           yield* runtimeCallbackPermit.withPermit(
                             Effect.gen(function* () {
@@ -13645,7 +13626,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           yield* quarantineStoppedRun();
                           yield* cancelPendingRuntimeRequests();
                           yield* terminalizeCarryoverSubagents(orphanCarryover, "interrupted");
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+                        } else if (context === null && turnInput.requestRuntimeRestart === true) {
+                          idlePinTracker.dismissTracked();
                         }
                         return undefined;
                       }

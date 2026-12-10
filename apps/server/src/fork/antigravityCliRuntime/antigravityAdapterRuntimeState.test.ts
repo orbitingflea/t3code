@@ -266,7 +266,7 @@ describe("AntigravityAdapterV2 bound runtime state and session state", () => {
           finalize: true,
           runtime: wrappedRuntime,
         });
-        assert.equal(transcript.length, 1);
+        assert.equal(transcript.entries.length, 1);
         assert.isTrue(yield* wrappedFlavor.hasPendingReply!(sessionId, wrappedRuntime));
         assert.equal(
           yield* wrappedFlavor.executedModel!(sessionId, wrappedRuntime),
@@ -675,7 +675,7 @@ describe("AntigravityAdapterV2 bound runtime state and session state", () => {
             readSubagentTranscript: (input) =>
               Effect.sync(() => {
                 transcriptRuntimes.push(input.runtime);
-                return [];
+                return { entries: [] };
               }),
           },
         });

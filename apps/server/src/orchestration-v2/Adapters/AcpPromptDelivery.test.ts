@@ -213,6 +213,7 @@ function makeFakeAcpRuntime(
       handleExtRequest: noop,
       handleExtNotification: noop,
       initialize: () => Effect.succeed(makeStartResult(currentSessionId).initializeResult),
+      newSession: () => Effect.succeed(makeStartResult(currentSessionId)),
       start: () => Effect.succeed(makeStartResult(currentSessionId)),
       getEvents: () => Stream.empty,
       drainEvents: Effect.void,

@@ -22947,30 +22947,6 @@
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
   "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-  "4cf9f622f256004d": "Dossier de travail introuvable",
-  "fcd156036dc2d6e9": "Impossible de changer l’espace de travail.",
-  "a4c53bf5d0a7ed47": "Dossier du projet mis à jour",
-  "89b07083f1587c13": "Espace de travail de la conversation mis à jour",
-  "e7bd97e7e42f893c": "Choisir un dossier de travail",
-  "39db243430e8a76e": "Utiliser ce dossier",
-  "58dcadb35e8e5fce": "Choisissez un dossier sur la machine de la conversation.",
-  "37217296b2d03faf": "Déplacer vers un projet…",
-  "16a8dea865f34121": "Projet de destination",
-  "0ee67c40e79362f8": "Dossier de travail introuvable",
-  "32cfc1bf9dd250a7": "Changer le dossier du projet",
-  "23e7449cfd05fb45": "Choisir un dossier",
-  "9f7c800f44d9f94c": "Continuer sans projet",
-  "8c9cb890056dbc1b": "Déplacer la conversation vers un projet",
-  "2df76011417604dd": "Cette conversation continuera dans un dossier vide. Son historique reste ici.",
-  "9ed416604a3e6a5f": "L’historique de la conversation est conservé. Les fichiers restent dans leur dossier actuel.",
-  "6837963e9a802a65": "Dossier actuel",
-  "cf13d3cec58613fb": "Aucun projet",
-  "dbdefddd97dbdbac": "Déplacer le fil",
-  "4f2eea92d1368cf3": "Modifié",
-  "558519899337eba9": "Fil classique",
-  "83cbb60cf92de992": "Classique"
-=======
   "60b223a4ed49fb07": "La clé de cette machine a changé. Actualisez et comparez à nouveau le code.",
   "93cd1976850fed52": ["Le relais a refusé la demande de la machine (", ["reason"], ")."],
   "2bd26446508bc312": "Cette demande de machine n'existe plus.",
@@ -23351,6 +23327,8 @@
   "ca834f7ebabb9f37": [["label"], " : ", ["used"], " % utilisé sur ", ["accounts"], " comptes"],
   "39b83a62239554fc": "Réinitialiser le sens des barres de limite d’utilisation à la valeur par défaut",
   "1d28859f957f9a4b": "Utilisé",
-  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"]
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"],
+  "4f2eea92d1368cf3": "Modifié",
+  "558519899337eba9": "Fil classique",
+  "83cbb60cf92de992": "Classique"
 }

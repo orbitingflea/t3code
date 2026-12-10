@@ -693,7 +693,7 @@ export const chatHistoryPage = Effect.fn("ChatHistory.page")(function* <E>(
   cursor: string,
   throughEntryId: string | undefined,
   conversationOnly: boolean | undefined,
-  mode: "deferred" | "work" | "detached" | undefined,
+  mode: "deferred" | "deferred-turns" | "work" | "detached" | "detached-turns" | undefined,
   forkOf: ForkOf,
   getForkSourceRunIds: ForkSourceRunIds<E>,
 ) {

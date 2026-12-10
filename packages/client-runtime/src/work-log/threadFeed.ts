@@ -1,11 +1,4 @@
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade:apps/mobile/src/lib/threadActivity.ts
-import { filterChatFeedEntry, resolveChatFeedDisplay } from "../fork/chatMode/chatFeedPresentation";
-import type {
-  ThreadPendingApproval,
-  ThreadPendingUserInput,
-} from "@t3tools/client-runtime/state/thread-requests";
-import { linkRequestTargetName } from "@t3tools/client-runtime/link-request";
-=======
+import { filterChatFeedEntry, resolveChatFeedDisplay } from "../fork/chatFeedPresentation.ts";
 import type { ThreadPendingApproval, ThreadPendingUserInput } from "../state/threadRequests.ts";
 import { linkRequestTargetName } from "../linkRequest.ts";
 import {
@@ -13,7 +6,6 @@ import {
   turnItemFoldReplyEntry,
   type TurnFoldReplyEntry,
 } from "../turnFoldReplies.ts";
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a:packages/client-runtime/src/work-log/threadFeed.ts
 import {
   turnItemIsWithdrawnReply,
   turnItemIsWorkspacePreparation,
@@ -1858,11 +1850,8 @@ function presentationRestart(
     previous.runlessWorkActive !== runlessWorkActive ||
     previous.display.toolCallVisibility !== display.toolCallVisibility ||
     previous.display.revealedMessageId !== display.revealedMessageId ||
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade:apps/mobile/src/lib/threadActivity.ts
     previous.display.chatPresentation !== display.chatPresentation ||
-=======
     previous.display.windowsHost !== display.windowsHost ||
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a:packages/client-runtime/src/work-log/threadFeed.ts
     !setsEqual(previous.expandedRunIds, expandedRunIds) ||
     !setsEqual(previous.expandedWorkGroupIds, expandedWorkGroupIds)
   ) {
@@ -2057,12 +2046,9 @@ function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): string | null 
 export interface ThreadFeedDisplay {
   readonly toolCallVisibility: ToolCallVisibility;
   readonly revealedMessageId: MessageId | null;
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade:apps/mobile/src/lib/threadActivity.ts
   readonly chatPresentation?: boolean;
-=======
   /** Bare commands run in cmd or PowerShell, where `\` separates paths. */
   readonly windowsHost?: boolean;
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a:packages/client-runtime/src/work-log/threadFeed.ts
 }
 
 const DEFAULT_THREAD_FEED_DISPLAY: ThreadFeedDisplay = {
@@ -2114,12 +2100,8 @@ export function deriveThreadFeedPresentation(
     >
   > = [];
   const retainedFeedIndices: number[] = [];
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade:apps/mobile/src/lib/threadActivity.ts
   const { toolCallVisibility, revealedMessageId, allowRunFolds } = resolveChatFeedDisplay(display);
-=======
-  const { toolCallVisibility, revealedMessageId } = display;
   const windowsHost = display.windowsHost ?? false;
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a:packages/client-runtime/src/work-log/threadFeed.ts
   const isWorking = activeWorkStartedAt !== null && latestRun?.status !== "preparing";
   const activeRunId = unsettledRunId(latestRun);
   const failedRunIds = failedFeedRunIds(feed, latestRun);

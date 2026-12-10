@@ -84,7 +84,7 @@ function PrefixedFileLinkLabel({ prefix, label }: { prefix: string; label: strin
         >
           {prefix}
         </span>
-        <span dir="ltr" className="[unicode-bidi:isolate]">
+        <span data-slot="context-chip-label" dir="ltr" className="[unicode-bidi:isolate]">
           {label}
         </span>
       </span>

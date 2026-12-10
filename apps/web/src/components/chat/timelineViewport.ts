@@ -184,11 +184,7 @@ export function attachTimelineViewport(
         height: scrollNode.scrollHeight,
         programmatic: programmaticHolds > 0,
       }) &&
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-      (frameHasInput() || selectionDrag.isActive()) &&
-=======
-      (selectingText() || frameHasInput()) &&
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+      (selectingText() || frameHasInput() || selectionDrag.isActive()) &&
       // LegendList updates its scroll state on the next animation frame.
       resolveTimelineIsAtEnd({
         contentLength: scrollNode.scrollHeight,
@@ -247,12 +243,8 @@ export function attachTimelineViewport(
       return () => followReleasedListeners.delete(listener);
     },
     dispose: () => {
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-      window.removeEventListener("message", handleFrameResize, true);
-      selectionDrag.dispose();
-=======
       view.removeEventListener("message", handleFrameResize, true);
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+      selectionDrag.dispose();
       listeners.clear();
       followReleasedListeners.clear();
       scrollNode.removeEventListener("scroll", handleScroll);

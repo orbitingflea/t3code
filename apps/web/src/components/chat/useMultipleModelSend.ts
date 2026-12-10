@@ -206,11 +206,8 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                       branch,
                       worktreePath: null,
                       createdAt: createdAt,
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
                       chat: !isClassicDraft(draftId),
-=======
                       ...(group ? { group } : {}),
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
                     },
                     prepareWorktree: {
                       projectCwd: project.workspaceRoot,

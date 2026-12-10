@@ -95,11 +95,8 @@ export function buildBoundedThreadStreamSnapshot(input: {
   const bounded = buildBoundedThreadProjection({
     snapshotSequence: input.snapshotSequence,
     projection: projectThreadProjectionForWire(input.projection),
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
     window: input.window,
-=======
     pruneOffWindowMessages: input.pruneOffWindowMessages === true,
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
   });
   return {
     kind: "snapshot",

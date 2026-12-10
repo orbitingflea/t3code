@@ -164,12 +164,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         ? configDir
         : undefined,
     );
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
     const claudeSource = yield* makeClaudeLoginSource(accountConfigPath, processEnv);
-    const stampIdentity = withInstanceIdentity({
-=======
     const stampInstanceIdentity = withInstanceIdentity({
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
       instanceId,
       driverKind: DRIVER_KIND,
       displayName,
@@ -598,12 +594,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         ),
       orchestrationAdapter,
       textGeneration,
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
       ...(isLaunchHookEnabled(processEnv) ? {} : { consumeResetCredit }),
-=======
-      consumeResetCredit,
       auth,
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
     } satisfies ProviderInstance;
   }),
 };

@@ -14,12 +14,6 @@ export interface ForkWordsOptions {
   readonly inline?: boolean;
 }
 
-/** What the user wrote, outside a sent message: a single `~` stays text, as in their message. */
-export const USER_TEXT_MARKDOWN: MarkdownExtensions = {
-  userMessage: true,
-  leadingWhitespace: true,
-};
-
 /** Words' parse options the fork sets: a single `~` strikes only outside user and agent text. */
 export function forkRenderOptions(
   options: ForkWordsOptions & { readonly extensions: MarkdownExtensions },

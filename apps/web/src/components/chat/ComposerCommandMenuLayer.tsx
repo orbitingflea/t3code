@@ -52,26 +52,14 @@ export function ComposerCommandMenuLayer(props: {
         setPosition(null);
         return;
       }
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
       const next = computeComposerCommandMenuPosition({
         form,
         rect,
         rootFontSizePx,
         drawerInset,
-=======
-      const composerOverlap = rootFontSizePx + 1;
-      const spaceAbove = rect.top + composerOverlap;
-      const bottom = view.innerHeight - spaceAbove;
-      const floorHeight = Math.max(96, spaceAbove - 24);
-      const maxHeight = canOverflowTop ? floorHeight : Math.min(floorHeight, view.innerHeight);
-      const next = {
-        // With too little room above, the menu slides down over the composer instead of past the window top.
-        bottom: canOverflowTop ? bottom : Math.min(bottom, view.innerHeight - maxHeight),
-        left: rect.left + drawerInset,
-        maxHeight,
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
         width,
         canOverflowTop,
+        viewportHeight: view.innerHeight,
       });
       setPosition((current) =>
         current && composerCommandMenuPositionsEqual(current, next) ? current : next,

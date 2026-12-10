@@ -22545,30 +22545,6 @@
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
   "f105ebba00bd4f07": "Could not start a review guide",
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-  "4cf9f622f256004d": "Workspace folder missing",
-  "fcd156036dc2d6e9": "Could not change the workspace.",
-  "a4c53bf5d0a7ed47": "Project folder updated",
-  "89b07083f1587c13": "Thread workspace updated",
-  "e7bd97e7e42f893c": "Choose a workspace folder",
-  "39db243430e8a76e": "Use folder",
-  "58dcadb35e8e5fce": "Choose a folder on the thread's machine.",
-  "37217296b2d03faf": "Move to project…",
-  "16a8dea865f34121": "Destination project",
-  "0ee67c40e79362f8": "Workspace folder missing",
-  "32cfc1bf9dd250a7": "Change project folder",
-  "23e7449cfd05fb45": "Choose folder",
-  "9f7c800f44d9f94c": "Continue without project",
-  "8c9cb890056dbc1b": "Move thread to project",
-  "2df76011417604dd": "This thread will continue in an empty folder. Its conversation stays here.",
-  "9ed416604a3e6a5f": "The conversation stays with the thread. Files stay in their current folder.",
-  "6837963e9a802a65": "Current folder",
-  "cf13d3cec58613fb": "No project",
-  "dbdefddd97dbdbac": "Move thread",
-  "4f2eea92d1368cf3": "Edited",
-  "558519899337eba9": "Classic thread",
-  "83cbb60cf92de992": "Classic"
-=======
   "60b223a4ed49fb07": "This machine's key changed. Refresh and compare the code again.",
   "93cd1976850fed52": ["Relay rejected the machine request (", ["reason"], ")."],
   "2bd26446508bc312": "This machine request no longer exists.",
@@ -22944,6 +22920,8 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
   "39b83a62239554fc": "Reset usage limit bar direction to default",
   "1d28859f957f9a4b": "Used",
-  "4817dcff4ca87b3a": [["elapsed"], "% used by now"]
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+  "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
+  "4f2eea92d1368cf3": "Edited",
+  "558519899337eba9": "Classic thread",
+  "83cbb60cf92de992": "Classic"
 }

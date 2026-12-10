@@ -693,14 +693,9 @@ export const layerWithOptions = (
         Math.max(
           1,
           options.idleTimeoutMs ??
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-            (runtime.providerSession.capabilities.turns.supportsNativeResume === true ||
-            runtime.canResumeAfterRestart === true
-=======
             runtime.idleTimeoutMs ??
             ((runtime.canResumeAfterRestart ??
             runtime.providerSession.capabilities.turns.supportsNativeResume === true)
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
               ? DEFAULT_IDLE_TIMEOUT_MS
               : NO_RESUME_IDLE_TIMEOUT_MS),
         );
@@ -1979,7 +1974,6 @@ export const layerWithOptions = (
           }
           // Capture runtime identity before yielding; replacements can reuse the session id.
           const probedRuntime = entry.runtime;
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
           const currentTimeoutMs = idleTimeoutFor(probedRuntime);
           if (currentTimeoutMs > input.armedTimeoutMs) {
             yield* Effect.sleep(Duration.millis(currentTimeoutMs - input.armedTimeoutMs));
@@ -1987,13 +1981,8 @@ export const layerWithOptions = (
           }
           // Probe idlePinState before hasPendingBackgroundWork to pair with adapter exit handoff.
           const idlePin = yield* probeSessionIdlePinState(probedRuntime);
-          const hasPendingWork =
-            idlePin.active ||
-            (probedRuntime.hasPendingBackgroundWork === undefined
-=======
           const hasPendingRuntimeWork =
             probedRuntime.hasPendingBackgroundWork === undefined
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
               ? false
               : yield* probedRuntime.hasPendingBackgroundWork.pipe(
                   Effect.catchCause(() => Effect.succeed(false)),
@@ -2006,6 +1995,7 @@ export const layerWithOptions = (
             ? false
             : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
           const hasPendingWork =
+            idlePin.active ||
             hasPendingRuntimeWork ||
             hasListeningAgentServer ||
             // Closing now would skip the archive of a child whose parent has not taken its result.
@@ -2018,19 +2008,14 @@ export const layerWithOptions = (
             );
           if (hasPendingWork) {
             const now = yield* Clock.currentTimeMillis;
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
             const pinnedSinceMs = resolveIdlePinSinceMs({
               entryPinnedSinceMs: entry.pinnedSinceMs,
               idlePin,
               now,
             });
-            if (now - pinnedSinceMs < maxIdlePinMs) {
-=======
-            const pinnedSinceMs = entry.pinnedSinceMs ?? now;
             // Closing the process would kill work that ends with it, so only cap pins it would survive.
             const processBound = runtimeProcessBound || hasListeningAgentServer;
             if (processBound || now - pinnedSinceMs < maxIdlePinMs) {
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
               const shouldContinuePin = yield* Ref.modify(sessions, (latest) => {
                 const latestEntry = latest.get(key);
                 if (

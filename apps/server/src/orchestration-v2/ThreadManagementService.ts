@@ -936,20 +936,12 @@ const make = Effect.gen(function* () {
   const sendToThread: ThreadManagementServiceShape["sendToThread"] = Effect.fn(
     "ThreadManagementService.sendToThread",
   )(function* (input) {
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-    const { target, idleOnlyTarget } = yield* loadThreadSendTarget(input, getProjectThreadRecords);
-    if (input.idleOnly !== true && target.thread.archivedAt !== null) {
-=======
     // A fresh send, or one that asks for a result, never joins a running turn.
     const startsNewTurn = input.freshContext === true || input.outputSchema !== undefined;
     const mode =
       startsNewTurn && (input.mode === "steer" || input.mode === "restart") ? "queue" : input.mode;
-    const target =
-      mode === "queue"
-        ? { ...(yield* getProjectThreadRecords(input, [])), runs: [], providerTurns: [] }
-        : yield* getProjectThreadRecords(input, ["runs", "providerTurns"]);
-    if (target.thread.archivedAt !== null) {
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+    const { target, idleOnlyTarget } = yield* loadThreadSendTarget(input, getProjectThreadRecords);
+    if (input.idleOnly !== true && target.thread.archivedAt !== null) {
       return yield* new ThreadManagementThreadArchivedError({
         threadId: input.threadId,
       });

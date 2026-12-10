@@ -320,30 +320,17 @@ export function extractTerminalLinks(line: string, folder?: string): TerminalLin
   const promptMatches: TerminalLinkMatch[] = promptPath
     ? [{ kind: "path", text: promptPath, start: 3, end: 3 + promptPath.length }]
     : [];
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-  const prose = blankCjkPunctuation(line);
-  const nonPathRanges = Array.from(
-    [...prose.matchAll(REQUEST_ROUTE_PATTERN), ...prose.matchAll(SCHEME_URL_PATTERN)],
-=======
   const separatedLine = separateMarkdownLinkDestinations(line);
-  const schemes = [...separatedLine.matchAll(SCHEME_URL_PATTERN)];
+  const prose = blankCjkPunctuation(separatedLine);
+  const schemes = [...prose.matchAll(SCHEME_URL_PATTERN)];
   const nonPathRanges = Array.from(
-    [...line.matchAll(REQUEST_ROUTE_PATTERN), ...schemes],
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+    [...prose.matchAll(REQUEST_ROUTE_PATTERN), ...schemes],
     (match) => ({ start: match.index, end: match.index + match[0].length }),
   );
   const remoteTails = Array.from(line.matchAll(SCP_REMOTE_PATTERN), (match) => ({
     start: match.index + match[0].indexOf(":") + 1,
     end: match.index + match[0].length,
   }));
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-  const urlMatches = collectMatches(prose, "url", URL_PATTERN, promptMatches);
-  const quotedMatches = collectMatches(line, "path", QUOTED_FILE_PATH_PATTERN, [
-    ...promptMatches,
-    ...urlMatches,
-  ]);
-  const pathMatches = collectMatches(prose, "path", FILE_PATH_PATTERN, [
-=======
   const fileMatches = schemes.flatMap(({ 0: raw, index: start }): TerminalLinkMatch[] => {
     if (!/^file:\/\/(?:localhost)?\/(?![\\/])/iu.test(raw)) return [];
     const emphasis = raw.includes("*")
@@ -357,12 +344,7 @@ export function extractTerminalLinks(line: string, folder?: string): TerminalLin
     const hash = position ? `#L${position[1]}${position[2] ? `C${position[2]}` : ""}` : uri.hash;
     return [{ kind: "path", text: `file://${filename}${hash}`, start, end: start + text.length }];
   });
-  const urlMatches = collectMatches(
-    line,
-    "url",
-    separatedLine.matchAll(URL_PATTERN),
-    promptMatches,
-  );
+  const urlMatches = collectMatches(line, "url", prose.matchAll(URL_PATTERN), promptMatches);
   const quotedMatches = collectMatches(line, "path", quotedPathCandidates(line), [
     ...promptMatches,
     ...urlMatches,
@@ -375,8 +357,7 @@ export function extractTerminalLinks(line: string, folder?: string): TerminalLin
           ...quotedMatches,
         ])
       : [];
-  const pathMatches = collectMatches(line, "path", separatedLine.matchAll(FILE_PATH_PATTERN), [
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+  const pathMatches = collectMatches(line, "path", prose.matchAll(FILE_PATH_PATTERN), [
     ...promptMatches,
     ...urlMatches,
     ...quotedMatches,

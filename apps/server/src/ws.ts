@@ -1509,12 +1509,13 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
     const initialThenLive = (
       items: ReadonlyArray<OrchestrationV2ThreadStreamItem>,
       liveAfterSequence: number,
+      chat: ChatStream.ThreadStreamMode,
     ) =>
       rpcInitialItems(
         input.requestCompletionMarker === true
           ? [...items, { kind: "synchronized" as const }]
           : items,
-      ).pipe(Stream.concat(eventStreamFrom(liveAfterSequence)), withLiveDedupe);
+      ).pipe(Stream.concat(eventStreamFrom(liveAfterSequence, chat)), withLiveDedupe);
 
     const snapshotThenLive = Effect.fn("ws.orchestrationV2.threadSnapshotThenLive")(function* () {
       const useBoundedSnapshot = shouldUseBoundedThreadSnapshot(input);
@@ -1564,15 +1565,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
               projection: dedupeBodies ? dedupeSnapshotBodies(projection) : projection,
             };
           })();
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-      return rpcInitialItems([snapshotItem]).pipe(
-        Stream.concat(completionMarker),
-        Stream.concat(eventStreamFrom(snapshotSequence, chat)),
-        withLiveDedupe,
-      );
-=======
-      return initialThenLive([snapshotItem], snapshotSequence);
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+      return initialThenLive([snapshotItem], snapshotSequence, chat);
     });
 
     // Subscribe before reading persisted events to retain concurrent publishes; clients dedupe overlap by sequence.
@@ -1686,15 +1679,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       if (plan.mode === "snapshot") {
         return yield* snapshotThenLive();
       }
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-      return rpcInitialItems(replay).pipe(
-        Stream.concat(completionMarker),
-        Stream.concat(eventStreamFrom(highWater, chat)),
-        withLiveDedupe,
-      );
-=======
-      return initialThenLive(replay, highWater);
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+      return initialThenLive(replay, highWater, chat);
     }
 
     return yield* snapshotThenLive();
@@ -1710,7 +1695,6 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     readonly knownProjectIdentities?: string;
     readonly requestCompletionMarker?: boolean;
     readonly omitIdleSubagents?: boolean;
-    readonly omitIdleSubagentParents?: boolean;
     readonly omitOlderSettled?: boolean;
     readonly compactShell?: boolean;
     readonly compactIds?: boolean;
@@ -1755,7 +1739,6 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         latestSequence: applicationEvents.latestApplicationSequence,
         options: {
           omitIdleSubagents: input.omitIdleSubagents === true,
-          omitIdleSubagentParents: input.omitIdleSubagentParents === true,
           omitOlderSettled: input.omitOlderSettled === true,
         },
       });
@@ -2976,28 +2959,6 @@ export const layerWsRpc = (
             fields !== undefined && !fields.includes("turnItems") && !fields.includes("messages");
           return Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-              // Bound compatibility snapshots so pre-pagination clients cannot materialize unlimited transcripts.
-              threadManagement
-                .getThreadSnapshotWindow(input.threadId, {
-                  rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
-                })
-                .pipe(
-                  Effect.map(
-                    (snapshot) =>
-                      buildBoundedThreadProjection({
-                        projection: projectThreadProjectionForWire(snapshot.projection),
-                        snapshotSequence: snapshot.snapshotSequence,
-                        window: ChatStream.chatWindow(snapshot),
-                      }).projection,
-                  ),
-                  Effect.mapError(
-                    (cause) =>
-                      new OrchestrationV2GetThreadProjectionError({
-                        threadId: input.threadId,
-                        message: `Failed to load orchestration V2 thread ${input.threadId}`,
-                        cause,
-=======
               (canReadRecordSlice
                 ? threadManagement
                     .getThreadRecords(
@@ -3022,7 +2983,6 @@ export const layerWsRpc = (
                               : sliced,
                           ),
                         );
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
                       }),
                     )
                 : // Bound compatibility snapshots so pre-pagination clients cannot materialize unlimited transcripts.
@@ -3039,6 +2999,7 @@ export const layerWsRpc = (
                             ? omitProjectionCheckpointFilesForWire(projected)
                             : projected,
                           snapshotSequence: snapshot.snapshotSequence,
+                          window: ChatStream.chatWindow(snapshot),
                           pruneOffWindowMessages,
                         }).projection;
                         return input.fields !== undefined ? sliceProjection(bounded) : bounded;

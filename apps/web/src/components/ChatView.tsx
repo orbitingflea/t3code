@@ -771,25 +771,13 @@ export default function ChatView(props: ChatViewProps) {
   const clientSettingsHydrated = useClientSettingsHydrated();
   const timestampFormat = settings.timestampFormat;
   const navigate = useNavigate();
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-  // Selects primitives: an object here is new on every router store update, which
-  // re-renders ChatView on unrelated navigation state changes.
-  const citationHref = useLocation({ select: (location) => location.href });
-  const citationKey = useLocation({
-    select: (location) => location.state.assistantCitationActivation ?? location.state.__TSR_key,
-  });
-  const citationLocation = { href: citationHref, key: citationKey };
-  const locationCitation = timelineCitation(assistantCitationFromLocation(citationLocation.href));
-  const citationActivation = citationLocation.key ?? citationLocation.href;
-=======
   // Selects a quote link's location only: any other navigation would render the outgoing
   // thread once more before the route's params change.
   const citationHref = useLocation({ select: selectAssistantCitationHref });
   const citationKey = useLocation({ select: selectAssistantCitationKey });
   const locationCitation =
-    citationHref === null ? null : assistantCitationFromLocation(citationHref);
+    citationHref === null ? null : timelineCitation(assistantCitationFromLocation(citationHref));
   const citationActivation = citationKey ?? citationHref ?? "";
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
   const citationRequest = (
     locationCitation &&
     locationCitation.environmentId === environmentId &&
@@ -2337,7 +2325,6 @@ export default function ChatView(props: ChatViewProps) {
       ? activePreviewMiniPlayer
       : null;
   const canvasPreview = useThreadPreviewCanvasSource(activeThreadRef, shownPreviewMiniPlayer);
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
   const chatSurface = useChatSurface({
     isServerThread,
     draftId,
@@ -2353,9 +2340,7 @@ export default function ChatView(props: ChatViewProps) {
     composerInset: composerTimelineInset,
     scrollToEndClearance,
   });
-=======
   const detailsCardThread = embedded ? null : activeThreadRef;
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
   const threadPanelInlineOpen = useRightPanelStore((state) =>
     selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, detailsCardThread, "inline"),
   );
@@ -3879,7 +3864,6 @@ export default function ChatView(props: ChatViewProps) {
     return embedded ? null : <NoActiveThreadState />;
   }
 
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
   const renderRightPanelSurface = (surface: RightPanelSurface, visible: boolean) =>
     activeThreadRef ? (
       <RightPanelSurfaceContent
@@ -3890,7 +3874,7 @@ export default function ChatView(props: ChatViewProps) {
         visible={visible}
         composerDraftTarget={composerDraftTarget}
         keybindings={keybindings}
-        configuredPreviewUrls={configuredPreviewUrls}
+        previewScripts={activeProject ? activeProjectScripts : undefined}
         workspaceMutationId={workspaceMutationId}
         workspaceRevision={workspaceRevision.revision}
         getShortcutContext={getShortcutContextStable}
@@ -3898,6 +3882,8 @@ export default function ChatView(props: ChatViewProps) {
         onCloseSurface={closeRightPanelSurface}
         onCiteAssistantText={citeAssistantTextStable}
         sideChatParentPanel={sideChatParentPanel}
+        onBackToSubagents={subagentsSurfaceAvailable ? addSubagentsSurfaceStable : undefined}
+        onOpenInMainView={openSurfaceInMainView}
         terminal={{
           launchContext: activeTerminalLaunchContext ?? null,
           keybindings,
@@ -3932,69 +3918,11 @@ export default function ChatView(props: ChatViewProps) {
           availableEditors,
           pendingSurfaceIds: pendingFileSurfaceIds,
           onOpenFile: openFileSurfaceStable,
+          onAttachFile: canAttachPreviewFile ? onAttachPreviewFile : undefined,
           onPendingChange: handleFilePendingChangeStable,
         }}
       />
     ) : null;
-=======
-  const rightPanelContent = activeThreadRef ? (
-    <RightPanelSurfaceContent
-      surface={renderedRightPanelSurface}
-      activeSurfaceId={activeRightPanelSurface?.id ?? null}
-      threadRef={activeThreadRef}
-      environmentId={activeThread.environmentId}
-      visible={rightPanelOpen}
-      composerDraftTarget={composerDraftTarget}
-      keybindings={keybindings}
-      previewScripts={activeProject ? activeProjectScripts : undefined}
-      workspaceMutationId={workspaceMutationId}
-      workspaceRevision={workspaceRevision.revision}
-      getShortcutContext={getShortcutContextStable}
-      onSendAnnotation={sendPreviewAnnotationStable}
-      onCloseSurface={closeRightPanelSurface}
-      sideChatParentPanel={sideChatParentPanel}
-      onBackToSubagents={subagentsSurfaceAvailable ? addSubagentsSurfaceStable : undefined}
-      onOpenInMainView={openSurfaceInMainView}
-      terminal={{
-        launchContext: activeTerminalLaunchContext ?? null,
-        keybindings,
-        onAddTerminalContext: addTerminalContextToDraftStable,
-        onSplitTerminal: splitPanelTerminalStable,
-        onSplitTerminalVertical: splitPanelTerminalVerticalStable,
-        onNewTerminal: addTerminalSurfaceStable,
-        onActiveTerminalChange: activatePanelTerminalStable,
-        onCloseTerminal: closePanelTerminalStable,
-        splitShortcutLabel: splitTerminalShortcutLabel ?? undefined,
-        splitVerticalShortcutLabel: splitTerminalVerticalShortcutLabel ?? undefined,
-        newShortcutLabel: newTerminalShortcutLabel ?? undefined,
-        closeShortcutLabel: closeTerminalShortcutLabel ?? undefined,
-      }}
-      pullRequest={{
-        capabilityKnown: pullRequestsCapabilityKnown,
-        supported: supportsPullRequests,
-        projectId: activeThread.projectId,
-        pullRequests: visiblePullRequests,
-        linkedPullRequest: linkedThreadPullRequest,
-        branchPullRequest: activeThreadShell?.branchPullRequest ?? activeThread.branchPullRequest,
-        onBack:
-          pullRequestsSurfaceAvailable && visiblePullRequestCount > 1
-            ? addPullRequestsSurfaceStable
-            : undefined,
-      }}
-      issuesSupported={serverConfig?.environment.capabilities.issues === true}
-      files={{
-        projectId: activeProject?.id,
-        projectName: activeProject?.title ?? null,
-        workspaceRoot: activeWorkspaceRoot,
-        availableEditors,
-        pendingSurfaceIds: pendingFileSurfaceIds,
-        onOpenFile: openFileSurfaceStable,
-        onAttachFile: canAttachPreviewFile ? onAttachPreviewFile : undefined,
-        onPendingChange: handleFilePendingChangeStable,
-      }}
-    />
-  ) : null;
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
   const panelToggleControlProps = {
     terminalAvailable: activeProject !== null,
     terminalOpen: terminalUiState.terminalOpen,

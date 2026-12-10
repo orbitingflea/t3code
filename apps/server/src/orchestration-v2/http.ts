@@ -47,12 +47,8 @@ import {
 } from "./ShellStream.ts";
 import { encodeThreadSnapshotBody } from "./threadSnapshotBody.ts";
 import { boundedSnapshotResponseFields } from "./ThreadStream.ts";
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-import { projectThreadProjectionForWire } from "./WireProjection.ts";
-import * as ChatHistory from "../fork/chatMode/ChatHistory.ts";
-=======
 import { compactHistoryPageForWire, projectThreadProjectionForWire } from "./WireProjection.ts";
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+import * as ChatHistory from "../fork/chatMode/ChatHistory.ts";
 
 const isInvalidThreadHistoryCursorError = Schema.is(InvalidThreadHistoryCursorError);
 
@@ -103,7 +99,6 @@ export const layer = HttpApiBuilder.group(
     const loadShellSnapshot = Effect.fn("http.orchestration.loadShellSnapshot")(
       function* (options: {
         readonly omitIdleSubagents: boolean;
-        readonly omitIdleSubagentParents: boolean;
         readonly omitOlderSettled: boolean;
         readonly compactShell: boolean;
         readonly compactIds: boolean;
@@ -134,7 +129,6 @@ export const layer = HttpApiBuilder.group(
     // A client that holds rows names their cursor; a small answer tells it to keep them.
     const answerShellSnapshot = Effect.fn("http.orchestration.answerShellSnapshot")((query: {
       readonly omitIdleSubagents?: string;
-      readonly omitIdleSubagentParents?: string;
       readonly omitOlderSettled?: string;
       readonly resumeFrom?: string;
       readonly compactShell?: string;
@@ -146,7 +140,6 @@ export const layer = HttpApiBuilder.group(
         resumeFrom: Number.isSafeInteger(resumeFrom) && resumeFrom >= 0 ? resumeFrom : undefined,
         loadSnapshot: loadShellSnapshot({
           omitIdleSubagents: query.omitIdleSubagents === "1",
-          omitIdleSubagentParents: query.omitIdleSubagentParents === "1",
           omitOlderSettled: query.omitOlderSettled === "1",
           compactShell: query.compactShell === "1",
           compactIds: query.compactIds === "1",
@@ -303,11 +296,8 @@ export const layer = HttpApiBuilder.group(
           const bounded = buildBoundedThreadProjection({
             projection: snapshot.projection,
             snapshotSequence: snapshot.snapshotSequence,
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
             window: ChatHistory.chatWindow(snapshot),
-=======
             pruneOffWindowMessages,
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
           });
           const payload = {
             snapshotSequence: snapshot.snapshotSequence,

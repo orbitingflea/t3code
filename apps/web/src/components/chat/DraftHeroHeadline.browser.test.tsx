@@ -75,23 +75,8 @@ it("starting without a project moves focus to the newly mounted No project trigg
     .element(page.getByRole("heading", { name: "What should we work on?" }))
     .toBeVisible();
   await vi.waitFor(() => {
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-    expect(
-      page
-        .getByRole("option")
-        .elements()
-        .map((option) => option.textContent),
-    ).toEqual([
-      expect.stringMatching(/render$/),
-      expect.stringMatching(/beta$/),
-      expect.stringMatching(/alpha$/),
-      "Add project",
-      "Classic thread",
-    ]);
-=======
     const trigger = document.querySelector<HTMLElement>("[data-draft-project-trigger]");
     expect(trigger?.textContent).toBe("No project");
     expect(document.activeElement).toBe(trigger);
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
   });
 });

@@ -1,6 +1,14 @@
 import type { RightPanelMenuChoice } from "@t3tools/contracts";
 import { Navigate } from "@tanstack/react-router";
-import { FileDiff, Files, Globe2, MessagesSquare, Smartphone, TerminalSquare } from "lucide-react";
+import {
+  Bot,
+  FileDiff,
+  Files,
+  Globe2,
+  MessagesSquare,
+  Smartphone,
+  TerminalSquare,
+} from "lucide-react";
 import type { ComponentType } from "react";
 
 import { PullRequestGlyph } from "../../components/pullRequest/pullRequestIcons";
@@ -57,6 +65,7 @@ const MENU_ITEM_ROWS = {
   "pull-request": { label: "Pull request", icon: PullRequestGlyph.pullRequest, builtInKey: "P" },
   "pull-requests": { label: "Linked items", icon: PullRequestGlyph.link, builtInKey: "L" },
   device: { label: "Device", icon: Smartphone, builtInKey: "M" },
+  subagents: { label: "Subagents", icon: Bot, builtInKey: "A" },
   "side-chat": { label: "Side chat", icon: MessagesSquare, builtInKey: "S" },
   taskboard: forkRow("taskboard"),
   whiteboard: forkRow("whiteboard"),

@@ -187,29 +187,9 @@ function startWithMissingWorktree(
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({}),
         Layer.mock(EventSink.EventSinkV2)({ writeIfRunCurrent }),
         IdAllocator.layer,
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
         Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({
           allocate: () => Effect.succeed(1),
         }),
-        Layer.succeed(
-          FileSystem.FileSystem,
-          FileSystem.makeNoop({
-            exists: () => Effect.succeed(worktreeExists),
-            realPath: (target: string) =>
-              normalize(target) in realPaths
-                ? Effect.succeed(realPaths[normalize(target)])
-                : Effect.fail(
-                    PlatformError.systemError({
-                      _tag: "NotFound",
-                      module: "FileSystem",
-                      method: "realPath",
-                      pathOrDescriptor: target,
-                    }),
-                  ),
-          } as never),
-        ),
-=======
-        Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({}),
         FileSystem.layerNoop({
           exists: () => Effect.succeed(worktreeExists),
           realPath: (target: string) => {
@@ -226,7 +206,6 @@ function startWithMissingWorktree(
               : Effect.succeed(resolved);
           },
         }),
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
         layerWorktreeLocation(),
         layerNoTaskFolders,
         Layer.mock(GitWorkflow.GitWorkflowService)({

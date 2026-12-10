@@ -130,12 +130,10 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
     ["https://example.com/a(b)c)", "https://example.com/a(b)c"],
     ["https://example.com/(docs)", "https://example.com/(docs)"],
-    ["https://example.com/wiki/Dune_(2021)", "https://example.com/wiki/Dune_(2021)"],
     ["https://example.com/docs)}])", "https://example.com/docs"],
-    ["https://example.com/docs):", "https://example.com/docs):"],
+    ["https://example.com/docs):", "https://example.com/docs"],
     ["https://example.com/docs.)", "https://example.com/docs"],
     ["/tmp/a[b]c]", "/tmp/a[b]c"],
     ["/tmp/docs)}])", "/tmp/docs"],
@@ -146,10 +144,13 @@ describe("extractTerminalLinks", () => {
     ["https://example.com/docs。", "https://example.com/docs"],
     ["/tmp/a.txt:12，然后", "/tmp/a.txt:12"],
     ["https://example.com/文档。", "https://example.com/文档"],
-  ])("trims only unbalanced closing delimiters from %s", (raw, text) => {
+  ])("trims unbalanced closing delimiters and CJK punctuation from %s", (raw, text) => {
     expect(extractTerminalLinks(`see ${raw}`)).toEqual([
       { kind: isTerminalUrl(text) ? "url" : "path", text, start: 4, end: 4 + text.length },
-=======
+    ]);
+  });
+
+  it.each([
     ["    at main (", "file:///tmp/esm/boom.mjs:2:9", ")", "file:///tmp/esm/boom.mjs#L2C9"],
     ["    at main (", "file:///tmp/esm/boom.mjs#v1:2:9", ")", "file:///tmp/esm/boom.mjs#L2C9"],
     ["**", "file:///tmp/esm/boom.mjs:2:9", "**", "file:///tmp/esm/boom.mjs#L2C9"],
@@ -163,7 +164,6 @@ describe("extractTerminalLinks", () => {
     const links = extractTerminalLinks(`${prefix}${frame}${suffix}`);
     expect(links).toEqual([
       { kind: "path", text: target, start: prefix.length, end: prefix.length + frame.length },
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
     ]);
     expect(resolveTerminalLinkTarget(links[0]?.text ?? "", "/repo")).toBe(target);
   });

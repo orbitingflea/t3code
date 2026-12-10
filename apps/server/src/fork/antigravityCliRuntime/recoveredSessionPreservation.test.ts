@@ -384,6 +384,7 @@ it.effect(
                 Effect.succeed({
                   ...projection,
                   hasConversation: true,
+                  routableSubagents: [],
                 }),
               getTurnItem: () => Effect.succeed(null),
               getRuntimeRecoveryProjection: () =>

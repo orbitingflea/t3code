@@ -104,18 +104,13 @@ function markdownNodeText(node: Nodes): string {
 }
 
 /** Markdown as one line of the text it renders, without markup or link targets. */
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-export function markdownPlainText(markdown: string): string {
-  return markdownNodeText(markdownTree(markdown, { singleTilde: false }))
-    .replace(/\s+/g, " ")
-    .trim();
-=======
 export function markdownPlainText(
   markdown: string,
   options?: { escapeHtml?: boolean; singleTilde?: boolean },
 ): string {
-  return markdownNodeText(markdownTree(markdown, options)).replace(/\s+/g, " ").trim();
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+  return markdownNodeText(markdownTree(markdown, { singleTilde: false, ...options }))
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 // The tooltip shows a few lines; bound parsing work for long messages and streaming responses.

@@ -37,10 +37,14 @@ import * as IdleCompactionService from "../../orchestration-v2/IdleCompactionSer
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as LastUserInput from "./lastUserInput.ts";
 
 const NOW_MS = Date.parse("2026-11-03T12:00:00.000Z");
+const noScheduledTasks = Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+  findSettled: () => Effect.succeed(null),
+});
 const MINUTE_MS = 60_000;
 const at = (offset = 0) => DateTime.makeUnsafe(NOW_MS + offset);
 const threadId = ThreadId.make("idle-thread");
@@ -297,6 +301,8 @@ const idleCompactions = (options: {
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getThread: () => Effect.succeed(data.thread),
           getThreadRecords: () => Effect.succeed(data),
+          getMessagesById: () =>
+            Effect.succeed(new Map(data.messages.map((message) => [message.id, message]))),
         }),
         Layer.mock(LastUserInput.LastUserInput)({
           atMs: () =>
@@ -321,6 +327,7 @@ const idleCompactions = (options: {
             },
           }),
         }),
+        noScheduledTasks,
       );
       yield* Effect.gen(function* () {
         const service = yield* IdleCompactionService.make;
@@ -985,6 +992,8 @@ describe("Antigravity auto-compact window", () => {
                 historyReads++;
                 return data;
               }),
+            getMessagesById: () =>
+              Effect.succeed(new Map(data.messages.map((message) => [message.id, message]))),
           }),
           Layer.mock(LastUserInput.LastUserInput)({
             atMs: () =>
@@ -1018,6 +1027,7 @@ describe("Antigravity auto-compact window", () => {
                 : {},
             }),
           }),
+          noScheduledTasks,
         );
         yield* Effect.gen(function* () {
           const service = yield* IdleCompactionService.make;

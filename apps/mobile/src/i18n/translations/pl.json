@@ -14587,27 +14587,6 @@
   "24acaf6376f08666": ["Motyw ", ["theme"]],
   "fc81bc22e1922b68": ["Wygląd ", ["mode"]],
   "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne.",
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-  "37217296b2d03faf": "Przenieś do projektu…",
-  "3b89afbe41e33667": "Ścieżka folderu",
-  "a2b6a9bf7a33afb7": "Zmień folder projektu",
-  "e7bd97e7e42f893c": "Wybierz folder roboczy",
-  "39db243430e8a76e": "Użyj folderu",
-  "4cf9f622f256004d": "Brak folderu roboczego",
-  "16b4c53c12aac779": "Wybierz folder",
-  "73ec94623d406aa9": "Kontynuuj bez projektu",
-  "82bae19370780d87": "Sprawdź ponownie",
-  "498701a5b08b60f0": "Przenieś wątek do projektu",
-  "fcd156036dc2d6e9": "Nie udało się zmienić obszaru roboczego.",
-  "6984eaf8ef935d1e": "Przenieś wątek",
-  "0ee67c40e79362f8": "Brak folderu roboczego",
-  "2df76011417604dd": "Ten wątek będzie kontynuowany w pustym folderze. Historia rozmowy zostanie tutaj.",
-  "9ed416604a3e6a5f": "Historia rozmowy zostanie w wątku. Pliki pozostaną w bieżącym folderze.",
-  "6837963e9a802a65": "Bieżący folder",
-  "4f2eea92d1368cf3": "Edytowano",
-  "558519899337eba9": "Klasyczny wątek",
-  "83cbb60cf92de992": "Klasyczny"
-=======
   "206e7ded56e57bd0": "Zapisano w Zdjęciach",
   "3ddbe29369a0f958": "Wideo jest za duże, aby udostępnić je jako plik",
   "83eb023509d8d7e6": "Nie można bezpośrednio udostępniać filmów większych niż 50 MB. Zapisz je w Zdjęciach lub udostępnij tymczasowy link (odbiorcy muszą mieć dostęp do tego serwera).",
@@ -15208,6 +15187,8 @@
       "v": "v"
     },
     "% wykorzystano do tej pory"
-  ]
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+  ],
+  "4f2eea92d1368cf3": "Edytowano",
+  "558519899337eba9": "Klasyczny wątek",
+  "83cbb60cf92de992": "Klasyczny"
 }

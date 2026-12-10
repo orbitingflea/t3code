@@ -302,13 +302,20 @@ export const assertIdleOnlyCommandUnderLock = (
     ? checkIdleOnlyCommandUnderLock(command, deps)
     : Effect.void;
 
-export const catchIdleOnlySkipped = (threadId: ThreadId, link: string) =>
-  Effect.catchTags({
-    OrchestratorIdleOnlySkippedError: (error: OrchestratorIdleOnlySkippedError) =>
-      Effect.succeed({
-        threadId,
-        link,
-        delivery: "skipped" as const,
-        reason: error.reason,
-      } satisfies OrchestratorMcpThreadSendSkippedResult),
-  });
+const isIdleOnlySkippedError = Schema.is(OrchestratorIdleOnlySkippedError);
+
+export const catchIdleOnlySkipped =
+  (threadId: ThreadId, link: string) =>
+  <A, E, R>(self: Effect.Effect<A, E, R>) =>
+    Effect.catchIf(
+      self,
+      (error): error is Extract<E, OrchestratorIdleOnlySkippedError> =>
+        isIdleOnlySkippedError(error),
+      (error) =>
+        Effect.succeed({
+          threadId,
+          link,
+          delivery: "skipped" as const,
+          reason: error.reason,
+        } satisfies OrchestratorMcpThreadSendSkippedResult),
+    );

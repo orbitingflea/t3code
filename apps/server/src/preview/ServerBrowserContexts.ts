@@ -367,16 +367,7 @@ export class ServerBrowserContexts {
 
   private async dispose() {
     clearTimeout(this.idleTimer);
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
+    await Promise.allSettled(this.clearing.values());
     await this.restart();
-=======
-    await Promise.allSettled([
-      ...this.clearing.values(),
-      ...[...this.contexts.values()].map(async (pending) => (await pending).close()),
-    ]);
-    const browser = await this.browser?.catch(() => undefined);
-    await browser?.close().catch(constVoid);
-    this.contexts.clear();
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
   }
 }

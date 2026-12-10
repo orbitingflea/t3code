@@ -111,16 +111,8 @@ import {
   useRemoteEnvironmentRuntime,
   useSavedRemoteConnections,
 } from "../../state/use-remote-environment-registry";
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-import {
-  chooserDraftKey,
-  isMissingCloneParentBrowseFailure,
-  resolveAddProjectEnvironment,
-} from "./AddProjectScreen.logic";
-import { applyChooserClassicThread } from "../../fork/chatMode/classicDraftStore";
-=======
 import { chooserDraftKey } from "./AddProjectScreen.logic";
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+import { applyChooserClassicThread } from "../../fork/chatMode/classicDraftStore";
 import { readNewTaskFlowState } from "../threads/new-task-flow-state";
 import {
   createNewTaskDraft,

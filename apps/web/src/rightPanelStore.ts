@@ -192,11 +192,8 @@ export interface ThreadRightPanelState {
   dismissedDeviceSurfaceIds?: string[];
   maximized?: true;
   proactiveDiffTurnId?: RunId;
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
   split?: RightPanelSplit;
-=======
   proactiveSubagentsKey?: string;
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
 }
 
 export interface ThreadPanelVisibility {
@@ -251,14 +248,9 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     relativePath: string,
     line?: number,
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-    options?: OpenFileOptions,
-  ) => void;
-=======
-    tabMode?: FileTabMode,
+    options?: FileTabMode | OpenFileOptions,
   ) => void;
   keepFile: (ref: ScopedThreadRef, relativePath: string) => void;
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
   /** Moves in place; "" opens the root explorer. folderTrail keeps the return path; keepSource opens beside the source. */
   navigateFolder: (
     ref: ScopedThreadRef,
@@ -675,13 +667,8 @@ const userActionOnThread = (
   threadKey: string,
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
   closesView: boolean,
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-): Partial<RightPanelStoreState> => ({
-  ...updateThread(state, threadKey, closesView ? "close" : "user", (current) => {
-=======
 ): Partial<RightPanelStoreState> => {
-  const updated = updateThread(state, threadKey, (current) => {
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+  const updated = updateThread(state, threadKey, closesView ? "close" : "user", (current) => {
     const next = updater(current);
     if (next === current) return current;
     const removedDevices = current.surfaces.filter(
@@ -1316,36 +1303,21 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ),
           }));
         }),
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-      openFile: (ref, requestedPath, line, options) =>
-=======
-      openFile: (ref, requestedPath, line, tabMode = "kept") =>
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+      openFile: (ref, requestedPath, line, options = "kept") =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             if (requestedPath === ".") {
               return upsertSurface(current, singletonSurface("files"));
             }
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-            // Workspace entry paths use '/', including on Windows.
-            const relativePath = /^[A-Za-z]:\/+$/.test(requestedPath)
-              ? requestedPath
-              : requestedPath.replace(/\/+$/, "") || requestedPath;
-            const kept = options?.keepExplorer
+            const tabMode: FileTabMode = typeof options === "string" ? options : "kept";
+            const keepExplorer = typeof options === "object" && options.keepExplorer === true;
+            const relativePath = normalizeWorkspaceFilePath(requestedPath);
+            const baseSurfaces = keepExplorer
               ? current.surfaces
               : current.surfaces.filter((surface) => surface.kind !== "files");
             const surfaceId = `file:${relativePath}` as const;
-            const existing = kept.find(
-              (surface): surface is Extract<RightPanelSurface, { kind: "file" }> =>
-=======
-            const relativePath = normalizeWorkspaceFilePath(requestedPath);
-            const withoutStandaloneExplorer = current.surfaces.filter(
-              (surface) => surface.kind !== "files",
-            );
-            const surfaceId = `file:${relativePath}` as const;
-            const existing = withoutStandaloneExplorer.find(
+            const existing = baseSurfaces.find(
               (surface): surface is FileSurface =>
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
                 surface.id === surfaceId && surface.kind === "file",
             );
             const preview = tabMode === "preview" && (!existing || isPreviewFileSurface(existing));
@@ -1355,27 +1327,16 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               ++lastFileRevealRequestId,
               preview ? "preview" : "kept",
             );
-            const previewIndex = preview
-              ? withoutStandaloneExplorer.findIndex(isPreviewFileSurface)
-              : -1;
+            const previewIndex = preview ? baseSurfaces.findIndex(isPreviewFileSurface) : -1;
             return {
               ...current,
               isOpen: true,
               activeSurfaceId: surface.id,
               surfaces: existing
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-                ? kept.map((entry) => (entry.id === surface.id ? surface : entry))
-                : [...kept, surface],
-=======
-                ? withoutStandaloneExplorer.map((entry) =>
-                    entry.id === surface.id ? surface : entry,
-                  )
+                ? baseSurfaces.map((entry) => (entry.id === surface.id ? surface : entry))
                 : previewIndex < 0
-                  ? [...withoutStandaloneExplorer, surface]
-                  : withoutStandaloneExplorer.map((entry, index) =>
-                      index === previewIndex ? surface : entry,
-                    ),
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+                  ? [...baseSurfaces, surface]
+                  : baseSurfaces.map((entry, index) => (index === previewIndex ? surface : entry)),
             };
           }),
         ),

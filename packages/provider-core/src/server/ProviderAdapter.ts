@@ -797,13 +797,10 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly providerSession: OrchestrationV2ProviderSession;
   /** False keeps conversations alive when the provider cannot restore them after a restart. */
   readonly canResumeAfterRestart?: boolean;
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
   /** True when reopening the same session id must wait for a closing session's scope to finish. */
   readonly waitForCloseBeforeReopen?: boolean;
-=======
   /** How long an idle session stays open, when the provider does useful work while idle. */
   readonly idleTimeoutMs?: number;
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
   readonly events: Stream.Stream<ProviderAdapterV2Event, ProviderAdapterV2Error>;
   /** Manager runtimes broadcast independent subscriptions; adapters may expose only a single-consumer stream. */
   readonly subscribeEvents?: Effect.Effect<ProviderAdapterV2EventSubscription>;

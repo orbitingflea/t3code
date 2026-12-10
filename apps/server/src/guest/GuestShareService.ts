@@ -633,24 +633,17 @@ const make = Effect.gen(function* () {
     const untilExpiry = Effect.sleep(
       Math.max(0, Date.parse(share.expiresAt) - DateTime.toEpochMillis(yield* DateTime.now)),
     );
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-    let openingSnapshot = buildBoundedThreadStreamSnapshot({
-      snapshotSequence: snapshot.snapshotSequence,
-      window: ChatGuestShare.chatWindow(snapshot),
-      projection: {
-=======
-    const bounded = buildBoundedThreadProjection({
-      snapshotSequence: snapshot.snapshotSequence,
-      projection: projectThreadProjectionForWire({
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
-        ...snapshot.projection,
-        turnItems: snapshot.projection.turnItems.map(withoutFileText),
-        visibleTurnItems: snapshot.projection.visibleTurnItems.map(rowWithoutFileText),
+    const bounded = ChatGuestShare.filterOpeningSnapshot(
+      buildBoundedThreadProjection({
+        snapshotSequence: snapshot.snapshotSequence,
+        window: ChatGuestShare.chatWindow(snapshot),
+        projection: projectThreadProjectionForWire({
+          ...snapshot.projection,
+          turnItems: snapshot.projection.turnItems.map(withoutFileText),
+          visibleTurnItems: snapshot.projection.visibleTurnItems.map(rowWithoutFileText),
+        }),
       }),
-    });
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-    openingSnapshot = ChatGuestShare.filterOpeningSnapshot(openingSnapshot);
-=======
+    );
     const openingSnapshot = {
       kind: "snapshot" as const,
       snapshotSequence: snapshot.snapshotSequence,
@@ -661,7 +654,6 @@ const make = Effect.gen(function* () {
         compactIds: options?.compactIds === true,
       }),
     };
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
     const opening: ReadonlyArray<GuestStreamEvent> = [
       { type: "view", view: initialView },
       { type: "thread", item: openingSnapshot },

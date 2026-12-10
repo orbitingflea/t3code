@@ -11,7 +11,6 @@ import {
   resolveCodexSkillRoot,
 } from "./codexLaunchArgs.ts";
 
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
 describe("resolveCodexSkillRoot", () => {
   it("returns the configured skill root without surrounding whitespace", () => {
     NodeAssert.equal(
@@ -24,9 +23,8 @@ describe("resolveCodexSkillRoot", () => {
     NodeAssert.equal(resolveCodexSkillRoot({ T3CODE_CODEX_SKILL_ROOT: "   " }), undefined);
   });
 });
-=======
+
 const decodeCodexSettings = Schema.decodeUnknownSync(CodexSettings);
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
 
 describe("codexAppServerArgs", () => {
   it.each([

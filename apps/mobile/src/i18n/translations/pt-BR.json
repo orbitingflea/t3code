@@ -13522,27 +13522,6 @@
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Aparência ", ["mode"]],
   "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-  "37217296b2d03faf": "Mover para projeto…",
-  "3b89afbe41e33667": "Caminho da pasta",
-  "a2b6a9bf7a33afb7": "Alterar pasta do projeto",
-  "e7bd97e7e42f893c": "Escolher uma pasta de trabalho",
-  "39db243430e8a76e": "Usar pasta",
-  "4cf9f622f256004d": "Pasta de trabalho ausente",
-  "16b4c53c12aac779": "Escolher pasta",
-  "73ec94623d406aa9": "Continuar sem projeto",
-  "82bae19370780d87": "Verificar novamente",
-  "498701a5b08b60f0": "Mover conversa para projeto",
-  "fcd156036dc2d6e9": "Não foi possível alterar o espaço de trabalho.",
-  "6984eaf8ef935d1e": "Mover conversa",
-  "0ee67c40e79362f8": "Pasta de trabalho ausente",
-  "2df76011417604dd": "Esta conversa continuará em uma pasta vazia. O histórico permanece aqui.",
-  "9ed416604a3e6a5f": "O histórico da conversa é mantido. Os arquivos ficam na pasta atual.",
-  "6837963e9a802a65": "Pasta atual",
-  "4f2eea92d1368cf3": "Editado",
-  "558519899337eba9": "Thread clássico",
-  "83cbb60cf92de992": "Clássico"
-=======
   "206e7ded56e57bd0": "Salvo em Fotos",
   "3ddbe29369a0f958": "O vídeo é grande demais para compartilhar como arquivo",
   "83eb023509d8d7e6": "Vídeos com mais de 50 MB não podem ser compartilhados diretamente. Salve em Fotos ou compartilhe um link temporário (os destinatários precisam conseguir acessar este servidor).",
@@ -14105,6 +14084,8 @@
       "v": "v"
     },
     "% usado até agora"
-  ]
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+  ],
+  "4f2eea92d1368cf3": "Editado",
+  "558519899337eba9": "Thread clássico",
+  "83cbb60cf92de992": "Clássico"
 }

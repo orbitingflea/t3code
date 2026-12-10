@@ -480,6 +480,7 @@ function RightPanelEmptyState(props: {
     ...(props.onAddSubagents
       ? [
           {
+            id: "subagents" as const,
             label: msg("Subagents"),
             description: msg("Watch and open subagents running for this thread."),
             icon: Bot,
@@ -1271,14 +1272,11 @@ function RightPanelTab(
                   ? undefined
                   : gt`${{ title }}, ${{ state: messages(SIDE_CHAT_STATE_LABELS[tabActivityState]) }}`
               }
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-=======
               onPointerEnter={
                 props.active ? undefined : () => preloadRightPanelSurface(surface.kind)
               }
               onFocus={props.active ? undefined : () => preloadRightPanelSurface(surface.kind)}
               onClick={(event) => onActivate(surface, event.shiftKey)}
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
             >
               <span className={cn("truncate", isPreviewFileSurface(surface) && "italic")}>
                 {title}
@@ -1488,6 +1486,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     ...(props.onAddSubagents
       ? [
           {
+            id: "subagents" as const,
             label: msg("Subagents"),
             icon: Bot,
             shortcut: "A",

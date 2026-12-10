@@ -399,6 +399,7 @@ describe("AntigravityAdapterV2 profile MCP wait", () => {
         } as unknown as RuntimeService;
         const flavor = makeAntigravityAcpAdapterFlavor({
           instanceId: ProviderInstanceId.make("antigravity-mcp-wait-test"),
+          digest: undefined as never,
           random,
           fileSystem,
           path,
@@ -559,6 +560,7 @@ describe("AntigravityAdapterV2 plugin MCP wait", () => {
       } as unknown as RuntimeService;
       const flavor = makeAntigravityAcpAdapterFlavor({
         instanceId: ProviderInstanceId.make("antigravity-plugin-mcp-wait-test"),
+        digest: undefined as never,
         random,
         fileSystem,
         path,

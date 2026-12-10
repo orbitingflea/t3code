@@ -51,12 +51,9 @@ interface MarkdownFileLinkProps {
   panelPath: string | null;
   line?: number | undefined;
   label: string;
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
   labelPrefix?: string | undefined;
-=======
   /** Whether read aloud says this chip's file, rather than passing over it. */
   spoken: boolean;
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
   copyMarkdown: string;
   theme: "light" | "dark";
   threadRef?: ScopedThreadRef | undefined;
@@ -89,11 +86,8 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   panelPath,
   line,
   label,
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
   labelPrefix,
-=======
   spoken,
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
   copyMarkdown,
   theme,
   threadRef,
@@ -474,11 +468,8 @@ function areMarkdownFileLinkPropsEqual(
     previous.panelPath === next.panelPath &&
     previous.line === next.line &&
     previous.label === next.label &&
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
     previous.labelPrefix === next.labelPrefix &&
-=======
     previous.spoken === next.spoken &&
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
     previous.copyMarkdown === next.copyMarkdown &&
     previous.theme === next.theme &&
     previous.threadRef === next.threadRef &&

@@ -1,13 +1,8 @@
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
 import {
   isChatThread,
-  OrchestrationV2AppThread,
-=======
-import type {
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
-  OrchestrationV2ConversationMessage,
-  OrchestrationV2ThreadProjection,
-  ScopedThreadRef,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2ThreadProjection,
+  type ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";

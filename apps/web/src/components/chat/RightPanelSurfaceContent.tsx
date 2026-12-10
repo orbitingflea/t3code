@@ -15,14 +15,11 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { lazy, Suspense } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
 import type { CiteAssistantText } from "../../fork/dashboard/dashboardCitation";
 import { TaskboardPanel } from "../../fork/taskboard/TaskboardPanel";
 import { WhiteboardPanel } from "../../fork/whiteboard/WhiteboardPanel";
 import { TreeChatPanel } from "../../fork/treeChat/TreeChatPanel";
-=======
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
 import { trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
@@ -264,8 +261,11 @@ export function RightPanelSurfaceContent(props: {
         </Suspense>
       );
     case "pull-requests":
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-      return <ThreadPullRequestsPanel threadRef={threadRef} />;
+      return (
+        <Suspense fallback={null}>
+          <ThreadPullRequestsPanel threadRef={threadRef} />
+        </Suspense>
+      );
     case "taskboard":
       return (
         <TaskboardPanel
@@ -278,15 +278,8 @@ export function RightPanelSurfaceContent(props: {
       return <WhiteboardPanel threadRef={threadRef} />;
     case "tree-chat":
       return <TreeChatPanel threadRef={threadRef} visible={visible} />;
-=======
-      return (
-        <Suspense fallback={null}>
-          <ThreadPullRequestsPanel threadRef={threadRef} />
-        </Suspense>
-      );
     case "subagents":
       return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (
@@ -309,16 +302,12 @@ export function RightPanelSurfaceContent(props: {
           key={surface.id}
           panelRef={threadRef}
           surface={surface}
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-          visible={visible}
-=======
           visible={visible && props.activeSurfaceId === surface.id}
           onBackToSubagents={props.onBackToSubagents}
           onOpenInMainView={
             props.onOpenInMainView ? () => props.onOpenInMainView?.(surface) : undefined
           }
           onClose={() => onCloseSurface(surface)}
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
         />
       );
     case "device":

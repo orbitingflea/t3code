@@ -13392,27 +13392,6 @@
   "24acaf6376f08666": ["Temat ", ["theme"]],
   "fc81bc22e1922b68": ["Utseende ", ["mode"]],
   "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-  "37217296b2d03faf": "Flytta till projekt…",
-  "3b89afbe41e33667": "Sökväg till mappen",
-  "a2b6a9bf7a33afb7": "Byt projektmapp",
-  "e7bd97e7e42f893c": "Välj en arbetsmapp",
-  "39db243430e8a76e": "Använd mapp",
-  "4cf9f622f256004d": "Arbetsmappen saknas",
-  "16b4c53c12aac779": "Välj mapp",
-  "73ec94623d406aa9": "Fortsätt utan projekt",
-  "82bae19370780d87": "Kontrollera igen",
-  "498701a5b08b60f0": "Flytta tråden till ett projekt",
-  "fcd156036dc2d6e9": "Det gick inte att byta arbetsyta.",
-  "6984eaf8ef935d1e": "Flytta tråd",
-  "0ee67c40e79362f8": "Arbetsmappen saknas",
-  "2df76011417604dd": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
-  "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
-  "6837963e9a802a65": "Nuvarande mapp",
-  "4f2eea92d1368cf3": "Redigerad",
-  "558519899337eba9": "Klassisk tråd",
-  "83cbb60cf92de992": "Klassisk"
-=======
   "206e7ded56e57bd0": "Sparat i Bilder",
   "3ddbe29369a0f958": "Videon är för stor för att delas som fil",
   "83eb023509d8d7e6": "Videor över 50 MB kan inte delas direkt. Spara den i Bilder i stället eller dela en tillfällig länk (mottagarna måste kunna nå den här servern).",
@@ -13967,6 +13946,8 @@
       "v": "v"
     },
     " % använt vid det här laget"
-  ]
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+  ],
+  "4f2eea92d1368cf3": "Redigerad",
+  "558519899337eba9": "Klassisk tråd",
+  "83cbb60cf92de992": "Klassisk"
 }

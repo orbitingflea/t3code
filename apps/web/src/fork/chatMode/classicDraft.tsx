@@ -69,15 +69,6 @@ export function hydrateClassicDraftsFromStorage(): void {
   appAtomRegistry.set(classicDraftIdsAtom, readStoredClassicDraftIds());
 }
 
-export function markClassicDraftForTest(draftId: string): Disposable {
-  setClassicDraft(draftId, true);
-  return {
-    [Symbol.dispose]: () => {
-      setClassicDraft(draftId, false);
-    },
-  };
-}
-
 useComposerDraftStore.subscribe((next, prev) => {
   if (next.draftThreadsByThreadKey === prev.draftThreadsByThreadKey) return;
   const current = appAtomRegistry.get(classicDraftIdsAtom);

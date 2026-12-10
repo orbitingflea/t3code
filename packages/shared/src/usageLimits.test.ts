@@ -1017,65 +1017,6 @@ describe("pooled account columns", () => {
     expect(accounts).toEqual(snapshot);
   });
 
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-  it("keeps session columns across rows with opposite reset and usage orders", () => {
-    const accounts = [
-      account("a", [
-        { ...weekly, usedPercent: 80, resetsAt: "2026-09-05T12:00:00.000Z" },
-        { ...window, usedPercent: 10, resetsAt: "2026-09-03T15:00:00.000Z" },
-      ]),
-      account("b", [
-        { ...weekly, usedPercent: 20, resetsAt: "2026-09-06T12:00:00.000Z" },
-        { ...window, usedPercent: 90, resetsAt: "2026-09-03T13:00:00.000Z" },
-      ]),
-    ];
-    const [pool] = collectLimitPools(accounts, now);
-    expect(pool!.accounts.map((account) => account.key)).toEqual(["a", "b"]);
-    expect(keys(pool!)).toEqual([
-      ["a", "b"],
-      ["a", "b"],
-    ]);
-    expect(pool!.windows[1]!.resets.map((reset) => reset.member.account.key)).toEqual(["a", "b"]);
-    expect(pool!.windows[1]!.remainingPercent).toBe(50);
-    expect(keys(collectLimitPools(accounts.toReversed(), now)[0]!)).toEqual(keys(pool!));
-  });
-
-  it.each([undefined, "invalid", "2026-09-03T11:30:00.000Z"])(
-    "keeps blocked sessions empty without predicting a refill from a missing or stale clock (%s)",
-    (resetsAt) => {
-      const [pool] = collectLimitPools(
-        [
-          account("session-clock", [
-            { ...window, resetsAt },
-            { ...weekly, usedPercent: 100 },
-          ]),
-          account("weekly-clock", [window, { ...weekly, usedPercent: 100, resetsAt }]),
-        ],
-        now,
-      );
-      expect(pool!.windows[0]).toMatchObject({ remainingPercent: 0, pace: null, resets: [] });
-      expect(pool!.windows[0]!.columns.map((column) => column.window?.resetsAt)).toEqual([
-        undefined,
-        undefined,
-      ]);
-    },
-  );
-
-  it("clears session suppression after a fresh weekly reading", () => {
-    const blocked = account("blocked", [
-      { ...window, resetsAt: "2026-09-03T13:00:00.000Z" },
-      { ...weekly, usedPercent: 100, resetsAt: "2026-09-03T15:00:00.000Z" },
-    ]);
-    const available = account("available", [window]);
-    const [before] = collectLimitPools([blocked, available], now);
-    expect(before!.accounts.map((account) => account.key)).toEqual(["blocked", "available"]);
-    expect(before!.windows[0]!.remainingPercent).toBe(30);
-    const refreshed = {
-      ...blocked,
-      limits: {
-        checkedAt: "2026-09-03T12:00:00.000Z",
-        windows: [blocked.limits.windows[0]!, { ...weekly, usedPercent: 10 }],
-=======
   it.each([false, true])("groups Antigravity model families (unnamed: %s)", (unnamed) => {
     const firstId = unnamed ? "alpha" : "gemini";
     const firstLabel = unnamed ? "Antigravity" : "Gemini Models";
@@ -1089,7 +1030,6 @@ describe("pooled account columns", () => {
         label: `${firstLabel} · Weekly`,
         usedPercent: 55,
         windowDurationMins: 10_080,
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
       },
       {
         id: `${secondId}-5h`,
@@ -1130,17 +1070,11 @@ describe("pooled account columns", () => {
       ],
       now,
     );
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-    expect(keys(pool!)).toEqual([
-      ["b", null, "a"],
-      ["b", "c", null],
-=======
     expect(pool?.windows.map((row) => row.id)).toEqual([
       `${firstId}-5h`,
       `${firstId}-weekly`,
       `${secondId}-5h`,
       `${secondId}-weekly`,
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
     ]);
 
     const agyInstance = provider({

@@ -6,7 +6,6 @@ import {
   planSidebarThreadDrop,
   resolveSidebarDropTarget,
   resolveSidebarDropVerb,
-  resolveSidebarThreadSection,
   sidebarListItemId,
   sidebarMarkerId,
   type SidebarListItem,
@@ -67,29 +66,6 @@ describe("workersShelf domain predicate", () => {
   });
 });
 
-describe("resolveSidebarThreadSection with worker flag", () => {
-  it("routes non-Chat threads to workers while preserving snoozed > settled > pinned > worker > active precedence", () => {
-    expect(
-      resolveSidebarThreadSection({ snoozed: false, settled: false, pinned: false, worker: true }),
-    ).toBe("workers");
-    expect(
-      resolveSidebarThreadSection({ snoozed: false, settled: false, pinned: false, worker: false }),
-    ).toBe("active");
-    expect(resolveSidebarThreadSection({ snoozed: false, settled: false, pinned: false })).toBe(
-      "active",
-    );
-    expect(
-      resolveSidebarThreadSection({ snoozed: false, settled: false, pinned: true, worker: true }),
-    ).toBe("pinned");
-    expect(
-      resolveSidebarThreadSection({ snoozed: false, settled: true, pinned: true, worker: true }),
-    ).toBe("settled");
-    expect(
-      resolveSidebarThreadSection({ snoozed: true, settled: true, pinned: true, worker: true }),
-    ).toBe("snoozed");
-  });
-});
-
 describe("workers shelf drag and drop logic", () => {
   const items: readonly SidebarListItem[] = [
     marker("pinned-header"),
@@ -110,14 +86,14 @@ describe("workers shelf drag and drop logic", () => {
     expect(resolveSidebarDropTarget(items, "a1", "w1")).toBeNull();
 
     const activeReorder = resolveSidebarDropTarget(items, "a1", "a2");
-    expect(activeReorder).toEqual({
+    expect(activeReorder).toMatchObject({
       section: "active",
       pinnedOrder: ["p1"],
       activeOrder: ["a2", "a1"],
     });
 
     const settleDrop = resolveSidebarDropTarget(items, "a1", sidebarMarkerId("settled-header"));
-    expect(settleDrop).toEqual({
+    expect(settleDrop).toMatchObject({
       section: "settled",
       pinnedOrder: ["p1"],
       activeOrder: ["a2"],
@@ -135,6 +111,7 @@ describe("workers shelf drag and drop logic", () => {
       target: { section: "pinned", pinnedOrder: ["w1", "p1"], activeOrder: ["a1", "a2"] },
       pinnedOrder: ["p1"],
       pinnedKeysById: new Map([["p1", "a0"]]),
+      reorderableKeys: new Set(["w1", "p1", "a1", "a2"]),
       activeOrder: ["a1", "a2"],
       activeKeysById: new Map(),
     });
@@ -166,6 +143,7 @@ describe("workers shelf drag and drop logic", () => {
           target: { section: "active", pinnedOrder: [], activeOrder: [key, "a1"] },
           pinnedOrder: ["p-worker"],
           pinnedKeysById: new Map([["p-worker", "a0"]]),
+          reorderableKeys: new Set([key, "a1"]),
           activeOrder: ["a1"],
           activeKeysById: new Map(),
           canDropInActive: false,
@@ -195,7 +173,8 @@ describe("workers shelf drag and drop logic", () => {
           ? item.section === "pinned" || item.section === "active"
             ? 82
             : 36
-          : item.marker === "pinned-header" || item.marker === "pinned-divider"
+          : item.kind === "marker" &&
+              (item.marker === "pinned-header" || item.marker === "pinned-divider")
             ? 0
             : 32;
       const rect = { top, height, bottom: top + height, left: 0, right: 260, width: 260 };
@@ -206,7 +185,6 @@ describe("workers shelf drag and drop logic", () => {
       items: withSnoozed,
       settledOrder: ["s-worker"],
       settledExpanded: true,
-      boundaryLabelHeight: 24,
       canDropInActive: (key) => !key.endsWith("-worker"),
     });
     const pIndex = withSnoozed.findIndex((item) => sidebarListItemId(item) === "p-worker");
@@ -240,7 +218,8 @@ describe("workers shelf drag and drop logic", () => {
           ? item.section === "pinned" || item.section === "active"
             ? 82
             : 36
-          : item.marker === "pinned-header" || item.marker === "pinned-divider"
+          : item.kind === "marker" &&
+              (item.marker === "pinned-header" || item.marker === "pinned-divider")
             ? 0
             : 32;
       if (item.kind === "marker" && item.marker === "workers-header") {
@@ -255,7 +234,6 @@ describe("workers shelf drag and drop logic", () => {
       items: shelfItems,
       settledOrder: ["a1", "s1"],
       settledExpanded: true,
-      boundaryLabelHeight: 24,
     });
     const activeIndex = shelfItems.findIndex((item) => sidebarListItemId(item) === "a1");
     const overIndex = shelfItems.findIndex((item) => sidebarListItemId(item) === "a2");

@@ -52,7 +52,12 @@ describe("Playwright verification rule", () => {
     assert.include(T3_CODE_ORCHESTRATION_INSTRUCTIONS, UPSTREAM_PREVIEW_LINE);
     const prompt = t3AcpPromptWithInstructions({
       prompt: "Fix the button.",
-      state: { interactionMode: "default", hasT3Mcp: true, hasDeviceTools: false },
+      state: {
+        interactionMode: "default",
+        hasT3Mcp: true,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+      },
       provider: "antigravity",
     });
     assert.include(prompt, PLAYWRIGHT_VERIFY_LINE);

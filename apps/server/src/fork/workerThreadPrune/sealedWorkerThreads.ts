@@ -393,6 +393,7 @@ export function commandTargetThreadIds(
       return [command.parentThreadId, command.targetThreadId];
     case "delegated_task.request":
     case "delegated_task.remote.request":
+    case "delegated_task.remote.start":
     case "delegated_task.remote.complete":
     case "delegated_task.remote.stop":
     case "delegated_task.wake-policy":
@@ -427,6 +428,7 @@ export function isAllowedOnSealedThread(
     case "thread.unpin":
     case "thread.pin.reorder":
     case "thread.active.reorder":
+    case "thread.group.set":
     case "thread.tag.set":
     case "thread.tool-overrides.set":
     case "thread.visit":
@@ -506,6 +508,7 @@ export function isAllowedOnSealedThread(
     case "thread.merge_back":
     case "delegated_task.request":
     case "delegated_task.remote.request":
+    case "delegated_task.remote.start":
     case "delegated_task.remote.complete":
     case "delegated_task.remote.stop":
     case "delegated_task.wake-policy":

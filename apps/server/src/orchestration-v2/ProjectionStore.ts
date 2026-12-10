@@ -3793,14 +3793,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       threadId: ThreadId,
       window: ProjectionWindow,
     ) {
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
       if (window.chatWalk !== undefined)
-        return ChatProjection.chatRetainedRows(sql, window.chatWalk);
-=======
+        return {
+          query: ChatProjection.chatRetainedRows(sql, window.chatWalk),
+          turnDeferredWorkByAnchorId: new Map(),
+        };
       const deferWorkMode = normalizeDeferredWorkMode(window.deferWork);
       const deferWorkEnabled = deferWorkMode !== undefined;
       const deferTurnEnabled = deferWorkMode === "turn";
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
       const eligible = sql`
                 WITH eligible AS NOT MATERIALIZED (
                   SELECT item.rowid AS item_rowid, item.payload_json, item.ordinal, item.turn_item_id,
@@ -4804,33 +4804,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           decodeTurnItemPayload,
           threadId,
         )(boundedTurnItemRows);
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-        const storedTurnItems = decodedTurnItems.map((rawItem, index) => {
-          const item =
-            window?.chatWalk === undefined ? rawItem : ChatProjection.redactChatTurnItem(rawItem);
-          const row = boundedTurnItemRows[index]!;
-          return row.work_last_id == null ||
-            row.work_item_count == null ||
-            row.work_last_ordinal == null
-            ? item
-            : {
-                ...item,
-                deferredWork: {
-                  cursor: encodeThreadHistoryCursor({
-                    snapshotSequence: 0,
-                    sourceThreadId: threadId,
-                    sourceItemId: TurnItemId.make(row.work_last_id),
-                    position: row.work_last_ordinal,
-                    inclusive: true,
-                  }),
-                  itemCount: row.work_item_count,
-                  lastOrdinal: row.work_last_ordinal,
-                },
-              };
-        });
-=======
         const storedTurnItems: ReadonlyArray<OrchestrationV2TurnItem> = decodedTurnItems.map(
-          (item, index) => {
+          (rawItem, index) => {
+            const item =
+              window?.chatWalk === undefined ? rawItem : ChatProjection.redactChatTurnItem(rawItem);
             const turnDeferredWork = windowPlan?.turnDeferredWorkByAnchorId.get(String(item.id));
             if (turnDeferredWork !== undefined) {
               return { ...item, deferredWork: turnDeferredWork };
@@ -4856,7 +4833,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 };
           },
         );
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
         const cohortJson = (field: string) =>
           JSON.stringify(
             storedTurnItems.flatMap((payload) => {
@@ -12055,52 +12031,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           -- A superset of isLiveSubagentShell: the sources of its run status, pending request,
           -- and pending background work. Each source is one list for the whole read, found
           -- through its partial index, so finished threads cost no lookups.
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
           (
-            t.thread_id IN (
-              SELECT r.thread_id FROM orchestration_v2_projection_runs r
-              WHERE r.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
-            )
-            OR t.thread_id IN (
-              SELECT request.thread_id FROM orchestration_v2_projection_runtime_requests request
-              WHERE request.status = 'pending'
-            )
-            -- Same predicates as the shell's pending item and link reads, for their partial indexes.
-            OR t.thread_id IN (
-              SELECT item.thread_id
-              FROM orchestration_v2_projection_turn_items item ${PENDING_ITEMS_INDEX}
-              WHERE item.type IN ('command_execution', 'dynamic_tool', 'subagent')
-                AND item.status NOT IN ('completed', 'interrupted', 'failed', 'cancelled')
-            )
+            ${mayBeLiveSql}
             OR t.thread_id IN (
               SELECT task.thread_id FROM orchestration_v2_projection_subagents task
                 INDEXED BY orchestration_v2_projection_subagents_settled_idx
               WHERE task.status IN ('completed', 'interrupted', 'failed', 'cancelled')
                 AND task.completion_delivery_state IN ('claimed', 'pending')
             )
-            OR t.thread_id IN (
-              SELECT link_request.thread_id FROM orchestration_v2_projection_turn_items link_request
-              WHERE link_request.type = 'link_request' AND link_request.status = 'waiting'
-            )
-            OR t.thread_id IN (
-              SELECT provider_thread.thread_id
-              FROM orchestration_v2_projection_provider_threads provider_thread
-              WHERE CASE WHEN json_valid(provider_thread.payload_json)
-                THEN json_array_length(provider_thread.payload_json, '$.pendingBackgroundTasks') > 0
-                ELSE 0 END
-            )
-            -- Only a thread with a pull request link reads its payload. CASE, not AND: SQLite
-            -- 3.50 evaluates both AND operands here.
-            OR CASE WHEN ${indexedField("$.pullRequests[0]", "json_type")} IS NOT NULL
-              THEN EXISTS (
-                SELECT 1 FROM json_each(t.payload_json, '$.pullRequests') link
-                WHERE json_type(link.value, '$.watch') IS NOT NULL
-              )
-              ELSE 0 END
           ) AS may_be_live,
-=======
-          (${mayBeLiveSql}) AS may_be_live,
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
           -- One list for the whole read, found through the child_thread_id index. A lookup per
           -- thread would parse the payload of every subagent row.
           t.thread_id IN (

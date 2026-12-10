@@ -236,12 +236,9 @@ interface AntigravityProviderOptions {
   >;
   readonly supportsTextGeneration: Effect.Effect<boolean>;
   readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
   readonly shouldProbeUsage?: Effect.Effect<boolean>;
-=======
   /** Whether the user lets `probeUsage` read the sign-in. Absent means not allowed. */
   readonly usageAccess?: Effect.Effect<boolean>;
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
   readonly clearUsage?: Effect.Effect<void>;
   readonly resolveMaintenance?: Effect.Effect<ProviderMaintenanceCapabilities>;
   /** Republishes the snapshot when something `stampIdentity` reads besides the draft changes. */
@@ -311,12 +308,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           : "Antigravity is disabled in T3 Code settings.",
       },
     }),
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
     ...(options.externalAuth && settings.enabled ? { modelsIncomplete: true } : {}),
-    setup: { canAuthenticate: true, canInstall: true },
-=======
     setup: { canAuthenticate: true, canInstall: options.canInstall ?? true },
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
     supportsConversationRollback: true,
     supportsTextGeneration: false,
     workspaceSnapshots: [],
@@ -374,7 +367,6 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     : (options.usageAccess ?? Effect.succeed(false));
   let lastUsageReadAt: number | undefined;
   const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* (throttled = false) {
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
     if (!options.probeUsage || (yield* PublishingUsage)) return false;
     if (options.shouldProbeUsage && !(yield* options.shouldProbeUsage)) {
       lastUsageReadAt = undefined;
@@ -385,10 +377,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         return [true, { ...state, draft }] as const;
       });
     }
-=======
-    if (!options.probeUsage || (yield* PublishingUsage)) return;
-    if (!(yield* usageAccess)) return yield* denyUsage;
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+    if (!(yield* usageAccess)) {
+      yield* denyUsage;
+      return false;
+    }
     const now = yield* Clock.currentTimeMillis;
     if (
       throttled &&

@@ -32,6 +32,8 @@ import { GitWorkflowService } from "../git/GitWorkflowService.ts";
 import { HostResources } from "../resourceTelemetry/HostResources.ts";
 import { IssueService } from "../issue/IssueService.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
+import * as McpSignIn from "../mcpApps/McpSignIn.ts";
+import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as McpToolAccessTestkit from "../mcp/McpToolAccess.testkit.ts";
@@ -172,6 +174,7 @@ it.effect(
                 toolResultEpoch: () => Effect.succeed(1),
                 recordToolResult: () => Effect.void,
               }),
+              Layer.mock(McpSignIn.McpSignIn)({}),
               Layer.mock(McpSessionRegistry.McpSessionRegistry)({
                 resolve: (token) => Effect.succeed(token === "proxyToken" ? scope : undefined),
               }),
@@ -222,6 +225,7 @@ it.effect(
               Layer.mock(ThreadSearch)({}),
               Layer.mock(VcsStatusBroadcaster)({}),
               Layer.mock(Workflows)({}),
+              Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
             ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
           ),
         );
@@ -380,6 +384,7 @@ it.effect(
                 toolResultEpoch: () => Effect.succeed(1),
                 recordToolResult: () => Effect.void,
               }),
+              Layer.mock(McpSignIn.McpSignIn)({}),
               Layer.mock(McpSessionRegistry.McpSessionRegistry)({
                 resolve: (token) =>
                   Effect.succeed(token === "proxyChatToken" ? chatScope : undefined),
@@ -423,6 +428,7 @@ it.effect(
               Layer.mock(ThreadSearch)({}),
               Layer.mock(VcsStatusBroadcaster)({}),
               Layer.mock(Workflows)({}),
+              Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
             ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
           ),
         );

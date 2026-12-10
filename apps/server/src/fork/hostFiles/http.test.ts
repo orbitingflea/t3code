@@ -59,7 +59,7 @@ const layerUnusedAssetServices = Layer.mergeAll(
   Layer.mock(Orchestrator.OrchestratorV2)({}),
   Layer.mock(ProjectFaviconResolver.ProjectFaviconResolver)({}),
   Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
-  Layer.succeed(BuiltInDrivers.SourceControlDrivers, []),
+  Layer.succeed(BuiltInDrivers.SourceControlDrivers, BuiltInDrivers.fromInstances([])),
   Layer.mock(WorkspacePaths.WorkspacePaths)({}),
   Layer.mock(WorkspacePreviewRevisions.WorkspacePreviewRevisions)({}),
 );

@@ -172,6 +172,10 @@ const makeDriverHarness = Effect.fn("makeAntigravityDriverUsageHubHarness")(func
 
   const layerInstallation = Layer.mock(AntigravityInstallation.AntigravityInstallation)({
     managedDirectory: root,
+    supported: true,
+    latestVersion: Effect.succeed(null),
+    latestVersionChanges: Stream.empty,
+    fetchChannelVersion: Effect.succeed(null),
     state: SubscriptionRef.get(installState),
     changes: SubscriptionRef.changes(installState),
     start: Effect.succeed(noManagedRuntime),
@@ -211,6 +215,7 @@ const makeDriverHarness = Effect.fn("makeAntigravityDriverUsageHubHarness")(func
     instanceId,
     displayName: "Antigravity",
     enabled: true,
+    usageAccess: Effect.succeed(true),
     config: AntigravityDriver.defaultConfig(),
     environment:
       options.instanceHubUrlsEnv === undefined
@@ -413,7 +418,7 @@ it.layer(layerTest)("AntigravityDriver usage hub gating", (it) => {
       const published = (yield* nextWithLimits)[0];
 
       expect(published?.usageLimits?.windows).toEqual([]);
-      expect(published?.usageLimits?.unavailable?.reason).toBe("unsupported");
+      expect(published?.usageLimits?.unavailable?.reason).toBe("probeFailed");
     }),
   );
 
@@ -433,7 +438,7 @@ it.layer(layerTest)("AntigravityDriver usage hub gating", (it) => {
 
         yield* harness.instance.snapshot.refresh;
         const initial = (yield* nextWithLimits)[0];
-        expect(initial?.usageLimits?.unavailable?.reason).toBe("unsupported");
+        expect(initial?.usageLimits?.unavailable?.reason).toBe("probeFailed");
 
         const nextWithoutLimits = yield* Stream.toPull(
           harness.instance.snapshot.streamChanges.pipe(
@@ -451,7 +456,7 @@ it.layer(layerTest)("AntigravityDriver usage hub gating", (it) => {
         );
         yield* harness.setUsageLimitSources({});
         const restored = (yield* nextRestoredLimits)[0];
-        expect(restored?.usageLimits?.unavailable?.reason).toBe("unsupported");
+        expect(restored?.usageLimits?.unavailable?.reason).toBe("probeFailed");
       }),
   );
 
@@ -473,7 +478,7 @@ it.layer(layerTest)("AntigravityDriver usage hub gating", (it) => {
         const published = (yield* nextWithLimits)[0];
 
         expect(published?.usageLimits?.windows).toEqual([]);
-        expect(published?.usageLimits?.unavailable?.reason).toBe("unsupported");
+        expect(published?.usageLimits?.unavailable?.reason).toBe("probeFailed");
       }),
   );
 
@@ -495,7 +500,7 @@ it.layer(layerTest)("AntigravityDriver usage hub gating", (it) => {
         const published = (yield* nextWithLimits)[0];
 
         expect(published?.usageLimits?.windows).toEqual([]);
-        expect(published?.usageLimits?.unavailable?.reason).toBe("unsupported");
+        expect(published?.usageLimits?.unavailable?.reason).toBe("probeFailed");
       }),
   );
 });

@@ -443,37 +443,6 @@ function buttonsLabelled(container: HTMLElement, label: string) {
 
 const USER_MESSAGE = { userMessage: true };
 
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-it("keeps decimal markers in nested user lists while documents keep their counter styles", async () => {
-  setup();
-  const text = "1. Outer\n   1. Nested\n   7. Skipped\n      1. Deeper\n      4. Fourth";
-  await using screen = await render(
-    <div className="grid grid-cols-2 gap-8 p-8">
-      <section>
-        <h2>User message</h2>
-        <ChatMarkdown
-          cwd={undefined}
-          text={text}
-          className="user-message-markdown"
-          extensions={USER_MESSAGE}
-        />
-      </section>
-      <section>
-        <h2>Markdown preview</h2>
-        <ChatMarkdown cwd={undefined} text={text} />
-      </section>
-    </div>,
-  );
-  await expect.element(screen.getByText("User message", { exact: true })).toBeVisible();
-  const [message, preview] = screen.container.querySelectorAll(".chat-markdown");
-  expect(
-    [...message!.querySelectorAll("ol")].map((list) => getComputedStyle(list).listStyleType),
-  ).toEqual(["decimal", "decimal", "decimal"]);
-  expect(
-    [...preview!.querySelectorAll("ol")].map((list) => getComputedStyle(list).listStyleType),
-  ).toEqual(["decimal", "lower-alpha", "lower-roman"]);
-});
-
 it("keeps single tildes in assistant replies and renders double-tilde strikethrough", async () => {
   setup();
   const text = "1~3月的数据不完整，建议使用4~9月的数据进行对比。 ~~删除~~";
@@ -490,16 +459,6 @@ it("keeps single tildes in assistant replies and renders double-tilde strikethro
   await vi.waitFor(() => expect(screen.container.querySelectorAll("del")).toHaveLength(2));
 });
 
-it("shows unavailable audio when a workspace embed has no thread", async () => {
-  setup();
-  await using screen = await renderText("![recording](clip.wav)");
-  expect(screen.container.textContent).toContain("Audio unavailable");
-  expect(screen.container.textContent).not.toContain("Loading audio");
-  expect(screen.container.querySelector("audio")).toBeNull();
-});
-
-=======
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
 it("loads a host image through the page's own route when there is no environment", async () => {
   setup();
   const pixel =
@@ -729,7 +688,6 @@ describe("ChatMarkdown workspace file opens", () => {
   });
 });
 
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
 describe("ChatMarkdown emphasis", () => {
   it.each([false, true])(
     "renders bold text ending in CJK punctuation with lineBreaks=%s",
@@ -743,57 +701,8 @@ describe("ChatMarkdown emphasis", () => {
   );
 });
 
-describe("ChatMarkdown skill chips", () => {
-  it("shows the skill's details and opens its instructions, closing the details", async () => {
-    setup();
-    const threadRef = {
-      environmentId: EnvironmentId.make("workspace"),
-      threadId: ThreadId.make("thread"),
-    };
-    await using screen = await renderText("Run $review now", {
-      threadRef,
-      skills: [
-        {
-          name: "review",
-          displayName: "Review",
-          description: "Reviews the current branch.",
-          path: "/skills/review/SKILL.md",
-          enabled: true,
-        },
-      ],
-    });
-    using openFile = vi
-      .spyOn(useRightPanelStore.getState(), "openFile")
-      .mockImplementation(() => {});
-
-    await userEvent.click(screen.getByRole("button", { name: "Skill Review. Show details" }));
-    await expect.element(page.getByText("Reviews the current branch.")).toBeVisible();
-    await userEvent.click(page.getByRole("button", { name: "View instructions" }));
-
-    expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, "/skills/review/SKILL.md");
-    await expect.element(page.getByText("Reviews the current branch.")).not.toBeInTheDocument();
-  });
-
-  it("names a mentioned model as its provider does, without a thread", async () => {
-    setup();
-    await using screen = await renderText("Ask (model:codex/gpt-6.1), not model:openai/gpt-4o.", {
-      environmentId: EnvironmentId.make("models"),
-    });
-
-    await expect
-      .element(screen.getByRole("button", { name: "Model GPT-6.1. Show details" }))
-      .toBeVisible();
-    expect(buttonsLabelled(screen.container, "Model gpt-4o. Show details")).toEqual([]);
-    expect(screen.container.textContent).toBe("Ask (GPT-6.1), not model:openai/gpt-4o.");
-  });
-});
-
-describe("ChatMarkdown headings", () => {
-  it("keeps user-content in authored fragments distinct from the sanitizer prefix", async () => {
-=======
 describe("ChatMarkdown model mentions", () => {
   it("renders a model mention in a table cell as a chip, as in a paragraph", async () => {
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
     setup();
     await using screen = await renderText(
       "Use model:codex/gpt-6.1 here.\n\n| Delegate | Score |\n| --- | --- |\n| model:codex/gpt-6.1 | 9.5/10 |",

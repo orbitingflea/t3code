@@ -45,11 +45,8 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
     row.projectedItem?.item.id,
   );
   const text = liveText ?? row.message.text;
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
   const hideBody = hideEmptyAssistantBody(text, row.message);
-=======
   const readAloudId = `${ctx.routeThreadKey}:${row.message.id}`;
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
   const messageText =
     !row.message.streaming && !row.suppressEmptyResponse && !hideBody && text.trim().length === 0
       ? gt`(empty response)`
@@ -60,11 +57,9 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
       <div className="relative min-w-0 px-1 py-0.5">
         <AgentMessageDivider show={row.followsAgentMessage === true} />
         <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-        <div data-thread-find-text="true" hidden={hideBody}>
-=======
         <div
           data-thread-find-text="true"
+          hidden={hideBody}
           ref={readAloudHighlightRoot(readAloudId)}
           onMouseMove={(event) => hoverReadAloudWord(readAloudId, event.nativeEvent)}
           onMouseLeave={() => clearReadAloudHover(readAloudId)}
@@ -74,7 +69,6 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
               void reading.then(() => toastReadAloudError(readAloudId, gt`Could not read aloud`));
           }}
         >
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
           <AssistantCitationSource
             messageId={row.message.id}
             {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}

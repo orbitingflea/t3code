@@ -29,7 +29,6 @@ import * as ServerConfig from "../../config.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
 import * as AntigravityUsage from "../../provider/Drivers/AntigravityUsage.ts";
 import {
-  makeAntigravityUsageCache,
   readAntigravityUsage,
   type CachedDatabase,
 } from "../../provider/Drivers/antigravityUsageReader.ts";
@@ -320,7 +319,7 @@ describe("antigravityUsageCache", () => {
 
         const roots = [rootA, rootB, missingRoot, rootA];
         const fastReader = makeFastAntigravityReader();
-        const fastCache = makeAntigravityUsageCache();
+        const fastCache = new Map<string, CachedDatabase>();
 
         for (const sinceMs of [
           0,

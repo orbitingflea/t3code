@@ -45,17 +45,12 @@ export function resolveThreadDetailsLimits(
     : undefined;
   const own =
     report?.accounts.find((entry) => entry.instanceId === provider.instanceId)?.limits ??
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-    provider.usageLimits;
-  if (!own) {
-    return resolveAntigravityThreadDetailsLimitsFallback(provider, model, providers, sources, now);
-  }
-=======
     (fallbackOwn && fallbackWindows !== fallbackOwn.windows
       ? { ...fallbackOwn, windows: fallbackWindows! }
       : fallbackOwn);
-  if (!own) return null;
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+  if (!own) {
+    return resolveAntigravityThreadDetailsLimitsFallback(provider, model, providers, sources, now);
+  }
   const hubs = instanceHubs(provider, sources);
   if (limitsNotice(own) === null || hubs.length === 0) return { kind: "instance", limits: own };
   // An instance sent to a hub reads no limits of its own; its hub pools the accounts it spends.

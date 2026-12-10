@@ -566,6 +566,7 @@ function makeSessionManagerTestLayer(options: {
           layerAdapter,
           layerServerConfig,
           McpProviderSessions.layer,
+          ThreadCommandExecutor.layer,
           CommandOutputHub.layer.pipe(Layer.provide(Layer.merge(layerEventSink, layerStores))),
           layerEventSink,
           IdAllocator.layer,
@@ -3538,6 +3539,10 @@ describe("provider startup status probes with external launch hook", () => {
           };
           const installationLayer = Layer.mock(AntigravityInstallation.AntigravityInstallation)({
             managedDirectory: root,
+            supported: true,
+            latestVersion: Effect.succeed(null),
+            latestVersionChanges: Stream.empty,
+            fetchChannelVersion: Effect.succeed(null),
             state: Effect.succeed(idleInstallState),
             changes: Stream.empty,
             start: Effect.succeed(idleInstallState),
@@ -3989,6 +3994,10 @@ describe("provider startup status probes with external launch hook", () => {
           };
           const installationLayer = Layer.mock(AntigravityInstallation.AntigravityInstallation)({
             managedDirectory: root,
+            supported: true,
+            latestVersion: Effect.succeed(null),
+            latestVersionChanges: Stream.empty,
+            fetchChannelVersion: Effect.succeed(null),
             state: Effect.succeed(idleInstallState),
             changes: Stream.empty,
             start: Effect.succeed(idleInstallState),

@@ -81,7 +81,6 @@ import {
   syncComposerEditorAttributes,
   useComposerImeIdleTick,
   useStableComposerEditorOptions,
-  useStableInitialValue,
 } from "~/fork/composerImeComposition";
 import { preserveReadingPosition } from "~/lib/preserveReadingPosition";
 import { caretLineDirection, ComposerTextDirectionExtension } from "~/composer-text-direction";
@@ -415,11 +414,7 @@ function ComposerMentionNodeView({ node }: NodeViewProps) {
         path={path}
         environmentId={actions.environmentId}
         cwd={actions.cwd}
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-        label={boardMatch?.[1] ?? basenameOfPath(path).normalize("NFC")}
-=======
-        label={fileDisplayName(path)}
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+        label={boardMatch?.[1] ?? fileDisplayName(path)}
         theme={resolvedThemeFromDocument()}
       />
     </ContextChip>
@@ -1577,21 +1572,9 @@ function ComposerPromptEditorTiptapInner(
   };
   const insertClipboardText = useStableCallback(insertClipboardTextRaw);
 
-  const initialContent = useStableInitialValue(() =>
-    buildDocJson(value, (name) => composerSkillMeta(skills, name), {
-      styling: richText,
-      literalText,
-      isKnownModel: (instanceId, model) => modelKeys.has(modelMentionKey(instanceId, model)),
-    }),
-  );
-
   const editor = useEditor(
     useStableComposerEditorOptions({
       extensions: richText ? RICH_TEXT_EXTENSIONS : PLAIN_TEXT_EXTENSIONS,
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-      content: initialContent,
-=======
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
       editable: !disabled,
       // The composer parses pasted and dropped text itself; paste rules would restyle literal `*`.
       enablePasteRules: false,

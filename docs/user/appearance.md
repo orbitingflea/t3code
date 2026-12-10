@@ -18,11 +18,7 @@ Git-backed projects show branch and worktree controls below the composer before 
 
 ## Math
 
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-Messages and Markdown previews render LaTeX by default on web, desktop, and mobile. **Settings → Appearance → Render math** is on by default and saved on each device. Turn it off to show the TeX source instead.
-=======
-Turn on **Settings → Appearance → Render math** (per device) to render LaTeX in agent replies and Markdown previews on web, desktop, and mobile.
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+Agent replies and Markdown previews render LaTeX by default on web, desktop, and mobile. **Settings → Appearance → Render math** is on by default and saved on each device. Turn it off to show the TeX source instead.
 
 - Supports `$…$`, `$$…$$`, `\(…\)`, `\[…\]`, and fenced `math` blocks outside of code.
 - Currency like `$5 and $10` stays plain text; use `\$` to escape other literal dollar signs.

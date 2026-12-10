@@ -165,20 +165,6 @@ const CODEX_PRESENTATION = {
   reportsContextWindow: true,
 } as const;
 
-const CODEX_SLASH_COMMANDS = [
-  COMPACT_SLASH_COMMAND,
-  {
-    name: "goal",
-    description: "Set a goal Codex keeps working toward until it is done",
-    input: { hint: "Objective, or pause, resume, clear" },
-  },
-  {
-    name: "feedback",
-    description: "Send this thread and Codex logs to OpenAI",
-    input: { hint: "Describe the issue (optional)" },
-  },
-] as const;
-
 export interface CodexAppServerProviderSnapshot {
   readonly account: CodexSchema.V2GetAccountResponse;
   readonly endpoint?: string | undefined;

@@ -235,13 +235,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const isOnUtilityPage = useLocation({
     select: (location) => isSidebarUtilityPage(location.pathname),
   });
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
   const { pullRequests: pullRequestsSupported, issues: issuesSupported } = useSidebarUtilityLinks();
-=======
-  const pullRequestsSupported = usePullRequestsSupported();
-  const issuesSupported = useIssuesSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
@@ -307,14 +302,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleIssuesClick}
             />
           ) : null}
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-          <SidebarUtilityItem
-            icon={<ChartNoAxesColumnIcon />}
-            label={gt`Usage`}
-            onClick={handleUsageClick}
-          />
-          <SidebarSystemMonitorItem />
-=======
           {!hiddenEntries.includes("usage") ? (
             <SidebarUtilityItem
               icon={<ChartNoAxesColumnIcon />}
@@ -322,7 +309,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleUsageClick}
             />
           ) : null}
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+          <SidebarSystemMonitorItem />
         </>
       )}
       <SidebarThreadUndoNotice />

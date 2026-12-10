@@ -23,11 +23,8 @@ import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
 
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
 import * as LastUserInput from "../fork/idleCompaction/lastUserInput.ts";
-=======
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
 import * as ServerSettings from "../serverSettings.ts";
 import * as IdleCompactionService from "./IdleCompactionService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -500,6 +497,7 @@ describe("IdleCompactionService", () => {
               dispatches++;
               return { sequence: 1, storedEvents: [] };
             }),
+          awaitLatestRunCapture: () => Effect.succeed(false),
           hasUnsettledCheckpointCapture: () => Effect.succeed("capturing" in test),
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
@@ -507,6 +505,9 @@ describe("IdleCompactionService", () => {
           getThreadRecords: () => Effect.succeed(data),
           getMessagesById: () =>
             Effect.succeed(new Map(data.messages.map((message) => [message.id, message]))),
+        }),
+        Layer.mock(LastUserInput.LastUserInput)({
+          atMs: () => Effect.succeed(null),
         }),
         Layer.mock(ServerSettings.ServerSettingsService)({
           getSettings: Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, idleCompaction: "onReturn" }),

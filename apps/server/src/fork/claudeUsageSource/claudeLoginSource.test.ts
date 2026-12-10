@@ -258,7 +258,7 @@ const redeemClaudeReset = (claim: {
     expect(instance).toBeDefined();
     let before = yield* instance!.snapshot.refresh;
     if (claim.refreshUsageBeforeRedeem) {
-      yield* instance!.snapshot.refreshUsage!;
+      yield* instance!.snapshot.refreshUsage!();
       before = yield* instance!.snapshot.getSnapshot;
     }
     if (claim.revokeAccessBeforeRedeem) {

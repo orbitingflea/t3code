@@ -187,29 +187,8 @@ interface AntigravityFlavorServices {
 export function makeAntigravityAcpAdapterFlavor(
   options: AntigravityAdapterV2Options & AntigravityFlavorServices,
 ): AcpAdapterV2Flavor {
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
   const resolveLiveState = makeAntigravityLiveStateResolver(options);
   const persistedSessionStates = new Set<string>();
-  const antigravityClientFileRoots = (cwd: string | null) =>
-    cwd === null ? [options.host.paths.attachmentsDir] : [cwd, options.host.paths.attachmentsDir];
-  const makeRuntime = Effect.fn("AntigravityAdapterV2.makeRuntime")(
-    function* (input: AcpAdapterV2RuntimeInput) {
-      const scope = yield* Scope.fork(yield* Effect.scope);
-      const threadId = yield* AgentScopeThreadId;
-      const launchHookSession =
-        (yield* LaunchHookSessionContext) ??
-        (threadId === undefined ? undefined : options.activeLaunchHookByThreadId?.get(threadId));
-      const runtime = yield* options
-        .withProcess(
-          Scope.close(scope, Exit.void),
-          options
-            .makeRuntime({
-              ...input,
-              clientFileReads: true,
-              sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
-            })
-            .pipe(Effect.provideService(LaunchHookSessionContext, launchHookSession)),
-=======
   const { profileDirectory } = options;
   const antigravityClientFileRoots = (cwd: string | null, extraRoots: ReadonlyArray<string>) => [
     ...(cwd === null ? [] : [cwd]),
@@ -219,6 +198,10 @@ export function makeAntigravityAcpAdapterFlavor(
   const makeRuntime = Effect.fn("AntigravityAdapterV2.makeRuntime")(
     function* (input: AcpAdapterV2RuntimeInput) {
       const scope = yield* Scope.fork(yield* Effect.scope);
+      const threadId = yield* AgentScopeThreadId;
+      const launchHookSession =
+        (yield* LaunchHookSessionContext) ??
+        (threadId === undefined ? undefined : options.activeLaunchHookByThreadId?.get(threadId));
       const profileMcpLogFile =
         profileDirectory === undefined
           ? undefined
@@ -233,13 +216,14 @@ export function makeAntigravityAcpAdapterFlavor(
       const runtime = yield* options
         .withProcess(
           Scope.close(scope, Exit.void),
-          options.makeRuntime({
-            ...input,
-            ...(profileMcpLogFile === undefined ? {} : { profileMcpLogFile }),
-            clientFileReads: true,
-            sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
-          }),
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+          options
+            .makeRuntime({
+              ...input,
+              ...(profileMcpLogFile === undefined ? {} : { profileMcpLogFile }),
+              clientFileReads: true,
+              sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
+            })
+            .pipe(Effect.provideService(LaunchHookSessionContext, launchHookSession)),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
       // Repair keeps state across updates, so each runtime must have one session-update handler.
@@ -370,11 +354,7 @@ export function makeAntigravityAcpAdapterFlavor(
         Effect.provideService(Path.Path, options.path),
       ),
     // Loading history replays tool calls; resume avoids replay.
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
     resumeMethod: "resume",
-=======
-    preferResumeSession: true,
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
     subagentsIdleOnTurnCompletion: true,
     // A finished background command or timer wakes the agent with no prompt open: it streams a
     // reply and asks for permissions, and no prompt response ever ends that reply.
@@ -494,7 +474,12 @@ export function makeAntigravityAcpAdapterFlavor(
             ),
           toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
           outlivingSubagentsAtWork: ({ sessionId }) =>
-            readAntigravityDetachedChildrenAtWork({ profileDirectory, rootSessionId: sessionId }),
+            profileDirectory === undefined
+              ? Effect.succeed([])
+              : readAntigravityDetachedChildrenAtWork({
+                  profileDirectory,
+                  rootSessionId: sessionId,
+                }),
           readSubagentTranscript: ({
             sessionId,
             nativeTaskId,

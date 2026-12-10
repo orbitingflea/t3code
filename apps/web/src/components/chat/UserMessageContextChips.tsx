@@ -4,11 +4,6 @@ import { useNativeFileDrag } from "../../useNativeFileDrag";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { documentChipKindForFileName } from "~/pierre-icons";
 import { isSvgAttachment } from "@t3tools/shared/image";
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-import { USER_TEXT_MARKDOWN } from "../../fork/forkMarkdown";
-import { useRenderedAppearance } from "../../hooks/useTheme";
-=======
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { ReadOnlySourcePreview } from "../files/AttachmentFilePreview";
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -589,78 +584,3 @@ export function UserMessageContextReferenceChip(props: {
     locale,
   });
 }
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-
-function UserMessageReviewCommentCard({ comment }: { comment: ReviewCommentContext }) {
-  const m = useMessages();
-  const renderedAppearance = useRenderedAppearance();
-  const diffThemeName = useDiffThemeName(renderedAppearance);
-  const ctx = use(TimelineRowCtx);
-  const fenceLanguage = comment.fenceLanguage ?? "diff";
-  const renderablePatch = getRenderablePatch(
-    buildReviewCommentRenderablePatch(comment),
-    `review-comment:${comment.id}`,
-    undefined,
-    m,
-  );
-
-  return (
-    <div className="space-y-2 rounded-lg border border-border/70 bg-background/70 p-3">
-      <div className="space-y-1">
-        <div className="text-xs font-medium text-foreground">
-          {formatWorkspaceRelativePath(comment.filePath, ctx.workspaceRoot)}
-        </div>
-        <div className="text-2xs text-muted-foreground">
-          {reviewCommentSectionText(comment.sectionTitle, m)} ·{" "}
-          {reviewCommentRangeText(comment.rangeLabel, m)}
-        </div>
-      </div>
-      {comment.text.length > 0 && (
-        <div className="wrap-break-word text-sm">
-          <ChatMarkdown
-            text={comment.text}
-            cwd={ctx.markdownCwd}
-            threadRef={ctx.threadRef ?? undefined}
-            skills={ctx.skills}
-            parseRawHtml={false}
-            lineBreaks
-            // Fork: a sent "1~2" keeps its tilde, as in the user's message.
-            extensions={USER_TEXT_MARKDOWN}
-          />
-        </div>
-      )}
-      {fenceLanguage !== "diff" && comment.diff.trim().length > 0 && (
-        <ChatMarkdown
-          text={formatReviewCommentFence(fenceLanguage, comment.diff)}
-          cwd={ctx.markdownCwd}
-          threadRef={ctx.threadRef ?? undefined}
-          skills={ctx.skills}
-          className="text-foreground"
-        />
-      )}
-      {renderablePatch?.kind === "files" && (
-        <DiffWorkerPoolProvider>
-          {renderablePatch.files.map((fileDiff) => (
-            <FileDiff
-              key={resolveFileDiffPath(fileDiff)}
-              fileDiff={fileDiff}
-              options={{
-                collapsed: false,
-                diffStyle: "unified",
-                theme: diffThemeName,
-                preferredHighlighter: PREFERRED_HIGHLIGHTER,
-              }}
-            />
-          ))}
-        </DiffWorkerPoolProvider>
-      )}
-      {renderablePatch?.kind === "raw" && (
-        <pre className="overflow-x-auto rounded-md bg-muted/40 p-2 text-xs">
-          {renderablePatch.text}
-        </pre>
-      )}
-    </div>
-  );
-}
-=======
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a

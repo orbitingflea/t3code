@@ -264,6 +264,7 @@ function makeManagerTestLayer(options: {
         Layer.mergeAll(
           layerAdapter,
           McpProviderSessions.layer,
+          ThreadCommandExecutor.layer,
           CommandOutputHub.layer.pipe(Layer.provide(Layer.merge(layerEventSink, layerStores))),
           layerEventSink,
           IdAllocator.layer,

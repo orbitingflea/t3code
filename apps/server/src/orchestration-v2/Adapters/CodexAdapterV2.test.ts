@@ -152,7 +152,6 @@ describe("CodexAdapterV2 assistant message streaming", () => {
 });
 
 describe("CodexAdapterV2 runtime policy", () => {
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
   it.effect("routes subscription-sharing subagents through T3 delegation", () =>
     Effect.gen(function* () {
       const build = (subscriptionSharing: boolean) =>
@@ -173,10 +172,7 @@ describe("CodexAdapterV2 runtime policy", () => {
     }),
   );
 
-  it.effect.each([undefined, false, true])(
-=======
   it.effect.each([false, true])(
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
     "selects native collaboration modes without prompt overrides with hasT3Mcp=%s",
     (hasT3Mcp) =>
       Effect.gen(function* () {

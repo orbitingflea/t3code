@@ -286,7 +286,7 @@ describe("single tildes in plans and questions", () => {
         respondingRequestIds={[]}
         answers={{}}
         questionIndex={0}
-        onToggleOption={() => {}}
+        onToggleOption={() => false}
         onAdvance={() => {}}
         onDismiss={() => {}}
       />,

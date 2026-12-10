@@ -284,12 +284,9 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     readonly mimeType?: string;
     readonly file?: OpenMediaFile;
     readonly renderIntent?: "mcp-app" | "file-preview";
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
     readonly htmlPolicy?: "file-page";
-=======
     readonly mcpAppDocumentProof?: string;
     readonly forwardHtmlEscape?: boolean;
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
   },
   rangeHeader?: string,
   ifRangeHeader?: string,
@@ -329,25 +326,14 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     );
     return bytesOrHeadResponse(body, headers, method);
   }
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-  if (
-    asset.renderIntent === "file-preview" &&
-    !asset.download &&
-    headers["Content-Type"] === "text/html; charset=utf-8"
-  ) {
-    const bytes = asset.file
-      ? yield* readPinnedFilePage(asset.path, asset.file)
-      : yield* readMcpAppHtml(asset.path);
-    // A page too large to buffer is served as is, without scroll restoration.
-    if (bytes !== null && !isUtf16ByteOrderMark(bytes)) {
-=======
   const isFilePreviewHtml =
     isFilePreview && !asset.download && headers["Content-Type"] === "text/html; charset=utf-8";
   if (isFilePreviewHtml) {
-    const bytes = yield* readMcpAppHtml(asset.path);
+    const bytes = asset.file
+      ? yield* readPinnedFilePage(asset.path, asset.file)
+      : yield* readMcpAppHtml(asset.path);
     // A page too large to buffer falls through and is served as is, without scroll restoration.
-    if (bytes !== null) {
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+    if (bytes !== null && !isUtf16ByteOrderMark(bytes)) {
       const script = new TextEncoder().encode(FILE_PREVIEW_SCROLL_SCRIPT);
       const body = new Uint8Array(bytes.byteLength + script.byteLength);
       body.set(bytes);

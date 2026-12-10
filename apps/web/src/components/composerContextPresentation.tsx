@@ -1,11 +1,7 @@
 import ChatMarkdown from "./ChatMarkdown";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { isSvgAttachment } from "@t3tools/shared/image";
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-import { USER_TEXT_MARKDOWN } from "../fork/forkMarkdown";
-=======
 import { isUserAuthoredReviewComment } from "@t3tools/shared/reviewCommentFormat";
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
 import { ReadOnlySourcePreview } from "./files/AttachmentFilePreview";
 import type {
   ChatAttachment,
@@ -453,14 +449,9 @@ function ComposerReviewCommentDetails({ comment }: { comment: ReviewCommentConte
         <ChatMarkdown
           text={comment.text.trim()}
           cwd={undefined}
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-          // Fork: "1~2" keeps its tilde before sending, as in the user's message.
-          extensions={USER_TEXT_MARKDOWN}
-=======
           parseRawHtml={false}
           lineBreaks
           extensions={isUserAuthoredReviewComment(comment) ? USER_MESSAGE_MARKDOWN : undefined}
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
         />
       ) : null}
       {comment.diff.trim() ? (

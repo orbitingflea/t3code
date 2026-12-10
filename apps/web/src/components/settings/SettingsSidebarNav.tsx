@@ -155,14 +155,9 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const [activeResultIndex, setActiveResultIndex] = useState(0);
   const [scrollActiveResult, setScrollActiveResult] = useState(true);
   const searchableItems = useAvailableSettingsSearchItems();
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-  const navGroups = useForkSettingsNavGroups(settingsNavGroups(useHasSecretProvidersEnvironment()));
-=======
-  const navGroups = settingsNavGroups(
-    useHasSecretProvidersEnvironment(),
-    useHasMcpGatewayEnvironment(),
+  const navGroups = useForkSettingsNavGroups(
+    settingsNavGroups(useHasSecretProvidersEnvironment(), useHasMcpGatewayEnvironment()),
   );
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
   const results = searchSettings(query, searchableItems, m);
   const isSearching = query.trim().length > 0;
   const hasResults = results.length > 0;

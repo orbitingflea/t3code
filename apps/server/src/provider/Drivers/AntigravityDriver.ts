@@ -437,17 +437,12 @@ export const AntigravityDriver: ProviderDriver<
       gcpLocation: settings.gcpLocation,
     };
     const authConfigIssue = antigravityAuthConfigIssue(auth);
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
     const hostPlatform = yield* HostProcess.Platform;
     const hostHomeDirectory = yield* HostProcess.HomeDirectory;
-    const processEnvironment = yield* mergeProviderInstanceEnvironment(environment);
-    const launchHookEnabled = isLaunchHookEnabled(processEnvironment);
-=======
     const processEnvironment = yield* withVendorCliInstallPath(
       yield* mergeProviderInstanceEnvironment(environment),
     );
-    const hostPlatform = yield* HostProcess.Platform;
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+    const launchHookEnabled = isLaunchHookEnabled(processEnvironment);
     const userHome = resolveAntigravityUserHome(
       hostPlatform,
       processEnvironment,
@@ -706,7 +701,7 @@ export const AntigravityDriver: ProviderDriver<
               );
       return {
         executable,
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
+        profileMcpNames,
         spawn: withUserAgyState(
           executable,
           buildAntigravityAcpSpawnInput({
@@ -715,20 +710,10 @@ export const AntigravityDriver: ProviderDriver<
             cwd,
             baseEnv,
             auth,
+            logFile,
           }),
           baseEnv,
         ),
-=======
-        profileMcpNames,
-        spawn: buildAntigravityAcpSpawnInput({
-          installation: executable,
-          profile,
-          cwd,
-          baseEnv,
-          auth,
-          logFile,
-        }),
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
       };
     });
 
@@ -793,28 +778,22 @@ export const AntigravityDriver: ProviderDriver<
     > {
       // `buildAntigravityAcpSpawnInput` sets `extendEnv: false`, so thread variables only reach the
       // agent's shell through `baseEnv`.
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-      const { processEnvironment: threadEnvironment, ...runtimeInput } = input;
+      const { processEnvironment: threadEnvironment, profileMcpLogFile, ...runtimeInput } = input;
       const spawnBaseEnv: NodeJS.ProcessEnv = {
         ...processEnvironment,
         [AGENT_BASE_DIR_ENV]: host.paths.baseDir,
         ...threadEnvironment,
       };
-      const { executable, spawn } = yield* prepareSpawn(runtimeInput.cwd, spawnBaseEnv);
+      const { executable, spawn, profileMcpNames } = yield* prepareSpawn(
+        runtimeInput.cwd,
+        spawnBaseEnv,
+        profileMcpLogFile,
+      );
       const launchHookSession = yield* LaunchHookSessionContext;
       const effectiveSpawn = applyLaunchHookAntigravitySpawn(
         spawn,
         spawnBaseEnv,
         launchHookSession,
-=======
-      const { processEnvironment: threadEnvironment, profileMcpLogFile, ...runtimeInput } = input;
-      const { executable, spawn, profileMcpNames } = yield* prepareSpawn(
-        runtimeInput.cwd,
-        threadEnvironment === undefined
-          ? processEnvironment
-          : { ...processEnvironment, ...threadEnvironment },
-        profileMcpLogFile,
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
       );
       const spawnUserHome = path.resolve(
         runtimeInput.cwd,
@@ -844,12 +823,8 @@ export const AntigravityDriver: ProviderDriver<
         ...runtimeInput,
         authMethod: auth.authMethod,
         childProcessSpawner: spawner,
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
         spawn: effectiveSpawn,
-=======
-        spawn,
         profileMcpNames,
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
       }).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
       const startCompatible = Effect.fn("AntigravityDriver.startCompatible")(function* () {
         // A launcher can select a different runtime based on the thread's environment.
@@ -1243,19 +1218,15 @@ export const AntigravityDriver: ProviderDriver<
         ),
       ),
       probe,
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
       ...(launchHookEnabled
         ? {}
         : {
             probeUsage: usage.probe,
+            usageAccess,
             ...(usageHubGate.shouldProbeUsage
               ? { shouldProbeUsage: usageHubGate.shouldProbeUsage }
               : {}),
           }),
-=======
-      probeUsage: usage.probe,
-      usageAccess,
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
       clearUsage: usage.clear,
       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
       ...(rememberedRuntimeModes ? { rememberedRuntimeModes } : {}),
@@ -1286,10 +1257,7 @@ export const AntigravityDriver: ProviderDriver<
           }),
       ),
     );
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
     if (!launchHookEnabled) yield* usageHubGate.watchChanges(provider.snapshot.refresh);
-    const defaultModel = currentCatalog.pipe(Effect.map((catalog) => catalog?.defaultChatModel));
-=======
     // The alias requests the model the picker shows as the default. The manifest default covers a
     // snapshot that has no default yet.
     const defaultModel = Effect.all([provider.snapshot.getSnapshot, currentCatalog]).pipe(
@@ -1299,7 +1267,6 @@ export const AntigravityDriver: ProviderDriver<
             ?.slug ?? catalog?.defaultChatModel,
       ),
     );
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
     const orchestrationAdapter = yield* makeAntigravityAdapterV2({
       instanceId,
       selfInvocation,
@@ -1401,18 +1368,12 @@ export const AntigravityDriver: ProviderDriver<
           ),
       }),
       Effect.tapError((cause) =>
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
         !launchHookEnabled && isAntigravitySignInRequiredError(cause)
-          ? provider.onAuthRequired
-          : Effect.void,
-=======
-        isAntigravitySignInRequiredError(cause)
           ? provider.onAuthRequired
           : // The health check reports setup failures too, so re-run it to put this one on the card.
             cause._tag === "ProviderSetupError"
             ? provider.snapshot.refresh
             : Effect.void,
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
       ),
       Effect.mapError((cause) =>
         cause._tag === "ProviderDriverError"

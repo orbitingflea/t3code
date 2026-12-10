@@ -186,6 +186,7 @@ function makeHarness(options?: {
       handleExtRequest: () => Effect.void,
       handleExtNotification: () => Effect.void,
       initialize: () => Effect.succeed(initializeResult),
+      newSession: () => Effect.succeed(makeStart(currentSid)),
       start: () => Effect.succeed(makeStart(currentSid)),
       getEvents: () => Stream.empty,
       drainEvents: Effect.void,

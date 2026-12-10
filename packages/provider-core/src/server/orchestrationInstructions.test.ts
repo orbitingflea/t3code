@@ -129,13 +129,28 @@ describe("T3 device instructions", () => {
 
   it("exports t3AcpInstructionsText matching the exact body injected by t3AcpPromptWithInstructions", () => {
     const cases = [
-      { state: { interactionMode: "default", hasT3Mcp: false, hasDeviceTools: false } as const },
-      { state: { interactionMode: "plan", hasT3Mcp: true, hasDeviceTools: false } as const },
+      {
+        state: {
+          interactionMode: "default",
+          hasT3Mcp: false,
+          hasDeviceTools: false,
+          hasBrowserTools: false,
+        } as const,
+      },
+      {
+        state: {
+          interactionMode: "plan",
+          hasT3Mcp: true,
+          hasDeviceTools: false,
+          hasBrowserTools: false,
+        } as const,
+      },
       {
         state: {
           interactionMode: "default",
           hasT3Mcp: true,
           hasDeviceTools: true,
+          hasBrowserTools: true,
           toolExposure: "deferred-proxy",
         } as const,
         provider: "antigravity",

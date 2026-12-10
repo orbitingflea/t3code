@@ -371,7 +371,11 @@ it.effect(
           Layer.mergeAll(LinkThreadHttp.layer, ServerHttp.layerHttpCompression, recordUrls),
         ).pipe(
           Effect.provide(
-            Layer.merge(threads, Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({})),
+            Layer.mergeAll(
+              threads,
+              Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({}),
+              Layer.succeed(SqlClient.SqlClient, {} as SqlClient.SqlClient),
+            ),
           ),
         );
         const a = yield* makeLaptop;

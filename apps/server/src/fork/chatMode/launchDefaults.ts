@@ -31,11 +31,15 @@ function worktreeCheckHint(
     | ThreadLaunch.ThreadLaunchBranchExistsError
     | ThreadLaunch.ThreadLaunchBranchConflictError
     | ThreadLaunch.ThreadLaunchNotRepositoryError
+    | ThreadLaunch.ThreadLaunchRepositoryUnusableError
     | TaskFolderError,
   strategy: { readonly startFromOrigin?: boolean | undefined },
 ): string {
   if (error._tag === "TaskFolderError") {
     return "Check the project's tracked Git folders.";
+  }
+  if (error._tag === "ThreadLaunchRepositoryUnusableError") {
+    return "Fix the repository's Git configuration, or configure the project to launch in its root folder.";
   }
   if (error._tag === "ThreadLaunchNotRepositoryError") {
     return "Configure the project to launch in its root folder, or pass a Git repository projectId.";

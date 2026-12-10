@@ -1012,15 +1012,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       (workAnchorId !== undefined || fromGap || current.history.hasMoreHistory);
     if (!hasOlderHistory && deferredTurnAnchors.length === 0) return { _tag: "noop" };
     if (workAnchorId === undefined && current.history.loading) return { _tag: "busy" };
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
     const chatThread = isChatThread(current.data.value.thread);
-    let requestCursor = initialCursor;
-=======
     let requestCursor: string | null = initialCursor;
     const holdsPosition = (history: ThreadHistoryMeta, cursor: string | null) =>
       snapshotGeneration === startGeneration &&
       (cursor === null ? history.historyCursor === null : holdsHistoryCursor(history, cursor));
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
     const isCurrent = (latest: EnvironmentThreadState) =>
       snapshotGeneration === startGeneration &&
       (workAnchorId === undefined
@@ -1227,13 +1223,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             ? page.nextCursor !== null
             : page.detached !== true &&
               page.hasMoreHistory &&
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
               (jumping
                 ? !page.items.some(({ item }) => reachesTarget(item))
-                : !chatThread && !fromGap && !page.items.some(({ item }) => startsTurn(item)));
-=======
-              (jumping ? !page.items.some(({ item }) => reachesTarget(item)) : nextBudget !== null);
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+                : !chatThread && nextBudget !== null);
         if (keepPaging && (page.nextCursor === null || page.nextCursor === fetchCursor))
           return yield* failLoad(
             workAnchorId === undefined

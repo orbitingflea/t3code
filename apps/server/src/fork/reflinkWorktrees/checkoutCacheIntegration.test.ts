@@ -185,9 +185,10 @@ describe("checkout cache exclusion across server services", () => {
             }),
           ),
           Layer.provide(
-            Layer.succeed(PendingSettleScripts.PendingSettleScripts, {
+            Layer.mock(PendingSettleScripts.PendingSettleScripts)({
               has: () => false,
               track: () => (effect) => effect,
+              unstarted: [],
             }),
           ),
           Layer.provide(Layer.succeed(ServerActivation, Deferred.await(activated))),

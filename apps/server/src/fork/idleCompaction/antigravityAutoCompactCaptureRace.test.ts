@@ -42,6 +42,7 @@ import * as ProjectEnrichmentService from "../../project/ProjectEnrichmentServic
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as ModelManifest from "../../provider/ModelManifest.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
+import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as SourceControlProviderRegistry from "../../sourceControl/SourceControlProviderRegistry.ts";
 import * as VcsDriverRegistry from "../../vcs/VcsDriverRegistry.ts";
@@ -90,6 +91,9 @@ const layerTest = Layer.mergeAll(
   EffectOutbox.layer,
   ProjectionStore.layer,
   LastUserInput.layer,
+  Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+    findSettled: () => Effect.succeed(null),
+  }),
 ).pipe(
   Layer.provideMerge(RuntimeLayer.layerProjectService),
   Layer.provide(

@@ -149,18 +149,14 @@ import {
   runtimeModeRank,
   taskPrompt,
 } from "./delegatedTaskModes.ts";
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-import { assertTargetWithinLimits, isLiveCallerShell, threadNotFound } from "./threadAccess.ts";
-import { makeFyiForwarder } from "../fork/threadSend/fyiForwarder.ts";
-import { catchIdleOnlySkipped } from "../fork/threadSend/threadSend.ts";
-=======
 import {
   assertTargetWithinLimits,
   isLiveCallerShell,
   readableDelegatedTaskId,
   threadNotFound,
 } from "./threadAccess.ts";
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+import { makeFyiForwarder } from "../fork/threadSend/fyiForwarder.ts";
+import { catchIdleOnlySkipped } from "../fork/threadSend/threadSend.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
@@ -4076,21 +4072,16 @@ const make = Effect.gen(function* () {
             threadLinkFor(scope, input.threadId, target.thread.title),
           ),
           Effect.mapError((error) =>
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
             isOrchestratorWorkerHistoryPrunedError(error)
               ? failure("thread_not_sendable", error.message)
               : isThreadManagementError(error)
                 ? threadManagementFailure(error)
-=======
-            isThreadManagementError(error)
-              ? threadManagementFailure(error)
-              : error._tag === "OrchestratorSteerBlockedByQuestionError"
-                ? failure("thread_not_sendable", error.message)
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
-                : failure(
-                    "orchestration_error",
-                    `Unable to send to thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
-                  ),
+                : error._tag === "OrchestratorSteerBlockedByQuestionError"
+                  ? failure("thread_not_sendable", error.message)
+                  : failure(
+                      "orchestration_error",
+                      `Unable to send to thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+                    ),
           ),
         );
       if (result.delivery === "skipped") return result;

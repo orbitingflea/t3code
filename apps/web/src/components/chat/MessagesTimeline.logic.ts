@@ -1,16 +1,14 @@
 import * as DateTime from "effect/DateTime";
 import { msg, plural, part } from "gt-react";
 import {
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-  applyChatPresentationRows,
-  resolveChatPresentationPolicy,
-} from "../../fork/chatMode/chatPresentation";
-=======
   selectRetainedTurnFoldAssistantIds,
   turnItemFoldReplyEntry,
   type TurnFoldReplyEntry,
 } from "@t3tools/client-runtime/turn-fold-replies";
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+import {
+  applyChatPresentationRows,
+  resolveChatPresentationPolicy,
+} from "../../fork/chatMode/chatPresentation";
 import {
   worktreeSetupAgentStarted,
   worktreeSetupSettledTurn,
@@ -1711,15 +1709,10 @@ function timelineRowEntries(
     | "chatPresentation"
   >,
 ) {
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
   const visibility = resolveChatPresentationPolicy(input.chatPresentation).effectiveVisibility(
     input.toolCallVisibility,
   );
-  const entries = input.timelineEntries;
-=======
-  const visibility = input.toolCallVisibility ?? "showAll";
   const entries = withoutSupersededBlankReplies(input.timelineEntries);
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
   let shown = entries;
   if (visibility === "zen") {
     const answering = input.isWorking && input.latestRun?.turnEnded !== true;
@@ -1872,11 +1865,7 @@ export function deriveMessagesTimelineRows(
   const turnGroups =
     input.toolCallVisibility === "zen" ? null : groupTimelineEntriesByTurn(timelineEntries);
   const foldsByAnchorEntryId =
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-    input.toolCallVisibility === "zen" || chatPolicy.disableFolds
-=======
-    turnGroups === null
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+    turnGroups === null || chatPolicy.disableFolds
       ? new Map<string, TurnFold>()
       : deriveTurnFolds({
           timelineEntries: timelineEntries,

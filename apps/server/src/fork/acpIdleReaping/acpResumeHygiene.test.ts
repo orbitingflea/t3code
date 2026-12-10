@@ -172,6 +172,14 @@ function makeFakeAcpRuntime(options: {
     handleExtNotification: () => Effect.void,
     initialize: () => runInitialize,
     authenticate: () => Effect.void,
+    newSession: () =>
+      Effect.gen(function* () {
+        yield* runInitialize;
+        const result =
+          options.onStart !== undefined ? yield* options.onStart() : makeSetup(options.sessionId);
+        started = true;
+        return result;
+      }),
     start: () =>
       Effect.gen(function* () {
         yield* runInitialize;
@@ -1018,7 +1026,7 @@ describe("AcpAdapterV2 dynamic canResumeAfterRestart & capability hygiene", () =
 
         const candidateExit = yield* session
           .ensureThread({
-            threadId,
+            threadId: ThreadId.make("thread-candidate-abort-2"),
             modelSelection: MODEL_SELECTION,
             runtimePolicy: RUNTIME_POLICY,
             existingProviderThread: existingThread,

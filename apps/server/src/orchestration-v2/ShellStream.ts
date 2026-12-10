@@ -35,11 +35,6 @@ import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
-import {
-  keepTrimmedThreads,
-  shellSubscriberThreadIdsWithoutIdleSubagentParents,
-  trimShellSnapshotWithoutIdleSubagentParents,
-} from "../fork/shellTrimming/omitIdleSubagentParents.ts";
 import type * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import { bufferLatestLiveStream } from "./LiveStreamBudget.ts";
 import type { ActiveShellIndexEntry } from "./ProjectionStore.ts";
@@ -368,11 +363,8 @@ function omitOlderSettledShellsWith(
  */
 export function omitIdleSubagentShells(
   threads: ReadonlyArray<OrchestrationV2ThreadShell>,
-  options: { readonly omitIdleSubagentParents: boolean } = { omitIdleSubagentParents: false },
 ): ReadonlyArray<OrchestrationV2ThreadShell> {
-  return options.omitIdleSubagentParents
-    ? keepTrimmedThreads(threads, false, undefined, isLiveSubagentShell)
-    : omitIdleSubagentShellsWith(threads, shellTrimFacts(threads));
+  return omitIdleSubagentShellsWith(threads, shellTrimFacts(threads));
 }
 
 /**
@@ -394,7 +386,6 @@ export function omitOlderSettledShells(input: {
 
 interface ShellSubscriberOptions {
   readonly omitIdleSubagents: boolean;
-  readonly omitIdleSubagentParents: boolean;
   readonly omitOlderSettled: boolean;
 }
 
@@ -403,9 +394,6 @@ function trimShellSnapshot(
   facts: ShellTrimFacts,
   options: ShellSubscriberOptions & { readonly now: DateTime.Utc },
 ): OrchestrationV2ShellSnapshot {
-  if (options.omitIdleSubagents && options.omitIdleSubagentParents) {
-    return trimShellSnapshotWithoutIdleSubagentParents(base, facts, options);
-  }
   const threads = options.omitIdleSubagents
     ? omitIdleSubagentShellsWith(base.threads, facts)
     : base.threads;
@@ -426,36 +414,18 @@ function shellSubscriberThreadIds(
   options: ShellSubscriberOptions,
 ): ReadonlyArray<ThreadId> {
   const facts = shellTrimFacts(index);
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-  if (options.omitIdleSubagents && options.omitIdleSubagentParents) {
-    return shellSubscriberThreadIdsWithoutIdleSubagentParents(
-      index,
-      facts.olderSettledBeforeMs,
-      options.omitOlderSettled,
-    );
-  }
-  const subagents = index.filter(
-    (entry) =>
-      entry.lineage.relationshipToParent === "subagent" &&
-      (!options.omitIdleSubagents ||
-        entry.mayBeLive ||
-        entry.hasRemoteTasks ||
-        facts.subagentParentIds.has(entry.id)),
-  );
-  const ancestorIds = hiddenChildAncestorIds([
-    ...subagents,
-    ...index.filter(({ lineage }) => lineage.sideChat === true || lineage.workflowStep === true),
-  ]);
-  const keptSubagentIds = new Set(subagents.map((entry) => entry.id));
-=======
   const keptSubagentIds = subagentChainIds(
     index,
     (entry) => !options.omitIdleSubagents || entry.mayBeLive || entry.hasRemoteTasks,
   );
   const ancestorIds = hiddenChildAncestorIds(
-    index.filter((entry) => keptSubagentIds.has(entry.id) || entry.lineage.sideChat === true),
+    index.filter(
+      (entry) =>
+        keptSubagentIds.has(entry.id) ||
+        entry.lineage.sideChat === true ||
+        entry.lineage.workflowStep === true,
+    ),
   );
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
   const beforeMs = facts.olderSettledBeforeMs;
   return index.flatMap((entry) =>
     entry.lineage.relationshipToParent === "subagent"

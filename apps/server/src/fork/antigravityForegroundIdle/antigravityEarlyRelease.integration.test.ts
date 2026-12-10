@@ -158,6 +158,7 @@ describe("AntigravityAdapterV2 foreground-idle early release integration", () =>
             handleExtRequest: () => Effect.void,
             handleExtNotification: () => Effect.void,
             initialize: () => Effect.succeed(init),
+            newSession: () => Effect.succeed(startResult),
             start: () => Effect.succeed(startResult),
             getEvents: () => Stream.empty,
             drainEvents: Effect.void,

@@ -311,7 +311,13 @@ export const getThreadHistoryPage = Effect.fn("ChatProjection.getThreadHistoryPa
     readonly cursor: string;
     readonly throughEntryId: string | undefined;
     readonly conversationOnly: boolean | undefined;
-    readonly mode: "deferred" | "work" | "detached" | undefined;
+    readonly mode:
+      | "deferred"
+      | "deferred-turns"
+      | "work"
+      | "detached"
+      | "detached-turns"
+      | undefined;
   },
   deps: {
     readonly inheritedRunFork: (
@@ -324,7 +330,7 @@ export const getThreadHistoryPage = Effect.fn("ChatProjection.getThreadHistoryPa
       cursor: string,
       throughEntryId?: string,
       conversationOnly?: boolean,
-      mode?: "deferred" | "work" | "detached",
+      mode?: "deferred" | "deferred-turns" | "work" | "detached" | "detached-turns",
     ) => Effect.Effect<OrchestrationV2ThreadHistoryPage, EClassic>;
   },
 ) {

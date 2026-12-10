@@ -73,7 +73,12 @@ describe("orchestration instructions per provider", () => {
     const prompt = (provider: string) =>
       t3AcpPromptWithInstructions({
         prompt: "Review the diff.",
-        state: { interactionMode: "default", hasT3Mcp: true, hasDeviceTools: false },
+        state: {
+          interactionMode: "default",
+          hasT3Mcp: true,
+          hasDeviceTools: false,
+          hasBrowserTools: false,
+        },
         provider,
       });
     assert.include(prompt("antigravity"), UNUSED_NATIVE_SUBAGENT_TOOLS_LINE);

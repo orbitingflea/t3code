@@ -37,6 +37,7 @@ const baseInstructionState = {
   interactionMode: "default" as const,
   hasT3Mcp: false,
   hasDeviceTools: false,
+  hasBrowserTools: false,
   canLinkPullRequests: false,
   canLinkIssues: false,
   supportsPlans: false,

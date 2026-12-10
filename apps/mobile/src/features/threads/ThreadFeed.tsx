@@ -450,11 +450,8 @@ export interface ThreadFeedProps {
   /** The cached messages can be out of date while the thread checks in; they dim until it is current. */
   readonly syncing?: boolean;
   readonly toolCallVisibility?: ToolCallVisibility;
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
   readonly chatPresentation?: boolean;
-=======
   readonly windowsHost?: boolean;
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
   readonly preparingWorktree?: boolean;
   readonly queuedMessages: ReadonlyArray<QueuedThreadMessage>;
@@ -1868,11 +1865,8 @@ function ThreadAutomationMessageRow(props: {
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly linkHandlers: MarkdownLinkHandlers;
   readonly renderImage: MarkdownImageRenderer;
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
   readonly showPromptLink?: boolean;
-=======
   readonly onCancelPendingWorkRowCopy: () => void;
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
 }) {
   const gt = useGT();
   const navigation = useNavigation();
@@ -2510,11 +2504,8 @@ function renderFeedEntry(
           skills={props.skills}
           linkHandlers={props.markdownLinkHandlers}
           renderImage={props.renderMarkdownImage}
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
           showPromptLink={rowPolicy.showPromptLink}
-=======
           onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
         />
       );
     }
@@ -3219,15 +3210,10 @@ function useThreadFeedPresentation(
       props.activeWorkStartedAt,
       props.runlessWorkActive ?? false,
       feedCache,
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-      chatFeedDisplay(props.toolCallVisibility, revealedMessageId, props.chatPresentation),
-=======
       {
-        toolCallVisibility: props.toolCallVisibility ?? "showAll",
-        revealedMessageId,
+        ...chatFeedDisplay(props.toolCallVisibility, revealedMessageId, props.chatPresentation),
         windowsHost: props.windowsHost ?? false,
       },
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
       messages,
       locale,
     ),

@@ -203,11 +203,6 @@ export function useComposerImeIdleTick(editor: Editor | null): number {
   );
 }
 
-export function useStableInitialValue<T>(factory: () => T): T {
-  const [initial] = useState(factory);
-  return initial;
-}
-
 export function useStableComposerEditorOptions(options: UseEditorOptions): UseEditorOptions {
   const [initial] = useState(() => ({
     content: options.content,

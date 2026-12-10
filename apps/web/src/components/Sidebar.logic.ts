@@ -207,24 +207,7 @@ export const animateSidebarLayoutChanges: AnimateLayoutChanges = (args) =>
 
 // Snoozed rows cannot accept drops without a wake time. Working rows only drag out as chat context.
 
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-export type SidebarSection = "pinned" | "active" | "working" | "workers" | "snoozed" | "settled";
-
-export function resolveSidebarThreadSection(input: {
-  readonly snoozed: boolean;
-  readonly settled: boolean;
-  readonly pinned: boolean;
-  readonly worker?: boolean;
-}): SidebarSection {
-  if (input.snoozed) return "snoozed";
-  if (input.settled) return "settled";
-  if (input.pinned) return "pinned";
-  if (input.worker) return "workers";
-  return "active";
-}
-=======
-export type SidebarSection = ThreadListSection;
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+export type SidebarSection = ThreadListSection | "workers";
 
 const SIDEBAR_MARKER_PREFIX = "sidebar-marker-";
 
@@ -319,19 +302,6 @@ export function resolveSidebarDropTarget(
 ): SidebarDropTarget | null {
   const activeIndex = items.findIndex((item) => sidebarListItemId(item) === activeKey);
   const overIndex = items.findIndex((item) => sidebarListItemId(item) === overId);
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-  if (activeIndex === -1 || overIndex === -1 || items[activeIndex]?.kind !== "thread") return null;
-  const moved = items.filter((_, index) => index !== activeIndex);
-  moved.splice(overIndex, 0, items[activeIndex]!);
-  const section = sectionAtSidebarSlot(moved, overIndex);
-  if (
-    section === "working" ||
-    section === "workers" ||
-    section === "snoozed" ||
-    (section === "active" && options?.canDropInActive === false)
-  )
-    return null;
-=======
   const active = items[activeIndex];
   const over = items[overIndex];
   if (!active || !over || active.kind === "marker") return null;
@@ -362,9 +332,14 @@ export function resolveSidebarDropTarget(
   }
   const moved = [...rest.slice(0, at), ...block, ...rest.slice(at)];
   const section = sectionAtSidebarSlot(moved, at);
-  if (section === "working" || section === "snoozed") return null;
+  if (
+    section === "working" ||
+    section === "workers" ||
+    section === "snoozed" ||
+    (section === "active" && options?.canDropInActive === false)
+  )
+    return null;
   if (active.kind === "group" && (section !== active.section || section === "settled")) return null;
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
   const pinnedOrder: string[] = [];
   const activeOrder: string[] = [];
   const pinnedRows: string[] = [];
@@ -603,12 +578,7 @@ export function planSidebarThreadDrop(input: {
   readonly reorderableKeys: ReadonlySet<string>;
   readonly activeOrder: readonly string[];
   readonly activeKeysById: ReadonlyMap<string, string | null | undefined>;
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-  readonly activeReorderableKeys?: ReadonlySet<string>;
-  readonly activeTimeOrdered?: boolean;
   readonly canDropInActive?: boolean;
-=======
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
 }): SidebarThreadDropPlan {
   const {
     activeKey,
@@ -622,13 +592,10 @@ export function planSidebarThreadDrop(input: {
     activeOrder,
     activeKeysById,
   } = input;
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-  if (activeSection === "working" || activeSection === "workers") return { kind: "none" };
-=======
   // An unpinned member of a pinned group has a section other than its row's. Without this, a
   // drop back on its own place would pin it.
-  if (activeSection === "working" || target.stays) return { kind: "none" };
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+  if (activeSection === "working" || activeSection === "workers" || target.stays)
+    return { kind: "none" };
   if (input.supportsSettlement === false && (target.section === "settled" || activeSettled)) {
     return { kind: "none" };
   }
@@ -737,22 +704,7 @@ export function planSidebarThreadDrop(input: {
   };
   switch (target.section) {
     case "active": {
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
       if (input.canDropInActive === false) return { kind: "none" };
-      if (input.activeTimeOrdered) {
-        return activeSection === "active"
-          ? { kind: "none" }
-          : {
-              kind: "move-active",
-              order: null,
-              assignments: [],
-              unpin: activePinned,
-              unsettle: activeSettled,
-              unsnooze: activeSection === "snoozed",
-            };
-      }
-=======
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
       const order = target.activeOrder;
       if (
         activeSection === "active" &&

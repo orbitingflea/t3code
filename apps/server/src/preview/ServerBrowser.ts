@@ -3946,50 +3946,19 @@ const make = Effect.gen(function* () {
       }),
       () =>
         Effect.promise(async () => {
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-          const releasing = tab.control.disconnect(viewer.id, () =>
-            releaseViewerInput(viewer, session),
-          );
-          // The drain can wait on a dialog that only the next controller can answer.
-          broadcastControl(tab);
-          await releasing;
-=======
-          await tab.control.disconnect(viewer.id, async () => {
+          const releasing = tab.control.disconnect(viewer.id, async () => {
             await releaseViewerInput(viewer, session);
             viewer.requestedSize = null;
           });
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+          // The drain can wait on a dialog that only the next controller can answer.
+          broadcastControl(tab);
+          await releasing;
           tab.viewers.delete(viewer);
           if (tab.desktop && !tab.closing) await applySetting(tab, tab.setting);
           broadcastControl(tab);
           reportLiveTabs();
         }),
     );
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-    const pushStill = async () => {
-      const data = await withCaptureLock(tab, async () => {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        try {
-          return await Promise.race([
-            ServerBrowserPage.captureViewport(session, { format: "jpeg", quality }),
-            new Promise<null>((resolve) => {
-              timer = setTimeout(() => resolve(null), VIEWER_STILL_TIMEOUT_MS);
-            }),
-          ]);
-        } finally {
-          clearTimeout(timer);
-        }
-      }).catch(() => null);
-      if (data) viewer.push({ _tag: "frame", data: Buffer.from(data, "base64"), ack: Effect.void });
-    };
-    let settleTimer: ReturnType<typeof setTimeout> | null = null;
-=======
-    if (input.canOperate && tab.control.agentId === null && tab.control.controller === null) {
-      yield* Effect.promise(() => tab.control.take(viewer.id));
-    }
-    broadcastControl(tab);
-    pushFileChooser(tab);
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         viewerClosed = true;
@@ -4044,20 +4013,6 @@ const make = Effect.gen(function* () {
       scheduleSettle();
     });
     void broadcastViewport(tab).catch(constVoid);
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-    yield* Effect.promise(() => startScreencast(1));
-    // An idle page does not repaint for a new screencast, so the viewer
-    // starts from a still unless a live frame beat it.
-    if (!screencastStarted) yield* Effect.forkScoped(Effect.promise(pushStill));
-    // Claimed only once setup is done, so a connect stuck in setup holds nothing, and not
-    // awaited: the drain can wait on a dialog that this viewer must be connected to answer.
-    const taking =
-      input.canOperate && tab.control.agentId === null && tab.control.controller === null
-        ? tab.control.take(viewer.id)
-        : Promise.resolve();
-    broadcastControl(tab);
-    void taking.then(() => pushFileChooser(tab)).catch(constVoid);
-=======
     if (!streamPaused) {
       const generationBeforeStart = liveFrameGeneration;
       yield* Effect.promise(() => startScreencast(1));
@@ -4067,6 +4022,14 @@ const make = Effect.gen(function* () {
         yield* Effect.forkScoped(Effect.promise(() => pushStill(false)));
       }
     }
+    // Claimed only once setup is done, so a connect stuck in setup holds nothing, and not
+    // awaited: the drain can wait on a dialog that this viewer must be connected to answer.
+    const taking =
+      input.canOperate && tab.control.agentId === null && tab.control.controller === null
+        ? tab.control.take(viewer.id)
+        : Promise.resolve();
+    broadcastControl(tab);
+    void taking.then(() => pushFileChooser(tab)).catch(constVoid);
     const setPaused: ServerBrowserViewer["setPaused"] = Effect.fn("ServerBrowser.setPaused")(
       (paused: boolean) =>
         Effect.promise(async () => {
@@ -4108,7 +4071,6 @@ const make = Effect.gen(function* () {
           }
         }),
     );
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
     return {
       output,
       setPaused,

@@ -1,5 +1,5 @@
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, useLocale, useMessages, Var } from "gt-react";
 import { DownloadIcon, EyeIcon } from "lucide-react";
 import { use, useState } from "react";
 
@@ -25,6 +25,7 @@ export function AssistantMessageAttachments({ message }: { readonly message: Cha
 function AssistantMessageAttachmentsContent({ message }: { readonly message: ChatMessage }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
+  const locale = useLocale();
   const m = useMessages();
   const resources = selectMessageImageResources(message.attachments);
   const previewUrls = useAssetUrls(ctx.activeThreadEnvironmentId, resources);
@@ -106,7 +107,7 @@ function AssistantMessageAttachmentsContent({ message }: { readonly message: Cha
                 <PierreEntryIcon pathValue={file.name} kind="file" theme={ctx.resolvedTheme} />
                 <span className="min-w-0 flex-1 truncate">{label}</span>
                 <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                  {formatAttachmentSize(file.sizeBytes, m)}
+                  {formatAttachmentSize(file.sizeBytes, m, locale)}
                 </span>
               </>
             );

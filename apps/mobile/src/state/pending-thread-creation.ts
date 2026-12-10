@@ -171,53 +171,10 @@ export function pendingThreadCreationShell(
   if (!creation || !modelSelection) {
     return null;
   }
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-  const timestamp = DateTime.makeUnsafe(message.createdAt);
-  return presentThreadShell(message.environmentId, {
-    id: message.threadId,
-    projectId: creation.projectId,
-    title: deriveUnsentThreadTitle(message, resolve),
-    providerInstanceId: message.modelSelection.instanceId,
-    modelSelection: message.modelSelection,
-    runtimeMode: message.runtimeMode ?? DEFAULT_RUNTIME_MODE,
-    interactionMode: message.interactionMode ?? DEFAULT_PROVIDER_INTERACTION_MODE,
-    branch: creation.branch,
-    pullRequests: [],
-    worktreePath: creation.workspaceMode === "worktree" ? null : creation.worktreePath,
-    linkedPullRequest: null,
-    branchPullRequest: null,
-    lineage: { rootThreadId: message.threadId, parentThreadId: null, relationshipToParent: null },
-    forkedFrom: null,
-    createdBy: "user",
-    creationSource: "mobile",
-    activeProviderThreadId: null,
-    latestRunId: null,
-    activeRunId: null,
-    status: "preparing",
-    pendingRuntimeRequest: null,
-    latestVisibleMessage: null,
-    latestUserMessageAt: timestamp,
-    hasActionableProposedPlan: false,
-    itemCount: 0,
-    visibleItemCount: 0,
-    createdAt: timestamp,
-    updatedAt: timestamp,
-    archivedAt: null,
-    settledOverride: null,
-    settledAt: null,
-    unsettledAt: null,
-    snoozedUntil: null,
-    snoozedAt: null,
-    pinnedAt: null,
-    pinOrderKey: null,
-    activeOrderKey: null,
-    ...chatThreadInitialTags(creation.chat),
-    deletedAt: null,
-  });
-=======
-  return sharedPendingThreadCreationShell(
+  const shell = sharedPendingThreadCreationShell(
     { ...message, modelSelection, creation },
     deriveUnsentThreadTitle(message, resolve),
   );
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+  const initialTags = chatThreadInitialTags(creation.chat);
+  return initialTags.tags ? { ...shell, source: { ...shell.source, ...initialTags } } : shell;
 }

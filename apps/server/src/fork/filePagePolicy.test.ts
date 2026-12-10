@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import { describe } from "vite-plus/test";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -14,7 +15,11 @@ import { openMediaFile } from "../assets/MediaFile.ts";
 import { assetFileResponse } from "../http.ts";
 import { readPinnedFilePage } from "./filePagePolicy.ts";
 
-const layerFileResponse = Layer.mergeAll(NodeHttpPlatform.layer, NodeServices.layer);
+const layerFileResponse = Layer.mergeAll(
+  NodeCrypto.layer,
+  NodeHttpPlatform.layer,
+  NodeServices.layer,
+);
 const limit = MCP_APP_MAX_HTML_BYTES + 128 * 1024;
 
 describe("file page policy", () => {

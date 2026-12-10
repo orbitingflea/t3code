@@ -78,7 +78,7 @@ export function collectFindRuns(scope: Element, collapseSpaces = false): FindRun
   };
   const visit = (node: Node, inPre = false) => {
     const element = node.nodeType === 1 ? (node as Element) : null;
-    if (element?.matches("svg")) return;
+    if (element?.matches("svg, [data-file-link-prefix]")) return;
     if (element?.matches(`${THREAD_FIND_IGNORE_SELECTOR}, [role="toolbar"], .sr-only`)) {
       flush();
       return;
@@ -160,34 +160,7 @@ export function collectThreadFindRanges(container: HTMLElement, query: string): 
         ranges.push({ rowId, occurrence, range });
         occurrenceByRowId.set(rowId, occurrence + 1);
       }
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-      text = "";
-      nodes = [];
-    };
-    const visit = (node: Node, inPre = false) => {
-      const element = node.nodeType === 1 ? (node as Element) : null;
-      if (element?.matches("svg, [data-file-link-prefix]")) return;
-      if (element?.matches(`${THREAD_FIND_IGNORE_SELECTOR}, [role="toolbar"]`)) {
-        flush();
-        return;
-      }
-      const tag = element?.tagName.toLowerCase() ?? "";
-      const block = THREAD_FIND_BLOCK_TAGS.has(tag);
-      if (block) flush();
-      if (node.nodeType === 3) {
-        const value = node.nodeValue ?? "";
-        const start = text.length;
-        text += inPre ? value : value.replace(/\r?\n/g, " ");
-        nodes.push({ node, start, end: text.length });
-      }
-      for (const child of node.childNodes) visit(child, inPre || tag === "pre");
-      if (block) flush();
-    };
-    visit(scope);
-    flush();
-=======
     }
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
   }
   return ranges;
 }

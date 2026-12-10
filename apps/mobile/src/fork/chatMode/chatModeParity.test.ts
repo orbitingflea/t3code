@@ -20,7 +20,10 @@ import { resolveComposerSendPresentation } from "../../features/threads/composer
 import { draftThreadShell } from "../../features/threads/draft-thread-shell";
 import { createPendingTurnAppender } from "../../features/threads/pending-thread-feed";
 import { buildProjectThreadStartTurnInput } from "../../lib/projectThreadStartTurn";
-import { buildThreadFeed, deriveThreadFeedPresentation } from "../../lib/threadActivity";
+import {
+  buildThreadFeed,
+  deriveThreadFeedPresentation,
+} from "@t3tools/client-runtime/work-log/thread-feed";
 import { pendingThreadCreationShell } from "../../state/pending-thread-creation";
 import {
   decodeQueuedThreadMessage,

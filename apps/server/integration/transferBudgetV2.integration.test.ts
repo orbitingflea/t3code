@@ -122,18 +122,9 @@ const CLIENT_HISTORY_OPT_INS = {
 const CLIENT_SHELL_OPT_INS = {
   omitIdleSubagents: "1",
   omitOlderSettled: "1",
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-} satisfies Required<
-  Omit<
-    typeof EnvironmentOrchestrationShellSnapshotQuery.Type,
-    "resumeFrom" | "omitIdleSubagentParents"
-  >
->;
-=======
   compactShell: "1",
   compactIds: "1",
 } satisfies Required<Omit<typeof EnvironmentOrchestrationShellSnapshotQuery.Type, "resumeFrom">>;
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
 const CLIENT_THREAD_SUBSCRIPTION = {
   requestCompletionMarker: true,
   acceptBoundedSnapshot: true,
@@ -146,11 +137,7 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptCompactItemBodies: true,
   acceptPrunedOffWindowMessages: true,
 } satisfies Required<Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence">>;
-type ShellResumeField =
-  | "afterSequence"
-  | "httpSnapshotFallback"
-  | "knownProjectIdentities"
-  | "omitIdleSubagentParents";
+type ShellResumeField = "afterSequence" | "httpSnapshotFallback" | "knownProjectIdentities";
 const CLIENT_SHELL_SUBSCRIPTION = {
   requestCompletionMarker: true,
   omitIdleSubagents: true,
@@ -168,9 +155,7 @@ const clientShellResumeQuery = (resumeFrom: number) =>
   query({
     ...CLIENT_SHELL_OPT_INS,
     resumeFrom: String(resumeFrom),
-  } satisfies Required<
-    Omit<typeof EnvironmentOrchestrationShellSnapshotQuery.Type, "omitIdleSubagentParents">
-  >);
+  } satisfies Required<typeof EnvironmentOrchestrationShellSnapshotQuery.Type>);
 
 const decodeThreadSnapshot = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadDetailSnapshot)),

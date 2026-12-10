@@ -161,13 +161,10 @@ import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
 import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
 import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from "./useTimelineRows";
 import { useClientSettings } from "../../hooks/useSettings";
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
 import type { TimelineReaderLine } from "../../fork/timelineReaderLine";
 import { useTimelineReaderLine } from "../../fork/useTimelineReaderLine";
-=======
 import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "../../state/server";
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
 
 function timelineListStateFor(identity: string): {
   readonly identity: string;
@@ -1492,12 +1489,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         })
       : null;
     viewportRef.current = viewport;
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
     const detachReaderLine = viewport ? attachReaderLine(viewport) : undefined;
-=======
-    const stopPreservingReadingPosition = scrollNode
-      ? preserveReadingPosition(scrollNode, shouldPreserveReadingPosition)
-      : undefined;
     const stopListeningToViewportNavigation = viewport?.subscribe((navigation) => {
       if (
         (navigation.source === "wheel" || navigation.source === "key") &&
@@ -1508,7 +1500,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
         dispatchHistoryAutoLoadStable("intent-up");
       }
     });
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
     const detachViewport = viewport ? onViewportAttach?.(viewport) : undefined;
     const stopRememberingRelease = viewport?.onFollowReleased(rememberReleasedPosition);
     let contentSizeFrame: number | null = null;
@@ -1537,12 +1528,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     scheduleContentSizeChanged();
     return () => {
       stopListeningToContentSize?.();
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-=======
       stopListeningToHeaderSize?.();
       stopListeningToViewportNavigation?.();
-      stopPreservingReadingPosition?.();
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
       stopRememberingRelease?.();
       cancelAutoLoadSettleFrame();
       headerSizeRef.current = 0;

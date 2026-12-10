@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -101,6 +102,10 @@ const makeHarness = Effect.fn("makeAntigravityAccountTrackingHarness")(function*
   const installState = yield* SubscriptionRef.make(noManagedRuntime);
   const layerInstallation = Layer.mock(AntigravityInstallation.AntigravityInstallation)({
     managedDirectory: root,
+    supported: true,
+    latestVersion: Effect.succeed(null),
+    latestVersionChanges: Stream.empty,
+    fetchChannelVersion: Effect.succeed(null),
     state: SubscriptionRef.get(installState),
     changes: SubscriptionRef.changes(installState),
     start: Effect.succeed(noManagedRuntime),

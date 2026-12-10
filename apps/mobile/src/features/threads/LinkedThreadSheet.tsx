@@ -15,16 +15,12 @@ import {
   turnItemDetailRevision,
   turnItemOutputText,
 } from "@t3tools/client-runtime/work-log/item-detail";
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-import { EnvironmentId, isHiddenSilentUserMessage, ThreadId } from "@t3tools/contracts";
-=======
 import {
   INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
   transitionThreadHistoryAutoLoad,
   type ThreadHistoryAutoLoadState,
 } from "@t3tools/client-runtime/state/threads";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+import { EnvironmentId, isHiddenSilentUserMessage, ThreadId } from "@t3tools/contracts";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import type * as React from "react";

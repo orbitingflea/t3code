@@ -454,7 +454,7 @@ const makeChatHttpHarness = Effect.fn("test.makeChatHttpHarness")(function* (opt
     AssetSigner.layer.pipe(Layer.provideMerge(ServerSecretStore.layer)),
     WorkspacePreviewRevisions.layer,
     Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
-    Layer.succeed(BuiltInDrivers.SourceControlDrivers, []),
+    Layer.succeed(BuiltInDrivers.SourceControlDrivers, BuiltInDrivers.fromInstances([])),
     Layer.mock(DocumentText.DocumentText)({
       ensure: () => Effect.undefined,
     }),

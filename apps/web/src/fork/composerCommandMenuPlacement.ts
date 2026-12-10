@@ -53,14 +53,23 @@ export function computeComposerCommandMenuPosition(input: {
   drawerInset: number;
   width: number;
   canOverflowTop: boolean;
+  viewportHeight?: number;
 }): ComposerCommandMenuPosition {
-  const { form, rect, rootFontSizePx, drawerInset, width, canOverflowTop } = input;
+  const {
+    form,
+    rect,
+    rootFontSizePx,
+    drawerInset,
+    width,
+    canOverflowTop,
+    viewportHeight = window.innerHeight,
+  } = input;
   const header = findChatHeader(form);
   const headerBottom = header ? Math.max(0, header.getBoundingClientRect().bottom) : 0;
   const topInset = Math.max(24, headerBottom + 8);
   const composerOverlap = rootFontSizePx + 1;
   const spaceAbove = rect.top + composerOverlap;
-  const bottom = window.innerHeight - spaceAbove;
+  const bottom = viewportHeight - spaceAbove;
 
   if (canOverflowTop) {
     return {
@@ -74,7 +83,7 @@ export function computeComposerCommandMenuPosition(input: {
 
   const visibleAbove = Math.max(0, rect.top - topInset);
   const belowTop = rect.bottom + 6;
-  const visibleBelow = Math.max(0, window.innerHeight - belowTop - 8);
+  const visibleBelow = Math.max(0, viewportHeight - belowTop - 8);
   if (visibleAbove < 96 && visibleBelow > visibleAbove) {
     return {
       placement: "below",
@@ -85,11 +94,11 @@ export function computeComposerCommandMenuPosition(input: {
     };
   }
 
-  const availableHeight = Math.max(1, window.innerHeight - topInset);
+  const availableHeight = Math.max(1, viewportHeight - topInset);
   const maxHeight = Math.min(availableHeight, Math.max(96, visibleAbove + composerOverlap));
   return {
     placement: "above",
-    bottom: Math.min(bottom, window.innerHeight - topInset - maxHeight),
+    bottom: Math.min(bottom, viewportHeight - topInset - maxHeight),
     left: rect.left + drawerInset,
     maxHeight,
     width,

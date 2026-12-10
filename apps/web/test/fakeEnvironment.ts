@@ -109,12 +109,8 @@ const decodeServerConfig = Schema.decodeUnknownSync(ServerConfig);
 const makeServerConfig = (
   providers: ReadonlyArray<unknown>,
   supportsIssues = false,
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
   settings: unknown = {},
-=======
-  settings: Record<string, unknown> = {},
   scratchWorkspaceRoot?: string,
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
 ): ServerConfig => ({
   ...decodeServerConfig({
     environment: {
@@ -614,12 +610,8 @@ export function installFakeEnvironment(
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
     readonly settings?: unknown;
-=======
-    readonly settings?: Record<string, unknown>;
     readonly scratchWorkspaceRoot?: string;
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
   },
 ): Disposable {
   threads = fixtures;
@@ -628,10 +620,7 @@ export function installFakeEnvironment(
       options?.providers ?? [CODEX_PROVIDER],
       fixtures.some((thread) => (thread.issues?.length ?? 0) > 0),
       options?.settings,
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-=======
       options?.scratchWorkspaceRoot,
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
   };

@@ -2751,94 +2751,6 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
       }),
     );
 
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-    it.effect("keeps a follow-up running when the run its child queued is removed early", () =>
-      Effect.gen(function* () {
-        const followup = yield* startSelfQueuedFollowup("self-queued-removed-early-followup");
-        yield* followup.removeSelfQueuedRun;
-        const running = yield* followup.readFollowup;
-        assert.isNull(running.result);
-        assert.equal(running.status, "running");
-
-        yield* followup.finishRun("handoff", followup.followupRun, "HANDOFF-C");
-        const finished = yield* followup.readFollowup;
-        assert.equal(finished.status, "completed");
-        assert.equal(finished.result, "HANDOFF-C");
-      }),
-    );
-
-    it.effect.each(["removed", "held"] as const)(
-      "settles a follow-up on its last turn when the run it queued is %s",
-      (ending) =>
-        Effect.gen(function* () {
-          const eventSink = yield* EventSink.EventSinkV2;
-          const now = yield* DateTime.now;
-          const followup = yield* startSelfQueuedFollowup(`self-queued-${ending}-followup`);
-          if (ending === "held") {
-            yield* eventSink.write({
-              commandId: reconcileCommandId("self-queued-held-followup-hold"),
-              events: [
-                {
-                  id: EventId.make("event:self-queued-held-followup-hold"),
-                  type: "run.updated",
-                  threadId: followup.childThreadId,
-                  runId: followup.selfQueuedRun.id,
-                  occurredAt: now,
-                  payload: { ...followup.selfQueuedRun, queueHeld: true },
-                },
-              ],
-            });
-          }
-          yield* followup.finishRun("handoff", followup.followupRun, "HANDOFF-C");
-          if (ending === "removed") yield* followup.removeSelfQueuedRun;
-          const finished = yield* followup.readFollowup;
-          assert.equal(finished.status, "completed");
-          assert.equal(finished.result, "HANDOFF-C");
-        }),
-    );
-
-    it.effect("waits for every run its child queued when a later one is moved ahead", () =>
-      Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const followup = yield* startSelfQueuedFollowup("self-queued-reordered-followup");
-        const laterMessageId = MessageId.make("message:self-queued-reordered-followup-later");
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          createdBy: "agent",
-          creationSource: "mcp",
-          commandId: CommandId.make("command:self-queued-reordered-followup-later"),
-          threadId: followup.childThreadId,
-          senderThreadId: followup.childThreadId,
-          messageId: laterMessageId,
-          text: "Do this part first.",
-          attachments: [],
-          dispatchMode: { type: "queue_after_active" },
-        });
-        const later = (yield* orchestrator.getThreadProjection(followup.childThreadId)).runs.find(
-          (run) => run.userMessageId === laterMessageId,
-        )!;
-        yield* orchestrator.dispatch({
-          type: "queued-run.reorder",
-          commandId: CommandId.make("command:self-queued-reordered-followup-reorder"),
-          threadId: followup.childThreadId,
-          runId: later.id,
-          beforeRunId: followup.selfQueuedRun.id,
-        });
-        assert.equal((yield* followup.readFollowup).status, "running");
-        yield* followup.finishRun("handoff", followup.followupRun, "HANDOFF-C");
-        yield* followup.finishRun("later", later, "PART-ONE");
-        const waiting = yield* followup.readFollowup;
-        assert.isNull(waiting.result, "the follow-up settled while an earlier queued run waited");
-
-        // Promotion moves a queued run after the runs that started ahead of it.
-        const promoted = { ...followup.selfQueuedRun, ordinal: later.ordinal + 1 };
-        yield* followup.finishRun("final", promoted, "FINAL-D");
-        const finished = yield* followup.readFollowup;
-        assert.equal(finished.status, "completed");
-        assert.equal(finished.result, "FINAL-D");
-      }),
-    );
-
     it.effect(
       "delivers the run a nested subagent's completion starts after the original result",
       () =>
@@ -2991,8 +2903,6 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         }),
     );
 
-=======
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
     const outcomes = [
       "completed",
       "failed",

@@ -1471,15 +1471,10 @@ export const make = Effect.gen(function* () {
     settings: ServerSettingsValue,
     retentionCutoffMs: number,
     awaitRefresh: boolean,
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-    fromMemory: boolean,
-    provisional: boolean,
-=======
     transcriptsFromMemory: boolean,
     scansFromMemory: boolean,
     startedAtMs: number,
     maxStaleMs: number | undefined,
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
   ) {
     let oldestReusedScanAtMs = startedAtMs;
     const scanReadersCouldReuse =
@@ -1497,22 +1492,18 @@ export const make = Effect.gen(function* () {
       ({ driver, reader }) =>
         usageInstances(driver, settings).pipe(
           Effect.flatMap((instances) =>
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
             reader
-              .scan({ instances, settings, windowStartMs, retentionCutoffMs, awaitRefresh })
-              .pipe(Effect.provideService(AntigravityUsageProvisional, provisional)),
-=======
-            reader.scan({
-              instances,
-              settings,
-              windowStartMs,
-              retentionCutoffMs,
-              awaitRefresh,
-              fromMemory: scansFromMemory,
-              ...(scanReadersCouldReuse && maxStaleMs !== undefined ? { maxStaleMs } : {}),
-              stateDir: config.stateDir,
-            }),
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+              .scan({
+                instances,
+                settings,
+                windowStartMs,
+                retentionCutoffMs,
+                awaitRefresh,
+                fromMemory: scansFromMemory,
+                ...(scanReadersCouldReuse && maxStaleMs !== undefined ? { maxStaleMs } : {}),
+                stateDir: config.stateDir,
+              })
+              .pipe(Effect.provideService(AntigravityUsageProvisional, scansFromMemory)),
           ),
           Effect.flatMap((sources) =>
             Effect.forEach(sources, ({ volumeId, ...source }) =>
@@ -1571,12 +1562,6 @@ export const make = Effect.gen(function* () {
       ],
       { concurrency: "unbounded" },
     );
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-    const disk: readonly ScannedDir[] = [...transcripts, ...pending, ...scanDirs.flat()];
-    const ledgers = yield* callLedgers.scan(settings, windowStartMs, [disk, fileCache.values()]);
-    const scanned: readonly ScannedDir[] = [...disk, ...ledgers];
-    return scanned;
-=======
     const flattenedScanDirs = scanDirs.flat();
     if (
       !scansFromMemory &&
@@ -1588,9 +1573,10 @@ export const make = Effect.gen(function* () {
     ) {
       lastScanReaderFreshAtMs = Math.max(lastScanReaderFreshAtMs, startedAtMs);
     }
-    const scanned: readonly ScannedDir[] = [...transcripts, ...pending, ...flattenedScanDirs];
+    const disk: readonly ScannedDir[] = [...transcripts, ...pending, ...flattenedScanDirs];
+    const ledgers = yield* callLedgers.scan(settings, windowStartMs, [disk, fileCache.values()]);
+    const scanned: readonly ScannedDir[] = [...disk, ...ledgers];
     return { scanned, effectiveScannedAtMs: oldestReusedScanAtMs };
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
   });
 
   const summaryCache = new Map<
@@ -1789,11 +1775,8 @@ export const make = Effect.gen(function* () {
             awaitRefresh,
             fromMemory,
             provisional,
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-=======
             startedAtMs,
             maxStaleMs,
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
           ),
         ],
         { concurrency: 2 },

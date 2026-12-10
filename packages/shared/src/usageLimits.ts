@@ -522,15 +522,10 @@ export function unshownFailedHubAccounts(
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
       for (const account of source.accounts) {
         if (account.usageLimits.unavailable?.reason !== "probeFailed") continue;
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-        if (shownRows.has(hubRowKey(resolveKey, environmentId, source, account))) continue;
-        failed.set(account, account.label ?? account.email ?? hubAccountName(account));
-=======
         const row = hubRowKey(resolveKey, environmentId, source, account);
         if (shownRows.has(row)) continue;
         shownRows.add(row);
-        failed.set(account, account.email ?? hubAccountName(account));
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+        failed.set(account, account.label ?? account.email ?? hubAccountName(account));
       }
     }
   }
@@ -679,7 +674,6 @@ export function collectLimitPools(
     else byDriver.set(account.driver, [account]);
   }
   return [...byDriver].map(([driver, members]) => {
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
     const windows = members.flatMap((account) => account.limits.windows);
     const resetOf =
       (orderWindow: ServerProviderUsageWindow | undefined) => (account: LimitAccount) => {
@@ -694,24 +688,8 @@ export function collectLimitPools(
     // The weekly reset keeps the order stable; the session reset would reshuffle it every few hours.
     const weeklyReset = resetOf(windows.find((window) => window.kind === "weekly"));
     const firstReset = resetOf(
-      windows.sort(
-        (left, right) => WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind],
-      )[0],
+      windows.sort((left, right) => compareUsageWindows(driver, left, right))[0],
     );
-=======
-    const orderWindow = members
-      .flatMap((account) => account.limits.windows)
-      .sort((left, right) => compareUsageWindows(driver, left, right))[0];
-    const orderReset = (account: LimitAccount) => {
-      const window = account.limits.windows.find(
-        (window) => orderWindow && poolKey(driver, window) === poolKey(driver, orderWindow),
-      );
-      return (
-        (window ? resetMillis(poolMember(account, window, now).window) : null) ??
-        Number.POSITIVE_INFINITY
-      );
-    };
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
     const sorted = [...members].sort(
       (left, right) =>
         weeklyReset(left) - weeklyReset(right) ||
@@ -1218,11 +1196,10 @@ export function collectProviderUsageLimits(
           : {}),
         ...(account.plan ? { plan: account.plan } : {}),
         ...(account.email ? { email: account.email } : {}),
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-        limits: filterAntigravityHubAccount(account, model).usageLimits,
-=======
-        limits: withOrderedWindows(account.driver, account.usageLimits),
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+        limits: withOrderedWindows(
+          account.driver,
+          filterAntigravityHubAccount(account, model).usageLimits,
+        ),
       });
     }
     if (source.error && (matching.length > 0 || source.accounts.length === 0)) {

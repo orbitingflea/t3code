@@ -1343,12 +1343,9 @@ export function buildBoundedThreadProjection(input: {
   readonly projection: OrchestrationV2ThreadProjection;
   readonly snapshotSequence: number;
   readonly policy?: ThreadHistoryPagePolicy | undefined;
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
   /** Set when the caller bounded the visible rows itself: all of them stay, with this cursor. */
   readonly window?: Pick<SelectTimelinePageResult, "nextCursor" | "hasMoreHistory"> | undefined;
-=======
   readonly pruneOffWindowMessages?: boolean | undefined;
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
 }): BoundedProjectionResult {
   const overrides = boundedProjectionOverrides(input);
   const policy = input.policy ?? THREAD_HISTORY_PAGE_POLICY;

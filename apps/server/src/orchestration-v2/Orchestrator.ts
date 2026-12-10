@@ -475,12 +475,9 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorThreadAboveModeLimitError,
   OrchestratorProviderSelectionBusyError,
   OrchestratorRuntimeModeAboveCeilingError,
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
   OrchestratorIdleOnlySkippedError,
   OrchestratorWorkerHistoryPrunedError,
-=======
   OrchestratorSteerBlockedByQuestionError,
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
 ]);
 export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 
@@ -580,11 +577,8 @@ export interface OrchestratorV2Shape {
   readonly hasUnsettledCheckpointCapture: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, OrchestratorProjectionError>;
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
   readonly awaitLatestRunCapture: (threadId: ThreadId) => Effect.Effect<boolean>;
-=======
   readonly awaitActiveSteerDelivery: (threadId: ThreadId) => Effect.Effect<void>;
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
   readonly listAppOwnedChildThreadIds: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ThreadId>, OrchestratorV2Error>;
@@ -15452,7 +15446,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 projection,
                 parentRunId,
                 now,
-                keepQueuedDelivery: true,
                 ...(parentRunId !== run.id && completionMessage?.delegatedCompletion !== undefined
                   ? { interruptedWakeTaskIds: completionMessage.delegatedCompletion.taskIds }
                   : {}),
@@ -18394,11 +18387,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           if (
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-            cause._tag === "OrchestratorWorkerHistoryPrunedError"
-=======
+            cause._tag === "OrchestratorWorkerHistoryPrunedError" ||
             cause._tag === "OrchestratorSteerBlockedByQuestionError"
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
           ) {
             return yield* cause;
           }
@@ -19353,17 +19343,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const shellProjectionError = (cause: unknown) =>
     new OrchestratorProjectionError({ threadId: ThreadId.make("thread:shell"), cause });
 
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
-  const service = OrchestratorV2.of({
-=======
   const streamDomainEventsFrom: OrchestratorV2Shape["streamDomainEventsFrom"] = (afterSequence) =>
     eventSink.stream({ afterSequence }).pipe(
       Stream.map((stored) => stored.event),
       Stream.mapError((cause) => new OrchestratorDomainEventStreamError({ cause })),
     );
 
-  return OrchestratorV2.of({
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
+  const service = OrchestratorV2.of({
     resumeQueuedRuns,
     recoverDelegatedTasks,
     recoverDelegatedTask,
@@ -19479,11 +19465,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ),
     getWorkspaceMoveBlocker,
     hasUnsettledCheckpointCapture,
-<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
     awaitLatestRunCapture,
-=======
     awaitActiveSteerDelivery,
->>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
     listAppOwnedChildThreadIds: Effect.fn("OrchestratorV2.listAppOwnedChildThreadIds")(
       function (threadId) {
         return projectionStore
