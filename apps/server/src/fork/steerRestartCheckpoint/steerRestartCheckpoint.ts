@@ -77,15 +77,22 @@ export function awaitFailedCheckpointCapture(
   run: CheckpointCaptureRun,
 ): Effect.Effect<boolean, EffectOutbox.EffectOutboxError> {
   const runScopedId = `effect:checkpoint.capture:${run.id}`;
-  return unsettledCheckpointCapture(effectOutbox, run).pipe(
-    Effect.map(Option.getOrElse(() => runScopedId)),
-    Effect.flatMap((captureId) =>
-      effectOutbox
-        .awaitSettled(captureId)
-        .pipe(
-          Effect.andThen(effectOutbox.get(captureId)),
-          Effect.map(Option.exists((effect) => effect.status === "failed")),
-        ),
-    ),
-  );
+  return Effect.gen(function* () {
+    const direct = yield* effectOutbox.get(runScopedId);
+    const captureId = Option.isSome(direct)
+      ? runScopedId
+      : yield* effectOutbox
+          .listByCommandId(CommandId.make(`command:effect:checkpoint.capture:${run.id}`))
+          .pipe(
+            Effect.map(
+              (effects) =>
+                effects.find((effect) => effect.status === "pending" || effect.status === "running")
+                  ?.id ?? effects.at(-1)?.id,
+            ),
+          );
+    if (captureId === undefined) return false;
+    yield* effectOutbox.awaitSettled(captureId);
+    const settled = yield* effectOutbox.get(captureId);
+    return Option.exists(settled, (effect) => effect.status === "failed");
+  });
 }

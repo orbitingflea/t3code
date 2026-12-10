@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
 
 import {
   EffectOutboxError,
@@ -16,6 +17,7 @@ import {
   type OrchestrationEffectV2,
 } from "../../orchestration-v2/EffectOutbox.ts";
 import {
+  awaitFailedCheckpointCapture,
   awaitsCheckpointCapture,
   awaitUnsettledCheckpointCapture,
   checkpointCaptureEffectId,
@@ -214,6 +216,37 @@ describe("steerRestartCheckpoint", () => {
           Effect.exit,
         );
         expect(exit).toEqual(Exit.fail(error));
+      }),
+  );
+
+  it.effect(
+    "awaitFailedCheckpointCapture detects already-failed attempt-keyed captures and ignores succeeded ones",
+    () =>
+      Effect.gen(function* () {
+        const failedId = checkpointCaptureEffectId(attemptId2);
+        const effects = new Map<string, OrchestrationEffectV2>([
+          [
+            checkpointCaptureEffectId(attemptId1),
+            makeCaptureEffect(checkpointCaptureEffectId(attemptId1), "succeeded"),
+          ],
+          [failedId, makeCaptureEffect(failedId, "failed")],
+        ]);
+        const awaited: Array<string> = [];
+        const outbox = {
+          get: (effectId: string) => Effect.succeed(Option.fromNullishOr(effects.get(effectId))),
+          listByCommandId: () => Effect.succeed(Array.from(effects.values())),
+          awaitSettled: (effectId: string) => {
+            awaited.push(effectId);
+            return Effect.void;
+          },
+        };
+        const completedRun = { id: runId, status: "completed" as const, checkpointId: null };
+
+        expect(yield* awaitFailedCheckpointCapture(outbox, completedRun)).toBe(true);
+        expect(awaited).toEqual([failedId]);
+
+        effects.set(failedId, makeCaptureEffect(failedId, "succeeded"));
+        expect(yield* awaitFailedCheckpointCapture(outbox, completedRun)).toBe(false);
       }),
   );
 });
