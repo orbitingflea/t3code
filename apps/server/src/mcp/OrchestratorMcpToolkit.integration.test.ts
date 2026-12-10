@@ -56,6 +56,7 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
+import { formatRootConversationBlock } from "../fork/sessionViews/delegatedRootContext.ts";
 
 const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
@@ -108,9 +109,16 @@ const readDelegatedTaskStatusTranscript = Effect.fn("readDelegatedTaskStatusTran
     const text = yield* fs.readFileString(NodeURL.fileURLToPath(delegatedTaskStatusTranscriptFile));
     // The recording names the parent, then the child, after the fixture's titles; this test's differ.
     const threadNames = ["MCP replay parent", delegatedPrompt];
+    const baseChildPrompt = `[T3 Code: the agent in T3 thread ${JSON.stringify(parentThreadId)} sent this message, not the user.]\n\n${delegatedPrompt}`;
+    const rootBlock = formatRootConversationBlock(parentThreadId, [
+      { role: "user", text: parentPrompt },
+    ]);
+    const expectedChildPrompt =
+      rootBlock === null ? baseChildPrompt : `${baseChildPrompt}\n\n${rootBlock}`;
     const transcript = yield* decodeProviderReplayNdjson(
       text
         .replaceAll(queuedFollowupResult, followupResult)
+        .replace(JSON.stringify(baseChildPrompt), JSON.stringify(expectedChildPrompt))
         .replace(
           /"name":"Replay fixture: delegated_task_status"/g,
           () => `"name":${JSON.stringify(threadNames.shift())}`,

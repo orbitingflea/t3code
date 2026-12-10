@@ -10382,6 +10382,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       updatedAt: now,
       ...(delegatedCompletion === undefined ? {} : { delegatedCompletion }),
       ...(notification === undefined ? {} : { notification }),
+      ...(command.includeRootContext === false ? { includeRootContext: false as const } : {}),
     };
     const turnItem: OrchestrationV2TurnItem = {
       createdBy: command.createdBy,
@@ -11040,6 +11041,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         text: command.task,
         attachments: [],
         modelSelection: command.modelSelection,
+        ...(command.includeRootContext === false ? { includeRootContext: false as const } : {}),
         dispatchMode:
           command.workspaceStrategy === undefined
             ? { type: "start_immediately" }

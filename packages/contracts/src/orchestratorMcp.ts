@@ -52,7 +52,11 @@ import {
   OrchestratorMcpThreadSendSkippedResult,
   ThreadSendOptionFields,
 } from "./fork/threadSendOptions.ts";
-import { SessionViewMode, SessionViewTimelineItemFields } from "./fork/sessionViews.ts";
+import {
+  DelegateTaskRootContextOptionFields,
+  SessionViewMode,
+  SessionViewTimelineItemFields,
+} from "./fork/sessionViews.ts";
 
 const OrchestratorMcpPrompt = TrimmedNonEmptyString.check(Schema.isMaxLength(120_000));
 const OrchestratorMcpTitle = TrimmedNonEmptyString.check(Schema.isMaxLength(512));
@@ -208,6 +212,7 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
     }),
   ),
   interactionMode: Schema.optional(OrchestratorMcpInteractionMode),
+  ...DelegateTaskRootContextOptionFields,
 });
 export type OrchestratorMcpDelegateTaskInput = typeof OrchestratorMcpDelegateTaskInput.Type;
 

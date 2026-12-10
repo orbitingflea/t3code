@@ -44,6 +44,7 @@ import {
   annotateChatUserMessageForProvider,
   chatHistoricalMessage,
 } from "../fork/chatMode/ChatReplyReceipt.ts";
+import { withDelegatedRootContextForProvider } from "../fork/sessionViews/delegatedRootContext.ts";
 import {
   findLaunchHookNoAvailableAccountError,
   launchHookNoAvailableAccountFailure,
@@ -1513,10 +1514,17 @@ export const layer: Layer.Layer<
           ? messageText
           : `${messageText}\n\n${outputInstructions(run.outputSchema)}`;
       const chatThread = isChatThread(projection.thread);
-      const userText = annotateChatUserMessageForProvider({
+      const chatUserText = annotateChatUserMessageForProvider({
         chatThread,
         message: providerMessage,
         text: baseUserText,
+        skipAnnotation: goalCommand,
+      });
+      const userText = yield* withDelegatedRootContextForProvider({
+        projectionStore,
+        thread: projection.thread,
+        message: providerMessage,
+        text: chatUserText,
         skipAnnotation: goalCommand,
       });
       // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.

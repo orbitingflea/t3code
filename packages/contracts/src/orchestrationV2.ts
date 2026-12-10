@@ -62,6 +62,7 @@ import {
   ChatThreadCreateFields,
 } from "./fork/chatMode.ts";
 import { ThreadSendCommandFields } from "./fork/threadSendOptions.ts";
+import { DelegateTaskRootContextCommandFields } from "./fork/sessionViews.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
@@ -1713,6 +1714,7 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   createdAt: Schema.DateTimeUtc,
   updatedAt: Schema.DateTimeUtc,
   ...ChatReplyEditedAtFields,
+  ...DelegateTaskRootContextCommandFields,
   delegatedCompletion: Schema.optional(
     Schema.Struct({
       parentRunId: RunId,
@@ -4081,6 +4083,7 @@ export const OrchestrationV2Command = Schema.Union([
       }),
     ),
     ...ThreadSendCommandFields,
+    ...DelegateTaskRootContextCommandFields,
     dispatchMode: Schema.Union([
       Schema.Struct({
         type: Schema.Literal("defer_start"),
@@ -4240,6 +4243,7 @@ export const OrchestrationV2Command = Schema.Union([
     workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
     // Defaults to settled_only; fire-and-forget wakes require always.
     completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
+    ...DelegateTaskRootContextCommandFields,
     createdAt: Schema.optional(Schema.DateTimeUtc),
   }),
   Schema.Struct({
