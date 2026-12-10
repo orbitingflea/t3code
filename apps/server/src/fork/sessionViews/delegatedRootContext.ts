@@ -11,7 +11,7 @@ import * as Effect from "effect/Effect";
 import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { isProviderCommand } from "../../orchestration-v2/runOutput.ts";
 
-export const DEFAULT_ROOT_CONTEXT_MAX_CHARS = 24_000;
+const DEFAULT_ROOT_CONTEXT_MAX_CHARS = 24_000;
 const MAX_ANCESTOR_HOPS = 16;
 const TIMELINE_PAGE_LIMIT = 100;
 const MAX_TIMELINE_PAGES = 500;
@@ -142,7 +142,7 @@ export function formatRootConversationBlock(
   return `${header}\n\n${body}\n\n${footer}`;
 }
 
-export const resolveRootHumanThread = Effect.fn("SessionViews.resolveRootHumanThread")(function* (
+const resolveRootHumanThread = Effect.fn("SessionViews.resolveRootHumanThread")(function* (
   projectionStore: RootContextProjectionReader,
   startThread: OrchestrationV2AppThread,
 ) {
