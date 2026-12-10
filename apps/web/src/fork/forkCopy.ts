@@ -60,3 +60,10 @@ export const REMOTE_OPEN_SSH_COPY = {
   activeMenuPrefix: "SSH host:",
   searchTerms: "ssh remote open vscode editor host port alias override config",
 };
+
+export const PREVIEW_RENDER_MODE_COPY = {
+  menuLabel: "Rendering",
+  auto: "Auto",
+  dom: "Live page",
+  stream: "Video stream",
+};

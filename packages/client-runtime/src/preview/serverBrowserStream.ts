@@ -1,5 +1,6 @@
 // @effect-diagnostics globalTimers:off globalFetch:off - This browser and WebView transport runs without an Effect runtime.
 import { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts";
+import type { MirrorInput } from "@t3tools/contracts/fork/previewDomMirror";
 import {
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
   PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
@@ -109,7 +110,8 @@ export type PreviewStreamInput =
   | { readonly type: "reload"; readonly ignoreCache?: boolean }
   | { readonly type: "stopLoading" }
   | { readonly type: "probe"; readonly x: number; readonly y: number }
-  | { readonly type: "selectMenu"; readonly id: string; readonly index: number };
+  | { readonly type: "selectMenu"; readonly id: string; readonly index: number }
+  | { readonly type: "mirror"; readonly op: MirrorInput };
 
 export interface PreviewStreamDownload {
   readonly fileName: string;

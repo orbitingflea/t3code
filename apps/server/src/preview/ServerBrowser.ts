@@ -95,6 +95,7 @@ import * as PreviewManager from "./Manager.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowserMode from "../fork/previewBrowserMode.ts";
 import * as PreviewDisplay from "../fork/previewDisplay.ts";
+import * as PreviewDomMirror from "../fork/previewDomMirror/PreviewDomMirror.ts";
 import * as PreviewLoopbackRouting from "../fork/previewLoopbackRouting.ts";
 import * as PreviewNavigationTimeout from "../fork/previewNavigationTimeout.ts";
 import * as PreviewPageCopy from "../fork/previewPageCopy.ts";
@@ -426,6 +427,8 @@ export class ServerBrowser extends Context.Service<
     readonly clearProfile: (profileId: string) => Effect.Effect<void, PreviewClearProfileError>;
 
     readonly profileReporter: Effect.Effect<ProfileReporter, never, Scope.Scope>;
+
+    readonly domMirror?: PreviewDomMirror.Api;
   }
 >()("t3/preview/ServerBrowser") {}
 
@@ -2123,6 +2126,19 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const domMirror = yield* PreviewDomMirror.make({
+    findPage: (threadId, tabId) =>
+      findTab(threadId, tabId).pipe(
+        Effect.map((tab): PreviewDomMirror.PageLookupOutcome =>
+          tab.desktop
+            ? { _tag: "unsupported" }
+            : { _tag: "page", page: tab.page, profileScope: tab.profileId ?? "default" },
+        ),
+        Effect.orElseSucceed((): PreviewDomMirror.PageLookupOutcome => ({ _tag: "gone" })),
+      ),
+    loopbackRouter,
+  });
+
   const openingReservations = () =>
     [...pendingTabs.entries()].filter(([key]) => !tabs.has(key)).map(([, pending]) => pending);
   const serverAtTabLimit = () => tabs.size + openingReservations().length >= SERVER_TAB_LIMIT;
@@ -2869,7 +2885,8 @@ const make = Effect.gen(function* () {
     (tab: ServerTab): ServerBrowserPage.PointerReporter =>
     async ({ x, y }, phase) => {
       const encoder = tab.recording?.encoder;
-      const hasActiveViewer = [...tab.viewers].some((viewer) => !viewer.paused);
+      const hasActiveViewer =
+        [...tab.viewers].some((viewer) => !viewer.paused) || domMirror.watching(tab.page);
 
       if (!hasActiveViewer && !encoder && !tab.desktop) return;
       const show = (next: "move" | "click") => {
@@ -2877,6 +2894,7 @@ const make = Effect.gen(function* () {
         for (const viewer of tab.viewers) {
           if (!viewer.paused) viewer.push({ _tag: "pointer", phase: next, x, y, sequence });
         }
+        domMirror.pointer(tab.page, { phase: next, x, y, sequence });
         if (tab.desktop)
           runFork(
             desktopChannel.pointer(
@@ -3455,6 +3473,9 @@ const make = Effect.gen(function* () {
             const request = event.request;
             if (request?.clear === "cookies") await tab.cdp.send("Network.clearBrowserCookies");
             if (request?.clear === "cache") await tab.cdp.send("Network.clearBrowserCache");
+            if (request?.clear === "cookies" || request?.clear === "cache") {
+              domMirror.clearProfileCache(tab.profileId ?? "default");
+            }
             if (request?.hardReload) {
               tab.pendingInitialRequestUrl = null;
               await leaveBusyPage(tab, tab.cdp);
@@ -3541,6 +3562,13 @@ const make = Effect.gen(function* () {
   ) => {
     const message = asRecord(raw);
     if (!message) return;
+    if (
+      await domMirror.input(tab.page, viewer.id, message, (standard) =>
+        dispatchViewerInput(tab, session, viewer, standard),
+      )
+    ) {
+      return;
+    }
     const modifiers = modifiersOf(message);
     switch (message.type) {
       case "mouse": {
@@ -4158,7 +4186,16 @@ const make = Effect.gen(function* () {
               const dispatch = async (input: Record<string, unknown>) => {
                 await dispatchViewerInput(tab, session, viewer, input);
               };
-              if (
+              const mirrorKey = domMirror.coalesceKey(message);
+              if (mirrorKey !== null) {
+                await tab.control.humanLatest(
+                  viewer.id,
+                  mirrorKey,
+                  message,
+                  dispatch,
+                  domMirror.mergeCoalesced,
+                );
+              } else if (
                 message.type === "mouse" &&
                 message.action === "move" &&
                 message.button === "none" &&
@@ -4288,7 +4325,7 @@ const make = Effect.gen(function* () {
     Effect.tryPromise({
       try: () => contexts.clearProfile(profileId),
       catch: (cause) => new PreviewClearProfileError({ profileId, cause }),
-    });
+    }).pipe(Effect.tap(() => Effect.sync(() => domMirror.clearProfileCache(profileId))));
 
   return ServerBrowser.of({
     attachViewer,
@@ -4296,6 +4333,7 @@ const make = Effect.gen(function* () {
     profileReporter,
     openDownload,
     answerFileChooser,
+    domMirror,
   });
 });
 
