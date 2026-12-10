@@ -385,7 +385,8 @@ export const tryTimelinePage = Effect.fn("ChatProjection.tryTimelinePage")(funct
   if (row.deleted_at !== null) {
     return yield* new ProjectionStoreThreadNotFoundError({ threadId });
   }
-  if (options.itemId !== undefined || options.view === "activity") return null;
+  if (options.itemId !== undefined || options.view === "activity" || options.view === "trace")
+    return null;
   return yield* ChatHistory.chatTimelineMessagePage(sql, yield* readVisible(), options);
 });
 

@@ -97,6 +97,7 @@ import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
 import { Workflows } from "../workflows/Workflows.ts";
 import { TaskFolders } from "../workspace/TaskFolders.ts";
 import * as HostResources from "../resourceTelemetry/HostResources.ts";
+import { formatRootConversationBlock } from "./sessionViews/delegatedRootContext.ts";
 
 const projectId = ProjectId.make("project:general-role-parity");
 const environmentId = EnvironmentId.make("environment:general-role-parity");
@@ -170,9 +171,14 @@ const childTaskNote = `${withMessageSenderNote(
   { createdBy: "agent", creationSource: "mcp", senderThreadId: ThreadId.make("thread:bot") },
   "",
 )}\n\n`;
+const childRootContextSuffix = `\n\n${
+  formatRootConversationBlock(ThreadId.make("thread:bot"), [
+    { role: "user", text: "Start a worker." },
+  ]) ?? ""
+}`;
 const withoutChildTaskNote = (node: unknown): unknown =>
   typeof node === "string"
-    ? node.replace(childTaskNote, "")
+    ? node.replace(childTaskNote, "").replace(childRootContextSuffix, "")
     : Array.isArray(node)
       ? node.map(withoutChildTaskNote)
       : Predicate.isObject(node)
@@ -522,6 +528,7 @@ const runParity = (input: {
   readonly fixture: ProviderFixture;
   readonly effort: string;
   readonly delegateTarget: "inherit" | "explicit";
+  readonly includeRootContext?: boolean;
 }) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -639,6 +646,9 @@ const runParity = (input: {
           task,
           title,
           role: "general",
+          ...(input.includeRootContext === undefined
+            ? {}
+            : { includeRootContext: input.includeRootContext }),
           ...(input.delegateTarget === "explicit"
             ? { target: { providerInstanceId: instanceId, model, options: effortOptions } }
             : {}),
@@ -686,8 +696,25 @@ it.effect.each(
       expect(JSON.stringify(childRequest.withoutNoise)).toContain(
         JSON.stringify(childTaskNote).slice(1, -1),
       );
+      expect(JSON.stringify(childRequest.withoutNoise)).toContain(
+        JSON.stringify(childRootContextSuffix).slice(1, -1),
+      );
       expect(withoutChildTaskNote(childRequest.withoutNoise)).toEqual(sidebarRequest.withoutNoise);
     }),
+);
+
+it.effect("omits root human conversation when delegate_task sets includeRootContext: false", () =>
+  Effect.gen(function* () {
+    const { sidebarRequest, childRequest, child } = yield* runParity({
+      fixture: codex,
+      effort: "medium",
+      delegateTarget: "inherit",
+      includeRootContext: false,
+    });
+    expect(child.messages[0]?.includeRootContext).toBe(false);
+    expect(JSON.stringify(childRequest.withoutNoise)).not.toContain("Root human conversation");
+    expect(withoutChildTaskNote(childRequest.withoutNoise)).toEqual(sidebarRequest.withoutNoise);
+  }),
 );
 
 // Serving tools/list only reads registrations, so the handlers' services are never called.

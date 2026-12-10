@@ -27,7 +27,7 @@ import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import type * as SqlClient from "effect/sql/SqlClient";
 
-interface ChatUserRecordFields {
+export interface ChatUserRecordFields {
   readonly id: string;
   readonly text: string;
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
@@ -40,7 +40,7 @@ interface ChatUserRecordFields {
   readonly notification?: unknown;
 }
 
-function isHiddenInternalUserRecord(record: ChatUserRecordFields): boolean {
+export function isHiddenInternalUserRecord(record: ChatUserRecordFields): boolean {
   if (isSilentTriggerMessageId(record.id)) return true;
   if (record.idleCompaction != null) return true;
   if (
