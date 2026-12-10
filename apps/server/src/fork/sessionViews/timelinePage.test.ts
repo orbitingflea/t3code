@@ -1,0 +1,548 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { assert, it } from "@effect/vitest";
+import {
+  CHAT_REPLY_MESSAGE_ID_PREFIX,
+  CHAT_REPLY_TURN_ITEM_ID_PREFIX,
+  CHAT_THREAD_TAG,
+  DELEGATED_TASK_MESSAGE_ID_PREFIX,
+  EventId,
+  MessageId,
+  NodeId,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  SILENT_TRIGGER_MESSAGE_ID_PREFIX,
+  ThreadId,
+  TurnItemId,
+  WHILE_IDLE_COMPACTION_ID_PREFIX,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+
+const now = DateTime.makeUnsafe("2026-08-04T12:00:00.000Z");
+const projectId = ProjectId.make("project:session-views");
+const instanceId = ProviderInstanceId.make("codex");
+const modelSelection = { instanceId, model: "gpt-5.4" };
+
+const makeProjectionLayer = () =>
+  ProjectionStore.layer.pipe(
+    Layer.provide(SqlitePersistence.layerMemory),
+    Layer.provide(NodeCrypto.layerDigest),
+  );
+
+let eventCounter = 0;
+const nextEventId = () => EventId.make(`event:sv:${++eventCounter}`);
+
+const makeThreadPayload = (input: {
+  readonly id: ThreadId;
+  readonly tags?: ReadonlyArray<string>;
+  readonly parentThreadId?: ThreadId | null;
+  readonly relationshipToParent?: "fork" | "subagent" | null;
+  readonly rootThreadId?: ThreadId;
+}) => ({
+  createdBy: "user" as const,
+  creationSource: "web" as const,
+  id: input.id,
+  projectId,
+  title: `Thread ${input.id}`,
+  providerInstanceId: instanceId,
+  modelSelection,
+  runtimeMode: "full-access" as const,
+  interactionMode: "default" as const,
+  branch: null,
+  worktreePath: null,
+  activeProviderThreadId: null,
+  lineage: {
+    parentThreadId: input.parentThreadId ?? null,
+    relationshipToParent: input.relationshipToParent ?? null,
+    rootThreadId: input.rootThreadId ?? input.id,
+  },
+  forkedFrom: null,
+  ...(input.tags === undefined ? {} : { tags: input.tags }),
+  createdAt: now,
+  updatedAt: now,
+  archivedAt: null,
+  settledOverride: null,
+  settledAt: null,
+  lastVisitedAt: null,
+  deletedAt: null,
+});
+
+const baseTurnItem = (threadId: ThreadId, runId: RunId, ordinal: number, id: string) => ({
+  id: TurnItemId.make(id),
+  threadId,
+  runId,
+  nodeId: null,
+  providerThreadId: null,
+  providerTurnId: null,
+  nativeItemRef: null,
+  parentItemId: null,
+  ordinal,
+  status: "completed" as const,
+  title: null,
+  startedAt: now,
+  completedAt: now,
+  updatedAt: now,
+});
+
+it.effect(
+  "Classic messages view filters internal noise while preserving subagent initial opener and unified positions",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const classicId = ThreadId.make("thread:sv-classic");
+      const subagentId = ThreadId.make("thread:sv-subagent");
+      const run1 = RunId.make("run:sv-1");
+      const subRun1 = RunId.make("run:sv-sub-1");
+
+      yield* store.apply({
+        id: nextEventId(),
+        type: "thread.created",
+        threadId: classicId,
+        occurredAt: now,
+        payload: makeThreadPayload({ id: classicId }),
+      });
+
+      const applyMessageAndItem = (
+        threadId: ThreadId,
+        runId: RunId,
+        message: OrchestrationV2ConversationMessage,
+        turnItem: OrchestrationV2TurnItem,
+      ) =>
+        Effect.gen(function* () {
+          yield* store.apply({
+            id: nextEventId(),
+            type: "message.updated",
+            threadId,
+            runId,
+            occurredAt: now,
+            payload: message,
+          });
+          yield* store.apply({
+            id: nextEventId(),
+            type: "turn-item.updated",
+            threadId,
+            runId,
+            occurredAt: now,
+            payload: turnItem,
+          });
+        });
+
+      const humanMsgId = MessageId.make("msg:human-1");
+      yield* applyMessageAndItem(
+        classicId,
+        run1,
+        {
+          id: humanMsgId,
+          threadId: classicId,
+          runId: run1,
+          nodeId: null,
+          role: "user",
+          text: "Keep 5-minute polling.",
+          attachments: [],
+          streaming: false,
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          ...baseTurnItem(classicId, run1, 10, "item:human-1"),
+          type: "user_message",
+          messageId: humanMsgId,
+          inputIntent: "turn_start",
+          text: "Keep 5-minute polling.",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+        },
+      );
+
+      yield* store.apply({
+        id: nextEventId(),
+        type: "turn-item.updated",
+        threadId: classicId,
+        runId: run1,
+        occurredAt: now,
+        payload: {
+          ...baseTurnItem(classicId, run1, 20, "item:reason-1"),
+          type: "reasoning",
+          text: "Private chain of thought",
+          streaming: false,
+        },
+      });
+
+      yield* store.apply({
+        id: nextEventId(),
+        type: "turn-item.updated",
+        threadId: classicId,
+        runId: run1,
+        occurredAt: now,
+        payload: {
+          ...baseTurnItem(classicId, run1, 30, "item:cmd-1"),
+          type: "command_execution",
+          input: "echo hello",
+          output: "hello\n",
+          exitCode: 0,
+        },
+      });
+
+      const silentId = MessageId.make(`${SILENT_TRIGGER_MESSAGE_ID_PREFIX}wake-1`);
+      yield* applyMessageAndItem(
+        classicId,
+        run1,
+        {
+          id: silentId,
+          threadId: classicId,
+          runId: run1,
+          nodeId: null,
+          role: "user",
+          text: "Unread inbox wake.",
+          attachments: [],
+          streaming: false,
+          createdBy: "agent",
+          creationSource: "mcp",
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          ...baseTurnItem(classicId, run1, 40, "item:silent-1"),
+          type: "user_message",
+          messageId: silentId,
+          inputIntent: "turn_start",
+          text: "Unread inbox wake.",
+          attachments: [],
+          createdBy: "agent",
+          creationSource: "mcp",
+        },
+      );
+
+      const compactId = MessageId.make(`${WHILE_IDLE_COMPACTION_ID_PREFIX}1`);
+      yield* applyMessageAndItem(
+        classicId,
+        run1,
+        {
+          id: compactId,
+          threadId: classicId,
+          runId: run1,
+          nodeId: null,
+          role: "user",
+          text: "/compact",
+          attachments: [],
+          streaming: false,
+          idleCompaction: "onReturn",
+          createdBy: "system",
+          creationSource: "server",
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          ...baseTurnItem(classicId, run1, 50, "item:compact-1"),
+          type: "user_message",
+          messageId: compactId,
+          inputIntent: "turn_start",
+          text: "/compact",
+          attachments: [],
+          idleCompaction: "onReturn",
+          createdBy: "system",
+          creationSource: "server",
+        },
+      );
+
+      const completionId = MessageId.make("msg:delegated-done-1");
+      yield* applyMessageAndItem(
+        classicId,
+        run1,
+        {
+          id: completionId,
+          threadId: classicId,
+          runId: run1,
+          nodeId: null,
+          role: "user",
+          text: "Delegated task finished.",
+          attachments: [],
+          streaming: false,
+          createdBy: "user",
+          creationSource: "server",
+          delegatedCompletion: {
+            parentRunId: run1,
+            generation: 1,
+            taskIds: [NodeId.make("node:child-1")],
+          },
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          ...baseTurnItem(classicId, run1, 60, "item:completion-1"),
+          type: "user_message",
+          messageId: completionId,
+          inputIntent: "turn_start",
+          text: "Delegated task finished.",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "server",
+        },
+      );
+
+      const asstMsgId = MessageId.make("msg:asst-1");
+      yield* applyMessageAndItem(
+        classicId,
+        run1,
+        {
+          id: asstMsgId,
+          threadId: classicId,
+          runId: run1,
+          nodeId: null,
+          role: "assistant",
+          text: "Understood, keeping 5-minute polling.",
+          attachments: [],
+          streaming: false,
+          createdBy: "agent",
+          creationSource: "provider",
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          ...baseTurnItem(classicId, run1, 70, "item:asst-1"),
+          type: "assistant_message",
+          messageId: asstMsgId,
+          text: "Understood, keeping 5-minute polling.",
+          streaming: false,
+        },
+      );
+
+      const messagesPage = yield* store.getTimelinePage(classicId, {
+        view: "messages",
+        limit: 50,
+      });
+      assert.strictEqual(messagesPage.totalItems, 7);
+      assert.deepStrictEqual(
+        messagesPage.items.map((row) => [row.sourceItemId, row.position]),
+        [
+          [TurnItemId.make("item:human-1"), 0],
+          [TurnItemId.make("item:asst-1"), 6],
+        ],
+      );
+
+      const tracePage = yield* store.getTimelinePage(classicId, {
+        view: "trace",
+        limit: 50,
+      });
+      assert.strictEqual(tracePage.totalItems, 7);
+      assert.deepStrictEqual(
+        tracePage.items.map((row) => row.sourceItemId),
+        [
+          TurnItemId.make("item:human-1"),
+          TurnItemId.make("item:cmd-1"),
+          TurnItemId.make("item:silent-1"),
+          TurnItemId.make("item:compact-1"),
+          TurnItemId.make("item:completion-1"),
+          TurnItemId.make("item:asst-1"),
+        ],
+      );
+
+      yield* store.apply({
+        id: nextEventId(),
+        type: "thread.created",
+        threadId: subagentId,
+        occurredAt: now,
+        payload: makeThreadPayload({
+          id: subagentId,
+          parentThreadId: classicId,
+          relationshipToParent: "subagent",
+          rootThreadId: classicId,
+        }),
+      });
+
+      const openerMsgId = MessageId.make(`${DELEGATED_TASK_MESSAGE_ID_PREFIX}cmd-1`);
+      yield* applyMessageAndItem(
+        subagentId,
+        subRun1,
+        {
+          id: openerMsgId,
+          threadId: subagentId,
+          runId: subRun1,
+          nodeId: null,
+          role: "user",
+          text: "Implement feature X.",
+          attachments: [],
+          streaming: false,
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: classicId,
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          ...baseTurnItem(subagentId, subRun1, 10, "item:sub-opener"),
+          type: "user_message",
+          messageId: openerMsgId,
+          inputIntent: "turn_start",
+          text: "Implement feature X.",
+          attachments: [],
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: classicId,
+        },
+      );
+
+      const subSilentId = MessageId.make(`${SILENT_TRIGGER_MESSAGE_ID_PREFIX}sub-wake`);
+      yield* applyMessageAndItem(
+        subagentId,
+        subRun1,
+        {
+          id: subSilentId,
+          threadId: subagentId,
+          runId: subRun1,
+          nodeId: null,
+          role: "user",
+          text: "Silent wake",
+          attachments: [],
+          streaming: false,
+          createdBy: "agent",
+          creationSource: "mcp",
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          ...baseTurnItem(subagentId, subRun1, 20, "item:sub-silent"),
+          type: "user_message",
+          messageId: subSilentId,
+          inputIntent: "turn_start",
+          text: "Silent wake",
+          attachments: [],
+          createdBy: "agent",
+          creationSource: "mcp",
+        },
+      );
+
+      const subMessages = yield* store.getTimelinePage(subagentId, {
+        view: "messages",
+        limit: 20,
+      });
+      assert.deepStrictEqual(
+        subMessages.items.map((row) => row.sourceItemId),
+        [TurnItemId.make("item:sub-opener")],
+      );
+    }).pipe(Effect.provide(makeProjectionLayer())),
+);
+
+it.effect(
+  "Chat thread keeps published messages view while trace includes tool calls without reasoning",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const chatId = ThreadId.make("thread:sv-chat");
+      const run1 = RunId.make("run:sv-chat-1");
+
+      yield* store.apply({
+        id: nextEventId(),
+        type: "thread.created",
+        threadId: chatId,
+        occurredAt: now,
+        payload: makeThreadPayload({ id: chatId, tags: [CHAT_THREAD_TAG] }),
+      });
+
+      const userMsgId = MessageId.make("msg:chat-user-1");
+      yield* store.apply({
+        id: nextEventId(),
+        type: "turn-item.updated",
+        threadId: chatId,
+        runId: run1,
+        occurredAt: now,
+        payload: {
+          ...baseTurnItem(chatId, run1, 10, "item:chat-user-1"),
+          type: "user_message",
+          messageId: userMsgId,
+          inputIntent: "turn_start",
+          text: "Hello chat",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+        },
+      });
+      yield* store.apply({
+        id: nextEventId(),
+        type: "turn-item.updated",
+        threadId: chatId,
+        runId: run1,
+        occurredAt: now,
+        payload: {
+          ...baseTurnItem(chatId, run1, 20, "item:chat-reason"),
+          type: "reasoning",
+          text: "Secret thinking",
+          streaming: false,
+        },
+      });
+      yield* store.apply({
+        id: nextEventId(),
+        type: "turn-item.updated",
+        threadId: chatId,
+        runId: run1,
+        occurredAt: now,
+        payload: {
+          ...baseTurnItem(chatId, run1, 30, "item:chat-tool"),
+          type: "dynamic_tool",
+          toolName: "chat_reply",
+          input: { text: "Hi there!", after: "m-123" },
+          output: { ok: true },
+        },
+      });
+      const rawAsstId = MessageId.make("msg:raw-private");
+      yield* store.apply({
+        id: nextEventId(),
+        type: "turn-item.updated",
+        threadId: chatId,
+        runId: run1,
+        occurredAt: now,
+        payload: {
+          ...baseTurnItem(chatId, run1, 40, "item:raw-private"),
+          type: "assistant_message",
+          messageId: rawAsstId,
+          text: "Raw internal note",
+          streaming: false,
+        },
+      });
+      const replyMsgId = MessageId.make(`${CHAT_REPLY_MESSAGE_ID_PREFIX}1`);
+      yield* store.apply({
+        id: nextEventId(),
+        type: "turn-item.updated",
+        threadId: chatId,
+        runId: run1,
+        occurredAt: now,
+        payload: {
+          ...baseTurnItem(chatId, run1, 50, `${CHAT_REPLY_TURN_ITEM_ID_PREFIX}1`),
+          type: "assistant_message",
+          messageId: replyMsgId,
+          text: "Hi there!",
+          streaming: false,
+        },
+      });
+
+      const msgPage = yield* store.getTimelinePage(chatId, { view: "messages", limit: 20 });
+      assert.deepStrictEqual(
+        msgPage.items.map((row) => row.sourceItemId),
+        [
+          TurnItemId.make("item:chat-user-1"),
+          TurnItemId.make(`${CHAT_REPLY_TURN_ITEM_ID_PREFIX}1`),
+        ],
+      );
+
+      const tracePage = yield* store.getTimelinePage(chatId, { view: "trace", limit: 20 });
+      assert.deepStrictEqual(
+        tracePage.items.map((row) => row.sourceItemId),
+        [
+          TurnItemId.make("item:chat-user-1"),
+          TurnItemId.make("item:chat-tool"),
+          TurnItemId.make("item:raw-private"),
+          TurnItemId.make(`${CHAT_REPLY_TURN_ITEM_ID_PREFIX}1`),
+        ],
+      );
+    }).pipe(Effect.provide(makeProjectionLayer())),
+);

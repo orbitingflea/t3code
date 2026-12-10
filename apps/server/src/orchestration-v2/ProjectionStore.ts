@@ -116,6 +116,7 @@ import { isSameOrInsideProjectPath, normalizeProjectPathForComparison } from "@t
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import * as ChatProjection from "../fork/chatMode/ChatProjection.ts";
+import * as SessionViewTimeline from "../fork/sessionViews/timelinePage.ts";
 import { runtimeExcludePrunedBindingFragment } from "../fork/workerThreadPrune/sealedWorkerThreads.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
 import {
@@ -586,7 +587,7 @@ export interface ProjectionTimelinePageOptions {
   readonly beforePosition?: number;
   readonly itemId?: TurnItemId;
   readonly attachmentId?: string;
-  readonly view?: "messages" | "activity";
+  readonly view?: "messages" | "trace" | "activity";
   readonly limit: number;
 }
 export interface ProjectionTimelinePage {
@@ -10252,6 +10253,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               readSnapshotTimelineIndex(threadId, false).pipe(Effect.map((index) => index.visible)),
             );
             if (chatPage !== null) return chatPage;
+            const sessionViewPage = yield* SessionViewTimeline.tryTimelinePage(
+              sql,
+              threadId,
+              options,
+              () =>
+                readSnapshotTimelineIndex(threadId, false).pipe(
+                  Effect.map((index) => index.visible),
+                ),
+            );
+            if (sessionViewPage !== null) return sessionViewPage;
             const local =
               options.attachmentId === undefined &&
               Number.isSafeInteger(options.limit) &&

@@ -1,0 +1,282 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { assert, it } from "@effect/vitest";
+import {
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShell,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
+import * as OrchestratorMcpService from "../../mcp/OrchestratorMcpService.ts";
+import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ThreadLaunchService from "../../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
+import * as RemoteDelegation from "../../peer/RemoteDelegation.ts";
+import * as ProjectService from "../../project/ProjectService.ts";
+import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
+import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
+import * as SecretRequests from "../../secrets/SecretRequests.ts";
+import * as ServerSettings from "../../serverSettings.ts";
+import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
+import {
+  classifyTurnItemKind,
+  formatTraceTurnItemText,
+  sessionViewItemMetadata,
+  unwrapProxyToolCall,
+} from "./itemProjection.ts";
+
+const now = DateTime.makeUnsafe("2026-08-04T12:00:00.000Z");
+const projectId = ProjectId.make("project:session-views");
+const instanceId = ProviderInstanceId.make("codex");
+const modelSelection = { instanceId, model: "gpt-5.4" };
+const environmentId = EnvironmentId.make("env:session-views");
+
+const baseTurnItem = (threadId: ThreadId, runId: RunId, ordinal: number, id: string) => ({
+  id: TurnItemId.make(id),
+  threadId,
+  runId,
+  nodeId: null,
+  providerThreadId: null,
+  providerTurnId: null,
+  nativeItemRef: null,
+  parentItemId: null,
+  ordinal,
+  status: "completed" as const,
+  title: null,
+  startedAt: now,
+  completedAt: now,
+  updatedAt: now,
+});
+
+it("unwraps nested proxy tool calls, preserves delegation briefs and heredocs, and formats errors structurally", () => {
+  const longBrief = `Brief line: ${"a".repeat(1_200)}`;
+  const unwrapped = unwrapProxyToolCall("default_api:call_mcp_tool", {
+    ServerName: "t3-code",
+    ToolName: "tool_call",
+    Arguments: JSON.stringify({
+      name: "delegate_task",
+      arguments: {
+        task: longBrief,
+        schedule: { signature: { secret: "top-secret-value" } },
+      },
+    }),
+  });
+  assert.strictEqual(unwrapped.toolName, "delegate_task");
+  assert.strictEqual(unwrapped.proxyName, "default_api:call_mcp_tool");
+  assert.deepStrictEqual(unwrapped.args, {
+    task: longBrief,
+    schedule: { signature: { secret: "[withheld]" } },
+  });
+
+  const threadId = ThreadId.make("thread:sv-unit");
+  const runId = RunId.make("run:sv-unit");
+
+  const okCmd: OrchestrationV2TurnItem = {
+    ...baseTurnItem(threadId, runId, 1, "item:cmd-ok"),
+    type: "command_execution",
+    input: "cli post --after m-1 - <<'MSG'\nFull body payload\nMSG",
+    output: "Mentioned exit code 1 in prose, but command succeeded.",
+    exitCode: 0,
+  };
+  const okCmdText = formatTraceTurnItemText(okCmd, () => null);
+  assert.strictEqual(okCmdText, `$ ${okCmd.input}`);
+  const okCmdMeta = sessionViewItemMetadata(okCmd, undefined, "trace");
+  assert.strictEqual(okCmdMeta.isError, false);
+  assert.strictEqual(okCmdMeta.output, null);
+
+  const failCmd: OrchestrationV2TurnItem = {
+    ...baseTurnItem(threadId, runId, 2, "item:cmd-fail"),
+    type: "command_execution",
+    status: "failed",
+    input: "false",
+    output: "boom error detail",
+    exitCode: 1,
+  };
+  const failCmdText = formatTraceTurnItemText(failCmd, () => null);
+  assert.include(failCmdText ?? "", "[error] exit=1: boom error detail");
+  const failCmdMeta = sessionViewItemMetadata(failCmd, undefined, "trace");
+  assert.strictEqual(failCmdMeta.isError, true);
+  assert.include(failCmdMeta.output ?? "", "exit=1: boom error detail");
+
+  const fileChange: OrchestrationV2TurnItem = {
+    ...baseTurnItem(threadId, runId, 3, "item:fc-1"),
+    type: "file_change",
+    fileName: "src/app.ts",
+    additions: 5,
+    deletions: 2,
+    diffStr: "+very bulky diff content",
+  };
+  assert.strictEqual(
+    formatTraceTurnItemText(fileChange, () => null),
+    "src/app.ts (+5 -2)",
+  );
+
+  const searchItem: OrchestrationV2TurnItem = {
+    ...baseTurnItem(threadId, runId, 4, "item:fs-1"),
+    type: "file_search",
+    pattern: "*.ts",
+    results: [{ fileName: "a.ts", preview: "bulky preview" }],
+  };
+  assert.strictEqual(
+    formatTraceTurnItemText(searchItem, () => null),
+    "file_search(*.ts)",
+  );
+
+  const agentMsg: OrchestrationV2TurnItem = {
+    ...baseTurnItem(threadId, runId, 5, "item:agent-msg"),
+    type: "user_message",
+    messageId: MessageId.make("msg:agent-1"),
+    inputIntent: "turn_start",
+    text: "Run checks.",
+    attachments: [],
+    createdBy: "agent",
+    creationSource: "mcp",
+    senderThreadId: ThreadId.make("thread:parent"),
+  };
+  assert.strictEqual(classifyTurnItemKind(agentMsg), "agent_message");
+});
+
+it.effect(
+  "OrchestratorMcpService.readThread serves trace view with unwrapped tool metadata and omitted outputs",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread:sv-mcp");
+      const runId = RunId.make("run:sv-mcp");
+      const longTask = `Delegate task body ${"z".repeat(800)}`;
+      const toolRow: OrchestrationV2ThreadProjection["visibleTurnItems"][number] = {
+        position: 0,
+        visibility: "local",
+        sourceThreadId: threadId,
+        sourceItemId: TurnItemId.make("item:proxy-1"),
+        item: {
+          ...baseTurnItem(threadId, runId, 1, "item:proxy-1"),
+          type: "dynamic_tool",
+          toolName: "tool_call",
+          input: {
+            name: "delegate_task",
+            arguments: { task: longTask, blob: "x".repeat(800) },
+          },
+          output: { hugeSuccessBlob: "y".repeat(2_000) },
+        },
+      };
+      const projection = {
+        thread: {
+          createdBy: "user" as const,
+          creationSource: "web" as const,
+          id: threadId,
+          projectId,
+          title: `Thread ${threadId}`,
+          providerInstanceId: instanceId,
+          modelSelection,
+          runtimeMode: "full-access" as const,
+          interactionMode: "default" as const,
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          lineage: {
+            parentThreadId: null,
+            relationshipToParent: null,
+            rootThreadId: threadId,
+          },
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+        runs: [],
+        visibleTurnItems: [toolRow],
+        providerTurns: [],
+        runtimeRequests: [],
+        messages: [],
+        contextTransfers: [],
+        subagents: [],
+        updatedAt: now,
+      } as unknown as OrchestrationV2ThreadProjection;
+
+      const serviceLayer = OrchestratorMcpService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              getTimelinePage: () =>
+                Effect.succeed({
+                  items: [toolRow],
+                  totalItems: 1,
+                  hasMore: false,
+                  hasEarlier: false,
+                }),
+              getThreadRecords: () => Effect.succeed(projection),
+              getProjectThreadRecords: () => Effect.succeed(projection),
+              getRunCount: () => Effect.succeed(0),
+              getThreadShell: () =>
+                Effect.succeed(projection.thread as unknown as OrchestrationV2ThreadShell),
+            } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
+            ServerSettings.layerTest(),
+            Layer.mock(ProviderRegistry.ProviderRegistry)({
+              getProviders: Effect.succeed([]),
+            } satisfies Partial<ProviderRegistry.ProviderRegistry["Service"]>),
+            Layer.mock(ProjectService.ProjectService)({}),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+            Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+              list: () => Effect.succeed({ tasks: [] }),
+            } satisfies Partial<ScheduledTaskService.ScheduledTaskService["Service"]>),
+            Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+              list: () => Effect.succeed([]),
+            } satisfies Partial<ProviderAdapterRegistry.ProviderAdapterRegistryV2["Service"]>),
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+            Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+            NodeCrypto.layer,
+          ),
+        ),
+      );
+
+      const scope: McpInvocationContext.McpInvocationScope = {
+        environmentId,
+        requestNamespace: "ns:sv-mcp",
+        thread: {
+          threadId,
+          providerSessionId: "ps:sv-mcp",
+          providerInstanceId: instanceId,
+        },
+        client: undefined,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 1,
+      };
+
+      const result = yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        return yield* service.readThread(scope, {
+          threadId,
+          view: "trace",
+          maxCharsPerItem: 5_000,
+        });
+      }).pipe(Effect.provide(serviceLayer));
+
+      assert.lengthOf(result.items, 1);
+      const item = result.items[0]!;
+      assert.strictEqual(item.kind, "tool_call");
+      assert.strictEqual(item.toolName, "delegate_task");
+      assert.strictEqual(item.proxyName, "tool_call");
+      assert.strictEqual(item.isError, false);
+      assert.strictEqual(item.output, null);
+      assert.include(item.text ?? "", longTask);
+      assert.notInclude(item.text ?? "", "hugeSuccessBlob");
+      const args = item.args as { readonly task: string; readonly blob: string };
+      assert.strictEqual(args.task, longTask);
+      assert.include(args.blob, "... [truncated]");
+    }),
+);

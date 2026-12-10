@@ -42,6 +42,12 @@ import {
   threadSendForkArgs,
   threadSendForkFlags,
 } from "../fork/threadSend/threadSendCli.ts";
+import {
+  buildThreadShowViewOutput,
+  printThreadShowViewText,
+  threadShowForkFlags,
+  usesSessionViewMode,
+} from "../fork/sessionViews/threadShowCli.ts";
 import { unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 
@@ -1216,6 +1222,7 @@ const threadShowCommand = Command.make("show", {
     Flag.withDescription("How many of the latest messages to print."),
     Flag.withDefault(10),
   ),
+  ...threadShowForkFlags,
   json: jsonFlag,
 }).pipe(
   Command.withDescription("Show a thread's state and its latest messages."),
@@ -1225,6 +1232,18 @@ const threadShowCommand = Command.make("show", {
       yield* withThreadTools(
         flags,
         Effect.fn("cli.thread.show")(function* (tools) {
+          if (usesSessionViewMode(flags)) {
+            const output = yield* buildThreadShowViewOutput(tools, {
+              threadId,
+              view: flags.view,
+              all: flags.all,
+              environment: flags.environment,
+              messagesLimit: flags.messages,
+              resolveError: (thread) =>
+                latestRunError(tools, thread).pipe(Effect.orElseSucceed(() => null)),
+            });
+            return yield* flags.json ? printJson(output) : printThreadShowViewText(output);
+          }
           const { thread, messages: latest } = yield* readLatestMessages(
             tools,
             threadId,

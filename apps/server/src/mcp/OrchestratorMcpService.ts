@@ -157,6 +157,10 @@ import {
 } from "./threadAccess.ts";
 import { makeFyiForwarder } from "../fork/threadSend/fyiForwarder.ts";
 import { catchIdleOnlySkipped } from "../fork/threadSend/threadSend.ts";
+import {
+  formatTraceTurnItemText,
+  sessionViewItemMetadata,
+} from "../fork/sessionViews/itemProjection.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
@@ -1383,9 +1387,15 @@ function timelineItem(input: {
   readonly row: OrchestrationV2ThreadProjection["visibleTurnItems"][number];
   readonly maxChars: number;
   readonly textOffset?: number;
+  readonly view?: "messages" | "trace" | "activity";
+  readonly omitArgs?: boolean;
   readonly messagesByThreadId: ReadonlyMap<ThreadId, OrchestrationV2ThreadProjection["messages"]>;
 }): OrchestratorMcpThreadTimelineItem {
-  const itemText = turnItemText(input.row.item);
+  const view = input.view ?? "messages";
+  const itemText =
+    view === "trace"
+      ? formatTraceTurnItemText(input.row.item, turnItemText)
+      : turnItemText(input.row.item);
   const text = itemText === null ? null : withoutWebhookUrlToken(itemText);
   const offset = textPageStart(text, input.textOffset ?? 0);
   const end = textPageEnd(text, offset, input.maxChars);
@@ -1400,6 +1410,8 @@ function timelineItem(input: {
       : input.messagesByThreadId
           .get(input.row.sourceThreadId)
           ?.find((candidate) => candidate.id === messageId);
+  const meta = sessionViewItemMetadata(input.row.item, message, view);
+  const { args, ...restMeta } = meta;
   return {
     position: input.row.position,
     visibility: input.row.visibility,
@@ -1418,6 +1430,8 @@ function timelineItem(input: {
     text: text === null ? null : text.slice(offset, end),
     textTruncated,
     nextTextOffset: textTruncated ? end : null,
+    ...restMeta,
+    ...(input.omitArgs === true || args === undefined ? {} : { args }),
     updatedAt: DateTime.formatIso(input.row.item.updatedAt),
   };
 }
@@ -1444,8 +1458,14 @@ function timelineItemWithin(
   input: Parameters<typeof timelineItem>[0],
   maxBytes: number,
 ): OrchestratorMcpThreadTimelineItem {
+  const compactInput = { ...input, omitArgs: true };
+  const withoutArgs = timelineItem(compactInput);
+  if (jsonBytes(withoutArgs) <= maxBytes) return withoutArgs;
   const longestText = (title: string | null) => {
-    const withText = (maxChars: number) => ({ ...timelineItem({ ...input, maxChars }), title });
+    const withText = (maxChars: number) => ({
+      ...timelineItem({ ...compactInput, maxChars }),
+      title,
+    });
     const chars = longestFitting(2, input.maxChars - 1, (n) => jsonBytes(withText(n)) <= maxBytes);
     return withText(Math.max(chars, 1));
   };
@@ -3953,6 +3973,7 @@ const make = Effect.gen(function* () {
         timeline.items.map((row) => ({
           row,
           maxChars,
+          view,
           messagesByThreadId,
           ...(input.itemId === undefined ? {} : { textOffset: input.textOffset ?? 0 }),
         })),
