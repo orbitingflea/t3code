@@ -4,25 +4,25 @@ import { useNativeFileDrag } from "../../useNativeFileDrag";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { documentChipKindForFileName } from "~/pierre-icons";
 import { isSvgAttachment } from "@t3tools/shared/image";
+<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
 import { USER_TEXT_MARKDOWN } from "../../fork/forkMarkdown";
 import { useRenderedAppearance } from "../../hooks/useTheme";
+=======
+>>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { ReadOnlySourcePreview } from "../files/AttachmentFilePreview";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { readThreadShell } from "~/state/entities";
 import { COMPOSER_CONTEXT_KINDS } from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import { use, type ReactNode } from "react";
-import { FileDiff } from "@pierre/diffs/react";
-import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { lazy, Suspense, use, type ReactNode } from "react";
 import {
   type ChatFileAttachment,
   type ChatImageAttachment,
   isImageAttachment,
   isVideoAttachment,
 } from "../../types";
-import { getRenderablePatch, useDiffThemeName, resolveFileDiffPath } from "../../lib/diffRendering";
-import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
-import ChatMarkdown from "../ChatMarkdown";
 import { EnvironmentContextChip } from "../EnvironmentContextChip";
 import { ThreadContextChip } from "../ThreadContextChip";
 import { ResponseReplyCard } from "./AssistantCitationChip";
@@ -45,8 +45,6 @@ import {
   pullRequestContextDisplayState,
   pullRequestContextKindLabel,
   reviewCommentContextLabel,
-  reviewCommentRangeText,
-  reviewCommentSectionText,
 } from "~/lib/composerContextRecords";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { ContextChip, ContextChipLabel, type ContextChipKind } from "../ContextChip";
@@ -57,15 +55,20 @@ import {
   skillInstructionsOpener,
   skillPopoverDescription,
 } from "./SkillInlineText";
-import { formatWorkspaceRelativePath } from "../../filePathDisplay";
-import {
-  buildReviewCommentRenderablePatch,
-  formatReviewCommentFence,
-  type ReviewCommentContext,
-} from "../../reviewCommentContext";
+import { preloadChunk, trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { userMessageFileLabel } from "./TimelineUserMessageRow.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+const loadUserMessageReviewCommentCard = () => import("./UserMessageReviewCommentCard");
+
+const LazyUserMessageReviewCommentCard = lazy(() =>
+  trackRequiredChunkLoad(loadUserMessageReviewCommentCard),
+);
+
+function preloadUserMessageReviewCommentCard(): void {
+  preloadChunk(loadUserMessageReviewCommentCard);
+}
 
 function UserMessageMentionChip(props: {
   record: Extract<KnownComposerContextRecord, { kind: "mention" }>;
@@ -134,7 +137,7 @@ function UserMessagePullRequestContextChip(props: {
   copyMarkdown: string;
   kind: ContextChipKind;
 }) {
-  const { activeThreadEnvironmentId, openPullRequest } = use(TimelineRowCtx);
+  const { activeThreadEnvironmentId, openPullRequest, threadRef } = use(TimelineRowCtx);
   const messages = useMessages();
   const metadata = props.record.pullRequest;
   if (metadata === undefined) return null;
@@ -142,6 +145,7 @@ function UserMessagePullRequestContextChip(props: {
     <PullRequestChip
       metadata={metadata}
       environmentId={activeThreadEnvironmentId}
+      projectId={threadRef ? readThreadShell(threadRef)?.projectId : undefined}
       label={reviewCommentContextLabel(props.record, messages)}
       kindLabel={pullRequestContextKindLabel(props.record, messages)}
       kind={props.kind}
@@ -288,6 +292,7 @@ interface UserMessageContextRenderContext {
   onExpandVideo: (file: ChatFileAttachment) => void;
   onOpenFile: (file: ChatFileAttachment) => void;
   m: MessageResolver;
+  locale: string | undefined;
 }
 
 function UnavailableUserMessageContextChip(props: UserMessageContextRenderContext) {
@@ -381,7 +386,7 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
           <ImageChipButton
             name={record.name}
             previewUrl={attachment.previewUrl}
-            size={formatAttachmentSize(record.sizeBytes, context.m)}
+            size={formatAttachmentSize(record.sizeBytes, context.m, context.locale)}
             data-markdown-copy={context.copyMarkdown}
             onClick={() => context.onExpandImage(attachment)}
           />
@@ -408,7 +413,7 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
         const size =
           attachment.downloadable === false
             ? context.m(msg("Sending…"))
-            : formatAttachmentSize(record.sizeBytes, context.m);
+            : formatAttachmentSize(record.sizeBytes, context.m, context.locale);
         return (
           <FileChip
             name={label}
@@ -506,24 +511,27 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
             kind={isPullRequest ? PULL_REQUEST_CHIP_KINDS[pullRequestState] : "review-comment"}
             icon={isPullRequest ? <PullRequestGlyph.pullRequest /> : <MessageCircleIcon />}
             label={label}
+            onPreload={preloadUserMessageReviewCommentCard}
           >
-            <UserMessageReviewCommentCard
-              comment={{
-                id: record.contextId,
-                sectionId: record.sectionId,
-                sectionTitle: record.sectionTitle,
-                filePath: record.filePath,
-                startIndex: record.startIndex,
-                endIndex: record.endIndex,
-                rangeLabel: record.rangeLabel,
-                text: record.text,
-                diff: record.diff,
-                ...(record.fenceLanguage !== undefined
-                  ? { fenceLanguage: record.fenceLanguage }
-                  : {}),
-                ...(record.pullRequest !== undefined ? { pullRequest: record.pullRequest } : {}),
-              }}
-            />
+            <Suspense fallback={null}>
+              <LazyUserMessageReviewCommentCard
+                comment={{
+                  id: record.contextId,
+                  sectionId: record.sectionId,
+                  sectionTitle: record.sectionTitle,
+                  filePath: record.filePath,
+                  startIndex: record.startIndex,
+                  endIndex: record.endIndex,
+                  rangeLabel: record.rangeLabel,
+                  text: record.text,
+                  diff: record.diff,
+                  ...(record.fenceLanguage !== undefined
+                    ? { fenceLanguage: record.fenceLanguage }
+                    : {}),
+                  ...(record.pullRequest !== undefined ? { pullRequest: record.pullRequest } : {}),
+                }}
+              />
+            </Suspense>
           </UserMessageContextPopover>
         );
       },
@@ -561,6 +569,7 @@ export function UserMessageContextReferenceChip(props: {
 }) {
   const { resolvedTheme, activeThreadEnvironmentId } = use(TimelineRowCtx);
   const m = useMessages();
+  const locale = useFormattingLocale();
   const copyMarkdown = formatComposerContextReference({
     kind: props.reference.kind,
     contextId: props.reference.contextId as ComposerContextId,
@@ -577,8 +586,10 @@ export function UserMessageContextReferenceChip(props: {
     onExpandVideo: props.onExpandVideo,
     onOpenFile: props.onOpenFile,
     m,
+    locale,
   });
 }
+<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
 
 function UserMessageReviewCommentCard({ comment }: { comment: ReviewCommentContext }) {
   const m = useMessages();
@@ -651,3 +662,5 @@ function UserMessageReviewCommentCard({ comment }: { comment: ReviewCommentConte
     </div>
   );
 }
+=======
+>>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a

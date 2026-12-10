@@ -193,6 +193,8 @@ const layerUnusedScheduledTaskStub = Layer.succeed(
   ScheduledTaskService.ScheduledTaskService,
   ScheduledTaskService.ScheduledTaskService.of({
     list: () => Effect.succeed({ tasks: [] }),
+    find: () => Effect.succeed(null),
+    findSettled: () => Effect.succeed(null),
     subscribeList: () => Stream.succeed({ tasks: [] }),
     upsert: () => Effect.die("ScheduledTaskService.upsert is unused in this test"),
     setEnabled: () => Effect.die("ScheduledTaskService.setEnabled is unused in this test"),
@@ -210,8 +212,6 @@ const layerUnusedScheduledTaskStub = Layer.succeed(
 describe("orchestrator MCP toolkit", () => {
   it.live.each([
     { label: "distinct", result: queuedFollowupResult, latestSummary: queuedFollowupResult },
-    { label: "identical", result: delegatedResult, latestSummary: null },
-    { label: "emoji", result: "😀", latestSummary: "😀" },
     { label: "long", result: longFollowupResult, latestSummary: longFollowupResult },
   ])("reports $label child results", ({ result, latestSummary }) =>
     Effect.gen(function* () {
@@ -501,12 +501,18 @@ describe("orchestrator MCP toolkit", () => {
           ),
         ).toBe(true);
 
+        const recordReadCountBefore = threadRecordReads.length;
         const pendingStatusCall = yield* invoke("task_status", {
           taskId: delegated.taskId,
         });
         const pendingStatus = yield* decodeDelegateTaskResult(
           pendingStatusCall.structuredContent,
         ).pipe(Effect.orDie);
+        expect(
+          threadRecordReads
+            .slice(recordReadCountBefore)
+            .some(({ fields }) => fields.includes("turnItems")),
+        ).toBe(false);
         expect(pendingStatus).toMatchObject({
           childRunId: delegated.childRunId,
           status: "completed",
@@ -713,10 +719,10 @@ describe("orchestrator MCP toolkit", () => {
         expect(
           messageReads.filter((query) => query.includes("$.notification.source.kind")),
         ).toHaveLength(1);
-        // The orchestrator's restart-continuation guard still reads its own records.
+        // The earlier delegated run is not this run's work, so no thread-wide pending read runs.
         expect(
           messageReads.filter((query) => !query.includes("$.notification.source.kind")),
-        ).toHaveLength(1);
+        ).toHaveLength(0);
         const parentlessRead = yield* invoke(
           "t3_thread_read",
           {

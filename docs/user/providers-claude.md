@@ -1,6 +1,15 @@
 # Claude
 
-T3 Code drives your Claude Code installation, login, skills, and plugins. See [provider setup](./install.md#providers) for initial installation.
+T3 Code drives your Claude Code installation, login, skills, and plugins.
+
+## Set up Claude Code
+
+Click **Set up** next to Claude Code on the Welcome page, or open Claude Code in **Settings → Providers**. T3 Code installs Claude Code with Anthropic's installer if it is missing, then starts Claude Code's own sign-in.
+
+- Sign-in happens at claude.ai in your browser. T3 Code never asks for your Claude password.
+- **Another device**: claude.ai shows a code after you sign in. Paste it into T3 Code.
+- **Sign-in method**: Choose **Claude subscription** or **Anthropic Console**.
+- You can still run `claude auth login` yourself, or choose **Do it in a terminal instead**. See [provider setup](./install.md#providers).
 
 ## Multiple accounts and presets
 
@@ -26,6 +35,7 @@ Add a second Claude instance in **Settings → Providers** (or **Add Claude acco
   - **Before the cache expires (beta)**: Automatically sends `/compact` shortly before the cache expires while history is still cached (falls back to **When you return** if missed). **Cache expiry tokens** under the choice sets the minimum thread size (200,000 by default).
   - **Compact when idle**: Does the same as **Before the cache expires (beta)**, and also compacts a thread at 400,000 tokens or more 15 minutes after the last message from you or a bot, or the last answer to a question or approval. Whichever compaction is due first runs, and the idle one can still run after the cache window is missed. A server restart drops a pending wait. If the idle wait ends while the thread is working, it compacts when that turn completes, only if it still has enough tokens and no background work pending. **Idle tokens** and **Idle minutes** under the choice change these values. A Claude provider set to its own mode does not compact when idle.
   - **Never**: Disables idle compaction prompts.
+  - **Scheduled tasks**: A task that continues the same thread sends `/compact` right after its run when its next run comes after the cache expires. **Never** turns this off.
 
 ## Steering, usage limits, and tasks
 

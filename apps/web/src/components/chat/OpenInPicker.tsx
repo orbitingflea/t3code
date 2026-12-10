@@ -143,6 +143,7 @@ const LocalOpenInPicker = memo(function LocalOpenInPicker({
       input: {
         cwd: openInCwd,
         editor,
+        position: {},
         ...(fileManagerAction === "reveal" && editor === "file-manager" ? { reveal: true } : {}),
       },
     });

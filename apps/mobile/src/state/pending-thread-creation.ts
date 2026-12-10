@@ -1,13 +1,9 @@
-import {
-  presentThreadShell,
-  type EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
-import type { LocalThreadMessage } from "../lib/threadActivity";
-import { DEFAULT_PROVIDER_INTERACTION_MODE, DEFAULT_RUNTIME_MODE } from "@t3tools/contracts";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { LocalThreadMessage } from "@t3tools/client-runtime/work-log/thread-feed";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
+import { pendingThreadCreationShell as sharedPendingThreadCreationShell } from "@t3tools/client-runtime/state/thread-outbox";
 import { Atom } from "effect/reactivity";
-import * as DateTime from "effect/DateTime";
 
 import { chatThreadInitialTags } from "../fork/chatMode/chatFeedPresentation";
 import { m, type MessageResolver } from "../i18n/messages";
@@ -171,10 +167,11 @@ export function pendingThreadCreationShell(
   message: QueuedThreadMessage,
   resolve: MessageResolver = m,
 ): EnvironmentThreadShell | null {
-  const creation = message.creation;
-  if (!creation || !message.modelSelection) {
+  const { creation, modelSelection } = message;
+  if (!creation || !modelSelection) {
     return null;
   }
+<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
   const timestamp = DateTime.makeUnsafe(message.createdAt);
   return presentThreadShell(message.environmentId, {
     id: message.threadId,
@@ -217,4 +214,10 @@ export function pendingThreadCreationShell(
     ...chatThreadInitialTags(creation.chat),
     deletedAt: null,
   });
+=======
+  return sharedPendingThreadCreationShell(
+    { ...message, modelSelection, creation },
+    deriveUnsentThreadTitle(message, resolve),
+  );
+>>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
 }

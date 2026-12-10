@@ -8,6 +8,7 @@ import {
   computeComposerCommandMenuPosition,
 } from "~/fork/composerCommandMenuPlacement";
 import { observeResize } from "~/lib/observeResize";
+import { usePortalContainer } from "../ui/portal-container";
 
 /** Mounts the layer one deferred render after `open` turns true, so the keystroke that opened it paints first. */
 export function DeferredComposerCommandMenuLayer({
@@ -26,10 +27,13 @@ export function ComposerCommandMenuLayer(props: {
 }) {
   const { anchor, canOverflowTop = false } = props;
   const [position, setPosition] = useState<ComposerCommandMenuPosition | null>(null);
+  const portalContainer = usePortalContainer();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- positions the menu from the composer's DOM rect, tracking window resize, scroll and ancestor resizes
   useLayoutEffect(() => {
     if (!anchor) return;
+    // A thread pop-out shows the composer in another window than the one running this code.
+    const view = anchor.ownerDocument.defaultView ?? window;
 
     const updatePosition = () => {
       const form = anchor.closest<HTMLElement>('[data-chat-composer-form="true"]');
@@ -38,9 +42,9 @@ export function ComposerCommandMenuLayer(props: {
       );
       const rect = (mainSurface ?? form ?? anchor).getBoundingClientRect();
       const rootFontSizePx =
-        Number.parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 16;
+        Number.parseFloat(view.getComputedStyle(view.document.documentElement).fontSize) || 16;
       const drawerInsetRem = Number.parseFloat(
-        window.getComputedStyle(form ?? anchor).getPropertyValue("--chat-composer-drawer-inset"),
+        view.getComputedStyle(form ?? anchor).getPropertyValue("--chat-composer-drawer-inset"),
       );
       const drawerInset = drawerInsetRem * rootFontSizePx;
       const width = rect.width - drawerInset * 2;
@@ -48,11 +52,24 @@ export function ComposerCommandMenuLayer(props: {
         setPosition(null);
         return;
       }
+<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
       const next = computeComposerCommandMenuPosition({
         form,
         rect,
         rootFontSizePx,
         drawerInset,
+=======
+      const composerOverlap = rootFontSizePx + 1;
+      const spaceAbove = rect.top + composerOverlap;
+      const bottom = view.innerHeight - spaceAbove;
+      const floorHeight = Math.max(96, spaceAbove - 24);
+      const maxHeight = canOverflowTop ? floorHeight : Math.min(floorHeight, view.innerHeight);
+      const next = {
+        // With too little room above, the menu slides down over the composer instead of past the window top.
+        bottom: canOverflowTop ? bottom : Math.min(bottom, view.innerHeight - maxHeight),
+        left: rect.left + drawerInset,
+        maxHeight,
+>>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
         width,
         canOverflowTop,
       });
@@ -62,8 +79,8 @@ export function ComposerCommandMenuLayer(props: {
     };
 
     updatePosition();
-    window.addEventListener("resize", updatePosition);
-    window.addEventListener("scroll", updatePosition, true);
+    view.addEventListener("resize", updatePosition);
+    view.addEventListener("scroll", updatePosition, true);
 
     const observed: Element[] = [anchor, ...composerCommandMenuExtraObservedElements(anchor)];
     for (let element = anchor.parentElement; element; element = element.parentElement) {
@@ -73,22 +90,23 @@ export function ComposerCommandMenuLayer(props: {
 
     return () => {
       stopObserving();
-      window.removeEventListener("resize", updatePosition);
-      window.removeEventListener("scroll", updatePosition, true);
+      view.removeEventListener("resize", updatePosition);
+      view.removeEventListener("scroll", updatePosition, true);
     };
   }, [anchor, canOverflowTop]);
 
   if (!anchor || !position) return null;
 
   return createPortal(
+    // An open modal (such as a sheet at z-(--z-sheet)) marks the page aria-hidden; hide with it so z-50 can't paint over.
     <div
-      className="pointer-events-auto fixed z-50 flex flex-col"
+      className="pointer-events-auto fixed z-50 flex flex-col aria-hidden:hidden"
       data-composer-drawer-layer="true"
       data-composer-drawer-placement={position.placement}
       style={composerCommandMenuLayerStyle(position)}
     >
       {props.children}
     </div>,
-    document.body,
+    portalContainer ?? document.body,
   );
 }

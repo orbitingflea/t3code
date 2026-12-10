@@ -38,6 +38,8 @@ import {
 } from "./MarkdownFileLink.logic";
 import { reportMarkdownActionFailure } from "./markdownActionFailure";
 import { WorkspaceEntryTooltip } from "./WorkspaceEntryIcon";
+import { focusedClipboard } from "../../threadPopoutStore";
+import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 
 interface MarkdownFileLinkProps {
   environmentId: EnvironmentId | null;
@@ -49,7 +51,12 @@ interface MarkdownFileLinkProps {
   panelPath: string | null;
   line?: number | undefined;
   label: string;
+<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
   labelPrefix?: string | undefined;
+=======
+  /** Whether read aloud says this chip's file, rather than passing over it. */
+  spoken: boolean;
+>>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
   copyMarkdown: string;
   theme: "light" | "dark";
   threadRef?: ScopedThreadRef | undefined;
@@ -82,7 +89,11 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   panelPath,
   line,
   label,
+<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
   labelPrefix,
+=======
+  spoken,
+>>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
   copyMarkdown,
   theme,
   threadRef,
@@ -229,27 +240,18 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   const handleCopy = (resolveValue: () => Promise<string>, title: string) => {
     const failureTitle =
       title === "Relative path" ? gt`Failed to copy relative path` : gt`Failed to copy full path`;
-    if (typeof window === "undefined" || !navigator.clipboard?.writeText) {
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: failureTitle,
-          description: gt`Clipboard API unavailable.`,
-        }),
-      );
-      return;
-    }
-
     const value = resolveValue().then((text) => formatFilePathForClipboard(text, targetPath));
     // Start the write before workspace lookup finishes so Safari retains the user gesture.
-    const write =
-      typeof navigator.clipboard.write === "function" && typeof ClipboardItem !== "undefined"
-        ? navigator.clipboard.write([
+    const write = !focusedClipboard()?.writeText
+      ? // Plain http has no async clipboard; the helper falls back to a copy command.
+        value.then((text) => writeTextToClipboard(text))
+      : typeof focusedClipboard().write === "function" && typeof ClipboardItem !== "undefined"
+        ? focusedClipboard().write([
             new ClipboardItem({
               "text/plain": value.then((text) => new Blob([text], { type: "text/plain" })),
             }),
           ])
-        : value.then((text) => navigator.clipboard.writeText(text));
+        : value.then((text) => focusedClipboard().writeText(text));
     void Promise.all([write, value]).catch((error) => {
       reportMarkdownActionFailure(
         { operation: "copy-file-path", target: targetPath, copyTarget: title },
@@ -367,7 +369,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   const sharedTooltip = useSharedTooltip({
     render: () => tooltipContent,
     contentKey: `${iconPath}\u0000${targetPath}`,
-    variant: "code",
+    variant: "path",
   });
   const chipLabel =
     labelPrefix === undefined ? label : <FileLinkPathLabel prefix={labelPrefix} label={label} />;
@@ -390,6 +392,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       aria-label={labelPrefix === undefined ? undefined : `${labelPrefix}${label}`}
       className={MARKDOWN_FILE_LINK_CLASS_NAME}
       data-markdown-copy={copyMarkdown}
+      data-spoken-file={spoken ? "" : undefined}
       onClick={(event) => {
         if (leavesFileChipClickToBrowser(href, event)) return;
         event.preventDefault();
@@ -431,6 +434,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       aria-haspopup="menu"
       className={cn(MARKDOWN_FILE_LINK_CLASS_NAME, "select-text")}
       data-markdown-copy={copyMarkdown}
+      data-spoken-file={spoken ? "" : undefined}
       onClick={handleContextMenu}
       onContextMenu={handleContextMenu}
       onKeyDown={openContextMenuFromKeyboard}
@@ -451,7 +455,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
     <SharedTooltipTrigger
       render={chip}
       label={tooltipContent}
-      variant="code"
+      variant="path"
       className="pointer-events-auto"
     />
   );
@@ -470,7 +474,11 @@ function areMarkdownFileLinkPropsEqual(
     previous.panelPath === next.panelPath &&
     previous.line === next.line &&
     previous.label === next.label &&
+<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
     previous.labelPrefix === next.labelPrefix &&
+=======
+    previous.spoken === next.spoken &&
+>>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
     previous.copyMarkdown === next.copyMarkdown &&
     previous.theme === next.theme &&
     previous.threadRef === next.threadRef &&

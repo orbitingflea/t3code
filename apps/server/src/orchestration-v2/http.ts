@@ -1,9 +1,14 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   AuthOrchestrationReadScope,
   EnvironmentHttpApi,
+  OrchestrationV2ThreadBoundedSnapshot,
   type OrchestrationProjectShell,
 } from "@t3tools/contracts";
+import { dedupeHistoryPageBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -21,6 +26,7 @@ import {
 } from "../auth/http.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { traceLocalHandlerWork } from "../cloud/traceRelayRequest.ts";
+import { matchesIfNoneMatch } from "../httpConditional.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import {
@@ -30,6 +36,7 @@ import {
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
   THREAD_HISTORY_PAGE_POLICY,
   OLDER_THREAD_USER_TURN_LIMIT,
+  type DeferredWorkMode,
 } from "./threadHistoryPaging.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -40,13 +47,21 @@ import {
 } from "./ShellStream.ts";
 import { encodeThreadSnapshotBody } from "./threadSnapshotBody.ts";
 import { boundedSnapshotResponseFields } from "./ThreadStream.ts";
+<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
 import { projectThreadProjectionForWire } from "./WireProjection.ts";
 import * as ChatHistory from "../fork/chatMode/ChatHistory.ts";
+=======
+import { compactHistoryPageForWire, projectThreadProjectionForWire } from "./WireProjection.ts";
+>>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
 
 const isInvalidThreadHistoryCursorError = Schema.is(InvalidThreadHistoryCursorError);
 
 const isThreadTranscriptTooLargeError = Schema.is(
   ThreadManagementService.ThreadTranscriptTooLargeError,
+);
+
+const encodeBoundedThreadSnapshotJson = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadBoundedSnapshot)),
 );
 
 function isThreadNotFound(error: unknown): boolean {
@@ -67,6 +82,7 @@ export const layer = HttpApiBuilder.group(
     const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
     const projectStore = yield* ProjectStore.ProjectStoreV2;
     const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
+    const digest = yield* Digest.Digest;
 
     const enrichProjectShells = Effect.fn("http.orchestration.enrichProjectShells")(
       (projects: ReadonlyArray<OrchestrationProjectShell>) =>
@@ -89,6 +105,8 @@ export const layer = HttpApiBuilder.group(
         readonly omitIdleSubagents: boolean;
         readonly omitIdleSubagentParents: boolean;
         readonly omitOlderSettled: boolean;
+        readonly compactShell: boolean;
+        readonly compactIds: boolean;
       }) {
         const { snapshot } = yield* loadSubscriberShellSnapshot({
           sql,
@@ -103,7 +121,13 @@ export const layer = HttpApiBuilder.group(
           options,
         });
         const projects = yield* enrichProjectShells(snapshot.projects);
-        return { ...snapshot, projects, projectIdentities: projectIdentitiesDigest(projects) };
+        return {
+          ...snapshot,
+          projects,
+          projectIdentities: projectIdentitiesDigest(projects),
+          ...(options.compactShell ? { compactShell: true as const } : {}),
+          ...(options.compactIds ? { idTable: true as const } : {}),
+        };
       },
     );
 
@@ -113,6 +137,8 @@ export const layer = HttpApiBuilder.group(
       readonly omitIdleSubagentParents?: string;
       readonly omitOlderSettled?: string;
       readonly resumeFrom?: string;
+      readonly compactShell?: string;
+      readonly compactIds?: string;
     }) => {
       const resumeFrom = query.resumeFrom === undefined ? Number.NaN : Number(query.resumeFrom);
       return loadShellUnlessResumable({
@@ -122,6 +148,8 @@ export const layer = HttpApiBuilder.group(
           omitIdleSubagents: query.omitIdleSubagents === "1",
           omitIdleSubagentParents: query.omitIdleSubagentParents === "1",
           omitOlderSettled: query.omitOlderSettled === "1",
+          compactShell: query.compactShell === "1",
+          compactIds: query.compactIds === "1",
         }),
       });
     });
@@ -158,12 +186,14 @@ export const layer = HttpApiBuilder.group(
         anchorThreadId?: Parameters<
           typeof threadManagement.getThreadSnapshotWindow
         >[1]["anchorThreadId"],
-        deferWork = false,
+        deferWork: boolean | DeferredWorkMode = false,
+        pruneOffWindowMessages = false,
       ) {
         return yield* threadManagement
           .getThreadSnapshotWindow(threadId, {
             rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
             deferWork,
+            pruneOffWindowMessages,
             userTurnLimit:
               anchorItemId === undefined
                 ? THREAD_HISTORY_PAGE_POLICY.maxUserTurns
@@ -192,7 +222,7 @@ export const layer = HttpApiBuilder.group(
       .handle(
         "shellSnapshot",
         Effect.fn("environment.orchestration.shellSnapshot")(function* (args) {
-          yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
           return yield* answerShellSnapshot(args.query).pipe(
             traceLocalHandlerWork,
@@ -205,7 +235,7 @@ export const layer = HttpApiBuilder.group(
       .handle(
         "threadSnapshot",
         Effect.fn("environment.orchestration.threadSnapshot")(function* (args) {
-          yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
           const body = yield* loadThreadSnapshot(
             args.params.threadId,
@@ -230,7 +260,7 @@ export const layer = HttpApiBuilder.group(
       .handle(
         "threadTranscript",
         Effect.fn("environment.orchestration.threadTranscript")(function* (args) {
-          yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
           return yield* threadManagement.getThreadTranscript(args.params.threadId).pipe(
             Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, environment),
@@ -255,34 +285,68 @@ export const layer = HttpApiBuilder.group(
       .handle(
         "threadBoundedSnapshot",
         Effect.fn("environment.orchestration.threadBoundedSnapshot")(function* (args) {
-          yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          const deferWork = args.query.deferWork === "1";
+          const compactTurnItems = args.query.compactTurnItems === "1";
+          const dedupeBodies = args.query.dedupeBodies === "1";
+          const compactIds = args.query.compactIds === "1";
+          const compactItemBodies = args.query.compactItemBodies === "1";
+          const pruneOffWindowMessages = args.query.pruneOffWindowMessages === "1";
           const snapshot = yield* loadThreadSnapshotWindow(
             args.params.threadId,
             undefined,
             undefined,
-            args.query.deferWork === "1",
+            deferWork ? (args.query.deferTurns === "1" ? "turn" : true) : false,
+            pruneOffWindowMessages,
           ).pipe(traceLocalHandlerWork);
           const bounded = buildBoundedThreadProjection({
             projection: snapshot.projection,
             snapshotSequence: snapshot.snapshotSequence,
+<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
             window: ChatHistory.chatWindow(snapshot),
+=======
+            pruneOffWindowMessages,
+>>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
           });
-          return {
+          const payload = {
             snapshotSequence: snapshot.snapshotSequence,
             ...boundedSnapshotResponseFields({
               bounded,
-              compactTurnItems: args.query.compactTurnItems === "1",
-              dedupeBodies: args.query.dedupeBodies === "1",
-              compactIds: args.query.compactIds === "1",
+              compactTurnItems,
+              dedupeBodies,
+              compactIds,
+              compactItemBodies,
             }),
           };
+          const json = yield* encodeBoundedThreadSnapshotJson(payload).pipe(
+            Effect.catch((cause) => Effect.die(new HttpApiSchemaError({ kind: "Body", cause }))),
+          );
+          const hash = yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(json));
+          const etag = `W/"tbs-${hash.slice(0, 32)}"`;
+          if (matchesIfNoneMatch(args.request.headers["if-none-match"], etag)) {
+            return HttpServerResponse.empty({
+              status: 304,
+              headers: {
+                etag,
+                "cache-control": "private, no-cache",
+                vary: "Accept-Encoding",
+              },
+            });
+          }
+          return HttpServerResponse.text(json, {
+            contentType: "application/json",
+            headers: {
+              etag,
+              "cache-control": "private, no-cache",
+            },
+          });
         }),
       )
       .handle(
         "threadHistoryPage",
         Effect.fn("environment.orchestration.threadHistoryPage")(function* (args) {
-          yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
           const decoded = Result.try(() => decodeThreadHistoryCursor(args.query.cursor));
           if (Result.isFailure(decoded)) {
@@ -291,24 +355,37 @@ export const layer = HttpApiBuilder.group(
               return yield* failEnvironmentInvalidRequest("invalid_history_cursor");
             return yield* failEnvironmentInternal("orchestration_thread_history_failed", cause);
           }
+          const conversationOnly = args.query.view === "conversation";
+          const deferTurns =
+            !conversationOnly && args.query.deferWork === "1" && args.query.deferTurns === "1";
           return yield* threadManagement
             .getThreadHistoryPage(
               args.params.threadId,
               args.query.cursor,
               args.query.throughEntryId,
-              args.query.view === "conversation",
+              conversationOnly,
               args.query.view === "work"
                 ? "work"
                 : args.query.detach === "1"
-                  ? "detached"
-                  : args.query.deferWork === "1"
-                    ? "deferred"
-                    : undefined,
+                  ? deferTurns
+                    ? "detached-turns"
+                    : "detached"
+                  : deferTurns
+                    ? "deferred-turns"
+                    : args.query.deferWork === "1"
+                      ? "deferred"
+                      : undefined,
             )
             .pipe(
-              Effect.map((page) =>
-                args.query.compactIds === "1" ? { ...page, idTable: true as const } : page,
-              ),
+              Effect.map((page) => {
+                const compacted =
+                  args.query.compactItemBodies === "1" ? compactHistoryPageForWire(page) : page;
+                const deduped =
+                  args.query.dedupeBodies === "1" ? dedupeHistoryPageBodies(compacted) : compacted;
+                return args.query.compactIds === "1"
+                  ? { ...deduped, idTable: true as const }
+                  : deduped;
+              }),
               traceLocalHandlerWork,
               Effect.catch(
                 Effect.fnUntraced(function* (cause) {
@@ -324,4 +401,4 @@ export const layer = HttpApiBuilder.group(
         }),
       );
   }),
-);
+).pipe(Layer.provide(NodeCrypto.layerDigest));

@@ -26,9 +26,11 @@ import {
   getNewProjectPublishTargets,
   getNewProjectRepository,
   githubIncompleteOwnerRepositoryMessage,
+  isMissingCloneParentBrowseFailure,
   defaultHostCloneUrl,
   normalizePastedCloneUrl,
   parseAddProjectRemoteSource,
+  resolveAddProjectEnvironment,
   resolveAddProjectPath,
   sortAddProjectProviderSources,
   type OfferedSourceControlProviders,
@@ -109,12 +111,16 @@ import {
   useRemoteEnvironmentRuntime,
   useSavedRemoteConnections,
 } from "../../state/use-remote-environment-registry";
+<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
 import {
   chooserDraftKey,
   isMissingCloneParentBrowseFailure,
   resolveAddProjectEnvironment,
 } from "./AddProjectScreen.logic";
 import { applyChooserClassicThread } from "../../fork/chatMode/classicDraftStore";
+=======
+import { chooserDraftKey } from "./AddProjectScreen.logic";
+>>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
 import { readNewTaskFlowState } from "../threads/new-task-flow-state";
 import {
   createNewTaskDraft,
@@ -136,13 +142,31 @@ interface EnvironmentOption {
   readonly connectionErrorTraceId: string | null;
   readonly ghqCloneLayout: boolean;
   readonly offeredSourceControlProviders: OfferedSourceControlProviders | undefined;
+  readonly isPinned: boolean;
 }
+
+const environmentBaseOrder = Order.mapInput(
+  Order.Struct({
+    label: Order.String,
+    environmentId: Order.String,
+  }),
+  (environment: EnvironmentOption) => ({
+    label: environment.label,
+    environmentId: String(environment.environmentId),
+  }),
+);
 
 const environmentOptionOrder = Order.mapInput(
   Order.Struct({
+    pinnedRank: Order.Number,
     label: Order.String,
+    environmentId: Order.String,
   }),
-  (environment: EnvironmentOption) => ({ label: environment.label }),
+  (environment: EnvironmentOption) => ({
+    pinnedRank: environment.isPinned ? 0 : 1,
+    label: environment.label,
+    environmentId: String(environment.environmentId),
+  }),
 );
 
 function platformFromOs(os: string | null | undefined): string {
@@ -486,6 +510,7 @@ function useEnvironmentOptions(
         connectionErrorTraceId: runtime?.connectionErrorTraceId ?? null,
         ghqCloneLayout: config?.settings.ghqCloneLayout === true,
         offeredSourceControlProviders: config?.settings.offeredSourceControlProviders,
+        isPinned: runtime?.isPinned ?? false,
       };
     });
     return Arr.sort(
@@ -513,9 +538,12 @@ function useSelectedEnvironment(requestedEnvironmentId: EnvironmentId | null): {
   const environmentOptions = useEnvironmentOptions(selectedEnvironmentId);
   const selectedEnvironment =
     environmentOptions.find((environment) => environment.environmentId === selectedEnvironmentId) ??
-    environmentOptions.find((environment) =>
-      canCreateProjectInEnvironment(environment.connectionState),
-    ) ??
+    Arr.sort(
+      environmentOptions.filter((environment) =>
+        canCreateProjectInEnvironment(environment.connectionState),
+      ),
+      environmentBaseOrder,
+    )[0] ??
     null;
 
   return {
@@ -1620,6 +1648,8 @@ export function AddProjectDestinationScreen(props: {
   readonly repositoryName?: string | string[];
   readonly prompt?: string | string[];
   readonly handoff?: (ScopedThreadRef & { readonly turnItemId?: TurnItemId }) | undefined;
+  /** Folder below the repository root the cloned project opens at. */
+  readonly subdirectory?: string;
 }) {
   const openNewTaskDraft = useOpenNewTaskDraft();
   const startHandoff = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
@@ -1734,6 +1764,7 @@ export function AddProjectDestinationScreen(props: {
         createdAt: new Date().toISOString(),
         remoteUrl,
         destinationPath: resolved.path,
+        ...(props.subdirectory ? { subdirectory: props.subdirectory } : {}),
       },
     });
     if (AsyncResult.isFailure(startResult)) {

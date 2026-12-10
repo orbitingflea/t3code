@@ -189,16 +189,6 @@ const threadRef: ScopedThreadRef = {
 };
 const container = { width: 1200, height: 800 };
 const placement = { x: 908, y: 0, right: 12, width: 280, height: 400 } as const;
-const linkedPullRequest: ThreadPullRequestLink = {
-  host: "github.com",
-  repository: "pingdotgg/t3code",
-  number: 27513,
-  url: "https://github.com/pingdotgg/t3code/pull/27513",
-  source: "manual",
-  linkedAt: "2026-10-30T00:00:00.000Z",
-  snapshot: null,
-  stack: null,
-};
 
 function setup(input: {
   workspaceRoot: string;
@@ -207,6 +197,7 @@ function setup(input: {
   configLoaded?: boolean;
   hasServerThread?: boolean;
   repo?: { currentBranch: string; refs: readonly VcsRef[] };
+  workingTree?: { insertions: number; deletions: number };
   draftId?: DraftId;
   threadDetailsItems?: Record<string, boolean>;
 }) {
@@ -222,8 +213,13 @@ function setup(input: {
           hasPrimaryRemote: true,
           isDefaultRef: false,
           refName: input.repo.currentBranch,
-          hasWorkingTreeChanges: false,
-          workingTree: { rootPath: input.workspaceRoot, files: [], insertions: 0, deletions: 0 },
+          hasWorkingTreeChanges: input.workingTree !== undefined,
+          workingTree: {
+            rootPath: input.workspaceRoot,
+            files: [],
+            insertions: input.workingTree?.insertions ?? 0,
+            deletions: input.workingTree?.deletions ?? 0,
+          },
           hasUpstream: false,
           aheadCount: 0,
           behindCount: 0,
@@ -303,7 +299,6 @@ function Panel({
         lane: { padding: 48, minChatWidth: 640 },
         layout: resolveChatCanvasLayout({ container, preview: null }),
         previewKey: null,
-        registerTimeline: noop,
         measureDetailsCard: noop,
         detailsCardTopInset: 0,
         preferredDetailsCard: placement,
@@ -357,6 +352,7 @@ function Panel({
   );
 }
 
+<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
 it("offers no git controls in a No project thread, but shows its linked pull request", async () => {
   using fixture = setup({
     workspaceRoot: SCRATCH_ROOT,
@@ -440,6 +436,8 @@ it("lists the t3.json actions on disk when the actions menu opens again after th
   await expect.element(page.getByRole("menuitem", { name: /Dev 4200/ })).toBeVisible();
 });
 
+=======
+>>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
 it("updates the draft base branch instead of checking out a previous worktree when forceNewWorktree is set", async () => {
   const worktreePath = "/work/repo/.t3/worktrees/prev";
   const draftId = DraftId.make("multi-model-draft");
@@ -492,4 +490,21 @@ it("updates the draft base branch instead of checking out a previous worktree wh
     worktreePath: null,
     envMode: "worktree",
   });
+});
+
+it("names the Changes row's line counts in words for screen readers", async () => {
+  using fixture = setup({
+    workspaceRoot: "/work/repo",
+    folder: "/work/repo",
+    repo: {
+      currentBranch: "feature",
+      refs: [{ name: "feature", current: true, isDefault: false, worktreePath: "/work/repo" }],
+    },
+    workingTree: { insertions: 84, deletions: 2 },
+  });
+
+  await using _screen = await render(<Panel fixture={fixture} isGitRepo />);
+
+  const changes = page.getByRole("button", { name: /^Changes/ });
+  await expect.element(changes).toHaveAccessibleName(/84 additions, 2 deletions/);
 });

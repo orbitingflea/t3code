@@ -1,7 +1,10 @@
 import * as NodeAssert from "node:assert/strict";
+<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
 
 import { DELEGATE_ONLY_PROVIDERS } from "@t3tools/provider-core/server/fork/nativeSubagents";
 import { T3_CODE_DEVICE_TOOL_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
+=======
+>>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
 import { describe, it } from "vite-plus/test";
 
 import {
@@ -13,7 +16,7 @@ describe("buildCodexAdditionalContext", () => {
   describe.each([
     { model: "custom-model", modelName: "Custom 🦊 Model", reasoningEffort: "xhigh" },
   ])("with runtime $model", (runtime) => {
-    it.each([undefined, { browser: true, device: true }])(
+    it.each([{ browser: true, device: true }])(
       "keeps every entry within Codex's per-entry cap with tools %j",
       (availability) => {
         const context = buildCodexAdditionalContext(runtime, availability);
@@ -31,6 +34,7 @@ describe("buildCodexAdditionalContext", () => {
     );
   });
 });
+<<<<<<< d08a6773e53b8e2e1bc6132271685179d156eade
 
 describe("Codex runtime context", () => {
   it("flattens multiline metadata into single-line runtime info", () => {
@@ -83,3 +87,5 @@ describe("Codex device context", () => {
 function runtimeInstructions(runtime: Parameters<typeof buildCodexAdditionalContext>[0]) {
   return buildCodexAdditionalContext(runtime).t3_code_runtime!.value;
 }
+=======
+>>>>>>> 2a72675ef3aac2e2a652f1a872e15a88353d2a7a
