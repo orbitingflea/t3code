@@ -5,6 +5,7 @@ import {
   CHAT_REPLY_TURN_ITEM_ID_PREFIX,
   CHAT_THREAD_TAG,
   DELEGATED_TASK_MESSAGE_ID_PREFIX,
+  EnvironmentId,
   EventId,
   MessageId,
   ProjectId,
@@ -49,9 +50,11 @@ const makeThread = (input: {
   readonly parentThreadId?: ThreadId | null;
   readonly relationshipToParent?: "fork" | "subagent" | null;
   readonly rootThreadId?: ThreadId;
+  readonly createdBy?: "user" | "agent";
+  readonly delegatedFrom?: OrchestrationV2AppThread["delegatedFrom"];
 }): OrchestrationV2AppThread => ({
-  createdBy: "user",
-  creationSource: "web",
+  createdBy: input.createdBy ?? "user",
+  creationSource: input.createdBy === "agent" ? "mcp" : "web",
   id: input.id,
   projectId,
   title: `Thread ${input.id}`,
@@ -68,6 +71,7 @@ const makeThread = (input: {
     rootThreadId: input.rootThreadId ?? input.id,
   },
   forkedFrom: null,
+  ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
   ...(input.tags === undefined ? {} : { tags: input.tags }),
   createdAt: now,
   updatedAt: now,
@@ -391,3 +395,85 @@ it("caps long root conversations while preserving initial opener and latest mess
   assert.include(block!, "earlier message(s) omitted");
   assert.notInclude(block!, "MIDDLE_1");
 });
+
+it.effect(
+  "preserves remote delegated child opener in messages view and forwards embedded root context to local grandchildren",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const remoteChildId = ThreadId.make("thread:rc-remote-child");
+      const localGrandchildId = ThreadId.make("thread:rc-remote-grandchild");
+      const run1 = RunId.make("run:rc-remote-1");
+
+      const remoteChild = makeThread({
+        id: remoteChildId,
+        createdBy: "agent",
+        delegatedFrom: {
+          environmentId: EnvironmentId.make("env:origin-a"),
+          threadId: ThreadId.make("thread:origin-parent"),
+          title: "Origin Parent",
+        },
+      });
+      const localGrandchild = makeThread({
+        id: localGrandchildId,
+        createdBy: "agent",
+        parentThreadId: remoteChildId,
+        relationshipToParent: "subagent",
+        rootThreadId: remoteChildId,
+      });
+
+      for (const thread of [remoteChild, localGrandchild]) {
+        yield* store.apply({
+          id: nextEventId(),
+          type: "thread.created",
+          threadId: thread.id,
+          occurredAt: now,
+          payload: thread,
+        });
+      }
+
+      const originRootBlock = formatRootConversationBlock(ThreadId.make("thread:origin-human"), [
+        { role: "user", text: "Origin machine boundary: keep API stable." },
+      ])!;
+      yield* store.apply({
+        id: nextEventId(),
+        type: "turn-item.updated",
+        threadId: remoteChildId,
+        runId: run1,
+        occurredAt: now,
+        payload: {
+          ...baseTurnItem(remoteChildId, run1, 10, "item:rc-remote-opener"),
+          type: "user_message",
+          messageId: MessageId.make("msg:rc-remote-opener"),
+          inputIntent: "turn_start",
+          text: `Implement remote slice.\n\n${originRootBlock}`,
+          attachments: [],
+          createdBy: "agent",
+          creationSource: "mcp",
+        },
+      });
+      yield* store.apply({
+        id: nextEventId(),
+        type: "turn-item.updated",
+        threadId: remoteChildId,
+        runId: run1,
+        occurredAt: now,
+        payload: {
+          ...baseTurnItem(remoteChildId, run1, 20, "item:rc-remote-reply"),
+          type: "assistant_message",
+          messageId: MessageId.make("msg:rc-remote-reply"),
+          text: "Remote work done.",
+          streaming: false,
+        },
+      });
+
+      const page = yield* store.getTimelinePage(remoteChildId, { view: "messages", limit: 10 });
+      assert.deepEqual(
+        page.items.map((row) => row.item.type),
+        ["user_message", "assistant_message"],
+      );
+
+      const grandchildBlock = yield* buildDelegatedRootContextBlock(store, localGrandchild);
+      assert.strictEqual(grandchildBlock, originRootBlock);
+    }).pipe(Effect.provide(makeProjectionLayer())),
+);

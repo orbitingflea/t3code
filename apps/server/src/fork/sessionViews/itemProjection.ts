@@ -43,10 +43,10 @@ function parseJsonObjectOrKeep(value: unknown): unknown {
 }
 
 function bareToolName(name: string): string {
-  const colonIndex = name.lastIndexOf(":");
-  const afterColon = colonIndex >= 0 ? name.slice(colonIndex + 1) : name;
-  const mcpMatch = /^mcp__[^_]+__(.+)$/u.exec(afterColon);
-  return mcpMatch?.[1] ?? afterColon;
+  const mcpMatch = /^(?:[^:/.]+[:/.])*mcp__.+__(.+)$/u.exec(name);
+  if (mcpMatch?.[1] !== undefined) return mcpMatch[1];
+  const sepIndex = Math.max(name.lastIndexOf(":"), name.lastIndexOf("/"), name.lastIndexOf("."));
+  return sepIndex >= 0 ? name.slice(sepIndex + 1) : name;
 }
 
 function redactSecrets(value: unknown, depth = 0): unknown {

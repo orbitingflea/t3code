@@ -1,5 +1,6 @@
 import {
   isChatThread,
+  isDelegatedAppThread,
   isDelegatedTaskMessageId,
   isSilentTriggerMessageId,
   idleCompactionOf,
@@ -40,10 +41,11 @@ const decodeConversationMessage = Schema.decodeUnknownEffect(
 );
 const decodeThreadMeta = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
-    OrchestrationV2AppThreadJson.mapFields(({ id, tags, lineage, deletedAt }) => ({
+    OrchestrationV2AppThreadJson.mapFields(({ id, tags, lineage, delegatedFrom, deletedAt }) => ({
       id,
       tags,
       lineage,
+      delegatedFrom,
       deletedAt,
     })),
   ),
@@ -382,7 +384,7 @@ export const tryTimelinePage = Effect.fn("SessionViews.tryTimelinePage")(functio
   if (isChatThread(thread)) return null;
 
   const visibleRows = yield* readVisible();
-  const isSubagent = thread.lineage.relationshipToParent === "subagent";
+  const isSubagent = isDelegatedAppThread(thread);
   const initialOpenerItemId = isSubagent
     ? yield* findSubagentInitialOpenerItemId(sql, threadId)
     : null;

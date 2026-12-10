@@ -280,3 +280,15 @@ it.effect(
       assert.include(args.blob, "... [truncated]");
     }),
 );
+
+it("unwraps dot, slash, and underscored MCP proxy tool prefixes", () => {
+  for (const rawName of ["t3-code.tool_call", "t3-code/tool_call", "mcp__t3_code__tool_call"]) {
+    const unwrapped = unwrapProxyToolCall(rawName, {
+      name: "delegate_task",
+      arguments: { task: "Keep full brief" },
+    });
+    assert.strictEqual(unwrapped.toolName, "delegate_task");
+    assert.strictEqual(unwrapped.proxyName, rawName);
+    assert.deepEqual(unwrapped.args, { task: "Keep full brief" });
+  }
+});

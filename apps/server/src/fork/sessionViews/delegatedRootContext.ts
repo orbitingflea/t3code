@@ -22,6 +22,16 @@ const PRIVATE_ASSISTANT_SURFACE_TAGS = new Set([
   "external-chat",
 ]);
 const PRIVATE_ASSISTANT_TEXT_MARKER = "your raw output stays private;";
+const ROOT_CONVERSATION_HEADER_PREFIX = "[T3 Code: Root human conversation (";
+const ROOT_CONVERSATION_FOOTER = "[End of root human conversation]";
+
+function extractEmbeddedRootContextBlock(text: string): string | null {
+  const start = text.indexOf(ROOT_CONVERSATION_HEADER_PREFIX);
+  if (start < 0) return null;
+  const end = text.indexOf(ROOT_CONVERSATION_FOOTER, start);
+  if (end < 0) return null;
+  return text.slice(start, end + ROOT_CONVERSATION_FOOTER.length).trim();
+}
 
 export interface RootConversationEntry {
   readonly role: "user" | "assistant";
@@ -197,6 +207,18 @@ export const buildDelegatedRootContextBlock = Effect.fn(
     const lastPosition = page.items.at(-1)?.position;
     if (!page.hasMore || lastPosition === undefined) break;
     afterPosition = lastPosition;
+  }
+
+  if (rootThread.delegatedFrom != null) {
+    for (const item of rawItems) {
+      if (item.type !== "user_message") continue;
+      const embedded = extractEmbeddedRootContextBlock(item.text);
+      if (embedded !== null) {
+        return embedded.length <= maxChars
+          ? embedded
+          : `${embedded.slice(0, Math.max(0, maxChars - ROOT_CONVERSATION_FOOTER.length - 16)).trimEnd()}\n… [truncated]\n\n${ROOT_CONVERSATION_FOOTER}`;
+      }
+    }
   }
 
   const privateRawAssistant = hasPrivateRawAssistantOutput(rootThread, rawItems);
