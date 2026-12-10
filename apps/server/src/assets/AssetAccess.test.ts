@@ -283,7 +283,7 @@ describe("AssetAccess", () => {
           ...(mimeType === "text/html" ? { renderIntent: "file-preview" } : {}),
         });
         yield* fs.writeFileString(path.join(outside, "sibling.png"), "private sibling");
-        expect(yield* resolveAsset(token, "sibling.png")).toBeNull();
+        if (mimeType !== "text/html") expect(yield* resolveAsset(token, "sibling.png")).toBeNull();
         expect(yield* resolveAsset(token, `../${name}`)).toBeNull();
         expect(yield* resolveAsset(`${token}tampered`, name)).toBeNull();
       }

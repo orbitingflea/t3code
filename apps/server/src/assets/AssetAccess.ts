@@ -72,6 +72,12 @@ import {
   type OpenMediaFile,
 } from "./MediaFile.ts";
 import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
+import {
+  EXTRA_PREVIEW_ASSET_EXTENSIONS,
+  NonWorkspaceHtmlFolderClaimsSchema,
+  resolveNonWorkspaceHtmlFolderAsset,
+  tryMintNonWorkspaceHtmlFolderClaims,
+} from "../fork/nonWorkspaceHtmlGrant.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 export const ASSET_ROUTE_PREFIX = "/api/assets";
@@ -123,6 +129,7 @@ const PREVIEW_ASSET_EXTENSIONS = new Set([
   ".ttf",
   ".woff",
   ".woff2",
+  ...EXTRA_PREVIEW_ASSET_EXTENSIONS,
 ]);
 
 const isPreviewDependencyPath = (filePath: string, path: Path.Path) =>
@@ -157,6 +164,7 @@ const AssetClaimsSchema = Schema.Union([
     inode: Schema.String,
     expiresAt: Schema.Number,
   }),
+  NonWorkspaceHtmlFolderClaimsSchema,
   Schema.Struct({
     version: Schema.Literal(1),
     kind: Schema.Literal("attachment"),
@@ -504,8 +512,16 @@ const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMe
         checkedPath: input.requestedPath,
       });
     }
+    const folderClaims =
+      !download && input.expectedCanonicalPath === undefined
+        ? yield* tryMintNonWorkspaceHtmlFolderClaims({
+            canonicalFile,
+            expiresAt: input.expiresAt,
+            canonicalPath,
+          })
+        : null;
     return {
-      claims: {
+      claims: folderClaims ?? {
         version: 1 as const,
         kind: "media-file-exact" as const,
         filePath: canonicalFile,
@@ -1184,6 +1200,15 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
           ...(claims.download ? { download: true, fileName: path.basename(canonicalFile) } : {}),
         } satisfies ResolvedAsset)
       : null;
+  }
+  if (claims.kind === "media-file-dir") {
+    return yield* resolveNonWorkspaceHtmlFolderAsset({
+      claims,
+      decodedPath,
+      canonicalPath,
+      resolveCanonicalFile,
+      isPreviewDependencyPath,
+    });
   }
   if (claims.kind === "workspace-file-exact") {
     if (decodedPath !== path.basename(claims.relativePath)) return null;
