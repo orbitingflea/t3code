@@ -18,6 +18,10 @@
     "./relay": {
       "types": "./src/relay.ts",
       "import": "./src/relay.ts"
+    },
+    "./fork/previewDomMirror": {
+      "types": "./src/fork/previewDomMirror.ts",
+      "import": "./src/fork/previewDomMirror.ts"
     }
   },
   "scripts": {

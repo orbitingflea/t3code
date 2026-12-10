@@ -759,6 +759,14 @@
     "./turnFoldReplies": {
       "types": "./src/turnFoldReplies.ts",
       "import": "./src/turnFoldReplies.ts"
+    },
+    "./fork/previewDomMirror/collector": {
+      "types": "./src/fork/previewDomMirror/collector.ts",
+      "import": "./src/fork/previewDomMirror/collector.ts"
+    },
+    "./fork/previewDomMirror/cssUrls": {
+      "types": "./src/fork/previewDomMirror/cssUrls.ts",
+      "import": "./src/fork/previewDomMirror/cssUrls.ts"
     }
   },
   "scripts": {
