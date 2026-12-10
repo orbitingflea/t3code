@@ -1619,6 +1619,9 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
           inactivityWatchdog: undefined,
           inactivityOutcomeCheck: undefined,
           turnOutcomeCheck: undefined,
+          steerBoundary: undefined,
+          pendingPromptSteers: [],
+          completedPreSteerReply: null,
         } as unknown as Turn;
         publishStartedTurn(created, {
           ...turnInput.providerThread,

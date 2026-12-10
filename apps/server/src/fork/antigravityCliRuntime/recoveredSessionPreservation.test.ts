@@ -379,6 +379,8 @@ it.effect(
             }),
             Layer.mock(ProjectionStore.ProjectionStoreV2)({
               getForkSourceRunIds: () => Effect.succeed([]),
+              getInheritedBackgroundTurnItems: () => Effect.succeed([]),
+              getThread: () => Effect.succeed(projection.thread),
               getThreadRecords: () => Effect.succeed(projection),
               getTurnStartContext: () =>
                 Effect.succeed({
