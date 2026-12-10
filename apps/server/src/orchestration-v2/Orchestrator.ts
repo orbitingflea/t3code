@@ -9096,6 +9096,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         updatedAt: now,
         ...(delegatedCompletion === undefined ? {} : { delegatedCompletion }),
         ...(notification === undefined ? {} : { notification }),
+        ...(command.includeRootContext === false ? { includeRootContext: false as const } : {}),
       };
       const emitEvent = emit(events, command);
       if (targetProviderThread === undefined) {
@@ -9527,6 +9528,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         updatedAt: now,
         ...(delegatedCompletion === undefined ? {} : { delegatedCompletion }),
         ...(notification === undefined ? {} : { notification }),
+        ...(command.includeRootContext === false ? { includeRootContext: false as const } : {}),
       };
       const turnItem: OrchestrationV2TurnItem = {
         createdBy: command.createdBy,
