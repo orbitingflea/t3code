@@ -1,0 +1,112 @@
+import type { PreviewAutomationLoadError, PreviewNavStatus } from "@t3tools/contracts";
+import { constVoid } from "effect/Function";
+
+import * as ServerBrowserPage from "../preview/ServerBrowserPage.ts";
+
+const NAVIGATION_TIMEOUT_NET_ERROR = {
+  code: -7,
+  description: "ERR_TIMED_OUT",
+} as const;
+
+export interface TimeoutTab {
+  readonly cdp: { send(method: "Page.stopLoading"): Promise<unknown> };
+  readonly closing: boolean;
+  readonly crash: unknown;
+  readonly dialog: { readonly type: string } | null;
+  loading: boolean;
+  loadError: PreviewAutomationLoadError | undefined;
+  pendingInitialRequestUrl: string | null;
+  readonly navigationGeneration: number;
+  stoppedGeneration: number | null;
+}
+
+export interface NavigationAttempt {
+  readonly attemptId: number;
+  readonly url: string;
+  readonly startGeneration: number;
+}
+
+interface TimedOutEntry {
+  readonly loadError: PreviewAutomationLoadError;
+  readonly retryUrl: string;
+}
+
+const latestAttempt = new WeakMap<TimeoutTab, number>();
+const timedOut = new WeakMap<TimeoutTab, TimedOutEntry>();
+
+const isNavigationTimeoutError = (cause: unknown): boolean =>
+  (cause instanceof Error && cause.name === "TimeoutError") ||
+  (typeof cause === "object" &&
+    cause !== null &&
+    "tag" in cause &&
+    cause.tag === "PreviewAutomationTimeoutError");
+
+/** Starts tracking a navigation attempt on `tab` so stale timeouts cannot overwrite newer work. */
+export const begin = (tab: TimeoutTab, url: string): NavigationAttempt => {
+  const attemptId = (latestAttempt.get(tab) ?? 0) + 1;
+  latestAttempt.set(tab, attemptId);
+  return {
+    attemptId,
+    url,
+    startGeneration: tab.navigationGeneration,
+  };
+};
+
+/** Returns `tab.loadError` when it was produced by a navigation timeout and has not been cleared. */
+export const timedOutLoadError = (tab: TimeoutTab): PreviewAutomationLoadError | undefined => {
+  const entry = timedOut.get(tab);
+  return entry !== undefined && tab.loadError === entry.loadError ? entry.loadError : undefined;
+};
+
+/** Returns the original URL to retry when Reload is clicked on a timed-out tab. */
+export const retryUrl = (tab: TimeoutTab): string | undefined => {
+  const entry = timedOut.get(tab);
+  return entry !== undefined && tab.loadError === entry.loadError ? entry.retryUrl : undefined;
+};
+
+/**
+ * Transitions a tab to `LoadFailed (ERR_TIMED_OUT)` when a user-driven navigation times out
+ * before Chromium commits or emits `requestfailed`, and aborts Chromium's dangling load.
+ */
+export const handleFailure = (
+  tab: TimeoutTab,
+  attempt: NavigationAttempt,
+  navigation: Promise<unknown>,
+  callbacks: {
+    readonly clearAbortedNavigation: () => void;
+    readonly report: (navStatus: PreviewNavStatus) => void;
+  },
+): Promise<void> =>
+  navigation.then(constVoid, (cause: unknown) => {
+    if (
+      !isNavigationTimeoutError(cause) ||
+      latestAttempt.get(tab) !== attempt.attemptId ||
+      tab.closing ||
+      tab.crash !== undefined ||
+      tab.dialog?.type === "auth" ||
+      tab.loadError !== undefined ||
+      tab.stoppedGeneration === tab.navigationGeneration ||
+      (tab.navigationGeneration > attempt.startGeneration && !tab.loading)
+    ) {
+      return;
+    }
+    callbacks.clearAbortedNavigation();
+    tab.loading = false;
+    tab.pendingInitialRequestUrl = null;
+    // Suppress the ERR_ABORTED emitted when Page.stopLoading cancels Chromium's in-flight request.
+    tab.stoppedGeneration = tab.navigationGeneration;
+    const safeUrl = ServerBrowserPage.withoutDataPayload(attempt.url).slice(0, 2048);
+    const loadError: PreviewAutomationLoadError = {
+      url: safeUrl,
+      ...NAVIGATION_TIMEOUT_NET_ERROR,
+    };
+    tab.loadError = loadError;
+    timedOut.set(tab, { loadError, retryUrl: attempt.url });
+    callbacks.report({
+      _tag: "LoadFailed",
+      url: safeUrl,
+      title: "",
+      ...NAVIGATION_TIMEOUT_NET_ERROR,
+    });
+    void tab.cdp.send("Page.stopLoading").catch(constVoid);
+  });

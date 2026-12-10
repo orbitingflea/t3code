@@ -95,6 +95,8 @@ import * as PreviewManager from "./Manager.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowserMode from "../fork/previewBrowserMode.ts";
 import * as PreviewDisplay from "../fork/previewDisplay.ts";
+import * as PreviewLoopbackRouting from "../fork/previewLoopbackRouting.ts";
+import * as PreviewNavigationTimeout from "../fork/previewNavigationTimeout.ts";
 import * as PreviewPageCopy from "../fork/previewPageCopy.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
@@ -789,6 +791,7 @@ const make = Effect.gen(function* () {
     NodePath.join(config.stateDir, "server-browser", "display"),
     { enabled: yield* PreviewBrowserMode.displayEnabled },
   );
+  const loopbackRouter = yield* PreviewLoopbackRouting.make();
   const contexts = new ServerBrowserContexts({
     profilesDir: NodePath.join(config.stateDir, "server-browser", "profiles"),
     display: (env) => display.env(env),
@@ -1020,7 +1023,12 @@ const make = Effect.gen(function* () {
   const reportLoaded = async (tab: ServerTab) => {
     const url = tab.page.url();
     // Chromium's error page loads after `requestfailed` and must not clear LoadFailed.
-    if (url === "about:blank" || url.startsWith("chrome-error://")) return;
+    if (
+      url === "about:blank" ||
+      url.startsWith("chrome-error://") ||
+      PreviewNavigationTimeout.timedOutLoadError(tab) !== undefined
+    )
+      return;
     // A navigation that starts and fails during the title read leaves the URL unchanged.
     const generation = tab.navigationGeneration;
     const loadError = tab.loadError;
@@ -1411,6 +1419,7 @@ const make = Effect.gen(function* () {
     if (!desktop) await prepareContext(context);
     const page = adopted?.page ?? desktop?.page ?? (await context.newPage());
     if (!desktop) opened.push(() => page.close());
+    if (!desktop) await loopbackRouter.install(context, page);
     const cdp = await context.newCDPSession(page);
     page.setDefaultTimeout(NAVIGATION_TIMEOUT_MS);
     page.setDefaultNavigationTimeout(NAVIGATION_TIMEOUT_MS);
@@ -1710,6 +1719,7 @@ const make = Effect.gen(function* () {
       tab.pendingInitialRequestUrl = initialUrl?.href ?? null;
       const options = { waitUntil: "commit", timeout: NAVIGATION_TIMEOUT_MS } as const;
       const url = snapshot.navStatus.url;
+      const timeoutAttempt = PreviewNavigationTimeout.begin(tab, url);
       tab.initialNavigation = settleOnAuth(tab, () =>
         ((desktop || adopted) && page.url() === url
           ? page.reload(options)
@@ -1720,7 +1730,7 @@ const make = Effect.gen(function* () {
       );
 
       if (tab.control.agentId !== null) tab.control.track(tab.initialNavigation);
-      else void tab.initialNavigation.catch(constVoid);
+      else void trackNavigationTimeout(tab, timeoutAttempt, tab.initialNavigation);
     }
     return tab;
   };
@@ -1746,6 +1756,16 @@ const make = Effect.gen(function* () {
     if (tab.abortedNavigation !== null) clearTimeout(tab.abortedNavigation.timer);
     tab.abortedNavigation = null;
   };
+
+  const trackNavigationTimeout = (
+    tab: ServerTab,
+    attempt: PreviewNavigationTimeout.NavigationAttempt,
+    navigation: Promise<unknown>,
+  ) =>
+    PreviewNavigationTimeout.handleFailure(tab, attempt, navigation, {
+      clearAbortedNavigation: () => clearAbortedNavigation(tab),
+      report: (navStatus) => report(tab, navStatus),
+    });
 
   const settleStoppedNavigation = (tab: ServerTab, generation: number) => {
     if (tab.navigationGeneration !== generation || !tab.loading) return;
@@ -2386,7 +2406,8 @@ const make = Effect.gen(function* () {
 
   const loadErrorOf = (tab: ServerTab): PreviewAutomationLoadError | undefined => {
     if (tab.crash) return tab.crash;
-    if (!tab.page.url().startsWith("chrome-error://")) return undefined;
+    if (!tab.page.url().startsWith("chrome-error://"))
+      return PreviewNavigationTimeout.timedOutLoadError(tab);
     // A desktop failure from before CDP attached is superseded by any navigation we observe.
     if (tab.loadError || !tab.desktop || tab.navigationGeneration > 0) return tab.loadError;
     const reported = desktopChannel.loadFailure({ threadId: tab.threadId, tabId: tab.tabId });
@@ -3669,8 +3690,13 @@ const make = Effect.gen(function* () {
           const url = normalizePreviewUrl(message.url);
           tab.pendingInitialRequestUrl = null;
           await leaveBusyPage(tab, session);
+          const timeoutAttempt = PreviewNavigationTimeout.begin(tab, url);
           tab.control.trackUntilHandoff(
-            settleOnAuth(tab, () => tab.page.goto(url, VIEWER_NAVIGATION_OPTIONS)),
+            trackNavigationTimeout(
+              tab,
+              timeoutAttempt,
+              settleOnAuth(tab, () => tab.page.goto(url, VIEWER_NAVIGATION_OPTIONS)),
+            ),
           );
         }
         return;
@@ -3693,11 +3719,23 @@ const make = Effect.gen(function* () {
         settleStoppedNavigation(tab, generation);
         return;
       }
-      case "reload":
+      case "reload": {
         tab.pendingInitialRequestUrl = null;
         if (tab.crash) {
           tab.control.trackUntilHandoff(
             tab.page.goto(tab.crashedUrl ?? tab.crash.url, VIEWER_NAVIGATION_OPTIONS),
+          );
+          return;
+        }
+        const timeoutRetryUrl = PreviewNavigationTimeout.retryUrl(tab);
+        if (timeoutRetryUrl !== undefined) {
+          const timeoutAttempt = PreviewNavigationTimeout.begin(tab, timeoutRetryUrl);
+          tab.control.trackUntilHandoff(
+            trackNavigationTimeout(
+              tab,
+              timeoutAttempt,
+              settleOnAuth(tab, () => tab.page.goto(timeoutRetryUrl, VIEWER_NAVIGATION_OPTIONS)),
+            ),
           );
           return;
         }
@@ -3706,10 +3744,16 @@ const make = Effect.gen(function* () {
           await session.send("Page.reload", { ignoreCache: true });
           return;
         }
+        const timeoutAttempt = PreviewNavigationTimeout.begin(tab, tab.page.url());
         tab.control.trackUntilHandoff(
-          settleOnAuth(tab, () => tab.page.reload(VIEWER_NAVIGATION_OPTIONS)),
+          trackNavigationTimeout(
+            tab,
+            timeoutAttempt,
+            settleOnAuth(tab, () => tab.page.reload(VIEWER_NAVIGATION_OPTIONS)),
+          ),
         );
         return;
+      }
       case "selectMenu": {
         const offer = viewer.selectMenu;
         if (!offer || message.id !== offer.id || typeof message.index !== "number") return;
