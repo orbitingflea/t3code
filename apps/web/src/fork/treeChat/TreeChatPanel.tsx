@@ -227,7 +227,14 @@ function computeRevealPanDelta(
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    target.isContentEditable ||
+    target.getAttribute("role") === "textbox" ||
+    target.closest('[role="textbox"]') !== null
+  );
 }
 
 function trySetPointerCapture(target: HTMLElement, pointerId: number): void {
@@ -381,6 +388,8 @@ export function TreeChatPanel(props: {
   const activeScopeRef = useRef<string>(threadScopeKey);
   const cameraInteractionVersionRef = useRef(0);
   const spaceHeldRef = useRef(false);
+  const middlePanActiveRef = useRef(false);
+  const suppressClickUntilRef = useRef(0);
 
   const [viewportSize, setViewportSize] = useState<{
     readonly width: number;
@@ -612,6 +621,8 @@ export function TreeChatPanel(props: {
     activeScopeRef.current = threadScopeKey;
     panRef.current = null;
     pinchRef.current = null;
+    middlePanActiveRef.current = false;
+    suppressClickUntilRef.current = 0;
     pointersRef.current.clear();
   }, [threadScopeKey]);
 
@@ -752,6 +763,7 @@ export function TreeChatPanel(props: {
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.code !== "Space") return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return;
       if (viewportEl && event.target instanceof Node && viewportEl.contains(event.target)) {
         event.preventDefault();
@@ -779,6 +791,44 @@ export function TreeChatPanel(props: {
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", releaseSpace);
       spaceHeldRef.current = false;
+    };
+  }, [visible, viewportEl]);
+
+  // Cancel Linux middle-click primary-selection paste on mouseup/auxclick after middle-mouse pan.
+  // Calling preventDefault on pointerdown suppresses mouseup in Chromium and lets paste fire anyway.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches window capture mouseup/auxclick/blur listeners so middle-drag ending outside the panel still suppresses Linux primary-selection paste
+  useEffect(() => {
+    if (!visible || !viewportEl) {
+      middlePanActiveRef.current = false;
+      return;
+    }
+    const isPanelMiddleTarget = (target: EventTarget | null) =>
+      target instanceof Node && viewportEl.contains(target) && !isEditableTarget(target);
+    const onWindowMouseUp = (event: MouseEvent) => {
+      if (event.button !== 1) return;
+      if (middlePanActiveRef.current || isPanelMiddleTarget(event.target)) {
+        event.preventDefault();
+        middlePanActiveRef.current = false;
+      }
+    };
+    const onWindowAuxClick = (event: MouseEvent) => {
+      if (event.button !== 1) return;
+      if (middlePanActiveRef.current || isPanelMiddleTarget(event.target)) {
+        event.preventDefault();
+      }
+    };
+    const onWindowBlur = () => {
+      middlePanActiveRef.current = false;
+    };
+
+    window.addEventListener("mouseup", onWindowMouseUp, true);
+    window.addEventListener("auxclick", onWindowAuxClick, true);
+    window.addEventListener("blur", onWindowBlur);
+    return () => {
+      window.removeEventListener("mouseup", onWindowMouseUp, true);
+      window.removeEventListener("auxclick", onWindowAuxClick, true);
+      window.removeEventListener("blur", onWindowBlur);
+      middlePanActiveRef.current = false;
     };
   }, [visible, viewportEl]);
 
@@ -1081,7 +1131,10 @@ export function TreeChatPanel(props: {
     ) {
       return;
     }
-    if (isMiddleMouse || isSpaceLeftDrag) {
+    if (isMiddleMouse) {
+      middlePanActiveRef.current = true;
+      window.getSelection()?.removeAllRanges();
+    } else if (isSpaceLeftDrag) {
       event.preventDefault();
       window.getSelection()?.removeAllRanges();
     }
@@ -1197,8 +1250,11 @@ export function TreeChatPanel(props: {
     if (pan?.pointerId === event.pointerId) {
       panRef.current = null;
       setIsPanning(false);
+      if (wasDrag) {
+        suppressClickUntilRef.current = performance.now() + 80;
+      }
     }
-    if (hadPointer && !wasDrag) {
+    if (hadPointer && !wasDrag && event.button !== 1) {
       const selection = window.getSelection();
       if (!selection || selection.isCollapsed) {
         setFocusedNodeId(null);
@@ -1218,6 +1274,7 @@ export function TreeChatPanel(props: {
       ref={bindViewportRef}
       tabIndex={-1}
       data-workspace-focus-default=""
+      aria-keyshortcuts="Space Shift+Space"
       data-slot="tree-chat-panel"
       data-thread-id={threadRef.threadId}
       data-camera-x={camera.x}
@@ -1228,8 +1285,25 @@ export function TreeChatPanel(props: {
         "relative flex min-h-0 flex-1 overflow-clip bg-accent/60 outline-none select-none touch-none dark:bg-background",
         isPanning ? "cursor-grabbing" : "cursor-grab",
       )}
+      onPointerDownCapture={() => {
+        suppressClickUntilRef.current = 0;
+      }}
+      onClickCapture={(event) => {
+        if (performance.now() <= suppressClickUntilRef.current) {
+          suppressClickUntilRef.current = 0;
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
+      onMouseDown={(event) => {
+        if (event.button === 1 && !isEditableTarget(event.target)) {
+          event.preventDefault();
+        }
+      }}
       onAuxClick={(event) => {
-        if (event.button === 1) event.preventDefault();
+        if (event.button === 1 && !isEditableTarget(event.target)) {
+          event.preventDefault();
+        }
       }}
       onPointerDown={handleCanvasPointerDown}
       onPointerMove={handleCanvasPointerMove}

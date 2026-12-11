@@ -110,6 +110,7 @@ vi.mock(import("./treeChatState"), async (importOriginal) => {
 });
 
 import { useClosedViewStore } from "../../closedViewStore";
+import { shouldTypeToFocusComposer } from "../../components/chat/composerFocusRedirect";
 import { createWorkspaceFocusController } from "../../lib/workspaceFocus";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
@@ -1886,5 +1887,196 @@ describe("TreeChatPanel browser behavior", () => {
     } finally {
       controller.dispose();
     }
+  });
+
+  it("claims Space from type-to-focus, suppresses Linux middle-mouse paste events, and keeps touch-none on non-scrollable focused cards", async () => {
+    using _scope = useTreeChatTestScope();
+    const shortId = TreeNodeId.make("tc-gesture-short");
+    const longId = TreeNodeId.make("tc-gesture-long");
+    const longBody = Array.from(
+      { length: 40 },
+      (_, index) => `Long line ${index + 1}: overflow text for expanded body scrolling.`,
+    ).join("\n\n");
+    setSnapshot({
+      threadId,
+      latestSeq: 2,
+      compactions: [],
+      nodes: [
+        {
+          id: shortId,
+          threadId,
+          parents: [],
+          role: "assistant",
+          text: "Short card body that fits comfortably without scrolling.",
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-09T01:00:00.000Z",
+          seq: 1,
+        },
+        {
+          id: longId,
+          threadId,
+          parents: [shortId],
+          role: "assistant",
+          text: longBody,
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-09T01:00:05.000Z",
+          seq: 2,
+        },
+      ],
+    });
+
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <div style={{ width: "600px", height: "720px", display: "flex" }}>
+          <TreeChatPanel threadRef={threadRef} visible={true} />
+        </div>
+      </RegistryContext.Provider>,
+    );
+
+    const panelEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-panel"]')!;
+    const shortCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${shortId}"]`)!;
+    const longCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${longId}"]`)!;
+    const shortBody = shortCard.querySelector<HTMLElement>('[data-slot="tree-chat-card-body"]')!;
+
+    // Space is claimed by the panel so global type-to-focus does not steal it into the main composer.
+    expect(panelEl.getAttribute("aria-keyshortcuts")).toContain("Space");
+    let redirectedToComposer: boolean | null = null;
+    const captureProbe = (event: KeyboardEvent) => {
+      redirectedToComposer = shouldTypeToFocusComposer(event);
+    };
+    window.addEventListener("keydown", captureProbe, true);
+    try {
+      panelEl.focus();
+      const spaceDown = new KeyboardEvent("keydown", {
+        key: " ",
+        code: "Space",
+        bubbles: true,
+        cancelable: true,
+      });
+      await act(async () => {
+        panelEl.dispatchEvent(spaceDown);
+      });
+      expect(redirectedToComposer).toBe(false);
+      expect(spaceDown.defaultPrevented).toBe(true);
+
+      // Space + left-drag starting on a card pans the canvas without focusing the card.
+      const camBeforeSpace = {
+        x: Number(panelEl.getAttribute("data-camera-x")),
+        y: Number(panelEl.getAttribute("data-camera-y")),
+      };
+      const shortRect = shortCard.getBoundingClientRect();
+      const sx = Math.round(shortRect.left + 40);
+      const sy = Math.round(shortRect.top + 24);
+      await act(async () => {
+        shortBody.dispatchEvent(
+          new PointerEvent("pointerdown", {
+            bubbles: true,
+            cancelable: true,
+            button: 0,
+            pointerId: 31,
+            pointerType: "mouse",
+            clientX: sx,
+            clientY: sy,
+          }),
+        );
+        panelEl.dispatchEvent(
+          new PointerEvent("pointermove", {
+            bubbles: true,
+            button: 0,
+            pointerId: 31,
+            pointerType: "mouse",
+            clientX: sx + 50,
+            clientY: sy - 40,
+          }),
+        );
+        panelEl.dispatchEvent(
+          new PointerEvent("pointerup", {
+            bubbles: true,
+            button: 0,
+            pointerId: 31,
+            pointerType: "mouse",
+            clientX: sx + 50,
+            clientY: sy - 40,
+          }),
+        );
+        shortBody.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+        window.dispatchEvent(
+          new KeyboardEvent("keyup", { key: " ", code: "Space", bubbles: true }),
+        );
+      });
+      expect(Number(panelEl.getAttribute("data-camera-x"))).toBe(camBeforeSpace.x + 50);
+      expect(Number(panelEl.getAttribute("data-camera-y"))).toBe(camBeforeSpace.y - 40);
+      expect(shortCard.getAttribute("data-focused")).toBe("false");
+    } finally {
+      window.removeEventListener("keydown", captureProbe, true);
+    }
+
+    // Middle-mouse pan keeps pointerdown unprevented (so Chromium fires mouseup) and prevents
+    // mousedown/mouseup/auxclick (which cancels Linux primary-selection paste) without focusing cards.
+    const midPointerDown = new PointerEvent("pointerdown", {
+      bubbles: true,
+      cancelable: true,
+      button: 1,
+      pointerId: 32,
+      pointerType: "mouse",
+      clientX: 120,
+      clientY: 120,
+    });
+    const midMouseDown = new MouseEvent("mousedown", {
+      bubbles: true,
+      cancelable: true,
+      button: 1,
+    });
+    const midMouseUp = new MouseEvent("mouseup", {
+      bubbles: true,
+      cancelable: true,
+      button: 1,
+    });
+    const midAuxClick = new MouseEvent("auxclick", {
+      bubbles: true,
+      cancelable: true,
+      button: 1,
+    });
+    await act(async () => {
+      shortBody.dispatchEvent(midPointerDown);
+      shortBody.dispatchEvent(midMouseDown);
+      panelEl.dispatchEvent(
+        new PointerEvent("pointerup", {
+          bubbles: true,
+          button: 1,
+          pointerId: 32,
+          pointerType: "mouse",
+          clientX: 120,
+          clientY: 120,
+        }),
+      );
+      document.body.dispatchEvent(midMouseUp);
+      shortBody.dispatchEvent(midAuxClick);
+    });
+    expect(midPointerDown.defaultPrevented).toBe(false);
+    expect(midMouseDown.defaultPrevented).toBe(true);
+    expect(midMouseUp.defaultPrevented).toBe(true);
+    expect(midAuxClick.defaultPrevented).toBe(true);
+    expect(shortCard.getAttribute("data-focused")).toBe("false");
+
+    // Focused non-scrollable card body keeps touch-action: none and is not an overflow-y scroll
+    // container (preventing mobile Chromium pointercancel during vertical canvas drags).
+    await userEvent.click(shortCard);
+    expect(shortCard.getAttribute("data-focused")).toBe("true");
+    const shortBodyStyle = window.getComputedStyle(shortBody);
+    expect(shortBodyStyle.overflowY).not.toBe("auto");
+    expect(shortBodyStyle.touchAction).toBe("none");
+
+    // Overflowing (> 960px) focused card body enables vertical touch scrolling cleanly.
+    await userEvent.click(longCard);
+    const longBodyEl = longCard.querySelector<HTMLElement>('[data-slot="tree-chat-card-body"]')!;
+    const longBodyStyle = window.getComputedStyle(longBodyEl);
+    expect(longBodyEl.scrollHeight).toBeGreaterThan(longBodyEl.clientHeight + 2);
+    expect(longBodyStyle.overflowY).toBe("auto");
+    expect(longBodyStyle.touchAction).toBe("pan-y");
   });
 });

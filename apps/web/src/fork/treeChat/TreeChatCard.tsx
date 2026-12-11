@@ -246,7 +246,8 @@ export function TreeChatCard(props: TreeChatCardProps) {
     props.onCloseComposer(node.id);
   };
 
-  const handleCardMouseUp = () => {
+  const handleCardMouseUp = (event: ReactMouseEvent) => {
+    if (event.button !== 0 || props.panCursorActive) return;
     if (hasNonCollapsedSelectionInside(cardRef.current)) return;
     props.onFocus(node.id);
   };
@@ -389,8 +390,8 @@ export function TreeChatCard(props: TreeChatCardProps) {
             "relative flow-root min-h-7 min-w-0 pt-0.5",
             !props.panCursorActive && (clamped ? "cursor-pointer" : "cursor-auto"),
             clamped && "overflow-y-hidden",
-            focused && "overflow-y-auto overscroll-contain",
-            focused && expandedScrollable && "touch-pan-y",
+            focused && expandedScrollable && "overflow-y-auto overscroll-contain touch-pan-y",
+            !(focused && expandedScrollable) && "touch-none",
           )}
         >
           <TreeChatSpeakerAvatar
