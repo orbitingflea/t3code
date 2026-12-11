@@ -26,7 +26,7 @@ import { TreeChatMarkdown } from "./TreeChatMarkdown";
 
 const TREE_CARD_COLLAPSED_MAX_HEIGHT = 320;
 const TREE_CARD_COLLAPSE_THRESHOLD = 360;
-export const TREE_CARD_EXPANDED_MAX_HEIGHT = 640;
+export const TREE_CARD_EXPANDED_MAX_HEIGHT = 960;
 const TREE_CARD_COLLAPSED_FADE_MASK =
   "linear-gradient(to bottom, black calc(100% - 2.25rem), transparent)";
 const TREE_CARD_EXPANDED_FADE_MASK =
@@ -157,6 +157,7 @@ export function TreeChatCard(props: TreeChatCardProps) {
   const [spawning, setSpawning] = useState(props.spawnOrigin !== undefined);
   const [entering, setEntering] = useState(props.spawnOrigin !== undefined);
   const [overflows, setOverflows] = useState(false);
+  const [expandedScrollable, setExpandedScrollable] = useState(false);
   const [expandedFadeBottom, setExpandedFadeBottom] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -209,8 +210,10 @@ export function TreeChatCard(props: TreeChatCardProps) {
         if (focused) {
           const scrollable = bodyEl.scrollHeight > bodyEl.clientHeight + 2;
           const atBottom = bodyEl.scrollTop + bodyEl.clientHeight >= bodyEl.scrollHeight - 2;
+          setExpandedScrollable(scrollable);
           setExpandedFadeBottom(scrollable && !atBottom);
         } else {
+          setExpandedScrollable(false);
           setExpandedFadeBottom(false);
         }
       }
@@ -226,6 +229,7 @@ export function TreeChatCard(props: TreeChatCardProps) {
     if (!bodyEl || !focused) return;
     const scrollable = bodyEl.scrollHeight > bodyEl.clientHeight + 2;
     const atBottom = bodyEl.scrollTop + bodyEl.clientHeight >= bodyEl.scrollHeight - 2;
+    setExpandedScrollable(scrollable);
     setExpandedFadeBottom(scrollable && !atBottom);
   };
 
@@ -233,8 +237,9 @@ export function TreeChatCard(props: TreeChatCardProps) {
     const active = document.activeElement;
     if (active instanceof HTMLElement && cardRef.current?.contains(active)) {
       const panel = cardRef.current.closest<HTMLElement>('[data-slot="tree-chat-panel"]');
-      if (panel) {
-        panel.focus({ preventScroll: true });
+      const focusSink = panel?.querySelector<HTMLElement>('[data-slot="tree-chat-focus-sink"]');
+      if (focusSink) {
+        focusSink.focus({ preventScroll: true });
       } else {
         active.blur();
       }
@@ -363,6 +368,7 @@ export function TreeChatCard(props: TreeChatCardProps) {
         <div
           ref={bodyRef}
           data-slot="tree-chat-card-body"
+          data-scrollable-y={focused && expandedScrollable ? "true" : "false"}
           onScroll={handleBodyScroll}
           style={
             clamped
@@ -373,10 +379,7 @@ export function TreeChatCard(props: TreeChatCardProps) {
                 }
               : focused
                 ? {
-                    maxHeight:
-                      props.expandedMaxHeight !== undefined
-                        ? `${props.expandedMaxHeight}px`
-                        : `min(70vh, ${TREE_CARD_EXPANDED_MAX_HEIGHT}px)`,
+                    maxHeight: `${props.expandedMaxHeight ?? TREE_CARD_EXPANDED_MAX_HEIGHT}px`,
                     ...(bodyFadeMask
                       ? { WebkitMaskImage: bodyFadeMask, maskImage: bodyFadeMask }
                       : {}),
@@ -388,6 +391,7 @@ export function TreeChatCard(props: TreeChatCardProps) {
             !props.panCursorActive && (clamped ? "cursor-pointer" : "cursor-auto"),
             clamped && "overflow-y-hidden",
             focused && "overflow-y-auto overscroll-contain",
+            focused && expandedScrollable && "touch-pan-y",
           )}
         >
           <TreeChatSpeakerAvatar
@@ -402,7 +406,15 @@ export function TreeChatCard(props: TreeChatCardProps) {
           <div
             data-slot="tree-chat-card-expand-cue"
             aria-hidden="true"
-            className="pointer-events-none -mt-0.5 flex justify-center text-muted-foreground/70"
+            className="pointer-events-none -mt-0.5 flex justify-center text-muted-foreground"
+          >
+            <ChevronDown className="size-3.5" />
+          </div>
+        ) : focused && expandedFadeBottom ? (
+          <div
+            data-slot="tree-chat-card-scroll-cue"
+            aria-hidden="true"
+            className="pointer-events-none -mt-0.5 flex justify-center text-muted-foreground"
           >
             <ChevronDown className="size-3.5" />
           </div>
@@ -451,7 +463,7 @@ export function TreeChatCard(props: TreeChatCardProps) {
       {composer !== null ? (
         <div
           data-slot="tree-chat-inline-composer"
-          className="absolute top-full right-0 left-0 z-20 mt-2 rounded-xl border border-border/80 bg-popover p-2.5 shadow-md"
+          className="absolute top-full right-0 left-0 z-20 mt-2 rounded-xl border border-border/80 bg-popover p-2.5 shadow-md dark:border-white/15 dark:shadow-xl dark:shadow-black/65"
           onPointerDown={(event) => event.stopPropagation()}
           onMouseUp={(event) => event.stopPropagation()}
           onClick={(event) => event.stopPropagation()}

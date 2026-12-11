@@ -110,6 +110,7 @@ vi.mock(import("./treeChatState"), async (importOriginal) => {
 });
 
 import { useClosedViewStore } from "../../closedViewStore";
+import { createWorkspaceFocusController } from "../../lib/workspaceFocus";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { threadHasModeSurface, useModeSurfaceActions } from "../dashboard/dashboardSurface";
@@ -772,7 +773,7 @@ describe("TreeChatPanel browser behavior", () => {
     expect(bodyTopWheelUp.defaultPrevented).toBe(false);
     expect(panelEl.getAttribute("data-camera-zoom")).toBe(zoomBeforeBodyDown);
 
-    // Pure horizontal wheel swipe on empty canvas pans horizontally without changing zoom.
+    // Pure and predominantly horizontal wheel swipes on empty canvas pan horizontally without changing zoom.
     const xBeforeHoriz = Number(panelEl.getAttribute("data-camera-x"));
     const zoomBeforeHoriz = panelEl.getAttribute("data-camera-zoom");
     const horizWheel = new WheelEvent("wheel", {
@@ -788,6 +789,21 @@ describe("TreeChatPanel browser behavior", () => {
     });
     expect(horizWheel.defaultPrevented).toBe(true);
     expect(Number(panelEl.getAttribute("data-camera-x"))).toBe(xBeforeHoriz - 60);
+    expect(panelEl.getAttribute("data-camera-zoom")).toBe(zoomBeforeHoriz);
+
+    const tiltedHorizWheel = new WheelEvent("wheel", {
+      bubbles: true,
+      cancelable: true,
+      deltaX: 45,
+      deltaY: 12,
+      clientX: rect.left + 40,
+      clientY: rect.top + 40,
+    });
+    await act(async () => {
+      panelEl.dispatchEvent(tiltedHorizWheel);
+    });
+    expect(tiltedHorizWheel.defaultPrevented).toBe(true);
+    expect(Number(panelEl.getAttribute("data-camera-x"))).toBe(xBeforeHoriz - 105);
     expect(panelEl.getAttribute("data-camera-zoom")).toBe(zoomBeforeHoriz);
 
     // Ctrl+wheel over a scrollable expanded card body still zooms canvas (overrides descendant).
@@ -843,6 +859,11 @@ describe("TreeChatPanel browser behavior", () => {
       preEl!.dispatchEvent(preWheel);
     });
     expect(preWheel.defaultPrevented).toBe(false);
+
+    // Pan canvas up to bring the bottom Reply button of the 960px expanded card into the 640px viewport.
+    await act(async () => {
+      dragPanCanvas(panelEl, 0, -450, 15);
+    });
 
     // Vertical wheel over an overflowing <textarea> yields to textarea scroll (no zoom).
     await userEvent.click(
@@ -1147,11 +1168,59 @@ describe("TreeChatPanel browser behavior", () => {
       tableCard.getBoundingClientRect().right + 1,
     );
 
-    // Expanding a huge card caps body height with inner scrolling.
+    // Expanding a huge card caps body height at 960px with inner scrolling, bottom scroll cue,
+    // touch-pan-y, and single-finger touch passthrough instead of canvas pan hijack.
     await userEvent.click(hugeCard);
     const hugeBody = hugeCard.querySelector<HTMLElement>('[data-slot="tree-chat-card-body"]')!;
-    expect(hugeBody.getBoundingClientRect().height).toBeLessThanOrEqual(642);
+    expect(hugeBody.getBoundingClientRect().height).toBeLessThanOrEqual(962);
     expect(hugeBody.scrollHeight).toBeGreaterThan(hugeBody.clientHeight);
+    expect(hugeCard.querySelector('[data-slot="tree-chat-card-scroll-cue"]')).not.toBeNull();
+    expect(window.getComputedStyle(hugeBody).touchAction).toBe("pan-y");
+
+    const panelEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-panel"]')!;
+    const cameraBeforeTouch = {
+      x: panelEl.getAttribute("data-camera-x"),
+      y: panelEl.getAttribute("data-camera-y"),
+    };
+    await act(async () => {
+      hugeBody.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          pointerId: 51,
+          pointerType: "touch",
+          button: 0,
+          clientX: 450,
+          clientY: 220,
+        }),
+      );
+      panelEl.dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          pointerId: 51,
+          pointerType: "touch",
+          clientX: 450,
+          clientY: 120,
+        }),
+      );
+      panelEl.dispatchEvent(
+        new PointerEvent("pointerup", {
+          bubbles: true,
+          pointerId: 51,
+          pointerType: "touch",
+          clientX: 450,
+          clientY: 120,
+        }),
+      );
+    });
+    expect(panelEl.getAttribute("data-camera-x")).toBe(cameraBeforeTouch.x);
+    expect(panelEl.getAttribute("data-camera-y")).toBe(cameraBeforeTouch.y);
+
+    // Scrolling the overflowing expanded card to bottom clears its scroll cue.
+    await act(async () => {
+      hugeBody.scrollTop = hugeBody.scrollHeight;
+      hugeBody.dispatchEvent(new Event("scroll"));
+    });
+    expect(hugeCard.querySelector('[data-slot="tree-chat-card-scroll-cue"]')).toBeNull();
   });
 
   it("re-centers after width-0 mount, prevents focus scroll, supports touch pan on cards, and has recenter button", async () => {
@@ -1230,11 +1299,13 @@ describe("TreeChatPanel browser behavior", () => {
     });
     expect(panelEl.getAttribute("data-camera-x")).not.toBe(centeredX);
 
-    // Recenter button brings camera back to centeredX.
+    // Recenter button brings camera back to centeredX and exposes consistent labels.
     const recenterButton = screen.container.querySelector<HTMLButtonElement>(
       '[data-slot="tree-chat-recenter-trigger"]',
     );
     expect(recenterButton).not.toBeNull();
+    expect(recenterButton?.getAttribute("aria-label")).toBe("Recenter tree");
+    expect(recenterButton?.getAttribute("title")).toBe("Recenter tree");
     await userEvent.click(recenterButton!);
     await vi.waitFor(() => {
       expect(panelEl.getAttribute("data-camera-x")).toBe(centeredX);
@@ -1704,5 +1775,116 @@ describe("TreeChatPanel browser behavior", () => {
       dagRootCard.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
     });
     expect(document.querySelector('[data-slot="tree-chat-quote-action"]')).toBeNull();
+  });
+
+  it("closes composers on Escape without leaving Reply focused or workspace keyboard outline on the panel, and expands medium cards fully on small phones", async () => {
+    using _scope = useTreeChatTestScope();
+    const controller = createWorkspaceFocusController(document);
+    try {
+      const rootId = TreeNodeId.make("tc-escape-root");
+      const mediumText = Array.from(
+        { length: 14 },
+        (_, index) =>
+          `Step ${index + 1}: Probability contribution remains 1/8 after summing over valid branches.`,
+      ).join("\n\n");
+      setSnapshot({
+        threadId,
+        latestSeq: 1,
+        compactions: [],
+        nodes: [
+          {
+            id: rootId,
+            threadId,
+            parents: [],
+            role: "assistant",
+            text: mediumText,
+            quote: null,
+            sourceRunId: null,
+            editedFromId: null,
+            createdAt: "2026-12-09T01:00:00.000Z",
+            seq: 1,
+          },
+        ],
+      });
+
+      await using screen = await render(
+        <RegistryContext.Provider value={appAtomRegistry}>
+          <div
+            data-workspace-area="panel"
+            data-workspace-order={2}
+            tabIndex={-1}
+            style={{ width: "361px", height: "662px", display: "flex" }}
+          >
+            <div data-right-panel-surface-content="" style={{ display: "flex", flex: 1 }}>
+              <TreeChatPanel threadRef={threadRef} visible={true} />
+            </div>
+          </div>
+        </RegistryContext.Provider>,
+      );
+
+      const panelEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-panel"]')!;
+      const cardEl = screen.container.querySelector<HTMLElement>(`[data-node-id="${rootId}"]`)!;
+
+      // Small phone (361x662): medium-tall card expands completely (> 70% of 662px) with no scroll cap.
+      await userEvent.click(cardEl);
+      const bodyEl = cardEl.querySelector<HTMLElement>('[data-slot="tree-chat-card-body"]')!;
+      expect(bodyEl.getBoundingClientRect().height).toBeGreaterThan(465);
+      expect(bodyEl.scrollHeight).toBeLessThanOrEqual(bodyEl.clientHeight + 2);
+      expect(cardEl.querySelector('[data-slot="tree-chat-card-scroll-cue"]')).toBeNull();
+
+      // Pan canvas up so the bottom Reply button of the full-height card is inside the 361x662 phone viewport.
+      const replyTrigger = cardEl.querySelector<HTMLButtonElement>(
+        '[data-slot="tree-chat-reply-trigger"]',
+      )!;
+      const panelRect = panelEl.getBoundingClientRect();
+      const replyRect = replyTrigger.getBoundingClientRect();
+      if (replyRect.bottom > panelRect.bottom - 72) {
+        const panUp = Math.ceil(replyRect.bottom - (panelRect.bottom - 96));
+        await act(async () => {
+          dragPanCanvas(panelEl, 0, -panUp, 61);
+        });
+      }
+
+      // Open inline composer, press Escape -> neither Reply nor panel keyboard-focus outline activates.
+      await userEvent.click(replyTrigger);
+      const composerInput = cardEl.querySelector<HTMLTextAreaElement>(
+        '[data-slot="tree-chat-composer-input"]',
+      )!;
+      expect(document.activeElement).toBe(composerInput);
+
+      const focusSink = panelEl.querySelector<HTMLElement>('[data-slot="tree-chat-focus-sink"]')!;
+      await userEvent.keyboard("{Escape}");
+      await vi.waitFor(() => {
+        expect(cardEl.querySelector('[data-slot="tree-chat-inline-composer"]')).toBeNull();
+      });
+
+      expect(document.activeElement).toBe(focusSink);
+      expect(document.activeElement).not.toBe(replyTrigger);
+      expect(panelEl.hasAttribute("data-workspace-keyboard-focus")).toBe(false);
+      expect(window.getComputedStyle(panelEl).outlineStyle).toBe("none");
+
+      // Open root composer, press Escape -> no workspace keyboard outline on panel.
+      await userEvent.click(
+        screen.container.querySelector<HTMLButtonElement>(
+          '[data-slot="tree-chat-new-root-trigger"]',
+        )!,
+      );
+      const rootInput = screen.container.querySelector<HTMLTextAreaElement>(
+        '[data-slot="tree-chat-root-input"]',
+      )!;
+      expect(document.activeElement).toBe(rootInput);
+
+      await userEvent.keyboard("{Escape}");
+      await vi.waitFor(() => {
+        expect(screen.container.querySelector('[data-slot="tree-chat-root-composer"]')).toBeNull();
+      });
+
+      expect(document.activeElement).toBe(focusSink);
+      expect(document.activeElement).not.toBe(replyTrigger);
+      expect(panelEl.hasAttribute("data-workspace-keyboard-focus")).toBe(false);
+      expect(window.getComputedStyle(panelEl).outlineStyle).toBe("none");
+    } finally {
+      controller.dispose();
+    }
   });
 });

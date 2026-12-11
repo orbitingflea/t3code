@@ -18,10 +18,17 @@
   scrollbar-width: thin;
 }
 
-/* Keep leading lists/tables/code blocks clear of the top-left floated speaker avatar. */
+/* Keep leading lists/quotes/tables/code blocks clear of the top-left floated speaker avatar. */
 [data-slot="tree-chat-card-body"]
   .chat-markdown
-  > :is(ul, ol, pre, .chat-markdown-table-container, .chat-markdown-codeblock):first-child {
+  > :is(
+    ul,
+    ol,
+    blockquote,
+    pre,
+    .chat-markdown-table-container,
+    .chat-markdown-codeblock
+  ):first-child {
   overflow: hidden;
 }
 

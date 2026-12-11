@@ -3,7 +3,7 @@ import "./treeChat.css";
 import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef, TreeChatNode, TreeNodeId } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { LocateFixed, Maximize2, Plus, SendHorizontal } from "lucide-react";
+import { LocateFixed, Plus, Scan, SendHorizontal } from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
@@ -25,7 +25,6 @@ import { serverEnvironment } from "../../state/server";
 import {
   isCoarsePointerDevice,
   isImeComposingKeyEvent,
-  TREE_CARD_EXPANDED_MAX_HEIGHT,
   TreeChatCard,
   type TreeCardComposerMode,
   type TreeChatAssistantAvatarInfo,
@@ -249,6 +248,25 @@ function tryReleasePointerCapture(target: HTMLElement, pointerId: number): void 
   }
 }
 
+function isInsideVerticallyScrollableFocusedBody(
+  target: EventTarget | null,
+  boundary: HTMLElement,
+): boolean {
+  let el: Element | null =
+    target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
+  while (el !== null && el !== boundary) {
+    if (el.getAttribute("data-slot") === "tree-chat-card-body") {
+      const style = window.getComputedStyle(el);
+      return (
+        (style.overflowY === "auto" || style.overflowY === "scroll") &&
+        el.scrollHeight > el.clientHeight + 2
+      );
+    }
+    el = el.parentElement;
+  }
+  return false;
+}
+
 function canDescendantConsumeWheel(
   target: EventTarget | null,
   boundary: HTMLElement,
@@ -355,6 +373,7 @@ export function TreeChatPanel(props: {
 
   const [viewportEl, setViewportEl] = useState<HTMLDivElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const focusSinkRef = useRef<HTMLDivElement | null>(null);
   const rootTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const panRef = useRef<ActivePan | null>(null);
   const pointersRef = useRef<Map<number, { readonly x: number; readonly y: number }>>(new Map());
@@ -430,13 +449,6 @@ export function TreeChatPanel(props: {
   const latestCompactionMs = latestCompactionTimestampMs(compactions);
 
   const cardWidth = computeResponsiveCardWidth(viewportSize.width);
-  const expandedMaxHeight =
-    viewportSize.height > 0
-      ? Math.min(
-          TREE_CARD_EXPANDED_MAX_HEIGHT,
-          Math.max(280, Math.round(viewportSize.height * 0.7)),
-        )
-      : TREE_CARD_EXPANDED_MAX_HEIGHT;
   const layout = computeTreeLayout(nodes, heightsById, { cardWidth });
 
   // Center initial non-empty tree on its first root at readable scale once viewport has size.
@@ -805,7 +817,7 @@ export function TreeChatPanel(props: {
       }
 
       event.preventDefault();
-      if (!isExplicitZoom && deltaX !== 0 && deltaY === 0) {
+      if (!isExplicitZoom && Math.abs(deltaX) > 0 && Math.abs(deltaX) > Math.abs(deltaY) * 1.5) {
         cameraInteractionVersionRef.current += 1;
         setPendingUserFocusId(null);
         setPendingFocusRevealNodeId(null);
@@ -950,6 +962,18 @@ export function TreeChatPanel(props: {
     return false;
   };
 
+  const closeRootComposerAndBlur = () => {
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLElement &&
+      (active.closest('[data-slot="tree-chat-root-composer"]') !== null ||
+        active.closest('[data-slot="tree-chat-empty"]') !== null)
+    ) {
+      focusSinkRef.current?.focus({ preventScroll: true });
+    }
+    setRootComposerOpen(false);
+  };
+
   const handleSubmitRoot = () => {
     const trimmed = rootDraft.trim();
     if (trimmed.length === 0 || rootSubmitting) return;
@@ -963,7 +987,7 @@ export function TreeChatPanel(props: {
       setRootSubmitting(false);
       if (succeeded) {
         setRootDraft("");
-        setRootComposerOpen(false);
+        closeRootComposerAndBlur();
       }
     });
   };
@@ -972,8 +996,8 @@ export function TreeChatPanel(props: {
     if (isImeComposingKeyEvent(event)) return;
     if (event.key === "Escape") {
       event.preventDefault();
-      viewportRef.current?.focus({ preventScroll: true });
-      setRootComposerOpen(false);
+      event.stopPropagation();
+      closeRootComposerAndBlur();
       return;
     }
     if (event.key === "Enter" && !event.shiftKey && !isCoarsePointerDevice()) {
@@ -1045,6 +1069,15 @@ export function TreeChatPanel(props: {
       !isSpaceLeftDrag &&
       event.target instanceof Element &&
       event.target.closest('[data-slot="tree-chat-card"]') !== null
+    ) {
+      return;
+    }
+    // Allow single-finger touch scrolling inside an overflowing focused card body
+    // instead of hijacking the touch gesture into canvas pan.
+    if (
+      event.pointerType === "touch" &&
+      pointersRef.current.size === 0 &&
+      isInsideVerticallyScrollableFocusedBody(event.target, event.currentTarget)
     ) {
       return;
     }
@@ -1169,7 +1202,7 @@ export function TreeChatPanel(props: {
       const selection = window.getSelection();
       if (!selection || selection.isCollapsed) {
         setFocusedNodeId(null);
-        setRootComposerOpen(false);
+        closeRootComposerAndBlur();
       }
     }
   };
@@ -1204,6 +1237,12 @@ export function TreeChatPanel(props: {
       onPointerCancel={handleCanvasPointerEnd}
       onLostPointerCapture={handleCanvasPointerEnd}
     >
+      <div
+        ref={focusSinkRef}
+        data-slot="tree-chat-focus-sink"
+        tabIndex={-1}
+        className="pointer-events-none absolute top-0 left-0 size-0 outline-none"
+      />
       {isLoading ? (
         <div data-slot="tree-chat-loading" className="m-auto text-sm text-muted-foreground">
           Loading Tree Chat...
@@ -1296,7 +1335,6 @@ export function TreeChatPanel(props: {
                   x={placed.x}
                   y={placed.y}
                   width={placed.width}
-                  expandedMaxHeight={expandedMaxHeight}
                   spawnOrigin={knownNodes.spawnOrigins.get(placed.node.id)}
                   focused={focusedNodeId === placed.node.id}
                   compacted={compacted}
@@ -1339,7 +1377,7 @@ export function TreeChatPanel(props: {
             ) : null}
             <div
               data-slot="tree-chat-controls"
-              className="pointer-events-auto flex items-center gap-0.5 rounded-full border border-border/80 bg-popover/95 p-1 shadow-md backdrop-blur-md"
+              className="surface-glass pointer-events-auto flex items-center gap-0.5 rounded-full border border-border/80 p-1 shadow-md dark:border-white/15 dark:shadow-xl dark:shadow-black/65"
             >
               <Button
                 type="button"
@@ -1350,7 +1388,7 @@ export function TreeChatPanel(props: {
                 title="Fit all"
                 onClick={handleFitAll}
               >
-                <Maximize2 className="size-3.5" />
+                <Scan className="size-3.5" />
               </Button>
               <Button
                 type="button"
@@ -1358,7 +1396,7 @@ export function TreeChatPanel(props: {
                 variant="ghost-muted"
                 data-slot="tree-chat-recenter-trigger"
                 aria-label="Recenter tree"
-                title="Focus latest"
+                title="Recenter tree"
                 onClick={handleRecenter}
               >
                 <LocateFixed className="size-3.5" />
@@ -1380,7 +1418,7 @@ export function TreeChatPanel(props: {
           {rootComposerOpen ? (
             <div
               data-slot="tree-chat-root-composer"
-              className="absolute right-3 bottom-14 z-20 max-h-[calc(100%-64px)] w-[min(380px,calc(100%-24px))] cursor-default overflow-y-auto rounded-xl border border-border/80 bg-popover p-2.5 shadow-md select-text"
+              className="absolute right-3 bottom-14 z-20 max-h-[calc(100%-64px)] w-[min(380px,calc(100%-24px))] cursor-default overflow-y-auto rounded-xl border border-border/80 bg-popover p-2.5 shadow-md select-text dark:border-white/15 dark:shadow-xl dark:shadow-black/65"
               onPointerDown={(event) => event.stopPropagation()}
             >
               <textarea
@@ -1398,7 +1436,7 @@ export function TreeChatPanel(props: {
                   type="button"
                   size="sm"
                   variant="ghost-muted"
-                  onClick={() => setRootComposerOpen(false)}
+                  onClick={closeRootComposerAndBlur}
                 >
                   Cancel
                 </Button>
