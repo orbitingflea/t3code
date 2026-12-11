@@ -245,7 +245,7 @@ describe("TreeChatPanel browser behavior", () => {
   it("renders top-down cards, expands on click, collapses on canvas blur, and supports quote/sibling/edit replies", async () => {
     using _scope = useTreeChatTestScope();
     const longParagraph = Array.from(
-      { length: 14 },
+      { length: 20 },
       (_, index) =>
         `Line ${index + 1}: Detailed architectural tradeoff note for branch evaluation.`,
     ).join("\n\n");
@@ -306,10 +306,12 @@ describe("TreeChatPanel browser behavior", () => {
     const collapsedHeight = childCard
       .querySelector('[data-slot="tree-chat-card-body"]')!
       .getBoundingClientRect().height;
-    expect(collapsedHeight).toBeLessThanOrEqual(186);
+    expect(collapsedHeight).toBeLessThanOrEqual(326);
+    expect(childCard.querySelector('[data-slot="tree-chat-card-expand-cue"]')).not.toBeNull();
 
     await userEvent.click(childCard);
     expect(childCard.getAttribute("data-expanded")).toBe("true");
+    expect(childCard.querySelector('[data-slot="tree-chat-card-expand-cue"]')).toBeNull();
     const expandedHeight = childCard
       .querySelector('[data-slot="tree-chat-card-body"]')!
       .getBoundingClientRect().height;
@@ -363,7 +365,15 @@ describe("TreeChatPanel browser behavior", () => {
     expect(mockState.posted[1]?.parentIds).toEqual([childId]);
     expect(mockState.posted[1]?.text).toBe("Second sibling question");
 
-    // Edit user card as sibling (editedFromId set, history preserved).
+    // Recenter brings rootCard back into view after composer reveal panned down, then edit as sibling.
+    await userEvent.click(
+      screen.container.querySelector<HTMLButtonElement>(
+        '[data-slot="tree-chat-recenter-trigger"]',
+      )!,
+    );
+    await vi.waitFor(() => {
+      expect(rootCard.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
+    });
     await userEvent.click(rootCard);
     await userEvent.click(
       rootCard.querySelector<HTMLButtonElement>('[data-slot="tree-chat-edit-trigger"]')!,
@@ -747,8 +757,9 @@ describe("TreeChatPanel browser behavior", () => {
     expect(bodyScrollDown.defaultPrevented).toBe(false);
     expect(panelEl.getAttribute("data-camera-zoom")).toBe(zoomBeforeBodyDown);
 
-    // At top of expanded body (scrollTop === 0), wheel UP cannot scroll body -> zooms canvas instead.
-    const bodyTopZoomIn = new WheelEvent("wheel", {
+    // At top of expanded body (scrollTop === 0), vertical wheel UP stays locked inside the card
+    // instead of abruptly zooming the canvas.
+    const bodyTopWheelUp = new WheelEvent("wheel", {
       bubbles: true,
       cancelable: true,
       deltaY: -120,
@@ -756,12 +767,28 @@ describe("TreeChatPanel browser behavior", () => {
       clientY: rect.top + 200,
     });
     await act(async () => {
-      bodyEl.dispatchEvent(bodyTopZoomIn);
+      bodyEl.dispatchEvent(bodyTopWheelUp);
     });
-    expect(bodyTopZoomIn.defaultPrevented).toBe(true);
-    expect(Number(panelEl.getAttribute("data-camera-zoom"))).toBeGreaterThan(
-      Number(zoomBeforeBodyDown),
-    );
+    expect(bodyTopWheelUp.defaultPrevented).toBe(false);
+    expect(panelEl.getAttribute("data-camera-zoom")).toBe(zoomBeforeBodyDown);
+
+    // Pure horizontal wheel swipe on empty canvas pans horizontally without changing zoom.
+    const xBeforeHoriz = Number(panelEl.getAttribute("data-camera-x"));
+    const zoomBeforeHoriz = panelEl.getAttribute("data-camera-zoom");
+    const horizWheel = new WheelEvent("wheel", {
+      bubbles: true,
+      cancelable: true,
+      deltaX: 60,
+      deltaY: 0,
+      clientX: rect.left + 40,
+      clientY: rect.top + 40,
+    });
+    await act(async () => {
+      panelEl.dispatchEvent(horizWheel);
+    });
+    expect(horizWheel.defaultPrevented).toBe(true);
+    expect(Number(panelEl.getAttribute("data-camera-x"))).toBe(xBeforeHoriz - 60);
+    expect(panelEl.getAttribute("data-camera-zoom")).toBe(zoomBeforeHoriz);
 
     // Ctrl+wheel over a scrollable expanded card body still zooms canvas (overrides descendant).
     const zoomBeforeCtrlBody = Number(panelEl.getAttribute("data-camera-zoom"));
@@ -883,15 +910,18 @@ describe("TreeChatPanel browser behavior", () => {
       readonly width: number;
       readonly height: number;
       readonly expectedZoom: string;
+      readonly expectedCardWidth: number;
     }> = [
-      // Wide desktop (1280px) with 4-branch tree wider than viewport -> stays 1.00.
-      { width: 1280, height: 800, expectedZoom: "1.00" },
-      // Narrow desktop right-panel (560px) -> stays 1.00 (1:1 main-chat text size).
-      { width: 560, height: 800, expectedZoom: "1.00" },
-      // Phone viewport (361px >= 320 + 24 = 344) -> stays 1.00.
-      { width: 361, height: 662, expectedZoom: "1.00" },
-      // Viewport narrower than single card + 24px (300px < 344px) -> shrinks to fit single card.
-      { width: 300, height: 662, expectedZoom: "0.86" },
+      // Wide desktop (1280px) with 4-branch tree wider than viewport -> stays 1.00 at 420px card.
+      { width: 1280, height: 800, expectedZoom: "1.00", expectedCardWidth: 420 },
+      // Narrow desktop right-panel (560px) -> stays 1.00 at 420px card.
+      { width: 560, height: 800, expectedZoom: "1.00", expectedCardWidth: 420 },
+      // Phone viewport (361px) -> responsive card width (337px) at crisp 1.00 zoom.
+      { width: 361, height: 662, expectedZoom: "1.00", expectedCardWidth: 337 },
+      // Narrow phone viewport (342px) -> responsive card width (318px) at crisp 1.00 zoom.
+      { width: 342, height: 662, expectedZoom: "1.00", expectedCardWidth: 318 },
+      // Ultra-narrow viewport (300px < 296 + 24) -> clamps card width to 296 and shrinks zoom.
+      { width: 300, height: 662, expectedZoom: "0.93", expectedCardWidth: 296 },
     ];
 
     for (const testCase of cases) {
@@ -920,7 +950,7 @@ describe("TreeChatPanel browser behavior", () => {
       expect(rootRect.left).toBeGreaterThanOrEqual(panelRect.left + 8);
       expect(rootRect.right).toBeLessThanOrEqual(panelRect.right - 8);
       if (testCase.expectedZoom === "1.00") {
-        expect(Math.round(rootRect.width)).toBe(320);
+        expect(Math.round(rootRect.width)).toBe(testCase.expectedCardWidth);
       }
     }
   });
@@ -1095,20 +1125,24 @@ describe("TreeChatPanel browser behavior", () => {
     const tableCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${tableId}"]`)!;
     const hugeCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${hugeId}"]`)!;
 
-    // Left circular speaker avatar sits inside each card to the left of the body.
+    // Floated circular speaker avatar sits top-left inside the card body and clears leading tables.
     const avatar = tableCard.querySelector<HTMLElement>('[data-slot="tree-chat-card-avatar"]');
     const body = tableCard.querySelector<HTMLElement>('[data-slot="tree-chat-card-body"]')!;
     expect(avatar).not.toBeNull();
-    expect(avatar!.getBoundingClientRect().right).toBeLessThanOrEqual(
-      body.getBoundingClientRect().left + 1,
+    expect(body.contains(avatar)).toBe(true);
+    expect(avatar!.getBoundingClientRect().left).toBeGreaterThanOrEqual(
+      body.getBoundingClientRect().left - 1,
     );
 
     // Unfocused cards do not render hidden action bar buttons.
     expect(tableCard.querySelector('[data-slot="tree-chat-reply-trigger"]')).toBeNull();
 
-    // Wide table must stay within the card's right boundary.
+    // Wide table must stay within the card's right boundary and clear the floated avatar.
     const tableContainer = tableCard.querySelector<HTMLElement>(".chat-markdown-table-container");
     expect(tableContainer).not.toBeNull();
+    expect(avatar!.getBoundingClientRect().right).toBeLessThanOrEqual(
+      tableContainer!.getBoundingClientRect().left + 1,
+    );
     expect(tableContainer!.getBoundingClientRect().right).toBeLessThanOrEqual(
       tableCard.getBoundingClientRect().right + 1,
     );
@@ -1116,7 +1150,7 @@ describe("TreeChatPanel browser behavior", () => {
     // Expanding a huge card caps body height with inner scrolling.
     await userEvent.click(hugeCard);
     const hugeBody = hugeCard.querySelector<HTMLElement>('[data-slot="tree-chat-card-body"]')!;
-    expect(hugeBody.getBoundingClientRect().height).toBeLessThanOrEqual(500);
+    expect(hugeBody.getBoundingClientRect().height).toBeLessThanOrEqual(642);
     expect(hugeBody.scrollHeight).toBeGreaterThan(hugeBody.clientHeight);
   });
 
@@ -1457,5 +1491,218 @@ describe("TreeChatPanel browser behavior", () => {
     await vi.waitFor(() => {
       expect(screen.container.querySelector('[data-slot="tree-chat-offscreen-unread"]')).toBeNull();
     });
+  });
+
+  it("centers on the most recently active component, fits all, keeps inline composer layout-stable, and suppresses quote toolbar below 0.6 zoom", async () => {
+    using _scope = useTreeChatTestScope();
+    const oldRootId = TreeNodeId.make("tc-old-root");
+    const dagRootId = TreeNodeId.make("tc-dag-root");
+    const dagLeftId = TreeNodeId.make("tc-dag-left");
+    const dagRightId = TreeNodeId.make("tc-dag-right");
+    const dagMergeId = TreeNodeId.make("tc-dag-merge");
+
+    setSnapshot({
+      threadId,
+      latestSeq: 5,
+      compactions: [],
+      nodes: [
+        {
+          id: oldRootId,
+          threadId,
+          parents: [],
+          role: "user",
+          text: "Old initial test message",
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-09T01:00:00.000Z",
+          seq: 1,
+        },
+        {
+          id: dagRootId,
+          threadId,
+          parents: [],
+          role: "assistant",
+          text: "Latest theorem overview card with selectable content.",
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-09T01:01:00.000Z",
+          seq: 2,
+        },
+        {
+          id: dagLeftId,
+          threadId,
+          parents: [dagRootId],
+          role: "assistant",
+          text: "Left proof branch",
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-09T01:01:10.000Z",
+          seq: 3,
+        },
+        {
+          id: dagRightId,
+          threadId,
+          parents: [dagRootId],
+          role: "assistant",
+          text: "Right proof branch",
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-09T01:01:20.000Z",
+          seq: 4,
+        },
+        {
+          id: dagMergeId,
+          threadId,
+          parents: [dagLeftId, dagRightId],
+          role: "assistant",
+          text: "Merged conclusion",
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-09T01:01:30.000Z",
+          seq: 5,
+        },
+      ],
+    });
+
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <div style={{ width: "540px", height: "720px", display: "flex" }}>
+          <TreeChatPanel threadRef={threadRef} visible={true} />
+        </div>
+      </RegistryContext.Provider>,
+    );
+
+    const panelEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-panel"]')!;
+    const dagRootCard = screen.container.querySelector<HTMLElement>(
+      `[data-node-id="${dagRootId}"]`,
+    )!;
+    const dagLeftCard = screen.container.querySelector<HTMLElement>(
+      `[data-node-id="${dagLeftId}"]`,
+    )!;
+    const oldRootCard = screen.container.querySelector<HTMLElement>(
+      `[data-node-id="${oldRootId}"]`,
+    )!;
+    const panelRect = panelEl.getBoundingClientRect();
+
+    // Initial camera centers on latest active component root (dagRoot), NOT oldest seq=1 root.
+    const dagRootRect = dagRootCard.getBoundingClientRect();
+    expect(dagRootRect.left).toBeGreaterThanOrEqual(panelRect.left);
+    expect(dagRootRect.right).toBeLessThanOrEqual(panelRect.right);
+
+    // Opening inline Reply composer below dagRoot does NOT push dagLeft downward.
+    await userEvent.click(dagRootCard);
+    const leftTopBeforeComposer = dagLeftCard.getBoundingClientRect().top;
+    await userEvent.click(
+      dagRootCard.querySelector<HTMLButtonElement>('[data-slot="tree-chat-reply-trigger"]')!,
+    );
+    expect(dagRootCard.querySelector('[data-slot="tree-chat-inline-composer"]')).not.toBeNull();
+    expect(
+      Math.abs(dagLeftCard.getBoundingClientRect().top - leftTopBeforeComposer),
+    ).toBeLessThanOrEqual(1);
+
+    // New topic composer closes on empty-canvas click-outside.
+    await userEvent.click(
+      screen.container.querySelector<HTMLButtonElement>(
+        '[data-slot="tree-chat-new-root-trigger"]',
+      )!,
+    );
+    expect(screen.container.querySelector('[data-slot="tree-chat-root-composer"]')).not.toBeNull();
+    await act(async () => {
+      panelEl.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          button: 0,
+          pointerId: 41,
+          pointerType: "mouse",
+          clientX: panelRect.left + 12,
+          clientY: panelRect.top + 12,
+        }),
+      );
+      panelEl.dispatchEvent(
+        new PointerEvent("pointerup", {
+          bubbles: true,
+          button: 0,
+          pointerId: 41,
+          pointerType: "mouse",
+          clientX: panelRect.left + 12,
+          clientY: panelRect.top + 12,
+        }),
+      );
+    });
+    expect(screen.container.querySelector('[data-slot="tree-chat-root-composer"]')).toBeNull();
+
+    // Middle-mouse drag starting over a card pans the canvas.
+    const cameraXBeforeMiddle = Number(panelEl.getAttribute("data-camera-x"));
+    await act(async () => {
+      dagRootCard.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          button: 1,
+          pointerId: 42,
+          pointerType: "mouse",
+          clientX: 200,
+          clientY: 120,
+        }),
+      );
+      panelEl.dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          button: 1,
+          pointerId: 42,
+          pointerType: "mouse",
+          clientX: 280,
+          clientY: 120,
+        }),
+      );
+      panelEl.dispatchEvent(
+        new PointerEvent("pointerup", {
+          bubbles: true,
+          button: 1,
+          pointerId: 42,
+          pointerType: "mouse",
+          clientX: 280,
+          clientY: 120,
+        }),
+      );
+    });
+    expect(Number(panelEl.getAttribute("data-camera-x"))).toBe(cameraXBeforeMiddle + 80);
+
+    const dagMergeCard = screen.container.querySelector<HTMLElement>(
+      `[data-node-id="${dagMergeId}"]`,
+    )!;
+
+    // Fit all frames BOTH oldRoot and dagMerge inside the viewport, and suppresses quote toolbar at low zoom.
+    await userEvent.click(
+      screen.container.querySelector<HTMLButtonElement>('[data-slot="tree-chat-fit-all-trigger"]')!,
+    );
+    await vi.waitFor(() => {
+      const livePanelRect = panelEl.getBoundingClientRect();
+      expect(Number(panelEl.getAttribute("data-camera-zoom"))).toBeLessThan(0.6);
+      expect(oldRootCard.getBoundingClientRect().left).toBeGreaterThanOrEqual(
+        livePanelRect.left + 16,
+      );
+      expect(dagMergeCard.getBoundingClientRect().right).toBeLessThanOrEqual(
+        livePanelRect.right - 16,
+      );
+    });
+
+    // Selecting text while zoom < 0.6 must NOT show the quote toolbar.
+    const paragraphEl = dagRootCard.querySelector("p")!;
+    const textNode = paragraphEl.firstChild!;
+    await act(async () => {
+      const range = document.createRange();
+      range.setStart(textNode, 0);
+      range.setEnd(textNode, 12);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      dagRootCard.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    });
+    expect(document.querySelector('[data-slot="tree-chat-quote-action"]')).toBeNull();
   });
 });
