@@ -26,7 +26,7 @@ import { TreeChatMarkdown } from "./TreeChatMarkdown";
 
 const TREE_CARD_COLLAPSED_MAX_HEIGHT = 320;
 const TREE_CARD_COLLAPSE_THRESHOLD = 360;
-export const TREE_CARD_EXPANDED_MAX_HEIGHT = 960;
+const TREE_CARD_EXPANDED_MAX_HEIGHT = 960;
 const TREE_CARD_COLLAPSED_FADE_MASK =
   "linear-gradient(to bottom, black calc(100% - 2.25rem), transparent)";
 const TREE_CARD_EXPANDED_FADE_MASK =
@@ -74,7 +74,6 @@ export interface TreeChatCardProps {
   readonly x: number;
   readonly y: number;
   readonly width: number;
-  readonly expandedMaxHeight?: number | undefined;
   readonly spawnOrigin?: { readonly x: number; readonly y: number } | undefined;
   readonly focused: boolean;
   readonly compacted: boolean;
@@ -379,7 +378,7 @@ export function TreeChatCard(props: TreeChatCardProps) {
                 }
               : focused
                 ? {
-                    maxHeight: `${props.expandedMaxHeight ?? TREE_CARD_EXPANDED_MAX_HEIGHT}px`,
+                    maxHeight: `${TREE_CARD_EXPANDED_MAX_HEIGHT}px`,
                     ...(bodyFadeMask
                       ? { WebkitMaskImage: bodyFadeMask, maskImage: bodyFadeMask }
                       : {}),
