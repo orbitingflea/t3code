@@ -11291,7 +11291,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           for (const subagent of context.subagents.values()) {
             if (acpSubagentStatusBlocksTurnSettlement(subagent.task.status)) return true;
           }
-          return false;
+          return yield* foregroundIdleController?.inheritsHold(context) ?? Effect.succeed(false);
         });
 
         /**

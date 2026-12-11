@@ -5,6 +5,7 @@ import * as DateTime from "effect/DateTime";
 import {
   DEFAULT_IDLE_COMPACTION_POLICY,
   idleCompactionStart,
+  idleCompactionWaitsForBackgroundWork,
   type IdleCompactionPolicy,
 } from "../fork/idleCompaction/idleCompactionLevels.ts";
 
@@ -85,7 +86,7 @@ export function idleCompactionWindow(
         (item) => item.type !== "subagent" || item.origin !== "app_owned",
       ),
       activeProviderThreadId: thread.activeProviderThreadId,
-    }).length > 0
+    }).some(() => idleCompactionWaitsForBackgroundWork(policy))
   )
     return null;
   const providerThread = providerThreads.find(

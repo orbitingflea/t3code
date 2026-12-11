@@ -82,6 +82,7 @@ export interface AcpForegroundIdleEarlyReleaseFlavor {
   readonly probeDiskSandwich: (input: {
     readonly sessionId: string;
     readonly turnKind: "user" | "rwake";
+    readonly compaction?: boolean | undefined;
     readonly expectedUserInputs?: number | undefined;
     readonly slotIdleIdx?: number | undefined;
     readonly preSupersededIdx?: number | undefined;
@@ -298,6 +299,7 @@ export interface AcpForegroundIdleController<Turn extends AcpForegroundIdleTurnV
   readonly isWireOpenOrStopping: () => boolean;
   readonly getOpenSlot: (sessionId: string) => OpenPromptSlot | undefined;
   readonly isOpenRwake: (turn: Turn | null) => boolean;
+  readonly inheritsHold: (turn: Turn) => Effect.Effect<boolean>;
   readonly overlayProviderThread: (
     sessionId: string,
     providerThread: OrchestrationV2ProviderThread,
@@ -546,10 +548,15 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
     }
   });
 
+  // Antigravity answers the newest prompt only after the session's awaited background work ends.
+  const sessionAwaitsBackgroundWork = Effect.fnUntraced(function* (sessionId: string) {
+    if (yield* host.hasRunningDetachedAwaitedTool(sessionId)) return true;
+    return yield* host.hasRunningCarryoverSubagent(sessionId);
+  });
+
   const isWatchdogPaused = Effect.fnUntraced(function* (slot: OpenPromptSlot) {
     if (yield* host.hasOpenRequests()) return true;
-    if (yield* host.hasRunningDetachedAwaitedTool(slot.sessionId)) return true;
-    if (yield* host.hasRunningCarryoverSubagent(slot.sessionId)) return true;
+    if (yield* sessionAwaitsBackgroundWork(slot.sessionId)) return true;
     const active = yield* Ref.get(host.activeTurn);
     if (active !== null && !active.finalized && active.nativeThreadId === slot.sessionId) {
       if (host.hasActiveTurnDeferredOrOpenWork(active)) return true;
@@ -733,7 +740,6 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
     state: TurnForegroundIdleState,
   ) {
     if (!isSupported()) return false;
-    if (host.isCompactionTurn(turn)) return false;
     if ((yield* Ref.get(host.activeTurn)) !== turn) return false;
     if (turn.finalized || turn.interrupted || turn.interruptRequested) return false;
     if (yield* host.hasOpenRequests()) return false;
@@ -813,6 +819,7 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
             return {
               sessionId: turn.nativeThreadId,
               turnKind: state.turnKind,
+              compaction: host.isCompactionTurn(turn),
               expectedUserInputs: state.expectedUserInputs,
               slotIdleIdx: wireState._tag === "Open" ? wireState.slot.idleIdx : undefined,
               preSupersededIdx: state.preSupersededIdx,
@@ -973,6 +980,7 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
     | "isWireOpenOrStopping"
     | "getOpenSlot"
     | "isOpenRwake"
+    | "inheritsHold"
     | "overlayProviderThread"
     | "readPendingWakeFailure"
     | "rememberPendingWakeFailure"
@@ -1008,6 +1016,8 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
         wireState.slot.sessionId === turn.nativeThreadId
       );
     },
+    inheritsHold: (turn) =>
+      isSupported() ? sessionAwaitsBackgroundWork(turn.nativeThreadId) : Effect.succeed(false),
 
     overlayProviderThread: (sessionId, providerThread) => {
       const openSlot = getOpenSlot(sessionId);

@@ -130,6 +130,13 @@ export function idleCompactionStart(
 }
 
 /**
+ * Whether idle auto-compaction must wait until pending background work finishes.
+ * Antigravity keeps commands, timers, workflows, and native subagents alive across `/compact`.
+ */
+export const idleCompactionWaitsForBackgroundWork = (policy: IdleCompactionPolicy): boolean =>
+  policy.driver !== "antigravity";
+
+/**
  * Compaction waits while a delegated task's result is on its way, because delivering the result
  * starts a run. That run checks again when it completes.
  */

@@ -26,6 +26,7 @@ const NATIVE_SESSION_ID = /^[\w-]+$/;
 const USER_INPUT_STEP_TYPE = 14;
 const PLANNER_RESPONSE_STEP_TYPE = 15;
 const ERROR_STEP_TYPE = 17;
+const CHECKPOINT_STEP_TYPE = 23;
 const DONE_STEP_STATUS = 3;
 const MAX_ERROR_PAYLOAD_BYTES = 16_384;
 const MAX_INBOX_MESSAGE_FILES = 256;
@@ -90,6 +91,7 @@ export interface AntigravityDiskSandwichInput {
   readonly state: AntigravityStateLocation;
   readonly sessionId: string;
   readonly turnKind: "user" | "rwake";
+  readonly compaction?: boolean | undefined;
   readonly expectedUserInputs?: number | undefined;
   readonly slotIdleIdx?: number | undefined;
   readonly preSupersededIdx?: number | undefined;
@@ -395,8 +397,11 @@ export const probeAntigravityForegroundIdleDisk = Effect.fn(
       if (tail.kind !== "step") return { kind: "lagging" };
       const { step } = tail;
       const K = step.step_index;
+      const validTailType =
+        step.type === "PLANNER_RESPONSE" ||
+        (input.compaction === true && step.type === "CHECKPOINT");
       if (
-        step.type !== "PLANNER_RESPONSE" ||
+        !validTailType ||
         step.status !== "DONE" ||
         (step.tool_calls !== undefined && step.tool_calls.length > 0) ||
         K + 1 !== S
@@ -432,7 +437,10 @@ export const probeAntigravityForegroundIdleDisk = Effect.fn(
           const tipRow = db
             .prepare("SELECT step_type AS type, status FROM steps WHERE idx = ?")
             .get(K) as { readonly type?: unknown; readonly status?: unknown } | undefined;
-          if (tipRow?.type !== PLANNER_RESPONSE_STEP_TYPE || tipRow.status !== DONE_STEP_STATUS) {
+          const validTipType =
+            tipRow?.type === PLANNER_RESPONSE_STEP_TYPE ||
+            (input.compaction === true && tipRow?.type === CHECKPOINT_STEP_TYPE);
+          if (!validTipType || tipRow.status !== DONE_STEP_STATUS) {
             return { kind: "lagging" };
           }
           if (input.turnKind === "user") {
@@ -452,6 +460,17 @@ export const probeAntigravityForegroundIdleDisk = Effect.fn(
               lastUiIdx >= K
             ) {
               return { kind: "lagging" };
+            }
+            if (input.compaction === true) {
+              const hasCheckpoint =
+                db
+                  .prepare(
+                    "SELECT 1 FROM steps WHERE idx > ? AND step_type = ? AND status = ? LIMIT 1",
+                  )
+                  .get(lastUiIdx, CHECKPOINT_STEP_TYPE, DONE_STEP_STATUS) !== undefined;
+              if (!hasCheckpoint) {
+                return { kind: "lagging" };
+              }
             }
             if (input.preSupersededIdx !== undefined) {
               const b1 = queryB1FailureInTx(db, input.preSupersededIdx, now);
