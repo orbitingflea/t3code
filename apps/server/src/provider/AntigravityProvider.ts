@@ -381,7 +381,6 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   // fails before then would keep the previous account's windows, so reads wait for it.
   let pendingAccountClears = 0;
   const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* (throttled = false) {
-<<<<<<< origin/main
     if (!options.probeUsage || (yield* PublishingUsage)) return false;
     if (options.shouldProbeUsage && !(yield* options.shouldProbeUsage)) {
       lastUsageReadAt = undefined;
@@ -396,11 +395,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       yield* denyUsage;
       return false;
     }
-=======
-    if (!options.probeUsage || (yield* PublishingUsage)) return;
-    if (!(yield* usageAccess)) return yield* denyUsage;
-    if (pendingAccountClears > 0) return;
->>>>>>> upstream/main
+    if (pendingAccountClears > 0) return false;
     const now = yield* Clock.currentTimeMillis;
     if (
       throttled &&
@@ -495,16 +490,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const applyCheck = (state: AntigravityProviderState) => {
       if (state.authRevision !== before.authRevision) return state;
-<<<<<<< origin/main
       const {
         message: _previousMessage,
         modelsIncomplete: previousModelsIncomplete,
         ...draft
       } = state.draft;
-=======
-      const { message: _previousMessage, ...draft } = state.draft;
       const { email: _previousEmail, ...auth } = draft.auth;
->>>>>>> upstream/main
       const previousVersion =
         initialized?.invalidatedVersion === draft.version ? null : draft.version;
       const authenticated = draft.auth.status === "authenticated";
@@ -535,15 +526,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           version: version === "unknown" ? previousVersion : version || previousVersion,
           status: errorMessage ? "error" : authenticated ? "ready" : "warning",
           checkedAt: updatedAt,
-<<<<<<< origin/main
-          usageLimits: missingInstallation ? undefined : draft.usageLimits,
-          ...(keepModelsIncomplete ? { modelsIncomplete: true } : {}),
-=======
           usageLimits:
             missingInstallation || isOtherAccount(draft.auth.email, email)
               ? undefined
               : draft.usageLimits,
->>>>>>> upstream/main
+          ...(keepModelsIncomplete ? { modelsIncomplete: true } : {}),
           ...(missingInstallation
             ? {
                 models: [],
@@ -570,11 +557,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const stored = deferFailure && state.draft.status === "ready" ? state : checked;
       return [checked, stored === state ? Option.none() : Option.some(stored)];
     });
-<<<<<<< origin/main
-    if (initialized !== undefined && (yield* refreshUsage(true))) return yield* getSnapshot;
-=======
-    if (initialized !== undefined) yield* refreshUsage(!accountChanged);
->>>>>>> upstream/main
+    if (initialized !== undefined && (yield* refreshUsage(!accountChanged))) {
+      return yield* getSnapshot;
+    }
     return yield* options.stampIdentity(next.draft);
   });
 
@@ -715,8 +700,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         )
       : storeSession;
     yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
-<<<<<<< origin/main
     if (
+      !accountChanged &&
       (!before.draft.usageLimits || before.draft.usageLimits.unavailable) &&
       (yield* refreshUsage())
     ) {
@@ -726,10 +711,6 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         Effect.ignoreCause({ log: true }),
         Effect.forkIn(scope),
       );
-=======
-    if (!accountChanged && (!before.draft.usageLimits || before.draft.usageLimits.unavailable)) {
-      yield* refreshUsage();
->>>>>>> upstream/main
     }
   });
 

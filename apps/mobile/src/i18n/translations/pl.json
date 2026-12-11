@@ -15192,11 +15192,6 @@
     },
     "% wykorzystano do tej pory"
   ],
-<<<<<<< origin/main
-  "4f2eea92d1368cf3": "Edytowano",
-  "558519899337eba9": "Klasyczny wątek",
-  "83cbb60cf92de992": "Klasyczny"
-=======
   "7a101aceb8045610": [
     [
       "count",
@@ -15218,6 +15213,8 @@
   "a225a064cdcfc41a": ["Urządzenie nie zostało jeszcze zatwierdzone na ", ["target"], "."],
   "9a0dec0467a9d35e": ["Nie udało się połączyć z ", ["target"], "."],
   "308d0f4d21435be5": [["target"], " nie jest online w T3 Code."],
-  "8b02d3cdb4d6ac64": "Uruchom tam T3 Code, a następnie połącz się ponownie, aby połączyć bez kodu parowania."
->>>>>>> upstream/main
+  "8b02d3cdb4d6ac64": "Uruchom tam T3 Code, a następnie połącz się ponownie, aby połączyć bez kodu parowania.",
+  "4f2eea92d1368cf3": "Edytowano",
+  "558519899337eba9": "Klasyczny wątek",
+  "83cbb60cf92de992": "Klasyczny"
 }

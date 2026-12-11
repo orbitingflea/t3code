@@ -1578,11 +1578,7 @@ function makeLocalCommandHarness(input: {
         }),
         IdAllocator.layer,
         Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({
-<<<<<<< origin/main
-          allocate: () => Effect.succeed(1),
-=======
           allocate: () => Effect.sync(() => allocatedPositionCount++),
->>>>>>> upstream/main
         }),
         Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
           runForThread: input.runSetup ?? (() => Effect.succeed({ status: "no-script" })),

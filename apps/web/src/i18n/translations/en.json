@@ -22927,11 +22927,6 @@
   "39b83a62239554fc": "Reset usage limit bar direction to default",
   "1d28859f957f9a4b": "Used",
   "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
-<<<<<<< origin/main
-  "4f2eea92d1368cf3": "Edited",
-  "558519899337eba9": "Classic thread",
-  "83cbb60cf92de992": "Classic"
-=======
   "ade31d8f3cd4a6ba": [
     "Copy ",
     [
@@ -22996,6 +22991,8 @@
     },
     " cannot create pairing codes."
   ],
-  "906ff163a619191c": "Use a pairing code instead"
->>>>>>> upstream/main
+  "906ff163a619191c": "Use a pairing code instead",
+  "4f2eea92d1368cf3": "Edited",
+  "558519899337eba9": "Classic thread",
+  "83cbb60cf92de992": "Classic"
 }

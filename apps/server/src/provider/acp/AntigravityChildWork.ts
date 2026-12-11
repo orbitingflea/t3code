@@ -1360,12 +1360,6 @@ const messageTime = (message: ChildMessage, missing: number) => {
   return Number.isNaN(time) ? missing : time;
 };
 
-<<<<<<< origin/main
-/** Latest report per child in the parent's inbox; an undated report counts as the latest. */
-async function readLastReportTimes(brainRoot: string, rootSessionId: string) {
-  const reported = new Map<string | undefined, number>();
-  await forEachInboxMessage(brainRoot, rootSessionId, (message) => {
-=======
 // agy writes one of these to the parent when a server restart or the user's Stop ends every
 // subagent and background task. It leaves the stopped children's records ALIVE.
 const STOP_NOTICE_REASONS = [
@@ -1384,11 +1378,10 @@ const isStopNotice = (message: ChildMessage) =>
  * Latest report per child in the parent's inbox (an undated report counts as the latest), and
  * when agy last told the parent that it stopped all of its subagents.
  */
-async function readParentInbox(profileRoot: string, rootSessionId: string) {
+async function readParentInbox(brainRoot: string, rootSessionId: string) {
   const reported = new Map<string | undefined, number>();
   let stoppedAt: number | undefined;
-  await forEachInboxMessage(profileRoot, rootSessionId, (message) => {
->>>>>>> upstream/main
+  await forEachInboxMessage(brainRoot, rootSessionId, (message) => {
     // A child that ends its turn without send_message is reported by the runtime's
     // "has gone idle" notice, which names the child only in its metadata.
     const childId =
@@ -1584,19 +1577,13 @@ const decodeInboxPriorityMessage = Schema.decodeUnknownOption(
   ),
 );
 
-<<<<<<< origin/main
-async function hasUnreadWakingInboxMessage(brainRoot: string, sessionId: string): Promise<boolean> {
-  const directory = [sessionId, ".system_generated", "messages"];
-  const inbox = await antigravityManagedPath(brainRoot, directory, "directory");
-=======
 /** Whether a high-priority message waits unread; `undefined` when the inbox cannot be read in full. */
 async function readUnreadWakingInboxMessage(
-  profileRoot: string,
+  brainRoot: string,
   sessionId: string,
 ): Promise<boolean | undefined> {
-  const directory = ["antigravity-acp", "brain", sessionId, ".system_generated", "messages"];
-  const inbox = await antigravityManagedPath(profileRoot, directory, "directory");
->>>>>>> upstream/main
+  const directory = [sessionId, ".system_generated", "messages"];
+  const inbox = await antigravityManagedPath(brainRoot, directory, "directory");
   if (inbox === undefined) return false;
   const entries = await NodeFSP.readdir(inbox.path).catch(() => undefined);
   if (entries === undefined) return undefined;
@@ -1628,11 +1615,8 @@ async function readUnreadWakingInboxMessage(
   return unreadable ? undefined : false;
 }
 
-async function hasUnreadWakingInboxMessage(
-  profileRoot: string,
-  sessionId: string,
-): Promise<boolean> {
-  return (await readUnreadWakingInboxMessage(profileRoot, sessionId)) === true;
+async function hasUnreadWakingInboxMessage(brainRoot: string, sessionId: string): Promise<boolean> {
+  return (await readUnreadWakingInboxMessage(brainRoot, sessionId)) === true;
 }
 
 async function readLastTranscriptLine(
@@ -1682,7 +1666,7 @@ async function readLastTranscriptLine(
  * `created_at` has whole seconds: a step in the notice's second, or an unreadable record, stays at work.
  */
 async function stoppedByNotice(
-  profileRoot: string,
+  brainRoot: string,
   childId: string,
   childInbox: ReadonlyArray<ChildMessage>,
   stoppedAt: number | undefined,
@@ -1696,16 +1680,14 @@ async function stoppedByNotice(
       messageTime(message, Number.POSITIVE_INFINITY) >= stoppedSecond,
   );
   if (wokenSince) return false;
-  const lastStep = await readLastTranscriptLine(profileRoot, childId).catch(() => undefined);
+  const lastStep = await readLastTranscriptLine(brainRoot, childId).catch(() => undefined);
   const stepAt = parseTranscriptTimestamp(lastStep?.created_at);
   if (lastStep === undefined || stepAt === undefined) return false;
   if (DateTime.toEpochMillis(stepAt) >= stoppedSecond) return false;
-  const unreadWake = await readUnreadWakingInboxMessage(profileRoot, childId).catch(
-    () => undefined,
-  );
+  const unreadWake = await readUnreadWakingInboxMessage(brainRoot, childId).catch(() => undefined);
   if (unreadWake !== false) return false;
   // A wake dequeued between the two reads leaves no unread message but appends a step.
-  const stepAfterInbox = await readLastTranscriptLine(profileRoot, childId).catch(() => undefined);
+  const stepAfterInbox = await readLastTranscriptLine(brainRoot, childId).catch(() => undefined);
   return (
     stepAfterInbox?.step_index === lastStep.step_index &&
     stepAfterInbox.type === lastStep.type &&
@@ -1828,11 +1810,7 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
       const getParent = async (): Promise<ParentInbox | null> => {
         if (parent === undefined) {
           try {
-<<<<<<< origin/main
-            reported = await readLastReportTimes(brainRoot, input.rootSessionId);
-=======
-            parent = await readParentInbox(profileRoot, input.rootSessionId);
->>>>>>> upstream/main
+            parent = await readParentInbox(brainRoot, input.rootSessionId);
           } catch {
             // Fail closed for classic children without discarding confirmed roster matches.
             parent = null;
@@ -1879,10 +1857,10 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
             }
           }
           if (stoppedAt !== undefined) {
-            childMessages ??= await readInbox(profileRoot, childId).catch(() => undefined);
+            childMessages ??= await readInbox(brainRoot, childId).catch(() => undefined);
             if (
               childMessages !== undefined &&
-              (await stoppedByNotice(profileRoot, childId, childMessages, stoppedAt))
+              (await stoppedByNotice(brainRoot, childId, childMessages, stoppedAt))
             ) {
               continue;
             }
@@ -1947,18 +1925,13 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
     for (const childId of childIds) {
       const record = await readDetachedSubagent(brainRoot, input.rootSessionId, childId);
       if (record === undefined || record.state === "SUBAGENT_STATE_KILLED") continue;
-<<<<<<< origin/main
-      reported ??= await readLastReportTimes(brainRoot, input.rootSessionId);
+      parent ??= await readParentInbox(brainRoot, input.rootSessionId);
       const childInbox = await readInbox(brainRoot, childId).catch(() => undefined);
-=======
-      parent ??= await readParentInbox(profileRoot, input.rootSessionId);
-      const childInbox = await readInbox(profileRoot, childId).catch(() => undefined);
->>>>>>> upstream/main
       if (childInbox === undefined) continue;
       if (!instructedSinceReport(parent.reported, childId, childInbox, input.rootSessionId)) {
         continue;
       }
-      if (await stoppedByNotice(profileRoot, childId, childInbox, parent.stoppedAt)) continue;
+      if (await stoppedByNotice(brainRoot, childId, childInbox, parent.stoppedAt)) continue;
       const launchMessage = childInbox.find(
         (message) => detachedLaunchCall(message, input.rootSessionId)?.name === "invoke_subagent",
       );

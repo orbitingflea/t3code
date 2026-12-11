@@ -14089,11 +14089,6 @@
     },
     "% usado até agora"
   ],
-<<<<<<< origin/main
-  "4f2eea92d1368cf3": "Editado",
-  "558519899337eba9": "Thread clássico",
-  "83cbb60cf92de992": "Clássico"
-=======
   "7a101aceb8045610": [
     [
       "count",
@@ -14110,6 +14105,8 @@
   "a225a064cdcfc41a": [["target"], " ainda não aprovou este dispositivo."],
   "9a0dec0467a9d35e": ["Não foi possível conectar a ", ["target"], "."],
   "308d0f4d21435be5": [["target"], " não está online no T3 Code."],
-  "8b02d3cdb4d6ac64": "Inicie o T3 Code lá e reconecte para vincular sem um código de pareamento."
->>>>>>> upstream/main
+  "8b02d3cdb4d6ac64": "Inicie o T3 Code lá e reconecte para vincular sem um código de pareamento.",
+  "4f2eea92d1368cf3": "Editado",
+  "558519899337eba9": "Thread clássico",
+  "83cbb60cf92de992": "Clássico"
 }

@@ -122,16 +122,36 @@ export function applyChatPresentationRows(
   chatPresentation: boolean,
 ): MessagesTimelineRow[] {
   if (!chatPresentation) return rows;
+  const visible: MessagesTimelineRow[] = [];
+  for (const row of rows) {
+    if (isSuppressedChatRow(row)) continue;
+    const prev = visible.at(-1);
+    if (
+      row.kind === "assistant-meta" &&
+      prev?.kind === "message" &&
+      prev.assistantMetaBelow === true &&
+      prev.message.id === row.message.id
+    ) {
+      const { assistantMetaBelow: _dropped, ...rest } = prev;
+      visible[visible.length - 1] = {
+        ...rest,
+        showAssistantMeta: true,
+        showAssistantCopyButton: row.showAssistantCopyButton,
+        assistantCopyStreaming: row.assistantCopyStreaming,
+      };
+      continue;
+    }
+    visible.push(row);
+  }
   let afterAgent = false;
-  return rows.flatMap((row): MessagesTimelineRow[] => {
-    if (isSuppressedChatRow(row)) return [];
+  return visible.map((row): MessagesTimelineRow => {
     if (row.kind !== "message") {
       afterAgent = false;
-      return [row];
+      return row;
     }
     const fromAgent = row.message.role === "assistant";
     const follows = fromAgent && afterAgent;
     afterAgent = fromAgent;
-    return [follows ? { ...row, followsAgentMessage: true } : row];
+    return follows ? { ...row, followsAgentMessage: true } : row;
   });
 }

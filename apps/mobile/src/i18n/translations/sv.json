@@ -13951,11 +13951,6 @@
     },
     " % använt vid det här laget"
   ],
-<<<<<<< origin/main
-  "4f2eea92d1368cf3": "Redigerad",
-  "558519899337eba9": "Klassisk tråd",
-  "83cbb60cf92de992": "Klassisk"
-=======
   "7a101aceb8045610": [
     ["count", "plural", { "one": [["count"], " körs"], "other": [["count"], " körs"] }]
   ],
@@ -13968,6 +13963,8 @@
   "a225a064cdcfc41a": [["target"], " har inte godkänt den här enheten än."],
   "9a0dec0467a9d35e": ["Kunde inte ansluta till ", ["target"], "."],
   "308d0f4d21435be5": [["target"], " är inte online i T3 Code."],
-  "8b02d3cdb4d6ac64": "Starta T3 Code där och återanslut sedan för att länka utan parkopplingskod."
->>>>>>> upstream/main
+  "8b02d3cdb4d6ac64": "Starta T3 Code där och återanslut sedan för att länka utan parkopplingskod.",
+  "4f2eea92d1368cf3": "Redigerad",
+  "558519899337eba9": "Klassisk tråd",
+  "83cbb60cf92de992": "Klassisk"
 }

@@ -2990,16 +2990,11 @@ export const layerWithOptions = (
                     modelSelection: input.modelSelection,
                     runtimePolicy: input.runtimePolicy,
                   }),
-<<<<<<< origin/main
-                  linkedEnvironments,
                 }).pipe(
                   Effect.andThen(
                     launchHook.observeProviderThread(providerSessionId, providerThread),
                   ),
                 ),
-=======
-                }),
->>>>>>> upstream/main
               ),
             ),
           resumeThread: (input) => {
@@ -3056,16 +3051,11 @@ export const layerWithOptions = (
                       ? {}
                       : { runtimePolicy: input.runtimePolicy }),
                   }),
-<<<<<<< origin/main
-                  linkedEnvironments,
                 }).pipe(
                   Effect.andThen(
                     launchHook.observeProviderThread(providerSessionId, providerThread),
                   ),
                 ),
-=======
-                }),
->>>>>>> upstream/main
               ),
             );
           },
@@ -3093,16 +3083,11 @@ export const layerWithOptions = (
                       ? {}
                       : { runtimePolicy: input.runtimePolicy }),
                   }),
-<<<<<<< origin/main
-                  linkedEnvironments,
                 }).pipe(
                   Effect.andThen(
                     launchHook.observeProviderThread(providerSessionId, providerThread),
                   ),
                 ),
-=======
-                }),
->>>>>>> upstream/main
               ),
             ),
           startTurn: (input) =>
@@ -3702,16 +3687,11 @@ export const layerWithOptions = (
                 }
               }
               const key = sessionKey(input.providerSessionId);
-<<<<<<< origin/main
               const live = (yield* Ref.get(sessions)).get(key);
-              if (live !== undefined) yield* releaseForLinkedEnvironments(live);
-              const afterLinkCheck = (yield* Ref.get(sessions)).get(key);
-              if (afterLinkCheck !== undefined) {
-                yield* releaseIfAccountChanged(afterLinkCheck);
-                yield* launchHook.releaseIfPendingRestart(afterLinkCheck.runtime.providerSessionId);
+              if (live !== undefined) {
+                yield* releaseIfAccountChanged(live);
+                yield* launchHook.releaseIfPendingRestart(live.runtime.providerSessionId);
               }
-=======
->>>>>>> upstream/main
               const existing = (yield* Ref.get(sessions)).get(key);
               const target = {
                 providerSessionId: input.providerSessionId,
@@ -3740,16 +3720,8 @@ export const layerWithOptions = (
 
               const adapter = yield* lookupAdapter(target);
               yield* checkDriver(target, adapter.driver);
-<<<<<<< origin/main
               yield* closingSessionGate.awaitClosed(key, RELEASE_SCOPE_CLOSE_TIMEOUT_MS);
-              const openedWithLinkedEnvironments = yield* readLinkedEnvironments;
               const prepared = yield* chatMcpSession.prepareForOpen(input);
-=======
-              const prepared = yield* prepareMcpSession(
-                input.threadId,
-                input.modelSelection.instanceId,
-              );
->>>>>>> upstream/main
               const mcpCredentialId = prepared.mcpCredentialId;
               let reservationDropped = mcpCredentialId === undefined;
               const dropReservation = Effect.sync(() => {

@@ -35,13 +35,17 @@ const layerEmptySpawner = Layer.succeed(
   ),
 );
 
+const LAN_ADDRESS = "192.168.10.20";
+
 const layerNet = (sshdListening: boolean) =>
   Layer.succeed(NetService.NetService, {
     canListenOnHost: () => Effect.succeed(true),
     probeListenOnHost: () => Effect.succeed(true),
     isPortAvailableOnLoopback: () => Effect.succeed(true),
     hasListenerOnHost: (_port, host) =>
-      Effect.succeed(sshdListening && (host === "127.0.0.1" || host === "::1")),
+      Effect.succeed(
+        sshdListening && (host === "127.0.0.1" || host === "::1" || host === LAN_ADDRESS),
+      ),
     reserveLoopbackPort: () => Effect.succeed(40_000),
     findAvailablePort: (preferred) => Effect.succeed(preferred),
   });
@@ -56,6 +60,10 @@ const resolveTargetsWithEnv = (input: {
     Effect.provideService(HostProcess.Environment, input.env),
     Effect.provideService(HostProcess.Hostname, input.hostname ?? "web-box"),
     Effect.provideService(HostProcess.Username, input.username ?? "server-user"),
+    Effect.provideService(
+      HostProcess.Addresses,
+      Effect.succeed(new Set(["127.0.0.1", "::1", LAN_ADDRESS])),
+    ),
     Effect.provide(
       RemoteOpenTargets.layer.pipe(
         Layer.provide(Layer.mergeAll(layerNet(input.sshdListening), layerEmptySpawner)),

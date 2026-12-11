@@ -781,19 +781,13 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
 }) {
   const spawnedAtMs = DateTime.toEpochMillis(yield* DateTime.now);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-<<<<<<< origin/main
   const launchHookSession = yield* LaunchHookSessionContext;
-  const processScope = yield* Scope.make();
-  let pid: number | undefined;
   // Returning the snapshot must not wait for Codex's own startup work, except under an ephemeral
-  // launch-hook lease which must stop the child process before releasing the lease.
-=======
-  // Returning the snapshot must not wait for Codex's own startup work. Codex belongs to the
-  // provider's scope, so closing the provider stops it even mid-probe, when the wait below
+  // launch-hook lease which must stop the child process before releasing the lease. Codex belongs
+  // to the provider's scope, so closing the provider stops it even mid-probe, when the wait below
   // can no longer start in the already-closing scope.
   const processScope = yield* Scope.fork(input.startupWorkScope);
   let pid: number | undefined;
->>>>>>> upstream/main
   yield* Effect.addFinalizer(() =>
     pid === undefined || launchHookSession !== undefined
       ? Scope.close(processScope, Exit.void)
@@ -1288,6 +1282,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
       CODEX_AUTH_PROBE_TIMEOUT_MS,
       resolvedEnvironment,
     );
+    const startupWorkScope = yield* Scope.Scope;
     const liveProbeResult = yield* runWithEphemeralLaunchHookSession({
       provider: "codex",
       cwd: process.cwd(),
@@ -1301,6 +1296,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
           cwd: process.cwd(),
           environment: resolvedEnvironment,
           skipNativeUsage: true,
+          startupWorkScope,
         }),
     });
     if (liveProbeResult?.models === undefined || liveProbeResult.models.length === 0) {

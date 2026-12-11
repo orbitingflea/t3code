@@ -10212,11 +10212,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* Ref.set(runtimeRestartRequired, false);
             yield* reportStartupPhase(undefined);
             yield* Ref.set(activeSessionId, candidate.sessionId);
-<<<<<<< origin/main
             idlePinTracker.reset();
-=======
             yield* Ref.set(resumedSessionAwaitingFirstPrompt, null);
->>>>>>> upstream/main
             yield* setActiveSessionSetup(candidate);
             yield* Ref.set(activeSelection, null);
             yield* Ref.set(activeInteractionMode, null);
@@ -10326,9 +10323,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           Result.isSuccess(initialStart) &&
             input.initialNativeThreadId !== undefined &&
             started.sessionId === input.initialNativeThreadId &&
-            started.initializeResult.agentCapabilities?.sessionCapabilities?.resume != null &&
-            (flavor.preferResumeSession === true ||
-              started.initializeResult.agentCapabilities?.loadSession !== true)
+            (flavor.resumeMethod !== undefined
+              ? resolveAcpResumeMethod(started.initializeResult, flavor.resumeMethod) === "resume"
+              : started.initializeResult.agentCapabilities?.sessionCapabilities?.resume != null &&
+                (flavor.preferResumeSession === true ||
+                  started.initializeResult.agentCapabilities?.loadSession !== true))
             ? started.sessionId
             : null,
         );
@@ -10382,7 +10381,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               });
             }
             yield* reportStartupPhase("resume");
-<<<<<<< origin/main
             const result = yield* (
               op === "load"
                 ? runtime.loadSession(sessionId, activationOptions)
@@ -10400,19 +10398,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ),
             );
             resumeCapabilityTracker.clearRejection(result.initializeResult, op);
-            return result;
-=======
-            const usedResume =
-              canResumeSession && (flavor.preferResumeSession === true || !canLoadSession);
-            const activatedSession = usedResume
-              ? yield* runtime.resumeSession(sessionId, activationOptions)
-              : yield* runtime.loadSession(sessionId, activationOptions);
             yield* Ref.set(
               resumedSessionAwaitingFirstPrompt,
-              usedResume ? activatedSession.sessionId : null,
+              op === "resume" ? result.sessionId : null,
             );
-            return activatedSession;
->>>>>>> upstream/main
+            return result;
           }).pipe(
             Effect.onError(() => Ref.set(loadingSessionId, null)),
             Effect.ensuring(Effect.suspend(() => reportStartupPhase(undefined))),
@@ -11259,64 +11249,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           yield* options.testHooks?.onDeferredFinalizeScheduled?.(debounce) ?? Effect.void;
         });
 
-<<<<<<< origin/main
-        foregroundIdleController = createAcpForegroundIdleAdapterController({
-          flavor: flavor.foregroundIdleEarlyRelease,
-          runtimeHarness: flavor.runtimeHarness ?? driver,
-          watchdogTimeoutMs: promptInactivityTimeoutMillis,
-          sessionScope,
-          runtimeTransitionPermit,
-          runtimeCallbackPermit,
-          continuationPermit,
-          runtimeCallbackGeneration,
-          activeSessionSetup,
-          activeTurn,
-          continuationRequested,
-          continuationGeneration,
-          stoppedRunQuarantine,
-          wakeBuffer,
-          resetWakeReports: Ref.set(wakeReports, noWakeReports),
-          allocateSlotId: random.uuidV4(),
-          getRuntime: () => runtime,
-          getRuntimeScope: () => runtimeScope,
-          pendingRuntimeRequests,
-          openAgentRequests: () => openAgentRequests,
-          agentRequests,
-          detachedUnawaitedTools,
-          carryoverSubagents,
-          idleOutlivingSubagents,
-          nativeMetadataBySessionId,
-          toolOutlivesPrompt: flavor.toolOutlivesPrompt,
-          toolDaemonOutlivesPrompt: flavor.toolDaemonOutlivesPrompt,
-          promptFailure: flavor.promptFailure,
-          isSubagentTool: (tool) => extractSubagentUpdate(tool) !== undefined,
-          isCompactionMessage,
-          normalizeToolStatus: toolStatus,
-          hasDeferredBackgroundWork,
-          subagentHasPendingBackgroundWork: acpSubagentHasPendingBackgroundWork,
-          subagentStatusBlocksTurnSettlement: acpSubagentStatusBlocksTurnSettlement,
-          subagentStatusIsTerminal: acpSubagentStatusIsTerminal,
-          emitTool,
-          projectCarryoverSubagentStatus,
-          terminalizeCarryoverSubagents,
-          stopIdleOutlivingSubagents,
-          terminalizeSubagentTools,
-          runCallbackAtGeneration: runRuntimeCallbackAtGeneration,
-          advanceCallbackGeneration: advanceRuntimeCallbackGeneration,
-          quarantineNativeTransport: quarantineNativeTransportAtGeneration,
-          requireRuntimeRestart,
-          cancelPendingRuntimeRequests,
-          failReleasedTools: () => endReleasedTools("failed"),
-          terminalizeOpenForegroundTools,
-          terminalizeOpenRunOwnedItems,
-          quarantineStoppedRun,
-          reconcileOutlivingSubagents,
-          scheduleDeferredFinalize,
-          finalizeTurn,
-          publishProviderThreadState: promptDelivery.publishProviderThreadState,
-          offerContinuationRun,
-          classifyStopReasonError: stopReasonFailure,
-=======
         const retireFinishedSilentPrompt = Effect.fn("AcpAdapterV2.retireFinishedSilentPrompt")(
           function* (
             context: ActiveAcpTurn,
@@ -11364,7 +11296,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 const pendingReply =
                   flavor.hasPendingReply === undefined
                     ? false
-                    : yield* flavor.hasPendingReply(context.nativeThreadId).pipe(
+                    : yield* flavor.hasPendingReply(context.nativeThreadId, context.runtime).pipe(
                         Effect.timeout(PROMPT_OUTCOME_CHECK_TIMEOUT),
                         Effect.orElseSucceed(() => true),
                       );
@@ -11440,7 +11372,64 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ),
             Effect.forkIn(sessionScope),
           );
->>>>>>> upstream/main
+        });
+
+        foregroundIdleController = createAcpForegroundIdleAdapterController({
+          flavor: flavor.foregroundIdleEarlyRelease,
+          runtimeHarness: flavor.runtimeHarness ?? driver,
+          watchdogTimeoutMs: promptInactivityTimeoutMillis,
+          sessionScope,
+          runtimeTransitionPermit,
+          runtimeCallbackPermit,
+          continuationPermit,
+          runtimeCallbackGeneration,
+          activeSessionSetup,
+          activeTurn,
+          continuationRequested,
+          continuationGeneration,
+          stoppedRunQuarantine,
+          wakeBuffer,
+          resetWakeReports: Ref.set(wakeReports, noWakeReports),
+          allocateSlotId: random.uuidV4(),
+          getRuntime: () => runtime,
+          getRuntimeScope: () => runtimeScope,
+          pendingRuntimeRequests,
+          openAgentRequests: () => openAgentRequests,
+          agentRequests,
+          detachedUnawaitedTools,
+          carryoverSubagents,
+          idleOutlivingSubagents,
+          nativeMetadataBySessionId,
+          toolOutlivesPrompt: flavor.toolOutlivesPrompt,
+          toolDaemonOutlivesPrompt: flavor.toolDaemonOutlivesPrompt,
+          promptFailure: flavor.promptFailure,
+          isSubagentTool: (tool) => extractSubagentUpdate(tool) !== undefined,
+          isCompactionMessage,
+          normalizeToolStatus: toolStatus,
+          hasDeferredBackgroundWork,
+          subagentHasPendingBackgroundWork: acpSubagentHasPendingBackgroundWork,
+          subagentStatusBlocksTurnSettlement: acpSubagentStatusBlocksTurnSettlement,
+          subagentStatusIsTerminal: acpSubagentStatusIsTerminal,
+          emitTool,
+          projectCarryoverSubagentStatus,
+          terminalizeCarryoverSubagents,
+          stopIdleOutlivingSubagents,
+          terminalizeSubagentTools,
+          runCallbackAtGeneration: runRuntimeCallbackAtGeneration,
+          advanceCallbackGeneration: advanceRuntimeCallbackGeneration,
+          quarantineNativeTransport: quarantineNativeTransportAtGeneration,
+          requireRuntimeRestart,
+          cancelPendingRuntimeRequests,
+          failReleasedTools: () => endReleasedTools("failed"),
+          terminalizeOpenForegroundTools,
+          terminalizeOpenRunOwnedItems,
+          quarantineStoppedRun,
+          reconcileOutlivingSubagents,
+          scheduleDeferredFinalize,
+          finalizeTurn,
+          publishProviderThreadState: promptDelivery.publishProviderThreadState,
+          offerContinuationRun,
+          classifyStopReasonError: stopReasonFailure,
         });
 
         const schedulePostSettleHoldExpiry = Effect.fn("AcpAdapterV2.schedulePostSettleHoldExpiry")(
@@ -11796,11 +11785,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           );
           yield* Ref.set(runtimeRestartRequired, false);
           yield* Ref.set(activeSessionId, null);
-<<<<<<< origin/main
           idlePinTracker.reset();
-=======
           yield* Ref.set(resumedSessionAwaitingFirstPrompt, null);
->>>>>>> upstream/main
           yield* Ref.set(activeSessionSetup, null);
           yield* resetPublishedCatalogKey;
           yield* Ref.set(activeSelection, null);
@@ -12431,15 +12417,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const promptParts = isContinuationTurn
               ? null
               : yield* resolvePromptParts(turnInput, requestedSessionId);
-<<<<<<< origin/main
-            const preparedUserTurn = yield* (
-              foregroundIdleController?.prepareUserTurnStart({
-                sessionId: requestedSessionId,
-                runtime,
-                isContinuationTurn,
-              }) ?? Effect.undefined
-            );
-=======
             if (!isContinuationTurn) {
               const freshlyResumed = yield* Ref.modify(
                 resumedSessionAwaitingFirstPrompt,
@@ -12469,7 +12446,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }
               }
             }
->>>>>>> upstream/main
+            const preparedUserTurn = yield* (
+              foregroundIdleController?.prepareUserTurnStart({
+                sessionId: requestedSessionId,
+                runtime,
+                isContinuationTurn,
+              }) ?? Effect.undefined
+            );
             const startedAt = yield* DateTime.now;
             const nativeTurnId = `${requestedSessionId}:turn:${turnInput.providerTurnOrdinal}`;
             const providerTurnId = deriveProviderTurnId(nativeTurnId);

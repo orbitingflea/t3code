@@ -315,6 +315,7 @@ function toLastStep(
     status: typeof row.status === "number" ? row.status : null,
     payload: row.payload instanceof Uint8Array ? row.payload : null,
     reachedModel,
+    plannerFinal: false,
   };
 }
 

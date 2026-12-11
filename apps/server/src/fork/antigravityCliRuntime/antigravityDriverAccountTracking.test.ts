@@ -216,18 +216,19 @@ it.layer(layerTest)("AntigravityDriver CLI account tracking", (it) => {
         let activeLaunches: ReadonlyArray<{ readonly agent: boolean }> = [];
         const spyFs: FileSystem.FileSystem = {
           ...baseFs,
-          readFileString: (filePath, encoding) => {
-            if (
-              filePath.endsWith(ANTIGRAVITY_CLI_TOKEN_FILE) ||
-              filePath.endsWith("acp_token.json")
-            ) {
-              tokenReads.push({
-                file: path.basename(filePath),
-                agentLaunches: activeLaunches.filter((launch) => launch.agent).length,
-              });
-            }
-            return baseFs.readFileString(filePath, encoding);
-          },
+          readFileString: (filePath, encoding) =>
+            Effect.suspend(() => {
+              if (
+                filePath.endsWith(ANTIGRAVITY_CLI_TOKEN_FILE) ||
+                filePath.endsWith("acp_token.json")
+              ) {
+                tokenReads.push({
+                  file: path.basename(filePath),
+                  agentLaunches: activeLaunches.filter((launch) => launch.agent).length,
+                });
+              }
+              return baseFs.readFileString(filePath, encoding);
+            }),
         };
 
         const runWithSpyFs = <A, E, R>(effect: Effect.Effect<A, E, R>) =>

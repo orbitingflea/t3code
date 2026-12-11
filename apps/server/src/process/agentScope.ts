@@ -603,11 +603,8 @@ export const make = Effect.gen(function* () {
     }),
     oomKilled,
     stop,
-<<<<<<< origin/main
     reapScope,
-=======
     hold: () => Effect.void,
->>>>>>> upstream/main
     kill,
     controlGroups,
     clear,

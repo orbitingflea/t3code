@@ -23068,11 +23068,6 @@
   "39b83a62239554fc": "Återställ riktning för användningsgränsstaplar till standard",
   "1d28859f957f9a4b": "Använt",
   "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"],
-<<<<<<< origin/main
-  "4f2eea92d1368cf3": "Redigerad",
-  "558519899337eba9": "Klassisk tråd",
-  "83cbb60cf92de992": "Klassisk"
-=======
   "ade31d8f3cd4a6ba": [
     "Kopiera ",
     [
@@ -23137,6 +23132,8 @@
     },
     " kan inte skapa parkopplingskoder."
   ],
-  "906ff163a619191c": "Använd en parkopplingskod i stället"
->>>>>>> upstream/main
+  "906ff163a619191c": "Använd en parkopplingskod i stället",
+  "4f2eea92d1368cf3": "Redigerad",
+  "558519899337eba9": "Klassisk tråd",
+  "83cbb60cf92de992": "Klassisk"
 }

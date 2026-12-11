@@ -99,15 +99,11 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             />
           </AssistantCitationSource>
         </div>
-<<<<<<< origin/main
         <AssistantMessageAttachments message={row.message} />
         <EditedMark editedAt={row.message.editedAt} />
         {ctx.chatPolicy.showAssistantStatusBadge &&
         !row.showAssistantMeta &&
-=======
-        {!row.showAssistantMeta &&
         !row.assistantMetaBelow &&
->>>>>>> upstream/main
         row.projectedItem?.item.status === "interrupted" ? (
           <div className="mt-1.5 flex">
             <AssistantStatusBadge status="interrupted" />

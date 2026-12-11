@@ -23,18 +23,16 @@ export interface AgentScopeShape {
    */
   readonly stop: (unit: string) => Effect.Effect<void>;
   /**
-<<<<<<< origin/main
    * Force-kills every process in the scope (cgroup.kill=1, fallback SIGKILL) and polls
    * until the scope is gone or unpopulated within `timeoutMs`. Returns whether confirmed.
    */
   readonly reapScope?: (unit: string, timeoutMs?: number) => Effect.Effect<boolean>;
-=======
+  /**
    * Windows has no scope to launch into: once the agent is running, this puts it in a job
    * object that `stop` ends, so background work whose shell has exited ends with it.
    * Elsewhere the scope already holds the agent.
    */
   readonly hold: (unit: string, pid: number) => Effect.Effect<void>;
->>>>>>> upstream/main
   /**
    * SIGKILLs every process in the thread's own scope, which works even while
    * the kernel throttles them. Shared scopes serve other threads and are never

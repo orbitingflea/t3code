@@ -14143,11 +14143,6 @@
     },
     " % sollten jetzt verbraucht sein"
   ],
-<<<<<<< origin/main
-  "4f2eea92d1368cf3": "Bearbeitet",
-  "558519899337eba9": "Klassischer Thread",
-  "83cbb60cf92de992": "Klassisch"
-=======
   "7a101aceb8045610": [
     ["count", "plural", { "one": [["count"], " läuft"], "other": [["count"], " laufen"] }]
   ],
@@ -14164,6 +14159,8 @@
   "a225a064cdcfc41a": [["target"], " hat dieses Gerät noch nicht genehmigt."],
   "9a0dec0467a9d35e": ["Verbindung zu ", ["target"], " konnte nicht hergestellt werden."],
   "308d0f4d21435be5": [["target"], " ist in T3 Code nicht online."],
-  "8b02d3cdb4d6ac64": "Starte T3 Code dort und verbinde dich neu, um ohne Kopplungscode zu verknüpfen."
->>>>>>> upstream/main
+  "8b02d3cdb4d6ac64": "Starte T3 Code dort und verbinde dich neu, um ohne Kopplungscode zu verknüpfen.",
+  "4f2eea92d1368cf3": "Bearbeitet",
+  "558519899337eba9": "Klassischer Thread",
+  "83cbb60cf92de992": "Klassisch"
 }

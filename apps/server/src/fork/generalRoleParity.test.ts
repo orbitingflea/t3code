@@ -205,8 +205,17 @@ const claudeNoisePaths = [
 ];
 
 // The prompt-cache TTL leaves the env here; the test checks it on its own.
+// Delegated threads intentionally keep promptSuggestions off (nobody is typing).
 const claudeWithoutNoise = ({ options, message }: ClaudeFirstRequest) => {
-  const { env, canUseTool, onUserDialog, onElicitation, hooks, ...rest } = options;
+  const {
+    env,
+    canUseTool,
+    onUserDialog,
+    onElicitation,
+    hooks,
+    promptSuggestions: _promptSuggestions,
+    ...rest
+  } = options;
   const { CLAUDE_CODE_PROMPT_CACHE_TTL: _ttl, ...environment } = env ?? {};
   return maskPaths(
     {

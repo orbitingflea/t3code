@@ -176,7 +176,7 @@ const extractAntigravitySubagentUpdate: NonNullable<AcpAdapterV2Flavor["extractS
 };
 
 interface AntigravityFlavorServices {
-  readonly digest: Digest.Digest["Service"];
+  readonly digest?: Digest.Digest["Service"];
   readonly random: SecureRandom.SecureRandom["Service"];
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
@@ -354,14 +354,10 @@ export function makeAntigravityAcpAdapterFlavor(
         Effect.provideService(Path.Path, options.path),
       ),
     // Loading history replays tool calls; resume avoids replay.
-<<<<<<< origin/main
     resumeMethod: "resume",
-=======
-    preferResumeSession: true,
     // agy auto-resumes interrupted sessions during startup before session/resume attaches T3 MCP;
     // cancelling before the restart continuation keeps MCP tools bound to the resumed turn.
     cancelResumedSessionBeforeRestartContinuation: true,
->>>>>>> upstream/main
     subagentsIdleOnTurnCompletion: true,
     // A finished background command or timer wakes the agent with no prompt open: it streams a
     // reply and asks for permissions, and no prompt response ever ends that reply.
@@ -437,32 +433,35 @@ export function makeAntigravityAcpAdapterFlavor(
     ...(resolveLiveState === undefined
       ? {}
       : {
-<<<<<<< origin/main
+          // Verify silent prompts shortly after usage_update closes a reply instead of waiting 15m.
+          unsettledReplyVerifyGrace: "10 seconds",
           onTurnRuntimeReady: ({ sessionId, runtime }) =>
-            resolveLiveState(runtime).pipe(
-              Effect.flatMap((state) => {
-                const key = `${sessionId}\0${state.root}\0${state.appFolder}`;
-                if (persistedSessionStates.has(key)) return Effect.void;
-                return writeAntigravitySessionState({
-                  stateDir: options.host.paths.stateDir,
-                  sessionId,
-                  state,
-                }).pipe(
-                  Effect.provideService(Digest.Digest, options.digest),
-                  Effect.provideService(FileSystem.FileSystem, options.fileSystem),
-                  Effect.provideService(Path.Path, options.path),
-                  Effect.tap(() => Effect.sync(() => persistedSessionStates.add(key))),
-                  Effect.mapError(
-                    (cause) =>
-                      new ProviderAdapter.ProviderAdapterProtocolError({
-                        driver: ANTIGRAVITY_PROVIDER,
-                        detail: "Could not persist the Antigravity session state location.",
-                        cause,
-                      }),
-                  ),
-                );
-              }),
-            ),
+            options.digest === undefined
+              ? Effect.void
+              : resolveLiveState(runtime).pipe(
+                  Effect.flatMap((state) => {
+                    const key = `${sessionId}\0${state.root}\0${state.appFolder}`;
+                    if (persistedSessionStates.has(key)) return Effect.void;
+                    return writeAntigravitySessionState({
+                      stateDir: options.host.paths.stateDir,
+                      sessionId,
+                      state,
+                    }).pipe(
+                      Effect.provideService(Digest.Digest, options.digest!),
+                      Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+                      Effect.provideService(Path.Path, options.path),
+                      Effect.tap(() => Effect.sync(() => persistedSessionStates.add(key))),
+                      Effect.mapError(
+                        (cause) =>
+                          new ProviderAdapter.ProviderAdapterProtocolError({
+                            driver: ANTIGRAVITY_PROVIDER,
+                            detail: "Could not persist the Antigravity session state location.",
+                            cause,
+                          }),
+                      ),
+                    );
+                  }),
+                ),
           watchPromptOutcome: (sessionId, turnStart, runtime) =>
             resolveLiveState(runtime).pipe(
               Effect.flatMap((state) => watchAntigravityPromptOutcome(state, sessionId, turnStart)),
@@ -482,19 +481,6 @@ export function makeAntigravityAcpAdapterFlavor(
                 }),
               ),
             ),
-=======
-          // Verify silent prompts shortly after usage_update closes a reply instead of waiting 15m.
-          unsettledReplyVerifyGrace: "10 seconds",
-          watchPromptOutcome: (sessionId, turnStart) =>
-            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
-          subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds, childSessionIds }) =>
-            readAntigravityChildrenAtWork({
-              profileDirectory,
-              rootSessionId: sessionId,
-              toolCallIds: nativeTaskIds,
-              ...(childSessionIds === undefined ? {} : { childSessionIds }),
-            }),
->>>>>>> upstream/main
           toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
           outlivingSubagentsAtWork: ({ sessionId }) =>
             profileDirectory === undefined

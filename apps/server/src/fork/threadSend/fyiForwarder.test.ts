@@ -511,7 +511,7 @@ describe("fyiForwarder unit helpers", () => {
         ),
         Layer.provide(
           Layer.mock(PeerLinks.PeerLinks)({
-            enabled: Effect.succeed(true),
+            disabled: undefined,
             get: () => Effect.succeedNone,
           }),
         ),
@@ -905,7 +905,7 @@ describe("t3_thread_send mode fyi external forwarder integration", () => {
               mode: "fyi",
             }),
           ).pipe(Effect.provideService(FyiForwardCommand, configuredCommand));
-          assert.strictEqual(nativeErr.code, "orchestration_error");
+          assert.strictEqual(nativeErr.code, "thread_not_sendable");
           assert.include(nativeErr.message.toLowerCase(), "subagent");
           assert.lengthOf(forwardedPayloads, 2);
 

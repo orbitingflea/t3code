@@ -975,6 +975,7 @@ function runBrowserAccessScenario(input: {
   readonly enableDeviceSupport?: boolean;
   readonly createThread?: boolean;
   readonly projectExists?: boolean;
+  readonly projectUnreadable?: boolean;
   readonly delegatedBy?: ThreadId;
   readonly toolOverrides?: ThreadToolOverrides;
   readonly settingsUnreadable?: boolean;
@@ -992,11 +993,19 @@ function runBrowserAccessScenario(input: {
     const threadId = ThreadId.make("thread-provider-session-manager-browser-access");
     const layerProjectService = Layer.mock(ProjectService.ProjectService)({
       getById: (requestedProjectId) =>
-        Effect.succeed(
-          input.projectExists === false
-            ? Option.none()
-            : Option.some(makeBrowserAccessProject(requestedProjectId)),
-        ),
+        input.projectUnreadable === true
+          ? Effect.fail(
+              new ProjectService.ProjectOperationError({
+                operation: "read-project",
+                projectId: requestedProjectId,
+                cause: new Error("project unreadable"),
+              }),
+            )
+          : Effect.succeed(
+              input.projectExists === false
+                ? Option.none()
+                : Option.some(makeBrowserAccessProject(requestedProjectId)),
+            ),
     });
 
     yield* Effect.gen(function* () {
@@ -2600,10 +2609,12 @@ it.effect(
   "ProviderSessionManagerV2 keeps the agent's own servers off when the thread can't be read",
   () =>
     Effect.gen(function* () {
+      // Fork ChatMcpSession fails closed before MCP preparation when a thread is missing,
+      // so trigger agentAccessSettings fallback via an unreadable project after settings read #1.
       const captured = yield* runBrowserAccessScenario({
         enableAgentBrowserAccess: true,
         projectOverride: true,
-        createThread: false,
+        projectUnreadable: true,
         disabledAgentMcpServers: ["figma"],
         // A settings reload can fail after the first read; the list it already had must stay.
         settingsReadsBeforeFailure: 1,

@@ -3512,12 +3512,13 @@ describe("provider startup status probes with external launch hook", () => {
           const tokenReads: Array<string> = [];
           const spyFs: FileSystem.FileSystem = {
             ...baseFs,
-            readFileString: (filePath, encoding) => {
-              if (filePath.endsWith(ANTIGRAVITY_CLI_TOKEN_FILE)) {
-                tokenReads.push(filePath);
-              }
-              return baseFs.readFileString(filePath, encoding);
-            },
+            readFileString: (filePath, encoding) =>
+              Effect.suspend(() => {
+                if (filePath.endsWith(ANTIGRAVITY_CLI_TOKEN_FILE)) {
+                  tokenReads.push(filePath);
+                }
+                return baseFs.readFileString(filePath, encoding);
+              }),
           };
 
           const cliExecutable: AntigravityInstallation.AntigravityExecutable = {
