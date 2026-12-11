@@ -26,9 +26,11 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -969,6 +971,27 @@ describe("topLevelThreadPrune", () => {
           assert.isBelow(result.fileBytesAfter!, result.fileBytesBefore!);
         }),
       ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("returns partial reclaim counts when the deadline passes between batches", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`PRAGMA auto_vacuum = INCREMENTAL`;
+      yield* sql`CREATE TABLE scratch (body BLOB)`;
+      yield* sql`INSERT INTO scratch VALUES (zeroblob(65536))`;
+      yield* sql`DELETE FROM scratch`;
+      const [before] = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
+      const fiber = yield* reclaimFreelistPages(sql, {
+        batchPages: 1,
+        pauseBetweenBatches: Duration.seconds(1),
+        deadlineNanos: (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe("1 second"),
+      }).pipe(Effect.forkChild);
+      yield* TestClock.adjust("1 minute");
+      const result = yield* Fiber.join(fiber);
+      assert.equal(result.reclaimedPages, 1);
+      assert.equal(result.remainingFreelistPages, before!.freelist_count - 1);
+      assert.isFalse(result.checkpointed);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
   it.effect("reports incrementalVacuum=false cleanly when auto_vacuum is NONE", () =>
