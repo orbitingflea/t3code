@@ -20,7 +20,7 @@ import {
   hasPrunedWorkerLedgerTable,
 } from "./sealedWorkerThreads.ts";
 
-const PROJECTION_RECOVERY_PREDICATES = {
+export const PROJECTION_RECOVERY_PREDICATES = {
   activeRunStatuses: ["preparing", "starting", "running", "waiting"] as const,
   terminalRunStatuses: ["completed", "interrupted", "failed", "cancelled", "rolled_back"] as const,
   unreadSteerRunStatuses: ["completed", "interrupted", "failed", "cancelled"] as const,
@@ -45,7 +45,7 @@ const PROJECTION_RECOVERY_PREDICATES = {
 export const DEFAULT_WORKER_THREAD_IDLE_DAYS = 7;
 // SQLite's busy handler sleeps up to 100 ms between tries, so a writer that waits on one
 // transaction would otherwise keep missing the lock between back-to-back transactions.
-const LOCK_HANDOFF_PAUSE = Duration.millis(100);
+export const LOCK_HANDOFF_PAUSE = Duration.millis(100);
 
 /**
  * The transcript of a worker thread. The thread row, runs, run attempts, subagent records, provider
@@ -201,13 +201,16 @@ export const withPruneOwnershipFence = <A, E, R>(
     }),
   );
 
-type ThreadDagRow = {
+export type ThreadDagRow = {
   readonly thread_id: string;
   readonly deleted_at: string | null;
   readonly parent_thread_id: string | null;
   readonly relationship_to_parent: string | null;
   readonly creation_source: string | null;
   readonly fork_source_thread_id: string | null;
+  readonly side_chat: number | null;
+  readonly workflow_step: number | null;
+  readonly has_delegated_from: number;
 };
 
 /**
@@ -219,7 +222,7 @@ const isLiveT3ControlledWorker = (row: ThreadDagRow): boolean =>
   row.parent_thread_id !== null &&
   row.creation_source !== "provider";
 
-const readThreadDagRows = (sql: SqlClient.SqlClient) =>
+export const readThreadDagRows = (sql: SqlClient.SqlClient) =>
   sql<ThreadDagRow>`
     SELECT
       thread_id,
@@ -227,7 +230,10 @@ const readThreadDagRows = (sql: SqlClient.SqlClient) =>
       CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.lineage.parentThreadId') END AS parent_thread_id,
       CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.lineage.relationshipToParent') END AS relationship_to_parent,
       CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.creationSource') END AS creation_source,
-      CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.forkedFrom.threadId') END AS fork_source_thread_id
+      CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.forkedFrom.threadId') END AS fork_source_thread_id,
+      CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.lineage.sideChat') END AS side_chat,
+      CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.lineage.workflowStep') END AS workflow_step,
+      CASE WHEN json_valid(payload_json) AND json_extract(payload_json, '$.delegatedFrom') IS NOT NULL THEN 1 ELSE 0 END AS has_delegated_from
     FROM orchestration_v2_projection_threads
     ORDER BY thread_id ASC
   `;
@@ -236,7 +242,7 @@ const readThreadDagRows = (sql: SqlClient.SqlClient) =>
  * Computes iterative post-order over ALL rows in `orchestration_v2_projection_threads`
  * (including deleted tombstones) so descendants and forks always appear before their ancestors.
  */
-function buildPostOrderThreadDag(rows: ReadonlyArray<ThreadDagRow>): {
+export function buildPostOrderThreadDag(rows: ReadonlyArray<ThreadDagRow>): {
   readonly postOrder: ReadonlyArray<string>;
   readonly byId: ReadonlyMap<string, ThreadDagRow>;
   readonly childrenOf: ReadonlyMap<string, ReadonlyArray<string>>;
@@ -817,7 +823,7 @@ export const isThreadInRecovery = Effect.fnUntraced(function* (
   return false;
 });
 
-const readScheduledTasksSchemaInfo = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
+export const readScheduledTasksSchemaInfo = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
   const table = yield* sql`
     SELECT 1 FROM sqlite_schema
     WHERE type = 'table' AND name = 'scheduled_tasks'
@@ -883,7 +889,7 @@ const canPruneWorkerInTransaction = Effect.fnUntraced(function* (
   return true;
 });
 
-const readUsedBytes = Effect.gen(function* () {
+export const readUsedBytes = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const [pages] = yield* sql<{ readonly page_count: number }>`PRAGMA page_count`;
   const [free] = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
