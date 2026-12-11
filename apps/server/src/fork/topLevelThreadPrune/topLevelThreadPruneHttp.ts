@@ -1,7 +1,9 @@
 import { AuthEnvironmentMaintainScope, AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ByteSize from "effect/ByteSize";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -32,6 +34,9 @@ import {
 } from "./topLevelThreadPrune.ts";
 
 export const PRUNE_THREADS_HTTP_PATH = "/api/fork/prune-threads" as const;
+
+// Leave headroom for callers with a five-minute response header timeout.
+const RECLAIM_WINDOW_NANOS = Duration.toNanosUnsafe("4 minutes");
 
 const NO_STORE = { "cache-control": "no-store" } as const;
 
@@ -236,6 +241,7 @@ export const makeLayer = (options?: { readonly waitForCleanupEffects?: boolean }
             return HttpServerResponse.jsonUnsafe(payload, { status: 200, headers: NO_STORE });
           }
 
+          const reclaimDeadlineNanos = (yield* Clock.monotonicTimeNanos) + RECLAIM_WINDOW_NANOS;
           const { plan, result } = yield* pruneLock
             .withPermit(
               Effect.gen(function* () {
@@ -250,6 +256,7 @@ export const makeLayer = (options?: { readonly waitForCleanupEffects?: boolean }
                   idAllocator,
                   threadCommands,
                   mode: "online",
+                  reclaimDeadlineNanos,
                   dbPath: config.dbPath,
                   ...(options?.waitForCleanupEffects === undefined
                     ? {}

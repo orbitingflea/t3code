@@ -711,6 +711,7 @@ export const reclaimFreelistPages = Effect.fn("TopLevelThreadPrune.reclaimFreeli
   function* (
     sql: SqlClient.SqlClient,
     options?: {
+      readonly deadlineNanos?: bigint | undefined;
       readonly batchPages?: number;
       readonly maxPages?: number;
       readonly pauseBetweenBatches?: Duration.Duration;
@@ -737,9 +738,15 @@ export const reclaimFreelistPages = Effect.fn("TopLevelThreadPrune.reclaimFreeli
     const batchPages = Math.max(1, options?.batchPages ?? RECLAIM_BATCH_PAGES);
     const maxPages = options?.maxPages ?? Number.MAX_SAFE_INTEGER;
     const pause = options?.pauseBetweenBatches ?? Duration.zero;
+    const deadline = options?.deadlineNanos;
+    const expired =
+      deadline === undefined
+        ? Effect.succeed(false)
+        : Effect.map(Clock.monotonicTimeNanos, (now) => now >= deadline);
     let reclaimedPages = 0;
 
     while (remaining > 0 && reclaimedPages < maxPages) {
+      if (yield* expired) break;
       const stepCount = Math.min(remaining, batchPages, maxPages - reclaimedPages);
       const before = remaining;
       yield* sql.withTransaction(
@@ -766,6 +773,7 @@ export const reclaimFreelistPages = Effect.fn("TopLevelThreadPrune.reclaimFreeli
     let checkpointed = false;
     if (options?.checkpoint !== false) {
       for (let attempt = 0; attempt < 5; attempt += 1) {
+        if (yield* expired) break;
         const [ckpt] = yield* sql<{
           readonly busy: number;
           readonly log: number;
@@ -924,6 +932,7 @@ export interface ExecuteTopLevelThreadPruneDeps {
   readonly attachmentsDir?: string;
   readonly pauseBetweenThreads?: Duration.Duration;
   readonly pauseBetweenReclaimBatches?: Duration.Duration;
+  readonly reclaimDeadlineNanos?: bigint;
   readonly waitForCleanupEffects?: boolean;
 }
 
@@ -1135,6 +1144,7 @@ export const executeTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.execute
   const reclaim =
     prunedThreadCount > 0
       ? yield* reclaimFreelistPages(sql, {
+          deadlineNanos: deps.reclaimDeadlineNanos,
           batchPages: RECLAIM_BATCH_PAGES,
           pauseBetweenBatches:
             deps.pauseBetweenReclaimBatches ??

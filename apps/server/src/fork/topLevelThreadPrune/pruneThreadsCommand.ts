@@ -1,3 +1,4 @@
+import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import { AuthEnvironmentMaintainScope, AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -12,7 +13,6 @@ import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { Command, Flag, GlobalFlag } from "effect/cli";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
@@ -156,6 +156,13 @@ const callLiveServerPrune = Effect.fn("TopLevelThreadPrune.callLiveServer")(func
     });
   }
   const origin = state.value.origin;
+  const requestFailed = (cause: unknown) =>
+    Effect.fail(
+      new TopLevelThreadPruneLiveServerError({
+        reason: "live_server_request_failed",
+        detail: `Could not complete prune request against running T3 Code server at ${origin}: ${String(cause)}`,
+      }),
+    );
   const minimumLogLevel = input.json ? "Error" : input.config.logLevel;
 
   return yield* Effect.scoped(
@@ -179,16 +186,7 @@ const callLiveServerPrune = Effect.fn("TopLevelThreadPrune.callLiveServer")(func
           dryRun: input.dryRun,
         }),
       );
-      const response = yield* httpClient.execute(request).pipe(
-        Effect.timeout(LIVE_SERVER_REQUEST_TIMEOUT),
-        Effect.mapError(
-          (cause) =>
-            new TopLevelThreadPruneLiveServerError({
-              reason: "live_server_request_failed",
-              detail: `Could not complete prune request against running T3 Code server at ${origin}: ${String(cause)}`,
-            }),
-        ),
-      );
+      const response = yield* httpClient.execute(request);
       if (response.status === 404) {
         return yield* new TopLevelThreadPruneLiveServerError({
           reason: "unsupported_live_server",
@@ -220,11 +218,15 @@ const callLiveServerPrune = Effect.fn("TopLevelThreadPrune.callLiveServer")(func
             }),
         ),
       );
-    }),
+    }).pipe(
+      Effect.timeout(LIVE_SERVER_REQUEST_TIMEOUT),
+      Effect.catchTags({ HttpClientError: requestFailed, TimeoutError: requestFailed }),
+    ),
   ).pipe(
     Effect.provide(
       Layer.mergeAll(
-        FetchHttpClient.layer,
+        // Node fetch times out waiting for headers before our request deadline.
+        NodeHttpClient.layerNodeHttp,
         EnvironmentAuth.layerRuntime.pipe(
           Layer.provide(ServerConfig.layer(input.config)),
           Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
