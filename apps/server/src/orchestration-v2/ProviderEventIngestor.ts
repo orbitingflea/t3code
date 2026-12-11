@@ -34,6 +34,7 @@ import {
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
+import * as ChatSteerOrder from "../fork/chatMode/ChatSteerOrder.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -677,7 +678,12 @@ export const layer: Layer.Layer<
                 (item?.type !== "user_message" && item?.type !== "notification") ||
                 item.runId !== input.event.runId ||
                 item.status === input.event.status ||
-                (item.status !== "pending" && item.status !== "completed")
+                (item.status !== "pending" && item.status !== "completed") ||
+                (yield* ChatSteerOrder.shouldIgnoreSteerUpdate(
+                  projections,
+                  item,
+                  input.event.status,
+                ))
               ) {
                 return [];
               }
@@ -818,15 +824,17 @@ export const layer: Layer.Layer<
             }
             if (input.writeIfRunCurrent === undefined) {
               const update = events[0];
+              const moveSteerToEnd = yield* ChatSteerOrder.shouldMoveSteerToEnd(
+                projections,
+                input.threadId,
+                input.event,
+                update,
+              ).pipe(Effect.mapError(mapWriteError));
               return yield* eventSink
                 .write({
                   guardPendingRequestCancellations: true,
                   ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
-                  ...(input.event.type === "steer.updated" &&
-                  input.event.status === "completed" &&
-                  input.event.atPromptStart &&
-                  update?.type === "turn-item.updated" &&
-                  update.payload.type === "user_message"
+                  ...(moveSteerToEnd && update?.type === "turn-item.updated"
                     ? { moveTurnItemToEnd: update.payload.id }
                     : {}),
                   events,

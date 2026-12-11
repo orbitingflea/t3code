@@ -31,6 +31,7 @@ import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import * as ChatSteerOrder from "../fork/chatMode/ChatSteerOrder.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { launchHookRetryDelayMs } from "../fork/launchHook/launchHook.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
@@ -422,6 +423,16 @@ export const layerExecutor: Layer.Layer<
                     const message = projection.messages.find((item) => item.id === messageId);
                     const run = projection.runs.find((item) => item.id === message?.runId);
                     if (message === undefined || run === undefined) return yield* error;
+                    if (
+                      yield* ChatSteerOrder.isSteerAnsweredByChatReply(threads, {
+                        thread: projection.thread,
+                        threadId: effect.threadId,
+                        runId: run.id,
+                        messageId: message.id,
+                      })
+                    ) {
+                      return;
+                    }
                     // Notifications must be queued messages.
                     const queued =
                       message.delegatedCompletion !== undefined ||

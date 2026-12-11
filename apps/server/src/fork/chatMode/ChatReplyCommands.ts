@@ -22,7 +22,12 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
-import { excludedChatReceiptRunIds, validateChatReplyAfter } from "./ChatReplyReceipt.ts";
+import {
+  excludedChatReceiptRunIds,
+  validateChatReplyAfter,
+  visibleChatUserMessagesForReceipt,
+} from "./ChatReplyReceipt.ts";
+import { pendingAcknowledgedSteerTurnItems } from "./ChatSteerOrder.ts";
 
 export function chatThreadInitialTags(chat: boolean | undefined): {
   readonly tags?: ReadonlyArray<string>;
@@ -86,6 +91,7 @@ function planChatReplyPublish(input: {
   readonly existingMessage: OrchestrationV2ConversationMessage | undefined;
   readonly existingTurnItem: OrchestrationV2TurnItem | undefined;
   readonly userMessages: ReadonlyArray<OrchestrationV2ConversationMessage>;
+  readonly pendingSteerItems: ReadonlyArray<OrchestrationV2TurnItem>;
   readonly excludedRunIds: ReadonlySet<RunId>;
   readonly ordinal: number;
   readonly now: DateTime.Utc;
@@ -167,9 +173,35 @@ function planChatReplyPublish(input: {
     streaming: false,
   };
 
+  const acknowledgedMessageIds = new Set(
+    visibleChatUserMessagesForReceipt(input.userMessages, input.excludedRunIds).map(
+      (candidate) => candidate.id,
+    ),
+  );
+  const acknowledgedSteerEvents: ReadonlyArray<ChatReplyPlannedEvent> =
+    pendingAcknowledgedSteerTurnItems({
+      runId: command.runId,
+      acknowledgedMessageIds,
+      runUserTurnItems: input.pendingSteerItems,
+    }).map((item) => ({
+      type: "turn-item.updated" as const,
+      threadId: command.threadId,
+      runId: command.runId,
+      ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+      providerInstanceId: run.providerInstanceId,
+      occurredAt: now,
+      payload: {
+        ...item,
+        status: "completed" as const,
+        completedAt: now,
+        updatedAt: now,
+      },
+    }));
+
   return {
     ok: true,
     events: [
+      ...acknowledgedSteerEvents,
       {
         type: "message.updated",
         threadId: command.threadId,
@@ -300,28 +332,39 @@ const planChatReplyCommand = Effect.fn("chatMode.planChatReplyCommand")(function
   const { command, projectionStore } = input;
   const now = yield* DateTime.now;
   if (command.type === "chat.reply.publish") {
-    const [projection, userMessagesProjection, excludedRunsProjection, existingTurnItem, ordinal] =
-      yield* Effect.all([
-        projectionStore.getThreadRecords(
-          command.threadId,
-          ["runs", "providerTurns", "attempts", "messages"],
-          {
-            runIds: [command.runId],
-            messageIds: [command.messageId],
-          },
-        ),
-        projectionStore.getThreadRecords(command.threadId, ["messages"], {
-          messageRoles: ["user"],
-        }),
-        projectionStore.getThreadRecords(command.threadId, ["runs"], {
-          runStatuses: ["rolled_back", "cancelled"],
-        }),
-        projectionStore.getTurnItem({
-          threadId: command.threadId,
-          itemId: command.turnItemId,
-        }),
-        projectionStore.getNextTurnItemOrdinal(command.threadId),
-      ]);
+    const [
+      projection,
+      userMessagesProjection,
+      pendingSteersProjection,
+      excludedRunsProjection,
+      existingTurnItem,
+      ordinal,
+    ] = yield* Effect.all([
+      projectionStore.getThreadRecords(
+        command.threadId,
+        ["runs", "providerTurns", "attempts", "messages"],
+        {
+          runIds: [command.runId],
+          messageIds: [command.messageId],
+        },
+      ),
+      projectionStore.getThreadRecords(command.threadId, ["messages"], {
+        messageRoles: ["user"],
+      }),
+      projectionStore.getThreadRecords(command.threadId, ["turnItems"], {
+        turnItemRunIds: [command.runId],
+        turnItemTypes: ["user_message"],
+        turnItemStatuses: ["pending"],
+      }),
+      projectionStore.getThreadRecords(command.threadId, ["runs"], {
+        runStatuses: ["rolled_back", "cancelled"],
+      }),
+      projectionStore.getTurnItem({
+        threadId: command.threadId,
+        itemId: command.turnItemId,
+      }),
+      projectionStore.getNextTurnItemOrdinal(command.threadId),
+    ]);
     const run = projection.runs.find((candidate) => candidate.id === command.runId);
     return planChatReplyPublish({
       command,
@@ -332,6 +375,7 @@ const planChatReplyCommand = Effect.fn("chatMode.planChatReplyCommand")(function
       existingMessage: projection.messages.find((candidate) => candidate.id === command.messageId),
       existingTurnItem: existingTurnItem ?? undefined,
       userMessages: userMessagesProjection.messages,
+      pendingSteerItems: pendingSteersProjection.turnItems,
       excludedRunIds: excludedChatReceiptRunIds(excludedRunsProjection.runs),
       ordinal,
       now,
