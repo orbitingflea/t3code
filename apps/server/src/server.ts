@@ -144,6 +144,7 @@ import * as BuiltinProxyHttp from "./fork/builtinProxy/http.ts";
 import * as ChatModeHttp from "./fork/chatMode/http.ts";
 import * as HostFilesHttp from "./fork/hostFiles/http.ts";
 import * as SshIdentitiesHttp from "./fork/sshIdentities/http.ts";
+import * as TopLevelThreadPruneHttp from "./fork/topLevelThreadPrune/topLevelThreadPruneHttp.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import {
   captureAndStripFyiForwardCommand,
@@ -277,6 +278,7 @@ import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as RunFinalizationService from "./orchestration-v2/RunFinalizationService.ts";
 import * as ProjectionMaintenance from "./orchestration-v2/ProjectionMaintenance.ts";
 import * as ProjectionStoreV2 from "./orchestration-v2/ProjectionStore.ts";
+import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { makePersistedServerRuntimeState } from "./serverRuntimeState.ts";
 import { closeNonPrivateNetworkConnections, loopbackUrlHostForAddress } from "./startupAccess.ts";
@@ -973,6 +975,16 @@ const layerMakeRoutes = Layer.mergeAll(
     HostFilesHttp.layer,
     BuiltinProxyHttp.layer,
     ChatModeHttp.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
+    TopLevelThreadPruneHttp.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ProjectionStoreV2.layer,
+          RuntimeLayer.layerEventSink,
+          IdAllocator.layer,
+          ThreadCommandExecutor.layer,
+        ),
+      ),
+    ),
     SshIdentitiesHttp.layer,
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,

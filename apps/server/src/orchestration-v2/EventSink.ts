@@ -225,6 +225,8 @@ export interface EventSinkV2Shape {
     readonly threadId: ThreadId;
     readonly commandType: string;
     readonly acceptedAt: DateTime.Utc;
+    /** Return uncommitted with no side effects unless this holds inside the write transaction. */
+    readonly onlyIf?: Effect.Effect<boolean, SqlError.SqlError>;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
     readonly targetThreadIds?: ReadonlyArray<ThreadId>;
@@ -829,6 +831,23 @@ const layerBase: Layer.Layer<
       const result = yield* commitThenPublish(
         [input.threadId, ...projectedThreadIds(input.events)],
         Effect.gen(function* () {
+          if (input.onlyIf !== undefined && !(yield* input.onlyIf)) {
+            return {
+              receipt: {
+                commandId: input.commandId,
+                threadId: input.threadId,
+                commandType: input.commandType,
+                acceptedAt: input.acceptedAt,
+                resultSequence: 0,
+                status: "rejected" as const,
+                error: "Command precondition was not met.",
+              },
+              storedEvents: [],
+              outcomes: [],
+              committed: false as const,
+              cancelledEffectIds: [],
+            };
+          }
           const reserved = yield* commandReceipts.insertIfAbsent({
             commandId: input.commandId,
             threadId: input.threadId,
