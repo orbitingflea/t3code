@@ -239,4 +239,67 @@ describe("computeTreeLayout", () => {
     );
     expect(hitsMiddleChild).toBe(false);
   });
+
+  it("centers symmetric diamond DAG merges under parents and isolates multi-root components", () => {
+    const nodes = [
+      makeNode("old-root", 1, { role: "user" }),
+      makeNode("old-reply", 2, { parents: ["old-root"] }),
+      makeNode("dag-root", 3),
+      makeNode("branch-left", 4, { parents: ["dag-root"] }),
+      makeNode("branch-right", 5, { parents: ["dag-root"] }),
+      makeNode("merge", 6, { parents: ["branch-left", "branch-right"] }),
+      makeNode("fix-left", 7, { parents: ["merge"] }),
+      makeNode("fix-right", 8, { parents: ["merge"] }),
+    ];
+
+    const layout = computeTreeLayout(nodes, {
+      "old-root": 60,
+      "old-reply": 90,
+      "dag-root": 260,
+      "branch-left": 280,
+      "branch-right": 310,
+      merge: 340,
+      "fix-left": 200,
+      "fix-right": 180,
+    });
+    assertNoOverlaps(layout);
+
+    const oldReply = layout.nodeById.get(TreeNodeId.make("old-reply"))!;
+    const dagRoot = layout.nodeById.get(TreeNodeId.make("dag-root"))!;
+    const branchLeft = layout.nodeById.get(TreeNodeId.make("branch-left"))!;
+    const branchRight = layout.nodeById.get(TreeNodeId.make("branch-right"))!;
+    const merge = layout.nodeById.get(TreeNodeId.make("merge"))!;
+    const fixLeft = layout.nodeById.get(TreeNodeId.make("fix-left"))!;
+    const fixRight = layout.nodeById.get(TreeNodeId.make("fix-right"))!;
+
+    expect(oldReply.componentId).toBe(0);
+    expect(dagRoot.componentId).toBe(1);
+    expect(branchLeft.x).toBeGreaterThan(oldReply.x + TREE_CARD_WIDTH);
+
+    expect(dagRoot.x).toBe(Math.round((branchLeft.x + branchRight.x) / 2));
+    expect(merge.x).toBe(Math.round((branchLeft.x + branchRight.x) / 2));
+    expect(merge.x).toBe(Math.round((fixLeft.x + fixRight.x) / 2));
+    expect(fixLeft.x).toBe(branchLeft.x);
+    expect(fixRight.x).toBe(branchRight.x);
+    expect(merge.y).toBe(branchRight.y + 310 + TREE_VERTICAL_GAP);
+  });
+
+  it("avoids overlaps on asymmetric skip-edge DAGs with tall cards", () => {
+    const nodes = [
+      makeNode("root", 1),
+      makeNode("tall-skip", 2, { parents: ["root"] }),
+      makeNode("short-branch", 3, { parents: ["root"] }),
+      makeNode("mid", 4, { parents: ["short-branch"] }),
+      makeNode("merge", 5, { parents: ["tall-skip", "mid"] }),
+    ];
+
+    const layout = computeTreeLayout(nodes, {
+      root: 120,
+      "tall-skip": 620,
+      "short-branch": 100,
+      mid: 140,
+      merge: 180,
+    });
+    assertNoOverlaps(layout);
+  });
 });
