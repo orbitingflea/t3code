@@ -108,7 +108,7 @@ export function excludedChatReceiptRunIds(
   return excluded;
 }
 
-function visibleChatUserMessagesForReceipt(
+export function visibleChatUserMessagesForReceipt(
   messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
   excludedRunIds: ReadonlySet<RunId>,
 ): ReadonlyArray<OrchestrationV2ConversationMessage> {
