@@ -420,7 +420,7 @@ export function TreeChatCard(props: TreeChatCardProps) {
         ) : null}
 
         {showActions ? (
-          <div className="mt-2 flex items-center justify-end gap-1">
+          <div className="mt-2 flex items-center justify-start gap-1">
             <Button
               type="button"
               size="sm"

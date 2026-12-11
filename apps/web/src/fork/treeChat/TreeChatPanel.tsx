@@ -1377,7 +1377,7 @@ export function TreeChatPanel(props: {
             ) : null}
             <div
               data-slot="tree-chat-controls"
-              className="surface-glass pointer-events-auto flex items-center gap-0.5 rounded-full border border-border/80 p-1 shadow-md dark:border-white/15 dark:shadow-xl dark:shadow-black/65"
+              className="pointer-events-auto flex items-center gap-0.5 rounded-full border border-border/80 bg-popover/95 p-1 shadow-md backdrop-blur-md dark:border-white/15 dark:bg-background/90 dark:shadow-xl dark:shadow-black/65"
             >
               <Button
                 type="button"
