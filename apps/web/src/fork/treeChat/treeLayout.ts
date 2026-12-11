@@ -1,6 +1,6 @@
 import type { TreeChatNode, TreeNodeId } from "@t3tools/contracts";
 
-export const TREE_CARD_WIDTH = 320;
+export const TREE_CARD_WIDTH = 420;
 const TREE_DEFAULT_CARD_HEIGHT = 128;
 const TREE_HORIZONTAL_GAP = 36;
 export const TREE_VERTICAL_GAP = 56;
@@ -23,6 +23,7 @@ export interface TreeLayoutNode {
   readonly width: number;
   readonly height: number;
   readonly primaryParentId: TreeNodeId | null;
+  readonly componentId: number;
 }
 
 export interface TreeLayoutEdge {
@@ -297,100 +298,80 @@ function routeEdgePath(
   ]);
 }
 
-/**
- * Pure deterministic top-down tidy tree layout for a forest of 0+ roots with dynamic per-card
- * measured heights and support for multi-parent merge nodes. Guarantees zero bounding-box overlap
- * and runs fully iteratively so arbitrarily deep chains never overflow the call stack.
- */
-export function computeTreeLayout(
-  nodes: ReadonlyArray<TreeChatNode>,
-  heightsById: Readonly<Record<string, number>> = {},
-  options?: TreeLayoutOptions,
-): TreeLayoutResult {
-  const cardWidth = options?.cardWidth ?? TREE_CARD_WIDTH;
-  const defaultCardHeight = options?.defaultCardHeight ?? TREE_DEFAULT_CARD_HEIGHT;
-  const horizontalGap = options?.horizontalGap ?? TREE_HORIZONTAL_GAP;
-  const verticalGap = options?.verticalGap ?? TREE_VERTICAL_GAP;
-  const rootGap = options?.rootGap ?? TREE_ROOT_GAP;
-  const padding = options?.padding ?? TREE_CANVAS_PADDING;
+function resolveLayerOverlaps(targets: ReadonlyArray<number>, minStep: number): Array<number> {
+  const count = targets.length;
+  if (count === 0) return [];
+  if (count === 1) return [targets[0]!];
 
-  if (nodes.length === 0) {
-    return {
-      nodes: [],
-      nodeById: new Map(),
-      edges: [],
-      bounds: { minX: 0, minY: 0, maxX: 0, maxY: 0, width: 0, height: 0 },
-    };
+  // Pool Adjacent Violators solves min sum((x_i - target_i)^2) s.t. x_{i+1} - x_i >= minStep
+  // in O(k), keeping merged sibling clusters dead-center around their barycenter.
+  const blocks: Array<{ start: number; end: number; sum: number; count: number }> = [];
+  for (let index = 0; index < count; index += 1) {
+    blocks.push({
+      start: index,
+      end: index,
+      sum: targets[index]! - index * minStep,
+      count: 1,
+    });
+    while (blocks.length >= 2) {
+      const top = blocks[blocks.length - 1]!;
+      const prev = blocks[blocks.length - 2]!;
+      if (prev.sum / prev.count <= top.sum / top.count) break;
+      prev.end = top.end;
+      prev.sum += top.sum;
+      prev.count += top.count;
+      blocks.pop();
+    }
   }
 
-  const sortedNodes = [...nodes].toSorted((left, right) => left.seq - right.seq);
-  const byId = new Map<TreeNodeId, TreeChatNode>();
-  for (const node of sortedNodes) {
-    byId.set(node.id, node);
+  const resolved = new Array<number>(count);
+  for (const block of blocks) {
+    const mean = block.sum / block.count;
+    for (let index = block.start; index <= block.end; index += 1) {
+      resolved[index] = mean + index * minStep;
+    }
   }
+  return resolved;
+}
 
-  const heightOf = (id: TreeNodeId): number => {
-    const measured = heightsById[id];
-    return typeof measured === "number" && Number.isFinite(measured) && measured > 0
-      ? measured
-      : defaultCardHeight;
-  };
+function layoutPureTreeComponent(input: {
+  readonly compNodes: ReadonlyArray<TreeChatNode>;
+  readonly primaryParent: ReadonlyMap<TreeNodeId, TreeNodeId | null>;
+  readonly byId: ReadonlyMap<TreeNodeId, TreeChatNode>;
+  readonly heightOf: (id: TreeNodeId) => number;
+  readonly cardWidth: number;
+  readonly horizontalGap: number;
+  readonly verticalGap: number;
+  readonly rootGap: number;
+  readonly padding: number;
+}): {
+  readonly xById: Map<TreeNodeId, number>;
+  readonly yById: Map<TreeNodeId, number>;
+  readonly minX: number;
+  readonly maxX: number;
+} {
+  const {
+    compNodes,
+    primaryParent,
+    byId,
+    heightOf,
+    cardWidth,
+    horizontalGap,
+    verticalGap,
+    rootGap,
+    padding,
+  } = input;
 
-  // Disjoint-set union checks cycle creation in O(alpha(N)) amortized time while building the
-  // spanning forest (every node attaches to at most one primary parent).
-  const ufParent = new Map<TreeNodeId, TreeNodeId>();
-  const ufRank = new Map<TreeNodeId, number>();
-  const ufFind = (id: TreeNodeId): TreeNodeId => {
-    let root = id;
-    while (true) {
-      const next = ufParent.get(root);
-      if (next === undefined || next === root) break;
-      root = next;
-    }
-    let cursor = id;
-    while (cursor !== root) {
-      const next = ufParent.get(cursor)!;
-      ufParent.set(cursor, root);
-      cursor = next;
-    }
-    return root;
-  };
-  const ufUnion = (a: TreeNodeId, b: TreeNodeId) => {
-    const rootA = ufFind(a);
-    const rootB = ufFind(b);
-    if (rootA === rootB) return;
-    const rankA = ufRank.get(rootA) ?? 0;
-    const rankB = ufRank.get(rootB) ?? 0;
-    if (rankA < rankB) {
-      ufParent.set(rootA, rootB);
-    } else if (rankA > rankB) {
-      ufParent.set(rootB, rootA);
-    } else {
-      ufParent.set(rootB, rootA);
-      ufRank.set(rootA, rankA + 1);
-    }
-  };
-
-  const primaryParent = new Map<TreeNodeId, TreeNodeId | null>();
   const childrenByParent = new Map<TreeNodeId, Array<TreeChatNode>>();
   const roots: Array<TreeChatNode> = [];
-
-  for (const node of sortedNodes) {
-    let chosen: TreeNodeId | null = null;
-    for (const parentId of node.parents) {
-      if (parentId !== node.id && byId.has(parentId) && ufFind(node.id) !== ufFind(parentId)) {
-        chosen = parentId;
-        break;
-      }
-    }
-    primaryParent.set(node.id, chosen);
-    if (chosen === null) {
+  for (const node of compNodes) {
+    const parentId = primaryParent.get(node.id) ?? null;
+    if (parentId === null) {
       roots.push(node);
     } else {
-      ufUnion(node.id, chosen);
-      const list = childrenByParent.get(chosen) ?? [];
+      const list = childrenByParent.get(parentId) ?? [];
       list.push(node);
-      childrenByParent.set(chosen, list);
+      childrenByParent.set(parentId, list);
     }
   }
 
@@ -432,7 +413,7 @@ export function computeTreeLayout(
   // Iterative top-down X assignment: center each parent over its children span.
   const xById = new Map<TreeNodeId, number>();
   const xStack: Array<{ readonly id: TreeNodeId; readonly leftEdge: number }> = [];
-  let rootCursorX = padding;
+  let rootCursorX = 0;
   for (const root of orderedRoots) {
     const rootSpan = subtreeWidth.get(root.id) ?? cardWidth;
     xStack.push({ id: root.id, leftEdge: rootCursorX });
@@ -463,13 +444,12 @@ export function computeTreeLayout(
     }
   }
 
-  // Iterative DAG longest-path Y assignment so multi-parent nodes always sit below every parent
-  // with at least `verticalGap` clearance, without recursion stack overflow.
+  // Iterative longest-path Y assignment.
   const yById = new Map<TreeNodeId, number>();
   const yVisiting = new Set<TreeNodeId>();
   const yStack: Array<{ readonly id: TreeNodeId; readonly expanded: boolean }> = [];
-  for (let index = sortedNodes.length - 1; index >= 0; index -= 1) {
-    yStack.push({ id: sortedNodes[index]!.id, expanded: false });
+  for (let index = compNodes.length - 1; index >= 0; index -= 1) {
+    yStack.push({ id: compNodes[index]!.id, expanded: false });
   }
   while (yStack.length > 0) {
     const frame = yStack.pop()!;
@@ -499,6 +479,405 @@ export function computeTreeLayout(
     yById.set(frame.id, y);
   }
 
+  let minX = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  for (const node of compNodes) {
+    const x = xById.get(node.id) ?? 0;
+    if (x < minX) minX = x;
+    if (x + cardWidth > maxX) maxX = x + cardWidth;
+  }
+
+  return {
+    xById,
+    yById,
+    minX: Number.isFinite(minX) ? minX : 0,
+    maxX: Number.isFinite(maxX) ? maxX : cardWidth,
+  };
+}
+
+function layoutDagComponent(input: {
+  readonly compNodes: ReadonlyArray<TreeChatNode>;
+  readonly validParentsById: ReadonlyMap<TreeNodeId, ReadonlyArray<TreeNodeId>>;
+  readonly heightOf: (id: TreeNodeId) => number;
+  readonly cardWidth: number;
+  readonly horizontalGap: number;
+  readonly verticalGap: number;
+  readonly padding: number;
+}): {
+  readonly xById: Map<TreeNodeId, number>;
+  readonly yById: Map<TreeNodeId, number>;
+  readonly minX: number;
+  readonly maxX: number;
+} {
+  const { compNodes, validParentsById, heightOf, cardWidth, horizontalGap, verticalGap, padding } =
+    input;
+  const minStep = cardWidth + horizontalGap;
+  const compIds = new Set(compNodes.map((node) => node.id));
+  const childrenById = new Map<TreeNodeId, Array<TreeNodeId>>();
+  for (const node of compNodes) {
+    for (const parentId of validParentsById.get(node.id) ?? []) {
+      if (!compIds.has(parentId)) continue;
+      const list = childrenById.get(parentId) ?? [];
+      list.push(node.id);
+      childrenById.set(parentId, list);
+    }
+  }
+
+  // Iterative topological layer depth (depth = 0 for roots, max(depth(parent)) + 1 otherwise).
+  const depthById = new Map<TreeNodeId, number>();
+  const visiting = new Set<TreeNodeId>();
+  const depthStack: Array<{ readonly id: TreeNodeId; readonly expanded: boolean }> = [];
+  for (let index = compNodes.length - 1; index >= 0; index -= 1) {
+    depthStack.push({ id: compNodes[index]!.id, expanded: false });
+  }
+  while (depthStack.length > 0) {
+    const frame = depthStack.pop()!;
+    if (depthById.has(frame.id)) continue;
+    const parents = validParentsById.get(frame.id) ?? [];
+    if (!frame.expanded) {
+      visiting.add(frame.id);
+      depthStack.push({ id: frame.id, expanded: true });
+      for (const parentId of parents) {
+        if (!compIds.has(parentId) || depthById.has(parentId) || visiting.has(parentId)) continue;
+        depthStack.push({ id: parentId, expanded: false });
+      }
+      continue;
+    }
+    let depth = 0;
+    for (const parentId of parents) {
+      const parentDepth = depthById.get(parentId);
+      if (parentDepth !== undefined && parentDepth + 1 > depth) {
+        depth = parentDepth + 1;
+      }
+    }
+    visiting.delete(frame.id);
+    depthById.set(frame.id, depth);
+  }
+
+  let maxDepth = 0;
+  for (const depth of depthById.values()) {
+    if (depth > maxDepth) maxDepth = depth;
+  }
+  const layers: Array<Array<TreeChatNode>> = Array.from({ length: maxDepth + 1 }, () => []);
+  for (const node of compNodes) {
+    layers[depthById.get(node.id) ?? 0]!.push(node);
+  }
+
+  const xById = new Map<TreeNodeId, number>();
+
+  // Layer 0 ordering and initial placement.
+  layers[0] = orderSiblings(layers[0]!);
+  for (let index = 0; index < layers[0]!.length; index += 1) {
+    xById.set(layers[0]![index]!.id, index * minStep);
+  }
+
+  const averageX = (ids: ReadonlyArray<TreeNodeId>): number | null => {
+    let sum = 0;
+    let count = 0;
+    for (const id of ids) {
+      const value = xById.get(id);
+      if (value !== undefined) {
+        sum += value;
+        count += 1;
+      }
+    }
+    return count > 0 ? sum / count : null;
+  };
+
+  // Top-down layer ordering by mean parent X (preserving edit-sibling adjacency) + PAV placement.
+  for (let depth = 1; depth <= maxDepth; depth += 1) {
+    const ordered = orderSiblings(layers[depth]!);
+    const layerIds = new Set(ordered.map((node) => node.id));
+    const nodeByLayerId = new Map(ordered.map((node) => [node.id, node] as const));
+    const siblingRank = new Map<TreeNodeId, number>();
+    for (let index = 0; index < ordered.length; index += 1) {
+      siblingRank.set(ordered[index]!.id, index);
+    }
+
+    const sortKeyById = new Map<TreeNodeId, number>();
+    for (const node of ordered) {
+      let anchor = node;
+      const seen = new Set<TreeNodeId>([anchor.id]);
+      while (
+        anchor.editedFromId !== null &&
+        layerIds.has(anchor.editedFromId) &&
+        !seen.has(anchor.editedFromId)
+      ) {
+        seen.add(anchor.editedFromId);
+        anchor = nodeByLayerId.get(anchor.editedFromId)!;
+      }
+      const parentMean = averageX(validParentsById.get(anchor.id) ?? []);
+      sortKeyById.set(node.id, parentMean ?? Number.POSITIVE_INFINITY);
+    }
+
+    const sortedLayer = [...ordered].toSorted((left, right) => {
+      const leftKey = sortKeyById.get(left.id) ?? Number.POSITIVE_INFINITY;
+      const rightKey = sortKeyById.get(right.id) ?? Number.POSITIVE_INFINITY;
+      if (leftKey !== rightKey) return leftKey - rightKey;
+      return (siblingRank.get(left.id) ?? 0) - (siblingRank.get(right.id) ?? 0);
+    });
+    layers[depth] = sortedLayer;
+
+    const targets: Array<number> = [];
+    for (let index = 0; index < sortedLayer.length; index += 1) {
+      const node = sortedLayer[index]!;
+      const mean = averageX(validParentsById.get(node.id) ?? []);
+      if (mean !== null) {
+        targets.push(mean);
+      } else {
+        const prev = targets[index - 1];
+        targets.push(prev === undefined ? 0 : prev + minStep);
+      }
+    }
+    const placed = resolveLayerOverlaps(targets, minStep);
+    for (let index = 0; index < sortedLayer.length; index += 1) {
+      xById.set(sortedLayer[index]!.id, placed[index]!);
+    }
+  }
+
+  // Iterative bottom-up + top-down barycenter centering so diamond merges and forks align symmetrically.
+  for (let sweep = 0; sweep < 4; sweep += 1) {
+    for (let depth = maxDepth - 1; depth >= 0; depth -= 1) {
+      const layer = layers[depth]!;
+      if (layer.length === 0) continue;
+      const targets = layer.map((node) => {
+        const childMean = averageX(childrenById.get(node.id) ?? []);
+        return childMean ?? xById.get(node.id) ?? 0;
+      });
+      const placed = resolveLayerOverlaps(targets, minStep);
+      for (let index = 0; index < layer.length; index += 1) {
+        xById.set(layer[index]!.id, placed[index]!);
+      }
+    }
+    for (let depth = 1; depth <= maxDepth; depth += 1) {
+      const layer = layers[depth]!;
+      if (layer.length === 0) continue;
+      const targets = layer.map((node) => {
+        const parentMean = averageX(validParentsById.get(node.id) ?? []);
+        return parentMean ?? xById.get(node.id) ?? 0;
+      });
+      const placed = resolveLayerOverlaps(targets, minStep);
+      for (let index = 0; index < layer.length; index += 1) {
+        xById.set(layer[index]!.id, placed[index]!);
+      }
+    }
+  }
+
+  // Final balanced pass centering interior merge/branch nodes between parents and children.
+  for (let depth = 0; depth <= maxDepth; depth += 1) {
+    const layer = layers[depth]!;
+    if (layer.length === 0) continue;
+    const targets = layer.map((node) => {
+      const parentMean = averageX(validParentsById.get(node.id) ?? []);
+      const childMean = averageX(childrenById.get(node.id) ?? []);
+      if (parentMean !== null && childMean !== null) return (parentMean + childMean) / 2;
+      if (parentMean !== null) return parentMean;
+      if (childMean !== null) return childMean;
+      return xById.get(node.id) ?? 0;
+    });
+    const placed = resolveLayerOverlaps(targets, minStep);
+    for (let index = 0; index < layer.length; index += 1) {
+      xById.set(layer[index]!.id, placed[index]!);
+    }
+  }
+
+  // Layer-aligned Y assignment guarantees zero vertical overlap even across skip edges.
+  const yById = new Map<TreeNodeId, number>();
+  let layerY = padding;
+  for (let depth = 0; depth <= maxDepth; depth += 1) {
+    const layer = layers[depth]!;
+    if (layer.length === 0) continue;
+    let maxHeight = 0;
+    for (const node of layer) {
+      yById.set(node.id, layerY);
+      const height = heightOf(node.id);
+      if (height > maxHeight) maxHeight = height;
+    }
+    layerY += maxHeight + verticalGap;
+  }
+
+  let minX = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  for (const node of compNodes) {
+    const x = xById.get(node.id) ?? 0;
+    if (x < minX) minX = x;
+    if (x + cardWidth > maxX) maxX = x + cardWidth;
+  }
+
+  return {
+    xById,
+    yById,
+    minX: Number.isFinite(minX) ? minX : 0,
+    maxX: Number.isFinite(maxX) ? maxX : cardWidth,
+  };
+}
+
+/**
+ * Pure deterministic top-down tidy layout for a forest of 0+ roots with dynamic per-card measured
+ * heights and symmetric layered DAG centering for multi-parent merge components. Guarantees zero
+ * bounding-box overlap and runs fully iteratively so arbitrarily deep chains never overflow.
+ */
+export function computeTreeLayout(
+  nodes: ReadonlyArray<TreeChatNode>,
+  heightsById: Readonly<Record<string, number>> = {},
+  options?: TreeLayoutOptions,
+): TreeLayoutResult {
+  const cardWidth = options?.cardWidth ?? TREE_CARD_WIDTH;
+  const defaultCardHeight = options?.defaultCardHeight ?? TREE_DEFAULT_CARD_HEIGHT;
+  const horizontalGap = options?.horizontalGap ?? TREE_HORIZONTAL_GAP;
+  const verticalGap = options?.verticalGap ?? TREE_VERTICAL_GAP;
+  const rootGap = options?.rootGap ?? TREE_ROOT_GAP;
+  const padding = options?.padding ?? TREE_CANVAS_PADDING;
+
+  if (nodes.length === 0) {
+    return {
+      nodes: [],
+      nodeById: new Map(),
+      edges: [],
+      bounds: { minX: 0, minY: 0, maxX: 0, maxY: 0, width: 0, height: 0 },
+    };
+  }
+
+  const sortedNodes = [...nodes].toSorted((left, right) => left.seq - right.seq);
+  const byId = new Map<TreeNodeId, TreeChatNode>();
+  for (const node of sortedNodes) {
+    byId.set(node.id, node);
+  }
+
+  const heightOf = (id: TreeNodeId): number => {
+    const measured = heightsById[id];
+    return typeof measured === "number" && Number.isFinite(measured) && measured > 0
+      ? measured
+      : defaultCardHeight;
+  };
+
+  // Deduplicated valid in-graph parents per node.
+  const validParentsById = new Map<TreeNodeId, ReadonlyArray<TreeNodeId>>();
+  for (const node of sortedNodes) {
+    const seen = new Set<TreeNodeId>();
+    const valid: Array<TreeNodeId> = [];
+    for (const parentId of node.parents) {
+      if (parentId === node.id || !byId.has(parentId) || seen.has(parentId)) continue;
+      seen.add(parentId);
+      valid.push(parentId);
+    }
+    validParentsById.set(node.id, valid);
+  }
+
+  // Disjoint-set union builds both the spanning-forest primaryParent and weakly connected components.
+  const makeUnionFind = () => {
+    const parent = new Map<TreeNodeId, TreeNodeId>();
+    const rank = new Map<TreeNodeId, number>();
+    const find = (id: TreeNodeId): TreeNodeId => {
+      let root = id;
+      while (true) {
+        const next = parent.get(root);
+        if (next === undefined || next === root) break;
+        root = next;
+      }
+      let cursor = id;
+      while (cursor !== root) {
+        const next = parent.get(cursor)!;
+        parent.set(cursor, root);
+        cursor = next;
+      }
+      return root;
+    };
+    const union = (a: TreeNodeId, b: TreeNodeId) => {
+      const rootA = find(a);
+      const rootB = find(b);
+      if (rootA === rootB) return;
+      const rankA = rank.get(rootA) ?? 0;
+      const rankB = rank.get(rootB) ?? 0;
+      if (rankA < rankB) {
+        parent.set(rootA, rootB);
+      } else if (rankA > rankB) {
+        parent.set(rootB, rootA);
+      } else {
+        parent.set(rootB, rootA);
+        rank.set(rootA, rankA + 1);
+      }
+    };
+    return { find, union };
+  };
+
+  const treeUf = makeUnionFind();
+  const wccUf = makeUnionFind();
+  const primaryParent = new Map<TreeNodeId, TreeNodeId | null>();
+
+  for (const node of sortedNodes) {
+    const parents = validParentsById.get(node.id) ?? [];
+    let chosen: TreeNodeId | null = null;
+    for (const parentId of parents) {
+      wccUf.union(node.id, parentId);
+      if (chosen === null && treeUf.find(node.id) !== treeUf.find(parentId)) {
+        chosen = parentId;
+        treeUf.union(node.id, parentId);
+      }
+    }
+    primaryParent.set(node.id, chosen);
+  }
+
+  // Group nodes into weakly connected components ordered by earliest seq (keeping root edit-siblings adjacent).
+  const compMap = new Map<TreeNodeId, Array<TreeChatNode>>();
+  for (const node of sortedNodes) {
+    const key = wccUf.find(node.id);
+    const list = compMap.get(key) ?? [];
+    list.push(node);
+    compMap.set(key, list);
+  }
+
+  const repToCompNodes = new Map<TreeNodeId, Array<TreeChatNode>>();
+  const componentReps: Array<TreeChatNode> = [];
+  for (const compNodes of compMap.values()) {
+    const rep =
+      compNodes.find((node) => (validParentsById.get(node.id)?.length ?? 0) === 0) ?? compNodes[0]!;
+    componentReps.push(rep);
+    repToCompNodes.set(rep.id, compNodes);
+  }
+  const orderedReps = orderSiblings(componentReps);
+
+  const xById = new Map<TreeNodeId, number>();
+  const yById = new Map<TreeNodeId, number>();
+  const componentIdById = new Map<TreeNodeId, number>();
+  let cursorX = padding;
+
+  for (let compIndex = 0; compIndex < orderedReps.length; compIndex += 1) {
+    const rep = orderedReps[compIndex]!;
+    const compNodes = repToCompNodes.get(rep.id)!;
+    const hasMergeNode = compNodes.some((node) => (validParentsById.get(node.id)?.length ?? 0) > 1);
+
+    const compResult = hasMergeNode
+      ? layoutDagComponent({
+          compNodes,
+          validParentsById,
+          heightOf,
+          cardWidth,
+          horizontalGap,
+          verticalGap,
+          padding,
+        })
+      : layoutPureTreeComponent({
+          compNodes,
+          primaryParent,
+          byId,
+          heightOf,
+          cardWidth,
+          horizontalGap,
+          verticalGap,
+          rootGap,
+          padding,
+        });
+
+    const shiftX = cursorX - compResult.minX;
+    for (const node of compNodes) {
+      xById.set(node.id, (compResult.xById.get(node.id) ?? 0) + shiftX);
+      yById.set(node.id, compResult.yById.get(node.id) ?? padding);
+      componentIdById.set(node.id, compIndex);
+    }
+    cursorX += compResult.maxX - compResult.minX + rootGap;
+  }
+
   const layoutNodes: Array<TreeLayoutNode> = [];
   const nodeById = new Map<TreeNodeId, TreeLayoutNode>();
 
@@ -518,6 +897,7 @@ export function computeTreeLayout(
       width: cardWidth,
       height,
       primaryParentId: primaryParent.get(node.id) ?? null,
+      componentId: componentIdById.get(node.id) ?? 0,
     };
     layoutNodes.push(placed);
     nodeById.set(node.id, placed);

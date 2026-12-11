@@ -14,6 +14,37 @@
     stroke-opacity 200ms ease;
 }
 
+[data-slot="tree-chat-card-body"] {
+  scrollbar-width: thin;
+}
+
+/* Keep leading lists/tables/code blocks clear of the top-left floated speaker avatar. */
+[data-slot="tree-chat-card-body"]
+  .chat-markdown
+  > :is(ul, ol, pre, .chat-markdown-table-container, .chat-markdown-codeblock):first-child {
+  overflow: hidden;
+}
+
+[data-slot="tree-chat-card-body"] .chat-markdown > :is(ul, ol):not(:first-child) {
+  clear: left;
+}
+
+[data-slot="tree-chat-card-body"] [data-markdown-math="inline"] > svg {
+  max-width: 100%;
+  height: auto;
+}
+
+[data-slot="tree-chat-card-body"] [data-markdown-math="display"] {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+[data-slot="tree-chat-panel"][data-panning="true"],
+[data-slot="tree-chat-panel"][data-panning="true"] * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   [data-slot="tree-chat-card"][data-entering="true"],
   [data-slot="tree-chat-stage"][data-animate-pan="true"],

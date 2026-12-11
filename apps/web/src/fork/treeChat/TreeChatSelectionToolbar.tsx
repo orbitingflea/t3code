@@ -6,6 +6,8 @@ import { createPortal } from "react-dom";
 import { Button } from "../../components/ui/button";
 import { isSelectionRectVisible, observeSelectionActions } from "../../lib/selectionActions";
 
+const MIN_SELECTION_TOOLBAR_ZOOM = 0.6;
+
 interface CapturedTreeSelection {
   readonly nodeId: TreeNodeId;
   readonly quote: string;
@@ -15,6 +17,12 @@ interface CapturedTreeSelection {
     readonly right: number;
     readonly bottom: number;
     readonly width: number;
+  };
+  readonly viewportRect: {
+    readonly left: number;
+    readonly top: number;
+    readonly right: number;
+    readonly bottom: number;
   };
 }
 
@@ -61,40 +69,63 @@ function captureTreeChatSelection(viewport: HTMLElement): CapturedTreeSelection 
       bottom: rangeRect.bottom,
       width: rangeRect.width,
     },
+    viewportRect: {
+      left: viewportRect.left,
+      top: viewportRect.top,
+      right: viewportRect.right,
+      bottom: viewportRect.bottom,
+    },
   };
 }
 
 function computeToolbarCoordinates(
   selectionRect: CapturedTreeSelection["rect"],
+  viewportRect: CapturedTreeSelection["viewportRect"],
   toolbarWidth: number,
   toolbarHeight: number,
 ): { readonly left: number; readonly top: number } {
   const margin = 8;
   const gap = 8;
+  const minLeft = Math.max(margin, viewportRect.left + margin);
+  const maxLeft = Math.max(
+    minLeft,
+    Math.min(window.innerWidth - toolbarWidth - margin, viewportRect.right - toolbarWidth - margin),
+  );
   const preferredLeft = selectionRect.left + selectionRect.width / 2 - toolbarWidth / 2;
-  const left = Math.max(margin, Math.min(preferredLeft, window.innerWidth - toolbarWidth - margin));
+  const left = Math.max(minLeft, Math.min(preferredLeft, maxLeft));
+
+  const minTop = Math.max(margin, viewportRect.top + margin);
+  const maxTop = Math.max(
+    minTop,
+    Math.min(
+      window.innerHeight - toolbarHeight - margin,
+      viewportRect.bottom - toolbarHeight - margin,
+    ),
+  );
 
   const aboveTop = selectionRect.top - toolbarHeight - gap;
-  if (aboveTop >= margin) {
+  if (aboveTop >= minTop && aboveTop <= maxTop) {
     return { left, top: aboveTop };
   }
   const belowTop = selectionRect.bottom + gap;
-  if (belowTop + toolbarHeight <= window.innerHeight - margin) {
+  if (belowTop >= minTop && belowTop <= maxTop) {
     return { left, top: belowTop };
   }
   return {
     left,
-    top: Math.max(margin, Math.min(belowTop, window.innerHeight - toolbarHeight - margin)),
+    top: Math.max(minTop, Math.min(belowTop, maxTop)),
   };
 }
 
 export function TreeChatSelectionToolbar(props: {
   readonly viewport: HTMLElement | null;
   readonly visible: boolean;
+  readonly zoom: number;
   readonly cameraKey: string;
   readonly onQuoteReply: (nodeId: TreeNodeId, quote: string) => void;
 }) {
-  const { viewport, visible, cameraKey, onQuoteReply } = props;
+  const { viewport, visible, zoom, cameraKey, onQuoteReply } = props;
+  const active = visible && zoom >= MIN_SELECTION_TOOLBAR_ZOOM;
   const [captured, setCaptured] = useState<CapturedTreeSelection | null>(null);
   const [prevCameraKey, setPrevCameraKey] = useState(cameraKey);
   const toolbarRef = useRef<HTMLButtonElement | null>(null);
@@ -106,23 +137,24 @@ export function TreeChatSelectionToolbar(props: {
       setCaptured(null);
     }
   }
-  if (!visible && captured !== null) {
+  if (!active && captured !== null) {
     setCaptured(null);
   }
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures portaled toolbar dimensions and places it clear of the selected text before paint
   useLayoutEffect(() => {
     const toolbar = toolbarRef.current;
-    if (!toolbar || !captured) return;
+    if (!toolbar || !captured || !viewport) return;
     const rect = toolbar.getBoundingClientRect();
-    const coords = computeToolbarCoordinates(captured.rect, rect.width, rect.height);
+    const viewportRect = viewport.getBoundingClientRect();
+    const coords = computeToolbarCoordinates(captured.rect, viewportRect, rect.width, rect.height);
     toolbar.style.left = `${Math.round(coords.left)}px`;
     toolbar.style.top = `${Math.round(coords.top)}px`;
-  }, [captured]);
+  }, [captured, viewport]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange and viewport pointer/mouseup events to track card text selections
   useEffect(() => {
-    if (!viewport || !visible) return;
+    if (!viewport || !active) return;
     const clear = () => setCaptured(null);
     const update = () => {
       setCaptured(captureTreeChatSelection(viewport));
@@ -153,18 +185,18 @@ export function TreeChatSelectionToolbar(props: {
       actions.dispose();
       actionsRef.current = null;
     };
-  }, [viewport, visible]);
+  }, [viewport, active]);
 
-  if (!visible || !viewport || !captured) return null;
+  if (!active || !viewport || !captured) return null;
 
-  const initialCoords = computeToolbarCoordinates(captured.rect, 132, 28);
+  const initialCoords = computeToolbarCoordinates(captured.rect, captured.viewportRect, 144, 30);
   const portalTarget = viewport.closest<HTMLElement>("[data-base-ui-portal]") ?? document.body;
 
   return createPortal(
     <Button
       ref={toolbarRef}
       type="button"
-      size="xs"
+      size="sm-pill"
       variant="glass"
       data-slot="tree-chat-quote-action"
       className="fixed z-50 max-w-[calc(100vw-1rem)]"
