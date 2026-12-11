@@ -26,6 +26,7 @@ export function makeAntigravityForegroundIdleEarlyRelease(input: {
     probeDiskSandwich: ({
       sessionId,
       turnKind,
+      compaction,
       expectedUserInputs,
       slotIdleIdx,
       preSupersededIdx,
@@ -37,6 +38,7 @@ export function makeAntigravityForegroundIdleEarlyRelease(input: {
             state,
             sessionId,
             turnKind,
+            compaction,
             expectedUserInputs,
             slotIdleIdx,
             preSupersededIdx,

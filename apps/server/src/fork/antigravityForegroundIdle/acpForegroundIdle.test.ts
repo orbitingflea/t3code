@@ -87,6 +87,7 @@ function makeHarness(options?: {
   readonly probeDiskSandwich?: (input: {
     readonly sessionId: string;
     readonly turnKind: "user" | "rwake";
+    readonly compaction?: boolean | undefined;
     readonly expectedUserInputs?: number | undefined;
     readonly slotIdleIdx?: number | undefined;
     readonly preSupersededIdx?: number | undefined;
@@ -1234,9 +1235,14 @@ describe("ACP foreground-idle early release (PR 2)", () => {
     () =>
       Effect.gen(function* () {
         let probeIdx = 3;
+        const observedCompactionFlags: Array<boolean | undefined> = [];
         const h = makeHarness({
           supportsCompaction: true,
-          probeDiskSandwich: () => Effect.succeed({ kind: "ready" as const, idleIdx: probeIdx }),
+          probeDiskSandwich: (input) =>
+            Effect.sync(() => {
+              observedCompactionFlags.push(input.compaction);
+              return { kind: "ready" as const, idleIdx: probeIdx };
+            }),
         });
         const { session, thread, eventQueue } = yield* h.open();
 
@@ -1348,6 +1354,7 @@ describe("ACP foreground-idle early release (PR 2)", () => {
         yield* Deferred.succeed(compactSubPrompt.response, { stopReason: "end_turn" });
         yield* TestClock.adjust("10 millis");
         assert.isFalse(yield* session.hasPendingBackgroundWork!);
+        assert.deepEqual(observedCompactionFlags, [false, true, false, true]);
       }).pipe(Effect.provide(layerSession)),
   );
 
@@ -1410,6 +1417,50 @@ describe("ACP foreground-idle early release (PR 2)", () => {
         const term2 = yield* Fiber.join(t2);
         assert.strictEqual(term2.status, "failed");
         assert.isFalse(yield* Deferred.isDone(p2Prompt.response));
+
+        // Also verify /compact after 5 structural probe errors (e.g., >256 inbox files) stays paused while schedule runs.
+        probeResult = { kind: "ready", idleIdx: 9 };
+        yield* session.startTurn(h.makeTurnInput(thread, 3, "wait again"));
+        const p3Prompt = yield* h.awaitPrompt(2);
+        yield* h.emitUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "sched-hold-2",
+          kind: "other",
+          title: "Run schedule",
+          status: "in_progress",
+          rawInput: { IsDaemon: false },
+        });
+        yield* h.emitUpdate({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Waiting again." },
+        });
+        const t3 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
+        yield* TestClock.adjust("300 millis");
+        assert.strictEqual((yield* Fiber.join(t3)).status, "completed");
+
+        probeResult = { kind: "error" };
+        yield* session.startTurn(h.makeTurnInput(thread, 4, "/compact"));
+        const p4Prompt = yield* h.awaitPrompt(3);
+        yield* Deferred.succeed(p3Prompt.response, { stopReason: "end_turn" });
+        yield* h.emitUpdate({
+          sessionUpdate: "usage_update",
+          used: 30_000,
+          size: 1_000_000,
+        });
+
+        // 5 structural errors stop probing, and 20 silent minutes must NOT kill the running schedule.
+        yield* TestClock.adjust("20 minutes");
+        assert.isFalse(h.eventsLog.some((e) => e.type === "turn.terminal" && e.runOrdinal === 4));
+
+        // Schedule finishes and wire answers -> /compact settles cleanly as completed.
+        yield* h.emitUpdate({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "sched-hold-2",
+          status: "completed",
+        });
+        const t4 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
+        yield* Deferred.succeed(p4Prompt.response, { stopReason: "end_turn" });
+        assert.strictEqual((yield* Fiber.join(t4)).status, "completed");
       }).pipe(Effect.provide(layerSession)),
   );
 });

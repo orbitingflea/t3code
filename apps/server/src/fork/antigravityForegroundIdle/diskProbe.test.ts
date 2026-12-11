@@ -503,4 +503,142 @@ describe("antigravity foreground-idle disk sandwich & outcome readers", () => {
         }
       }),
   );
+
+  it.effect(
+    "accepts DONE CHECKPOINT only for compaction turns, handles wake-during-compaction, and rejects RUNNING summary or missing CHECKPOINT",
+    () =>
+      Effect.gen(function* () {
+        const fx = makeFixture();
+        try {
+          const sid = "sess-compact";
+
+          // 1) Normal /compact completion: CHECKPOINT tip (step_type 23, status 3) after USER_INPUT (14).
+          fx.writeSummary(sid, {
+            status: "CASCADE_RUN_STATUS_IDLE",
+            notFullyIdle: 1,
+            stepCount: 6,
+          });
+          fx.writeTranscript(sid, [{ step_index: 5, type: "CHECKPOINT", status: "DONE" }]);
+          fx.writeSteps(sid, [
+            { idx: 0, stepType: 14, status: 3 },
+            { idx: 1, stepType: 15, status: 3 },
+            { idx: 2, stepType: 100, status: 2 },
+            { idx: 3, stepType: 15, status: 3 },
+            { idx: 4, stepType: 14, status: 3 },
+            { idx: 5, stepType: 23, status: 3 },
+          ]);
+
+          // Compaction turn accepts CHECKPOINT tip.
+          assert.deepEqual(
+            yield* probeAntigravityForegroundIdleDisk({
+              state: fx.state,
+              sessionId: sid,
+              turnKind: "user",
+              compaction: true,
+              expectedUserInputs: 2,
+            }),
+            { kind: "ready", idleIdx: 5 },
+          );
+
+          // Normal reply turn rejects CHECKPOINT tip.
+          assert.deepEqual(
+            yield* probeAntigravityForegroundIdleDisk({
+              state: fx.state,
+              sessionId: sid,
+              turnKind: "user",
+              compaction: false,
+              expectedUserInputs: 2,
+            }),
+            { kind: "lagging" },
+          );
+
+          // 2) CHECKPOINT tip while cascade summary is still RUNNING returns lagging.
+          fx.writeSummary(sid, {
+            status: "CASCADE_RUN_STATUS_RUNNING",
+            notFullyIdle: 1,
+            stepCount: 6,
+          });
+          assert.deepEqual(
+            yield* probeAntigravityForegroundIdleDisk({
+              state: fx.state,
+              sessionId: sid,
+              turnKind: "user",
+              compaction: true,
+              expectedUserInputs: 2,
+            }),
+            { kind: "lagging" },
+          );
+
+          // 3) Wake arrives during compaction: CHECKPOINT DONE at 5, SYSTEM_MESSAGE at 6, PLANNER_RESPONSE DONE at 7.
+          fx.writeSummary(sid, {
+            status: "CASCADE_RUN_STATUS_IDLE",
+            notFullyIdle: 1,
+            stepCount: 8,
+          });
+          fx.writeTranscript(sid, [
+            { step_index: 7, type: "PLANNER_RESPONSE", status: "DONE", tool_calls: [] },
+          ]);
+          fx.writeSteps(sid, [
+            { idx: 0, stepType: 14, status: 3 },
+            { idx: 3, stepType: 15, status: 3 },
+            { idx: 4, stepType: 14, status: 3 },
+            { idx: 5, stepType: 23, status: 3 },
+            { idx: 6, stepType: 101, status: 3 },
+            { idx: 7, stepType: 15, status: 3 },
+          ]);
+          assert.deepEqual(
+            yield* probeAntigravityForegroundIdleDisk({
+              state: fx.state,
+              sessionId: sid,
+              turnKind: "user",
+              compaction: true,
+              expectedUserInputs: 2,
+            }),
+            { kind: "ready", idleIdx: 7 },
+          );
+
+          // 4) Failed /compact (no DONE CHECKPOINT after lastUiIdx=4, even if wake produced PLANNER_RESPONSE at 7) -> lagging.
+          fx.writeSteps(sid, [
+            { idx: 0, stepType: 14, status: 3 },
+            { idx: 3, stepType: 15, status: 3 },
+            { idx: 4, stepType: 14, status: 3 },
+            { idx: 5, stepType: 17, status: 3 },
+            { idx: 6, stepType: 101, status: 3 },
+            { idx: 7, stepType: 15, status: 3 },
+          ]);
+          assert.deepEqual(
+            yield* probeAntigravityForegroundIdleDisk({
+              state: fx.state,
+              sessionId: sid,
+              turnKind: "user",
+              compaction: true,
+              expectedUserInputs: 2,
+            }),
+            { kind: "lagging" },
+          );
+
+          // 5) Non-DONE CHECKPOINT (status=2) after lastUiIdx=4 also returns lagging.
+          fx.writeSteps(sid, [
+            { idx: 0, stepType: 14, status: 3 },
+            { idx: 3, stepType: 15, status: 3 },
+            { idx: 4, stepType: 14, status: 3 },
+            { idx: 5, stepType: 23, status: 2 },
+            { idx: 6, stepType: 101, status: 3 },
+            { idx: 7, stepType: 15, status: 3 },
+          ]);
+          assert.deepEqual(
+            yield* probeAntigravityForegroundIdleDisk({
+              state: fx.state,
+              sessionId: sid,
+              turnKind: "user",
+              compaction: true,
+              expectedUserInputs: 2,
+            }),
+            { kind: "lagging" },
+          );
+        } finally {
+          fx.cleanup();
+        }
+      }),
+  );
 });
