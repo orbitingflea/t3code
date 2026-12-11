@@ -449,6 +449,7 @@ it("lists a linked issue when the project root is not a repository", async () =>
         title: "Linked from a plain folder",
       }),
     ],
+    threadDetailsItems: { branch: true },
   });
 
   await using _screen = await render(<Panel fixture={fixture} />);

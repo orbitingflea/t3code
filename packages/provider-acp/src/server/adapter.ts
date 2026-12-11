@@ -10323,11 +10323,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           Result.isSuccess(initialStart) &&
             input.initialNativeThreadId !== undefined &&
             started.sessionId === input.initialNativeThreadId &&
-            (flavor.resumeMethod !== undefined
-              ? resolveAcpResumeMethod(started.initializeResult, flavor.resumeMethod) === "resume"
-              : started.initializeResult.agentCapabilities?.sessionCapabilities?.resume != null &&
-                (flavor.preferResumeSession === true ||
-                  started.initializeResult.agentCapabilities?.loadSession !== true))
+            started.initializeResult.agentCapabilities?.sessionCapabilities?.resume != null &&
+            (flavor.preferResumeSession === true ||
+              started.initializeResult.agentCapabilities?.loadSession !== true)
             ? started.sessionId
             : null,
         );
