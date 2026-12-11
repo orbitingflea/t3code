@@ -112,6 +112,7 @@ function makeHarness(options?: {
     void,
     ProviderAdapter.ProviderAdapterProtocolError
   >;
+  readonly supportsCompaction?: boolean;
 }) {
   const sessionId = options?.sessionId ?? "sess-1";
   const prompts: Array<PromptHandle> = [];
@@ -295,6 +296,7 @@ function makeHarness(options?: {
         result: null,
       };
     },
+    ...(options?.supportsCompaction === true ? { supportsCompaction: true } : {}),
     ...(options?.onTurnRuntimeReady === undefined
       ? {}
       : { onTurnRuntimeReady: () => options.onTurnRuntimeReady!() }),
@@ -1224,6 +1226,190 @@ describe("ACP foreground-idle early release (PR 2)", () => {
         yield* Scope.close(sessionScope, Exit.void);
         assert.strictEqual(h.getCounts().cancelCount, 0);
         assert.strictEqual(h.getCounts().containCount, 1);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "early-releases /compact during an awaited schedule or carryover native subagent wait and keeps wakes working",
+    () =>
+      Effect.gen(function* () {
+        let probeIdx = 3;
+        const h = makeHarness({
+          supportsCompaction: true,
+          probeDiskSandwich: () => Effect.succeed({ kind: "ready" as const, idleIdx: probeIdx }),
+        });
+        const { session, thread, eventQueue } = yield* h.open();
+
+        // 1) Awaited Run schedule: P1 early-releases, then /compact runs and early-releases on usage_update.
+        yield* session.startTurn(h.makeTurnInput(thread, 1, "start schedule"));
+        const p1Prompt = yield* h.awaitPrompt(0);
+        yield* h.emitUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "sched-1",
+          kind: "other",
+          title: "Run schedule",
+          status: "in_progress",
+          rawInput: { IsDaemon: false },
+        });
+        yield* h.emitUpdate({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Timer set." },
+        });
+        const t1 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
+        yield* TestClock.adjust("300 millis");
+        assert.strictEqual((yield* Fiber.join(t1)).status, "completed");
+
+        probeIdx = 5;
+        yield* session.startTurn(h.makeTurnInput(thread, 2, "/compact"));
+        const compactPrompt = yield* h.awaitPrompt(1);
+        // P1 settles end_turn immediately when /compact supersedes it.
+        yield* Deferred.succeed(p1Prompt.response, { stopReason: "end_turn" });
+        yield* h.emitUpdate({
+          sessionUpdate: "usage_update",
+          used: 40_000,
+          size: 1_000_000,
+        });
+        yield* TestClock.adjust("300 millis");
+        const compactTerminal = h.eventsLog.find(
+          (e) => e.type === "turn.terminal" && e.runOrdinal === 2,
+        );
+        assert.isTrue(
+          compactTerminal?.type === "turn.terminal" && compactTerminal.status === "completed",
+        );
+        assert.strictEqual((yield* h.takeTerminal(eventQueue)).status, "completed");
+        assert.isTrue(
+          h.eventsLog.some(
+            (e) =>
+              e.type === "turn_item.updated" &&
+              e.turnItem.type === "compaction" &&
+              e.turnItem.status === "completed",
+          ),
+        );
+        assert.isTrue(yield* session.hasPendingBackgroundWork!);
+
+        // Schedule completes and wakes cleanly on the new open slot.
+        yield* h.emitUpdate({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "sched-1",
+          status: "completed",
+        });
+        yield* h.emitUpdate({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Schedule wake reply." },
+        });
+        yield* Deferred.succeed(compactPrompt.response, { stopReason: "end_turn" });
+        yield* TestClock.adjust("10 millis");
+        const wakeTerm = yield* Effect.forkChild(h.takeTerminal(eventQueue));
+        yield* session.startTurn(h.makeTurnInput(thread, 3, "continue", { continuation: true }));
+        yield* TestClock.adjust("3 seconds");
+        assert.strictEqual((yield* Fiber.join(wakeTerm)).status, "completed");
+        assert.isFalse(yield* session.hasPendingBackgroundWork!);
+
+        // 2) Native carryover subagent: P3 early-releases, then /compact early-releases while subagent still runs.
+        probeIdx = 9;
+        yield* session.startTurn(h.makeTurnInput(thread, 4, "start subagent"));
+        const p3Prompt = yield* h.awaitPrompt(2);
+        yield* h.emitUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "sub-1",
+          kind: "other",
+          title: "Run invoke_subagent",
+          status: "in_progress",
+          rawInput: {},
+        });
+        yield* h.emitUpdate({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Subagent launched." },
+        });
+        const t3 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
+        yield* TestClock.adjust("300 millis");
+        assert.strictEqual((yield* Fiber.join(t3)).status, "completed");
+
+        probeIdx = 11;
+        yield* session.startTurn(h.makeTurnInput(thread, 5, "/compact"));
+        const compactSubPrompt = yield* h.awaitPrompt(3);
+        yield* Deferred.succeed(p3Prompt.response, { stopReason: "end_turn" });
+        yield* h.emitUpdate({
+          sessionUpdate: "usage_update",
+          used: 35_000,
+          size: 1_000_000,
+        });
+        yield* TestClock.adjust("300 millis");
+        const compactSubTerminal = h.eventsLog.find(
+          (e) => e.type === "turn.terminal" && e.runOrdinal === 5,
+        );
+        assert.isTrue(
+          compactSubTerminal?.type === "turn.terminal" && compactSubTerminal.status === "completed",
+        );
+        assert.strictEqual((yield* h.takeTerminal(eventQueue)).status, "completed");
+        assert.isTrue(yield* session.hasPendingBackgroundWork!);
+
+        // Subagent finishes and wire settles cleanly.
+        yield* Deferred.succeed(compactSubPrompt.response, { stopReason: "end_turn" });
+        yield* TestClock.adjust("10 millis");
+        assert.isFalse(yield* session.hasPendingBackgroundWork!);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "pauses prompt inactivity watchdog while an earlier released schedule holds a follow-up turn whose probe declines",
+    () =>
+      Effect.gen(function* () {
+        let probeResult: AcpForegroundIdleDiskProbeResult = { kind: "ready", idleIdx: 3 };
+        const h = makeHarness({
+          supportsCompaction: true,
+          probeDiskSandwich: () => Effect.succeed(probeResult),
+        });
+        const { session, thread, eventQueue } = yield* h.open();
+
+        // P1 starts an awaited Run schedule and early-releases into detachedUnawaitedTools.
+        yield* session.startTurn(h.makeTurnInput(thread, 1, "wait 25m"));
+        const p1Prompt = yield* h.awaitPrompt(0);
+        yield* h.emitUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "sched-hold-1",
+          kind: "other",
+          title: "Run schedule",
+          status: "in_progress",
+          rawInput: { IsDaemon: false },
+        });
+        yield* h.emitUpdate({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Waiting on timer." },
+        });
+        const t1 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
+        yield* TestClock.adjust("300 millis");
+        assert.strictEqual((yield* Fiber.join(t1)).status, "completed");
+
+        // Disk probe now declines (stale summary -> lagging), then plain follow-up P2 arrives with no tools of its own.
+        probeResult = { kind: "lagging" };
+        yield* session.startTurn(h.makeTurnInput(thread, 2, "status check"));
+        const p2Prompt = yield* h.awaitPrompt(1);
+        yield* Deferred.succeed(p1Prompt.response, { stopReason: "end_turn" });
+        yield* h.emitUpdate({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Still waiting." },
+        });
+
+        // 20 silent minutes pass while Run schedule is still running -> must NOT retire or restart!
+        yield* TestClock.adjust("20 minutes");
+        const retiredDuringHold = h.eventsLog.some(
+          (e) => e.type === "turn.terminal" && e.runOrdinal === 2,
+        );
+        assert.isFalse(retiredDuringHold);
+        assert.strictEqual(h.getCounts().runtimeSpawnCount, 1);
+
+        // Once the detached Run schedule completes, 15 silent minutes DO retire the truly hung prompt.
+        yield* h.emitUpdate({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "sched-hold-1",
+          status: "completed",
+        });
+        const t2 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
+        yield* TestClock.adjust("15 minutes");
+        const term2 = yield* Fiber.join(t2);
+        assert.strictEqual(term2.status, "failed");
+        assert.isFalse(yield* Deferred.isDone(p2Prompt.response));
       }).pipe(Effect.provide(layerSession)),
   );
 });

@@ -1219,12 +1219,6 @@ describe("Antigravity auto-compact window", () => {
         });
         expect(pendingRequest.dispatched).toEqual([]);
 
-        const pendingBackground = yield* runAntigravityCompaction({
-          contextUsedTokens: 300_000,
-          mutateProjection: (data) => setDelegatedTaskRunning(data, true),
-        });
-        expect(pendingBackground.dispatched).toEqual([]);
-
         const pendingMergeBack = yield* runAntigravityCompaction({
           contextUsedTokens: 300_000,
           mutateProjection: (data) => {
@@ -1258,6 +1252,61 @@ describe("Antigravity auto-compact window", () => {
         });
         expect(heldDelivery.historyReads).toBe(0);
         expect(heldDelivery.dispatched).toEqual([]);
+      }),
+  );
+
+  it.effect(
+    "compacts Antigravity during pending background work while Claude still waits for background work",
+    () =>
+      Effect.gen(function* () {
+        const openPrompt = yield* runAntigravityCompaction({
+          contextUsedTokens: 300_000,
+          mutateProjection: (data) => {
+            data.providerThreads = data.providerThreads.map((thread) => ({
+              ...thread,
+              pendingBackgroundTasks: [
+                {
+                  taskId: "antigravity-open-prompt:slot-1",
+                  kind: "background_task",
+                  description: "Waiting for background work",
+                  awaited: true,
+                },
+              ],
+            }));
+          },
+        });
+        expect(openPrompt.dispatched).toHaveLength(1);
+
+        const runningCommand = yield* runAntigravityCompaction({
+          contextUsedTokens: 300_000,
+          mutateProjection: (data) => {
+            data.providerThreads = data.providerThreads.map((thread) => ({
+              ...thread,
+              pendingBackgroundTasks: [{ taskId: "cmd-1", kind: "command", awaited: true }],
+            }));
+          },
+        });
+        expect(runningCommand.dispatched).toHaveLength(1);
+
+        const runningSubagent = yield* runAntigravityCompaction({
+          contextUsedTokens: 300_000,
+          mutateProjection: (data) => setDelegatedTaskRunning(data, true),
+        });
+        expect(runningSubagent.dispatched).toHaveLength(1);
+
+        // Claude still waits until pending background work finishes.
+        yield* idleCompactions({
+          usedTokens: 250_000,
+          script: ({ data, compacted }) =>
+            Effect.gen(function* () {
+              data.providerThreads = data.providerThreads.map((thread) => ({
+                ...thread,
+                pendingBackgroundTasks: [{ taskId: "bg-1", kind: "background_task" }],
+              }));
+              yield* TestClock.adjust("2 hours");
+              expect(compacted).toEqual([]);
+            }),
+        });
       }),
   );
 });
