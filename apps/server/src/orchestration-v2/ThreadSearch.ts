@@ -5,6 +5,7 @@ import {
   OrchestrationV2AppThreadJson,
   OrchestrationV2ThreadOpens,
   ThreadLinkedPullRequest,
+  ThreadIssueLink,
   ThreadPullRequestLink,
   type OrchestrationSearchThreadsInput,
   type OrchestrationSearchThreadsResult,
@@ -38,9 +39,8 @@ import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 import {
   unaccentedMessageSearchText,
   indexedMessageCondition,
-  MARKDOWN_LINK,
-  messageSearchText,
   nonPlaceholderMessageCondition,
+  plainSearchText,
   searchableThreadCondition,
 } from "./messageSearchIndex.ts";
 import { loadOlderSettledThreadsPage } from "./ShellStream.ts";
@@ -396,7 +396,7 @@ export const messageHitsQuery = (
             messages.thread_id AS "threadId",
             eligible.project_id AS "projectId",
             messages.role AS source,
-            ${messageSearchText(sql)} AS text,
+            json_extract(messages.payload_json, '$.text') AS text,
             messages.created_at AS "messageCreatedAt"
           FROM orchestration_v2_projection_messages AS messages
           INNER JOIN eligible ON eligible.thread_id = messages.thread_id
@@ -412,7 +412,7 @@ export const messageHitsQuery = (
             messages.thread_id AS "threadId",
             eligible.project_id AS "projectId",
             messages.role AS source,
-            ${messageSearchText(sql)} AS text,
+            json_extract(messages.payload_json, '$.text') AS text,
             messages.created_at AS "messageCreatedAt"
           FROM orchestration_v2_message_search
           INNER JOIN orchestration_v2_projection_messages AS messages
@@ -545,6 +545,7 @@ const OlderSettledTitleRow = Schema.Struct({
   pullRequests: Schema.NullOr(Schema.fromJsonString(Schema.Array(ThreadPullRequestLink))),
   linkedPullRequest: Schema.NullOr(Schema.fromJsonString(ThreadLinkedPullRequest)),
   branchPullRequest: Schema.NullOr(Schema.fromJsonString(ThreadLinkedPullRequest)),
+  issues: Schema.NullOr(Schema.fromJsonString(Schema.Array(ThreadIssueLink))),
   opens: Schema.NullOr(Schema.String),
   createdAt: IsoDateTime,
   createdBy: Schema.NullOr(Schema.String),
@@ -634,6 +635,7 @@ export const make = Effect.gen(function* () {
         json_extract(threads.payload_json, '$.pullRequests') AS "pullRequests",
         json_extract(threads.payload_json, '$.linkedPullRequest') AS "linkedPullRequest",
         json_extract(threads.payload_json, '$.branchPullRequest') AS "branchPullRequest",
+        json_extract(threads.payload_json, '$.issues') AS issues,
         json_extract(threads.payload_json, '$.opens') AS opens,
         json_extract(threads.payload_json, '$.createdAt') AS "createdAt",
         json_extract(threads.payload_json, '$.createdBy') AS "createdBy",
@@ -734,7 +736,7 @@ export const make = Effect.gen(function* () {
     for (const row of rows) {
       // A thread shows a link as its text, so messages are matched as they read. Webhook URL
       // tokens are withheld before matching, so a snippet cut inside the URL has none.
-      const text = withoutWebhookUrlToken(row.text.replace(MARKDOWN_LINK, "$2"));
+      const text = withoutWebhookUrlToken(plainSearchText(row.text));
       const match = matchMessage(text);
       if (match === null) continue;
       const hit = { row, text, quality: match.quality, offset: match.offset };
@@ -861,6 +863,7 @@ export const make = Effect.gen(function* () {
           branch: row.thread.branch,
           projectTitle: row.projectTitle,
           pullRequests: threadSearchPullRequests(row.thread),
+          ...(row.thread.issues ? { issues: row.thread.issues } : {}),
           // Like the clients: what the user last wrote, else when the thread began.
           activityAt: Date.parse(
             latest.latestUserMessageAt ?? DateTime.formatIso(row.thread.createdAt),
@@ -935,6 +938,7 @@ export const make = Effect.gen(function* () {
             linkedPullRequest: row.linkedPullRequest,
             branchPullRequest: row.branchPullRequest,
           }),
+          ...(row.issues ? { issues: row.issues } : {}),
           // Like the clients: what the user last wrote, else when the thread began.
           activityAt: Date.parse(latest.latestUserMessageAt ?? row.createdAt),
           opens,

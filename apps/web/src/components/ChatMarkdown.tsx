@@ -244,6 +244,7 @@ import {
   ChatMarkdownImageFallback,
   ChatMarkdownVideo,
   MarkdownLinkContext,
+  markdownDestination,
   markdownImageCopy,
 } from "./chat/ChatMarkdownMedia";
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
@@ -1805,11 +1806,19 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const start = node?.position?.start.offset;
     const end = node?.position?.end.offset;
     const source = start !== undefined && end !== undefined ? text.slice(start, end) : "";
+<<<<<<< origin/main
     const isExplicitMarkdownLink = source.startsWith("[") && source.includes("](");
     const copyMarkdown = isExplicitMarkdownLink
       ? source
       : // Drive paths keep backslash escapes literally, so character references stand in.
         `[${(label || fileLinkMeta.basename).replace(/[\\[\]]/g, (char) => `&#${char.charCodeAt(0)};`)}](${authoredHref})`;
+=======
+    const copyMarkdown =
+      source.startsWith("[") && source.includes("](")
+        ? source
+        : // Drive paths keep backslash escapes literally, so character references stand in.
+          `[${(label || fileLinkMeta.basename).replace(/[\\[\]]/g, (char) => `&#${char.charCodeAt(0)};`)}](${markdownDestination(normalizedHref)})`;
+>>>>>>> upstream/main
     // Media previews resolve the parsed host path; they do not understand the sandbox: scheme.
     const labelledWithFile = isMarkdownFileLinkLabel(
       hostFileLinkLabel(label, hostFileOrigins),
