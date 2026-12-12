@@ -32,6 +32,7 @@ const ANTIGRAVITY_OPEN_PROMPT_MARKER_PREFIX = "antigravity-open-prompt:";
 const INITIAL_QUIET_PROBE_DELAY: Duration.Input = "300 millis";
 const REPEAT_QUIET_PROBE_DELAY: Duration.Input = "1000 millis";
 const MAX_CONSECUTIVE_STRUCTURAL_ERRORS = 5;
+const MAX_COMPACTION_WAKE_CHECKPOINT_READS = 5;
 const DEFAULT_OPEN_SLOT_WATCHDOG_TIMEOUT_MS = 15 * 60_000;
 const WATCHDOG_SLICE_MS = 30_000;
 const WATCHDOG_HOST_SLEEP_TOLERANCE_MS = 30_000;
@@ -53,6 +54,15 @@ export type AcpForegroundIdleDiskProbeResult =
     }
   | { readonly kind: "lagging" }
   | { readonly kind: "error" };
+
+export type AcpForegroundIdleCompactionCheckpointResult =
+  | { readonly kind: "ready"; readonly checkpointIdx: number }
+  | {
+      readonly kind: "b1_failed";
+      readonly failure: OrchestrationV2ProviderFailure;
+      readonly threadDisposition: "reusable" | "broken";
+    }
+  | { readonly kind: "missing" };
 
 export type AcpForegroundIdleOutcomeResult =
   | { readonly kind: "clean" }
@@ -104,6 +114,12 @@ export interface AcpForegroundIdleEarlyReleaseFlavor {
     sessionId: string,
     runtime?: AcpSessionRuntime.AcpSessionRuntime["Service"],
   ) => Effect.Effect<AcpForegroundIdleSummary | undefined>;
+  readonly readCompactionCheckpoint: (input: {
+    readonly sessionId: string;
+    readonly expectedUserInputs: number;
+    readonly preSupersededIdx?: number | undefined;
+    readonly runtime?: AcpSessionRuntime.AcpSessionRuntime["Service"];
+  }) => Effect.Effect<AcpForegroundIdleCompactionCheckpointResult>;
 }
 
 export interface OpenPromptSlot {
@@ -164,9 +180,13 @@ interface TurnForegroundIdleState {
   turnKind: "user" | "rwake";
   expectedUserInputs: number | undefined;
   preSupersededIdx: number | undefined;
+  inheritedBackgroundHold: boolean;
+  steered: boolean;
+  compactionWakeReadsLeft: number;
   wireSeq: number;
   probeGeneration: number;
   probeFiber: Fiber.Fiber<void, never> | undefined;
+  dispatchProbeFiber: Fiber.Fiber<void, never> | undefined;
   readonly releasedSlotBySequence: Map<number, OpenPromptSlot>;
 }
 
@@ -200,6 +220,8 @@ export interface AcpForegroundIdleHost<Turn extends AcpForegroundIdleTurnView> {
     status: AcpToolCallState["status"],
   ) => "pending" | "running" | "waiting" | "completed" | "failed";
   readonly hasRunningDetachedAwaitedTool: (sessionId: string) => Effect.Effect<boolean>;
+  readonly hasDetachedTool: (sessionId: string, toolCallId: string) => Effect.Effect<boolean>;
+  readonly hasSubagentById: (turn: Turn, nativeTaskId: string) => boolean;
   readonly hasRunningCarryoverSubagent: (sessionId: string) => Effect.Effect<boolean>;
   readonly hasActiveTurnDeferredOrOpenWork: (turn: Turn) => boolean;
   readonly runCallbackAtGeneration: <A, E, R>(
@@ -264,6 +286,7 @@ export interface AcpForegroundIdlePreparedUserTurn {
   readonly earlyFailure: AcpForegroundIdleEarlyFailure | null;
   readonly userInputCountBeforePrompt: number | undefined;
   readonly preSupersededIdx: number | undefined;
+  readonly inheritedBackgroundHold: boolean;
 }
 
 export interface AcpForegroundIdlePromptSettlementTracker {
@@ -369,19 +392,24 @@ export interface AcpForegroundIdleController<Turn extends AcpForegroundIdleTurnV
     turn: Turn,
     prepared: AcpForegroundIdlePreparedUserTurn,
     isContinuationTurn: boolean,
-  ) => boolean;
+  ) => Effect.Effect<boolean>;
   readonly registerTurn: (
     turn: Turn,
     input: {
       readonly turnKind: "user" | "rwake";
       readonly expectedUserInputs?: number | undefined;
       readonly preSupersededIdx?: number | undefined;
+      readonly inheritedBackgroundHold?: boolean | undefined;
     },
   ) => void;
   readonly onSteerCommitted: (
     turn: Turn,
     userInputCountBeforeSteer: number | undefined,
   ) => Effect.Effect<void>;
+  readonly beforeSessionUpdate: (
+    notification: EffectAcpSchema.SessionNotification,
+  ) => Effect.Effect<void>;
+  readonly releaseCompactionBeforeWakeRequest: () => Effect.Effect<void>;
   readonly onSessionUpdate: (
     notification: EffectAcpSchema.SessionNotification,
   ) => Effect.Effect<void>;
@@ -426,6 +454,7 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
   const pendingWakeFailureBySessionId = new Map<string, AcpPendingWakeFailure>();
   const turnStates = new WeakMap<Turn, TurnForegroundIdleState>();
   let wireState: ForegroundIdleWireState = { _tag: "Idle" };
+  let compactionWakeReleaseOfferSessionId: string | null = null;
   const readWireState = (): ForegroundIdleWireState => wireState;
 
   const containmentError = (cause: unknown): AcpForegroundIdleContainmentError =>
@@ -464,9 +493,17 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
     state.probeGeneration += 1;
     const probe = state.probeFiber;
     state.probeFiber = undefined;
-    return probe === undefined
-      ? Effect.void
-      : Fiber.interrupt(probe).pipe(Effect.forkDetach, Effect.asVoid);
+    const dispatchProbe = state.dispatchProbeFiber;
+    state.dispatchProbeFiber = undefined;
+    const interruptProbe =
+      probe === undefined
+        ? Effect.void
+        : Fiber.interrupt(probe).pipe(Effect.forkDetach, Effect.asVoid);
+    const interruptDispatchProbe =
+      dispatchProbe === undefined
+        ? Effect.void
+        : Fiber.interrupt(dispatchProbe).pipe(Effect.forkDetach, Effect.asVoid);
+    return interruptProbe.pipe(Effect.andThen(interruptDispatchProbe));
   };
 
   const closeRuntimeAndContain = Effect.fn("AcpForegroundIdle.closeRuntimeAndContain")(function* (
@@ -507,6 +544,7 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
 
   // CB helper: abort an Open/Stopping slot on failure, cancel, stop, rollback, or close.
   const abortSlot = Effect.fnUntraced(function* (slot: OpenPromptSlot) {
+    compactionWakeReleaseOfferSessionId = null;
     yield* cancelSlotWatchdog(slot);
     yield* host.cancelPendingRuntimeRequests();
     yield* host.failReleasedTools();
@@ -789,6 +827,129 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
     );
   });
 
+  const releaseUserTurnIntoOpenSlot = Effect.fnUntraced(function* (
+    turn: Turn,
+    state: TurnForegroundIdleState,
+    runtimeGeneration: number,
+    idleIdx: number,
+  ) {
+    // Mark running awaited tools as unawaited so finalizeTurn detaches them.
+    for (const tool of turn.tools.values()) {
+      if (
+        !host.isDaemonTool(tool) &&
+        !host.isSubagentTool(tool) &&
+        host.isAwaitedTool(tool) &&
+        host.normalizeToolStatus(tool.status) === "running"
+      ) {
+        turn.unawaitedToolCallIds.add(tool.toolCallId);
+      }
+    }
+    const now = yield* Clock.currentTimeMillis;
+    const slotId = yield* host.allocateSlotId;
+    const slot: OpenPromptSlot = {
+      id: slotId,
+      sessionId: turn.nativeThreadId,
+      generation: runtimeGeneration,
+      idleIdx,
+      superseded: false,
+      wireSeq: 0,
+      lastActivityAt: now,
+      watchdog: undefined,
+    };
+    wireState = { _tag: "Open", slot };
+    state.releasedSlotBySequence.set(turn.promptSequence, slot);
+    slot.watchdog = yield* runOpenSlotWatchdog(slot).pipe(Effect.forkIn(host.sessionScope));
+    yield* Deferred.succeed(turn.foregroundIdle, undefined).pipe(Effect.ignore);
+    yield* host.finalizeTurn(turn, "completed", undefined, {
+      foregroundIdleRelease: true,
+    });
+  });
+
+  const isCompactionAwaitingInheritedHold = Effect.fnUntraced(function* (
+    turn: Turn | null,
+    sessionId?: string,
+  ) {
+    if (!isSupported()) return undefined;
+    if (turn === null || turn.finalized || turn.interrupted || turn.interruptRequested) {
+      return undefined;
+    }
+    if (sessionId !== undefined && turn.nativeThreadId !== sessionId) return undefined;
+    if (!host.isCompactionTurn(turn)) return undefined;
+    const state = turnStates.get(turn);
+    if (
+      state === undefined ||
+      state.turnKind !== "user" ||
+      !state.inheritedBackgroundHold ||
+      state.steered
+    ) {
+      return undefined;
+    }
+    if (wireState._tag !== "Idle") return undefined;
+    if (turn.promptSequence <= 0) return undefined;
+    if (yield* Deferred.isDone(turn.promptWireSettled)) return undefined;
+    return state;
+  });
+
+  const isWakeNotificationDuringCompaction = Effect.fnUntraced(function* (
+    turn: Turn,
+    notification: EffectAcpSchema.SessionNotification,
+  ) {
+    const update = notification.update;
+    switch (update.sessionUpdate) {
+      case "agent_message_chunk":
+        return update.content.type !== "text" || update.content.text.trim().length > 0;
+      case "agent_message":
+      case "agent_thought":
+      case "agent_thought_chunk":
+      case "plan":
+      case "plan_update":
+        return true;
+      case "tool_call": {
+        if (update.toolCallId.startsWith("acp-compaction:")) return false;
+        if (turn.tools.has(update.toolCallId)) return false;
+        if (host.hasSubagentById(turn, update.toolCallId)) return false;
+        if (yield* host.hasDetachedTool(notification.sessionId, update.toolCallId)) return false;
+        return true;
+      }
+      default:
+        return false;
+    }
+  });
+
+  const tryReleaseCompactionOnWake = Effect.fnUntraced(function* (
+    active: Turn,
+    state: TurnForegroundIdleState,
+    sessionId: string,
+  ): Effect.fn.Return<boolean> {
+    if (host.flavor === undefined || state.expectedUserInputs === undefined) return false;
+    if (state.compactionWakeReadsLeft <= 0) return false;
+    const checkpoint = yield* host.flavor.readCompactionCheckpoint({
+      sessionId: active.nativeThreadId,
+      expectedUserInputs: state.expectedUserInputs,
+      preSupersededIdx: state.preSupersededIdx,
+      runtime: active.runtime,
+    });
+    const latestActive = yield* Ref.get(host.activeTurn);
+    const latestState = yield* isCompactionAwaitingInheritedHold(latestActive, sessionId);
+    if (latestActive !== active || latestState !== state) return false;
+    if (checkpoint.kind === "missing") {
+      state.compactionWakeReadsLeft -= 1;
+      return false;
+    }
+    if (checkpoint.kind === "b1_failed") {
+      yield* cancelTurnProbe(active);
+      yield* host.requireRuntimeRestart;
+      yield* host.terminalizeOpenForegroundTools(active, "failed");
+      yield* host.finalizeTurn(active, "failed", checkpoint.failure, {
+        threadDisposition: checkpoint.threadDisposition,
+      });
+      return false;
+    }
+    const runtimeGeneration = yield* Ref.get(host.runtimeCallbackGeneration);
+    yield* releaseUserTurnIntoOpenSlot(active, state, runtimeGeneration, checkpoint.checkpointIdx);
+    return true;
+  });
+
   const restartQuietProbe = Effect.fnUntraced(function* (turn: Turn) {
     if (!isSupported()) return;
     const state = turnStates.get(turn);
@@ -865,9 +1026,17 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
           Effect.gen(function* () {
             if (state.probeGeneration !== probeGeneration || state.wireSeq !== seq0) return;
             if (!(yield* isTurnEligibleForEarlyRelease(turn, state))) return;
+            if (state.turnKind === "user") {
+              state.probeFiber = undefined;
+              yield* releaseUserTurnIntoOpenSlot(
+                turn,
+                state,
+                runtimeGeneration,
+                diskResult.idleIdx,
+              );
+              return;
+            }
             state.probeFiber = undefined;
-
-            // Mark running awaited tools as unawaited so finalizeTurn detaches them.
             for (const tool of turn.tools.values()) {
               if (
                 !host.isDaemonTool(tool) &&
@@ -878,31 +1047,10 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
                 turn.unawaitedToolCallIds.add(tool.toolCallId);
               }
             }
-
-            const now = yield* Clock.currentTimeMillis;
-            if (state.turnKind === "user") {
-              const slotId = yield* host.allocateSlotId;
-              const slot: OpenPromptSlot = {
-                id: slotId,
-                sessionId: turn.nativeThreadId,
-                generation: runtimeGeneration,
-                idleIdx: diskResult.idleIdx,
-                superseded: false,
-                wireSeq: 0,
-                lastActivityAt: now,
-                watchdog: undefined,
-              };
-              wireState = { _tag: "Open", slot };
-              state.releasedSlotBySequence.set(turn.promptSequence, slot);
-              slot.watchdog = yield* runOpenSlotWatchdog(slot).pipe(
-                Effect.forkIn(host.sessionScope),
-              );
-              yield* Deferred.succeed(turn.foregroundIdle, undefined).pipe(Effect.ignore);
-            } else if (wireState._tag === "Open" && !wireState.slot.superseded) {
+            if (wireState._tag === "Open" && !wireState.slot.superseded) {
               wireState.slot.idleIdx = diskResult.idleIdx;
-              wireState.slot.lastActivityAt = now;
+              wireState.slot.lastActivityAt = yield* Clock.currentTimeMillis;
             }
-
             yield* host.finalizeTurn(turn, "completed", undefined, {
               foregroundIdleRelease: true,
             });
@@ -991,6 +1139,8 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
     | "prepareFenceBeforeUserPrompt"
     | "registerTurn"
     | "onSteerCommitted"
+    | "beforeSessionUpdate"
+    | "releaseCompactionBeforeWakeRequest"
     | "onSessionUpdate"
     | "onRequestHoldExit"
     | "armQuietProbe"
@@ -1154,9 +1304,13 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
         turnKind: input.turnKind,
         expectedUserInputs: input.expectedUserInputs,
         preSupersededIdx: input.preSupersededIdx,
+        inheritedBackgroundHold: input.inheritedBackgroundHold === true,
+        steered: false,
+        compactionWakeReadsLeft: MAX_COMPACTION_WAKE_CHECKPOINT_READS,
         wireSeq: 0,
         probeGeneration: 0,
         probeFiber: undefined,
+        dispatchProbeFiber: undefined,
         releasedSlotBySequence: new Map(),
       });
     },
@@ -1168,12 +1322,19 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
           turnKind: "user",
           expectedUserInputs: undefined,
           preSupersededIdx: undefined,
+          inheritedBackgroundHold: false,
+          steered: true,
+          compactionWakeReadsLeft: 0,
           wireSeq: 0,
           probeGeneration: 0,
           probeFiber: undefined,
+          dispatchProbeFiber: undefined,
           releasedSlotBySequence: new Map(),
         };
         turnStates.set(turn, state);
+      } else {
+        state.steered = true;
+        state.compactionWakeReadsLeft = 0;
       }
       const openSlot = getOpenSlot(turn.nativeThreadId);
       if (openSlot !== undefined) {
@@ -1195,7 +1356,35 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
       yield* cancelTurnProbe(turn);
     }),
 
+    beforeSessionUpdate: Effect.fnUntraced(function* (notification) {
+      compactionWakeReleaseOfferSessionId = null;
+      const active = yield* Ref.get(host.activeTurn);
+      const state = yield* isCompactionAwaitingInheritedHold(active, notification.sessionId);
+      if (state === undefined || active === null) return;
+      if (!(yield* isWakeNotificationDuringCompaction(active, notification))) return;
+      if (yield* tryReleaseCompactionOnWake(active, state, notification.sessionId)) {
+        compactionWakeReleaseOfferSessionId = notification.sessionId;
+      }
+    }),
+
+    releaseCompactionBeforeWakeRequest: Effect.fnUntraced(function* () {
+      const active = yield* Ref.get(host.activeTurn);
+      const state = yield* isCompactionAwaitingInheritedHold(active);
+      if (state === undefined || active === null) return;
+      yield* tryReleaseCompactionOnWake(active, state, active.nativeThreadId);
+    }),
+
     onSessionUpdate: Effect.fnUntraced(function* (notification) {
+      const pendingOfferSessionId = compactionWakeReleaseOfferSessionId;
+      compactionWakeReleaseOfferSessionId = null;
+      if (
+        pendingOfferSessionId === notification.sessionId &&
+        (yield* Ref.get(host.activeTurn)) === null &&
+        !(yield* Ref.get(host.stoppedRunQuarantine)) &&
+        !(yield* Ref.get(host.continuationRequested))
+      ) {
+        yield* host.offerContinuationRun(notification.sessionId);
+      }
       if (!isSupported()) return;
       if (!TURN_WIRE_ACTIVITY_UPDATES.has(notification.update.sessionUpdate)) return;
       if (
@@ -1673,6 +1862,7 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
           earlyFailure: null,
           userInputCountBeforePrompt: undefined,
           preSupersededIdx: undefined,
+          inheritedBackgroundHold: false,
         };
       }
       const userInputCountBeforePrompt = yield* baseController.countUserInputsBeforePrompt(
@@ -1689,18 +1879,30 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
           },
           userInputCountBeforePrompt,
           preSupersededIdx: undefined,
+          inheritedBackgroundHold: false,
         };
       }
+      const inheritedBackgroundHold =
+        isSupported() &&
+        (fence.preSupersededIdx !== undefined || (yield* sessionAwaitsBackgroundWork(sessionId)));
       return {
         earlyFailure: null,
         userInputCountBeforePrompt,
         preSupersededIdx: fence.preSupersededIdx,
+        inheritedBackgroundHold,
       };
     }),
 
-    attachStartedTurn: (turn, prepared, isContinuationTurn) => {
+    attachStartedTurn: Effect.fnUntraced(function* (turn, prepared, isContinuationTurn) {
       const attachedToOpenSlot =
         isContinuationTurn && baseController.getOpenSlot(turn.nativeThreadId) !== undefined;
+      const hasRunningSubagent = [...host.subagentStatuses(turn)].some(
+        (status) => status === "running" || status === "pending",
+      );
+      const inheritedBackgroundHold =
+        !isContinuationTurn &&
+        isSupported() &&
+        (prepared.inheritedBackgroundHold || hasRunningSubagent);
       baseController.registerTurn(turn, {
         turnKind: isContinuationTurn ? "rwake" : "user",
         expectedUserInputs:
@@ -1708,9 +1910,34 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
             ? undefined
             : prepared.userInputCountBeforePrompt + 1,
         preSupersededIdx: prepared.preSupersededIdx,
+        inheritedBackgroundHold,
       });
+      if (inheritedBackgroundHold && host.isCompactionTurn(turn)) {
+        const state = turnStates.get(turn);
+        if (state !== undefined) {
+          const runtimeGeneration = yield* Ref.get(host.runtimeCallbackGeneration);
+          state.dispatchProbeFiber = yield* Effect.gen(function* () {
+            yield* Deferred.await(turn.promptDispatched);
+            yield* host.runCallbackAtGeneration(
+              runtimeGeneration,
+              Effect.gen(function* () {
+                state.dispatchProbeFiber = undefined;
+                if (
+                  turn.finalized ||
+                  turn.interrupted ||
+                  turn.interruptRequested ||
+                  state.probeFiber !== undefined
+                ) {
+                  return;
+                }
+                yield* restartQuietProbe(turn);
+              }),
+            );
+          }).pipe(Effect.forkIn(host.sessionScope));
+        }
+      }
       return attachedToOpenSlot;
-    },
+    }),
 
     handleContinuationOnOpenSlot: Effect.fnUntraced(function* (turn, attachedToOpenSlot) {
       if (!attachedToOpenSlot || baseController.getOpenSlot(turn.nativeThreadId) === undefined) {
@@ -1809,6 +2036,8 @@ export interface AcpForegroundIdleAdapterControllerInput<
   | "isCompactionTurn"
   | "subagentStatuses"
   | "hasRunningDetachedAwaitedTool"
+  | "hasDetachedTool"
+  | "hasSubagentById"
   | "hasRunningCarryoverSubagent"
   | "hasActiveTurnDeferredOrOpenWork"
   | "completeDetachedUnawaitedTools"
@@ -1904,6 +2133,11 @@ export function createAcpForegroundIdleAdapterController<
           return false;
         }),
       ),
+    hasDetachedTool: (sessionId, toolCallId) =>
+      Ref.get(input.detachedUnawaitedTools).pipe(
+        Effect.map((detached) => detached.get(toolCallId)?.nativeThreadId === sessionId),
+      ),
+    hasSubagentById: (turn, nativeTaskId) => turn.subagents.has(nativeTaskId),
     hasRunningCarryoverSubagent: (sessionId) =>
       Ref.get(input.carryoverSubagents).pipe(
         Effect.map(

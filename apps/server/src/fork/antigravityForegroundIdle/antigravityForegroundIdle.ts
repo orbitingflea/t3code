@@ -8,6 +8,7 @@ import {
   countAntigravityUserInputs,
   probeAntigravityForegroundIdleDisk,
   readAntigravityB1Outcome,
+  readAntigravityCompactionCheckpoint,
   readAntigravityConversationSummary,
   readAntigravityReleasedOutcome,
 } from "./diskProbe.ts";
@@ -71,5 +72,16 @@ export function makeAntigravityForegroundIdleEarlyRelease(input: {
       input
         .resolveLiveState(runtime)
         .pipe(Effect.flatMap((state) => readAntigravityConversationSummary(state, sessionId))),
+    readCompactionCheckpoint: ({ sessionId, expectedUserInputs, preSupersededIdx, runtime }) =>
+      input.resolveLiveState(runtime).pipe(
+        Effect.flatMap((state) =>
+          readAntigravityCompactionCheckpoint({
+            state,
+            sessionId,
+            expectedUserInputs,
+            preSupersededIdx,
+          }),
+        ),
+      ),
   };
 }
