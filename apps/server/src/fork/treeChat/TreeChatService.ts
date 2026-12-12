@@ -272,7 +272,7 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
         messageId: silentTriggerMessageId(MessageId.make(`tree-chat:${inserted.node.id}`)),
         text: prompt,
         attachments: [],
-        mode: "queue",
+        mode: "auto",
         createdBy: "user",
         creationSource: "web",
       })
