@@ -13,7 +13,6 @@ import {
   type ServerProvider,
   TextGenerationError,
 } from "@t3tools/contracts";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 
 import { resolveAttachmentPath } from "../attachmentStore.ts";
@@ -39,7 +38,7 @@ import { getCodexServiceTierOptionValue } from "../codexModelOptions.ts";
 import {
   LaunchHookSessionContext,
   applyLaunchHookCodexEnvironment,
-  applyLaunchHookCommand,
+  resolveLaunchHookSpawnCommand,
   withOptionalEphemeralLaunchHookSession,
 } from "../fork/launchHook/launchHook.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -231,26 +230,15 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         ),
       );
     const listed = yield* Effect.gen(function* () {
-      const launchHookSession = yield* LaunchHookSessionContext;
-      const spawnCommand = yield* resolveSpawnCommand(
+      const spawnCommand = yield* resolveLaunchHookSpawnCommand(
         input.binary,
         [...input.launchArgs, ...CODEX_NO_PLUGIN_ARGS, "mcp", "list", "--json"],
-        {
-          env: input.env,
-          ...(launchHookSession !== undefined ? { extendEnv: false } : {}),
-        },
+        { env: input.env },
       );
-      const hooked = applyLaunchHookCommand({
-        command: spawnCommand.command,
-        args: spawnCommand.args,
-        session: launchHookSession,
-      });
       const child = yield* commandSpawner.spawn(
-        ChildProcess.make(hooked.command, hooked.args, {
-          env: input.env,
+        ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+          ...spawnCommand.options,
           cwd: input.cwd,
-          ...(launchHookSession !== undefined ? { extendEnv: false } : {}),
-          shell: hooked.command === spawnCommand.command ? spawnCommand.shell : false,
           forceKillAfter: "1 second",
         }),
       );
@@ -380,7 +368,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           compareSemverVersions(strictConfigVersion, "0.161.0") >= 0);
       // A launch-arg mcp_servers={...} table replaces ours and can re-enable dotted names.
       const launchArgsSetMcpTable = execLaunchArgs.some((arg) => /\bmcp_servers\s*=/.test(arg));
-      const spawnCommand = yield* resolveSpawnCommand(
+      const spawnCommand = yield* resolveLaunchHookSpawnCommand(
         binary,
         [
           "exec",
@@ -413,32 +401,18 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           "--output-last-message",
           outputPath,
           ...imagePaths.flatMap((imagePath) => ["--image", imagePath]),
-          ...(launchHookSession === undefined ? ["-"] : []),
+          "-",
         ],
-        {
-          env: launchHookSession !== undefined ? env : effectiveEnvironment,
-          ...(launchHookSession !== undefined ? { extendEnv: false } : {}),
-        },
+        { env, resolveEnv: effectiveEnvironment, preserveTrailingDash: true },
       );
-      const hooked = applyLaunchHookCommand({
-        command: spawnCommand.command,
-        args: spawnCommand.args,
-        session: launchHookSession,
+      const command = ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+        ...spawnCommand.options,
+        cwd,
+        stdin: {
+          stream: Stream.encodeText(Stream.make(prompt)),
+        },
+        forceKillAfter: "1 second",
       });
-      const command = ChildProcess.make(
-        hooked.command,
-        launchHookSession === undefined ? hooked.args : [...hooked.args, "-"],
-        {
-          env,
-          cwd,
-          ...(launchHookSession !== undefined ? { extendEnv: false } : {}),
-          shell: hooked.command === spawnCommand.command ? spawnCommand.shell : false,
-          stdin: {
-            stream: Stream.encodeText(Stream.make(prompt)),
-          },
-          forceKillAfter: "1 second",
-        },
-      );
 
       const child = yield* commandSpawner
         .spawn(command)
