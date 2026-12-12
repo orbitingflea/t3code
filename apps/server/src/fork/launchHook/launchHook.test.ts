@@ -40,6 +40,7 @@ import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEve
 import { buildServerProvider } from "@t3tools/provider-core/server/snapshotProbe";
 import { AgentScope, type AgentScopeShape, agentScopeCommand } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { CommandResolutionCache, SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -143,6 +144,7 @@ import {
   readLaunchHookHostConfigDir,
   readLaunchHookHostConfigDirByNativeId,
   resolveLaunchHookCommand,
+  resolveLaunchHookSpawnCommand,
   resolveReusableProviderSessionId,
   runLaunchHookPrepare,
   withOptionalEphemeralLaunchHookSession,
@@ -740,6 +742,106 @@ describe("launchHook core protocol and command shaping", () => {
     const codexIdx = outer.args.indexOf("/usr/bin/codex");
     assert.isTrue(systemdIdx >= 0 && bwrapIdx > systemdIdx && codexIdx > bwrapIdx);
   });
+
+  it.effect(
+    "resolveLaunchHookSpawnCommand shapes extendEnv, shell, resolveEnv, context lookup, and trailing dash",
+    () =>
+      Effect.gen(function* () {
+        const seenResolveEnvs: Array<NodeJS.ProcessEnv> = [];
+        const stubResolver = (_cmd: string, _platform: NodeJS.Platform, env: NodeJS.ProcessEnv) => {
+          seenResolveEnvs.push(env);
+          return "C:\\tools\\codex.cmd";
+        };
+        const withWin32Resolver = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+          effect.pipe(
+            Effect.provideService(HostProcess.Platform, "win32"),
+            Effect.provideService(SpawnExecutableResolution, stubResolver),
+            Effect.provideService(CommandResolutionCache, new Map()),
+          );
+
+        const spawnEnv: NodeJS.ProcessEnv = { PATH: "C:\\tools", SPAWN_MARKER: "1" };
+        const resolveEnv: NodeJS.ProcessEnv = { PATH: "C:\\tools", RESOLVE_MARKER: "1" };
+        const mountedSession: LaunchHookPreparedSession = {
+          sessionId: "sess-spawn",
+          provider: "codex",
+          leaseId: "lease-spawn",
+          leaseEpoch: 1,
+          hostConfigDir: "/tmp/c-spawn",
+          mounts: [{ src: "/tmp/c-spawn", dst: "/home/u/.codex", rw: true }],
+          env: {},
+          extraArgs: ["-c", "hook_extra=true"],
+        };
+        const directSession: LaunchHookPreparedSession = {
+          ...mountedSession,
+          mounts: [],
+        };
+
+        // 1. Explicit `session: undefined` ignores ambient LaunchHookSessionContext, uses resolveEnv,
+        // omits extendEnv, and preserves shell: true from the Windows .cmd resolution.
+        const unset = yield* withWin32Resolver(
+          resolveLaunchHookSpawnCommand("codex", ["exec", "-"], {
+            env: spawnEnv,
+            resolveEnv,
+            session: undefined,
+            preserveTrailingDash: true,
+          }).pipe(Effect.provideService(LaunchHookSessionContext, mountedSession)),
+        );
+        assert.strictEqual(unset.options.env, spawnEnv);
+        assert.isFalse("extendEnv" in unset.options);
+        assert.strictEqual(unset.options.shell, true);
+        assert.strictEqual(seenResolveEnvs.at(-1), resolveEnv);
+
+        // 2. Context-supplied mounted session uses spawn env for resolution, sets extendEnv: false,
+        // disables shell when bwrap replaces command, and keeps trailing "-" after extraArgs.
+        const wrapped = yield* resolveLaunchHookSpawnCommand(
+          "/usr/local/bin/codex",
+          ["exec", "--ephemeral", "-"],
+          {
+            env: spawnEnv,
+            resolveEnv,
+            preserveTrailingDash: true,
+          },
+        ).pipe(
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provideService(LaunchHookSessionContext, mountedSession),
+        );
+        assert.strictEqual(wrapped.command, "bwrap");
+        assert.strictEqual(wrapped.options.env, spawnEnv);
+        assert.strictEqual(wrapped.options.extendEnv, false);
+        assert.strictEqual(wrapped.options.shell, false);
+        assert.deepStrictEqual(wrapped.args.slice(-5), [
+          "exec",
+          "--ephemeral",
+          "-c",
+          "hook_extra=true",
+          "-",
+        ]);
+
+        // 3. Mounted session disables shell: true from Windows .cmd resolution and resolves with spawnEnv.
+        const wrappedWin = yield* withWin32Resolver(
+          resolveLaunchHookSpawnCommand("codex", ["mcp", "list"], {
+            env: spawnEnv,
+            resolveEnv,
+          }).pipe(Effect.provideService(LaunchHookSessionContext, mountedSession)),
+        );
+        assert.strictEqual(wrappedWin.command, "bwrap");
+        assert.strictEqual(wrappedWin.options.extendEnv, false);
+        assert.strictEqual(wrappedWin.options.shell, false);
+        assert.strictEqual(seenResolveEnvs.at(-1), spawnEnv);
+
+        // 4. Direct session (mounts: []) preserves shell: true, sets extendEnv: false, and does not
+        // spuriously append "-" when args do not end with "-".
+        const directWin = yield* withWin32Resolver(
+          resolveLaunchHookSpawnCommand("codex", ["mcp", "list"], {
+            env: spawnEnv,
+            preserveTrailingDash: true,
+          }).pipe(Effect.provideService(LaunchHookSessionContext, directSession)),
+        );
+        assert.strictEqual(directWin.options.extendEnv, false);
+        assert.strictEqual(directWin.options.shell, true);
+        assert.notStrictEqual(directWin.args.at(-1), "-");
+      }),
+  );
 
   it.effect(
     "wraps Codex app-server inside AgentScope with shared: false when hook session is active",
@@ -4569,6 +4671,7 @@ describe("provider startup status probes with external launch hook", () => {
           assert.strictEqual(mcpSpawn.command, "bwrap");
           assert.isUndefined(mcpSpawn.env?.CODEX_HOME);
           assert.strictEqual(mcpSpawn.extendEnv, false);
+          assert.strictEqual(mcpSpawn.shell, false);
           assert.strictEqual(execSpawn.command, "bwrap");
           assert.isUndefined(execSpawn.env?.CODEX_HOME);
           assert.isDefined(execSpawn.env?.HOOK_TEST_LEASE);

@@ -10,7 +10,6 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { type ClaudeSettings, TextGenerationError } from "@t3tools/contracts";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import { deepMerge } from "@t3tools/shared/Struct";
 
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
@@ -44,8 +43,8 @@ import * as ServerConfig from "../config.ts";
 import {
   acquireEphemeralLaunchHookSession,
   applyLaunchHookClaudeEnvironment,
-  applyLaunchHookCommand,
   claudeHostEnvironment,
+  resolveLaunchHookSpawnCommand,
 } from "../fork/launchHook/launchHook.ts";
 
 const CLAUDE_TIMEOUT_MS = 180_000;
@@ -355,7 +354,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       const streamJson = withImages && imageStdin !== undefined;
       const stdin = streamJson ? imageStdin : prompt;
       const managedMcpConfig = yield* hasClaudeManagedMcpConfig();
-      const spawnCommand = yield* resolveSpawnCommand(
+      const spawnCommand = yield* resolveLaunchHookSpawnCommand(
         claudeSettings.binaryPath || "claude",
         [
           "-p",
@@ -387,21 +386,11 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
           "--permission-mode",
           "dontAsk",
         ],
-        {
-          env: spawnEnvironment,
-          ...(launchHookSession !== undefined ? { extendEnv: false } : {}),
-        },
+        { env: spawnEnvironment, session: launchHookSession },
       );
-      const hooked = applyLaunchHookCommand({
-        command: spawnCommand.command,
-        args: spawnCommand.args,
-        session: launchHookSession,
-      });
-      const command = ChildProcess.make(hooked.command, hooked.args, {
-        env: spawnEnvironment,
+      const command = ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+        ...spawnCommand.options,
         cwd: workingDirectory,
-        ...(launchHookSession !== undefined ? { extendEnv: false } : {}),
-        shell: hooked.command === spawnCommand.command ? spawnCommand.shell : false,
         stdin: {
           stream: Stream.encodeText(Stream.make(stdin)),
         },

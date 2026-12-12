@@ -836,6 +836,46 @@ export function applyLaunchHookCommand(input: {
   };
 }
 
+interface LaunchHookSpawnOptions {
+  readonly env: NodeJS.ProcessEnv;
+  readonly resolveEnv?: NodeJS.ProcessEnv | undefined;
+  readonly session?: LaunchHookPreparedSession | undefined;
+  readonly preserveTrailingDash?: boolean | undefined;
+}
+
+/**
+ * Resolves a spawn command and shapes launch-hook wrapping, `extendEnv`, `shell`, and optional
+ * trailing positional `"-"` placement so callers do not inline fork spawn options.
+ */
+export const resolveLaunchHookSpawnCommand = Effect.fn("launchHook.resolveSpawnCommand")(function* (
+  command: string,
+  args: ReadonlyArray<string>,
+  options: LaunchHookSpawnOptions,
+) {
+  const session = "session" in options ? options.session : yield* LaunchHookSessionContext;
+  const hasTrailingDash =
+    session !== undefined && options.preserveTrailingDash === true && args.at(-1) === "-";
+  const resolveArgs = hasTrailingDash ? args.slice(0, -1) : args;
+  const spawnCommand = yield* resolveSpawnCommand(command, resolveArgs, {
+    env: session !== undefined ? options.env : (options.resolveEnv ?? options.env),
+    ...(session !== undefined ? { extendEnv: false } : {}),
+  });
+  const hooked = applyLaunchHookCommand({
+    command: spawnCommand.command,
+    args: spawnCommand.args,
+    session,
+  });
+  return {
+    command: hooked.command,
+    args: hasTrailingDash ? [...hooked.args, "-"] : hooked.args,
+    options: {
+      env: options.env,
+      ...(session !== undefined ? { extendEnv: false as const } : {}),
+      shell: hooked.command === spawnCommand.command ? spawnCommand.shell : false,
+    },
+  };
+});
+
 /**
  * Keeps CODEX_HOME unset when the launch hook is active (preserving trust hashes on the
  * standard `$HOME/.codex` bind mount), then applies hook-supplied env overrides.
