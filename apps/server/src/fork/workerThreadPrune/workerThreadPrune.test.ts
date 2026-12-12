@@ -11,6 +11,8 @@ import {
   ProjectId,
   ProviderInstanceId,
   ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -20,6 +22,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -355,6 +358,70 @@ describe("fork/workerThreadPrune", () => {
         assert.strictEqual(result.prunedThreadCount, 2);
         assert.strictEqual(result.skippedThreadCount, 0);
       }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("keeps a worker through one idle day after its interrupted provider turn ends", () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make("worker");
+      const stopped = "2026-11-05T11:59:58.000Z";
+      const completedAt = at("2026-11-05T12:00:00.000Z");
+      yield* TestClock.setTime(Date.parse(NOW) - 1000);
+      yield* sink.write({
+        events: [
+          ...THREADS.person,
+          ...threadEvents(threadId, {
+            lineage: childOf("person", "subagent"),
+            creationSource: "mcp",
+            createdAt: stopped,
+            lastActivity: stopped,
+            runStatus: "interrupted",
+          }),
+        ],
+      });
+      const original = yield* planWorkerThreadPrune({ idleDays: 1 });
+      assert.deepStrictEqual(original.threadIds, [threadId]);
+
+      yield* sink.write({
+        events: [
+          {
+            type: "provider-turn.updated",
+            id: EventId.make("event:interrupted"),
+            threadId,
+            runId: RunId.make("run:worker"),
+            occurredAt: completedAt,
+            payload: {
+              id: ProviderTurnId.make("turn:worker"),
+              providerThreadId: ProviderThreadId.make("provider:worker"),
+              nodeId: NodeId.make("node:worker"),
+              runAttemptId: null,
+              nativeTurnRef: null,
+              ordinal: 1,
+              status: "interrupted",
+              startedAt: at(stopped),
+              completedAt,
+            },
+          },
+        ],
+      });
+      const recent = yield* planWorkerThreadPrune({ idleDays: 1 });
+      const pruning = yield* pruneWorkerThreads(original).pipe(Effect.forkScoped);
+      yield* TestClock.setTime(Date.parse(NOW));
+      const result = yield* Fiber.join(pruning);
+      const sql = yield* SqlClient.SqlClient;
+      assert.deepStrictEqual(
+        {
+          planned: recent.threadIds,
+          skipped: result.skippedThreadCount,
+          seal: yield* getPrunedWorkerRecord(sql, threadId),
+        },
+        { planned: [], skipped: 1, seal: null },
+      );
+
+      assert.deepStrictEqual((yield* planWorkerThreadPrune({ idleDays: 1 })).threadIds, []);
+      yield* TestClock.adjust(1);
+      assert.deepStrictEqual((yield* planWorkerThreadPrune({ idleDays: 1 })).threadIds, [threadId]);
+    }).pipe(Effect.provide(layer)),
   );
 
   it.effect("keeps an idle worker that the server would resume after a restart", () =>
