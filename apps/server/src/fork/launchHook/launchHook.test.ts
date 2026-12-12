@@ -557,10 +557,9 @@ function makeSessionManagerTestLayer(options: {
     layerMcpRegistry,
     McpProviderSessions.layer,
     layerServerConfig,
-    ProviderSessionManager.layerWithOptions({
-      configureMcp: false,
-      ...(options.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: options.idleTimeoutMs }),
-    }).pipe(
+    ProviderSessionManager.layerWithOptions(
+      options.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: options.idleTimeoutMs },
+    ).pipe(
       Layer.provide(
         Layer.mergeAll(
           layerAdapter,

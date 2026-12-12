@@ -45,7 +45,11 @@ export const isCheckoutCachePath = (
 export const homeCheckoutCacheDir = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const { worktreeCheckoutCacheDir } = yield* ServerConfig.ServerConfig;
+  const config = yield* ServerConfig.ServerConfig;
+  const worktreeCheckoutCacheDir =
+    typeof config.worktreeCheckoutCacheDir === "string"
+      ? config.worktreeCheckoutCacheDir
+      : path.join(config.worktreesDir, "..", "caches", "worktree-checkouts");
   const caches = path.dirname(worktreeCheckoutCacheDir);
   const real = yield* fileSystem.realPath(caches).pipe(Effect.orElseSucceed(() => caches));
   return path.join(real, path.basename(worktreeCheckoutCacheDir));

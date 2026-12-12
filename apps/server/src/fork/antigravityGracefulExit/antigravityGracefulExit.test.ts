@@ -259,7 +259,7 @@ function makeManagerTestLayer(options: {
     IdAllocator.layer,
     layerMcpRegistry,
     McpProviderSessions.layer,
-    ProviderSessionManager.layerWithOptions({ configureMcp: false }).pipe(
+    ProviderSessionManager.layerWithOptions({}).pipe(
       Layer.provide(
         Layer.mergeAll(
           layerAdapter,

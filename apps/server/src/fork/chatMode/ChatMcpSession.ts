@@ -26,7 +26,6 @@ export interface ChatMcpOpenTarget {
 }
 
 export interface ChatMcpSessionPreparerInput<TPrepared, TAttachError, TOpenError> {
-  readonly configureMcp: boolean;
   readonly projectionStore: Pick<ProjectionStore.ProjectionStoreV2Shape, "getThread">;
   readonly prepareMcpSession: (
     threadId: ThreadId,
@@ -52,16 +51,14 @@ export const makeChatMcpSessionPreparer = <TPrepared, TAttachError, TOpenError>(
   input: ChatMcpSessionPreparerInput<TPrepared, TAttachError, TOpenError>,
 ) => {
   const prepare = (threadId: ThreadId, providerInstanceId: ProviderInstanceId) =>
-    !input.configureMcp
-      ? input.prepareMcpSession(threadId, providerInstanceId, undefined)
-      : input.projectionStore.getThread(threadId).pipe(
-          Effect.flatMap((thread) =>
-            input.prepareMcpSession(threadId, providerInstanceId, {
-              subagent: thread.lineage.relationshipToParent === "subagent",
-              chatThread: isChatThread(thread),
-            }),
-          ),
-        );
+    input.projectionStore.getThread(threadId).pipe(
+      Effect.flatMap((thread) =>
+        input.prepareMcpSession(threadId, providerInstanceId, {
+          subagent: thread.lineage.relationshipToParent === "subagent",
+          chatThread: isChatThread(thread),
+        }),
+      ),
+    );
 
   const prepareForAttach = Effect.fn("ChatMcpSession.prepareForAttach")(function* (
     target: ChatMcpAttachTarget,

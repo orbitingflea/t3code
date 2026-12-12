@@ -335,12 +335,20 @@ describe("VerifiedFileLink in ChatMarkdown", () => {
       );
     });
 
+    const linkHrefs = Array.from(
+      screen.container.querySelectorAll<HTMLAnchorElement>("a[href]"),
+    ).map((el) => el.getAttribute("href"));
+    expect(linkHrefs).toEqual([
+      "/workspace/src/exists.ts",
+      "/workspace/docs/guide.md",
+      "/workspace/src",
+      "/tmp/existing-prose.txt",
+    ]);
     const chipHrefs = Array.from(
       screen.container.querySelectorAll<HTMLAnchorElement>("a.chat-markdown-file-link"),
     ).map((el) => el.getAttribute("href"));
     expect(chipHrefs).toEqual([
       "/workspace/src/exists.ts",
-      "/workspace/docs/guide.md",
       "/workspace/src",
       "/tmp/existing-prose.txt",
     ]);

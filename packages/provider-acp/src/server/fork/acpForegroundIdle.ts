@@ -2047,6 +2047,7 @@ export interface AcpForegroundIdleAdapterControllerInput<
   | "classifyPromptError"
 > {
   readonly pendingRuntimeRequests: Ref.Ref<PendingRequests>;
+  readonly pendingWirePrompts: Set<object>;
   readonly openAgentRequests: () => Set<string>;
   readonly agentRequests: ReadonlySet<unknown>;
   readonly detachedUnawaitedTools: Ref.Ref<ReadonlyMap<string, Turn>>;
@@ -2109,6 +2110,14 @@ export function createAcpForegroundIdleAdapterController<
     clearOpenAgentRequests: () => {
       input.openAgentRequests().clear();
     },
+    quarantineNativeTransport: (generation) =>
+      Effect.sync(() => {
+        input.pendingWirePrompts.clear();
+      }).pipe(Effect.andThen(input.quarantineNativeTransport(generation))),
+    failReleasedTools: () =>
+      Effect.sync(() => {
+        input.pendingWirePrompts.clear();
+      }).pipe(Effect.andThen(input.failReleasedTools())),
     isAwaitedTool,
     isDaemonTool,
     isSubagentTool: input.isSubagentTool,

@@ -53,42 +53,6 @@ const openTarget = {
   modelSelection: { instanceId: attachTarget.providerInstanceId },
 };
 
-it.effect("skips projection lookup when configureMcp is false", () =>
-  Effect.gen(function* () {
-    let lookups = 0;
-    const seen: Array<ChatMcpAttrs | undefined> = [];
-    const preparer = makeChatMcpSessionPreparer({
-      configureMcp: false,
-      projectionStore: {
-        getThread: () =>
-          Effect.sync(() => {
-            lookups += 1;
-          }).pipe(
-            Effect.andThen(
-              Effect.fail(
-                new ProjectionStoreThreadNotFoundError({ threadId: attachTarget.threadId }),
-              ),
-            ),
-          ),
-      },
-      prepareMcpSession: (_threadId, _providerInstanceId, chatMcp) =>
-        Effect.sync(() => {
-          seen.push(chatMcp);
-          return { mcpCredentialId: undefined, issued: false };
-        }),
-      withActivityError: (_providerSessionId, effect) => effect,
-      ProviderSessionOpenError: TestOpenError,
-    });
-
-    const attachResult = yield* preparer.prepareForAttach(attachTarget);
-    const openResult = yield* preparer.prepareForOpen(openTarget);
-    assert.deepEqual(attachResult, { mcpCredentialId: undefined, issued: false });
-    assert.deepEqual(openResult, { mcpCredentialId: undefined, issued: false });
-    assert.strictEqual(lookups, 0);
-    assert.deepEqual(seen, [undefined, undefined]);
-  }),
-);
-
 it.effect("forwards subagent and chatThread attributes from projectionStore.getThread", () =>
   Effect.gen(function* () {
     const threads = new Map<ThreadId, OrchestrationV2AppThread>([
@@ -108,7 +72,6 @@ it.effect("forwards subagent and chatThread attributes from projectionStore.getT
     const seen: Array<{ readonly threadId: ThreadId; readonly chatMcp: ChatMcpAttrs | undefined }> =
       [];
     const preparer = makeChatMcpSessionPreparer({
-      configureMcp: true,
       projectionStore: {
         getThread: (threadId) => {
           const thread = threads.get(threadId);
@@ -157,7 +120,6 @@ it.effect("fails closed and maps projection lookup errors for attach and open", 
       threadId: attachTarget.threadId,
     });
     const preparer = makeChatMcpSessionPreparer({
-      configureMcp: true,
       projectionStore: {
         getThread: () => Effect.fail(lookupError),
       },

@@ -46,7 +46,7 @@ vi.mock(import("../state/server"), async (original) => {
 });
 
 const TEXT = [
-  "See [glossary](docs/review-pipeline/glossary.md#L12), [web](src/web/index.ts), [server](src/server/index.ts), [readme](README.md) and [hosts](/etc/hosts).",
+  "See [glossary.md](docs/review-pipeline/glossary.md#L12), [src/web/index.ts](src/web/index.ts), [src/server/index.ts](src/server/index.ts), [README.md](README.md) and [hosts](/etc/hosts).",
   "The review is done.",
 ].join("\n\n");
 
@@ -119,7 +119,7 @@ it("draws the chosen folders before file names, where thread find skips them", a
 
 it("draws ~/ at the home folder the thread's server reports", async () => {
   using _settings = withDefaultSettings();
-  const text = "See [a](/srv/me/notes/a.md) and [b](/srv/other/notes/b.md).";
+  const text = "See [a.md](/srv/me/notes/a.md) and [b.md](/srv/other/notes/b.md).";
   await using screen = await render(
     <>
       <ChatMarkdown

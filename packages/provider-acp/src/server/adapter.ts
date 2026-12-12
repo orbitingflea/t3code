@@ -11647,6 +11647,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           getRuntime: () => runtime,
           getRuntimeScope: () => runtimeScope,
           pendingRuntimeRequests,
+          pendingWirePrompts,
           openAgentRequests: () => openAgentRequests,
           agentRequests,
           detachedUnawaitedTools,
@@ -11670,16 +11671,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           terminalizeSubagentTools,
           runCallbackAtGeneration: runRuntimeCallbackAtGeneration,
           advanceCallbackGeneration: advanceRuntimeCallbackGeneration,
-          quarantineNativeTransport: (generation) =>
-            Effect.sync(() => {
-              pendingWirePrompts.clear();
-            }).pipe(Effect.andThen(quarantineNativeTransportAtGeneration(generation))),
+          quarantineNativeTransport: quarantineNativeTransportAtGeneration,
           requireRuntimeRestart,
           cancelPendingRuntimeRequests,
-          failReleasedTools: () =>
-            Effect.sync(() => {
-              pendingWirePrompts.clear();
-            }).pipe(Effect.andThen(endReleasedTools("failed"))),
+          failReleasedTools: () => endReleasedTools("failed"),
           terminalizeOpenForegroundTools,
           terminalizeOpenRunOwnedItems,
           quarantineStoppedRun,

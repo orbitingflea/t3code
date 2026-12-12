@@ -933,7 +933,7 @@ export const layer: Layer.Layer<
             if (input.writeIfProviderThreadOwner !== undefined) {
               const ownerResult = yield* eventSink
                 .writeIfProviderThreadOwner({
-                  guardPendingRequestCancellations: true,
+                  guardPendingUserInputCancellations: true,
                   ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
                   ...input.writeIfProviderThreadOwner,
                   events,
@@ -951,7 +951,7 @@ export const layer: Layer.Layer<
               ).pipe(Effect.mapError(mapWriteError));
               return yield* eventSink
                 .write({
-                  guardPendingRequestCancellations: true,
+                  guardPendingUserInputCancellations: true,
                   ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
                   ...(moveSteerToEnd && update?.type === "turn-item.updated"
                     ? { moveTurnItemToEnd: update.payload.id }
@@ -962,7 +962,7 @@ export const layer: Layer.Layer<
             }
             const result = yield* eventSink
               .writeIfRunCurrent({
-                guardPendingRequestCancellations: true,
+                guardPendingUserInputCancellations: true,
                 ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
                 threadId: input.threadId,
                 ...input.writeIfRunCurrent,

@@ -69,12 +69,12 @@ const makeLayer = (name: string) => {
     databaseLayer,
     ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(databaseLayer)),
     EffectOutbox.layer.pipe(Layer.provide(databaseLayer)),
-    runtimePolicyLayer,
     ProviderReplayHarness.layerWithRegistry(
       { name },
       ProviderAdapterRegistry.layerFromAdapters([adapter]),
       { databaseLayer, runEffectWorker: false },
     ),
+    runtimePolicyLayer,
   );
 };
 
