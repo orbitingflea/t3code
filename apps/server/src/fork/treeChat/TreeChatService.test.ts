@@ -80,9 +80,9 @@ function makeTestLayer(options?: {
           createdAt: now,
           updatedAt: now,
         },
-        run: { id: RunId.make("run-1"), status: "queued" },
+        run: { id: RunId.make("run-1"), status: "running" },
         turnItem: null,
-        delivery: "queued",
+        delivery: "started",
       } as unknown as Effect.Success<
         ReturnType<ThreadManagementService.ThreadManagementService["Service"]["sendToThread"]>
       >);
@@ -134,7 +134,7 @@ it.effect(
       expect(root.node.role).toBe("user");
       expect(sends).toHaveLength(1);
       expect(isSilentTriggerMessageId(sends[0]!.input.messageId)).toBe(true);
-      expect(sends[0]!.input.mode).toBe("queue");
+      expect(sends[0]!.input.mode).toBe("auto");
       expect(sends[0]!.input.text).toContain(root.node.id);
       expect(sends[0]!.input.text).toContain("tree_chat_reply");
 
@@ -188,6 +188,7 @@ it.effect(
       });
       expect(editedSibling.node.editedFromId).toBe(followUp1.node.id);
       expect(editedSibling.node.parents).toEqual([branchA.node.id]);
+      expect(sends.every((entry) => entry.input.mode === "auto")).toBe(true);
 
       // Multi-parent merge card supported by parents_json.
       const merged = yield* service.postAssistantNode({
