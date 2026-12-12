@@ -1,11 +1,13 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
-import { AgentScope } from "@t3tools/shared/AgentScope";
+import { EnvironmentId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
+import { AgentScope, type AgentScopeShape } from "@t3tools/shared/AgentScope";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import { ForegroundCommands } from "./ForegroundCommands.ts";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -34,10 +36,10 @@ const caller = {
   subagent: false,
 } as const;
 
-const makeTestLayer = (stateDir: string) =>
+const makeTestLayer = (stateDir: string, scope = AgentScope.defaultValue()) =>
   backgroundJobServiceLayer.pipe(
     Layer.provide(ServerConfig.layerTest(stateDir, stateDir)),
-    Layer.provide(Layer.succeed(AgentScope, AgentScope.defaultValue())),
+    Layer.provide(Layer.succeed(AgentScope, scope)),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
 
@@ -306,5 +308,77 @@ it.effect("deletes job folders delivered more than seven days ago", () =>
       expect(yield* fileSystem.exists(path.join(stateDir, JOBS_DIR_NAME, "job_old"))).toBe(false);
       expect(yield* fileSystem.exists(path.join(stateDir, JOBS_DIR_NAME, "job_recent"))).toBe(true);
     }).pipe(Effect.provide(ServerConfig.layerTest(dir, dir))),
+  ),
+);
+
+const bashCaller = { ...caller, runId: RunId.make("run-bash") };
+
+const bashTestScope = {
+  ...AgentScope.defaultValue(),
+  wrap: ({ command, args }: Parameters<AgentScopeShape["wrap"]>[0]) =>
+    Effect.succeed({ command, args, unit: "test.scope" }),
+};
+
+it.live("returns Bash output once and retains only truncated foreground logs", () =>
+  withTempDir((dir) =>
+    Effect.gen(function* () {
+      const jobs = yield* BackgroundJobService;
+      const fs = yield* FileSystem.FileSystem;
+      const threadId = ThreadId.make("thread-bash");
+      const input = { threadId, caller: bashCaller, cwd: dir };
+      const result = yield* jobs.bash({
+        ...input,
+        command: 'a=(zero one); echo "${a[1]}"; echo error >&2; exit 7',
+      });
+      expect(result).toContain("one\nerror");
+      expect(result).toContain("Exit code: 7");
+      expect(yield* jobs.inspectAll()).toEqual([]);
+      const long = yield* jobs.bash({ ...input, command: 'printf "first%10000slast" ""' });
+      expect(long).toContain("first");
+      expect(long).toContain("last");
+      const log = long.match(/full output at ([^\]]+)/)?.[1];
+      expect(log).toBeDefined();
+      expect((yield* fs.readFileString(log!)).length).toBe(10009);
+      expect(yield* jobs.inspectAll()).toEqual([]);
+    }).pipe(Effect.provide(makeTestLayer(dir, bashTestScope))),
+  ),
+);
+
+it.live("Stop interrupts the waiting command but leaves a handed-off job owned by its id", () =>
+  withTempDir((dir) =>
+    Effect.gen(function* () {
+      const jobs = yield* BackgroundJobService;
+      const commands = yield* ForegroundCommands;
+      const threadId = ThreadId.make("thread-stop");
+      const input = { threadId, caller: bashCaller, cwd: dir };
+      const response = yield* jobs.bash({ ...input, command: "printf done", wait: 0 });
+      const [job] = yield* jobs.list(threadId);
+      expect(response).toContain(job!.id);
+      const fs = yield* FileSystem.FileSystem;
+      const fg = yield* jobs
+        .bash({ ...input, command: "touch ready; exec sleep 30" })
+        .pipe(Effect.forkChild);
+      if (!(yield* fs.exists(dir + "/ready"))) {
+        yield* fs.watch(dir).pipe(
+          Stream.filter((event) => event.path === "ready"),
+          Stream.runHead,
+          Effect.raceFirst(
+            fs
+              .exists(dir + "/ready")
+              .pipe(Effect.flatMap((exists) => (exists ? Effect.void : Effect.never))),
+          ),
+        );
+      }
+      yield* commands.interrupt(threadId, bashCaller.runId);
+      expect(Exit.isFailure(yield* Fiber.await(fg))).toBe(true);
+      const [done] = yield* waitForJobExit(
+        jobs,
+        threadId,
+        (yield* Path.Path).dirname(job!.logPath),
+      );
+      expect(done!.status).toBe("completed");
+      expect(done!.delivered).toBe(false);
+      expect(yield* jobs.inspectAll()).toHaveLength(1);
+    }).pipe(Effect.provide(makeTestLayer(dir, bashTestScope))),
   ),
 );

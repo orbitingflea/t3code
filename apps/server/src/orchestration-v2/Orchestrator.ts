@@ -17,6 +17,7 @@ import {
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadIssueKeysEqual } from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
+import { ForegroundCommands } from "../fork/backgroundJobs/ForegroundCommands.ts";
 import * as ChatReplyCommands from "../fork/chatMode/ChatReplyCommands.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
@@ -1890,6 +1891,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     getAttachedSqlClient(eventSink) ??
     Option.getOrUndefined(yield* Effect.serviceOption(SqlClient.SqlClient));
   const projectionStore = yield* ProjectionStoreV2;
+  const foregroundCommands = yield* ForegroundCommands;
   const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
   const nextTurnItemOrdinal = (
     projection: Pick<OrchestrationV2ThreadProjection, "thread"> &
@@ -18834,6 +18836,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           event.payload.type === "run_interrupt_request" &&
           event.payload.runId !== null
         ) {
+          yield* foregroundCommands.interrupt(event.threadId, event.payload.runId);
           // The provider answers outside the thread lock.
           yield* threadReactions.run(
             event.threadId,
@@ -19118,6 +19121,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (stored.event.type !== "run.updated") return;
       const threadId = stored.event.threadId;
       const run = stored.event.payload;
+      if (run.status === "interrupted" || run.status === "cancelled") {
+        yield* foregroundCommands.interrupt(threadId, run.id);
+      }
       // Take parent and child locks sequentially, never nested: delegation holds the parent
       // while writing child events, so nesting parent inside child would invert the order.
       // The keyed semaphores are neither reentrant nor deadlock-aware.

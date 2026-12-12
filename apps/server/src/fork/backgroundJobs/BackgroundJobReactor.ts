@@ -104,10 +104,16 @@ const make = Effect.gen(function* () {
       command: record.command,
       exitCode,
       logPath,
-      tail,
+      tail: record.limitFailure ? [record.limitFailure, tail].join("\n") : tail,
     });
     const label = record.name ?? record.command;
-    const outcome = exitCode === 0 ? "completed" : exitCode === null ? "unknown" : "failed";
+    const outcome = record.limitFailure
+      ? "failed"
+      : exitCode === 0
+        ? "completed"
+        : exitCode === null
+          ? "unknown"
+          : "failed";
     const notification = {
       ...backgroundWorkNotification([
         {

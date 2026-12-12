@@ -25,6 +25,16 @@ export const BackgroundJobRecord = Schema.Struct({
   name: Schema.optional(Schema.String),
   unit: Schema.optional(Schema.String),
   pid: Schema.optional(Schema.Number),
+  limits: Schema.optional(
+    Schema.Struct({
+      timeoutSeconds: Schema.Number,
+      memoryMiB: Schema.Number,
+      maxTimeoutSeconds: Schema.Number,
+      maxMemoryMiB: Schema.Number,
+    }),
+  ),
+  foregroundLog: Schema.optional(Schema.Boolean),
+  limitFailure: Schema.optional(Schema.String),
   startedAt: Schema.String,
   exitCode: Schema.optional(Schema.NullOr(Schema.Number)),
   finishedAt: Schema.optional(Schema.String),

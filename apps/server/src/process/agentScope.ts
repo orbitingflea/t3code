@@ -567,11 +567,13 @@ export const make = Effect.gen(function* () {
       env,
       survivesRestart,
       shared,
+      limits,
     }) {
       const resolved = yield* resolve(command, env ?? hostEnvironment);
       if (resolved === null) return { command, args };
       const scope = yield* systemd;
-      if (scope === undefined) return agentScopeCommand({ command: resolved, args, shell });
+      if (scope === undefined || (limits && !scope.supportsOomPolicy))
+        return agentScopeCommand({ command: resolved, args, shell });
       yield* scope.applyMemoryLimits;
       const unit = unitName(name, "scope");
       // A continuing shared scope cannot attribute a tool's OOM to one thread.
@@ -588,12 +590,18 @@ export const make = Effect.gen(function* () {
         // Without an owning thread nothing reads the result, so let systemd
         // unload the unit even when it fails.
         options: [
-          ...SCOPE_OPTIONS,
-          ...scope.scopeMemoryProperties(),
+          ...(limits
+            ? [
+                "--property=TimeoutStopSec=1s",
+                "--property=MemorySwapMax=0",
+                `--property=RuntimeMaxSec=${limits.timeoutSeconds}s`,
+                `--property=MemoryMax=${limits.memoryMiB * 1024 * 1024}`,
+              ]
+            : [...SCOPE_OPTIONS, ...scope.scopeMemoryProperties()]),
           ...(scope.supportsOomPolicy
-            ? [`--property=OOMPolicy=${continuing ? "continue" : "stop"}`]
+            ? [`--property=OOMPolicy=${limits ? "kill" : continuing ? "continue" : "stop"}`]
             : []),
-          ...(owned ? [] : ["--collect"]),
+          ...(owned || limits ? [] : ["--collect"]),
         ],
       };
       return {
@@ -602,6 +610,22 @@ export const make = Effect.gen(function* () {
       };
     }),
     oomKilled,
+    exitReason: Effect.fn("AgentScope.exitReason")(function* (unit: string, clear: boolean) {
+      if (!unit.startsWith("t3code-job-") || !unit.endsWith(".scope")) return undefined;
+      const scope = yield* systemd;
+      if (!scope) return undefined;
+      for (let i = 0; i < STOPPING_POLL_ATTEMPTS; i++) {
+        const state = yield* readScope(scope.systemctl, unit);
+        if (!state) return undefined;
+        if (state.result === "timeout" || state.result === "oom-kill") {
+          if (clear) yield* forget(scope.systemctl, unit);
+          return state.result;
+        }
+        if (classifyScope(state) !== "stopping") return undefined;
+        yield* Effect.sleep(STOPPING_POLL_INTERVAL);
+      }
+      return undefined;
+    }),
     stop,
     reapScope,
     hold: () => Effect.void,

@@ -384,6 +384,28 @@ it.live("checks the resolved job and caller before launch and requires an explic
           interactionMode: "default",
           subagent: false,
         });
+        const trial = { ...scope, bashTrial: true };
+        expect(Result.isFailure(yield* Effect.result(callTool(scope, "bash", { command })))).toBe(
+          true,
+        );
+        expect(
+          Result.isFailure(
+            yield* Effect.result(callTool(trial, "t3_background_job_start", { command })),
+          ),
+        ).toBe(true);
+        yield* writeHook(`echo '{"decision":"deny","reason":"trial refusal"}'`);
+        const denied = yield* callTool(trial, "bash", { command, wait: 0 });
+        expect(denied.raw).toContain("trial refusal");
+        expect(
+          yield* decodeUnknownJson(yield* fs.readFileString(path.join(dir, "request.json"))),
+        ).toMatchObject({
+          tool: "bash",
+          command,
+          cwd,
+          threadId,
+          runId: "run-1",
+        });
+        expect(yield* fs.exists(path.join(dir, "jobs"))).toBe(false);
         yield* writeHook(`echo '{"decision":"allow"}'`);
         const allowed = yield* start;
         expect(allowed.isError).toBe(false);

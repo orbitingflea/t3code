@@ -1,3 +1,4 @@
+import { makeNativeToolGuard } from "../../fork/agyBashTrial/nativeToolGuard.ts";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   ProviderDriverKind,
@@ -117,6 +118,7 @@ export type AntigravityAdapterV2RuntimeInput = Omit<
 > & {
   readonly processEnvironment?: NodeJS.ProcessEnv;
   readonly profileMcpLogFile?: string;
+  readonly bashTrialMarker?: string | undefined;
 };
 
 export interface AntigravityAdapterV2Options {
@@ -177,6 +179,7 @@ const extractAntigravitySubagentUpdate: NonNullable<AcpAdapterV2Flavor["extractS
 };
 
 interface AntigravityFlavorServices {
+  readonly bashTrial?: Effect.Success<ReturnType<typeof makeNativeToolGuard>>;
   readonly digest?: Digest.Digest["Service"];
   readonly random: SecureRandom.SecureRandom["Service"];
   readonly fileSystem: FileSystem.FileSystem;
@@ -220,6 +223,7 @@ export function makeAntigravityAcpAdapterFlavor(
           options
             .makeRuntime({
               ...input,
+              bashTrialMarker: options.bashTrial?.forRuntime(input),
               ...(profileMcpLogFile === undefined ? {} : { profileMcpLogFile }),
               clientFileReads: true,
               sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
@@ -549,6 +553,7 @@ export const makeAntigravityAdapterV2 = Effect.fn("makeAntigravityAdapterV2")(fu
 ) {
   const activeLaunchHookByThreadId = new Map<string, LaunchHookPreparedSession>();
   const services: AntigravityFlavorServices = {
+    bashTrial: yield* makeNativeToolGuard(options.instanceId),
     digest: yield* Digest.Digest,
     random: yield* SecureRandom.SecureRandom,
     fileSystem: yield* FileSystem.FileSystem,
@@ -583,7 +588,9 @@ export const makeAntigravityAdapterV2 = Effect.fn("makeAntigravityAdapterV2")(fu
           }),
         );
       }
-      return yield* adapter.openSession(input);
+      return yield* (
+        services.bashTrial?.open(input, adapter.openSession) ?? adapter.openSession(input)
+      );
     }),
   };
 });
