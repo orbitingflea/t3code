@@ -17255,6 +17255,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                     driver: CLAUDE_PROVIDER,
                     detail: `Claude Code has no conversation ${nativeThreadId} to resume.`,
+                    payload: { nativeSessionNotFound: true },
                   });
                 }
                 // An unreadable transcript leaves the resume to the CLI.

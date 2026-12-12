@@ -3,6 +3,7 @@ import type {
   OrchestrationV2ProviderThread,
   RunId,
 } from "@t3tools/contracts";
+import { recoveryDeliveries, unconfirmedRecovery } from "../fork/recoveryHandoff.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { ContextHandoffBudgetError } from "@t3tools/provider-core/server/failure";
 import * as Effect from "effect/Effect";
@@ -100,9 +101,8 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     const omittedItemIds = new Set(selected.omittedItemIds);
     const persist = (status: "pending" | "injected" | "inline") =>
       Effect.forEach(
-        pending,
-        (handoff) =>
-          input.persist({
+        recoveryDeliveries(
+          pending.map((handoff) => ({
             ...handoff,
             ...(nativeThreadId === undefined
               ? {}
@@ -126,7 +126,9 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
                       .map((message) => message.itemId),
                   },
                 }),
-          }),
+          })),
+        ),
+        input.persist,
         { discard: true },
       );
     if (input.inject !== undefined && nativeThreadId !== undefined) {
@@ -153,13 +155,21 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     }
     if (input.deferInline) {
       // Compaction cannot carry inline transcripts; retain for the next turn if native injection is unsupported.
-      yield* Effect.forEach(pending, input.persist, { discard: true });
+      yield* Effect.forEach(
+        pending,
+        (handoff) => input.persist(unconfirmedRecovery(handoff, "deferred")),
+        { discard: true },
+      );
       return { context: "", delivered: Effect.void, unsent: Effect.void, inlineHandoffs: [] };
     }
     return {
       context: renderHistory(selected.messages, selected.context),
       delivered: persist("inline"),
-      unsent: Effect.forEach(pending, input.persist, { discard: true }),
+      unsent: Effect.forEach(
+        pending,
+        (handoff) => input.persist(unconfirmedRecovery(handoff, "failed")),
+        { discard: true },
+      ),
       inlineHandoffs: pending,
     };
   },

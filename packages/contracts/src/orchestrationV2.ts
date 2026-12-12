@@ -61,6 +61,7 @@ import {
   ChatReplyPublishCommand,
   ChatThreadCreateFields,
 } from "./fork/chatMode.ts";
+import { SessionRecovery } from "./fork/recoveryHandoff.ts";
 import { ThreadSendCommandFields } from "./fork/threadSendOptions.ts";
 import { DelegateTaskRootContextCommandFields } from "./fork/sessionViews.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
@@ -1451,6 +1452,7 @@ export const OrchestrationV2HistoricalMessage = Schema.Struct({
 export type OrchestrationV2HistoricalMessage = typeof OrchestrationV2HistoricalMessage.Type;
 
 export const OrchestrationV2ContextHandoff = Schema.Struct({
+  recovery: Schema.optional(SessionRecovery),
   id: ContextHandoffId,
   transferId: Schema.optional(Schema.NullOr(ContextTransferId)),
   threadId: ThreadId,

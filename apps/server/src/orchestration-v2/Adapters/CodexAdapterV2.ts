@@ -510,7 +510,7 @@ function isCodexGoalsUnsupportedError(error: unknown): boolean {
   );
 }
 
-function isCodexThreadNotFoundError(error: unknown): boolean {
+export function isCodexThreadNotFoundError(error: unknown): boolean {
   return (
     isCodexAppServerRequestError(error) &&
     error.code === -32600 &&
