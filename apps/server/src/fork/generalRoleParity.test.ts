@@ -39,6 +39,7 @@ import * as NetAddress from "effect/net/NetAddress";
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 
 import { AssetSigner } from "../assets/AssetSigner.ts";
+import { BackgroundJobService } from "./backgroundJobs/BackgroundJobService.ts";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import { DeviceService } from "../device/DeviceService.ts";
@@ -743,6 +744,7 @@ it.effect("omits root human conversation when delegate_task sets includeRootCont
 // Serving tools/list only reads registrations, so the handlers' services are never called.
 const toolHandlerServices = Layer.mergeAll(
   Layer.mock(AssetSigner)({}),
+  Layer.mock(BackgroundJobService)({}),
   Layer.mock(DeviceService)({}),
   Layer.mock(DocumentText)({}),
   Layer.mock(FeedbackStore)({}),

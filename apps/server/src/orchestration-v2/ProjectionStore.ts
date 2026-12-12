@@ -119,6 +119,10 @@ import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import * as ChatProjection from "../fork/chatMode/ChatProjection.ts";
+import {
+  BackgroundJobPendingWork,
+  waitedBackgroundJobs,
+} from "../fork/backgroundJobs/BackgroundJobPendingWork.ts";
 import * as SessionViewTimeline from "../fork/sessionViews/timelinePage.ts";
 import { runtimeExcludePrunedBindingFragment } from "../fork/workerThreadPrune/sealedWorkerThreads.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
@@ -2673,6 +2677,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const digests = yield* Digest.Digest;
+    const backgroundJobPendingWork = yield* BackgroundJobPendingWork;
 
     // SQLite uses the partial conversation index of migration 082 only for this exact predicate.
     const CONVERSATION_INDEX_EXCLUDED_TYPES = sql.literal(
@@ -11354,7 +11359,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     activeProviderThreadId: thread.activeProviderThreadId,
                     hasActiveRun: false,
                     pullRequests: thread.pullRequests,
-                  }),
+                  }).concat(backgroundJobPendingWork.forThread(thread.id)),
                 } satisfies ProjectionSettlementCandidate;
               }),
             );
@@ -11617,6 +11622,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             hasActiveRun: row.active_run_id !== null,
             pullRequests: thread.pullRequests,
           }),
+          ...waitedBackgroundJobs(
+            backgroundJobPendingWork.forThread(thread.id),
+            row.active_run_id !== null,
+          ),
         ];
         const runningSubagentCount = deriveRunningSubagentCount({
           latestRun: latestRunForBackground,
@@ -11989,10 +11998,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       AND json_extract(task.value, '$.needsUserAction') = 1
                   )
               `;
-              if (candidates.length === 0) {
+              const candidateIdSet = new Set(candidates.map((row) => ThreadId.make(row.thread_id)));
+              for (const activeJobThreadId of backgroundJobPendingWork.activeThreadIds()) {
+                candidateIdSet.add(activeJobThreadId);
+              }
+              if (candidateIdSet.size === 0) {
                 return { threadRows: [], providerThreadRows: [], pendingTurnItemRows: [] };
               }
-              const candidateIds = candidates.map((row) => ThreadId.make(row.thread_id));
+              const candidateIds = Array.from(candidateIdSet);
               const childIds = new Set(
                 candidates.flatMap((row) => (row.is_child === 1 ? [row.thread_id] : [])),
               );
@@ -12173,6 +12186,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND t.archived_at IS NULL
         ORDER BY t.updated_at ASC, t.thread_id ASC
       `;
+      const activeJobThreads = backgroundJobPendingWork.activeThreadIds();
       return rows.map((row): ActiveShellIndexEntry => ({
         id: ThreadId.make(row.thread_id),
         projectId: ProjectId.make(row.project_id),
@@ -12194,7 +12208,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         pinnedAt: row.pinned_at === null ? null : DateTime.makeUnsafe(row.pinned_at),
         pinOrderKey: row.pin_order_key,
         snoozedUntil: row.snoozed_until === null ? null : DateTime.makeUnsafe(row.snoozed_until),
-        mayBeLive: row.may_be_live === 1,
+        mayBeLive: row.may_be_live === 1 || activeJobThreads.has(ThreadId.make(row.thread_id)),
         hasRemoteTasks: row.has_remote_tasks === 1,
       }));
     }, Effect.mapError(shellSnapshotReadError));

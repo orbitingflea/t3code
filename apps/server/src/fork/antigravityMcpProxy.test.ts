@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 import { HttpBody, HttpClient, HttpRouter } from "effect/http";
 
 import { AssetSigner } from "../assets/AssetSigner.ts";
+import { BackgroundJobService } from "./backgroundJobs/BackgroundJobService.ts";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import { ServerConfig } from "../config.ts";
@@ -149,6 +150,7 @@ it.effect(
               ),
               Layer.mock(AnalyticsService)({}),
               Layer.mock(AssetSigner)({}),
+              Layer.mock(BackgroundJobService)({}),
               Layer.mock(DeviceService)({}),
               Layer.mock(DocumentText)({}),
               Layer.mock(EnvironmentThemeService)({}),
@@ -370,6 +372,7 @@ it.effect(
               ),
               Layer.mock(AnalyticsService)({}),
               Layer.mock(AssetSigner)({}),
+              Layer.mock(BackgroundJobService)({}),
               Layer.mock(DeviceService)({}),
               Layer.mock(DocumentText)({}),
               Layer.mock(EnvironmentThemeService)({}),

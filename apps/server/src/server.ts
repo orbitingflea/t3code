@@ -51,6 +51,8 @@ import { pointServicePathAtRuntime, resolveLauncherPath } from "./cloud/pinnedRu
 import { fixPath } from "./os-jank.ts";
 import * as Ws from "./ws.ts";
 import * as AnytaskBoard from "./fork/anytask/AnytaskBoard.ts";
+import * as BackgroundJobReactor from "./fork/backgroundJobs/BackgroundJobReactor.ts";
+import * as BackgroundJobService from "./fork/backgroundJobs/BackgroundJobService.ts";
 import * as HostMonitor from "./fork/hostMonitor/HostMonitorService.ts";
 import * as TreeChatService from "./fork/treeChat/TreeChatService.ts";
 import * as AgentScopeLive from "./process/agentScope.ts";
@@ -823,6 +825,12 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ),
   Layer.effectDiscard(
     Effect.gen(function* () {
+      const service = yield* BackgroundJobReactor.BackgroundJobReactor;
+      yield* service.start();
+    }),
+  ).pipe(Layer.provide(BackgroundJobReactor.layer)),
+  Layer.effectDiscard(
+    Effect.gen(function* () {
       const service = yield* DelegatedTaskQuestionReactor.DelegatedTaskQuestionReactor;
       yield* service.start();
     }),
@@ -1454,6 +1462,7 @@ const layerMakeServer = Layer.unwrap(
       Layer.provide(layerApplicationObservability),
       Layer.provideMerge(FetchHttpClient.layer),
       Layer.provide(VcsProcess.layer),
+      Layer.provideMerge(BackgroundJobService.layerWithPendingWork),
       Layer.provideMerge(AgentScopeLive.layer),
       Layer.provideMerge(layerPlatformServices),
       Layer.provideMerge(FeatureFlags.layer),
