@@ -11753,7 +11753,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           for (const subagent of context.subagents.values()) {
             if (acpSubagentStatusBlocksTurnSettlement(subagent.task.status)) return true;
           }
-          return yield* foregroundIdleController?.inheritsHold(context) ?? Effect.succeed(false);
+          return yield* (
+            foregroundIdleController?.inheritsHold(context, ignoreTool) ?? Effect.succeed(false)
+          );
         });
 
         /**
@@ -12372,7 +12374,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     !context.interrupted &&
                     context.pendingPromptSteers.length > 0 &&
                     flavor.hasPendingReply !== undefined
-                      ? yield* flavor.hasPendingReply(context.nativeThreadId)
+                      ? yield* flavor.hasPendingReply(context.nativeThreadId, context.runtime)
                       : false;
                   if (context.finalized) return;
                   if (deferredBackgroundWork || pendingReply) {

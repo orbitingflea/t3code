@@ -219,7 +219,10 @@ export interface AcpForegroundIdleHost<Turn extends AcpForegroundIdleTurnView> {
   readonly normalizeToolStatus: (
     status: AcpToolCallState["status"],
   ) => "pending" | "running" | "waiting" | "completed" | "failed";
-  readonly hasRunningDetachedAwaitedTool: (sessionId: string) => Effect.Effect<boolean>;
+  readonly hasRunningDetachedAwaitedTool: (
+    sessionId: string,
+    ignoreTool?: (tool: AcpToolCallState) => boolean,
+  ) => Effect.Effect<boolean>;
   readonly hasDetachedTool: (sessionId: string, toolCallId: string) => Effect.Effect<boolean>;
   readonly hasSubagentById: (turn: Turn, nativeTaskId: string) => boolean;
   readonly hasRunningCarryoverSubagent: (sessionId: string) => Effect.Effect<boolean>;
@@ -322,7 +325,10 @@ export interface AcpForegroundIdleController<Turn extends AcpForegroundIdleTurnV
   readonly isWireOpenOrStopping: () => boolean;
   readonly getOpenSlot: (sessionId: string) => OpenPromptSlot | undefined;
   readonly isOpenRwake: (turn: Turn | null) => boolean;
-  readonly inheritsHold: (turn: Turn) => Effect.Effect<boolean>;
+  readonly inheritsHold: (
+    turn: Turn,
+    ignoreTool?: (tool: AcpToolCallState) => boolean,
+  ) => Effect.Effect<boolean>;
   readonly overlayProviderThread: (
     sessionId: string,
     providerThread: OrchestrationV2ProviderThread,
@@ -587,8 +593,11 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
   });
 
   // Antigravity answers the newest prompt only after the session's awaited background work ends.
-  const sessionAwaitsBackgroundWork = Effect.fnUntraced(function* (sessionId: string) {
-    if (yield* host.hasRunningDetachedAwaitedTool(sessionId)) return true;
+  const sessionAwaitsBackgroundWork = Effect.fnUntraced(function* (
+    sessionId: string,
+    ignoreTool?: (tool: AcpToolCallState) => boolean,
+  ) {
+    if (yield* host.hasRunningDetachedAwaitedTool(sessionId, ignoreTool)) return true;
     return yield* host.hasRunningCarryoverSubagent(sessionId);
   });
 
@@ -1166,8 +1175,10 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
         wireState.slot.sessionId === turn.nativeThreadId
       );
     },
-    inheritsHold: (turn) =>
-      isSupported() ? sessionAwaitsBackgroundWork(turn.nativeThreadId) : Effect.succeed(false),
+    inheritsHold: (turn, ignoreTool) =>
+      isSupported()
+        ? sessionAwaitsBackgroundWork(turn.nativeThreadId, ignoreTool)
+        : Effect.succeed(false),
 
     overlayProviderThread: (sessionId, providerThread) => {
       const openSlot = getOpenSlot(sessionId);
@@ -2124,7 +2135,7 @@ export function createAcpForegroundIdleAdapterController<
     isCompactionTurn: (turn) => input.isCompactionMessage(turn.input.message),
     subagentStatuses: (turn) =>
       [...turn.subagents.values()].map((subagent) => subagent.task.status),
-    hasRunningDetachedAwaitedTool: (sessionId) =>
+    hasRunningDetachedAwaitedTool: (sessionId, ignoreTool) =>
       Ref.get(input.detachedUnawaitedTools).pipe(
         Effect.map((detached) => {
           for (const [toolCallId, owner] of detached) {
@@ -2132,6 +2143,7 @@ export function createAcpForegroundIdleAdapterController<
             const tool = owner.tools.get(toolCallId);
             if (
               tool !== undefined &&
+              ignoreTool?.(tool) !== true &&
               input.normalizeToolStatus(tool.status) === "running" &&
               !isDaemonTool(tool) &&
               isAwaitedTool(tool)
