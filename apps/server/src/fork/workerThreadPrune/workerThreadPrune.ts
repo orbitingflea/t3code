@@ -384,6 +384,11 @@ const checkBaseWorkerEligibility = Effect.fnUntraced(function* (
         WHERE thread_id = ${threadId}
       ), ''),
       COALESCE((
+        SELECT MAX(MAX(COALESCE(started_at, ''), COALESCE(completed_at, '')))
+        FROM orchestration_v2_projection_provider_turns
+        WHERE thread_id = ${threadId}
+      ), ''),
+      COALESCE((
         SELECT MAX(updated_at)
         FROM orchestration_v2_projection_turn_items
         WHERE thread_id = ${threadId}
