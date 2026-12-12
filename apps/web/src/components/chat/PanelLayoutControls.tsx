@@ -9,6 +9,7 @@ import { useGT } from "gt-react";
 import { memo, type ReactNode, useLayoutEffect, useRef } from "react";
 
 import { cn } from "~/lib/utils";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { requestWorkspaceContentFocus } from "~/lib/workspaceFocus";
 
 import { useShowTerminalDrawerButton } from "../../fork/terminalDrawerButton/terminalDrawerButton";
@@ -63,7 +64,11 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   onToggleRightPanel,
 }: PanelLayoutControlsProps) {
   const gt = useGT();
+<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
   const terminalDrawerButtonShown = useShowTerminalDrawerButton();
+=======
+  const ownerDocument = useOwnerWindow().document;
+>>>>>>> b053e816960
   const closeFromPanelByPointer = useRef(false);
   const threadPanelToggle = (
     <Toggle
@@ -147,14 +152,16 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
               // The press moves focus onto this button, so read where it was first.
               closeFromPanelByPointer.current =
                 rightPanelOpen &&
-                document.activeElement?.closest('[data-workspace-area="panel"]') != null;
+                ownerDocument.activeElement?.closest('[data-workspace-area="panel"]') != null;
             }}
             onPressedChange={(_pressed, { event }) => {
-              const isPointerClick = event instanceof MouseEvent && event.detail > 0;
+              // Not `instanceof MouseEvent`: a click in a thread pop-out is that window's event.
+              const isPointerClick =
+                "detail" in event && typeof event.detail === "number" && event.detail > 0;
               const shouldFocusChat = isPointerClick && closeFromPanelByPointer.current;
               closeFromPanelByPointer.current = false;
               onToggleRightPanel();
-              if (shouldFocusChat) requestWorkspaceContentFocus();
+              if (shouldFocusChat) requestWorkspaceContentFocus(ownerDocument);
             }}
             aria-label={gt`Toggle right panel`}
             data-right-panel-toggle

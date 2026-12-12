@@ -655,6 +655,8 @@ export const OrchestratorMcpThreadSendRunResult = Schema.Struct({
   taskId: Schema.optional(NodeId),
   status: OrchestrationV2RunStatus,
   delivery: Schema.Literals(["started", "queued", "steered", "restarted"]),
+  /** With `steered`: whether the provider has read the message yet. */
+  read: Schema.optional(Schema.Boolean),
 });
 
 export const OrchestratorMcpThreadSendResult = Schema.Union([
