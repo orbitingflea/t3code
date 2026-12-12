@@ -269,6 +269,7 @@ export const CodexDriver: ProviderDriver<
         Effect.map((capabilities) => withCodexNativeLatestVersion(capabilities, httpClient)),
       );
 
+    const launchHookEnabled = isLaunchHookEnabled(processEnv);
     const orchestrationAdapter = yield* createCodexAdapterV2(
       {
         instanceId,
@@ -279,7 +280,9 @@ export const CodexDriver: ProviderDriver<
         config: homeConfig,
       },
       {
-        onUsageLimits: (update) => snapshot.applyUsageLimits(update),
+        ...(launchHookEnabled
+          ? {}
+          : { onUsageLimits: (update) => snapshot.applyUsageLimits(update) }),
         models: Effect.suspend(() => snapshot.getSnapshot).pipe(
           Effect.map((value) => value.models),
         ),
@@ -299,7 +302,6 @@ export const CodexDriver: ProviderDriver<
 
     // Kick the TTL-gated manifest refresh in the background and classify with the in-memory
     // manifest, so a slow or hung fetch never delays the provider check.
-    const launchHookEnabled = isLaunchHookEnabled(processEnv);
     const checkProvider = modelCatalog.refreshInBackground.pipe(
       Effect.andThen(
         Effect.zipWith(
