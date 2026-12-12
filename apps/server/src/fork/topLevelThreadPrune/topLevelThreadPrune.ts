@@ -713,6 +713,7 @@ export const reclaimFreelistPages = Effect.fn("TopLevelThreadPrune.reclaimFreeli
     options?: {
       readonly batchPages?: number;
       readonly maxPages?: number;
+      readonly deadlineNanos?: bigint | undefined;
       readonly pauseBetweenBatches?: Duration.Duration;
       readonly checkpoint?: boolean;
     },
@@ -736,10 +737,12 @@ export const reclaimFreelistPages = Effect.fn("TopLevelThreadPrune.reclaimFreeli
 
     const batchPages = Math.max(1, options?.batchPages ?? RECLAIM_BATCH_PAGES);
     const maxPages = options?.maxPages ?? Number.MAX_SAFE_INTEGER;
+    const deadlineNanos = options?.deadlineNanos;
     const pause = options?.pauseBetweenBatches ?? Duration.zero;
     let reclaimedPages = 0;
 
     while (remaining > 0 && reclaimedPages < maxPages) {
+      if (deadlineNanos !== undefined && (yield* Clock.monotonicTimeNanos) >= deadlineNanos) break;
       const stepCount = Math.min(remaining, batchPages, maxPages - reclaimedPages);
       const before = remaining;
       yield* sql.withTransaction(
@@ -912,20 +915,22 @@ const buildDeletionPlanForGroup = Effect.fnUntraced(function* (input: {
   };
 });
 
-export interface ExecuteTopLevelThreadPruneDeps {
+export type ExecuteTopLevelThreadPruneDeps = {
   readonly sql: SqlClient.SqlClient;
   readonly eventSink: EventSink.EventSinkV2Shape;
   readonly projectionStore: ProjectionStore.ProjectionStoreV2Shape;
   readonly projectionMaintenance: ProjectionMaintenance.ProjectionMaintenanceV2Shape;
   readonly idAllocator: IdAllocator.IdAllocatorV2["Service"];
   readonly threadCommands?: ThreadCommandExecutor.ThreadCommandExecutor["Service"];
-  readonly mode: "online" | "offline";
   readonly dbPath?: string;
   readonly attachmentsDir?: string;
   readonly pauseBetweenThreads?: Duration.Duration;
   readonly pauseBetweenReclaimBatches?: Duration.Duration;
   readonly waitForCleanupEffects?: boolean;
-}
+} & (
+  | { readonly mode: "online"; readonly reclaimDeadlineNanos: bigint }
+  | { readonly mode: "offline" }
+);
 
 /**
  * Re-verifies holds inside BEGIN IMMEDIATE, commits `thread.deleted` via EventSink,
@@ -1135,11 +1140,10 @@ export const executeTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.execute
   const reclaim =
     prunedThreadCount > 0
       ? yield* reclaimFreelistPages(sql, {
-          batchPages: RECLAIM_BATCH_PAGES,
+          deadlineNanos: deps.mode === "online" ? deps.reclaimDeadlineNanos : undefined,
           pauseBetweenBatches:
             deps.pauseBetweenReclaimBatches ??
             (deps.mode === "online" ? ONLINE_RECLAIM_PAUSE : Duration.zero),
-          checkpoint: true,
         })
       : {
           incrementalVacuum:
