@@ -1463,4 +1463,440 @@ describe("ACP foreground-idle early release (PR 2)", () => {
         assert.strictEqual((yield* Fiber.join(t4)).status, "completed");
       }).pipe(Effect.provide(layerSession)),
   );
+
+  it.effect(
+    "early-releases /compact during an awaited run_command wait even when no usage_update arrives",
+    () =>
+      Effect.gen(function* () {
+        let probeIdx = 3;
+        const h = makeHarness({
+          supportsCompaction: true,
+          probeDiskSandwich: () => Effect.succeed({ kind: "ready" as const, idleIdx: probeIdx }),
+        });
+        const { session, thread, eventQueue } = yield* h.open();
+
+        yield* session.startTurn(h.makeTurnInput(thread, 1, "run background job"));
+        const p1Prompt = yield* h.awaitPrompt(0);
+        yield* h.emitUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "cmd-silent-1",
+          kind: "execute",
+          title: "Run sleep",
+          status: "in_progress",
+          rawInput: { IsDaemon: false },
+        });
+        yield* h.emitUpdate({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Started background command." },
+        });
+        const t1 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
+        yield* TestClock.adjust("300 millis");
+        assert.strictEqual((yield* Fiber.join(t1)).status, "completed");
+
+        // Send /compact while cmd-silent-1 is running and emit zero wire updates during compaction.
+        probeIdx = 5;
+        yield* session.startTurn(h.makeTurnInput(thread, 2, "/compact"));
+        const compactPrompt = yield* h.awaitPrompt(1);
+        yield* Deferred.succeed(p1Prompt.response, { stopReason: "end_turn" });
+
+        yield* TestClock.adjust("300 millis");
+        const compactTerminal = h.eventsLog.find(
+          (e) => e.type === "turn.terminal" && e.runOrdinal === 2,
+        );
+        assert.isTrue(
+          compactTerminal?.type === "turn.terminal" && compactTerminal.status === "completed",
+        );
+        assert.strictEqual((yield* h.takeTerminal(eventQueue)).status, "completed");
+        assert.isTrue(yield* session.hasPendingBackgroundWork!);
+
+        // Later wake lands on a normal continuation run, never on the /compact run.
+        yield* h.emitUpdate({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "cmd-silent-1",
+          status: "completed",
+        });
+        yield* h.emitUpdate({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Background job finished." },
+        });
+        assert.strictEqual(h.continuations.length, 1);
+        assert.isFalse(
+          h.eventsLog.some(
+            (e) =>
+              e.type === "message.updated" &&
+              e.message.runId === RunId.make("run:thread-1:2") &&
+              e.message.role === "assistant",
+          ),
+        );
+
+        yield* session.startTurn(h.makeTurnInput(thread, 3, "continue", { continuation: true }));
+        const wakeTerm = yield* Effect.forkChild(h.takeTerminal(eventQueue));
+        yield* Deferred.succeed(compactPrompt.response, { stopReason: "end_turn" });
+        yield* TestClock.adjust("3 seconds");
+        assert.strictEqual((yield* Fiber.join(wakeTerm)).status, "completed");
+        assert.isTrue(
+          h.eventsLog.some(
+            (e) =>
+              e.type === "message.updated" &&
+              e.message.runId === RunId.make("run:thread-1:3") &&
+              e.message.text.includes("Background job finished."),
+          ),
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "hands off open /compact to a visible continuation run when a wake arrives while disk probing declines or lags",
+    () =>
+      Effect.gen(function* () {
+        let probeResult: AcpForegroundIdleDiskProbeResult = { kind: "ready", idleIdx: 3 };
+        const h = makeHarness({
+          supportsCompaction: true,
+          probeDiskSandwich: () => Effect.succeed(probeResult),
+        });
+        const { session, thread, eventQueue } = yield* h.open();
+
+        // 1) Detached run_command finishes while /compact is open and disk probing errors (e.g. >256 inbox files).
+        yield* session.startTurn(h.makeTurnInput(thread, 1, "run build"));
+        const p1Prompt = yield* h.awaitPrompt(0);
+        yield* h.emitUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "cmd-mid-1",
+          kind: "execute",
+          title: "Run build",
+          status: "in_progress",
+          rawInput: { IsDaemon: false },
+        });
+        yield* h.emitUpdate({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Build running." },
+        });
+        const t1 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
+        yield* TestClock.adjust("300 millis");
+        assert.strictEqual((yield* Fiber.join(t1)).status, "completed");
+
+        probeResult = { kind: "error" };
+        yield* session.startTurn(h.makeTurnInput(thread, 2, "/compact"));
+        const compactPrompt1 = yield* h.awaitPrompt(1);
+        yield* Deferred.succeed(p1Prompt.response, { stopReason: "end_turn" });
+        yield* TestClock.adjust("10 seconds");
+        assert.isFalse(h.eventsLog.some((e) => e.type === "turn.terminal" && e.runOrdinal === 2));
+
+        // Detached command completes before wake model output: /compact must NOT release on tool_call_update alone.
+        yield* h.emitUpdate({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "cmd-mid-1",
+          status: "completed",
+        });
+        yield* TestClock.adjust("10 millis");
+        assert.isFalse(h.eventsLog.some((e) => e.type === "turn.terminal" && e.runOrdinal === 2));
+        assert.strictEqual(h.continuations.length, 0);
+
+        // First model wake frame arrives after CHECKPOINT -> releases /compact and starts visible continuation run.
+        yield* h.emitUpdate({
+          sessionUpdate: "agent_thought_chunk",
+          content: { type: "text", text: "Inspecting build result." },
+        });
+        yield* h.emitUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "mcp-wake-1",
+          kind: "other",
+          title: "delegate_task",
+          status: "in_progress",
+          rawInput: { task: "follow up" },
+        });
+        yield* h.emitUpdate({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Wake handled cleanly." },
+        });
+        yield* TestClock.adjust("10 millis");
+        assert.isTrue(
+          h.eventsLog.some(
+            (e) => e.type === "turn.terminal" && e.runOrdinal === 2 && e.status === "completed",
+          ),
+        );
+        assert.strictEqual((yield* h.takeTerminal(eventQueue)).status, "completed");
+        assert.strictEqual(h.continuations.length, 1);
+
+        // Compaction run never captures wake messages or wake tool calls.
+        assert.isFalse(
+          h.eventsLog.some(
+            (e) =>
+              e.type === "message.updated" &&
+              e.message.runId === RunId.make("run:thread-1:2") &&
+              e.message.role !== "user",
+          ),
+        );
+        assert.isFalse(
+          h.eventsLog.some(
+            (e) =>
+              e.type === "turn_item.updated" &&
+              e.turnItem.runId === RunId.make("run:thread-1:2") &&
+              e.turnItem.type !== "compaction",
+          ),
+        );
+
+        // Continuation run attaches to the open slot, receives all wake output, and settles cleanly.
+        yield* session.startTurn(h.makeTurnInput(thread, 3, "continue", { continuation: true }));
+        yield* h.takeTurnStarted(eventQueue, 3);
+        const wake1Term = yield* Effect.forkChild(h.takeTerminal(eventQueue));
+        yield* Deferred.succeed(compactPrompt1.response, { stopReason: "end_turn" });
+        yield* TestClock.adjust("3 seconds");
+        assert.strictEqual((yield* Fiber.join(wake1Term)).status, "completed");
+        assert.isTrue(
+          h.eventsLog.some(
+            (e) =>
+              e.type === "message.updated" &&
+              e.message.runId === RunId.make("run:thread-1:3") &&
+              e.message.text.includes("Wake handled cleanly."),
+          ),
+        );
+        assert.isTrue(
+          h.eventsLog.some(
+            (e) =>
+              e.type === "turn_item.updated" &&
+              e.turnItem.runId === RunId.make("run:thread-1:3") &&
+              e.turnItem.type === "dynamic_tool" &&
+              e.turnItem.nativeItemRef?.nativeId === "mcp-wake-1",
+          ),
+        );
+
+        // 2) Carryover subagent wake starting directly with thought + in-progress tool_call (no root tool_call_update).
+        probeResult = { kind: "ready", idleIdx: 9 };
+        yield* session.startTurn(h.makeTurnInput(thread, 4, "launch subagent"));
+        const p4Prompt = yield* h.awaitPrompt(2);
+        yield* h.emitUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "sub-wake-1",
+          kind: "other",
+          title: "Run invoke_subagent",
+          status: "in_progress",
+          rawInput: {},
+        });
+        yield* h.emitUpdate({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Subagent running." },
+        });
+        const t4 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
+        yield* TestClock.adjust("300 millis");
+        assert.strictEqual((yield* Fiber.join(t4)).status, "completed");
+
+        probeResult = { kind: "lagging" };
+        yield* session.startTurn(h.makeTurnInput(thread, 5, "/compact"));
+        const compactPrompt2 = yield* h.awaitPrompt(3);
+        yield* Deferred.succeed(p4Prompt.response, { stopReason: "end_turn" });
+
+        // First wake frame is a thought chunk (not normally a continuation-offer trigger), followed by in-progress tool_call.
+        yield* h.emitUpdate({
+          sessionUpdate: "agent_thought_chunk",
+          content: { type: "text", text: "Subagent returned." },
+        });
+        yield* h.emitUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "mcp-wake-2",
+          kind: "other",
+          title: "watch_pull_request",
+          status: "in_progress",
+          rawInput: {},
+        });
+        yield* TestClock.adjust("10 millis");
+
+        assert.isTrue(
+          h.eventsLog.some(
+            (e) => e.type === "turn.terminal" && e.runOrdinal === 5 && e.status === "completed",
+          ),
+        );
+        assert.strictEqual((yield* h.takeTerminal(eventQueue)).status, "completed");
+        assert.strictEqual(h.continuations.length, 2);
+
+        yield* session.startTurn(h.makeTurnInput(thread, 6, "continue", { continuation: true }));
+        yield* h.takeTurnStarted(eventQueue, 6);
+        const wake2Term = yield* Effect.forkChild(h.takeTerminal(eventQueue));
+        yield* Deferred.succeed(compactPrompt2.response, { stopReason: "end_turn" });
+        yield* TestClock.adjust("3 seconds");
+        assert.strictEqual((yield* Fiber.join(wake2Term)).status, "completed");
+        assert.isTrue(
+          h.eventsLog.some(
+            (e) =>
+              e.type === "turn_item.updated" &&
+              e.turnItem.runId === RunId.make("run:thread-1:6") &&
+              e.turnItem.type === "dynamic_tool" &&
+              e.turnItem.nativeItemRef?.nativeId === "mcp-wake-2",
+          ),
+        );
+
+        // 3) Wake starting directly with a permission request while /compact is open.
+        probeResult = { kind: "ready", idleIdx: 15 };
+        yield* session.startTurn(h.makeTurnInput(thread, 7, "start another job"));
+        const p7Prompt = yield* h.awaitPrompt(4);
+        yield* h.emitUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "cmd-perm-1",
+          kind: "execute",
+          title: "Run long job",
+          status: "in_progress",
+          rawInput: { IsDaemon: false },
+        });
+        yield* h.emitUpdate({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Job started." },
+        });
+        const t7 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
+        yield* TestClock.adjust("300 millis");
+        assert.strictEqual((yield* Fiber.join(t7)).status, "completed");
+
+        probeResult = { kind: "error" };
+        yield* session.startTurn(h.makeTurnInput(thread, 8, "/compact"));
+        const compactPrompt3 = yield* h.awaitPrompt(5);
+        yield* Deferred.succeed(p7Prompt.response, { stopReason: "end_turn" });
+
+        const permissionHandler = h.getPermissionHandler();
+        assert.isDefined(permissionHandler);
+        const permissionFiber = yield* Effect.forkChild(
+          permissionHandler!(
+            {
+              sessionId: "sess-1",
+              toolCall: {
+                toolCallId: "perm-tool-1",
+                kind: "execute",
+                title: "Run follow-up",
+                status: "pending",
+              },
+              options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+            },
+            { requestId: "req-perm-1", method: "session/request_permission" },
+          ),
+        );
+        yield* TestClock.adjust("10 millis");
+        assert.isTrue(
+          h.eventsLog.some(
+            (e) => e.type === "turn.terminal" && e.runOrdinal === 8 && e.status === "completed",
+          ),
+        );
+        assert.strictEqual((yield* h.takeTerminal(eventQueue)).status, "completed");
+        assert.strictEqual(h.continuations.length, 3);
+
+        yield* session.startTurn(h.makeTurnInput(thread, 9, "continue", { continuation: true }));
+        yield* h.takeTurnStarted(eventQueue, 9);
+        const permissionResponse = yield* Fiber.join(permissionFiber);
+        assert.deepEqual(permissionResponse, {
+          outcome: { outcome: "selected", optionId: "allow-once" },
+        });
+        const wake3Term = yield* Effect.forkChild(h.takeTerminal(eventQueue));
+        yield* Deferred.succeed(compactPrompt3.response, { stopReason: "end_turn" });
+        yield* TestClock.adjust("3 seconds");
+        assert.strictEqual((yield* Fiber.join(wake3Term)).status, "completed");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "does not prematurely wake-release standalone /compact, non-terminal or daemon detached updates, or steered /compact",
+    () =>
+      Effect.gen(function* () {
+        let probeResult: AcpForegroundIdleDiskProbeResult = { kind: "ready", idleIdx: 3 };
+        const h = makeHarness({
+          supportsCompaction: true,
+          probeDiskSandwich: () => Effect.succeed(probeResult),
+        });
+        const { session, thread, eventQueue } = yield* h.open();
+
+        // 1) Standalone /compact (no background wait): stays open until wire settles even if updates arrive.
+        yield* session.startTurn(h.makeTurnInput(thread, 1, "/compact"));
+        const standalonePrompt = yield* h.awaitPrompt(0);
+        yield* h.emitUpdate({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Compaction summary note." },
+        });
+        yield* TestClock.adjust("1 second");
+        assert.isFalse(h.eventsLog.some((e) => e.type === "turn.terminal" && e.runOrdinal === 1));
+        assert.strictEqual(h.continuations.length, 0);
+        const t1 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
+        yield* Deferred.succeed(standalonePrompt.response, { stopReason: "end_turn" });
+        assert.strictEqual((yield* Fiber.join(t1)).status, "completed");
+
+        // 2) Inherited-hold /compact ignores non-terminal detached progress and daemon completions,
+        //    and keeps replies on the turn after a user steer.
+        yield* session.startTurn(h.makeTurnInput(thread, 2, "start awaited and daemon"));
+        const p2Prompt = yield* h.awaitPrompt(1);
+        yield* h.emitUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "cmd-awaited-1",
+          kind: "execute",
+          title: "Run job",
+          status: "in_progress",
+          rawInput: { IsDaemon: false },
+        });
+        yield* h.emitUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "cmd-daemon-1",
+          kind: "execute",
+          title: "Run dev server",
+          status: "in_progress",
+          rawInput: { IsDaemon: true },
+        });
+        yield* h.emitUpdate({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Started both." },
+        });
+        const t2 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
+        yield* TestClock.adjust("300 millis");
+        assert.strictEqual((yield* Fiber.join(t2)).status, "completed");
+
+        probeResult = { kind: "error" };
+        yield* session.startTurn(h.makeTurnInput(thread, 3, "/compact"));
+        const compactPrompt = yield* h.awaitPrompt(2);
+        const compactStarted = yield* h.takeTurnStarted(eventQueue, 3);
+        yield* Deferred.succeed(p2Prompt.response, { stopReason: "end_turn" });
+
+        yield* h.emitUpdate({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "cmd-awaited-1",
+          status: "in_progress",
+          content: [{ type: "content", content: { type: "text", text: "still running" } }],
+        });
+        yield* h.emitUpdate({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "cmd-daemon-1",
+          status: "completed",
+        });
+        yield* TestClock.adjust("10 seconds");
+        assert.isFalse(h.eventsLog.some((e) => e.type === "turn.terminal" && e.runOrdinal === 3));
+        assert.strictEqual(h.continuations.length, 0);
+
+        // User steers into the active /compact turn: subsequent model reply stays on turn 3.
+        yield* session.steerTurn!({
+          threadId: ThreadId.make("thread-1"),
+          runId: RunId.make("run:thread-1:3"),
+          providerThread: thread,
+          providerTurnId: compactStarted.providerTurn.id,
+          message: {
+            messageId: MessageId.make("steer-compact-1"),
+            text: "actually check status",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        const steerPrompt = yield* h.awaitPrompt(3);
+        yield* Deferred.succeed(compactPrompt.response, { stopReason: "end_turn" });
+        yield* h.emitUpdate({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Steered reply stays on turn 3." },
+        });
+        assert.isFalse(h.eventsLog.some((e) => e.type === "turn.terminal" && e.runOrdinal === 3));
+        assert.strictEqual(h.continuations.length, 0);
+
+        const t3 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
+        yield* Deferred.succeed(steerPrompt.response, { stopReason: "end_turn" });
+        assert.strictEqual((yield* Fiber.join(t3)).status, "completed");
+        assert.isTrue(
+          h.eventsLog.some(
+            (e) =>
+              e.type === "message.updated" &&
+              e.message.runId === RunId.make("run:thread-1:3") &&
+              e.message.text.includes("Steered reply stays on turn 3."),
+          ),
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
 });
