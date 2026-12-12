@@ -1748,7 +1748,7 @@ const make = Effect.gen(function* () {
       );
 
       if (tab.control.agentId !== null) tab.control.track(tab.initialNavigation);
-      else void trackNavigationTimeout(tab, timeoutAttempt, tab.initialNavigation);
+      else void navigationTimeout.handleFailure(tab, timeoutAttempt, tab.initialNavigation);
     }
     return tab;
   };
@@ -1775,15 +1775,12 @@ const make = Effect.gen(function* () {
     tab.abortedNavigation = null;
   };
 
-  const trackNavigationTimeout = (
-    tab: ServerTab,
-    attempt: PreviewNavigationTimeout.NavigationAttempt,
-    navigation: Promise<unknown>,
-  ) =>
-    PreviewNavigationTimeout.handleFailure(tab, attempt, navigation, {
-      clearAbortedNavigation: () => clearAbortedNavigation(tab),
-      report: (navStatus) => report(tab, navStatus),
-    });
+  const navigationTimeout = PreviewNavigationTimeout.make({
+    clearAbortedNavigation,
+    report,
+    settleOnAuth,
+    navigationOptions: VIEWER_NAVIGATION_OPTIONS,
+  });
 
   const settleStoppedNavigation = (tab: ServerTab, generation: number) => {
     if (tab.navigationGeneration !== generation || !tab.loading) return;
@@ -3737,11 +3734,8 @@ const make = Effect.gen(function* () {
           const url = normalizePreviewUrl(message.url);
           tab.pendingInitialRequestUrl = null;
           await leaveBusyPage(tab, session);
-          const timeoutAttempt = PreviewNavigationTimeout.begin(tab, url);
           tab.control.trackUntilHandoff(
-            trackNavigationTimeout(
-              tab,
-              timeoutAttempt,
+            navigationTimeout.track(tab, url, () =>
               settleOnAuth(tab, () => tab.page.goto(url, VIEWER_NAVIGATION_OPTIONS)),
             ),
           );
@@ -3766,7 +3760,7 @@ const make = Effect.gen(function* () {
         settleStoppedNavigation(tab, generation);
         return;
       }
-      case "reload": {
+      case "reload":
         tab.pendingInitialRequestUrl = null;
         if (tab.crash) {
           tab.control.trackUntilHandoff(
@@ -3774,33 +3768,18 @@ const make = Effect.gen(function* () {
           );
           return;
         }
-        const timeoutRetryUrl = PreviewNavigationTimeout.retryUrl(tab);
-        if (timeoutRetryUrl !== undefined) {
-          const timeoutAttempt = PreviewNavigationTimeout.begin(tab, timeoutRetryUrl);
-          tab.control.trackUntilHandoff(
-            trackNavigationTimeout(
-              tab,
-              timeoutAttempt,
-              settleOnAuth(tab, () => tab.page.goto(timeoutRetryUrl, VIEWER_NAVIGATION_OPTIONS)),
-            ),
-          );
-          return;
-        }
+        if (navigationTimeout.retryReload(tab)) return;
         await leaveBusyPage(tab, session);
         if (message.ignoreCache === true) {
           await session.send("Page.reload", { ignoreCache: true });
           return;
         }
-        const timeoutAttempt = PreviewNavigationTimeout.begin(tab, tab.page.url());
         tab.control.trackUntilHandoff(
-          trackNavigationTimeout(
-            tab,
-            timeoutAttempt,
+          navigationTimeout.track(tab, tab.page.url(), () =>
             settleOnAuth(tab, () => tab.page.reload(VIEWER_NAVIGATION_OPTIONS)),
           ),
         );
         return;
-      }
       case "selectMenu": {
         const offer = viewer.selectMenu;
         if (!offer || message.id !== offer.id || typeof message.index !== "number") return;
