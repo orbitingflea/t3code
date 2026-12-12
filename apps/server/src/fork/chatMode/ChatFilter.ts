@@ -98,9 +98,14 @@ export function isChatVisibleTurnItem(
         (htmlRenderFromToolItem(item) !== undefined || mcpAppFromToolItem(item) !== undefined)
       );
     case "approval_request":
-      return forLive || item.status === "pending";
+      return forLive || item.status === "pending" || item.status === "waiting";
     case "user_input_request":
-      return forLive || item.status === "pending" || item.status === "completed";
+      return (
+        forLive ||
+        item.status === "pending" ||
+        item.status === "waiting" ||
+        item.status === "completed"
+      );
     case "secret_request":
     case "link_request":
       return forLive || item.status === "waiting";

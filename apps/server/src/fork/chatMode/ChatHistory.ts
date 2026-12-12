@@ -225,8 +225,8 @@ export const chatCandidateTurnItemSql = (sql: SqlClient.SqlClient, alias = "item
       AND ${a}.status = 'completed'
       AND (${a}.payload_json LIKE '%htmlRender%' OR ${a}.payload_json LIKE ${`%${MCP_APP_OUTPUT_KEY}%`})
     )
-    OR (${a}.type = 'approval_request' AND ${a}.status = 'pending')
-    OR (${a}.type = 'user_input_request' AND ${a}.status IN ('pending', 'completed'))
+    OR (${a}.type = 'approval_request' AND ${a}.status IN ('pending', 'waiting'))
+    OR (${a}.type = 'user_input_request' AND ${a}.status IN ('pending', 'waiting', 'completed'))
     OR (${a}.type IN ('secret_request', 'link_request') AND ${a}.status = 'waiting')
     OR ${a}.type IN ('compaction', 'fork', 'handoff', 'error', 'run_interrupt_request')
   )`;
