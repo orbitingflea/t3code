@@ -273,6 +273,7 @@ describe("ChatFilter", () => {
       status: "completed",
     };
     assert.isTrue(isChatVisibleTurnItem(approvalPending));
+    assert.isTrue(isChatVisibleTurnItem({ ...approvalPending, status: "waiting" }));
     assert.isFalse(isChatVisibleTurnItem(approvalCompleted));
     assert.isTrue(isChatVisibleTurnItem(approvalCompleted, { forLive: true }));
 
@@ -293,6 +294,7 @@ describe("ChatFilter", () => {
       },
     };
     assert.isTrue(isChatVisibleTurnItem(userInputPending));
+    assert.isTrue(isChatVisibleTurnItem({ ...userInputPending, status: "waiting" }));
     assert.isTrue(isChatVisibleTurnItem(userInputCompleted));
     assert.isTrue(isChatVisibleTurnItem(userInputCompleted, { forLive: true }));
     assert.isFalse(isChatVisibleTurnItem({ ...userInputPending, status: "cancelled" }));
