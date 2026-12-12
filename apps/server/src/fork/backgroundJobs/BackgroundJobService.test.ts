@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -22,6 +22,17 @@ import {
   layerWithPendingWork as backgroundJobServiceLayer,
 } from "./BackgroundJobService.ts";
 import { JOB_LOG_FILE, JOBS_DIR_NAME, makeBackgroundJobStore } from "./BackgroundJobStore.ts";
+
+const caller = {
+  environmentId: EnvironmentId.make("env-1"),
+  sessionId: "session-1",
+  runId: null,
+  providerInstanceId: ProviderInstanceId.make("pi"),
+  provider: null,
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  subagent: false,
+} as const;
 
 const makeTestLayer = (stateDir: string) =>
   backgroundJobServiceLayer.pipe(
@@ -77,6 +88,7 @@ it.effect(
         const threadId = ThreadId.make("thread-bg-1");
 
         const started = yield* service.start({
+          caller,
           threadId,
           cwd: dir,
           name: "hello-check",
@@ -110,6 +122,7 @@ it.effect(
         const threadId = ThreadId.make("thread-bg-exit");
 
         const started = yield* service.start({
+          caller,
           threadId,
           cwd: dir,
           command: `echo "quoted 'value'"; exit 7`,
@@ -134,6 +147,7 @@ it.effect("stops a running job, updates pendingWork immediately, and marks it de
       const threadId = ThreadId.make("thread-bg-stop");
 
       const started = yield* service.start({
+        caller,
         threadId,
         cwd: dir,
         name: "sleeper",
@@ -173,6 +187,7 @@ it.effect("isolates jobs per thread and rejects invalid job ids", () =>
       const threadB = ThreadId.make("thread-b");
 
       const started = yield* service.start({
+        caller,
         threadId: threadA,
         cwd: dir,
         command: "sleep 30",
@@ -202,6 +217,7 @@ it.effect("hydrates running jobs from disk in a fresh service instance after res
       const started = yield* Effect.gen(function* () {
         const service = yield* BackgroundJobService;
         return yield* service.start({
+          caller,
           threadId,
           cwd: dir,
           name: "survives-instance",

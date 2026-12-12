@@ -11,6 +11,7 @@ import { assertNotLinked } from "../../mcp/linkOrigin.ts";
 import { loadCaller } from "../../mcp/threadAccess.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
+import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import { BackgroundJobService } from "./BackgroundJobService.ts";
 
 const BackgroundJobStartTool = Tool.make("t3_background_job_start", {
@@ -45,6 +46,7 @@ const BackgroundJobStartTool = Tool.make("t3_background_job_start", {
     ThreadManagementService.ThreadManagementService,
     ProjectService.ProjectService,
     FileSystem.FileSystem,
+    ProviderRegistry,
     BackgroundJobService,
   ],
 })
@@ -163,6 +165,9 @@ const handlers = {
                 message:
                   "Could not resolve a working folder for this thread. Pass `cwd` explicitly.",
               });
+      const registry = yield* ProviderRegistry;
+      const providers = yield* registry.getProviders;
+      const { providerInstanceId, providerSessionId, subagent } = threadScope.thread;
       const jobs = yield* BackgroundJobService;
       return yield* jobs
         .start({
@@ -170,12 +175,27 @@ const handlers = {
           command: input.command,
           cwd,
           name: input.name,
+          caller: {
+            environmentId: threadScope.environmentId,
+            sessionId: providerSessionId,
+            runId: caller.caller?.activeRunId ?? null,
+            providerInstanceId,
+            provider: providers.find((p) => p.instanceId === providerInstanceId)?.driver ?? null,
+            runtimeMode: caller.limits.runtimeMode,
+            interactionMode: caller.limits.interactionMode,
+            subagent: subagent === true,
+          },
         })
         .pipe(
           Effect.mapError(
             (error) =>
               new OrchestratorMcpFailure({
-                code: "invalid_request",
+                code:
+                  error._tag === "CommandCheckDeniedError"
+                    ? "capability_denied"
+                    : error._tag === "CommandCheckHookError"
+                      ? "orchestration_error"
+                      : "invalid_request",
                 message: error.message,
               }),
           ),

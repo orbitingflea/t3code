@@ -6,9 +6,11 @@ import {
   type OrchestrationV2ThreadShell,
   ProjectId,
   ProviderInstanceId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import { AgentScope } from "@t3tools/shared/AgentScope";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -24,6 +26,7 @@ import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
+import { layerEmpty as emptyProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import * as AnalyticsService from "../../telemetry/AnalyticsService.ts";
 import { layer as backgroundJobServiceLayer } from "./BackgroundJobService.ts";
 
@@ -103,6 +106,8 @@ const makeToolsTestLayer = (input: {
   readonly baseDir: string;
   readonly shells: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>;
   readonly workspaceRoot: string;
+  readonly hook?: string;
+  readonly timeoutMs?: string;
 }) => {
   const threadsLayer = Layer.succeed(ThreadManagementService.ThreadManagementService, {
     getThreadShell: (threadId: ThreadId) => Effect.succeed(input.shells.get(threadId) ?? null),
@@ -128,7 +133,15 @@ const makeToolsTestLayer = (input: {
     threadsLayer,
     projectsLayer,
     analyticsLayer,
+    emptyProviderRegistry,
     backgroundJobServiceLayer.pipe(
+      Layer.provide(
+        Layer.succeed(HostProcess.Environment, {
+          ...process.env,
+          T3CODE_COMMAND_CHECK_HOOK: input.hook,
+          T3CODE_COMMAND_CHECK_HOOK_TIMEOUT_MS: input.timeoutMs,
+        }),
+      ),
       Layer.provide(ServerConfig.layerTest(input.baseDir, input.baseDir)),
       Layer.provide(Layer.succeed(AgentScope, AgentScope.defaultValue())),
     ),
@@ -319,4 +332,69 @@ it.effect(
         );
       }),
     ),
+);
+
+it.live("checks the resolved job and caller before launch and requires an explicit allow", () =>
+  withTempDir((dir) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const hook = path.join(dir, "policy hook");
+      const workspaceRoot = path.join(dir, "link");
+      yield* fs.symlink(dir, workspaceRoot);
+      const threadId = ThreadId.make("thread-verified");
+      const scope = makeThreadScope(threadId);
+      const shells = new Map([
+        [threadId, makeThreadShell(threadId, { activeRunId: RunId.make("run-1") })],
+      ]);
+      const command = "sleep 30";
+      const start = callTool(scope, "t3_background_job_start", { command });
+      const writeHook = (body: string) =>
+        fs.writeFileString(hook, `#!/bin/sh\ncat > request.json\n${body}\n`, { mode: 0o700 });
+      yield* Effect.gen(function* () {
+        for (const [body, reason] of [
+          [null, "Could not start"],
+          [`echo '{"decision":"deny","reason":"test refusal"}'`, "test refusal"],
+          [`echo '{"decision":"allow"}'; exit 1`, "status 1"],
+          ["echo invalid", "invalid response"],
+          [`echo '{"decision":"allow","error":true}'`, "invalid response"],
+          ["exec sleep 30", "timed out"],
+        ] as const) {
+          if (body !== null) yield* writeHook(body);
+          const result = yield* start;
+          expect(result.isError).toBe(true);
+          expect(result.raw).toContain(reason);
+          expect(yield* fs.exists(path.join(dir, "jobs"))).toBe(false);
+        }
+        const cwd = yield* fs.realPath(dir);
+        expect(
+          yield* decodeUnknownJson(yield* fs.readFileString(path.join(dir, "request.json"))),
+        ).toEqual({
+          v: 1,
+          tool: "t3_background_job_start",
+          command,
+          cwd,
+          environmentId: "env-1",
+          threadId,
+          sessionId: "session-1",
+          runId: "run-1",
+          providerInstanceId: "pi",
+          provider: null,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          subagent: false,
+        });
+        yield* writeHook(`echo '{"decision":"allow"}'`);
+        const allowed = yield* start;
+        expect(allowed.isError).toBe(false);
+        const { id } = allowed.value as { id: string };
+        yield* callTool(scope, "t3_background_job_stop", { id });
+        expect(allowed.value).toMatchObject({ cwd });
+      }).pipe(
+        Effect.provide(
+          makeToolsTestLayer({ baseDir: dir, shells, workspaceRoot, hook, timeoutMs: "500" }),
+        ),
+      );
+    }),
+  ),
 );
