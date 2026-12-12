@@ -26,6 +26,8 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -1118,9 +1120,13 @@ describe("topLevelThreadPrune", () => {
     }).pipe(Effect.provide(makeMemoryLayer())),
   );
 
-  it.effect(
-    "HTTP endpoint enforces auth scopes, supports dry-run, and broadcasts live thread.deleted events",
-    () =>
+  it.effect.each([
+    { progress: "complete", pauseMinutes: 0 },
+    { progress: "partial", pauseMinutes: 2 },
+    { progress: "deferred", pauseMinutes: 4 },
+  ])(
+    "HTTP endpoint enforces scopes, supports dry-run, and broadcasts deletion with $progress reclaim",
+    ({ progress, pauseMinutes }) =>
       Effect.scoped(
         Effect.gen(function* () {
           const config = yield* ServerConfig.ServerConfig;
@@ -1235,6 +1241,19 @@ describe("topLevelThreadPrune", () => {
             assert.equal(dryBody.plan.candidateThreadCount, 1);
 
             // 4. Real prune via HTTP -> 200, emits thread.deleted on EventSink, and enqueues purge effect
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql`CREATE TABLE padding (data BLOB)`;
+            yield* sql`INSERT INTO padding VALUES (zeroblob(3 * 1024 * 1024))`;
+            yield* sql`DROP TABLE padding`;
+            const clock = yield* TestClock.make();
+            yield* clock.setTime(DateTime.toEpochMillis(now));
+            const requestContext =
+              pauseMinutes === 0
+                ? Context.empty()
+                : Context.make(Clock.Clock, {
+                    ...clock,
+                    sleep: () => clock.adjust(Duration.minutes(pauseMinutes)),
+                  });
             const sink = yield* EventSink.EventSinkV2;
             const seqBefore = yield* sink.latestSequence();
             const pruneRes = yield* Effect.promise(() =>
@@ -1247,6 +1266,7 @@ describe("topLevelThreadPrune", () => {
                   },
                   body: JSON.stringify({ dryRun: false, idleDays: 7 }),
                 }),
+                requestContext,
               ),
             );
             assert.equal(pruneRes.status, 200);
@@ -1254,7 +1274,25 @@ describe("topLevelThreadPrune", () => {
               pruneRes.json(),
             )) as TopLevelThreadPruneHttp.PruneTopLevelThreadsHttpResponse;
             assert.equal(pruneBody.mode, "pruned");
-            assert.equal(pruneBody.result?.prunedThreadCount, 1);
+            assert.isDefined(pruneBody.result);
+            assert.equal(pruneBody.result.prunedThreadCount, 1);
+            assert.isAbove(yield* countContentRows("t-http-recent"), 0);
+            const { reclaim } = pruneBody.result;
+            const [free] = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
+            assert.equal(reclaim.remainingFreelistPages, free?.freelist_count);
+            if (progress === "complete") {
+              assert.isTrue(reclaim.checkpointed);
+              assert.equal(reclaim.remainingFreelistPages, 0);
+            } else {
+              const elapsedMs = (yield* clock.currentTimeMillis) - DateTime.toEpochMillis(now);
+              assert.isBelow(elapsedMs, Duration.toMillis(Duration.minutes(5)));
+              assert.isAbove(reclaim.remainingFreelistPages, 0);
+            }
+            if (progress === "deferred") {
+              assert.equal(reclaim.reclaimedPages, 0);
+            } else {
+              assert.isAbove(reclaim.reclaimedPages, 0);
+            }
 
             const emitted = yield* sink
               .stream({
@@ -1272,7 +1310,6 @@ describe("topLevelThreadPrune", () => {
                   item.event.threadId === ThreadId.make("t-http-old"),
               ),
             );
-            const sql = yield* SqlClient.SqlClient;
             const purgeEffects = yield* sql`
               SELECT 1 FROM orchestration_v2_effect_outbox
               WHERE thread_id = 't-http-old' AND effect_type = 'thread-content.purge'
