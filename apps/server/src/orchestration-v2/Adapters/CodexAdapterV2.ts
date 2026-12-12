@@ -518,6 +518,14 @@ function isCodexThreadNotFoundError(error: unknown): boolean {
   );
 }
 
+export function isCodexResumeNotFound(error: unknown): boolean {
+  return (
+    isCodexAppServerRequestError(error) &&
+    error.method === "thread/resume" &&
+    isCodexThreadNotFoundError(error)
+  );
+}
+
 function codexTimestamp(seconds: number | null | undefined): DateTime.Utc {
   return seconds === null || seconds === undefined
     ? DateTime.nowUnsafe()

@@ -3,6 +3,7 @@ import type {
   OrchestrationV2ProviderThread,
   RunId,
 } from "@t3tools/contracts";
+import { recoveryDeliveries, unconfirmedRecovery } from "../fork/recoveryHandoff.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { ContextHandoffBudgetError } from "@t3tools/provider-core/server/failure";
 import * as Effect from "effect/Effect";
@@ -98,37 +99,30 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       return yield* new ContextHandoffBudgetError();
     }
     const omittedItemIds = new Set(selected.omittedItemIds);
-    const persist = (status: "pending" | "injected" | "inline") =>
-      Effect.forEach(
-        pending,
-        (handoff) =>
-          input.persist({
-            ...handoff,
-            ...(nativeThreadId === undefined
-              ? {}
-              : {
-                  delivery: {
-                    nativeThreadId,
-                    status,
-                    ...(input.runId === undefined ? {} : { runId: input.runId }),
-                    omittedItemIds: [
-                      ...(handoff.history?.omittedItemIds ?? []),
-                      ...(handoff.history?.messages ?? [])
-                        .filter((message) => omittedItemIds.has(message.itemId))
-                        .map((message) => message.itemId),
-                    ],
-                    itemIds: selected.messages
-                      .filter((message) =>
-                        handoff.history?.messages.some(
-                          (candidate) => candidate.itemId === message.itemId,
-                        ),
-                      )
-                      .map((message) => message.itemId),
-                  },
-                }),
-          }),
-        { discard: true },
-      );
+    const persist = (status: "pending" | "injected" | "inline") => {
+      const batch = pending.map((handoff): OrchestrationV2ContextHandoff => {
+        if (nativeThreadId === undefined) return handoff;
+        const historyIds = new Set(handoff.history?.messages.map((message) => message.itemId));
+        return {
+          ...handoff,
+          delivery: {
+            nativeThreadId,
+            status,
+            ...(input.runId === undefined ? {} : { runId: input.runId }),
+            omittedItemIds: [
+              ...(handoff.history?.omittedItemIds ?? []),
+              ...Array.from(historyIds).filter((id) => omittedItemIds.has(id)),
+            ],
+            itemIds: selected.messages
+              .filter((message) => historyIds.has(message.itemId))
+              .map((message) => message.itemId),
+          },
+        };
+      });
+      return Effect.forEach(recoveryDeliveries(batch), (handoff) => input.persist(handoff), {
+        discard: true,
+      });
+    };
     if (input.inject !== undefined && nativeThreadId !== undefined) {
       if (
         pending.some(
@@ -153,13 +147,21 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     }
     if (input.deferInline) {
       // Compaction cannot carry inline transcripts; retain for the next turn if native injection is unsupported.
-      yield* Effect.forEach(pending, input.persist, { discard: true });
+      yield* Effect.forEach(
+        pending,
+        (handoff) => input.persist(unconfirmedRecovery(handoff, "deferred")),
+        { discard: true },
+      );
       return { context: "", delivered: Effect.void, unsent: Effect.void, inlineHandoffs: [] };
     }
     return {
       context: renderHistory(selected.messages, selected.context),
       delivered: persist("inline"),
-      unsent: Effect.forEach(pending, input.persist, { discard: true }),
+      unsent: Effect.forEach(
+        pending,
+        (handoff) => input.persist(unconfirmedRecovery(handoff, "failed")),
+        { discard: true },
+      ),
       inlineHandoffs: pending,
     };
   },

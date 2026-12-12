@@ -14,6 +14,7 @@ import {
   ProviderUserInputAnswers,
   ThreadId,
 } from "@t3tools/contracts";
+import { recoveryRowEvents } from "../fork/recoveryHandoff.ts";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as Context from "effect/Context";
@@ -469,10 +470,14 @@ const layerBase: Layer.Layer<
       return event;
     });
 
-    const normalizeEvents = (
+    const normalizeEvents = Effect.fn("EventSink.normalizeEvents")(function* (
       events: ReadonlyArray<OrchestrationV2DomainEvent>,
       moveTurnItemToEnd?: OrchestrationV2TurnItem["id"],
-    ) => {
+    ) {
+      if (
+        events.some((event) => event.type === "context-handoff.updated" && event.payload.recovery)
+      )
+        events = yield* recoveryRowEvents(events, projectionStore.getTurnItem);
       const runOrdinals = new Map(
         events.flatMap((event) =>
           event.type === "run.created" || event.type === "run.updated"
@@ -480,7 +485,7 @@ const layerBase: Layer.Layer<
             : [],
         ),
       );
-      return Effect.forEach(
+      return yield* Effect.forEach(
         events,
         (input) =>
           Effect.gen(function* (): Effect.fn.Return<OrchestrationV2DomainEvent, unknown> {
@@ -495,7 +500,7 @@ const layerBase: Layer.Layer<
           }),
         { concurrency: 1 },
       );
-    };
+    });
 
     // The enclosing write or commit span already traces this projection bookkeeping.
     const recordProjectedSequence = Effect.fnUntraced(function* (sequence: number) {
