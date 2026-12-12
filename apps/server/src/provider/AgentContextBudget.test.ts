@@ -14,6 +14,7 @@ import { McpSchema, McpServer } from "effect/ai";
 import { AssetSigner } from "../assets/AssetSigner.ts";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import { ServerConfig } from "../config.ts";
+import { stringifyLargestToolList } from "../fork/agyBashTrial/toolBudget.testkit.ts";
 import { BackgroundJobService } from "../fork/backgroundJobs/BackgroundJobService.ts";
 import { DeviceService } from "../device/DeviceService.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
@@ -177,27 +178,22 @@ it.effect("agent context matches the committed budget", () =>
       claudeSystemAppendBytes: utf8Bytes(claudeSystemAppend()),
       codexAdditionalContextBytes: utf8Bytes(codexAdditionalContext()),
       // The model sees these fields. outputSchema and annotations are protocol metadata.
-      mcpToolListJsonBytes: Math.max(
-        ...["bash", "t3_background_job_start"].map((excluded) =>
-          utf8Bytes(
-            JSON.stringify(
-              mcp.tools
-                // No agent in a thread is offered these, so they cost no agent any context.
-                .filter(({ annotations, tool }) => {
-                  const enabledWhen = Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
-                  return (
-                    tool.name !== excluded &&
-                    enabledWhen !== McpInvocationContext.hiddenFromThreads &&
-                    enabledWhen !== McpInvocationContext.linkedCallersOnly
-                  );
-                })
-                .map(({ tool }) => ({
-                  name: tool.name,
-                  description: tool.description,
-                  inputSchema: tool.inputSchema,
-                })),
-            ),
-          ),
+      mcpToolListJsonBytes: utf8Bytes(
+        stringifyLargestToolList(
+          mcp.tools
+            // No agent in a thread is offered these, so they cost no agent any context.
+            .filter(({ annotations }) => {
+              const enabledWhen = Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
+              return (
+                enabledWhen !== McpInvocationContext.hiddenFromThreads &&
+                enabledWhen !== McpInvocationContext.linkedCallersOnly
+              );
+            })
+            .map(({ tool }) => ({
+              name: tool.name,
+              description: tool.description,
+              inputSchema: tool.inputSchema,
+            })),
         ),
       ),
     };

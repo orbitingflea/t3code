@@ -1,4 +1,8 @@
-import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts";
+import {
+  ProviderDriverKind,
+  type ProviderInstanceId,
+  ProviderSetupError,
+} from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { AcpAdapterV2RuntimeInput } from "@t3tools/provider-acp/server/adapter";
 import type { AcpSpawnInput } from "@t3tools/provider-acp/server/AcpSessionRuntime";
@@ -97,9 +101,28 @@ export const makeNativeToolGuard = Effect.fn("AgyBashTrial.make")(function* (
   return { open, forRuntime };
 });
 
+export const makeGuardedSpawn =
+  (instanceId: ProviderInstanceId, fileSystem: FileSystem.FileSystem, path: Path.Path) =>
+  (spawn: AcpSpawnInput, state: AntigravityRuntimeState, marker: string | undefined) =>
+    marker === undefined
+      ? Effect.succeed(spawn)
+      : withNativeToolGuard(spawn, state, marker).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          Effect.mapError(
+            (cause) =>
+              new ProviderSetupError({
+                instanceId,
+                operation: "start",
+                detail: "Could not prepare Antigravity native tool guard plugin.",
+                cause,
+              }),
+          ),
+        );
+
 // agy has no per-process hooks flag. Give it a private config view, sharing
 // the existing account and conversation directories without editing plugins.json.
-export const withNativeToolGuard = Effect.fn("AgyBashTrial.profile")(function* (
+const withNativeToolGuard = Effect.fn("AgyBashTrial.profile")(function* (
   spawn: AcpSpawnInput,
   state: AntigravityRuntimeState,
   marker: string,

@@ -1,4 +1,4 @@
-import { withNativeToolGuard } from "../../fork/agyBashTrial/nativeToolGuard.ts";
+import { makeGuardedSpawn } from "../../fork/agyBashTrial/nativeToolGuard.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
@@ -420,6 +420,7 @@ export const AntigravityDriver: ProviderDriver<
     const random = yield* SecureRandom.SecureRandom;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    const guardSpawn = makeGuardedSpawn(instanceId, fileSystem, path);
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const host = yield* ProviderHost.ProviderHost;
     const selfInvocation = yield* resolveSelfInvocation();
@@ -771,7 +772,7 @@ export const AntigravityDriver: ProviderDriver<
       | undefined;
 
     const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
-      input: AntigravityAdapterV2RuntimeInput,
+      { bashTrialMarker, ...input }: AntigravityAdapterV2RuntimeInput,
       trackAccount = false,
     ): Effect.fn.Return<
       AcpSessionRuntime.AcpSessionRuntime["Service"],
@@ -780,12 +781,7 @@ export const AntigravityDriver: ProviderDriver<
     > {
       // `buildAntigravityAcpSpawnInput` sets `extendEnv: false`, so thread variables only reach the
       // agent's shell through `baseEnv`.
-      const {
-        processEnvironment: threadEnvironment,
-        profileMcpLogFile,
-        bashTrialMarker,
-        ...runtimeInput
-      } = input;
+      const { processEnvironment: threadEnvironment, profileMcpLogFile, ...runtimeInput } = input;
       const spawnBaseEnv: NodeJS.ProcessEnv = {
         ...processEnvironment,
         [AGENT_BASE_DIR_ENV]: host.paths.baseDir,
@@ -830,22 +826,7 @@ export const AntigravityDriver: ProviderDriver<
         ...runtimeInput,
         authMethod: auth.authMethod,
         childProcessSpawner: spawner,
-        spawn:
-          bashTrialMarker === undefined
-            ? effectiveSpawn
-            : yield* withNativeToolGuard(effectiveSpawn, spawnState, bashTrialMarker).pipe(
-                Effect.provideService(FileSystem.FileSystem, fileSystem),
-                Effect.provideService(Path.Path, path),
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderSetupError({
-                      instanceId,
-                      operation: "start",
-                      detail: "Could not prepare Antigravity native tool guard plugin.",
-                      cause,
-                    }),
-                ),
-              ),
+        spawn: yield* guardSpawn(effectiveSpawn, spawnState, bashTrialMarker),
         profileMcpNames,
       }).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
       const startCompatible = Effect.fn("AntigravityDriver.startCompatible")(function* () {

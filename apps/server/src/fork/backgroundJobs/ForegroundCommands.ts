@@ -1,12 +1,13 @@
-import type { RunId, ThreadId } from "@t3tools/contracts";
+import type { OrchestrationV2Run, RunId, ThreadId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 
 export class ForegroundCommands extends Context.Reference<{
+  readonly onRunUpdated: (threadId: ThreadId, run: OrchestrationV2Run) => Effect.Effect<void>;
   readonly interrupt: (threadId: ThreadId, runId: RunId) => Effect.Effect<void>;
 }>("t3/fork/backgroundJobs/ForegroundCommands", {
-  defaultValue: () => ({ interrupt: () => Effect.void }),
+  defaultValue: () => ({ interrupt: () => Effect.void, onRunUpdated: () => Effect.void }),
 }) {}
 
 export function makeForegroundCommands() {
@@ -43,5 +44,9 @@ export function makeForegroundCommands() {
           if (group.size === 0) active.delete(runId);
         }),
     );
-  return { interrupt, run };
+  const onRunUpdated = (threadId: ThreadId, run: OrchestrationV2Run) =>
+    run.status === "interrupted" || run.status === "cancelled"
+      ? interrupt(threadId, run.id)
+      : Effect.void;
+  return { interrupt, onRunUpdated, run };
 }
