@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- worker_threads reads the native session log off the event loop.
 import * as NodeWorkerThreads from "node:worker_threads";
 
 import type {
@@ -409,7 +408,7 @@ function dispatchHistoryWorkerRequest(
     }
     onResult(snapshot);
   };
-  // @effect-diagnostics-next-line globalTimers:off -- worker read timeout runs on real wall-clock time, not TestClock.
+  // oxlint-disable-next-line effecttsgo/global-timers -- worker read timeout runs on real wall-clock time, not TestClock.
   const timer = setTimeout(() => {
     if (settled) return;
     terminateHistoryWorker(instance);

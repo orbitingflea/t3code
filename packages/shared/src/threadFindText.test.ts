@@ -40,7 +40,16 @@ it("excludes structured context chips without joining text across them", () => {
 const assistantSegments = (text: string, cwd?: string) =>
   searchableMessageSegments({ role: "assistant", text, streaming: false }, cwd);
 
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
+it("tells apart same-named files cited in a footnote's continuation paragraph", () => {
+  const cite = (path: string) => `:codex-file-citation{path="${path}" line_range_start="3"}`;
+  const text = `Edited ${cite("src/app.ts")}.[^1]\n\n[^1]: Summary\n\n    Also ${cite("lib/app.ts")}.`;
+  expect(assistantSegments(text, "/work")).toEqual([
+    "Edited app.ts · work/src · L3.1",
+    "Summary",
+    "Also app.ts · work/lib · L3. ↩",
+  ]);
+});
+
 it("indexes single tildes in assistant ranges while retaining double-tilde formatting", () => {
   const text = "1~3月的数据不完整，建议使用4~9月的数据进行对比。 ~~删除~~";
   expect(assistantSegments(text)).toEqual([
@@ -49,15 +58,6 @@ it("indexes single tildes in assistant ranges while retaining double-tilde forma
   expect(assistantSegments(`★ Insight\n${text}`)).toEqual([
     "★ Insight",
     " 1~3月的数据不完整，建议使用4~9月的数据进行对比。 删除",
-=======
-it("tells apart same-named files cited in a footnote's continuation paragraph", () => {
-  const cite = (path: string) => `:codex-file-citation{path="${path}" line_range_start="3"}`;
-  const text = `Edited ${cite("src/app.ts")}.[^1]\n\n[^1]: Summary\n\n    Also ${cite("lib/app.ts")}.`;
-  expect(assistantSegments(text, "/work")).toEqual([
-    "Edited app.ts · work/src · L3.1",
-    "Summary",
-    "Also app.ts · work/lib · L3. ↩",
->>>>>>> b053e816960
   ]);
 });
 

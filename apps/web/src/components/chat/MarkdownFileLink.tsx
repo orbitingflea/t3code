@@ -59,18 +59,14 @@ interface MarkdownFileLinkProps {
   theme: "light" | "dark";
   threadRef?: ScopedThreadRef | undefined;
   onOpen?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
   /** The surface it opened in the panel, or null. */
   onOpenInPanel: (
     panelPath: string,
     line: number | undefined,
     options?: OpenFileOptions,
   ) => OpenedSurface | Promise<OpenedSurface>;
-=======
-  onOpenInPanel: (panelPath: string, line: number | undefined) => void;
   /** Opens the file in the thread's diff, or null when no turn changed it. */
   resolveOpenInDiff?: (() => (() => void) | null) | undefined;
->>>>>>> b053e816960
   resolveDragPath: () => Promise<string>;
   resolveCopyPaths: () => Promise<ReturnType<typeof markdownFileCopyPaths>>;
   openInEditorMenuLabel: string;
@@ -374,6 +370,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   });
   const chipKind = documentChipKindForFileName(iconPath) ?? "mention";
   const handlePrimaryClick = (event: ReactMouseEvent<HTMLElement>) => {
+    if (leavesFileChipClickToBrowser(href, event)) return;
     event.preventDefault();
     event.stopPropagation();
     if (onOpen && shouldOpenMarkdownFileLinkInEditor(event)) {
@@ -421,29 +418,8 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       className={MARKDOWN_FILE_LINK_CLASS_NAME}
       data-markdown-copy={copyMarkdown}
       data-spoken-file={spoken ? "" : undefined}
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
-      onClick={(event) => {
-        if (leavesFileChipClickToBrowser(href, event)) return;
-        event.preventDefault();
-        event.stopPropagation();
-        if (onOpen && shouldOpenMarkdownFileLinkInEditor(event)) {
-          handleOpenInEditor();
-          return;
-        }
-        if (useBrowserPrimaryAction) {
-          handleOpenInBrowser();
-          return;
-        }
-        handleOpenInFilePreview();
-      }}
-      onAuxClick={(event) => {
-        // Middle-clicking an <a> skips onClick and would open href as a broken app route.
-        if (event.button === 1) event.preventDefault();
-      }}
-=======
       onClick={handlePrimaryClick}
       onAuxClick={preventMiddleClick}
->>>>>>> b053e816960
       onContextMenu={handleContextMenu}
       onKeyDown={openContextMenuFromKeyboard}
     >

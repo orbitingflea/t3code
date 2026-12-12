@@ -68,8 +68,9 @@ describe("antigravityTransportTimeoutFailure", () => {
         assert.deepEqual(
           yield* turn(STREAM_IDLE_TIMEOUT_ERROR, options),
           reusable({
-            class: "provider_error",
-            message: "Antigravity timed out after 10m0s waiting for a response from the model.",
+            class: "transport_error",
+            message:
+              "Antigravity timed out waiting for a response from the server. Retry this turn.",
             code: "STREAM_IDLE_TIMEOUT",
             retryable: true,
           }),

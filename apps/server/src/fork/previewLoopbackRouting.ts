@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Raw loopback HTTP forwarding for CDP Fetch interception.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Raw loopback HTTP forwarding for CDP Fetch interception.
 import * as NodeHttp from "node:http";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";

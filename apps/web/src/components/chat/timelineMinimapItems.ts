@@ -176,11 +176,9 @@ export function markdownPlainText(
   markdown: string,
   options?: { escapeHtml?: boolean; singleTilde?: boolean },
 ): string {
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
-  return markdownNodeText(markdownTree(markdown, { singleTilde: false, ...options }))
-=======
-  return markdownNodeText(markdownTree(renderCodexDirectivesForCopy(markdown), options))
->>>>>>> b053e816960
+  return markdownNodeText(
+    markdownTree(renderCodexDirectivesForCopy(markdown), { singleTilde: false, ...options }),
+  )
     .replace(/\s+/g, " ")
     .trim();
 }

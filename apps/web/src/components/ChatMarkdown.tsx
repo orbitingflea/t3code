@@ -166,13 +166,9 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { hostEnvironmentIdAtom, primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { cn } from "../lib/utils";
 import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
 import { type OpenFileOptions, rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
-=======
-import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { repositoryFilePath } from "@t3tools/client-runtime/state/thread-repositories";
->>>>>>> b053e816960
 import { useOpenIssueLink } from "../lib/openIssueLink";
 import {
   preloadIssueDetailPanel,
@@ -865,14 +861,10 @@ function useChatMarkdownState(
   // Keyed by the file links found, not the text, so streamed text that adds none keeps the
   // renderer context, and every block reading it, unchanged.
   // A template literal marks the key as a string, so the compiler memoizes the maps on its value.
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
   // A file chip opens in a thread, so only a thread's links to its environment's files become chips.
   const hostFileOrigins = useHostFileOrigins(threadRef?.environmentId ?? null);
-  const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, isStreaming ? (streamingBlocks ?? splitMarkdownBlocks(text) ?? [text]) : null, hostFileOrigins)}`;
-=======
   // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- the template literal is what lets the React Compiler treat the key as a primitive string, as the comment above says
-  const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, isStreaming ? (streamingBlocks ?? splitMarkdownBlocks(text) ?? [text]) : null)}`;
->>>>>>> b053e816960
+  const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, isStreaming ? (streamingBlocks ?? splitMarkdownBlocks(text) ?? [text]) : null, hostFileOrigins)}`;
   const { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath } =
     resolveFileLinkSources(fileLinksKey, cwd, imageBaseDir);
   const fileLinkPrefix = useFileLinkPrefix(fileLinkParentSuffixByPath, environmentId);
@@ -1034,14 +1026,6 @@ function useChatMarkdownState(
     }
     return findAgentDirectoryMatch(workspaceRelativePath, agentRoots, searchRoot);
   };
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
-  const openFileInPanel = (
-    fileLinkMeta: MarkdownFileLinkMeta,
-    panelPath: string,
-    ...options: [OpenFileOptions?]
-  ): OpenedSurface | Promise<OpenedSurface> => {
-    if (!threadRef) return null;
-=======
   const threadPanelRoot = (ref: ScopedThreadRef) => {
     const shell = readThreadShell(ref);
     return (
@@ -1051,9 +1035,12 @@ function useChatMarkdownState(
       )?.workspaceRoot
     );
   };
-  const openFileInPanel = (fileLinkMeta: MarkdownFileLinkMeta, panelPath: string) => {
-    if (!threadRef) return;
->>>>>>> b053e816960
+  const openFileInPanel = (
+    fileLinkMeta: MarkdownFileLinkMeta,
+    panelPath: string,
+    ...options: [OpenFileOptions?]
+  ): OpenedSurface | Promise<OpenedSurface> => {
+    if (!threadRef) return null;
     // The panel reads relative paths from the thread's folder. A pull request body's `cwd` is the
     // checkout of its repository, which can be another folder.
     const panelRoot = threadPanelRoot(threadRef);
@@ -1134,12 +1121,9 @@ function useChatMarkdownState(
     // Read aloud says a path in code and a link labelled with its file, not an image.
     spoken: boolean,
     mediaSource?: string,
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
     linkHref?: string,
-=======
     // A link's own descriptive label, which then renders as the link instead of a chip.
     linkLabel?: ReactNode,
->>>>>>> b053e816960
   ) => {
     const resolveHostPath = () =>
       resolveMarkdownFileHostPath({
@@ -1211,12 +1195,8 @@ function useChatMarkdownState(
         resolveCopyPaths={async () =>
           markdownFileCopyPaths(fileLinkMeta, await resolveHostPath(), cwd)
         }
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
         onOpenInPanel={(path, _line, ...options) => openFileInPanel(fileLinkMeta, path, ...options)}
-=======
-        onOpenInPanel={(path) => openFileInPanel(fileLinkMeta, path)}
         resolveOpenInDiff={() => resolveOpenInDiff(fileLinkMeta)}
->>>>>>> b053e816960
         onOpenMedia={
           threadRef && canPreviewMedia
             ? () => openMarkdownMedia(mediaPath, fileLinkMeta.filePath)
@@ -1884,46 +1864,24 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const start = node?.position?.start.offset;
     const end = node?.position?.end.offset;
     const source = start !== undefined && end !== undefined ? text.slice(start, end) : "";
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
     const isExplicitMarkdownLink = source.startsWith("[") && source.includes("](");
     const copyMarkdown = isExplicitMarkdownLink
       ? source
       : // Drive paths keep backslash escapes literally, so character references stand in.
         `[${(label || fileLinkMeta.basename).replace(/[\\[\]]/g, (char) => `&#${char.charCodeAt(0)};`)}](${markdownDestination(authoredHref)})`;
-    // Media previews resolve the parsed host path; they do not understand the sandbox: scheme.
+    // Path, blank, and image-only labels render as a chip; any other label is the link itself.
     const labelledWithFile = isMarkdownFileLinkLabel(
       hostFileLinkLabel(label, hostFileOrigins),
       normalizedHref,
     );
-    const chip = fileLinkChip(
-=======
-    const copyMarkdown =
-      source.startsWith("[") && source.includes("](")
-        ? source
-        : // Drive paths keep backslash escapes literally, so character references stand in.
-          `[${(label || fileLinkMeta.basename).replace(/[\\[\]]/g, (char) => `&#${char.charCodeAt(0)};`)}](${markdownDestination(normalizedHref)})`;
-    // Path, blank, and image-only labels render as a chip; any other label is the link itself.
-    const labelledWithFile = isMarkdownFileLinkLabel(label, normalizedHref);
     // Media previews resolve the parsed host path; they do not understand the sandbox: scheme.
-    return fileLinkChip(
->>>>>>> b053e816960
+    const renderedChip = fileLinkChip(
       fileLinkMeta,
       copyMarkdown,
       labelledWithFile,
       parseMarkdownSandboxFileLink(normalizedHref) ? undefined : normalizedHref,
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
       authoredHref === normalizedHref ? undefined : authoredHref,
-    );
-    const renderedChip = labelledWithFile ? (
-      chip
-    ) : (
-      <span data-markdown-copy={copyMarkdown}>
-        <span className="whitespace-normal">{children} </span>
-        {chip}
-      </span>
-=======
       labelledWithFile ? undefined : children,
->>>>>>> b053e816960
     );
     return (
       <VerifiedFileLink
@@ -2011,7 +1969,10 @@ const CHAT_MARKDOWN_COMPONENTS = {
     }
     if (shouldRenderMarkdownImageAsFileLink(imageSource, mediaKind)) {
       const fileLinkMeta = resolveMarkdownFileLinkMeta(srcString, cwd, imageBaseDir ?? cwd);
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
+      // A file chip is a link, and a link inside a link is invalid HTML.
+      if (fileLinkMeta && insideLink) {
+        return <span data-markdown-copy={copyMarkdown}>{altText || fileLinkMeta.basename}</span>;
+      }
       if (fileLinkMeta) {
         return (
           <VerifiedFileLink
@@ -2025,13 +1986,6 @@ const CHAT_MARKDOWN_COMPONENTS = {
           </VerifiedFileLink>
         );
       }
-=======
-      // A file chip is a link, and a link inside a link is invalid HTML.
-      if (fileLinkMeta && insideLink) {
-        return <span data-markdown-copy={copyMarkdown}>{altText || fileLinkMeta.basename}</span>;
-      }
-      if (fileLinkMeta) return fileLinkChip(fileLinkMeta, copyMarkdown, false, srcString);
->>>>>>> b053e816960
     }
     const kind = mediaKind ?? "image";
     const directUri = imageSource._tag === "Direct" ? imageSource.uri : null;

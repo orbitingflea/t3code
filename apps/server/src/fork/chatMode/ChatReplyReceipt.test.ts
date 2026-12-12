@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, expect, it } from "@effect/vitest";
 import {
   CHAT_REPLY_MESSAGE_ID_PREFIX,
@@ -495,7 +496,13 @@ describe("ChatReplyReceipt", () => {
           createdAt: now,
         });
         assert.notInclude(classicHandoff.history?.messages[0]?.text ?? "", "t3_chat_msg_id");
-      }).pipe(Effect.provide(ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer)))),
+      }).pipe(
+        Effect.provide(
+          ContextHandoffService.layer.pipe(
+            Layer.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer))),
+          ),
+        ),
+      ),
   );
 
   it.effect(

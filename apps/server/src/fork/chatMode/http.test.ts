@@ -396,7 +396,7 @@ const makeChatHttpHarness = Effect.fn("test.makeChatHttpHarness")(function* (opt
         threadManagementLayer,
         managedFoldersLayer,
         providerRegistryLayer,
-        IdAllocator.layer,
+        IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
         WorktreeSetupTracker.layer,
         Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({ get: () => Effect.succeed(null) }),
         Layer.mock(TerminalManager.TerminalManager)({ close: () => Effect.void }),

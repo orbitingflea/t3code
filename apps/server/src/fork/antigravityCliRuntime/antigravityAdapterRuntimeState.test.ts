@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- fixtures write a native SQLite trajectory database.
 import * as NodeSqlite from "node:sqlite";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -62,7 +61,7 @@ const withoutProfileHooks = ({
 const layerSession = Layer.mergeAll(
   NodeServices.layer,
   NodeCrypto.layer,
-  IdAllocator.layer,
+  IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
   McpProviderSessions.layer,
   TestProviderHost.layer().pipe(
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),

@@ -267,11 +267,7 @@ const make = Effect.fn("CodeServerManager.make")(function* (
       );
       yield* Effect.logInfo("Started managed code-server", { pid: Number(child.pid), port });
       return managed;
-    }).pipe(
-      Effect.onExit((exit) =>
-        Exit.isFailure(exit) ? Scope.close(childScope, Exit.void).pipe(Effect.ignore) : Effect.void,
-      ),
-    );
+    }).pipe(Effect.onError(() => Scope.close(childScope, Exit.void).pipe(Effect.ignore)));
   });
 
   const ensureUpstreamBaseUrl: CodeServerManagerShape["ensureUpstreamBaseUrl"] = Effect.gen(

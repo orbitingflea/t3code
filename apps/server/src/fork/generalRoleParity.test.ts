@@ -294,7 +294,13 @@ const claude: ProviderFixture = {
           },
         });
       }).pipe(
-        Effect.provide(Layer.mergeAll(IdAllocator.layer, NodeServices.layer, NodeCrypto.layer)),
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
       ),
       firstRequest: (threadId) =>
         Effect.gen(function* () {
@@ -505,7 +511,13 @@ const codex: ProviderFixture = {
           ).pipe(Effect.orDie),
         });
       }).pipe(
-        Effect.provide(Layer.mergeAll(IdAllocator.layer, NodeServices.layer, NodeCrypto.layer)),
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
       ),
       firstRequest: (threadId) =>
         Effect.gen(function* () {
@@ -698,7 +710,9 @@ it.effect.each(
       expect(child.thread.lineage.relationshipToParent).toBe("subagent");
       expect(sidebarRequest.effort).toBe(input.effort);
       expect(sidebarRequest.t3Instructions).toContain(
-        t3OrchestrationSections(input.driver).join("\n\n"),
+        t3OrchestrationSections(input.driver, true, {
+          themeRouting: input.driver === "codex",
+        }).join("\n\n"),
       );
       expect(sidebarRequest.promptCacheTtl).toBeUndefined();
       expect(childRequest.promptCacheTtl).toBe(input.fixture.childPromptCacheTtl);

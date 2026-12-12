@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- external launch hook spawns a local watch process.
+// oxlint-disable effecttsgo/node-builtin-import -- external launch hook spawns a local watch process.
 import * as NodeChildProcess from "node:child_process";
 
 import type {

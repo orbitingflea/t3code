@@ -5,6 +5,7 @@ import { remoteCacheUrl } from "./infra/task-cache/src/remoteCache.ts";
 import { cachedTestInclude, cachedTestTasks } from "./scripts/lib/cached-tests.ts";
 import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
 import legacyMockSoupAllowlist from "./oxlint-plugin-t3code/legacy-mock-soup-allowlist.json" with { type: "json" };
+import forkLegacyMockSoupAllowlist from "./fork/legacy-mock-soup-allowlist.json" with { type: "json" };
 
 const TEST_EXCLUDE = [
   "**/.repos/**",
@@ -405,6 +406,8 @@ export default defineConfig({
       "apps/mobile/uniwind-types.d.ts",
       // These re-export nitrogen output, which exists only after a native prepare.
       "apps/mobile-nitro/Modules/**/*.nitro.ts",
+      // Standalone npm package outside the pnpm workspace; checked by its own build/verify pipeline.
+      "fork/whiteboard/**",
     ],
     plugins: [
       "eslint",
@@ -574,7 +577,7 @@ export default defineConfig({
           "**/*.{test,spec,story}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
           "apps/server/src/orchestration-v2/story/**/*.{ts,tsx}",
         ],
-        excludeFiles: legacyMockSoupAllowlist,
+        excludeFiles: [...legacyMockSoupAllowlist, ...forkLegacyMockSoupAllowlist],
         rules: { "t3code/no-mock-soup-in-tests": "error" },
       },
       {

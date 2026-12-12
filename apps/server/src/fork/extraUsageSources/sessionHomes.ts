@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- walks session homes with the transcript reader's own node:fs calls.
+// oxlint-disable effecttsgo/node-builtin-import -- walks session homes with the transcript reader's own node:fs calls.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
@@ -100,7 +100,9 @@ const TRANSCRIPT_LISTERS = new Map<UsageProviderKind, TranscriptLister>([
 const existingRoots = Effect.gen(function* () {
   const roots = yield* configuredPaths(USAGE_SESSION_HOMES_ENV);
   if (roots.length === 0) return roots;
-  const existing = yield* Effect.promise(() => Promise.all(roots.map(isDirectory)));
+  const existing = yield* Effect.forEach(roots, (root) => Effect.promise(() => isDirectory(root)), {
+    concurrency: "unbounded",
+  });
   return roots.filter((_, index) => existing[index]);
 });
 

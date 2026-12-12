@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- invokes ssh-keygen in a parity test to verify SHA256 fingerprint output.
+// oxlint-disable effecttsgo/node-builtin-import -- invokes ssh-keygen in a parity test to verify SHA256 fingerprint output.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

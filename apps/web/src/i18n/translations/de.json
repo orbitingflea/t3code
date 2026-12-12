@@ -23436,11 +23436,6 @@
     " kann keine Kopplungscodes erstellen."
   ],
   "906ff163a619191c": "Stattdessen einen Kopplungscode verwenden",
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
-  "4f2eea92d1368cf3": "Bearbeitet",
-  "558519899337eba9": "Klassischer Thread",
-  "83cbb60cf92de992": "Klassisch"
-=======
   "fd57ce952a2aa416": "optional",
   "22061727f95c9104": "Gate-Skript",
   "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
@@ -23484,6 +23479,8 @@
       }
     ],
     ")"
-  ]
->>>>>>> b053e816960
+  ],
+  "4f2eea92d1368cf3": "Bearbeitet",
+  "558519899337eba9": "Klassischer Thread",
+  "83cbb60cf92de992": "Klassisch"
 }

@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - synchronous SHA-256 keeps receipt derivation pure across prompt and handoff formatters.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- synchronous SHA-256 keeps receipt derivation pure across prompt and handoff formatters.
 import * as NodeCrypto from "node:crypto";
 
 import type {

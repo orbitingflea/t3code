@@ -106,7 +106,7 @@ const makeLayer = (
     layerDatabase,
     layerGit,
     layerInstances,
-    IdAllocator.layer,
+    IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
     ThreadCommandExecutor.layer,
     McpProviderSessions.layer,
     EventStore.layer.pipe(Layer.provide(layerDatabase)),

@@ -405,21 +405,12 @@ export function extractTerminalLinks(line: string, folder?: string): TerminalLin
     const hash = position ? `#L${position[1]}${position[2] ? `C${position[2]}` : ""}` : uri.hash;
     return [{ kind: "path", text: `file://${filename}${hash}`, start, end: start + text.length }];
   });
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
   const urlMatches = collectMatches(line, "url", prose.matchAll(URL_PATTERN), promptMatches);
-=======
-  const urlMatches = collectMatches(
-    line,
-    "url",
-    separatedLine.matchAll(URL_PATTERN),
-    promptMatches,
-  );
   const isPath = (match: TerminalLinkMatch) =>
     !nonPathRanges.some((range) => overlaps(match, range)) &&
     !remoteTails.some((tail) => match.start >= tail.start && match.end <= tail.end);
   const isProse = (match: TerminalLinkMatch) => QUOTED_PROSE_PATTERN.test(match.text);
   // Prose that cannot be a path leaves the paths inside it to link on their own.
->>>>>>> b053e816960
   const quotedMatches = collectMatches(line, "path", quotedPathCandidates(line), [
     ...promptMatches,
     ...urlMatches,
@@ -431,11 +422,7 @@ export function extractTerminalLinks(line: string, folder?: string): TerminalLin
           ...urlMatches,
         ])
       : [];
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
-  const pathMatches = collectMatches(line, "path", prose.matchAll(FILE_PATH_PATTERN), [
-=======
-  const bareMatches = collectMatches(line, "path", separatedLine.matchAll(FILE_PATH_PATTERN), [
->>>>>>> b053e816960
+  const bareMatches = collectMatches(line, "path", prose.matchAll(FILE_PATH_PATTERN), [
     ...promptMatches,
     ...urlMatches,
     ...folderMatches,

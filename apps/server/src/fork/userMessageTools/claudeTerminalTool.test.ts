@@ -1,5 +1,5 @@
 import * as NodeEvents from "node:events";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- the Claude Agent SDK's spawn hook takes a process with Node streams
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the Claude Agent SDK's spawn hook takes a process with Node streams
 import * as NodeStream from "node:stream";
 import type { SpawnedProcess, SpawnOptions } from "@anthropic-ai/claude-agent-sdk";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";

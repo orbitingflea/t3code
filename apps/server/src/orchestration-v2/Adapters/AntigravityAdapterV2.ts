@@ -501,7 +501,6 @@ export function makeAntigravityAcpAdapterFlavor(
             finalize,
             runtime,
           }) =>
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
             resolveLiveState(runtime).pipe(
               Effect.flatMap((state) =>
                 readAntigravitySubagentTranscript({
@@ -524,6 +523,16 @@ export function makeAntigravityAcpAdapterFlavor(
                 }),
               ),
             ),
+          readPromptBackgroundActivity: (sessionId, agentStartedAt, runtime) =>
+            resolveLiveState(runtime).pipe(
+              Effect.flatMap((state) =>
+                readAntigravityPromptBackgroundActivity({
+                  state,
+                  rootSessionId: sessionId,
+                  agentStartedAt,
+                }),
+              ),
+            ),
           executedModel: (sessionId, runtime) =>
             resolveLiveState(runtime).pipe(
               Effect.flatMap((state) => readAntigravityExecutedModel({ state, sessionId })),
@@ -531,30 +540,6 @@ export function makeAntigravityAcpAdapterFlavor(
           foregroundIdleEarlyRelease: makeAntigravityForegroundIdleEarlyRelease({
             resolveLiveState,
           }),
-=======
-            readAntigravitySubagentTranscript({
-              profileDirectory,
-              rootSessionId: sessionId,
-              nativeTaskId,
-              childSessionId,
-              launch,
-              siblings,
-              finalize,
-            }),
-          hasPendingReply: (sessionId: string) =>
-            readAntigravityPendingReply({
-              profileDirectory,
-              sessionId,
-            }),
-          readPromptBackgroundActivity: (sessionId: string, agentStartedAt: number) =>
-            readAntigravityPromptBackgroundActivity({
-              profileDirectory,
-              rootSessionId: sessionId,
-              agentStartedAt,
-            }),
-          executedModel: (sessionId: string) =>
-            readAntigravityExecutedModel({ profileDirectory, sessionId }),
->>>>>>> b053e816960
         }),
   };
 }

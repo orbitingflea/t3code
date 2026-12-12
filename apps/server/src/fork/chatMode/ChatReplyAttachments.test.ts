@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests create symlinks, FIFOs, and inspect files under /tmp directly.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests create symlinks, FIFOs, and inspect files under /tmp directly.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

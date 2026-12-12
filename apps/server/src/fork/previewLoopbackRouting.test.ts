@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- Runs local loopback HTTP fixtures and browser-context fetch inside Playwright evaluate.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch -- Runs local loopback HTTP fixtures and browser-context fetch inside Playwright evaluate.
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";

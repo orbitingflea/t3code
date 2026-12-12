@@ -14188,11 +14188,6 @@
   "9a0dec0467a9d35e": ["Impossible de se connecter à ", ["target"], "."],
   "308d0f4d21435be5": [["target"], " n’est pas en ligne dans T3 Code."],
   "8b02d3cdb4d6ac64": "Lancez T3 Code dessus, puis reconnectez-vous pour associer sans code d’appairage.",
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
-  "4f2eea92d1368cf3": "Modifié",
-  "558519899337eba9": "Fil classique",
-  "83cbb60cf92de992": "Classique"
-=======
   "c582e63ceef6b938": "Script de contrôle (facultatif)",
   "88ce790ab2ad728f": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
   "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
@@ -14216,6 +14211,8 @@
     ")"
   ],
   "c868b348e6b2f4b0": "Retirer de la file d’attente",
-  "a8edc9a3b31cf829": "Retirer de la file d’attente ?"
->>>>>>> b053e816960
+  "a8edc9a3b31cf829": "Retirer de la file d’attente ?",
+  "4f2eea92d1368cf3": "Modifié",
+  "558519899337eba9": "Fil classique",
+  "83cbb60cf92de992": "Classique"
 }

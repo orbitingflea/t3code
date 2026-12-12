@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests create real temp files and inspect attachment storage on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests create real temp files and inspect attachment storage on disk.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Temporary ledger names need a random suffix.
+// oxlint-disable effecttsgo/node-builtin-import -- Temporary ledger names need a random suffix.
 import * as NodeCrypto from "node:crypto";
 
 import type * as Brand from "effect/Brand";

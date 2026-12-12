@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Local HTTP fixture server for real-Chromium TabMirror integration tests.
+// oxlint-disable effecttsgo/node-builtin-import -- Local HTTP fixture server for real-Chromium TabMirror integration tests.
 import * as NodeHttp from "node:http";
 
 import { it } from "@effect/vitest";

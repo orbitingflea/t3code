@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off globalRandom:off globalTimers:off - Injected into Chromium's isolated world without an Effect runtime.
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-random, effecttsgo/global-timers -- Injected into Chromium's isolated world without an Effect runtime.
 import type { MirrorVerdictReason } from "@t3tools/contracts/fork/previewDomMirror";
 
 export const COLLECTOR_WORLD_NAME = "t3-preview-mirror";

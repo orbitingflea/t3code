@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Real browsers keep their saved profile in a real folder.
+// oxlint-disable effecttsgo/node-builtin-import -- Real browsers keep their saved profile in a real folder.
 import { chromium, type BrowserContext } from "playwright-core";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- external launch hook spawns local binaries and uses host paths.
+// oxlint-disable effecttsgo/node-builtin-import -- external launch hook spawns local binaries and uses host paths.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

@@ -308,10 +308,6 @@ function turnFailure(
     );
   }
   if (apiError === null) {
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
-    const timeout = antigravityTransportTimeoutFailure(text);
-    if (timeout !== undefined) return reusable(timeout);
-=======
     const streamIdleTimeout = STREAM_IDLE_TIMEOUT.test(text);
     if (streamIdleTimeout || NETWORK_ISSUE_BANNER.test(text) || TRANSPORT_ERROR_LINE.test(text)) {
       const failure = makeProviderFailure({
@@ -326,7 +322,8 @@ function turnFailure(
         ? { failure, threadDisposition: "reusable", resumeWith: "continue" }
         : reusable(failure);
     }
->>>>>>> b053e816960
+    const timeout = antigravityTransportTimeoutFailure(text);
+    if (timeout !== undefined) return reusable(timeout);
     return reusable(
       makeProviderFailure({
         class: "provider_error",

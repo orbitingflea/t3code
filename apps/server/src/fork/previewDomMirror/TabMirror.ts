@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off globalTimers:off - Playwright/CDP event handlers and idle linger timer run outside Effect fibers.
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- Playwright/CDP event handlers and idle linger timer run outside Effect fibers.
 import {
   PREVIEW_MIRROR_BASE_PATH,
   PREVIEW_MIRROR_PROTOCOL_VERSION,

@@ -23207,11 +23207,6 @@
     " kan inte skapa parkopplingskoder."
   ],
   "906ff163a619191c": "Använd en parkopplingskod i stället",
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
-  "4f2eea92d1368cf3": "Redigerad",
-  "558519899337eba9": "Klassisk tråd",
-  "83cbb60cf92de992": "Klassisk"
-=======
   "fd57ce952a2aa416": "valfritt",
   "22061727f95c9104": "Kontrollskript",
   "b751a2090c6d9411": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0.",
@@ -23255,6 +23250,8 @@
       }
     ],
     ")"
-  ]
->>>>>>> b053e816960
+  ],
+  "4f2eea92d1368cf3": "Redigerad",
+  "558519899337eba9": "Klassisk tråd",
+  "83cbb60cf92de992": "Klassisk"
 }

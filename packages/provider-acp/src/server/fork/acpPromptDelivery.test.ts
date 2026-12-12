@@ -503,6 +503,7 @@ describe("acpPromptDelivery", () => {
           threadDisposition: "reusable",
           verification,
           providerSessionId,
+          pendingBackgroundTasks: [],
           threadUpdatedAt: now,
           terminalEvent: {
             type: "turn.terminal",

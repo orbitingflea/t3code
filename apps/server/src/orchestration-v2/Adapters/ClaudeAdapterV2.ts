@@ -7042,15 +7042,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     openSession: Effect.fn("ClaudeAdapterV2.openSession")(
       function* (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) {
         const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
+        const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
         const launchHookSession = yield* LaunchHookSessionContext;
         const hostEnvironmentForReads = claudeHostEnvironment(
           adapterOptions.environment,
           launchHookSession,
         );
-=======
-        const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
->>>>>>> b053e816960
         const sessionScope = yield* Effect.scope;
         const now = yield* DateTime.now;
         const session = providerSession({
@@ -17183,7 +17180,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             return false;
           }),
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
           isRolloverSafe: Effect.gen(function* () {
             const current = yield* Ref.get(activeTurn);
             if (
@@ -17203,33 +17199,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if ((yield* Ref.get(queryContext))?.stopping === true) return false;
             return (yield* Ref.get(pendingRuntimeRequests)).size === 0;
           }),
-          // Untraced: the run's event stream calls this once per provider event.
-          hasPendingBackgroundWorkForThread: Effect.fnUntraced(function* (providerThread, options) {
-            const requestedNativeThreadId = providerThread.nativeThreadRef?.nativeId;
-            if (requestedNativeThreadId === undefined || requestedNativeThreadId === null) {
-              return false;
-            }
-            const nativeThreadId = resolveAdoptedNativeThreadId(requestedNativeThreadId);
-            if (options?.includeSubagents) {
-              const live = yield* Ref.get(queryContext);
-              if (
-                live?.nativeThreadId === nativeThreadId &&
-                !live.stopping &&
-                (yield* liveProcessRunsBackgroundWork(live))
-              )
-                return true;
-            }
-            if (heldTurnNotificationsByNativeThread.has(nativeThreadId)) return true;
-            return (
-              rosterForNativeThread(
-                yield* Ref.get(pendingBackgroundTasksByNativeThread),
-                nativeThreadId,
-              ).size > 0
-            );
-          }),
-=======
           hasPendingBackgroundWorkForThread,
->>>>>>> b053e816960
           ensureThread: Effect.fn("ClaudeAdapterV2.ensureThread")(
             function* (threadInput: ProviderAdapter.ProviderAdapterV2EnsureThreadInput) {
               const createdAt = yield* DateTime.now;

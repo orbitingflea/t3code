@@ -1517,17 +1517,7 @@ describe("CodexAdapterV2 account probe", () => {
       }
       yield* fs.remove(authPath);
       assert.isFalse(yield* probe!, "missing");
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
-        ),
-      ),
-    ),
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 });
 

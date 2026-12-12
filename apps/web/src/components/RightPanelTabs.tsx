@@ -1563,26 +1563,16 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const takesNewSurfaceShortcut = props.open !== false && canAddSurface && pane?.focused !== false;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes document keydown and the desktop menu action (forwarded from a focused browser page) for the new surface shortcut while the panel is open and can add a surface
   useEffect(() => {
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
     if (!takesNewSurfaceShortcut) return;
-    document.addEventListener("keydown", onNewSurfaceKeyDown, true);
-    const unsubscribe = window.desktopBridge?.onMenuAction(onMenuAction);
-=======
-    if (props.open === false || !canAddSurface) return;
     view.document.addEventListener("keydown", onNewSurfaceKeyDown, true);
     // The browser page that forwards the action is in the main window.
     const unsubscribe =
       view === window ? window.desktopBridge?.onMenuAction(onMenuAction) : undefined;
->>>>>>> b053e816960
     return () => {
       view.document.removeEventListener("keydown", onNewSurfaceKeyDown, true);
       unsubscribe?.();
     };
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
-  }, [takesNewSurfaceShortcut]);
-=======
-  }, [props.open, canAddSurface, view]);
->>>>>>> b053e816960
+  }, [takesNewSurfaceShortcut, view]);
 
   const handleAddSurfaceMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const action = surfaceShortcutActionForKey(addSurfaceActions, event.nativeEvent);

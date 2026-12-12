@@ -64,11 +64,8 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   onToggleRightPanel,
 }: PanelLayoutControlsProps) {
   const gt = useGT();
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
   const terminalDrawerButtonShown = useShowTerminalDrawerButton();
-=======
   const ownerDocument = useOwnerWindow().document;
->>>>>>> b053e816960
   const closeFromPanelByPointer = useRef(false);
   const threadPanelToggle = (
     <Toggle

@@ -19,11 +19,8 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
   isChatThread,
-=======
   isCompactionCommandMessage,
->>>>>>> b053e816960
   isDeliveredProviderTurn,
   parseGoalCommand,
   RunId,
@@ -1547,7 +1544,7 @@ export const layer: Layer.Layer<
         if (input.willRetry === true && !requiresSignIn && !workspaceMissing) return yield* failure;
         if (noAvailableAccount !== undefined) {
           const now = yield* DateTime.now;
-          yield* settleRunBeforeStart({
+          yield* writeBeforeStart({
             run,
             rootNode,
             attempt,

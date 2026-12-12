@@ -59,7 +59,7 @@ const ANTIGRAVITY_OPEN_PROMPT_MARKER_PREFIX = "antigravity-open-prompt:";
 const layerSession = Layer.mergeAll(
   NodeServices.layer,
   NodeCrypto.layer,
-  IdAllocator.layer,
+  IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
   McpProviderSessions.layer,
   TestProviderHost.layer().pipe(
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),

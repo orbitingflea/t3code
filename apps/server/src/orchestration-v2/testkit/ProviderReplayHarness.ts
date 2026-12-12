@@ -24,15 +24,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as CheckpointStore from "../../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../../config.ts";
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
-import * as SqlitePersistence from "../../persistence/Sqlite.ts";
-import * as ServerSettings from "../../serverSettings.ts";
-import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
-import * as ThreadManagementService from "../ThreadManagementService.ts";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
-=======
->>>>>>> b053e816960
 import * as McpSessionRegistryTestkit from "../../mcp/McpSessionRegistry.testkit.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
@@ -212,6 +204,8 @@ export interface ProviderReplayLayerOptions {
     store: ProjectionStore.ProjectionStoreV2Shape,
   ) => ProjectionStore.ProjectionStoreV2Shape;
   readonly managedPolicy?: ManagedPolicyDocument;
+  /** Turns on MCP setup for each thread, with credentials from this registry. */
+  readonly mcpSessionRegistry?: McpSessionRegistry.McpSessionRegistryShape;
   readonly worktreeSetup?: {
     readonly pending: ThreadWorktreeRestore["Service"]["pendingSetup"];
     readonly run: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
@@ -291,43 +285,8 @@ export function layerWithRegistry<Error>(
     Error,
     McpProviderSessions.McpProviderSessions
   >,
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
-  options: {
-    readonly databaseLayer?: Layer.Layer<
-      SqlClient.SqlClient,
-      MigrationError | PlatformError.PlatformError | SqlError
-    >;
-    readonly runEffectWorker?: boolean;
-    readonly runContinuationWorker?: boolean;
-    readonly recoverOnStartup?: boolean;
-    readonly continueThreadsAfterServerUpdate?: boolean;
-    readonly threadGroupsEnabled?: boolean;
-    /** Lets a test hold a projection read open to order concurrent dispatches. */
-    readonly wrapProjectionStore?: (
-      store: ProjectionStore.ProjectionStoreV2Shape,
-    ) => ProjectionStore.ProjectionStoreV2Shape;
-    readonly managedPolicy?: ManagedPolicyDocument;
-    /** Turns on MCP setup for each thread, with credentials from this registry. */
-    readonly mcpSessionRegistry?: McpSessionRegistry.McpSessionRegistryShape;
-    /** The instances the ingestor reads snapshots from, such as an endpoint behind a hub. */
-    readonly providerInstances?: Partial<
-      ProviderInstanceRegistry.ProviderInstanceRegistry["Service"]
-    >;
-  } = {},
-): Layer.Layer<
-  | Orchestrator.OrchestratorV2
-  | EffectOutbox.EffectOutboxV2
-  | EffectWorker.OrchestrationEffectWorkerV2
-  | EventSink.EventSinkV2
-  | ProviderSessionManager.ProviderSessionManagerV2
-  | CommandOutputRecorder.CommandOutputRecorder
-  | ThreadCommandExecutor.ThreadCommandExecutor,
-  Error | MigrationError | PlatformError.PlatformError | SqlError
-> {
-=======
   options: ProviderReplayLayerOptions = {},
 ) {
->>>>>>> b053e816960
   const layerServerConfig = Layer.effect(
     ServerConfig.ServerConfig,
     makeReplayServerConfig(scenario.name).pipe(Effect.orDie),
@@ -378,14 +337,17 @@ export function layerWithRegistry<Error>(
           ProjectionStore.ProjectionStoreV2,
           Effect.map(ProjectionStore.ProjectionStoreV2, wrapProjectionStore),
         ).pipe(Layer.provide(ProjectionStore.layer));
-  // Replays were recorded without T3's MCP server, so no provider session is handed one.
-  const layerMcpProviderSessions = Layer.effect(
-    McpProviderSessions.McpProviderSessions,
-    Effect.map(McpProviderSessions.McpProviderSessions, (sessions) => ({
-      ...sessions,
-      set: () => Effect.void,
-    })),
-  ).pipe(Layer.provide(McpProviderSessions.layer));
+  // Replays were recorded without T3's MCP server, so no provider session is handed one unless requested.
+  const layerMcpProviderSessions =
+    options.mcpSessionRegistry !== undefined
+      ? McpProviderSessions.layer
+      : Layer.effect(
+          McpProviderSessions.McpProviderSessions,
+          Effect.map(McpProviderSessions.McpProviderSessions, (sessions) => ({
+            ...sessions,
+            set: () => Effect.void,
+          })),
+        ).pipe(Layer.provide(McpProviderSessions.layer));
   const layerContinuationRequests =
     options.continuationRequests ?? ProviderContinuationRequests.layer;
   const layerLeaves = Layer.mergeAll(
@@ -443,89 +405,10 @@ export function layerWithRegistry<Error>(
         Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)(
           options.providerInstances ?? { getInstance: () => Effect.undefined },
         ),
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
-        layerStores,
-        layerEventSinkProvided,
-        IdAllocator.layer,
-        ThreadCommandExecutor.layer,
-        GitVcsDriver.layer.pipe(
-          Layer.provide(layerServerConfig),
-          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-        ),
-      ),
-    ),
-  );
-  const layerVcsDriverRegistry = VcsDriverRegistry.layer.pipe(
-    Layer.provide(VcsProcess.layer),
-    Layer.provide(layerServerConfig),
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  );
-  const layerCheckpointStore = CheckpointStore.layer.pipe(
-    Layer.provide(layerVcsDriverRegistry),
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  );
-  const layerCheckpointServiceProvided = CheckpointService.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        layerCheckpointStore,
-        IdAllocator.layer,
-        WorkspaceFolders.layer.pipe(
-          Layer.provide(layerStores),
-          Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
-          Layer.provide(TaskFolderStore.layer.pipe(Layer.provide(layerDatabase))),
-        ),
-      ),
-    ),
-  );
-  const layerContextHandoffServiceProvided = ContextHandoffService.layer.pipe(
-    Layer.provide(IdAllocator.layer),
-  );
-  const layerPersistence = Layer.mergeAll(
-    layerStores,
-    layerEventSinkProvided,
-    layerCommandReceiptStoreProvided,
-    IdAllocator.layer,
-    layerProviderEventIngestorProvided,
-  );
-  const layerCommandOutputHubProvided = CommandOutputRecorder.layer.pipe(
-    Layer.provide(Layer.merge(layerEventSinkProvided, layerStores)),
-  );
-  const layerProviderSessionManagerProvided = ProviderSessionManager.layerWithOptions({
-    configureMcp: options.mcpSessionRegistry !== undefined,
-  }).pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        layerCommandOutputHubProvided,
-        layerProvidedRegistry,
-        layerEventSinkProvided,
-        IdAllocator.layer,
-        McpProviderSessions.layer,
+        layerMcpProviderSessions,
         options.mcpSessionRegistry === undefined
           ? McpSessionRegistryTestkit.layer
           : Layer.succeed(McpSessionRegistry.McpSessionRegistry, options.mcpSessionRegistry),
-        layerProviderEventIngestorProvided,
-        layerStores,
-        ProviderInstallationGate.layer,
-        ThreadCommandExecutor.layer,
-      ),
-    ),
-  );
-  const layerProviderSwitchServiceProvided = ProviderSwitchService.layer.pipe(
-    Layer.provide(layerProvidedRegistry),
-  );
-  const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        McpAppModelContext.layerEmpty,
-        PreviewAgentActivity.layer,
-        layerCheckpointServiceProvided,
-        layerEventSinkProvided,
-        IdAllocator.layer,
-        layerProviderEventIngestorProvided,
-=======
-        layerMcpProviderSessions,
-        McpSessionRegistryTestkit.layer,
->>>>>>> b053e816960
         layerServerSettings,
         layerServerConfig,
       ),

@@ -9130,6 +9130,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 )
               : Effect.void,
           ),
+          Effect.andThen(
+            !fastCheckout && options?.fastCheckout === true
+              ? dedupeWorktree.schedule(worktreePath)
+              : Effect.void,
+          ),
         );
         return worktreePath;
       }).pipe(
@@ -9150,43 +9155,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                     cause,
                   }),
                 ),
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
-              ),
-            )
-          : Effect.void,
-      ),
-      Effect.andThen(
-        !fastCheckout && options?.fastCheckout === true
-          ? dedupeWorktree.schedule(worktreePath)
-          : Effect.void,
-      ),
-      Effect.onError((cause) =>
-        newRefName && !claimed
-          ? // A failed hook keeps its worktree, as Git does; only a cancel abandons it.
-            (Cause.hasInterrupts(cause)
-              ? lockReason
-                ? releaseWorktreeRegistration(input.cwd, resolveCommonDir, lockReason, true)
-                : Effect.void
-              : Effect.void
-            ).pipe(
-              Effect.andThen(
-                deleteLocalBranch({ cwd: input.cwd, refName: newRefName, force: true }),
-              ),
-              Effect.catch((cause) =>
-                Effect.logWarning("could not clean up a failed worktree or its branch", { cause }),
-              ),
-            )
-          : Effect.void,
-      ),
-      Effect.onExit(() =>
-        lockReason
-          ? releaseWorktreeRegistration(input.cwd, resolveCommonDir, lockReason, false).pipe(
-              Effect.catch((cause) =>
-                Effect.logWarning("could not unlock a created worktree", { cause }),
-              ),
-            )
-          : Effect.void,
-=======
               )
             : Effect.void,
         ),
@@ -9199,7 +9167,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               )
             : Effect.void,
         ),
->>>>>>> b053e816960
       ),
     );
 

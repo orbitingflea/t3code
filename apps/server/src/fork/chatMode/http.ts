@@ -291,6 +291,7 @@ const readJsonBody = Effect.fn("ChatModeHttp.readJsonBody")(function* () {
   }
   return yield* request.json.pipe(
     Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(API_MAX_BODY_BYTES)),
+    Effect.tapError((cause) => Effect.logDebug("Rejected invalid chat JSON body", { cause })),
     Effect.mapError(
       () =>
         new ChatHttpBadRequestError({
@@ -640,6 +641,9 @@ const createThreadRoute = Layer.unwrap(
           const session = yield* authenticateChatRequest(AuthOrchestrationOperateScope);
           const rawBody = yield* readJsonBody();
           const body = yield* decodeCreateChatThreadBody(rawBody).pipe(
+            Effect.tapError((cause) =>
+              Effect.logDebug("Rejected invalid create chat thread payload", { cause }),
+            ),
             Effect.mapError(
               () =>
                 new ChatHttpBadRequestError({
@@ -862,6 +866,9 @@ const sendMessageRoute = HttpRouter.add(
       const threadId = ThreadId.make(rawThreadId);
       const rawBody = yield* readJsonBody();
       const body = yield* decodeSendChatMessageBody(rawBody).pipe(
+        Effect.tapError((cause) =>
+          Effect.logDebug("Rejected invalid send chat message payload", { cause }),
+        ),
         Effect.mapError(
           () =>
             new ChatHttpBadRequestError({

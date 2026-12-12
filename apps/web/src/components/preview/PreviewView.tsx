@@ -947,13 +947,8 @@ export function PreviewView({
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to preview and desktop menu actions while the view is visible
   useEffect(() => {
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
     if (!visible || !actionsEnabled) return;
-    const unsubscribeAction = subscribePreviewAction((action) => onPreviewAction(action));
-=======
-    if (!visible) return;
     const unsubscribeAction = subscribePreviewAction((action) => onPreviewAction(action), view);
->>>>>>> b053e816960
     // A focused page swallows its own keydowns, so the desktop forwards these
     // shortcuts from the guest as menu actions instead. The guest is in the main window.
     const unsubscribeMenu = (view === window ? window.desktopBridge : undefined)?.onMenuAction(
@@ -969,11 +964,7 @@ export function PreviewView({
       unsubscribeAction();
       unsubscribeMenu?.();
     };
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
-  }, [visible, actionsEnabled]);
-=======
-  }, [visible, view]);
->>>>>>> b053e816960
+  }, [visible, actionsEnabled, view]);
 
   const desktopSlotShown = Boolean(
     runtimeTabId && snapshot && !isServerTab && !showEmptyState && previewBridge,

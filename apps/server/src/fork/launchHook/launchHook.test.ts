@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- tests spawn a local mock hook script in a temp dir.
+// oxlint-disable effecttsgo/node-builtin-import -- tests spawn a local mock hook script in a temp dir.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -2489,7 +2489,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
         Layer.mergeAll(
           NodeServices.layer,
           NodeCrypto.layer,
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
           McpProviderSessions.layer,
         ),
       ),
@@ -3613,7 +3613,7 @@ describe("provider startup status probes with external launch hook", () => {
                     ),
                   ),
                   Layer.provideMerge(ModelManifest.layerTest),
-                  Layer.provideMerge(IdAllocator.layer),
+                  Layer.provideMerge(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer))),
                   Layer.provideMerge(McpProviderSessions.layer),
                 ),
               ),
@@ -4144,7 +4144,7 @@ describe("provider startup status probes with external launch hook", () => {
                     ),
                   ),
                   Layer.provideMerge(ModelManifest.layerTest),
-                  Layer.provideMerge(IdAllocator.layer),
+                  Layer.provideMerge(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer))),
                   Layer.provideMerge(McpProviderSessions.layer),
                 ),
               ),

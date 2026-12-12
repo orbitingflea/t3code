@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off -- Random grant keys, DNS lookups, LRU TTL timestamps, and grant grace timers run outside Effect fibers.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers -- Random grant keys, DNS lookups, LRU TTL timestamps, and grant grace timers run outside Effect fibers.
 import * as NodeCrypto from "node:crypto";
 import * as NodeDnsPromises from "node:dns/promises";
 

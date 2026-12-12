@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - test fixture creates a raw Node HTTP+WS upstream server.
+// oxlint-disable effecttsgo/node-builtin-import -- test fixture creates a raw Node HTTP+WS upstream server.
 import * as NodeHttp from "node:http";
 
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";

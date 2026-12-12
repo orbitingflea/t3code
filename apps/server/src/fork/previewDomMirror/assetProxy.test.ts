@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- Local HTTP fixture server for asset proxy tests.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch -- Local HTTP fixture server for asset proxy tests.
 import * as NodeHttp from "node:http";
 
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";

@@ -1,24 +1,19 @@
 import type { ProviderInteractionMode } from "@t3tools/contracts";
 import type { McpToolExposureMode } from "./mcpSession.ts";
 
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
 import { orchestrationSectionsFor } from "./fork/nativeSubagents.ts";
 import { withPlaywrightVerify } from "./fork/playwrightVerify.ts";
 
-// Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
-const upstreamOrchestrationSections = (nativeSubagents = true): ReadonlyArray<string> => [
-=======
 // In the evals only an OpenAI model (GPT-6 Luna) edited files when asked to restyle T3 Code, so
 // only Codex carries this line.
 const THEME_ROUTING = `- A user who asks by name to restyle T3 Code itself means the app they run: \`t3_theme_read\`, then \`t3_theme_set\`. One who says they are working on T3 Code's source, or on a project's own styles, wants a file edit.
 `;
 
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
-export const t3CodeOrchestrationSections = (
+const upstreamOrchestrationSections = (
   nativeSubagents = true,
   { themeRouting = false }: { readonly themeRouting?: boolean } = {},
 ): ReadonlyArray<string> => [
->>>>>>> b053e816960
   `## T3 Code orchestration
 
 Ordinary coding tasks need no T3 tools.
@@ -45,8 +40,11 @@ ${themeRouting ? THEME_ROUTING : ""}- T3 tools may load late. Try the name once 
 - Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.`,
 ];
 
-export const t3CodeOrchestrationSections = (nativeSubagents = true): ReadonlyArray<string> =>
-  withPlaywrightVerify(upstreamOrchestrationSections(nativeSubagents));
+export const t3CodeOrchestrationSections = (
+  nativeSubagents = true,
+  options?: { readonly themeRouting?: boolean },
+): ReadonlyArray<string> =>
+  withPlaywrightVerify(upstreamOrchestrationSections(nativeSubagents, options));
 
 export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = `
 
@@ -57,8 +55,9 @@ ${t3CodeOrchestrationSections().join("\n\n")}
 export const t3OrchestrationSections = (
   provider: string | undefined,
   nativeSubagents = true,
+  options?: { readonly themeRouting?: boolean },
 ): ReadonlyArray<string> =>
-  orchestrationSectionsFor(t3CodeOrchestrationSections(nativeSubagents), provider);
+  orchestrationSectionsFor(t3CodeOrchestrationSections(nativeSubagents, options), provider);
 
 export const t3OrchestrationInstructions = (provider: string | undefined): string =>
   `\n\n${t3OrchestrationSections(provider).join("\n\n")}\n`;

@@ -945,6 +945,7 @@ export interface AcpAdapterV2Flavor {
   readonly readPromptBackgroundActivity?: (
     sessionId: string,
     agentStartedAt: number,
+    runtime?: AcpSessionRuntime.AcpSessionRuntime["Service"],
   ) => Effect.Effect<AcpPromptBackgroundActivity | undefined>;
   /** Grok can retain task_already_running until process exit. */
   readonly restartRuntimeAfterInterrupt?: boolean;
@@ -10477,36 +10478,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   }),
           ),
         );
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
-        const started = Result.isSuccess(initialStart)
-          ? initialStart.success
-          : yield* Effect.gen(function* () {
-              const failedMethod =
-                "method" in initialStart.failure ? initialStart.failure.method : undefined;
-              if (
-                input.initialNativeThreadId === undefined ||
-                (failedMethod !== "session/load" && failedMethod !== "session/resume")
-              ) {
-                return yield* initialStart.failure;
-              }
-              yield* Ref.set(initialSessionActivationFailure, {
-                sessionId: input.initialNativeThreadId,
-                error: initialStart.failure,
-              });
-              itemIdentityVersion = 2;
-              yield* Ref.set(runtimeRestartRequired, false);
-              prepareClaimableTerminalEnvironment(yield* readMcpContext(input.threadId));
-              const fallbackStarted = yield* startAcpRuntime(input.threadId);
-              recordInitialResumeRejection({
-                tracker: resumeCapabilityTracker,
-                failure: initialStart.failure,
-                initialCapturedInit,
-                fallbackInit: fallbackStarted.initializeResult,
-                resumeMethod: flavor.resumeMethod,
-              });
-              return fallbackStarted;
-            });
-=======
         let started;
         if (Result.isSuccess(initialStart)) {
           started = initialStart.success;
@@ -10527,8 +10498,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           yield* Ref.set(runtimeRestartRequired, false);
           prepareClaimableTerminalEnvironment(yield* readMcpContext(input.threadId));
           started = yield* startAcpRuntime(input.threadId);
+          recordInitialResumeRejection({
+            tracker: resumeCapabilityTracker,
+            failure: initialStart.failure,
+            initialCapturedInit,
+            fallbackInit: started.initializeResult,
+            resumeMethod: flavor.resumeMethod,
+          });
         }
->>>>>>> b053e816960
         yield* Ref.set(activeSessionId, started.sessionId);
         yield* Ref.set(
           resumedSessionAwaitingFirstPrompt,
@@ -11332,44 +11309,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             threadId: context.input.threadId,
             providerTurn: turn,
           });
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
           const verification = yield* promptDelivery.verifyOnFinalize(
             context,
             settledStatus,
             threadDisposition,
-=======
-          // A native /goal ends with the prompt that set it.
-          const previousProviderThread = (yield* Ref.get(providerThreadByNativeSessionId)).get(
-            context.nativeThreadId,
           );
-          const goalEnded =
-            context.input.providerThread.goal != null || previousProviderThread?.goal != null;
           const pendingBackgroundTasks =
             settledStatus === "completed" && !directStopQuarantine
               ? yield* pendingDetachedAwaitedTasks(context.nativeThreadId, context)
               : [];
-          const hadPendingBackgroundTasks =
-            (context.input.providerThread.pendingBackgroundTasks?.length ?? 0) > 0 ||
-            (previousProviderThread?.pendingBackgroundTasks?.length ?? 0) > 0;
-          const updatedProviderThread: OrchestrationV2ProviderThread = {
-            ...context.input.providerThread,
-            providerSessionId: input.providerSessionId,
-            status: threadDisposition === "broken" ? "error" : "active",
-            lastRunOrdinal: context.input.runOrdinal,
-            firstRunOrdinal:
-              context.input.providerThread.firstRunOrdinal ?? context.input.runOrdinal,
-            contextUsage: context.contextUsage,
-            nativeMetadata: context.nativeMetadata,
-            ...(pendingBackgroundTasks.length > 0 || hadPendingBackgroundTasks
-              ? { pendingBackgroundTasks }
-              : {}),
-            ...(goalEnded ? { goal: null } : {}),
-            updatedAt: now,
-          };
-          yield* Ref.update(providerThreadByNativeSessionId, (current) =>
-            new Map(current).set(context.nativeThreadId, updatedProviderThread),
->>>>>>> b053e816960
-          );
           const rootSessionId = yield* Ref.get(activeSessionId);
           const childTurnsContinue =
             settledStatus === "failed" &&
@@ -11417,6 +11365,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             settledStatus,
             threadDisposition,
             verification,
+            pendingBackgroundTasks,
             providerSessionId: input.providerSessionId,
             threadUpdatedAt,
             terminalEvent,
@@ -11652,7 +11601,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* Effect.sleep(Duration.millis(unsettledReplyVerifyGraceMillis));
             // Read before the permit so Stop and the next turn never wait on it. This check
             // leaves `lastBackgroundProgressTokens` to the inactivity watchdog.
-            const backgroundActivity = yield* readPromptBackgroundActivity(context.nativeThreadId);
+            const backgroundActivity = yield* readPromptBackgroundActivity(
+              context.nativeThreadId,
+              context.runtime,
+            );
             yield* runtimeTransitionPermit.withPermit(
               retireFinishedSilentPrompt(
                 context,
@@ -11718,10 +11670,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           terminalizeSubagentTools,
           runCallbackAtGeneration: runRuntimeCallbackAtGeneration,
           advanceCallbackGeneration: advanceRuntimeCallbackGeneration,
-          quarantineNativeTransport: quarantineNativeTransportAtGeneration,
+          quarantineNativeTransport: (generation) =>
+            Effect.sync(() => {
+              pendingWirePrompts.clear();
+            }).pipe(Effect.andThen(quarantineNativeTransportAtGeneration(generation))),
           requireRuntimeRestart,
           cancelPendingRuntimeRequests,
-          failReleasedTools: () => endReleasedTools("failed"),
+          failReleasedTools: () =>
+            Effect.sync(() => {
+              pendingWirePrompts.clear();
+            }).pipe(Effect.andThen(endReleasedTools("failed"))),
           terminalizeOpenForegroundTools,
           terminalizeOpenRunOwnedItems,
           quarantineStoppedRun,
@@ -11769,18 +11727,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         );
 
         const readPromptBackgroundActivity = Effect.fn("AcpAdapterV2.readPromptBackgroundActivity")(
-          function* (sessionId: string) {
+          function* (sessionId: string, runtime?: AcpSessionRuntime.AcpSessionRuntime["Service"]) {
             if (flavor.readPromptBackgroundActivity === undefined) return undefined;
             // A failed or hung read reports no background work, so a silent prompt still retires.
-            return yield* flavor.readPromptBackgroundActivity(sessionId, runtimeStartedAt).pipe(
-              Effect.timeout(PROMPT_BACKGROUND_ACTIVITY_READ_TIMEOUT),
-              Effect.catchCause((cause) =>
-                Effect.logWarning("failed to read ACP prompt background activity", {
-                  driver,
-                  reason: Cause.isTimeoutError(Cause.squash(cause)) ? "timeout" : "defect",
-                }).pipe(Effect.as(undefined)),
-              ),
-            );
+            return yield* flavor
+              .readPromptBackgroundActivity(sessionId, runtimeStartedAt, runtime)
+              .pipe(
+                Effect.timeout(PROMPT_BACKGROUND_ACTIVITY_READ_TIMEOUT),
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("failed to read ACP prompt background activity", {
+                    driver,
+                    reason: Cause.isTimeoutError(Cause.squash(cause)) ? "timeout" : "defect",
+                  }).pipe(Effect.as(undefined)),
+                ),
+              );
           },
         );
 
@@ -11925,7 +11885,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
             // Read before the permits so callbacks, Stop and the next turn never wait on it;
             // retirement then revalidates the prompt against anything that arrived meanwhile.
-            const activity = yield* readPromptBackgroundActivity(context.nativeThreadId);
+            const activity = yield* readPromptBackgroundActivity(
+              context.nativeThreadId,
+              context.runtime,
+            );
             const outcome = yield* runtimeTransitionPermit.withPermit(
               retireInactivePrompt(context, generation, timeoutMillis, dispatched, activity),
             );
@@ -12199,13 +12162,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               context.appContextOffered = settle.appContext.before;
             }
           };
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
           const promptSettlement = foregroundIdleController?.trackPromptSettlement(
             context,
             sequence,
           );
-          return prompt(superseded).pipe(
-=======
           return Effect.acquireUseRelease(
             Effect.sync(() => {
               const pending = {};
@@ -12218,7 +12178,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 pendingWirePrompts.delete(pending);
               }),
           ).pipe(
->>>>>>> b053e816960
             // Settle the wire before the completion callback's permit so a settled-soft
             // Stop sees the native return. Capture usage only before finalize: a late
             // response must not flip a settled turn.
@@ -12914,7 +12873,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               (yield* readCapabilities).turns.supportsNativeGoals === true
                 ? parseGoalCommand(turnInput.message)
                 : null;
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
             yield* promptDelivery.commitStartedTurn({
               context,
               sessionId: requestedSessionId,
@@ -12923,36 +12881,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               goalCommand,
               deliveryBaseline: promptParts?.deliveryBaseline,
               runningTurnPayload: () => providerTurnPayload(context, "running", null),
-=======
-            const knownPendingBackgroundTasks =
-              turnInput.providerThread.pendingBackgroundTasks ??
-              (yield* Ref.get(providerThreadByNativeSessionId)).get(requestedSessionId)
-                ?.pendingBackgroundTasks;
-            const activeProviderThread: OrchestrationV2ProviderThread = {
-              ...turnInput.providerThread,
-              providerSessionId: input.providerSessionId,
-              status: "active",
-              contextUsage: context.contextUsage,
-              nativeMetadata: context.nativeMetadata,
-              ...(knownPendingBackgroundTasks !== undefined &&
-              knownPendingBackgroundTasks.length > 0
-                ? { pendingBackgroundTasks: knownPendingBackgroundTasks }
-                : {}),
-              ...(goalCommand?.type === "set"
-                ? { goal: { objective: goalCommand.objective, status: "active" as const } }
-                : turnInput.providerThread.goal == null
-                  ? {}
-                  : { goal: null }),
-              updatedAt: startedAt,
-            };
-            yield* Ref.update(providerThreadByNativeSessionId, (current) =>
-              new Map(current).set(requestedSessionId, activeProviderThread),
-            );
-            yield* emitProviderEvent({
-              type: "provider_thread.updated",
-              driver,
-              providerThread: activeProviderThread,
->>>>>>> b053e816960
             });
             if (preparedUserTurn?.earlyFailure != null) {
               yield* finalizeTurn(context, "failed", preparedUserTurn.earlyFailure.failure, {
@@ -13114,6 +13042,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             if (promptInactivityTimeoutMillis !== undefined) {
               context.lastBackgroundProgressTokens = (yield* readPromptBackgroundActivity(
                 requestedSessionId,
+                context.runtime,
               ))?.progressTokens;
               context.inactivityWatchdog = yield* watchPromptInactivity(
                 context,
@@ -13348,6 +13277,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       }
                       context.lastBackgroundProgressTokens = (yield* readPromptBackgroundActivity(
                         context.nativeThreadId,
+                        context.runtime,
                       ))?.progressTokens;
                       context.inactivityWatchdog = yield* watchPromptInactivity(
                         context,
@@ -13588,11 +13518,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         );
 
         const sessionHasPendingBackgroundWork = Effect.gen(function* () {
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
           if (foregroundIdleController?.isWireOpenOrStopping() === true) return true;
-=======
           if (pendingWirePrompts.size > 0) return true;
->>>>>>> b053e816960
           if (!postSettleContinuationEnabled && !followsAgentWorkState) return false;
           const rootSessionId = yield* Ref.get(activeSessionId);
           if (
@@ -13650,7 +13577,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     : flavor.getModelContextWindow?.(selection, session);
                 },
               }),
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
           ...(runtime.gracefulShutdown === undefined ? {} : { waitForCloseBeforeReopen: true }),
           ...(runtime.accountChanged === undefined
             ? {}
@@ -13663,13 +13589,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   }
                 }),
               }),
-          ...(canReportBackgroundWork
-            ? { hasPendingBackgroundWork: sessionHasPendingBackgroundWork }
-=======
           hasPendingBackgroundWork: sessionHasPendingBackgroundWork,
           ...(flavor.backgroundTasksEndWithProcess === true
             ? { backgroundTasksEndWithProcess: true as const }
->>>>>>> b053e816960
             : {}),
           isRolloverSafe: Effect.sync(() => rollover?.isSafeNow?.() ?? false),
           ...makeAcpIdlePinStateProbe({

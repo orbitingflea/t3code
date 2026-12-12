@@ -69,6 +69,7 @@ import {
   applyLaunchHookAntigravitySpawn,
   isLaunchHookEnabled,
   launchHookAntigravityRuntimeState,
+  type LaunchHookPreparedSession,
 } from "../../fork/launchHook/launchHook.ts";
 import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
@@ -1318,30 +1319,26 @@ export const AntigravityDriver: ProviderDriver<
 
     const refreshModels = Effect.fn("AntigravityDriver.refreshModels")(
       function* () {
-        const launchHookSetup = launchHookEnabled
-          ? yield* Effect.gen(function* () {
-              const cwd = yield* fileSystem
-                .makeTempDirectoryScoped({ prefix: "t3-antigravity-setup-" })
-                .pipe(
-                  Effect.mapError(
-                    () =>
-                      new ProviderSetupError({
-                        instanceId,
-                        operation: "start",
-                        detail: "Could not create an Antigravity setup workspace.",
-                      }),
-                  ),
-                );
-              const launchHookSession = yield* acquireEphemeralLaunchHookSession({
-                provider: "agy",
-                cwd,
-                env: processEnvironment,
-              });
-              return { cwd, launchHookSession } as const;
-            })
-          : undefined;
-        const cwd = launchHookSetup?.cwd;
-        const launchHookSession = launchHookSetup?.launchHookSession;
+        let cwd: string | undefined;
+        let launchHookSession: LaunchHookPreparedSession | undefined;
+        if (launchHookEnabled) {
+          cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-antigravity-setup-" }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderSetupError({
+                  instanceId,
+                  operation: "start",
+                  detail: "Could not create an Antigravity setup workspace.",
+                  cause,
+                }),
+            ),
+          );
+          launchHookSession = yield* acquireEphemeralLaunchHookSession({
+            provider: "agy",
+            cwd,
+            env: processEnvironment,
+          });
+        }
         const processScope = yield* Scope.make();
         yield* Effect.addFinalizer((exit) => Scope.close(processScope, exit));
         yield* authFlow

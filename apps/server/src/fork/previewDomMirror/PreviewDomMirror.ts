@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Subscriber IDs use NodeCrypto.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Subscriber IDs use NodeCrypto.
 import * as NodeCrypto from "node:crypto";
 
 import type { MirrorClientMessage } from "@t3tools/contracts/fork/previewDomMirror";
@@ -120,11 +120,15 @@ export const make = Effect.fn("PreviewDomMirror.make")(function* (deps: {
   };
 
   yield* Effect.addFinalizer(() =>
-    Effect.promise(async () => {
+    Effect.gen(function* () {
       const handles = [...mirrors.values()];
       mirrors.clear();
       assetProxy.dispose();
-      await Promise.all(handles.map((handle) => handle.dispose().catch(() => undefined)));
+      yield* Effect.forEach(
+        handles,
+        (handle) => Effect.promise(() => handle.dispose().catch(() => undefined)),
+        { concurrency: "unbounded" },
+      );
     }),
   );
 

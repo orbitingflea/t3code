@@ -182,6 +182,9 @@ const readJsonBody = Effect.fn("TopLevelThreadPruneHttp.readJsonBody")(function*
   }
   return yield* request.json.pipe(
     Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(API_MAX_BODY_BYTES)),
+    Effect.tapError((cause) =>
+      Effect.logDebug("Rejected invalid prune-threads JSON body", { cause }),
+    ),
     Effect.mapError(
       () =>
         new PruneThreadsHttpError({

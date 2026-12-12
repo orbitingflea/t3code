@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - A synchronous hash keeps these layout rules pure.
+// oxlint-disable effecttsgo/node-builtin-import -- A synchronous hash keeps these layout rules pure.
 import * as NodeCrypto from "node:crypto";
 
 import * as Effect from "effect/Effect";

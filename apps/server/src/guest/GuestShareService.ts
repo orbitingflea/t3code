@@ -381,7 +381,6 @@ const make = Effect.gen(function* () {
         expiresAt,
       })
       .pipe(
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
         Effect.mapError(
           (error) =>
             new GuestShareCreateError({
@@ -392,18 +391,10 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
-    const { thread } = yield* orchestrator
-      .getThreadRecords(input.threadId, [])
-      .pipe(Effect.mapError(() => new GuestShareCreateError({ reason: "read_failed" })));
-=======
-        // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error that carries only a reason code clients match on
-        Effect.mapError(() => new GuestShareCreateError({ reason: "thread_unavailable" })),
-      );
     const { thread } = yield* orchestrator.getThreadRecords(input.threadId, []).pipe(
       // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error that carries only a reason code clients match on
       Effect.mapError(() => new GuestShareCreateError({ reason: "read_failed" })),
     );
->>>>>>> b053e816960
     if (!thread.guestShare || thread.guestShare.id !== shareId) {
       return yield* new GuestShareCreateError({ reason: "changed" });
     }

@@ -75,6 +75,9 @@ export const makeClaudeLoginSource = Effect.fn("makeClaudeLoginSource")(function
     const source = Option.isNone(sources)
       ? undefined
       : yield* sources.value.settings.getSettings.pipe(
+          Effect.tapError((cause) =>
+            Effect.logDebug("Could not read usage source settings", { cause }),
+          ),
           Effect.mapError(
             () => new UsageLimitSourceError({ detail: "The usage sources could not be read." }),
           ),

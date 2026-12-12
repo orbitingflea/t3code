@@ -1189,46 +1189,21 @@ export const readAntigravityChildWork = Effect.fn("readAntigravityChildWork")(fu
   input: ReadAntigravityChildWorkInput,
 ) {
   if (!NATIVE_ID.test(input.rootSessionId)) return [];
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
   const state = resolveAntigravityStateLocation(input);
-  return yield* Effect.tryPromise({
-    try: async (): Promise<ReadonlyArray<OrchestrationV2NativeChildWork>> => {
+  const resolved = yield* Effect.tryPromise({
+    try: async () => {
       const [brainRoot, conversationsRoot] = await Promise.all([
         antigravityStateContainer(state, "brain"),
         antigravityStateContainer(state, "conversations"),
       ]);
-      if (brainRoot === undefined && conversationsRoot === undefined) return [];
+      if (brainRoot === undefined && conversationsRoot === undefined) return undefined;
       const record = await resolveAntigravityInvokeRecord({ brainRoot, conversationsRoot }, input);
-      if (record === undefined) return [];
-      const { launches, children } = record;
-      // One budget for the whole batch, so the response stays small however many children ran.
-      const byteCap = Math.min(
-        TRANSCRIPT_BYTE_CAP,
-        Math.floor(BATCH_TRANSCRIPT_BYTES / Math.max(1, children.length)),
-      );
-      return Promise.all(
-        children.map(async (child, index) => {
-          const transcript =
-            brainRoot === undefined
-              ? undefined
-              : await readChildTranscript(
-                  brainRoot,
-                  child,
-                  launches[index]?.prompt ?? "",
-                  byteCap,
-                ).catch(() => undefined);
-=======
-  const resolved = yield* Effect.tryPromise({
-    try: async () => {
-      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
-      if (profileRoot === undefined) return undefined;
-      const record = await resolveAntigravityInvokeRecord(profileRoot, input);
-      return record === undefined ? undefined : { profileRoot, record };
+      return record === undefined ? undefined : { brainRoot, record };
     },
     catch: (cause) => new AntigravityChildWorkReadError({ cause }),
   });
   if (resolved === undefined) return [];
-  const { profileRoot } = resolved;
+  const { brainRoot } = resolved;
   const { launches, children } = resolved.record;
   // One budget for the whole batch, so the response stays small however many children ran.
   const byteCap = Math.min(
@@ -1240,13 +1215,15 @@ export const readAntigravityChildWork = Effect.fn("readAntigravityChildWork")(fu
     (child, index) =>
       Effect.tryPromise({
         try: async (): Promise<OrchestrationV2NativeChildWork> => {
-          const transcript = await readChildTranscript(
-            profileRoot,
-            child,
-            launches[index]?.prompt ?? "",
-            byteCap,
-          ).catch(() => undefined);
->>>>>>> b053e816960
+          const transcript =
+            brainRoot === undefined
+              ? undefined
+              : await readChildTranscript(
+                  brainRoot,
+                  child,
+                  launches[index]?.prompt ?? "",
+                  byteCap,
+                ).catch(() => undefined);
           return {
             conversationId: child.conversationId,
             role: launches[index]?.role ?? "",
@@ -2094,7 +2071,7 @@ interface WorkerTranscriptProgress {
 }
 
 async function readWorkerTranscriptProgress(
-  profileRoot: string,
+  brainRoot: string,
   conversationId: string,
   agentStartedAt: number,
 ): Promise<WorkerTranscriptProgress | undefined> {
@@ -2105,8 +2082,8 @@ async function readWorkerTranscriptProgress(
     hasUntimedRunningCommand: false,
   };
   const transcript = await antigravityManagedPath(
-    profileRoot,
-    ["antigravity-acp", "brain", conversationId, ".system_generated", "logs", "transcript.jsonl"],
+    brainRoot,
+    [conversationId, ".system_generated", "logs", "transcript.jsonl"],
     "file",
   );
   // A missing or unverifiable transcript gives a constant token, which never extends the deadline.
@@ -2187,20 +2164,19 @@ async function readWorkerTranscriptProgress(
  */
 export const readAntigravityPromptBackgroundActivity = Effect.fn(
   "readAntigravityPromptBackgroundActivity",
-)(function* (input: {
-  readonly profileDirectory: string;
-  readonly rootSessionId: string;
-  /** Clock millis when the current agent process started. */
-  readonly agentStartedAt: number;
-}): Effect.fn.Return<AcpPromptBackgroundActivity | undefined> {
+)(function* (
+  input: AntigravityStateOf<{
+    readonly rootSessionId: string;
+    /** Clock millis when the current agent process started. */
+    readonly agentStartedAt: number;
+  }>,
+): Effect.fn.Return<AcpPromptBackgroundActivity | undefined> {
   if (!NATIVE_ID.test(input.rootSessionId)) return undefined;
+  const state = resolveAntigravityStateLocation(input);
   const read = async (): Promise<AcpPromptBackgroundActivity | undefined> => {
-    const profileRoot = await antigravityProfileRoot(input.profileDirectory);
-    if (profileRoot === undefined) return undefined;
-    const swarmMembers = await readDiskSwarmMembersByConversationId(
-      profileRoot,
-      input.rootSessionId,
-    );
+    const brainRoot = await antigravityStateContainer(state, "brain");
+    if (brainRoot === undefined) return undefined;
+    const swarmMembers = await readDiskSwarmMembersByConversationId(brainRoot, input.rootSessionId);
     const memberIds = [...swarmMembers.entries()]
       .flatMap(([conversationId, member]) =>
         member.killed || member.stopped ? [] : [conversationId],
@@ -2209,10 +2185,10 @@ export const readAntigravityPromptBackgroundActivity = Effect.fn(
     if (memberIds.length === 0 || memberIds.length > MAX_DETACHED_CHILDREN) return undefined;
     const transcripts: Array<[string, WorkerTranscriptProgress]> = [];
     for (const conversationId of memberIds) {
-      const subagent = await readDetachedSubagent(profileRoot, input.rootSessionId, conversationId);
+      const subagent = await readDetachedSubagent(brainRoot, input.rootSessionId, conversationId);
       if (subagent?.state === "SUBAGENT_STATE_KILLED") continue;
       const transcript = await readWorkerTranscriptProgress(
-        profileRoot,
+        brainRoot,
         conversationId,
         input.agentStartedAt,
       ).catch(() => undefined);
@@ -2220,7 +2196,7 @@ export const readAntigravityPromptBackgroundActivity = Effect.fn(
     }
     // A worker woken during the reads counts; one parked in both samples stays inert.
     const latestMembers = await readDiskSwarmMembersByConversationId(
-      profileRoot,
+      brainRoot,
       input.rootSessionId,
     );
     let holdsDeadline = false;

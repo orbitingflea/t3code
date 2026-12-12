@@ -31,6 +31,7 @@ import * as ServerConfig from "../../config.ts";
 import * as GitWorkflow from "../../git/GitWorkflowService.ts";
 import * as McpAppModelContext from "../../mcpApps/McpAppModelContext.ts";
 import { CodexProviderCapabilitiesV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import * as BackgroundCompactionService from "../../orchestration-v2/BackgroundCompactionService.ts";
 import * as CheckpointService from "../../orchestration-v2/CheckpointService.ts";
 import * as ContextHandoffService from "../../orchestration-v2/ContextHandoffService.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
@@ -314,7 +315,7 @@ it.effect(
                 ),
               writeIfRunCurrent,
             }),
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
             ThreadCommandExecutor.layer,
             Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
               ingestNormalized: () => Effect.succeed([]),
@@ -351,7 +352,8 @@ it.effect(
                 }),
             }),
             Layer.mock(EventSink.EventSinkV2)({ writeIfRunCurrent, write }),
-            IdAllocator.layer,
+            BackgroundCompactionService.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
             Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({
               allocate: () => Effect.succeed(1),
             }),

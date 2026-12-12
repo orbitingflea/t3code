@@ -2469,7 +2469,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     }),
                 ),
               );
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
         const clientEnvironment: NodeJS.ProcessEnv = {
           ...(resolvedRuntime?.environment ?? adapterOptions.environment),
           [AGENT_BASE_DIR_ENV]: serverConfig.baseDir,
@@ -2497,17 +2496,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             environment: clientEnvironment,
           })
           .pipe(Effect.provideService(LaunchHookSessionContext, launchHookSession));
-=======
-        const client = yield* clientFactory.open({
-          instanceId: adapterOptions.instanceId,
-          threadId: input.threadId,
-          providerSessionId: input.providerSessionId,
-          runtimePolicy: input.runtimePolicy,
-          settings: resolvedRuntime?.config ?? adapterOptions.settings,
-          environment: resolvedRuntime?.environment ?? adapterOptions.environment,
-        });
         const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
->>>>>>> b053e816960
         const codexZone = codexTimeZone(resolvedRuntime?.environment ?? adapterOptions.environment);
         const additionalContextByThread = yield* Ref.make(
           new Map<string, NonNullable<CodexTurnStartParams["additionalContext"]>>(),
@@ -9491,7 +9480,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             return turns.every(
               (context) =>
                 context.promptPending !== true &&
-                context.capacityRetryPending === undefined &&
+                context.turnRetryPending === undefined &&
                 context.fileChangeKindsByItem.size === 0 &&
                 context.runningCompactionItemIds.size === 0 &&
                 context.runningWebSearchItems.size === 0 &&

@@ -138,6 +138,9 @@ export const fetchGitHubSshKeys = Effect.fn("ForkSshIdentities.fetchGitHubSshKey
   const fetched = yield* Effect.scoped(
     Effect.gen(function* () {
       const response = yield* httpClient.execute(request).pipe(
+        Effect.tapError((cause) =>
+          Effect.logDebug("Failed to reach GitHub for SSH keys", { username, cause }),
+        ),
         Effect.mapError(
           () =>
             new SshIdentityError({
@@ -192,6 +195,9 @@ export const fetchGitHubSshKeys = Effect.fn("ForkSshIdentities.fetchGitHubSshKey
 
   for (const line of lines) {
     const validated = yield* parseAndValidateSshPublicKey(line).pipe(
+      Effect.tapError((cause) =>
+        Effect.logDebug("GitHub returned invalid SSH key data", { username, cause }),
+      ),
       Effect.mapError(
         () =>
           new SshIdentityError({

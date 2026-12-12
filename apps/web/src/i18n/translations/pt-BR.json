@@ -23374,11 +23374,6 @@
     " não pode criar códigos de pareamento."
   ],
   "906ff163a619191c": "Usar um código de pareamento em vez disso",
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
-  "4f2eea92d1368cf3": "Editado",
-  "558519899337eba9": "Thread clássico",
-  "83cbb60cf92de992": "Clássico"
-=======
   "fd57ce952a2aa416": "opcional",
   "22061727f95c9104": "Script de verificação",
   "b751a2090c6d9411": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0.",
@@ -23422,6 +23417,8 @@
       }
     ],
     ")"
-  ]
->>>>>>> b053e816960
+  ],
+  "4f2eea92d1368cf3": "Editado",
+  "558519899337eba9": "Thread clássico",
+  "83cbb60cf92de992": "Clássico"
 }

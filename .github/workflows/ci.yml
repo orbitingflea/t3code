@@ -126,13 +126,8 @@ jobs:
       id-token: write
     name: Build
     needs: changes
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
-    if: ${{ !cancelled() && (needs.changes.outputs.build != 'false' || needs.changes.outputs.typecheck != 'false') }}
-    runs-on: ubuntu-24.04
-=======
     if: ${{ !cancelled() && needs.changes.outputs.build != 'false' }}
-    runs-on: blacksmith-8vcpu-ubuntu-2404
->>>>>>> b053e816960
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Checkout

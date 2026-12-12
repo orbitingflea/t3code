@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- eval harness reads fixture files directly from disk.
 import * as NodeFS from "node:fs";
 import * as Schema from "effect/Schema";
 import { assert, describe, it } from "@effect/vitest";

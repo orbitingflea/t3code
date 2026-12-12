@@ -25010,11 +25010,6 @@
     " nie może tworzyć kodów parowania."
   ],
   "906ff163a619191c": "Użyj zamiast tego kodu parowania",
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
-  "4f2eea92d1368cf3": "Edytowano",
-  "558519899337eba9": "Klasyczny wątek",
-  "83cbb60cf92de992": "Klasyczny"
-=======
   "fd57ce952a2aa416": "opcjonalnie",
   "22061727f95c9104": "Skrypt warunku",
   "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
@@ -25060,6 +25055,8 @@
       }
     ],
     ")"
-  ]
->>>>>>> b053e816960
+  ],
+  "4f2eea92d1368cf3": "Edytowano",
+  "558519899337eba9": "Klasyczny wątek",
+  "83cbb60cf92de992": "Klasyczny"
 }

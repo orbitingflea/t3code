@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - lstat must see a dangling symlink, which FileSystem.exists follows.
+// oxlint-disable effecttsgo/node-builtin-import -- lstat must see a dangling symlink, which FileSystem.exists follows.
 import * as NodeFSP from "node:fs/promises";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";

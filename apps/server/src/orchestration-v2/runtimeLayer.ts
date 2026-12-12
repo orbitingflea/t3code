@@ -441,29 +441,18 @@ export const layerProduction = Layer.mergeAll(
   UsageLimitRecoveryWorker.layer.pipe(
     Layer.provide(Layer.merge(layerThreadManagementProvided, layerOrchestratorProvided)),
   ),
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
   TransientFailureRecoveryWorker.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        ProjectionStore.layer,
-        layerThreadManagementProvided,
-        layerOrchestratorProvided,
-      ),
-    ),
+    Layer.provide(Layer.merge(layerThreadManagementProvided, layerOrchestratorProvided)),
   ),
   AntigravityAccountSwitchRecoveryWorker.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        ProjectionStore.layer,
         layerThreadManagementProvided,
         layerOrchestratorProvided,
         layerProviderSessionManagerProvided,
       ),
     ),
   ),
-  layerProviderContinuationWorkerProvided,
-=======
->>>>>>> b053e816960
   layerAgentSessionScannerProvided,
   layerAgentSessionImporterProvided,
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),

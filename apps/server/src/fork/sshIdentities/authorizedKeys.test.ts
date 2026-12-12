@@ -67,7 +67,7 @@ describe("authorized_keys sync and GitHub username normalization", () => {
         `from="10.0.0.1" ${makeEd25519PublicKey(0x99, "admin@host")}`,
         "",
         MANAGED_BLOCK_START,
-        `${makeEd25519PublicKey(0xaa, "stale-managed")}`,
+        makeEd25519PublicKey(0xaa, "stale-managed"),
         MANAGED_BLOCK_END,
         "",
         "# Manual trailing entry",

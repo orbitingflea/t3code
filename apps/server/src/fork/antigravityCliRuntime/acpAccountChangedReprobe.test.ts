@@ -32,7 +32,7 @@ const layerTest = Layer.mergeAll(
   DocumentText.layer.pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   NodeServices.layer,
   NodeCrypto.layer,
-  IdAllocator.layer,
+  IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
   McpProviderSessions.layer,
   layerHost,
 );

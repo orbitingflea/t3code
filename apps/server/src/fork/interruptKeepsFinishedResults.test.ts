@@ -25,6 +25,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import { FetchHttpClient } from "effect/http";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
@@ -53,7 +54,7 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 
 const layerPlatformTest = Layer.merge(
-  Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
+  Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer),
   Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
     resolveLink: () => Effect.die("unused title link"),
   }),
@@ -848,7 +849,7 @@ it.effect.each(["pending", "in-flight-fail", "in-flight-ok"] as const)(
           ProviderReplayHarness.layerWithRegistry(
             { name: `interrupt-keeps-steered-${steerTiming}` },
             ProviderAdapterRegistry.layerSingle(adapter),
-            { runEffectWorker: false, runContinuationWorker: true },
+            { runEffectWorker: false },
           ),
         ),
       );

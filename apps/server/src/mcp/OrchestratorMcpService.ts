@@ -1460,13 +1460,9 @@ function timelineItem(input: {
     title: input.row.item.title,
     text: text === null ? null : text.slice(offset, end),
     textTruncated,
-<<<<<<< 8928802f45a85d710ff1b5a0b30e7673d7675b6f
-    nextTextOffset: textTruncated ? end : null,
+    ...(textTruncated ? { nextTextOffset: end } : {}),
     ...restMeta,
     ...(input.omitArgs === true || args === undefined ? {} : { args }),
-=======
-    ...(textTruncated ? { nextTextOffset: end } : {}),
->>>>>>> b053e816960
     updatedAt: DateTime.formatIso(input.row.item.updatedAt),
   };
 }

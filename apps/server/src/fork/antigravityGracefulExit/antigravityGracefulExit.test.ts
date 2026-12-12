@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- integration tests spawn mock ACP child scripts and temp files.
+// oxlint-disable effecttsgo/node-builtin-import -- integration tests spawn mock ACP child scripts and temp files.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -157,7 +157,7 @@ rl.on("close", () => {
 const layerAdapterDeps = Layer.mergeAll(
   NodeServices.layer,
   NodeCrypto.layer,
-  IdAllocator.layer,
+  IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
   McpProviderSessions.layer,
   TestProviderHost.layer().pipe(
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),

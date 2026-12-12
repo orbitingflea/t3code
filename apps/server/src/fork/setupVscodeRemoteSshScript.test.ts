@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- tests execute the standalone bash setup script directly.
+// oxlint-disable effecttsgo/node-builtin-import -- tests execute the standalone bash setup script directly.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

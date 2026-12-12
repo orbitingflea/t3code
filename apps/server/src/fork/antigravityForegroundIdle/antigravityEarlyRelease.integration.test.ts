@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- integration test creates temporary SQLite and filesystem fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- integration test creates temporary SQLite and filesystem fixtures.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -31,7 +31,7 @@ import { makeAntigravityAdapterV2 } from "../../orchestration-v2/Adapters/Antigr
 const layerSession = Layer.mergeAll(
   NodeServices.layer,
   NodeCrypto.layer,
-  IdAllocator.layer,
+  IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
   McpProviderSessions.layer,
   TestProviderHost.layer().pipe(
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),

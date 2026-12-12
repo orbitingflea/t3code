@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- node:sqlite, fs, and lstat read native Antigravity state read-only.
+// oxlint-disable effecttsgo/node-builtin-import -- node:sqlite, fs, and lstat read native Antigravity state read-only.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

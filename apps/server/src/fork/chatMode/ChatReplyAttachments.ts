@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- O_NOFOLLOW, O_NONBLOCK, fstat, and realpath confinement require Node fs APIs.
+// oxlint-disable effecttsgo/node-builtin-import -- O_NOFOLLOW, O_NONBLOCK, fstat, and realpath confinement require Node fs APIs.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

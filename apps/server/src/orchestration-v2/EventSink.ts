@@ -131,6 +131,7 @@ export interface EventSinkV2Shape {
     /** Return no events unless this holds at commit time. */
     readonly onlyIf?: Effect.Effect<boolean>;
     readonly guardPendingRequestCancellations?: boolean;
+    readonly guardPendingUserInputCancellations?: boolean;
     readonly commandId?: CommandId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly moveTurnItemToEnd?: OrchestrationV2TurnItem["id"];
@@ -147,12 +148,14 @@ export interface EventSinkV2Shape {
     >;
     readonly onlyIf?: Effect.Effect<boolean>;
     readonly guardPendingRequestCancellations?: boolean;
+    readonly guardPendingUserInputCancellations?: boolean;
     readonly commandId?: CommandId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
   }) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, EventSinkV2Error>;
   readonly writeIfRunCurrent: (input: {
     readonly guardPendingRequestCancellations?: boolean;
+    readonly guardPendingUserInputCancellations?: boolean;
     readonly commandId?: CommandId;
     readonly threadId: ThreadId;
     readonly runId: RunId;
@@ -175,6 +178,7 @@ export interface EventSinkV2Shape {
   /** Commits only if the expected attempt and ordinal still own the provider thread, protecting newer attempts. */
   readonly writeIfProviderThreadOwner: (input: {
     readonly guardPendingRequestCancellations?: boolean;
+    readonly guardPendingUserInputCancellations?: boolean;
     readonly commandId?: CommandId;
     readonly providerThreadId: ProviderThreadId;
     readonly runId: RunId;
@@ -597,7 +601,8 @@ const layerBase: Layer.Layer<
             ? yield* updateDelegatedCompletionOnly(input.events, () => true)
             : input.events;
           const normalized = yield* normalizeEvents(
-            input.guardPendingRequestCancellations === true
+            input.guardPendingRequestCancellations === true ||
+              input.guardPendingUserInputCancellations === true
               ? yield* guardRuntimeRequestCancellations(events)
               : events,
             input.moveTurnItemToEnd,
@@ -677,7 +682,8 @@ const layerBase: Layer.Layer<
             }
 
             const normalized = yield* normalizeEvents(
-              input.guardPendingRequestCancellations === true
+              input.guardPendingRequestCancellations === true ||
+                input.guardPendingUserInputCancellations === true
                 ? yield* guardRuntimeRequestCancellations(input.events)
                 : input.events,
             );
@@ -744,7 +750,8 @@ const layerBase: Layer.Layer<
           }
 
           const normalized = yield* normalizeEvents(
-            input.guardPendingRequestCancellations === true
+            input.guardPendingRequestCancellations === true ||
+              input.guardPendingUserInputCancellations === true
               ? yield* guardRuntimeRequestCancellations(input.events)
               : input.events,
           );

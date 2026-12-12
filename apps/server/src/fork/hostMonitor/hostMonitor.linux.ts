@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Low-allocation synchronous /proc reads and statfs require Node fs APIs.
+// oxlint-disable effecttsgo/node-builtin-import -- Low-allocation synchronous /proc reads and statfs require Node fs APIs.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

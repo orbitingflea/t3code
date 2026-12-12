@@ -82,6 +82,9 @@ const readJsonBody = Effect.fn("ForkSshIdentitiesHttp.readJsonBody")(function* (
   }
   return yield* request.json.pipe(
     Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(API_MAX_BODY_BYTES)),
+    Effect.tapError((cause) =>
+      Effect.logDebug("Rejected invalid SSH identities JSON body", { cause }),
+    ),
     Effect.mapError(
       () =>
         new SshIdentityError({
@@ -154,6 +157,9 @@ export const layerWithOptions = (options?: SshIdentitiesServiceOptions) =>
               const owner = resolveOwnerFromRequest(request, config.authEmailHeader);
               const rawBody = yield* readJsonBody(request);
               const body = yield* decodeAddGitHubBody(rawBody).pipe(
+                Effect.tapError((cause) =>
+                  Effect.logDebug("Rejected invalid add-GitHub SSH identity payload", { cause }),
+                ),
                 Effect.mapError(
                   () =>
                     new SshIdentityError({
@@ -182,6 +188,11 @@ export const layerWithOptions = (options?: SshIdentitiesServiceOptions) =>
               const owner = resolveOwnerFromRequest(request, config.authEmailHeader);
               const rawBody = yield* readJsonBody(request);
               const body = yield* decodeAddPublicKeyBody(rawBody).pipe(
+                Effect.tapError((cause) =>
+                  Effect.logDebug("Rejected invalid add-public-key SSH identity payload", {
+                    cause,
+                  }),
+                ),
                 Effect.mapError(
                   () =>
                     new SshIdentityError({

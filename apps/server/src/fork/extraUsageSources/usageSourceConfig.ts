@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the path lists use the host's own delimiter.
+// oxlint-disable effecttsgo/node-builtin-import -- the path lists use the host's own delimiter.
 import * as NodePath from "node:path";
 
 import {

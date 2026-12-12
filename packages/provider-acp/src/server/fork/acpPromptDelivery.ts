@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- synchronous SHA-256 digests keep prompt delivery keys deterministic.
 import * as NodeCrypto from "node:crypto";
 
 import type {
@@ -714,12 +714,19 @@ export function createAcpPromptDeliveryController<
           threadId: args.context.input.threadId,
           providerTurn: args.runningTurnPayload(),
         });
+        const knownPendingBackgroundTasks =
+          args.context.input.providerThread.pendingBackgroundTasks ??
+          Ref.getUnsafe(input.providerThreadByNativeSessionId).get(args.sessionId)
+            ?.pendingBackgroundTasks;
         const activeProviderThread: OrchestrationV2ProviderThread = {
           ...args.context.input.providerThread,
           providerSessionId: args.providerSessionId,
           status: "active",
           contextUsage: latestContextUsage,
           nativeMetadata: initialNativeMetadata,
+          ...(knownPendingBackgroundTasks !== undefined && knownPendingBackgroundTasks.length > 0
+            ? { pendingBackgroundTasks: knownPendingBackgroundTasks }
+            : {}),
           ...(args.goalCommand?.type === "set"
             ? { goal: { objective: args.goalCommand.objective, status: "active" as const } }
             : args.context.input.providerThread.goal == null
@@ -789,6 +796,9 @@ export function createAcpPromptDeliveryController<
       readonly settledStatus: "completed" | "failed" | "interrupted" | "cancelled";
       readonly threadDisposition: "reusable" | "broken";
       readonly verification: AcpPromptDeliveryFinalizeVerification;
+      readonly pendingBackgroundTasks: ReadonlyArray<
+        NonNullable<OrchestrationV2ProviderThread["pendingBackgroundTasks"]>[number]
+      >;
       readonly providerSessionId: ProviderSessionId;
       readonly threadUpdatedAt: OrchestrationV2ProviderThread["updatedAt"];
       readonly terminalEvent: ProviderAdapter.ProviderAdapterV2Event;
@@ -818,10 +828,14 @@ export function createAcpPromptDeliveryController<
         }
         threadStateFinalizedTurns.add(context);
         // A native /goal ends with the prompt that set it.
+        const previousProviderThread = Ref.getUnsafe(input.providerThreadByNativeSessionId).get(
+          context.nativeThreadId,
+        );
         const goalEnded =
-          context.input.providerThread.goal != null ||
-          Ref.getUnsafe(input.providerThreadByNativeSessionId).get(context.nativeThreadId)?.goal !=
-            null;
+          context.input.providerThread.goal != null || previousProviderThread?.goal != null;
+        const hadPendingBackgroundTasks =
+          (context.input.providerThread.pendingBackgroundTasks?.length ?? 0) > 0 ||
+          (previousProviderThread?.pendingBackgroundTasks?.length ?? 0) > 0;
         const latestContextUsage =
           Ref.getUnsafe(input.contextUsageBySessionId).get(context.nativeThreadId) ??
           context.contextUsage;
@@ -834,6 +848,9 @@ export function createAcpPromptDeliveryController<
           firstRunOrdinal: context.input.providerThread.firstRunOrdinal ?? context.input.runOrdinal,
           contextUsage: latestContextUsage,
           nativeMetadata: context.nativeMetadata,
+          ...(args.pendingBackgroundTasks.length > 0 || hadPendingBackgroundTasks
+            ? { pendingBackgroundTasks: args.pendingBackgroundTasks }
+            : {}),
           ...(goalEnded ? { goal: null } : {}),
           updatedAt: args.threadUpdatedAt,
         };

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The probe compares nanosecond mtimes, which need bigint lstat.
+// oxlint-disable effecttsgo/node-builtin-import -- The probe compares nanosecond mtimes, which need bigint lstat.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 
@@ -362,12 +362,13 @@ export const makeWorktreeCheckoutSites = Effect.fn("WorktreeCheckoutSites.make")
       const differs = yield* sameStats;
       return differs === undefined ? { _tag: "Clones" as const } : failed(differs);
     });
-    const cleanup = Effect.promise(() =>
-      Promise.all(
-        [source, target].map((top) =>
+    const cleanup = Effect.forEach(
+      [source, target],
+      (top) =>
+        Effect.promise(() =>
           NodeFSP.rm(top, { recursive: true, force: true }).catch(() => undefined),
         ),
-      ),
+      { concurrency: "unbounded" },
     );
     return yield* attempt.pipe(
       Effect.catch((result) => Effect.succeed(result)),
