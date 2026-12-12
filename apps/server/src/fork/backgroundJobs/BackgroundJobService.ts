@@ -28,6 +28,12 @@ import {
   isValidBackgroundJobId,
   makeBackgroundJobStore,
 } from "./BackgroundJobStore.ts";
+import {
+  type CommandCheckCallerContext,
+  type CommandCheckDeniedError,
+  type CommandCheckHookError,
+  makeCommandCheck,
+} from "./CommandCheckHook.ts";
 
 // Grace window after start before declaring a job dead when neither pid nor exit file is present.
 const STARTUP_GRACE_MS = 2_000;
@@ -112,7 +118,11 @@ export interface BackgroundJobServiceShape {
     readonly command: string;
     readonly cwd: string;
     readonly name?: string | undefined;
-  }) => Effect.Effect<StartedBackgroundJob, BackgroundJobStartError>;
+    readonly caller: CommandCheckCallerContext;
+  }) => Effect.Effect<
+    StartedBackgroundJob,
+    BackgroundJobStartError | CommandCheckDeniedError | CommandCheckHookError
+  >;
   readonly list: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<ListedBackgroundJob>>;
   readonly stop: (input: {
     readonly threadId: ThreadId;
@@ -200,6 +210,7 @@ const makeWithPendingWork = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   const hostEnvironment = yield* HostProcess.Environment;
   const random = yield* SecureRandom.SecureRandom;
+  const checkCommand = yield* makeCommandCheck;
 
   const store = makeBackgroundJobStore({ stateDir, fileSystem, path });
   const writeRecord = (record: BackgroundJobRecord) =>
@@ -361,6 +372,7 @@ const makeWithPendingWork = Effect.gen(function* () {
           message: `Working directory is not a folder: ${input.cwd}`,
         });
       }
+      const actualCwd = yield* checkCommand(input);
 
       const id = `job_${(yield* random.uuidV4()).replaceAll("-", "").slice(0, 16)}`;
       const paths = store.jobPaths(id)!;
@@ -413,7 +425,7 @@ const makeWithPendingWork = Effect.gen(function* () {
       const spawnResult = yield* spawner
         .spawn(
           ChildProcess.make(launch.command, launch.args, {
-            cwd: input.cwd,
+            cwd: actualCwd,
             env,
             extendEnv: false,
             detached: true,
@@ -452,7 +464,7 @@ const makeWithPendingWork = Effect.gen(function* () {
         id,
         threadId: input.threadId,
         command: input.command,
-        cwd: input.cwd,
+        cwd: actualCwd,
         ...(trimmedName && trimmedName.length > 0 ? { name: trimmedName } : {}),
         ...(launch.unit === undefined ? {} : { unit: launch.unit }),
         pid: spawnResult.pid,
@@ -472,7 +484,7 @@ const makeWithPendingWork = Effect.gen(function* () {
       return {
         id,
         logPath: paths.logPath,
-        cwd: input.cwd,
+        cwd: actualCwd,
         startedAt,
         survivesRestart: launch.unit !== undefined,
       } satisfies StartedBackgroundJob;
