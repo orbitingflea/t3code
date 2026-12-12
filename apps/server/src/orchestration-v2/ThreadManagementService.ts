@@ -84,6 +84,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
 import * as SqlClient from "effect/sql/SqlClient";
+import { BackgroundJobPendingWork } from "../fork/backgroundJobs/BackgroundJobPendingWork.ts";
 import {
   loadThreadSendTarget,
   resolveThreadSendDispatchMode,
@@ -674,6 +675,7 @@ const make = Effect.gen(function* () {
   const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const layerScope = yield* Effect.scope;
   const agentScope = yield* AgentScope;
+  const backgroundJobPendingWork = yield* BackgroundJobPendingWork;
   const legacyImporter = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
@@ -2050,6 +2052,7 @@ const make = Effect.gen(function* () {
         activeProviderThreadId: child.thread.activeProviderThreadId,
         runs: child.runs,
       }).length > 0 ||
+      backgroundJobPendingWork.forThread(child.thread.id).length > 0 ||
       child.turnItems.some(
         (item) => item.type === "link_request" && item.linkStatus === "pending",
       ) ||
