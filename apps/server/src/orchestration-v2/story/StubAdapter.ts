@@ -31,6 +31,8 @@ export interface StoryProviderConfig {
   };
   readonly scriptOpenSession?: boolean;
   readonly scriptResumeThread?: boolean;
+  readonly replacementNativeId?: string;
+  readonly injectHistory?: ProviderAdapter.ProviderAdapterV2SessionRuntime["injectHistory"];
   readonly supportsResumeTurn?: boolean;
   readonly continuationKey?: string;
   readonly planSelectionTransition?: ProviderAdapter.ProviderAdapterV2["Service"]["planSelectionTransition"];
@@ -115,6 +117,7 @@ export const make = (input: {
         threadId: ThreadId,
         at: DateTime.Utc,
         forkedFrom: OrchestrationV2ProviderThread["forkedFrom"],
+        nativeId = `native:${forkedFrom === null ? "" : "fork:"}${instanceId}:${threadId}`,
       ): OrchestrationV2ProviderThread => ({
         id: providerThreadIdOf(threadId),
         driver,
@@ -124,7 +127,7 @@ export const make = (input: {
         ownerNodeId: null,
         nativeThreadRef: {
           driver,
-          nativeId: `native:${forkedFrom === null ? "" : "fork:"}${instanceId}:${threadId}`,
+          nativeId,
           strength: "strong",
         },
         nativeConversationHeadRef: null,
@@ -179,7 +182,16 @@ export const make = (input: {
           lastError: null,
         },
         events: Stream.fromQueue(events),
-        ensureThread: ({ threadId }) => Effect.succeed(newProviderThread(threadId, now, null)),
+        ensureThread: ({ threadId, forceNewNativeThread }) =>
+          Effect.succeed(
+            newProviderThread(
+              threadId,
+              now,
+              null,
+              forceNewNativeThread ? input.config.replacementNativeId : undefined,
+            ),
+          ),
+        ...(input.config.injectHistory && { injectHistory: input.config.injectHistory }),
         resumeThread: Effect.fn("Story.StubAdapter.resumeThread")(function* ({ providerThread }) {
           if (input.config.scriptResumeThread) {
             yield* calls.suspend("resumeThread", {
