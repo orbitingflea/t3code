@@ -7799,6 +7799,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               generation,
               Effect.gen(function* () {
                 if (yield* Ref.get(stoppedRunQuarantine)) return false;
+                yield* (
+                  foregroundIdleController?.releaseCompactionBeforeWakeRequest() ?? Effect.void
+                );
                 if ((yield* Ref.get(activeTurn)) !== null) return null;
                 const sessionId = yield* Ref.get(activeSessionId);
                 if (sessionId !== null) yield* offerContinuationRun(sessionId);
@@ -9286,6 +9289,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ) {
                 yield* markSessionCompacted(normalized.sessionId, normalized.update.compactionId);
               }
+              yield* foregroundIdleController?.beforeSessionUpdate(normalized) ?? Effect.void;
               yield* runWithLiveIdlePinIngress({
                 tracker: idlePinTracker,
                 notification: normalized,
@@ -12580,11 +12584,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
             const attachedToOpenSlot =
               preparedUserTurn !== undefined &&
-              foregroundIdleController?.attachStartedTurn(
+              foregroundIdleController !== undefined &&
+              (yield* foregroundIdleController.attachStartedTurn(
                 context,
                 preparedUserTurn,
                 isContinuationTurn,
-              ) === true;
+              ));
             yield* rememberSnapshotMessage({
               createdBy: turnInput.message.createdBy,
               creationSource: turnInput.message.creationSource,

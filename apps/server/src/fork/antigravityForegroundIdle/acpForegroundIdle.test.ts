@@ -51,6 +51,9 @@ type AcpForegroundIdleOutcomeResult = Effect.Success<
 type AcpForegroundIdleSummary = NonNullable<
   Effect.Success<ReturnType<ForegroundIdleFlavor["readConversationSummary"]>>
 >;
+type AcpForegroundIdleCompactionCheckpointResult = Effect.Success<
+  ReturnType<ForegroundIdleFlavor["readCompactionCheckpoint"]>
+>;
 const ANTIGRAVITY_OPEN_PROMPT_MARKER_PREFIX = "antigravity-open-prompt:";
 
 const layerSession = Layer.mergeAll(
@@ -105,6 +108,11 @@ function makeHarness(options?: {
   readonly readConversationSummary?: (
     sessionId: string,
   ) => Effect.Effect<AcpForegroundIdleSummary | undefined>;
+  readonly readCompactionCheckpoint?: (input: {
+    readonly sessionId: string;
+    readonly expectedUserInputs: number;
+    readonly preSupersededIdx?: number | undefined;
+  }) => Effect.Effect<AcpForegroundIdleCompactionCheckpointResult>;
   readonly countUserInputs?: (sessionId: string) => Effect.Effect<number | undefined>;
   readonly containAfterClose?: () => Effect.Effect<void, EffectAcpErrors.AcpError>;
   readonly onCancel?: () => Effect.Effect<void>;
@@ -310,6 +318,8 @@ function makeHarness(options?: {
       readB1Outcome: (input) =>
         options?.readB1Outcome?.(input) ?? Effect.succeed({ kind: "clean" }),
       readConversationSummary: (sid) => options?.readConversationSummary?.(sid) ?? Effect.undefined,
+      readCompactionCheckpoint: (input) =>
+        options?.readCompactionCheckpoint?.(input) ?? Effect.succeed({ kind: "missing" }),
     },
   };
 
@@ -1550,9 +1560,20 @@ describe("ACP foreground-idle early release (PR 2)", () => {
     () =>
       Effect.gen(function* () {
         let probeResult: AcpForegroundIdleDiskProbeResult = { kind: "ready", idleIdx: 3 };
+        let checkpointResult: AcpForegroundIdleCompactionCheckpointResult = {
+          kind: "ready",
+          checkpointIdx: 5,
+        };
+        const readOutcomeIdleIdxs: Array<number> = [];
         const h = makeHarness({
           supportsCompaction: true,
           probeDiskSandwich: () => Effect.succeed(probeResult),
+          readCompactionCheckpoint: () => Effect.succeed(checkpointResult),
+          readOutcome: (input) =>
+            Effect.sync(() => {
+              readOutcomeIdleIdxs.push(input.idleIdx);
+              return { kind: "clean" as const };
+            }),
         });
         const { session, thread, eventQueue } = yield* h.open();
 
@@ -1663,6 +1684,7 @@ describe("ACP foreground-idle early release (PR 2)", () => {
 
         // 2) Carryover subagent wake starting directly with thought + in-progress tool_call (no root tool_call_update).
         probeResult = { kind: "ready", idleIdx: 9 };
+        checkpointResult = { kind: "ready", checkpointIdx: 11 };
         yield* session.startTurn(h.makeTurnInput(thread, 4, "launch subagent"));
         const p4Prompt = yield* h.awaitPrompt(2);
         yield* h.emitUpdate({
@@ -1727,6 +1749,7 @@ describe("ACP foreground-idle early release (PR 2)", () => {
 
         // 3) Wake starting directly with a permission request while /compact is open.
         probeResult = { kind: "ready", idleIdx: 15 };
+        checkpointResult = { kind: "ready", checkpointIdx: 17 };
         yield* session.startTurn(h.makeTurnInput(thread, 7, "start another job"));
         const p7Prompt = yield* h.awaitPrompt(4);
         yield* h.emitUpdate({
@@ -1786,6 +1809,51 @@ describe("ACP foreground-idle early release (PR 2)", () => {
         yield* Deferred.succeed(compactPrompt3.response, { stopReason: "end_turn" });
         yield* TestClock.adjust("3 seconds");
         assert.strictEqual((yield* Fiber.join(wake3Term)).status, "completed");
+        // Verify each wake slot used the CHECKPOINT step index (5, 11, 17), not preSupersededIdx (3, 9, 15) or -1.
+        assert.deepEqual(readOutcomeIdleIdxs, [3, 5, 9, 11, 15, 17]);
+
+        // 4) Inherited-hold /compact with NO superseded slot (preSupersededIdx === undefined) uses CHECKPOINT idx, not -1.
+        probeResult = { kind: "lagging" };
+        checkpointResult = { kind: "ready", checkpointIdx: 21 };
+        yield* session.startTurn(
+          h.makeTurnInput(thread, 10, "launch detached job without early release"),
+        );
+        const p10Prompt = yield* h.awaitPrompt(6);
+        yield* h.emitUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "cmd-noslot-1",
+          kind: "execute",
+          title: "Run detached job",
+          status: "in_progress",
+          rawInput: { IsDaemon: false },
+        });
+        yield* session.awaitBackgroundTasks!({
+          providerThread: thread,
+          taskIds: ["cmd-noslot-1"],
+          awaited: false,
+        });
+        const t10 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
+        yield* Deferred.succeed(p10Prompt.response, { stopReason: "end_turn" });
+        yield* TestClock.adjust("3 seconds");
+        assert.strictEqual((yield* Fiber.join(t10)).status, "completed");
+
+        yield* session.startTurn(h.makeTurnInput(thread, 11, "/compact"));
+        const compactPrompt4 = yield* h.awaitPrompt(7);
+        yield* h.emitUpdate({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Wake without prior open slot." },
+        });
+        yield* TestClock.adjust("10 millis");
+        assert.strictEqual((yield* h.takeTerminal(eventQueue)).status, "completed");
+        assert.strictEqual(h.continuations.length, 4);
+
+        yield* session.startTurn(h.makeTurnInput(thread, 12, "continue", { continuation: true }));
+        yield* h.takeTurnStarted(eventQueue, 12);
+        const wake4Term = yield* Effect.forkChild(h.takeTerminal(eventQueue));
+        yield* Deferred.succeed(compactPrompt4.response, { stopReason: "end_turn" });
+        yield* TestClock.adjust("3 seconds");
+        assert.strictEqual((yield* Fiber.join(wake4Term)).status, "completed");
+        assert.strictEqual(readOutcomeIdleIdxs.at(-1), 21);
       }).pipe(Effect.provide(layerSession)),
   );
 
@@ -1897,6 +1965,61 @@ describe("ACP foreground-idle early release (PR 2)", () => {
               e.message.text.includes("Steered reply stays on turn 3."),
           ),
         );
+
+        // 3) Missing CHECKPOINT on disk keeps /compact open (does not mark completed) and bounds reads.
+        probeResult = { kind: "ready", idleIdx: 9 };
+        let missingReads = 0;
+        const hMissing = makeHarness({
+          supportsCompaction: true,
+          probeDiskSandwich: () => Effect.succeed(probeResult),
+          readCompactionCheckpoint: () =>
+            Effect.sync(() => {
+              missingReads += 1;
+              return { kind: "missing" as const };
+            }),
+        });
+        const missingOpened = yield* hMissing.open();
+        yield* missingOpened.session.startTurn(
+          hMissing.makeTurnInput(missingOpened.thread, 1, "start job"),
+        );
+        const pm1 = yield* hMissing.awaitPrompt(0);
+        yield* hMissing.emitUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "cmd-missing-cp",
+          kind: "execute",
+          title: "Run job",
+          status: "in_progress",
+          rawInput: { IsDaemon: false },
+        });
+        yield* hMissing.emitUpdate({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Started." },
+        });
+        const tm1 = yield* Effect.forkChild(hMissing.takeTerminal(missingOpened.eventQueue));
+        yield* TestClock.adjust("300 millis");
+        assert.strictEqual((yield* Fiber.join(tm1)).status, "completed");
+
+        probeResult = { kind: "error" };
+        yield* missingOpened.session.startTurn(
+          hMissing.makeTurnInput(missingOpened.thread, 2, "/compact"),
+        );
+        const pmCompact = yield* hMissing.awaitPrompt(1);
+        yield* Deferred.succeed(pm1.response, { stopReason: "end_turn" });
+        for (let i = 0; i < 8; i++) {
+          yield* hMissing.emitUpdate({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: `chunk ${i}` },
+          });
+        }
+        yield* TestClock.adjust("10 millis");
+        assert.strictEqual(missingReads, 5);
+        assert.isFalse(
+          hMissing.eventsLog.some((e) => e.type === "turn.terminal" && e.runOrdinal === 2),
+        );
+        assert.strictEqual(hMissing.continuations.length, 0);
+        const tm2 = yield* Effect.forkChild(hMissing.takeTerminal(missingOpened.eventQueue));
+        yield* Deferred.succeed(pmCompact.response, { stopReason: "end_turn" });
+        assert.strictEqual((yield* Fiber.join(tm2)).status, "completed");
       }).pipe(Effect.provide(layerSession)),
   );
 });

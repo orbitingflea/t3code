@@ -87,6 +87,15 @@ export type AntigravityDiskSandwichResult =
   | { readonly kind: "lagging" }
   | { readonly kind: "error" };
 
+export type AntigravityCompactionCheckpointResult =
+  | { readonly kind: "ready"; readonly checkpointIdx: number }
+  | {
+      readonly kind: "b1_failed";
+      readonly failure: OrchestrationV2ProviderFailure;
+      readonly threadDisposition: "reusable" | "broken";
+    }
+  | { readonly kind: "missing" };
+
 export interface AntigravityDiskSandwichInput {
   readonly state: AntigravityStateLocation;
   readonly sessionId: string;
@@ -359,6 +368,19 @@ function queryB1FailureInTx(
   };
 }
 
+async function resolveSessionStepsDb(state: AntigravityStateLocation, sessionId: string) {
+  const conversationsRoot = await antigravityStateContainer(state, "conversations");
+  if (conversationsRoot === undefined) return undefined;
+  return antigravityManagedPath(conversationsRoot, [`${sessionId}.db`], "file");
+}
+
+function queryCheckpointAfterInTx(db: NodeSqlite.DatabaseSync, idx: number): number | undefined {
+  const row = db
+    .prepare("SELECT MIN(idx) AS idx FROM steps WHERE idx > ? AND step_type = ? AND status = ?")
+    .get(idx, CHECKPOINT_STEP_TYPE, DONE_STEP_STATUS) as { readonly idx?: unknown } | undefined;
+  return typeof row?.idx === "number" ? row.idx : undefined;
+}
+
 /**
  * Steps A -> B -> C -> D of the foreground-idle disk sandwich (off `CB`, 1 s cap).
  */
@@ -411,13 +433,7 @@ export const probeAntigravityForegroundIdleDisk = Effect.fn(
       }
 
       // Step D: <sid>.db (last, single RO transaction)
-      const conversationsRoot = await antigravityStateContainer(input.state, "conversations");
-      if (conversationsRoot === undefined) return { kind: "error" };
-      const dbFile = await antigravityManagedPath(
-        conversationsRoot,
-        [`${input.sessionId}.db`],
-        "file",
-      );
+      const dbFile = await resolveSessionStepsDb(input.state, input.sessionId);
       if (dbFile === undefined) return { kind: "error" };
 
       const dbRes = withReadOnlySqlite(
@@ -462,16 +478,11 @@ export const probeAntigravityForegroundIdleDisk = Effect.fn(
             ) {
               return { kind: "lagging" };
             }
-            if (input.compaction === true) {
-              const hasCheckpoint =
-                db
-                  .prepare(
-                    "SELECT 1 FROM steps WHERE idx > ? AND step_type = ? AND status = ? LIMIT 1",
-                  )
-                  .get(lastUiIdx, CHECKPOINT_STEP_TYPE, DONE_STEP_STATUS) !== undefined;
-              if (!hasCheckpoint) {
-                return { kind: "lagging" };
-              }
+            if (
+              input.compaction === true &&
+              queryCheckpointAfterInTx(db, lastUiIdx) === undefined
+            ) {
+              return { kind: "lagging" };
             }
             if (input.preSupersededIdx !== undefined) {
               const b1 = queryB1FailureInTx(db, input.preSupersededIdx, now);
@@ -541,6 +552,69 @@ export const countAntigravityUserInputs = Effect.fn(
     Effect.orElseSucceed(() => Option.none<number | undefined>()),
   );
   return Option.isSome(result) ? result.value : undefined;
+});
+
+/** Reads `<sid>.db` for the DONE CHECKPOINT ending the current `/compact` turn (plus B1 check). */
+export const readAntigravityCompactionCheckpoint = Effect.fn(
+  "ForkAntigravityForegroundIdle.readCompactionCheckpoint",
+)(function* (input: {
+  readonly state: AntigravityStateLocation;
+  readonly sessionId: string;
+  readonly expectedUserInputs: number;
+  readonly preSupersededIdx?: number | undefined;
+}): Effect.fn.Return<AntigravityCompactionCheckpointResult> {
+  if (!NATIVE_SESSION_ID.test(input.sessionId)) return { kind: "missing" };
+  const now = yield* DateTime.now;
+  const result = yield* Effect.tryPromise({
+    try: async (): Promise<AntigravityCompactionCheckpointResult> => {
+      const dbFile = await resolveSessionStepsDb(input.state, input.sessionId);
+      if (dbFile === undefined) return { kind: "missing" };
+      const res = withReadOnlySqlite(
+        dbFile.path,
+        dbFile.info,
+        (db): AntigravityCompactionCheckpointResult => {
+          const hasSteps =
+            db
+              .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'steps'")
+              .get() !== undefined;
+          if (!hasSteps) return { kind: "missing" };
+          const uiRow = db
+            .prepare(
+              "SELECT COUNT(*) AS uiCount, MAX(idx) AS lastUiIdx FROM steps WHERE step_type = ?",
+            )
+            .get(USER_INPUT_STEP_TYPE) as
+            | { readonly uiCount?: unknown; readonly lastUiIdx?: unknown }
+            | undefined;
+          const uiCount = Number(uiRow?.uiCount ?? 0);
+          const lastUiIdx = uiRow?.lastUiIdx;
+          if (uiCount < input.expectedUserInputs || typeof lastUiIdx !== "number") {
+            return { kind: "missing" };
+          }
+          const checkpointIdx = queryCheckpointAfterInTx(db, lastUiIdx);
+          if (checkpointIdx === undefined) return { kind: "missing" };
+          if (input.preSupersededIdx !== undefined) {
+            const b1 = queryB1FailureInTx(db, input.preSupersededIdx, now);
+            if (b1 !== undefined) {
+              return {
+                kind: "b1_failed",
+                failure: b1.failure,
+                threadDisposition: b1.threadDisposition,
+              };
+            }
+          }
+          return { kind: "ready", checkpointIdx };
+        },
+      );
+      return res.ok ? res.value : { kind: "missing" };
+    },
+    catch: () => ({ kind: "missing" as const }),
+  }).pipe(
+    Effect.timeoutOption(DISK_READ_TIMEOUT),
+    Effect.orElseSucceed(() => Option.none<AntigravityCompactionCheckpointResult>()),
+  );
+  return Option.getOrElse(result, (): AntigravityCompactionCheckpointResult => ({
+    kind: "missing",
+  }));
 });
 
 /** Reads `conversation_summaries.db` row for Watchdog clean-retirement check (<= 1 s). */

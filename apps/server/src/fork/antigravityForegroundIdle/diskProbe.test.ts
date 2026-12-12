@@ -14,6 +14,7 @@ import {
   countAntigravityUserInputs,
   probeAntigravityForegroundIdleDisk,
   readAntigravityB1Outcome,
+  readAntigravityCompactionCheckpoint,
   readAntigravityConversationSummary,
   readAntigravityReleasedOutcome,
 } from "./diskProbe.ts";
@@ -635,6 +636,123 @@ describe("antigravity foreground-idle disk sandwich & outcome readers", () => {
               expectedUserInputs: 2,
             }),
             { kind: "lagging" },
+          );
+        } finally {
+          fx.cleanup();
+        }
+      }),
+  );
+
+  it.effect(
+    "readAntigravityCompactionCheckpoint returns DONE CHECKPOINT idx, rejects missing/failed/pending checkpoints, and catches B1 failures",
+    () =>
+      Effect.gen(function* () {
+        const fx = makeFixture();
+        try {
+          const sid = "sess-compact-cp";
+
+          // Missing before /compact USER_INPUT or before CHECKPOINT DONE.
+          fx.writeSteps(sid, [
+            { idx: 0, stepType: 14, status: 3 },
+            { idx: 3, stepType: 15, status: 3 },
+            { idx: 4, stepType: 14, status: 3 },
+            { idx: 5, stepType: 23, status: 2 },
+          ]);
+          assert.deepEqual(
+            yield* readAntigravityCompactionCheckpoint({
+              state: fx.state,
+              sessionId: sid,
+              expectedUserInputs: 2,
+            }),
+            { kind: "missing" },
+          );
+
+          // Failed /compact (step 17, no DONE CHECKPOINT) -> missing.
+          fx.writeSteps(sid, [
+            { idx: 0, stepType: 14, status: 3 },
+            { idx: 3, stepType: 15, status: 3 },
+            { idx: 4, stepType: 14, status: 3 },
+            { idx: 5, stepType: 17, status: 3 },
+            { idx: 6, stepType: 101, status: 3 },
+            { idx: 7, stepType: 15, status: 3 },
+          ]);
+          assert.deepEqual(
+            yield* readAntigravityCompactionCheckpoint({
+              state: fx.state,
+              sessionId: sid,
+              expectedUserInputs: 2,
+            }),
+            { kind: "missing" },
+          );
+
+          // DONE CHECKPOINT followed by wake steps -> returns the CHECKPOINT idx (5), even with no preSupersededIdx.
+          fx.writeSteps(sid, [
+            { idx: 0, stepType: 14, status: 3 },
+            { idx: 3, stepType: 15, status: 3 },
+            { idx: 4, stepType: 14, status: 3 },
+            { idx: 5, stepType: 23, status: 3 },
+            { idx: 6, stepType: 101, status: 3 },
+            { idx: 7, stepType: 15, status: 3 },
+          ]);
+          assert.deepEqual(
+            yield* readAntigravityCompactionCheckpoint({
+              state: fx.state,
+              sessionId: sid,
+              expectedUserInputs: 2,
+            }),
+            { kind: "ready", checkpointIdx: 5 },
+          );
+
+          // Terminal B1 error in (preSupersededIdx=3, lastUiIdx=5) -> b1_failed even when wake ends cleanly.
+          fx.writeSteps(sid, [
+            { idx: 0, stepType: 14, status: 3 },
+            { idx: 3, stepType: 15, status: 3 },
+            {
+              idx: 4,
+              stepType: 17,
+              status: 3,
+              payload: "RESOURCE_EXHAUSTED (code 429): Quota exhausted. reason:QUOTA_EXHAUSTED",
+            },
+            { idx: 5, stepType: 14, status: 3 },
+            { idx: 6, stepType: 23, status: 3 },
+            { idx: 7, stepType: 101, status: 3 },
+            { idx: 8, stepType: 15, status: 3 },
+          ]);
+          const b1 = yield* readAntigravityCompactionCheckpoint({
+            state: fx.state,
+            sessionId: sid,
+            expectedUserInputs: 2,
+            preSupersededIdx: 3,
+          });
+          assert.strictEqual(b1.kind, "b1_failed");
+          if (b1.kind === "b1_failed") {
+            assert.strictEqual(b1.failure.class, "usage_limit");
+            assert.strictEqual(b1.threadDisposition, "reusable");
+          }
+
+          // Recovered 17 -> 15 in (preSupersededIdx=3, lastUiIdx=6) -> ready with CHECKPOINT idx 7.
+          fx.writeSteps(sid, [
+            { idx: 0, stepType: 14, status: 3 },
+            { idx: 3, stepType: 15, status: 3 },
+            {
+              idx: 4,
+              stepType: 17,
+              status: 3,
+              payload: "RESOURCE_EXHAUSTED (code 429): Quota exhausted. reason:QUOTA_EXHAUSTED",
+            },
+            { idx: 5, stepType: 15, status: 3 },
+            { idx: 6, stepType: 14, status: 3 },
+            { idx: 7, stepType: 23, status: 3 },
+            { idx: 8, stepType: 101, status: 3 },
+          ]);
+          assert.deepEqual(
+            yield* readAntigravityCompactionCheckpoint({
+              state: fx.state,
+              sessionId: sid,
+              expectedUserInputs: 2,
+              preSupersededIdx: 3,
+            }),
+            { kind: "ready", checkpointIdx: 7 },
           );
         } finally {
           fx.cleanup();
