@@ -1,7 +1,9 @@
 import { AuthEnvironmentMaintainScope, AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ByteSize from "effect/ByteSize";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -34,6 +36,7 @@ import {
 export const PRUNE_THREADS_HTTP_PATH = "/api/fork/prune-threads" as const;
 
 const NO_STORE = { "cache-control": "no-store" } as const;
+const RECLAIM_BUDGET_NANOS = Duration.toNanosUnsafe(Duration.minutes(4));
 
 export const PruneTopLevelThreadsHttpRequest = Schema.Struct({
   idleDays: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
@@ -208,6 +211,7 @@ export const makeLayer = (options?: { readonly waitForCleanupEffects?: boolean }
         "POST",
         PRUNE_THREADS_HTTP_PATH,
         Effect.gen(function* () {
+          const reclaimDeadlineNanos = (yield* Clock.monotonicTimeNanos) + RECLAIM_BUDGET_NANOS;
           yield* authenticateRequest(serverAuth);
           const rawBody = yield* readJsonBody();
           const body = yield* decodeRequestBody(rawBody).pipe(
@@ -250,6 +254,7 @@ export const makeLayer = (options?: { readonly waitForCleanupEffects?: boolean }
                   idAllocator,
                   threadCommands,
                   mode: "online",
+                  reclaimDeadlineNanos,
                   dbPath: config.dbPath,
                   ...(options?.waitForCleanupEffects === undefined
                     ? {}
