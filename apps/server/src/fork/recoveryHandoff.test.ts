@@ -13,6 +13,8 @@ import {
 const thread = Thread.ref("recovery");
 const previousNativeThreadId = `native:codex:${thread}`;
 const nativeThreadId = "replacement";
+const replacement = ({ forceNewNativeThread }: Adapter.ProviderAdapterV2EnsureThreadInput) =>
+  forceNewNativeThread ? nativeThreadId : undefined;
 
 const resumeFailure = (cause: Error) =>
   Story.fail(
@@ -45,7 +47,7 @@ it.effect.each([
     providers: {
       codex: {
         scriptResumeThread: true,
-        replacementNativeId: nativeThreadId,
+        nativeThreadId: replacement,
         ...(status === "injected"
           ? {
               injectHistory: ({ messages }) => {
@@ -164,7 +166,7 @@ it.effect("recovery with overlapping provider switch", () => {
   const story = Story.make({
     defaultModel: codex,
     providers: {
-      codex: { scriptResumeThread: true, replacementNativeId: nativeThreadId },
+      codex: { scriptResumeThread: true, nativeThreadId: replacement },
       claude: { driver: "claudeAgent" },
     },
   });
@@ -210,9 +212,8 @@ it.effect("deferred recovery across native sessions", () => {
     providers: {
       codex: {
         scriptResumeThread: true,
-        get replacementNativeId() {
-          return `replacement-${++index}`;
-        },
+        nativeThreadId: ({ forceNewNativeThread }) =>
+          forceNewNativeThread ? `replacement-${++index}` : undefined,
       },
     },
   });

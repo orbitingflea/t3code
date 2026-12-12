@@ -2,12 +2,11 @@ import {
   EventId,
   type OrchestrationV2ContextHandoff as Handoff,
   type OrchestrationV2DomainEvent as DomainEvent,
+  type OrchestrationV2ProviderThread as ProviderThread,
 } from "@t3tools/contracts";
 import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import * as Effect from "effect/Effect";
 import type { ProjectionStoreV2Shape } from "../orchestration-v2/ProjectionStore.ts";
-
-export type Recovery = NonNullable<Handoff["recovery"]>;
 
 export function unconfirmedRecovery(
   handoff: Handoff,
@@ -39,16 +38,48 @@ export function recoveryDeliveries(batch: ReadonlyArray<Handoff>): ReadonlyArray
   });
 }
 
+export function trackDelivery<E>(
+  handoffs: ReadonlyArray<Handoff>,
+  target: ProviderThread,
+  persist: (handoff: Handoff) => Effect.Effect<void, E>,
+) {
+  const targetsSession = (handoff: Handoff) =>
+    !handoff.recovery || handoff.recovery.nativeThreadId === target.nativeThreadRef?.nativeId;
+  const pending = new Map(
+    handoffs
+      .filter((h) => h.recovery && targetsSession(h) && !("deliveredItemCount" in h.recovery))
+      .map((h) => [h.id, h]),
+  );
+  return {
+    targetsSession,
+    persist: Effect.fn("recoveryHandoff.persist")(function* (handoff: Handoff) {
+      if (!targetsSession(handoff)) return;
+      yield* persist(handoff);
+      if (!handoff.recovery) return;
+      if ("deliveredItemCount" in handoff.recovery || handoff.recovery.status === "failed")
+        pending.delete(handoff.id);
+      else pending.set(handoff.id, handoff);
+    }),
+    failed: () =>
+      Effect.forEach(
+        Array.from(pending.values()),
+        (handoff) => persist(unconfirmedRecovery(handoff, "failed")),
+        { discard: true },
+      ).pipe(Effect.ignore({ log: true })),
+  };
+}
+
 export const recoveryRowEvents = Effect.fn("recoveryRowEvents")(function* (
   events: ReadonlyArray<DomainEvent>,
   getTurnItem: ProjectionStoreV2Shape["getTurnItem"],
 ) {
-  const result: DomainEvent[] = [];
-  for (const event of events) {
+  let result: DomainEvent[] | undefined;
+  for (const [index, event] of events.entries()) {
     if (event.type !== "context-handoff.updated" || !event.payload.recovery) {
-      result.push(event);
+      result?.push(event);
       continue;
     }
+    result ??= events.slice(0, index);
     const handoff = event.payload;
     const recovery = event.payload.recovery;
     const cleared = !handoff.delivery && "deliveredItemCount" in recovery;
@@ -86,5 +117,5 @@ export const recoveryRowEvents = Effect.fn("recoveryRowEvents")(function* (
       },
     });
   }
-  return result;
+  return result ?? events;
 });

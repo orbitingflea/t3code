@@ -1,0 +1,117 @@
+import type {
+  OrchestrationV2ContextHandoff as Handoff,
+  OrchestrationV2DomainEvent as DomainEvent,
+  OrchestrationV2ProviderThread as ProviderThread,
+  OrchestrationV2Run as Run,
+  OrchestrationV2TurnItem as TurnItem,
+} from "@t3tools/contracts";
+import type { IdAllocatorV2Allocate } from "@t3tools/provider-core/server/IdAllocator";
+import { ProviderAdapterProtocolError } from "@t3tools/provider-core/server/ProviderAdapter";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
+import { AcpRequestError } from "effect-acp/errors";
+
+import { CLAUDE_PROVIDER } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import { isCodexThreadNotFoundError } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+
+type Recovery = NonNullable<Handoff["recovery"]>;
+const isAcpRequestError = Schema.is(AcpRequestError);
+const isProtocolError = Schema.is(ProviderAdapterProtocolError);
+
+export function failureReason(
+  error: unknown,
+  loadMethods: ReadonlySet<unknown>,
+  fallback: "resume_failed" | "native_session_lost_on_start",
+): Recovery["reason"] {
+  if (
+    (isCodexThreadNotFoundError(error) &&
+      Predicate.hasProperty(error, "method") &&
+      error.method === "thread/resume") ||
+    (isAcpRequestError(error) && loadMethods.has(error.method) && error.code === -32002) ||
+    Predicate.isTagged(error, "ClaudeConversationNotFoundError") ||
+    (isProtocolError(error) &&
+      error.driver === CLAUDE_PROVIDER &&
+      Predicate.hasProperty(error.payload, "nativeSessionNotFound") &&
+      error.payload.nativeSessionNotFound === true)
+  )
+    return "native_session_not_found";
+  return Predicate.hasProperty(error, "cause")
+    ? failureReason(error.cause, loadMethods, fallback)
+    : fallback;
+}
+
+export function uncovered(handoffs: ReadonlyArray<Handoff>, run: Run) {
+  const through = handoffs.reduce(
+    (ordinal, handoff) =>
+      handoff.toProviderThreadId === run.providerThreadId &&
+      handoff.recovery &&
+      "deliveredItemCount" in handoff.recovery
+        ? Math.max(ordinal, handoff.coveredRunOrdinals.to)
+        : ordinal,
+    0,
+  );
+  return (handoff: Handoff, source: Run) => !handoff.recovery || source.ordinal > through;
+}
+
+export function updateRewound(handoffs: ReadonlyArray<Handoff>, handoff: Handoff) {
+  return handoffs.map((current) => (current.id === handoff.id ? handoff : current));
+}
+
+interface Records {
+  readonly handoff: Handoff;
+  readonly turnItem: Extract<TurnItem, { type: "handoff" }> | undefined;
+  readonly events: ReadonlyArray<DomainEvent>;
+}
+
+export function forRun<E, R>(
+  run: Run,
+  slashCommand: boolean,
+  allocate: IdAllocatorV2Allocate["event"],
+  prepare: () => Effect.Effect<Records, E, R>,
+) {
+  return Effect.fn("recoverySession.forRun")(function* (
+    previous: ProviderThread,
+    replacement: ProviderThread,
+    reason: Recovery["reason"],
+  ) {
+    const records = yield* prepare();
+    const previousNativeThreadId = previous.nativeThreadRef?.nativeId;
+    const nativeThreadId = replacement.nativeThreadRef?.nativeId;
+    if (!previousNativeThreadId || !nativeThreadId || previousNativeThreadId === nativeThreadId)
+      return records;
+
+    const { turnItem, events } = records;
+    const updatedAt = turnItem ? records.handoff.updatedAt : yield* DateTime.now;
+    const handoff: Handoff = {
+      ...records.handoff,
+      updatedAt,
+      recovery: {
+        previousNativeThreadId,
+        nativeThreadId,
+        reason,
+        status: slashCommand ? "deferred" : "waiting",
+      },
+    };
+    if (!turnItem) {
+      const event: DomainEvent = {
+        id: yield* allocate({ threadId: run.threadId }),
+        type: "context-handoff.updated",
+        threadId: run.threadId,
+        runId: run.id,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: updatedAt,
+        payload: handoff,
+      };
+      return { handoff, turnItem, events: [event] };
+    }
+    return {
+      handoff,
+      turnItem: { ...turnItem, status: "waiting" as const, completedAt: null },
+      events: events.map((event) =>
+        event.type === "context-handoff.updated" ? { ...event, payload: handoff } : event,
+      ),
+    };
+  });
+}

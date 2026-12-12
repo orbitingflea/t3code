@@ -471,13 +471,10 @@ const layerBase: Layer.Layer<
     });
 
     const normalizeEvents = Effect.fn("EventSink.normalizeEvents")(function* (
-      events: ReadonlyArray<OrchestrationV2DomainEvent>,
+      inputEvents: ReadonlyArray<OrchestrationV2DomainEvent>,
       moveTurnItemToEnd?: OrchestrationV2TurnItem["id"],
     ) {
-      if (
-        events.some((event) => event.type === "context-handoff.updated" && event.payload.recovery)
-      )
-        events = yield* recoveryRowEvents(events, projectionStore.getTurnItem);
+      const events = yield* recoveryRowEvents(inputEvents, projectionStore.getTurnItem);
       const runOrdinals = new Map(
         events.flatMap((event) =>
           event.type === "run.created" || event.type === "run.updated"

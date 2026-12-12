@@ -50,8 +50,8 @@ import {
   findLaunchHookNoAvailableAccountError,
   launchHookNoAvailableAccountFailure,
 } from "../fork/launchHook/launchHook.ts";
-import { isCodexResumeNotFound } from "./Adapters/CodexAdapterV2.ts";
-import { unconfirmedRecovery, type Recovery } from "../fork/recoveryHandoff.ts";
+import { trackDelivery } from "../fork/recoveryHandoff.ts";
+import * as Recovery from "../fork/recoverySession.ts";
 import * as ServerConfig from "../config.ts";
 import {
   CLAUDE_PROVIDER,
@@ -343,18 +343,6 @@ const ACP_CONNECTION_LOST_TAGS = [
   "AcpProcessExitedError",
   "AcpInputStreamEndedError",
 ] as const;
-
-const nativeSessionNotFound = (error: unknown): boolean =>
-  isCodexResumeNotFound(error) ||
-  (isAcpRequestError(error) &&
-    NATIVE_SESSION_LOAD_METHODS.has(error.method) &&
-    error.code === -32002) ||
-  Predicate.isTagged(error, "ClaudeConversationNotFoundError") ||
-  (isProviderAdapterProtocolError(error) &&
-    error.driver === CLAUDE_PROVIDER &&
-    Predicate.hasProperty(error.payload, "nativeSessionNotFound") &&
-    error.payload.nativeSessionNotFound === true) ||
-  (Predicate.hasProperty(error, "cause") && nativeSessionNotFound(error.cause));
 
 const nativeSessionLoadFailed = (error: unknown): boolean =>
   (isAcpRequestError(error) && NATIVE_SESSION_LOAD_METHODS.has(error.method)) ||
@@ -1059,15 +1047,7 @@ export const layer: Layer.Layer<
         )
           ? firstHandoff
           : undefined;
-      const recoveredThrough = projection.contextHandoffs.reduce(
-        (ordinal, handoff) =>
-          handoff.toProviderThreadId === run.providerThreadId &&
-          handoff.recovery &&
-          "deliveredItemCount" in handoff.recovery
-            ? Math.max(ordinal, handoff.coveredRunOrdinals.to)
-            : ordinal,
-        0,
-      );
+      const uncovered = Recovery.uncovered(projection.contextHandoffs, run);
       const isPendingForRun = (handoff: OrchestrationV2ContextHandoff, anyProviderThread = false) =>
         handoff.status === "ready" &&
         (handoff.targetRunId === run.id ||
@@ -1078,7 +1058,7 @@ export const layer: Layer.Layer<
             projection.runs.some(
               (source) =>
                 source.id === handoff.targetRunId &&
-                (!handoff.recovery || source.ordinal > recoveredThrough) &&
+                uncovered(handoff, source) &&
                 // A settled delivery retires history of this thread: the session that took it
                 // holds it, and a fresh session starts from a full summary of the thread. That
                 // summary lacks another thread's history (a fork source, a merge-back).
@@ -2159,10 +2139,7 @@ export const layer: Layer.Layer<
       );
       const recoveryHandoff = yield* Effect.cached(prepareRecoveryHandoff());
       const withRecoveryHandoff = (handoff: OrchestrationV2ContextHandoff) => {
-        if (handoff.id === rewoundHandoff?.id)
-          return effectiveHandoffs.map((current) =>
-            current.id === handoff.id ? handoff : current,
-          );
+        if (rewoundHandoff) return Recovery.updateRewound(effectiveHandoffs, handoff);
         // Delivery ranks later handoffs as newer history. Pending handoffs from
         // earlier runs predate this summary; handoffs for this run (provider-switch
         // delta, merge-back) are newer and must stay last.
@@ -2177,43 +2154,10 @@ export const layer: Layer.Layer<
       let portableForkFallback: OrchestrationV2ContextHandoff | undefined;
       let recoveryTurnItem: OrchestrationV2TurnItem | undefined;
       // The summary handoff, its transfer and the item showing it, for a turn moved to a fresh session.
-      const recoveryRecords = Effect.fn("ProviderTurnStartService.recoveryRecords")(function* (
-        previous: OrchestrationV2ProviderThread,
-        replacement: OrchestrationV2ProviderThread,
-        reason: Recovery["reason"],
-      ) {
-        const previousNativeThreadId = previous.nativeThreadRef?.nativeId;
-        const nativeThreadId = replacement.nativeThreadRef?.nativeId;
-        const recovery: Recovery | undefined =
-          previousNativeThreadId && nativeThreadId && previousNativeThreadId !== nativeThreadId
-            ? {
-                previousNativeThreadId,
-                nativeThreadId,
-                reason,
-                status: slashCommand ? "deferred" : "waiting",
-              }
-            : undefined;
-        if (rewoundHandoff !== undefined && !recovery)
+      const prepareRecords = Effect.fn("ProviderTurnStartService.recoveryRecords")(function* () {
+        if (rewoundHandoff !== undefined)
           return { handoff: rewoundHandoff, turnItem: undefined, events: [] };
-        const {
-          handoff: source,
-          transferId,
-          createdAt,
-        } = rewoundHandoff
-          ? { handoff: rewoundHandoff, transferId: undefined, createdAt: yield* DateTime.now }
-          : yield* recoveryHandoff;
-        const handoff = { ...source, recovery, updatedAt: createdAt };
-        const handoffEvent: OrchestrationV2DomainEvent = {
-          id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
-          type: "context-handoff.updated",
-          threadId: projection.thread.id,
-          runId: run.id,
-          providerInstanceId: run.providerInstanceId,
-          occurredAt: createdAt,
-          payload: handoff,
-        };
-        if (transferId === undefined)
-          return { handoff, turnItem: undefined, events: [handoffEvent] };
+        const { handoff, transferId, createdAt } = yield* recoveryHandoff;
         const previousRun = projection.runs.findLast(
           (candidate) =>
             candidate.providerThreadId === providerThread.id &&
@@ -2242,10 +2186,10 @@ export const layer: Layer.Layer<
             runOrdinal: run.ordinal,
             placement: "run_start",
           }),
-          status: recovery ? "waiting" : "completed",
+          status: "completed",
           title: "Recovered context",
           startedAt: createdAt,
-          completedAt: recovery ? null : createdAt,
+          completedAt: createdAt,
           updatedAt: createdAt,
           type: "handoff",
           contextHandoffId: handoff.id,
@@ -2259,7 +2203,15 @@ export const layer: Layer.Layer<
           summary: handoff.summaryText,
         };
         const events: Array<OrchestrationV2DomainEvent> = [
-          handoffEvent,
+          {
+            id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
+            type: "context-handoff.updated",
+            threadId: projection.thread.id,
+            runId: run.id,
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: createdAt,
+            payload: handoff,
+          },
           {
             id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
             type: "context-transfer.updated",
@@ -2289,6 +2241,12 @@ export const layer: Layer.Layer<
         ];
         return { handoff, turnItem: handoffTurnItem, events };
       });
+      const recoveryRecords = Recovery.forRun(
+        run,
+        slashCommand,
+        idAllocator.allocate.event,
+        prepareRecords,
+      );
       // A fresh session would orphan background work still running on the native thread.
       const hasPendingWork = (thread: OrchestrationV2ProviderThread) =>
         session.hasPendingBackgroundWorkForThread?.(thread, { includeSubagents: true }) ??
@@ -2718,7 +2676,7 @@ export const layer: Layer.Layer<
           return yield* loadFromProvider(Effect.fail(resumed.failure));
         }
 
-        const reason: Recovery["reason"] = uncertainDelivery
+        const reason = uncertainDelivery
           ? "uncertain_history_delivery"
           : nativeSessionLacksKeptTurns
             ? "native_session_lacks_kept_turns"
@@ -2726,9 +2684,11 @@ export const layer: Layer.Layer<
               ? "rejected_native_history"
               : resumed._tag === "Success"
                 ? "handoff_budget_exhausted"
-                : nativeSessionNotFound(resumed.failure)
-                  ? "native_session_not_found"
-                  : "resume_failed";
+                : Recovery.failureReason(
+                    resumed.failure,
+                    NATIVE_SESSION_LOAD_METHODS,
+                    "resume_failed",
+                  );
         yield* Effect.logWarning("Recovering provider context in a fresh native session", {
           driver: session.driver,
           providerThreadId: providerThread.id,
@@ -3098,22 +3058,7 @@ export const layer: Layer.Layer<
           const { providerThread: targetThread, retryHandoff } = deliveryTarget;
           const retryHandoffIds = new Set(retryHandoff.handoffs.map((handoff) => handoff.id));
           const handoffs = [...effectiveHandoffs, ...retryHandoff.handoffs];
-          const targetsSession = (handoff: OrchestrationV2ContextHandoff) =>
-            !handoff.recovery ||
-            handoff.recovery.nativeThreadId === targetThread.nativeThreadRef?.nativeId;
-          const recoveries = new Map(
-            handoffs
-              .filter(targetsSession)
-              .filter((h) => h.recovery && !("deliveredItemCount" in h.recovery))
-              .map((h) => [h.id, h]),
-          );
-          const markFailed = Effect.suspend(() =>
-            Effect.forEach(
-              Array.from(recoveries.values()),
-              (handoff) => persistHandoff(unconfirmedRecovery(handoff, "failed")),
-              { discard: true },
-            ).pipe(Effect.ignore({ log: true })),
-          );
+          const tracking = trackDelivery(handoffs, targetThread, persistHandoff);
           const delivery = yield* deliverContextHandoffs({
             handoffs,
             deferInline: compact || slashCommand,
@@ -3130,17 +3075,8 @@ export const layer: Layer.Layer<
                       ...history,
                     }),
                 }),
-            persist: Effect.fn("ProviderTurnStartService.recordDelivery")(function* (
-              handoff: OrchestrationV2ContextHandoff,
-            ) {
-              if (!targetsSession(handoff)) return;
-              yield* persistHandoff(handoff);
-              if (!handoff.recovery) return;
-              if ("deliveredItemCount" in handoff.recovery || handoff.recovery.status === "failed")
-                recoveries.delete(handoff.id);
-              else recoveries.set(handoff.id, handoff);
-            }),
-          }).pipe(Effect.tapError(() => markFailed));
+            persist: tracking.persist,
+          }).pipe(Effect.tapError(tracking.failed));
           if (!(yield* isCurrentAttemptInStatus("running"))) return;
           const start = compact ? session.compactThread! : session.startTurn;
           // Like history, the side chat context waits for a turn that sends a prompt.
@@ -3151,7 +3087,7 @@ export const layer: Layer.Layer<
           // Record inline handoffs before startTurn so an immediate dropped terminal can restore them.
           inlineDeliveredHandoffs = [
             ...delivery.inlineHandoffs
-              .filter(targetsSession)
+              .filter(tracking.targetsSession)
               .map((handoff) =>
                 retryHandoffIds.has(handoff.id)
                   ? { ...handoff, status: "superseded" as const }
@@ -3214,7 +3150,7 @@ export const layer: Layer.Layer<
                   )
                 : Effect.void,
             ),
-            Effect.tapError(() => markFailed),
+            Effect.tapError(tracking.failed),
           );
           // Serialize acceptance writes against dropped-terminal restoration so neither overwrites the other.
           yield* inlineDeliveryLock.withPermits(1)(
@@ -3326,9 +3262,11 @@ export const layer: Layer.Layer<
           } = yield* recoveryRecords(
             runningProviderThread,
             recoveredThread,
-            nativeSessionNotFound(error)
-              ? "native_session_not_found"
-              : "native_session_lost_on_start",
+            Recovery.failureReason(
+              error,
+              NATIVE_SESSION_LOAD_METHODS,
+              "native_session_lost_on_start",
+            ),
           );
           const recoveryWrite = yield* eventSink.writeIfRunCurrent({
             threadId: projection.thread.id,

@@ -61,6 +61,7 @@ import {
   ChatReplyPublishCommand,
   ChatThreadCreateFields,
 } from "./fork/chatMode.ts";
+import { SessionRecovery } from "./fork/recoveryHandoff.ts";
 import { ThreadSendCommandFields } from "./fork/threadSendOptions.ts";
 import { DelegateTaskRootContextCommandFields } from "./fork/sessionViews.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
@@ -1450,35 +1451,8 @@ export const OrchestrationV2HistoricalMessage = Schema.Struct({
 });
 export type OrchestrationV2HistoricalMessage = typeof OrchestrationV2HistoricalMessage.Type;
 
-const recoveryIdentity = {
-  previousNativeThreadId: TrimmedNonEmptyString,
-  nativeThreadId: TrimmedNonEmptyString,
-  reason: Schema.Literals([
-    "native_session_not_found",
-    "resume_failed",
-    "native_session_lost_on_start",
-    "uncertain_history_delivery",
-    "native_session_lacks_kept_turns",
-    "rejected_native_history",
-    "handoff_budget_exhausted",
-  ]),
-};
-
 export const OrchestrationV2ContextHandoff = Schema.Struct({
-  recovery: Schema.optional(
-    Schema.Union([
-      Schema.Struct({
-        ...recoveryIdentity,
-        status: Schema.Literals(["waiting", "pending", "deferred", "failed"]),
-      }),
-      Schema.Struct({
-        ...recoveryIdentity,
-        status: Schema.Literals(["inline", "injected"]),
-        deliveredItemCount: NonNegativeInt,
-        omittedItemCount: NonNegativeInt,
-      }),
-    ]),
-  ),
+  recovery: Schema.optional(SessionRecovery),
   id: ContextHandoffId,
   transferId: Schema.optional(Schema.NullOr(ContextTransferId)),
   threadId: ThreadId,

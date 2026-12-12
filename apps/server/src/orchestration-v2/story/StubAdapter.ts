@@ -31,7 +31,9 @@ export interface StoryProviderConfig {
   };
   readonly scriptOpenSession?: boolean;
   readonly scriptResumeThread?: boolean;
-  readonly replacementNativeId?: string;
+  readonly nativeThreadId?: (
+    input: ProviderAdapter.ProviderAdapterV2EnsureThreadInput,
+  ) => string | undefined;
   readonly injectHistory?: ProviderAdapter.ProviderAdapterV2SessionRuntime["injectHistory"];
   readonly supportsResumeTurn?: boolean;
   readonly continuationKey?: string;
@@ -182,14 +184,9 @@ export const make = (input: {
           lastError: null,
         },
         events: Stream.fromQueue(events),
-        ensureThread: ({ threadId, forceNewNativeThread }) =>
+        ensureThread: (request) =>
           Effect.succeed(
-            newProviderThread(
-              threadId,
-              now,
-              null,
-              forceNewNativeThread ? input.config.replacementNativeId : undefined,
-            ),
+            newProviderThread(request.threadId, now, null, input.config.nativeThreadId?.(request)),
           ),
         ...(input.config.injectHistory && { injectHistory: input.config.injectHistory }),
         resumeThread: Effect.fn("Story.StubAdapter.resumeThread")(function* ({ providerThread }) {
