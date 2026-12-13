@@ -1,12 +1,22 @@
-import type { EnvironmentId, ThreadId, TreeChatNode, TreeNodeId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ThreadId,
+  TreeChatNode,
+  TreeChatReactionEmoji,
+  TreeNodeId,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
+
+const TREE_CHAT_PINNED_UNREAD_EMOJI: TreeChatReactionEmoji = "👀";
 
 /** Browser-local seen sequence watermark per thread for read-only unread dots. */
 export interface TreeChatSeenState {
   readonly seenSeqByThread: Readonly<Record<string, number>>;
 }
+
+type TreeChatUnreadNode = Pick<TreeChatNode, "role" | "seq" | "reactions">;
 
 const EMPTY_TREE_CHAT_SEEN_STATE: TreeChatSeenState = {
   seenSeqByThread: {},
@@ -21,20 +31,56 @@ export function isTreeChatThreadInitialized(seen: TreeChatSeenState, threadId: T
 }
 
 /**
- * Assistant cards with `seq` strictly above this browser's seen watermark trigger the read-only
- * emerald dot. User cards never trigger unread dots.
+ * A card with the user's 👀 reaction stays pinned unread across visits, browsers, and
+ * Dim Resolved until the user removes it. Assistant 👀 reactions do not pin unread.
  */
-export function hasUnseenAssistantNodes(
-  seen: TreeChatSeenState,
-  threadId: ThreadId,
-  nodes: ReadonlyArray<Pick<TreeChatNode, "role" | "seq">>,
-): boolean {
-  if (!isTreeChatThreadInitialized(seen, threadId)) return false;
-  const seenSeq = seen.seenSeqByThread[threadId] ?? 0;
-  return nodes.some((node) => node.role === "assistant" && node.seq > seenSeq);
+export function isTreeNodePinnedUnread(node: Pick<TreeChatNode, "reactions">): boolean {
+  return node.reactions.some(
+    (reaction) => reaction.actor === "user" && reaction.emoji === TREE_CHAT_PINNED_UNREAD_EMOJI,
+  );
 }
 
-const EMPTY_UNSEEN_NODE_IDS: ReadonlySet<TreeNodeId> = new Set();
+/**
+ * Returns true if any card is pinned unread by the user's 👀 reaction, or if an initialized
+ * thread has an assistant card with `seq` strictly above this browser's seen watermark.
+ */
+export function hasUnreadTreeChatNodes(
+  seen: TreeChatSeenState,
+  threadId: ThreadId,
+  nodes: ReadonlyArray<TreeChatUnreadNode>,
+): boolean {
+  const initialized = isTreeChatThreadInitialized(seen, threadId);
+  const seenSeq = initialized ? (seen.seenSeqByThread[threadId] ?? 0) : Number.POSITIVE_INFINITY;
+  return nodes.some(
+    (node) =>
+      isTreeNodePinnedUnread(node) ||
+      (initialized && node.role === "assistant" && node.seq > seenSeq),
+  );
+}
+
+const EMPTY_NODE_IDS: ReadonlySet<TreeNodeId> = new Set();
+
+const pinnedUnreadIdsByNodesCache = new WeakMap<
+  ReadonlyArray<Pick<TreeChatNode, "id" | "reactions">>,
+  ReadonlySet<TreeNodeId>
+>();
+
+export function getPinnedUnreadNodeIds(
+  nodes: ReadonlyArray<Pick<TreeChatNode, "id" | "reactions">>,
+): ReadonlySet<TreeNodeId> {
+  const cached = pinnedUnreadIdsByNodesCache.get(nodes);
+  if (cached !== undefined) return cached;
+  let pinned: Set<TreeNodeId> | null = null;
+  for (const node of nodes) {
+    if (isTreeNodePinnedUnread(node)) {
+      pinned ??= new Set();
+      pinned.add(node.id);
+    }
+  }
+  const result: ReadonlySet<TreeNodeId> = pinned ?? EMPTY_NODE_IDS;
+  pinnedUnreadIdsByNodesCache.set(nodes, result);
+  return result;
+}
 
 interface CachedUnseenEntry {
   readonly seenSeq: number;
@@ -51,7 +97,7 @@ export function getUnseenAssistantNodeIds(
   threadId: ThreadId,
   nodes: ReadonlyArray<Pick<TreeChatNode, "id" | "role" | "seq">>,
 ): ReadonlySet<TreeNodeId> {
-  if (!isTreeChatThreadInitialized(seen, threadId)) return EMPTY_UNSEEN_NODE_IDS;
+  if (!isTreeChatThreadInitialized(seen, threadId)) return EMPTY_NODE_IDS;
   const seenSeq = seen.seenSeqByThread[threadId] ?? 0;
   const cached = unseenIdsByNodesCache.get(nodes);
   if (cached !== undefined && cached.seenSeq === seenSeq) {
@@ -64,7 +110,7 @@ export function getUnseenAssistantNodeIds(
       unseen.add(node.id);
     }
   }
-  const result: ReadonlySet<TreeNodeId> = unseen ?? EMPTY_UNSEEN_NODE_IDS;
+  const result: ReadonlySet<TreeNodeId> = unseen ?? EMPTY_NODE_IDS;
   unseenIdsByNodesCache.set(nodes, { seenSeq, result });
   return result;
 }
@@ -123,6 +169,48 @@ export function isTreeCardVisibleInViewport(input: {
   const visibleWidth = Math.min(screenRight, input.viewportWidth) - Math.max(screenLeft, 0);
   const visibleHeight = Math.min(screenBottom, input.viewportHeight) - Math.max(screenTop, 0);
   return visibleWidth > 16 && visibleHeight > 16;
+}
+
+export function hasOffscreenTreeNodes(input: {
+  readonly nodeIds: ReadonlySet<TreeNodeId>;
+  readonly nodeById: ReadonlyMap<
+    TreeNodeId,
+    {
+      readonly x: number;
+      readonly y: number;
+      readonly width: number;
+      readonly height: number;
+    }
+  >;
+  readonly cameraX: number;
+  readonly cameraY: number;
+  readonly zoom: number;
+  readonly viewportWidth: number;
+  readonly viewportHeight: number;
+}): boolean {
+  if (input.nodeIds.size === 0 || input.viewportWidth <= 0 || input.viewportHeight <= 0) {
+    return false;
+  }
+  for (const id of input.nodeIds) {
+    const placed = input.nodeById.get(id);
+    if (placed === undefined) continue;
+    if (
+      !isTreeCardVisibleInViewport({
+        x: placed.x,
+        y: placed.y,
+        width: placed.width,
+        height: placed.height,
+        cameraX: input.cameraX,
+        cameraY: input.cameraY,
+        zoom: input.zoom,
+        viewportWidth: input.viewportWidth,
+        viewportHeight: input.viewportHeight,
+      })
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function useTreeChatSeenState(environmentId: EnvironmentId) {

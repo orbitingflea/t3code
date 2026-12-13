@@ -7,7 +7,7 @@ import { useRightPanelPane } from "../rightPanelSplit/tabStrip";
 import { useTreeChatOfferedFor } from "./treeChatCapabilityRead";
 import { useTreeChatSnapshot } from "./treeChatState";
 import {
-  hasUnseenAssistantNodes,
+  hasUnreadTreeChatNodes,
   isTreeChatThreadInitialized,
   reconcileTreeChatSeenState,
   useTreeChatSeenState,
@@ -39,7 +39,7 @@ export function TreeChatTabIcon(props: {
   const hasUnread =
     parsedScope !== null &&
     snapshot !== null &&
-    hasUnseenAssistantNodes(seen, parsedScope.threadId, snapshot.nodes);
+    hasUnreadTreeChatNodes(seen, parsedScope.threadId, snapshot.nodes);
 
   return (
     <>

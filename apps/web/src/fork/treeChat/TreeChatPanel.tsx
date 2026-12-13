@@ -53,7 +53,9 @@ import {
   useTreeChatSnapshot,
 } from "./treeChatState";
 import {
+  getPinnedUnreadNodeIds,
   getUnseenAssistantNodeIds,
+  hasOffscreenTreeNodes,
   isTreeCardVisibleInViewport,
   reconcileTreeChatSeenState,
   useTreeChatSeenState,
@@ -1611,6 +1613,7 @@ export function TreeChatPanel(props: {
   // Snapshot unread assistant card IDs into session highlight set before the effect advances the
   // persistent tab watermark so per-card avatar dots remain visible on open until focused.
   const persistentUnseenIds = getUnseenAssistantNodeIds(seenState, threadRef.threadId, nodes);
+  const pinnedUnreadIds = getPinnedUnreadNodeIds(nodes);
   if (visible && persistentUnseenIds.size > 0) {
     const nextSessionUnseen = addIdsToSet(sessionUnseenIds, persistentUnseenIds);
     if (nextSessionUnseen !== sessionUnseenIds) {
@@ -2013,7 +2016,18 @@ export function TreeChatPanel(props: {
 
   const cameraKey = `${camera.x}:${camera.y}:${camera.zoom.toFixed(3)}`;
   const isLoading = snapshot === null && !subscriptionFailed;
-  const offscreenUnseenDot = offscreenUnseenIds.size > 0;
+  const offscreenUnseenDot =
+    offscreenUnseenIds.size > 0 ||
+    (visible &&
+      hasOffscreenTreeNodes({
+        nodeIds: pinnedUnreadIds,
+        nodeById: layout.nodeById,
+        cameraX: camera.x,
+        cameraY: camera.y,
+        zoom: camera.zoom,
+        viewportWidth: viewportSize.width,
+        viewportHeight: viewportSize.height,
+      }));
   const zoomPercent = Math.round(camera.zoom * 100);
   const atMinZoom = camera.zoom <= MIN_ZOOM + ZOOM_EPSILON;
   const atMaxZoom = camera.zoom >= MAX_ZOOM - ZOOM_EPSILON;
@@ -2027,6 +2041,7 @@ export function TreeChatPanel(props: {
       spawnOrigins={knownNodes.spawnOrigins}
       sessionUnseenIds={sessionUnseenIds}
       persistentUnseenIds={persistentUnseenIds}
+      pinnedUnreadIds={pinnedUnreadIds}
       composerByNodeId={composerByNodeId}
       draftByNodeId={draftByNodeId}
       assistantAvatar={assistantAvatar}
