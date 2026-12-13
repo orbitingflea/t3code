@@ -7,6 +7,7 @@ import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
+import { PROXY_PROCESS_WORKER_ARGS } from "../fork/proxyProcessWorker.ts";
 import * as NonBlockingSpawner from "./NonBlockingSpawner.ts";
 
 /**
@@ -31,7 +32,7 @@ const make = Effect.fn("ProcessLauncher.make")(function* (responseTimeout?: Dura
   const helper = NodeChildProcessSpawner.layerProxyProcess({
     executable: yield* HostProcess.ExecutablePath,
     // A single executable cannot run `-e`, so it hosts the helper as a hidden subcommand of bin.ts.
-    args: (yield* HostProcess.IsExecutable) ? ["__process-launcher"] : undefined,
+    args: (yield* HostProcess.IsExecutable) ? ["__process-launcher"] : PROXY_PROCESS_WORKER_ARGS,
     env: {
       ...(yield* HostProcess.Environment),
       ELECTRON_RUN_AS_NODE: "1",

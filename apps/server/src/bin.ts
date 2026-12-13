@@ -77,8 +77,8 @@ if (
     await launcher.runServiceLauncherCli(launcherOptions);
   } else if (process.argv[2] === "__process-launcher") {
     // Single executables host the launcher here; other builds run it with `node -e`.
-    const { run } = await import("@effect/platform-node-shared/NodeChildProcessProxy");
-    run();
+    const { runProxyProcessWorker } = await import("./fork/proxyProcessWorker.ts");
+    runProxyProcessWorker();
   } else {
     const { runCliCommand } = await loadCliMain();
     await runCliCommand();
