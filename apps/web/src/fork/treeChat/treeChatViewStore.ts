@@ -10,7 +10,7 @@ export interface TreeChatCameraState {
 
 export interface TreeChatThreadViewState {
   readonly camera: TreeChatCameraState;
-  readonly centered: boolean;
+  readonly framedCardWidth: number | null;
   readonly focusedNodeId: TreeNodeId | null;
   readonly composerByNodeId: Readonly<Record<string, TreeCardComposerMode>>;
   readonly draftByNodeId: Readonly<Record<string, string>>;
@@ -23,7 +23,7 @@ const DEFAULT_TREE_CHAT_CAMERA: TreeChatCameraState = { x: 0, y: 0, zoom: 1 };
 
 const EMPTY_TREE_CHAT_VIEW_STATE: TreeChatThreadViewState = {
   camera: DEFAULT_TREE_CHAT_CAMERA,
-  centered: false,
+  framedCardWidth: null,
   focusedNodeId: null,
   composerByNodeId: {},
   draftByNodeId: {},

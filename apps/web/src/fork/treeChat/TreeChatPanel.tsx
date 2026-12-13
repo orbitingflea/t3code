@@ -667,7 +667,7 @@ export function TreeChatPanel(props: {
     readonly height: number;
   }>({ width: 0, height: 0 });
   const [camera, setCamera] = useState<TreeChatCameraState>(initialView.camera);
-  const [centered, setCentered] = useState(initialView.centered);
+  const [framedCardWidth, setFramedCardWidth] = useState(initialView.framedCardWidth);
   const [animateCamera, setAnimateCamera] = useState(false);
   const [heightsById, setHeightsById] = useState<Readonly<Record<string, number>>>({});
   const [focusedNodeId, setFocusedNodeId] = useState<TreeNodeId | null>(initialView.focusedNodeId);
@@ -701,7 +701,7 @@ export function TreeChatPanel(props: {
     const nextView = readTreeChatViewState(threadScopeKey);
     setActiveScopeKey(threadScopeKey);
     setCamera(nextView.camera);
-    setCentered(nextView.centered);
+    setFramedCardWidth(nextView.framedCardWidth);
     setAnimateCamera(false);
     setHeightsById({});
     setFocusedNodeId(nextView.focusedNodeId);
@@ -985,7 +985,7 @@ export function TreeChatPanel(props: {
       : camera;
     writeTreeChatViewState(threadScopeKey, {
       camera: persistedCamera,
-      centered,
+      framedCardWidth,
       focusedNodeId,
       composerByNodeId,
       draftByNodeId: prunedDrafts,
@@ -998,7 +998,7 @@ export function TreeChatPanel(props: {
     snapshot,
     layout,
     camera,
-    centered,
+    framedCardWidth,
     focusedNodeId,
     composerByNodeId,
     rootComposerOpen,
@@ -1416,8 +1416,8 @@ export function TreeChatPanel(props: {
       setOffscreenUnseenIds(nextOffscreenUnseen);
     }
     if (nodes.length === 0) {
-      if (centered) {
-        setCentered(false);
+      if (framedCardWidth !== null) {
+        setFramedCardWidth(null);
       }
       if (rootComposerOpen) {
         setRootComposerOpen(false);
@@ -1425,17 +1425,31 @@ export function TreeChatPanel(props: {
     }
   }
 
-  // Center initial non-empty tree on its first root at readable scale once viewport has size.
+  // A responsive width change can move every card outside the saved camera.
   if (
     snapshot !== null &&
     layout.nodes.length > 0 &&
-    !centered &&
+    framedCardWidth !== cardWidth &&
     viewportSize.width > 0 &&
     viewportSize.height > 0
   ) {
-    setCentered(true);
-    setAnimateCamera(false);
-    setCamera(computeCenteredCamera(layout, viewportSize.width));
+    setFramedCardWidth(cardWidth);
+    const stillVisible =
+      framedCardWidth !== null &&
+      layout.nodes.some((placed) =>
+        isTreeCardVisibleInViewport({
+          ...placed,
+          cameraX: camera.x,
+          cameraY: camera.y,
+          zoom: camera.zoom,
+          viewportWidth: viewportSize.width,
+          viewportHeight: viewportSize.height,
+        }),
+      );
+    if (!stillVisible) {
+      setAnimateCamera(false);
+      setCamera(computeCenteredCamera(layout, viewportSize.width));
+    }
   }
 
   // Record initial or newly added nodes in state so newly spawned cards glide from their parent
