@@ -868,8 +868,14 @@ describe("TreeChatPanel browser behavior", () => {
     );
 
     const panelEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-panel"]')!;
+    const stageEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-stage"]')!;
     const cardEl = screen.container.querySelector<HTMLElement>(`[data-node-id="${rootId}"]`)!;
     const rect = panelEl.getBoundingClientRect();
+
+    // At rest at 100%, stage stays un-composited with a 2D translate (no will-change, no translate3d, no scale).
+    expect(window.getComputedStyle(stageEl).willChange).toBe("auto");
+    expect(stageEl.style.transform).toMatch(/^translate\(/);
+    expect(stageEl.style.transform).not.toContain("scale(");
 
     // Plain mouse wheel on empty canvas zooms in around cursor without Ctrl/Cmd.
     const xBeforePlain = Number(panelEl.getAttribute("data-camera-x"));
@@ -893,16 +899,76 @@ describe("TreeChatPanel browser behavior", () => {
       panelEl.dispatchEvent(plainZoomIn);
     });
     expect(plainZoomIn.defaultPrevented).toBe(true);
+    // Active wheel gesture promotes stage to composited 3D transform and uses halved sensitivity (~1.16x for deltaY=-120).
+    expect(stageEl.style.willChange).toBe("transform");
+    expect(stageEl.style.transform).toMatch(/^translate3d\(/);
     const zoomAfterPlainIn = Number(panelEl.getAttribute("data-camera-zoom"));
     const xAfterPlainIn = Number(panelEl.getAttribute("data-camera-x"));
     const yAfterPlainIn = Number(panelEl.getAttribute("data-camera-y"));
-    expect(zoomAfterPlainIn).toBeGreaterThan(zoomBeforePlain);
+    expect(zoomAfterPlainIn).toBe(Number(Math.exp(120 * 0.00125).toFixed(2)));
     expect(Math.abs(anchorWorldX * zoomAfterPlainIn + xAfterPlainIn - cursorX)).toBeLessThanOrEqual(
       3,
     );
     expect(Math.abs(anchorWorldY * zoomAfterPlainIn + yAfterPlainIn - cursorY)).toBeLessThanOrEqual(
       3,
     );
+
+    // After wheel settle delay, stage drops will-change and reverts to crisp 2D transform.
+    await vi.waitFor(() => {
+      expect(stageEl.style.willChange).toBe("");
+      expect(window.getComputedStyle(stageEl).willChange).toBe("auto");
+      expect(stageEl.style.transform).toMatch(/^translate\([^)]+\) scale\(/);
+    });
+
+    // Drag pan promotes stage while moving and de-composites on release even when returning to the start point.
+    await act(async () => {
+      panelEl.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          pointerId: 71,
+          pointerType: "mouse",
+          button: 0,
+          clientX: 40,
+          clientY: 40,
+        }),
+      );
+      panelEl.dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          pointerId: 71,
+          pointerType: "mouse",
+          clientX: 90,
+          clientY: 70,
+        }),
+      );
+    });
+    expect(stageEl.style.willChange).toBe("transform");
+    expect(stageEl.style.transform).toMatch(/^translate3d\(/);
+    await act(async () => {
+      panelEl.dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          pointerId: 71,
+          pointerType: "mouse",
+          clientX: 40,
+          clientY: 40,
+        }),
+      );
+      panelEl.dispatchEvent(
+        new PointerEvent("pointerup", {
+          bubbles: true,
+          pointerId: 71,
+          pointerType: "mouse",
+          button: 0,
+          clientX: 40,
+          clientY: 40,
+        }),
+      );
+    });
+    expect(stageEl.style.willChange).toBe("");
+    expect(window.getComputedStyle(stageEl).willChange).toBe("auto");
+    expect(stageEl.style.transform).toMatch(/^translate\(/);
+    expect(stageEl.style.transform).not.toContain("translate3d");
 
     // Plain mouse wheel down zooms out.
     const plainZoomOut = new WheelEvent("wheel", {
@@ -2559,12 +2625,37 @@ describe("TreeChatPanel browser behavior", () => {
     expect(zoomResetBtn.textContent).toBe("100%");
     await userEvent.click(zoomInBtn);
     expect(stageEl.getAttribute("data-animate-pan")).toBe("true");
+    expect(stageEl.style.willChange).toBe("");
+    expect(window.getComputedStyle(stageEl).willChange).toBe("auto");
+    expect(stageEl.style.transform).toMatch(/^translate\([^)]+\) scale\(/);
     expect(Number(panelEl.getAttribute("data-camera-zoom"))).toBeGreaterThan(1);
     expect(zoomResetBtn.textContent).toBe("115%");
 
     await userEvent.click(zoomResetBtn);
     expect(panelEl.getAttribute("data-camera-zoom")).toBe("1.00");
     expect(zoomResetBtn.textContent).toBe("100%");
+    expect(stageEl.style.willChange).toBe("");
+    expect(stageEl.style.transform).toMatch(/^translate\(/);
+    expect(stageEl.style.transform).not.toContain("scale(");
+
+    // Interrupting an active wheel gesture (even at ~100% zoom) with 100% reset still de-composites cleanly.
+    await act(async () => {
+      panelEl.dispatchEvent(
+        new WheelEvent("wheel", {
+          bubbles: true,
+          cancelable: true,
+          deltaX: 24,
+          deltaY: 0,
+          clientX: 300,
+          clientY: 200,
+        }),
+      );
+    });
+    expect(stageEl.style.willChange).toBe("transform");
+    await userEvent.click(zoomResetBtn);
+    expect(stageEl.style.willChange).toBe("");
+    expect(stageEl.style.transform).toMatch(/^translate\(/);
+    expect(stageEl.style.transform).not.toContain("translate3d");
 
     await userEvent.click(zoomOutBtn);
     expect(Number(panelEl.getAttribute("data-camera-zoom"))).toBeLessThan(1);
@@ -2583,6 +2674,35 @@ describe("TreeChatPanel browser behavior", () => {
     }
     expect(zoomInBtn.disabled).toBe(true);
     expect(zoomResetBtn.textContent).toBe("185%");
+
+    // Switching threads mid-wheel clears compositing so the next thread starts crisp in 2D.
+    await act(async () => {
+      panelEl.dispatchEvent(
+        new WheelEvent("wheel", {
+          bubbles: true,
+          cancelable: true,
+          deltaY: 80,
+          clientX: 300,
+          clientY: 200,
+        }),
+      );
+    });
+    expect(stageEl.style.willChange).toBe("transform");
+    const otherThreadRef = scopeThreadRef(environmentId, ThreadId.make("thread-tree-browser-next"));
+    await screen.rerender(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <div style={{ width: "900px", height: "640px", display: "flex" }}>
+          <TreeChatPanel threadRef={otherThreadRef} visible={true} />
+        </div>
+      </RegistryContext.Provider>,
+    );
+    const nextStageEl = screen.container.querySelector<HTMLElement>(
+      '[data-slot="tree-chat-stage"]',
+    )!;
+    expect(nextStageEl.style.willChange).toBe("");
+    expect(window.getComputedStyle(nextStageEl).willChange).toBe("auto");
+    expect(nextStageEl.style.transform).toMatch(/^translate\(/);
+    expect(nextStageEl.style.transform).not.toContain("translate3d");
   });
 
   it("applies atomic nodes.deleted stream events and keeps focus, unseen dots, and empty state consistent on delete/rewire", async () => {
