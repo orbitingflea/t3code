@@ -278,7 +278,7 @@ import { newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
-import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import { limitRecoveryCommand as upstreamLimitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -750,6 +750,49 @@ export function nextLimitRetry(failedAtMs: number, resetMs: number, runMessageId
   return delay !== undefined && failedAtMs + delay < resetMs
     ? { atMs: failedAtMs + delay, kind: `limit-retry:${next}` }
     : { atMs: resetMs, kind: "limit-resume" };
+}
+
+export function forkLimitRecoveryCommand(
+  thread: Parameters<typeof upstreamLimitRecoveryCommand>[0],
+  autoResume: boolean,
+  nowMs: number,
+  snooze = false,
+): OrchestrationV2Command | null {
+  const recovery = thread.limitRecovery;
+  const armed =
+    recovery?.runId === thread.latestRunId && recovery.resetAt === thread.usageLimitResetAt;
+  if (!armed) {
+    // An early retry that hits the limit again keeps the thread's auto-resume choice.
+    const resume =
+      autoResume ||
+      (recovery?.autoResume === true &&
+        thread.latestRunMessageId?.startsWith("limit-retry:") === true);
+    return upstreamLimitRecoveryCommand(thread, resume, nowMs, snooze);
+  }
+  const resetMs = Date.parse(thread.usageLimitResetAt ?? "");
+  if (!Number.isFinite(resetMs)) return null;
+  const retry = nextLimitRetry(
+    DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt),
+    resetMs,
+    thread.latestRunMessageId,
+  );
+  if (
+    retry.atMs > nowMs ||
+    (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs)
+  )
+    return null;
+  const command = upstreamLimitRecoveryCommand(
+    thread,
+    autoResume,
+    Math.max(nowMs, resetMs),
+    snooze,
+  );
+  if (command?.type !== "message.dispatch" || retry.kind === "limit-resume") return command;
+  return {
+    ...command,
+    commandId: CommandId.make(command.commandId.replace(/^limit-resume:/, `${retry.kind}:`)),
+    messageId: MessageId.make(command.messageId.replace(/^limit-resume:/, `${retry.kind}:`)),
+  };
 }
 
 /** Unfinished runs (including queued) or open requests block moving a thread to another project. */
@@ -17976,11 +18019,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             const recovery = recoveries[0];
             const arm =
               recovery &&
-              limitRecoveryCommand(
+              forkLimitRecoveryCommand(
                 recovery,
-                settings.autoResumeLimitedThreads ||
-                  (recovery.limitRecovery?.autoResume === true &&
-                    recovery.latestRunMessageId?.startsWith("limit-retry:") === true),
+                settings.autoResumeLimitedThreads,
                 DateTime.toEpochMillis(now),
                 settings.snoozeLimitedThreads,
               );

@@ -10425,9 +10425,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               readSnapshotTimelineIndex(threadId, false).pipe(Effect.map((index) => index.visible)),
             );
             if (chatPage !== null) return chatPage;
+            const sessionViewPage = yield* SessionViewTimeline.tryTimelinePage(
+              sql,
+              threadId,
+              options,
+              () =>
+                readSnapshotTimelineIndex(threadId, false).pipe(
+                  Effect.map((index) => index.visible),
+                ),
+              () => openLocalTimeline(threadId),
+            );
+            if (sessionViewPage !== null) return sessionViewPage;
             // With crossed bounds or a zero-size backward page the two flags use different cursors.
             const { afterPosition = -1, beforePosition } = options;
-            const canUseLocalTimeline =
+            const local =
               options.attachmentId === undefined &&
               Number.isSafeInteger(options.limit) &&
               options.limit >= 0 &&
@@ -10437,28 +10448,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 (options.limit > 0 &&
                   beforePosition > afterPosition &&
                   (beforePosition === Number.POSITIVE_INFINITY ||
-                    Number.isSafeInteger(beforePosition))));
-            const sessionViewPage = yield* SessionViewTimeline.tryTimelinePage(
-              sql,
-              threadId,
-              options,
-              () =>
-                readSnapshotTimelineIndex(threadId, false).pipe(
-                  Effect.map((index) => index.visible),
-                ),
-              () =>
-                canUseLocalTimeline
-                  ? openLocalTimeline(threadId).pipe(
-                      Effect.map((localTimeline) =>
-                        localTimeline === null
-                          ? null
-                          : localTimeline.hidden.map((row) => row.turn_item_id),
-                      ),
-                    )
-                  : Effect.succeed(null),
-            );
-            if (sessionViewPage !== null) return sessionViewPage;
-            const local = canUseLocalTimeline ? yield* openLocalTimeline(threadId) : null;
+                    Number.isSafeInteger(beforePosition))))
+                ? yield* openLocalTimeline(threadId)
+                : null;
             const whole = Effect.gen(function* () {
               const index = yield* readSnapshotTimelineIndex(threadId, false);
               const attachmentOwners =

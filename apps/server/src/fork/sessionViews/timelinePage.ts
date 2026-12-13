@@ -593,7 +593,10 @@ export const tryTimelinePage = Effect.fn("SessionViews.tryTimelinePage")(functio
   threadId: ThreadId,
   options: ProjectionTimelinePageOptions,
   readVisible: () => Effect.Effect<ReadonlyArray<SessionTimelineIndexRow>, E>,
-  openLocalHidden?: () => Effect.Effect<ReadonlyArray<string> | null, E2>,
+  openLocal?: () => Effect.Effect<
+    { readonly hidden: ReadonlyArray<{ readonly turn_item_id: string }> } | null,
+    E2
+  >,
 ): Effect.fn.Return<
   ProjectionTimelinePage | null,
   SqlError.SqlError | Schema.SchemaError | E | E2
@@ -657,9 +660,26 @@ export const tryTimelinePage = Effect.fn("SessionViews.tryTimelinePage")(functio
     parentThreadId: thread.lineage.parentThreadId,
     initialOpenerItemId,
   };
-  const localHidden = openLocalHidden === undefined ? null : yield* openLocalHidden();
-  if (localHidden !== null) {
-    return yield* readLocalClassicMessagesPage(sql, threadId, options, subagent, localHidden);
+  const { afterPosition = -1, beforePosition } = options;
+  const canUseLocalTimeline =
+    options.attachmentId === undefined &&
+    Number.isSafeInteger(options.limit) &&
+    options.limit >= 0 &&
+    Number.isSafeInteger(afterPosition) &&
+    afterPosition >= -1 &&
+    (beforePosition === undefined ||
+      (options.limit > 0 &&
+        beforePosition > afterPosition &&
+        (beforePosition === Number.POSITIVE_INFINITY || Number.isSafeInteger(beforePosition))));
+  const localTimeline = openLocal !== undefined && canUseLocalTimeline ? yield* openLocal() : null;
+  if (localTimeline !== null) {
+    return yield* readLocalClassicMessagesPage(
+      sql,
+      threadId,
+      options,
+      subagent,
+      localTimeline.hidden.map((row) => row.turn_item_id),
+    );
   }
 
   const visibleRows = yield* readVisible();

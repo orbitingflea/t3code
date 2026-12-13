@@ -439,6 +439,7 @@ it.effect(
                   providerSessionId,
                   interruptTurn: () => Effect.void,
                 } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime),
+              holdForTurnStart: (_input, effect) => effect,
             }),
             Layer.mock(ProviderAuthService.ProviderAuthService)({
               tryHandlePromptCommand: () => Effect.succeed(false),
