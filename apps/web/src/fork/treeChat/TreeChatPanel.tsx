@@ -28,8 +28,9 @@ import {
 } from "react";
 
 import { Button } from "../../components/ui/button";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { observeResize } from "../../lib/observeResize";
-import { cn, randomUUID } from "../../lib/utils";
+import { randomUUID } from "../../lib/utils";
 import {
   brandProviderInstanceEntries,
   deriveProviderInstanceEntries,
@@ -39,11 +40,11 @@ import { serverEnvironment } from "../../state/server";
 import {
   isCoarsePointerDevice,
   isImeComposingKeyEvent,
-  TreeChatCard,
   type TreeCardComposerMode,
   type TreeChatAssistantAvatarInfo,
 } from "./TreeChatCard";
-import { clampTreeChatQuote, TreeChatSelectionToolbar } from "./TreeChatSelectionToolbar";
+import { TreeChatSelectionToolbar, clampTreeChatQuote } from "./TreeChatSelectionToolbar";
+import { TreeChatStageContent } from "./TreeChatStage";
 import { useTreeChatPanelStatus } from "./treeChatCapability";
 import {
   editTreeChatUserNode,
@@ -100,6 +101,61 @@ const EMPTY_KNOWN_NODES: KnownNodesState = {
   ids: new Set(),
   spawnOrigins: new Map(),
 };
+
+const EMPTY_NODES: ReadonlyArray<TreeChatNode> = [];
+const EMPTY_COMPACTIONS: ReadonlyArray<{ readonly createdAt: string }> = [];
+
+interface CachedTreeLayoutEntry {
+  readonly heightsById: Readonly<Record<string, number>>;
+  readonly cardWidth: number;
+  readonly result: TreeLayoutResult;
+}
+
+const treeLayoutCache = new WeakMap<ReadonlyArray<TreeChatNode>, CachedTreeLayoutEntry>();
+
+function getCachedTreeLayout(
+  nodes: ReadonlyArray<TreeChatNode>,
+  heightsById: Readonly<Record<string, number>>,
+  cardWidth: number,
+): TreeLayoutResult {
+  const cached = treeLayoutCache.get(nodes);
+  if (
+    cached !== undefined &&
+    cached.heightsById === heightsById &&
+    cached.cardWidth === cardWidth
+  ) {
+    return cached.result;
+  }
+  const result = computeTreeLayout(nodes, heightsById, { cardWidth });
+  treeLayoutCache.set(nodes, { heightsById, cardWidth, result });
+  return result;
+}
+
+function formatStageTransform(camera: TreeChatCameraState): string {
+  return `translate3d(${camera.x}px, ${camera.y}px, 0) scale(${camera.zoom})`;
+}
+
+function syncPanOverlayDom(
+  viewport: HTMLDivElement | null,
+  overlay: HTMLDivElement | null,
+  dragging: boolean,
+  spaceHeld: boolean,
+): void {
+  if (viewport) {
+    viewport.dataset.panning = dragging ? "true" : "false";
+  }
+  if (!overlay) return;
+  if (dragging) {
+    overlay.style.display = "block";
+    overlay.style.cursor = "grabbing";
+  } else if (spaceHeld) {
+    overlay.style.display = "block";
+    overlay.style.cursor = "grab";
+  } else {
+    overlay.style.display = "";
+    overlay.style.cursor = "";
+  }
+}
 
 function clampZoom(value: number): number {
   if (!Number.isFinite(value)) return 1;
@@ -415,6 +471,8 @@ export function TreeChatPanel(props: {
 
   const [viewportEl, setViewportEl] = useState<HTMLDivElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const panOverlayRef = useRef<HTMLDivElement | null>(null);
   const focusSinkRef = useRef<HTMLDivElement | null>(null);
   const rootTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const panRef = useRef<ActivePan | null>(null);
@@ -433,8 +491,6 @@ export function TreeChatPanel(props: {
   const [camera, setCamera] = useState<TreeChatCameraState>(initialView.camera);
   const [centered, setCentered] = useState(initialView.centered);
   const [animateCamera, setAnimateCamera] = useState(false);
-  const [isPanning, setIsPanning] = useState(false);
-  const [spaceHeld, setSpaceHeld] = useState(false);
   const [heightsById, setHeightsById] = useState<Readonly<Record<string, number>>>({});
   const [focusedNodeId, setFocusedNodeId] = useState<TreeNodeId | null>(initialView.focusedNodeId);
   const [composerByNodeId, setComposerByNodeId] = useState<
@@ -469,8 +525,6 @@ export function TreeChatPanel(props: {
     setCamera(nextView.camera);
     setCentered(nextView.centered);
     setAnimateCamera(false);
-    setIsPanning(false);
-    setSpaceHeld(false);
     setHeightsById({});
     setFocusedNodeId(nextView.focusedNodeId);
     setComposerByNodeId(nextView.composerByNodeId);
@@ -490,12 +544,528 @@ export function TreeChatPanel(props: {
 
   const snapshot = AsyncResult.getOrElse(result, () => null);
   const subscriptionFailed = AsyncResult.isFailure(result);
-  const nodes: ReadonlyArray<TreeChatNode> = snapshot?.nodes ?? [];
-  const compactions = snapshot?.compactions ?? [];
-  const latestCompactionMs = latestCompactionTimestampMs(compactions);
+  const nodes: ReadonlyArray<TreeChatNode> = snapshot?.nodes ?? EMPTY_NODES;
+  const compactions = snapshot?.compactions ?? EMPTY_COMPACTIONS;
 
+  const handleHeightChange = (nodeId: TreeNodeId, height: number) => {
+    setHeightsById((prev) => (prev[nodeId] === height ? prev : { ...prev, [nodeId]: height }));
+  };
+
+  const handleFocusNode = (nodeId: TreeNodeId) => {
+    if (
+      spaceHeldRef.current ||
+      panRef.current?.moved === true ||
+      performance.now() <= suppressClickUntilRef.current
+    ) {
+      return;
+    }
+    if (focusedNodeId !== nodeId) {
+      setPendingFocusRevealNodeId(nodeId);
+    }
+    setFocusedNodeId(nodeId);
+    setSessionUnseenIds((prev) => {
+      if (!prev.has(nodeId)) return prev;
+      const next = new Set(prev);
+      next.delete(nodeId);
+      return next;
+    });
+    setOffscreenUnseenIds((prev) => {
+      if (!prev.has(nodeId)) return prev;
+      const next = new Set(prev);
+      next.delete(nodeId);
+      return next;
+    });
+  };
+
+  const handleOpenComposer = (nodeId: TreeNodeId, mode: TreeCardComposerMode) => {
+    setFocusedNodeId(nodeId);
+    setComposerByNodeId((prev) => ({ ...prev, [nodeId]: mode }));
+    setPendingComposerRevealNodeId(nodeId);
+    if (mode.kind === "edit") {
+      const targetNode = nodes.find((candidate) => candidate.id === nodeId);
+      if (targetNode !== undefined) {
+        setDraftByNodeId((prev) => ({ ...prev, [nodeId]: targetNode.text }));
+      }
+    } else if (composerByNodeId[nodeId]?.kind === "edit") {
+      setDraftByNodeId((prev) => ({ ...prev, [nodeId]: "" }));
+    }
+  };
+
+  const handleClearQuote = (nodeId: TreeNodeId) => {
+    setComposerByNodeId((prev) => {
+      const existing = prev[nodeId];
+      if (existing?.kind !== "reply" || existing.quote === null) return prev;
+      return { ...prev, [nodeId]: { kind: "reply", quote: null } };
+    });
+  };
+
+  const handleDraftChange = (nodeId: TreeNodeId, nextDraft: string) => {
+    setDraftByNodeId((prev) =>
+      prev[nodeId] === nextDraft ? prev : { ...prev, [nodeId]: nextDraft },
+    );
+  };
+
+  const handleCloseComposer = (nodeId: TreeNodeId) => {
+    setComposerByNodeId((prev) => omitRecordKey(prev, nodeId));
+    setDraftByNodeId((prev) => omitRecordKey(prev, nodeId));
+  };
+
+  const handleSubmitNode = async (input: {
+    readonly parentIds: ReadonlyArray<TreeNodeId>;
+    readonly text: string;
+    readonly quote: string | null;
+  }): Promise<boolean> => {
+    const submitScopeKey = threadScopeKey;
+    const interactionVersionAtSubmit = cameraInteractionVersionRef.current;
+    setErrorMessage(null);
+    const clientRequestId = randomUUID();
+    const clampedQuote = input.quote === null ? null : clampTreeChatQuote(input.quote);
+    const outcome = await postTreeChatUserNode(threadRef.environmentId, {
+      threadId: threadRef.threadId,
+      parentIds: [...input.parentIds],
+      text: input.text,
+      ...(clampedQuote === null || clampedQuote.length === 0 ? {} : { quote: clampedQuote }),
+      clientRequestId,
+    });
+    if (activeScopeRef.current !== submitScopeKey) {
+      return outcome._tag === "Success";
+    }
+    if (outcome._tag === "Success") {
+      if (cameraInteractionVersionRef.current === interactionVersionAtSubmit) {
+        setPendingUserFocusId(outcome.value.node.id);
+      }
+      return true;
+    }
+    if (outcome._tag === "Failure") {
+      const detail = extractFailureMessage(outcome.cause);
+      if (detail.startsWith("Saved card ")) {
+        setErrorMessage("Message saved, but the assistant could not reply.");
+        return true;
+      }
+      setErrorMessage("Could not send message.");
+      return false;
+    }
+    return false;
+  };
+
+  const handleSubmitEdit = async (input: {
+    readonly nodeId: TreeNodeId;
+    readonly text: string;
+  }): Promise<boolean> => {
+    const submitScopeKey = threadScopeKey;
+    setErrorMessage(null);
+    const outcome = await editTreeChatUserNode(threadRef.environmentId, {
+      threadId: threadRef.threadId,
+      nodeId: input.nodeId,
+      text: input.text,
+      clientRequestId: randomUUID(),
+    });
+    if (activeScopeRef.current !== submitScopeKey) {
+      return outcome._tag === "Success";
+    }
+    if (outcome._tag === "Success") {
+      return true;
+    }
+    if (outcome._tag === "Failure") {
+      const detail = extractFailureMessage(outcome.cause);
+      if (detail.startsWith("Saved card ")) {
+        setErrorMessage("Edit saved, but the assistant could not be notified.");
+        return true;
+      }
+      setErrorMessage("Could not save edit.");
+      return false;
+    }
+    return false;
+  };
+
+  const handleToggleReaction = (
+    nodeId: TreeNodeId,
+    emoji: TreeChatReactionEmoji,
+    active: boolean,
+  ) => {
+    const submitScopeKey = threadScopeKey;
+    setErrorMessage(null);
+    void setTreeChatReaction(threadRef.environmentId, {
+      threadId: threadRef.threadId,
+      nodeId,
+      emoji,
+      active,
+    }).then((outcome) => {
+      if (activeScopeRef.current !== submitScopeKey) return;
+      if (outcome._tag === "Failure") {
+        setErrorMessage("Could not update reaction.");
+      }
+    });
+  };
+
+  const stableHandleHeightChange = useStableCallback(handleHeightChange);
+  const stableHandleFocusNode = useStableCallback(handleFocusNode);
+  const stableHandleOpenComposer = useStableCallback(handleOpenComposer);
+  const stableHandleClearQuote = useStableCallback(handleClearQuote);
+  const stableHandleDraftChange = useStableCallback(handleDraftChange);
+  const stableHandleCloseComposer = useStableCallback(handleCloseComposer);
+  const stableHandleSubmitNode = useStableCallback(handleSubmitNode);
+  const stableHandleSubmitEdit = useStableCallback(handleSubmitEdit);
+  const stableHandleToggleReaction = useStableCallback(handleToggleReaction);
+
+  // Reset transient pointer gesture refs on thread switch before syncing camera transform.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets transient pointer gesture refs on thread switch
+  useLayoutEffect(() => {
+    activeScopeRef.current = threadScopeKey;
+    panRef.current = null;
+    pinchRef.current = null;
+    spaceHeldRef.current = false;
+    middlePanActiveRef.current = false;
+    suppressClickUntilRef.current = 0;
+    pointersRef.current.clear();
+    syncPanOverlayDom(viewportRef.current, panOverlayRef.current, false, false);
+  }, [threadScopeKey]);
+
+  // Keep refs and stage DOM transform synchronized with committed state without clobbering active gestures.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs imperative gesture refs and stage DOM transform with committed React state
+  useLayoutEffect(() => {
+    const stage = stageRef.current;
+    if (panRef.current?.moved === true || pinchRef.current !== null) {
+      if (stage) {
+        stage.dataset.animatePan = "false";
+        stage.style.transform = formatStageTransform(cameraRef.current);
+      }
+    } else {
+      cameraRef.current = camera;
+      if (stage) {
+        stage.dataset.animatePan = animateCamera ? "true" : "false";
+        stage.style.transform = formatStageTransform(camera);
+      }
+    }
+  }, [camera, animateCamera]);
+
+  // Persist per-thread camera, focus, open composers, and unsent drafts across tab/panel unmounts.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes per-thread UI state to in-memory store so tab switches preserve camera and unsent drafts
+  useEffect(() => {
+    writeTreeChatViewState(threadScopeKey, {
+      camera,
+      centered,
+      focusedNodeId,
+      composerByNodeId,
+      draftByNodeId,
+      rootComposerOpen,
+      rootDraft,
+      hideResolved,
+    });
+  }, [
+    threadScopeKey,
+    camera,
+    centered,
+    focusedNodeId,
+    composerByNodeId,
+    draftByNodeId,
+    rootComposerOpen,
+    rootDraft,
+    hideResolved,
+  ]);
+
+  // Observe viewport size changes (including 0x0 CSS-collapsed shell expansion).
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to viewport ResizeObserver so zero-width collapsed mounts center once expanded
+  useLayoutEffect(() => {
+    const viewport = viewportEl;
+    if (!viewport) return;
+    const measure = () => {
+      const rect = viewport.getBoundingClientRect();
+      const nextWidth = Math.round(rect.width);
+      const nextHeight = Math.round(rect.height);
+      setViewportSize((prev) =>
+        prev.width === nextWidth && prev.height === nextHeight
+          ? prev
+          : { width: nextWidth, height: nextHeight },
+      );
+    };
+    measure();
+    syncPanOverlayDom(
+      viewport,
+      panOverlayRef.current,
+      panRef.current?.moved === true,
+      spaceHeldRef.current,
+    );
+    return observeResize(viewport, measure);
+  }, [viewportEl]);
+
+  // Focus root composer textarea without letting the browser scroll the clipped canvas viewport.
+  const emptyTreeReady = snapshot !== null && nodes.length === 0;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses root composer textarea with preventScroll when opened
+  useLayoutEffect(() => {
+    if (!visible) return;
+    if (!rootComposerOpen && !emptyTreeReady) return;
+    rootTextareaRef.current?.focus({ preventScroll: true });
+  }, [visible, rootComposerOpen, emptyTreeReady]);
+
+  // Gently pan a newly focused card into view when partially clipped outside the viewport.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures a newly focused card rect on the next frame and shifts the camera just enough to keep it visible
+  useEffect(() => {
+    if (pendingFocusRevealNodeId === null || viewportEl === null) return;
+    const targetNodeId = pendingFocusRevealNodeId;
+    const frame = requestAnimationFrame(() => {
+      setPendingFocusRevealNodeId(null);
+      const cards = viewportEl.querySelectorAll<HTMLElement>('[data-slot="tree-chat-card"]');
+      let articleEl: HTMLElement | null = null;
+      for (const card of cards) {
+        if (card.dataset.nodeId === targetNodeId) {
+          articleEl = card.querySelector<HTMLElement>("article");
+          break;
+        }
+      }
+      if (articleEl === null) return;
+
+      const viewportRect = viewportEl.getBoundingClientRect();
+      if (viewportRect.width <= 0 || viewportRect.height <= 0) return;
+      const articleRect = articleEl.getBoundingClientRect();
+      const { dx, dy } = computeRevealPanDelta(
+        articleRect,
+        viewportRect,
+        20,
+        VIEWPORT_BOTTOM_CLEARANCE,
+      );
+      if (dx !== 0 || dy !== 0) {
+        setAnimateCamera(true);
+        setCamera((prev) => ({
+          ...prev,
+          x: Math.round(prev.x + dx),
+          y: Math.round(prev.y + dy),
+        }));
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [pendingFocusRevealNodeId, viewportEl]);
+
+  // Keep a newly opened inline composer inside the clipped viewport without mutating scroll offsets.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures a newly opened inline composer DOM rect on the next frame and shifts the canvas camera if clipped
+  useEffect(() => {
+    if (pendingComposerRevealNodeId === null || viewportEl === null) return;
+    const targetNodeId = pendingComposerRevealNodeId;
+    const frame = requestAnimationFrame(() => {
+      setPendingComposerRevealNodeId(null);
+      const cards = viewportEl.querySelectorAll<HTMLElement>('[data-slot="tree-chat-card"]');
+      let composerEl: HTMLElement | null = null;
+      for (const card of cards) {
+        if (card.dataset.nodeId === targetNodeId) {
+          composerEl = card.querySelector<HTMLElement>('[data-slot="tree-chat-inline-composer"]');
+          break;
+        }
+      }
+      if (composerEl === null) return;
+
+      const viewportRect = viewportEl.getBoundingClientRect();
+      if (viewportRect.width <= 0 || viewportRect.height <= 0) return;
+      const composerRect = composerEl.getBoundingClientRect();
+      const { dx, dy } = computeRevealPanDelta(
+        composerRect,
+        viewportRect,
+        16,
+        VIEWPORT_BOTTOM_CLEARANCE,
+      );
+
+      if (dx !== 0 || dy !== 0) {
+        setAnimateCamera(false);
+        setCamera((prev) => ({
+          ...prev,
+          x: Math.round(prev.x + dx),
+          y: Math.round(prev.y + dy),
+        }));
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [pendingComposerRevealNodeId, viewportEl]);
+
+  // Track held Spacebar for panning from anywhere on the canvas (including over cards).
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to window keydown/keyup/blur to track Space+drag pan modifier cleanly
+  useEffect(() => {
+    if (!visible) {
+      spaceHeldRef.current = false;
+      syncPanOverlayDom(
+        viewportRef.current,
+        panOverlayRef.current,
+        panRef.current?.moved === true,
+        false,
+      );
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.code !== "Space") return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return;
+      if (viewportEl && event.target instanceof Node && viewportEl.contains(event.target)) {
+        event.preventDefault();
+      }
+      if (!spaceHeldRef.current) {
+        spaceHeldRef.current = true;
+        syncPanOverlayDom(
+          viewportRef.current,
+          panOverlayRef.current,
+          panRef.current?.moved === true,
+          true,
+        );
+      }
+    };
+    const releaseSpace = () => {
+      if (spaceHeldRef.current) {
+        spaceHeldRef.current = false;
+        syncPanOverlayDom(
+          viewportRef.current,
+          panOverlayRef.current,
+          panRef.current?.moved === true,
+          false,
+        );
+      }
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.code === "Space") releaseSpace();
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", releaseSpace);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", releaseSpace);
+      spaceHeldRef.current = false;
+      syncPanOverlayDom(
+        viewportRef.current,
+        panOverlayRef.current,
+        panRef.current?.moved === true,
+        false,
+      );
+    };
+  }, [visible, viewportEl]);
+
+  // Cancel Linux middle-click primary-selection paste on mouseup/auxclick after middle-mouse pan.
+  // Calling preventDefault on pointerdown suppresses mouseup in Chromium and lets paste fire anyway.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches window capture mouseup/auxclick/blur listeners so middle-drag ending outside the panel still suppresses Linux primary-selection paste
+  useEffect(() => {
+    if (!visible || !viewportEl) {
+      middlePanActiveRef.current = false;
+      return;
+    }
+    const isPanelMiddleTarget = (target: EventTarget | null) =>
+      target instanceof Node && viewportEl.contains(target) && !isEditableTarget(target);
+    const onWindowMouseUp = (event: MouseEvent) => {
+      if (event.button !== 1) return;
+      if (middlePanActiveRef.current || isPanelMiddleTarget(event.target)) {
+        event.preventDefault();
+        middlePanActiveRef.current = false;
+      }
+    };
+    const onWindowAuxClick = (event: MouseEvent) => {
+      if (event.button !== 1) return;
+      if (middlePanActiveRef.current || isPanelMiddleTarget(event.target)) {
+        event.preventDefault();
+      }
+    };
+    const onWindowBlur = () => {
+      middlePanActiveRef.current = false;
+    };
+
+    window.addEventListener("mouseup", onWindowMouseUp, true);
+    window.addEventListener("auxclick", onWindowAuxClick, true);
+    window.addEventListener("blur", onWindowBlur);
+    return () => {
+      window.removeEventListener("mouseup", onWindowMouseUp, true);
+      window.removeEventListener("auxclick", onWindowAuxClick, true);
+      window.removeEventListener("blur", onWindowBlur);
+      middlePanActiveRef.current = false;
+    };
+  }, [visible, viewportEl]);
+
+  // Reconcile browser-local unread watermark whenever snapshot loads or panel becomes visible.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- advances browser-local tab seen watermark with live tree sequence and tab visibility
+  useEffect(() => {
+    if (snapshot === null) return;
+    setSeenState((prev) =>
+      reconcileTreeChatSeenState(prev, threadRef.threadId, snapshot.latestSeq, visible),
+    );
+  }, [snapshot, threadRef.threadId, visible, setSeenState]);
+
+  // Attach native non-passive wheel listener so wheel and Ctrl/Cmd+wheel zoom the canvas around
+  // the cursor while scrollable card descendants keep native scroll.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches native non-passive wheel listener to zoom canvas and prevent browser page zoom on Ctrl+wheel
+  useEffect(() => {
+    const viewport = viewportEl;
+    if (!viewport) return;
+
+    const onWheel = (event: WheelEvent) => {
+      if (!Number.isFinite(event.deltaX) || !Number.isFinite(event.deltaY)) return;
+      const rect = viewport.getBoundingClientRect();
+      const modeScale =
+        event.deltaMode === WheelEvent.DOM_DELTA_LINE
+          ? 16
+          : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+            ? Math.max(1, rect.height)
+            : 1;
+      const deltaX = event.deltaX * modeScale;
+      const deltaY = event.deltaY * modeScale;
+      if (!Number.isFinite(deltaX) || !Number.isFinite(deltaY)) return;
+
+      const isExplicitZoom = event.ctrlKey || event.metaKey;
+      if (!isExplicitZoom && canDescendantConsumeWheel(event.target, viewport, deltaX, deltaY)) {
+        return;
+      }
+
+      event.preventDefault();
+      if (panRef.current?.moved === true || pinchRef.current !== null) return;
+      if (!isExplicitZoom && Math.abs(deltaX) > 0 && Math.abs(deltaX) > Math.abs(deltaY) * 1.5) {
+        cameraInteractionVersionRef.current += 1;
+        setPendingUserFocusId(null);
+        setPendingFocusRevealNodeId(null);
+        setAnimateCamera(false);
+        setCamera((prev) => {
+          const nextX = Math.round(prev.x - deltaX);
+          if (!Number.isFinite(nextX) || nextX === prev.x) return prev;
+          return { ...prev, x: nextX };
+        });
+        return;
+      }
+      if (deltaY === 0) return;
+
+      const cursorX = event.clientX - rect.left;
+      const cursorY = event.clientY - rect.top;
+      const factor = Math.exp(-deltaY * 0.0025);
+      if (!Number.isFinite(factor)) return;
+
+      cameraInteractionVersionRef.current += 1;
+      setPendingUserFocusId(null);
+      setPendingFocusRevealNodeId(null);
+      setAnimateCamera(false);
+      setCamera((prev) => {
+        const nextZoom = clampZoom(prev.zoom * factor);
+        if (nextZoom === prev.zoom) return prev;
+        const worldX = (cursorX - prev.x) / prev.zoom;
+        const worldY = (cursorY - prev.y) / prev.zoom;
+        const nextX = Math.round(cursorX - worldX * nextZoom);
+        const nextY = Math.round(cursorY - worldY * nextZoom);
+        if (!Number.isFinite(nextX) || !Number.isFinite(nextY)) return prev;
+        return { zoom: nextZoom, x: nextX, y: nextY };
+      });
+    };
+
+    const onSelectStart = (event: Event) => {
+      if (panRef.current !== null || pinchRef.current !== null || spaceHeldRef.current) {
+        event.preventDefault();
+      }
+    };
+
+    viewport.addEventListener("wheel", onWheel, { passive: false });
+    viewport.addEventListener("selectstart", onSelectStart);
+    return () => {
+      viewport.removeEventListener("wheel", onWheel);
+      viewport.removeEventListener("selectstart", onSelectStart);
+    };
+  }, [viewportEl]);
+
+  if (status === "unknown") return null;
+  if (!enabled) return null;
+
+  const latestCompactionMs = latestCompactionTimestampMs(compactions);
   const cardWidth = computeResponsiveCardWidth(viewportSize.width);
-  const layout = computeTreeLayout(nodes, heightsById, { cardWidth });
+  const layout = getCachedTreeLayout(nodes, heightsById, cardWidth);
 
   // Center initial non-empty tree on its first root at readable scale once viewport has size.
   if (
@@ -647,456 +1217,9 @@ export function TreeChatPanel(props: {
     }
   }
 
-  // Keep refs synchronized with active thread scope and live camera outside render.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs imperative gesture and async scope refs with committed state
-  useLayoutEffect(() => {
-    cameraRef.current = camera;
-  }, [camera]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets transient pointer gesture refs on thread switch
-  useLayoutEffect(() => {
-    activeScopeRef.current = threadScopeKey;
-    panRef.current = null;
-    pinchRef.current = null;
-    middlePanActiveRef.current = false;
-    suppressClickUntilRef.current = 0;
-    pointersRef.current.clear();
-  }, [threadScopeKey]);
-
-  // Persist per-thread camera, focus, open composers, and unsent drafts across tab/panel unmounts.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes per-thread UI state to in-memory store so tab switches preserve camera and unsent drafts
-  useEffect(() => {
-    writeTreeChatViewState(threadScopeKey, {
-      camera,
-      centered,
-      focusedNodeId,
-      composerByNodeId,
-      draftByNodeId,
-      rootComposerOpen,
-      rootDraft,
-      hideResolved,
-    });
-  }, [
-    threadScopeKey,
-    camera,
-    centered,
-    focusedNodeId,
-    composerByNodeId,
-    draftByNodeId,
-    rootComposerOpen,
-    rootDraft,
-    hideResolved,
-  ]);
-
-  // Observe viewport size changes (including 0x0 CSS-collapsed shell expansion).
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to viewport ResizeObserver so zero-width collapsed mounts center once expanded
-  useLayoutEffect(() => {
-    const viewport = viewportEl;
-    if (!viewport) return;
-    const measure = () => {
-      const rect = viewport.getBoundingClientRect();
-      const nextWidth = Math.round(rect.width);
-      const nextHeight = Math.round(rect.height);
-      setViewportSize((prev) =>
-        prev.width === nextWidth && prev.height === nextHeight
-          ? prev
-          : { width: nextWidth, height: nextHeight },
-      );
-    };
-    measure();
-    return observeResize(viewport, measure);
-  }, [viewportEl]);
-
-  // Focus root composer textarea without letting the browser scroll the clipped canvas viewport.
-  const emptyTreeReady = snapshot !== null && nodes.length === 0;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses root composer textarea with preventScroll when opened
-  useLayoutEffect(() => {
-    if (!visible) return;
-    if (!rootComposerOpen && !emptyTreeReady) return;
-    rootTextareaRef.current?.focus({ preventScroll: true });
-  }, [visible, rootComposerOpen, emptyTreeReady]);
-
-  // Gently pan a newly focused card into view when partially clipped outside the viewport.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures a newly focused card rect on the next frame and shifts the camera just enough to keep it visible
-  useEffect(() => {
-    if (pendingFocusRevealNodeId === null || viewportEl === null) return;
-    const targetNodeId = pendingFocusRevealNodeId;
-    const frame = requestAnimationFrame(() => {
-      setPendingFocusRevealNodeId(null);
-      const cards = viewportEl.querySelectorAll<HTMLElement>('[data-slot="tree-chat-card"]');
-      let articleEl: HTMLElement | null = null;
-      for (const card of cards) {
-        if (card.dataset.nodeId === targetNodeId) {
-          articleEl = card.querySelector<HTMLElement>("article");
-          break;
-        }
-      }
-      if (articleEl === null) return;
-
-      const viewportRect = viewportEl.getBoundingClientRect();
-      if (viewportRect.width <= 0 || viewportRect.height <= 0) return;
-      const articleRect = articleEl.getBoundingClientRect();
-      const { dx, dy } = computeRevealPanDelta(
-        articleRect,
-        viewportRect,
-        20,
-        VIEWPORT_BOTTOM_CLEARANCE,
-      );
-      if (dx !== 0 || dy !== 0) {
-        setAnimateCamera(true);
-        setCamera((prev) => ({
-          ...prev,
-          x: Math.round(prev.x + dx),
-          y: Math.round(prev.y + dy),
-        }));
-      }
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [pendingFocusRevealNodeId, viewportEl]);
-
-  // Keep a newly opened inline composer inside the clipped viewport without mutating scroll offsets.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures a newly opened inline composer DOM rect on the next frame and shifts the canvas camera if clipped
-  useEffect(() => {
-    if (pendingComposerRevealNodeId === null || viewportEl === null) return;
-    const targetNodeId = pendingComposerRevealNodeId;
-    const frame = requestAnimationFrame(() => {
-      setPendingComposerRevealNodeId(null);
-      const cards = viewportEl.querySelectorAll<HTMLElement>('[data-slot="tree-chat-card"]');
-      let composerEl: HTMLElement | null = null;
-      for (const card of cards) {
-        if (card.dataset.nodeId === targetNodeId) {
-          composerEl = card.querySelector<HTMLElement>('[data-slot="tree-chat-inline-composer"]');
-          break;
-        }
-      }
-      if (composerEl === null) return;
-
-      const viewportRect = viewportEl.getBoundingClientRect();
-      if (viewportRect.width <= 0 || viewportRect.height <= 0) return;
-      const composerRect = composerEl.getBoundingClientRect();
-      const { dx, dy } = computeRevealPanDelta(
-        composerRect,
-        viewportRect,
-        16,
-        VIEWPORT_BOTTOM_CLEARANCE,
-      );
-
-      if (dx !== 0 || dy !== 0) {
-        setAnimateCamera(false);
-        setCamera((prev) => ({
-          ...prev,
-          x: Math.round(prev.x + dx),
-          y: Math.round(prev.y + dy),
-        }));
-      }
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [pendingComposerRevealNodeId, viewportEl]);
-
-  // Track held Spacebar for panning from anywhere on the canvas (including over cards).
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to window keydown/keyup/blur to track Space+drag pan modifier cleanly
-  useEffect(() => {
-    if (!visible) {
-      spaceHeldRef.current = false;
-      return;
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.code !== "Space") return;
-      if (event.ctrlKey || event.metaKey || event.altKey) return;
-      if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return;
-      if (viewportEl && event.target instanceof Node && viewportEl.contains(event.target)) {
-        event.preventDefault();
-      }
-      if (!spaceHeldRef.current) {
-        spaceHeldRef.current = true;
-        setSpaceHeld(true);
-      }
-    };
-    const releaseSpace = () => {
-      if (spaceHeldRef.current) {
-        spaceHeldRef.current = false;
-        setSpaceHeld(false);
-      }
-    };
-    const onKeyUp = (event: KeyboardEvent) => {
-      if (event.code === "Space") releaseSpace();
-    };
-
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("keyup", onKeyUp);
-    window.addEventListener("blur", releaseSpace);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("keyup", onKeyUp);
-      window.removeEventListener("blur", releaseSpace);
-      spaceHeldRef.current = false;
-    };
-  }, [visible, viewportEl]);
-
-  // Cancel Linux middle-click primary-selection paste on mouseup/auxclick after middle-mouse pan.
-  // Calling preventDefault on pointerdown suppresses mouseup in Chromium and lets paste fire anyway.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches window capture mouseup/auxclick/blur listeners so middle-drag ending outside the panel still suppresses Linux primary-selection paste
-  useEffect(() => {
-    if (!visible || !viewportEl) {
-      middlePanActiveRef.current = false;
-      return;
-    }
-    const isPanelMiddleTarget = (target: EventTarget | null) =>
-      target instanceof Node && viewportEl.contains(target) && !isEditableTarget(target);
-    const onWindowMouseUp = (event: MouseEvent) => {
-      if (event.button !== 1) return;
-      if (middlePanActiveRef.current || isPanelMiddleTarget(event.target)) {
-        event.preventDefault();
-        middlePanActiveRef.current = false;
-      }
-    };
-    const onWindowAuxClick = (event: MouseEvent) => {
-      if (event.button !== 1) return;
-      if (middlePanActiveRef.current || isPanelMiddleTarget(event.target)) {
-        event.preventDefault();
-      }
-    };
-    const onWindowBlur = () => {
-      middlePanActiveRef.current = false;
-    };
-
-    window.addEventListener("mouseup", onWindowMouseUp, true);
-    window.addEventListener("auxclick", onWindowAuxClick, true);
-    window.addEventListener("blur", onWindowBlur);
-    return () => {
-      window.removeEventListener("mouseup", onWindowMouseUp, true);
-      window.removeEventListener("auxclick", onWindowAuxClick, true);
-      window.removeEventListener("blur", onWindowBlur);
-      middlePanActiveRef.current = false;
-    };
-  }, [visible, viewportEl]);
-
-  // Reconcile browser-local unread watermark whenever snapshot loads or panel becomes visible.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- advances browser-local tab seen watermark with live tree sequence and tab visibility
-  useEffect(() => {
-    if (snapshot === null) return;
-    setSeenState((prev) =>
-      reconcileTreeChatSeenState(prev, threadRef.threadId, snapshot.latestSeq, visible),
-    );
-  }, [snapshot, threadRef.threadId, visible, setSeenState]);
-
-  // Attach native non-passive wheel listener so wheel and Ctrl/Cmd+wheel zoom the canvas around
-  // the cursor while scrollable card descendants keep native scroll.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches native non-passive wheel listener to zoom canvas and prevent browser page zoom on Ctrl+wheel
-  useEffect(() => {
-    const viewport = viewportEl;
-    if (!viewport) return;
-
-    const onWheel = (event: WheelEvent) => {
-      if (!Number.isFinite(event.deltaX) || !Number.isFinite(event.deltaY)) return;
-      const rect = viewport.getBoundingClientRect();
-      const modeScale =
-        event.deltaMode === WheelEvent.DOM_DELTA_LINE
-          ? 16
-          : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
-            ? Math.max(1, rect.height)
-            : 1;
-      const deltaX = event.deltaX * modeScale;
-      const deltaY = event.deltaY * modeScale;
-      if (!Number.isFinite(deltaX) || !Number.isFinite(deltaY)) return;
-
-      const isExplicitZoom = event.ctrlKey || event.metaKey;
-      if (!isExplicitZoom && canDescendantConsumeWheel(event.target, viewport, deltaX, deltaY)) {
-        return;
-      }
-
-      event.preventDefault();
-      if (!isExplicitZoom && Math.abs(deltaX) > 0 && Math.abs(deltaX) > Math.abs(deltaY) * 1.5) {
-        cameraInteractionVersionRef.current += 1;
-        setPendingUserFocusId(null);
-        setPendingFocusRevealNodeId(null);
-        setAnimateCamera(false);
-        setCamera((prev) => {
-          const nextX = Math.round(prev.x - deltaX);
-          if (!Number.isFinite(nextX) || nextX === prev.x) return prev;
-          return { ...prev, x: nextX };
-        });
-        return;
-      }
-      if (deltaY === 0) return;
-
-      const cursorX = event.clientX - rect.left;
-      const cursorY = event.clientY - rect.top;
-      const factor = Math.exp(-deltaY * 0.0025);
-      if (!Number.isFinite(factor)) return;
-
-      cameraInteractionVersionRef.current += 1;
-      setPendingUserFocusId(null);
-      setPendingFocusRevealNodeId(null);
-      setAnimateCamera(false);
-      setCamera((prev) => {
-        const nextZoom = clampZoom(prev.zoom * factor);
-        if (nextZoom === prev.zoom) return prev;
-        const worldX = (cursorX - prev.x) / prev.zoom;
-        const worldY = (cursorY - prev.y) / prev.zoom;
-        const nextX = Math.round(cursorX - worldX * nextZoom);
-        const nextY = Math.round(cursorY - worldY * nextZoom);
-        if (!Number.isFinite(nextX) || !Number.isFinite(nextY)) return prev;
-        return { zoom: nextZoom, x: nextX, y: nextY };
-      });
-    };
-
-    viewport.addEventListener("wheel", onWheel, { passive: false });
-    return () => {
-      viewport.removeEventListener("wheel", onWheel);
-    };
-  }, [viewportEl]);
-
-  if (status === "unknown") return null;
-  if (!enabled) return null;
-
   const bindViewportRef = (node: HTMLDivElement | null) => {
     viewportRef.current = node;
     setViewportEl(node);
-  };
-
-  const handleHeightChange = (nodeId: TreeNodeId, height: number) => {
-    setHeightsById((prev) => (prev[nodeId] === height ? prev : { ...prev, [nodeId]: height }));
-  };
-
-  const handleFocusNode = (nodeId: TreeNodeId) => {
-    if (focusedNodeId !== nodeId) {
-      setPendingFocusRevealNodeId(nodeId);
-    }
-    setFocusedNodeId(nodeId);
-    setSessionUnseenIds((prev) => {
-      if (!prev.has(nodeId)) return prev;
-      const next = new Set(prev);
-      next.delete(nodeId);
-      return next;
-    });
-    setOffscreenUnseenIds((prev) => {
-      if (!prev.has(nodeId)) return prev;
-      const next = new Set(prev);
-      next.delete(nodeId);
-      return next;
-    });
-  };
-
-  const handleOpenComposer = (nodeId: TreeNodeId, mode: TreeCardComposerMode) => {
-    setFocusedNodeId(nodeId);
-    setComposerByNodeId((prev) => ({ ...prev, [nodeId]: mode }));
-    setPendingComposerRevealNodeId(nodeId);
-    if (mode.kind === "edit") {
-      const targetNode = layout.nodeById.get(nodeId)?.node;
-      if (targetNode !== undefined) {
-        setDraftByNodeId((prev) => ({ ...prev, [nodeId]: targetNode.text }));
-      }
-    } else if (composerByNodeId[nodeId]?.kind === "edit") {
-      setDraftByNodeId((prev) => ({ ...prev, [nodeId]: "" }));
-    }
-  };
-
-  const handleClearQuote = (nodeId: TreeNodeId) => {
-    setComposerByNodeId((prev) => {
-      const existing = prev[nodeId];
-      if (existing?.kind !== "reply" || existing.quote === null) return prev;
-      return { ...prev, [nodeId]: { kind: "reply", quote: null } };
-    });
-  };
-
-  const handleDraftChange = (nodeId: TreeNodeId, nextDraft: string) => {
-    setDraftByNodeId((prev) =>
-      prev[nodeId] === nextDraft ? prev : { ...prev, [nodeId]: nextDraft },
-    );
-  };
-
-  const handleCloseComposer = (nodeId: TreeNodeId) => {
-    setComposerByNodeId((prev) => omitRecordKey(prev, nodeId));
-    setDraftByNodeId((prev) => omitRecordKey(prev, nodeId));
-  };
-
-  const handleSubmitNode = async (input: {
-    readonly parentIds: ReadonlyArray<TreeNodeId>;
-    readonly text: string;
-    readonly quote: string | null;
-  }): Promise<boolean> => {
-    const submitScopeKey = threadScopeKey;
-    const interactionVersionAtSubmit = cameraInteractionVersionRef.current;
-    setErrorMessage(null);
-    const clientRequestId = randomUUID();
-    const clampedQuote = input.quote === null ? null : clampTreeChatQuote(input.quote);
-    const outcome = await postTreeChatUserNode(threadRef.environmentId, {
-      threadId: threadRef.threadId,
-      parentIds: [...input.parentIds],
-      text: input.text,
-      ...(clampedQuote === null || clampedQuote.length === 0 ? {} : { quote: clampedQuote }),
-      clientRequestId,
-    });
-    if (activeScopeRef.current !== submitScopeKey) {
-      return outcome._tag === "Success";
-    }
-    if (outcome._tag === "Success") {
-      if (cameraInteractionVersionRef.current === interactionVersionAtSubmit) {
-        setPendingUserFocusId(outcome.value.node.id);
-      }
-      return true;
-    }
-    if (outcome._tag === "Failure") {
-      const detail = extractFailureMessage(outcome.cause);
-      if (detail.startsWith("Saved card ")) {
-        setErrorMessage("Message saved, but the assistant could not reply.");
-        return true;
-      }
-      setErrorMessage("Could not send message.");
-      return false;
-    }
-    return false;
-  };
-
-  const handleSubmitEdit = async (input: {
-    readonly nodeId: TreeNodeId;
-    readonly text: string;
-  }): Promise<boolean> => {
-    const submitScopeKey = threadScopeKey;
-    setErrorMessage(null);
-    const outcome = await editTreeChatUserNode(threadRef.environmentId, {
-      threadId: threadRef.threadId,
-      nodeId: input.nodeId,
-      text: input.text,
-      clientRequestId: randomUUID(),
-    });
-    if (activeScopeRef.current !== submitScopeKey) {
-      return outcome._tag === "Success";
-    }
-    if (outcome._tag === "Success") {
-      return true;
-    }
-    if (outcome._tag === "Failure") {
-      const detail = extractFailureMessage(outcome.cause);
-      if (detail.startsWith("Saved card ")) {
-        setErrorMessage("Edit saved, but the assistant could not be notified.");
-        return true;
-      }
-      setErrorMessage("Could not save edit.");
-      return false;
-    }
-    return false;
-  };
-
-  const handleToggleReaction = (
-    nodeId: TreeNodeId,
-    emoji: TreeChatReactionEmoji,
-    active: boolean,
-  ) => {
-    const submitScopeKey = threadScopeKey;
-    setErrorMessage(null);
-    void setTreeChatReaction(threadRef.environmentId, {
-      threadId: threadRef.threadId,
-      nodeId,
-      emoji,
-      active,
-    }).then((outcome) => {
-      if (activeScopeRef.current !== submitScopeKey) return;
-      if (outcome._tag === "Failure") {
-        setErrorMessage("Could not update reaction.");
-      }
-    });
   };
 
   const closeRootComposerAndBlur = () => {
@@ -1192,6 +1315,23 @@ export function TreeChatPanel(props: {
     zoomAroundViewportCenter(() => 1);
   };
 
+  const applyLiveCamera = (next: TreeChatCameraState) => {
+    cameraRef.current = next;
+    const stage = stageRef.current;
+    if (stage) {
+      stage.dataset.animatePan = "false";
+      stage.style.transform = formatStageTransform(next);
+    }
+  };
+
+  const commitLiveCamera = () => {
+    const next = cameraRef.current;
+    setAnimateCamera(false);
+    setCamera((prev) =>
+      prev.x === next.x && prev.y === next.y && prev.zoom === next.zoom ? prev : next,
+    );
+  };
+
   const anchorPinchFromPointers = () => {
     const viewport = viewportRef.current;
     if (!viewport || pointersRef.current.size < 2) {
@@ -1219,7 +1359,7 @@ export function TreeChatPanel(props: {
       anchorWorldY: (midY - current.y) / current.zoom,
     };
     panRef.current = null;
-    setIsPanning(false);
+    syncPanOverlayDom(viewportRef.current, panOverlayRef.current, false, spaceHeldRef.current);
   };
 
   const handleCanvasPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -1256,7 +1396,6 @@ export function TreeChatPanel(props: {
       event.preventDefault();
       window.getSelection()?.removeAllRanges();
     }
-    setAnimateCamera(false);
     pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     trySetPointerCapture(event.currentTarget, event.pointerId);
 
@@ -1298,7 +1437,7 @@ export function TreeChatPanel(props: {
         const nextZoom = clampZoom((pinch.startZoom * distance) / pinch.startDistance);
         const midX = (first.x + second.x) / 2 - rect.left;
         const midY = (first.y + second.y) / 2 - rect.top;
-        setCamera({
+        applyLiveCamera({
           zoom: nextZoom,
           x: Math.round(midX - pinch.anchorWorldX * nextZoom),
           y: Math.round(midY - pinch.anchorWorldY * nextZoom),
@@ -1311,20 +1450,22 @@ export function TreeChatPanel(props: {
     if (pan === null || pan.pointerId !== event.pointerId) return;
     const dx = event.clientX - pan.startClientX;
     const dy = event.clientY - pan.startClientY;
-    if (!pan.moved && Math.hypot(dx, dy) >= 4) {
+    let moved = pan.moved;
+    if (!moved && Math.hypot(dx, dy) >= 4) {
+      moved = true;
       panRef.current = { ...pan, moved: true };
       cameraInteractionVersionRef.current += 1;
       setPendingUserFocusId(null);
       setPendingFocusRevealNodeId(null);
       window.getSelection()?.removeAllRanges();
-      setIsPanning(true);
+      syncPanOverlayDom(viewportRef.current, panOverlayRef.current, true, spaceHeldRef.current);
     }
-    if (pan.moved || Math.hypot(dx, dy) >= 4) {
-      setCamera((prev) => ({
-        ...prev,
+    if (moved) {
+      applyLiveCamera({
+        zoom: cameraRef.current.zoom,
         x: Math.round(pan.startCameraX + dx),
         y: Math.round(pan.startCameraY + dy),
-      }));
+      });
     }
   };
 
@@ -1359,7 +1500,13 @@ export function TreeChatPanel(props: {
           };
         }
       }
-      setIsPanning(false);
+      syncPanOverlayDom(
+        viewportRef.current,
+        panOverlayRef.current,
+        panRef.current?.moved === true,
+        spaceHeldRef.current,
+      );
+      commitLiveCamera();
       return;
     }
 
@@ -1367,9 +1514,10 @@ export function TreeChatPanel(props: {
     const wasDrag = pan?.pointerId === event.pointerId ? pan.moved : true;
     if (pan?.pointerId === event.pointerId) {
       panRef.current = null;
-      setIsPanning(false);
+      syncPanOverlayDom(viewportRef.current, panOverlayRef.current, false, spaceHeldRef.current);
       if (wasDrag) {
         suppressClickUntilRef.current = performance.now() + 80;
+        commitLiveCamera();
       }
     }
     if (hadPointer && !wasDrag && event.button !== 1) {
@@ -1381,8 +1529,6 @@ export function TreeChatPanel(props: {
     }
   };
 
-  const svgWidth = Math.max(1, layout.bounds.maxX + 200);
-  const svgHeight = Math.max(1, layout.bounds.maxY + 200);
   const cameraKey = `${camera.x}:${camera.y}:${camera.zoom.toFixed(3)}`;
   const isLoading = snapshot === null && !subscriptionFailed;
   const offscreenUnseenDot = offscreenUnseenIds.size > 0;
@@ -1390,18 +1536,29 @@ export function TreeChatPanel(props: {
   const atMinZoom = camera.zoom <= MIN_ZOOM + ZOOM_EPSILON;
   const atMaxZoom = camera.zoom >= MAX_ZOOM - ZOOM_EPSILON;
 
-  const parentIdsWithChildren = new Set<TreeNodeId>();
-  for (const node of nodes) {
-    for (const parentId of node.parents) {
-      parentIdsWithChildren.add(parentId);
-    }
-  }
-  const resolvedNodeIds = new Set<TreeNodeId>();
-  for (const node of nodes) {
-    if (parentIdsWithChildren.has(node.id) || node.reactions.length > 0) {
-      resolvedNodeIds.add(node.id);
-    }
-  }
+  const stageContent = (
+    <TreeChatStageContent
+      layout={layout}
+      latestCompactionMs={latestCompactionMs}
+      focusedNodeId={focusedNodeId}
+      hideResolved={hideResolved}
+      spawnOrigins={knownNodes.spawnOrigins}
+      sessionUnseenIds={sessionUnseenIds}
+      persistentUnseenIds={persistentUnseenIds}
+      composerByNodeId={composerByNodeId}
+      draftByNodeId={draftByNodeId}
+      assistantAvatar={assistantAvatar}
+      onFocus={stableHandleFocusNode}
+      onOpenComposer={stableHandleOpenComposer}
+      onClearQuote={stableHandleClearQuote}
+      onDraftChange={stableHandleDraftChange}
+      onCloseComposer={stableHandleCloseComposer}
+      onSubmitReply={stableHandleSubmitNode}
+      onSubmitEdit={stableHandleSubmitEdit}
+      onToggleReaction={stableHandleToggleReaction}
+      onHeightChange={stableHandleHeightChange}
+    />
+  );
 
   return (
     <div
@@ -1414,11 +1571,7 @@ export function TreeChatPanel(props: {
       data-camera-x={camera.x}
       data-camera-y={camera.y}
       data-camera-zoom={camera.zoom.toFixed(2)}
-      data-panning={isPanning ? "true" : "false"}
-      className={cn(
-        "relative flex min-h-0 flex-1 overflow-clip bg-accent/60 outline-none select-none touch-none dark:bg-background",
-        isPanning ? "cursor-grabbing" : "cursor-grab",
-      )}
+      className="relative flex min-h-0 flex-1 cursor-grab overflow-clip bg-accent/60 outline-none select-none touch-none dark:bg-background"
       onPointerDownCapture={() => {
         suppressClickUntilRef.current = 0;
       }}
@@ -1495,79 +1648,24 @@ export function TreeChatPanel(props: {
       ) : (
         <>
           <div
+            ref={stageRef}
             data-slot="tree-chat-stage"
             data-animate-pan={animateCamera ? "true" : "false"}
             style={{
-              transform: `translate3d(${camera.x}px, ${camera.y}px, 0) scale(${camera.zoom})`,
+              transform: formatStageTransform(camera),
               transformOrigin: "0 0",
             }}
             className="absolute top-0 left-0"
           >
-            <svg
-              aria-hidden
-              width={svgWidth}
-              height={svgHeight}
-              className="pointer-events-none absolute top-0 left-0 overflow-visible"
-            >
-              {layout.edges.map((edge) => {
-                const active =
-                  focusedNodeId !== null &&
-                  (edge.fromId === focusedNodeId || edge.toId === focusedNodeId);
-                const dimmed = hideResolved && !active && resolvedNodeIds.has(edge.toId);
-                return (
-                  <path
-                    key={edge.id}
-                    data-slot="tree-chat-edge"
-                    data-dimmed={dimmed ? "true" : "false"}
-                    d={edge.path}
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth={active ? 2 : 1.5}
-                    strokeOpacity={active ? 0.65 : dimmed ? 0.12 : 0.34}
-                    vectorEffect="non-scaling-stroke"
-                  />
-                );
-              })}
-            </svg>
-
-            {layout.nodes.map((placed) => {
-              const nodeMs = Date.parse(placed.node.createdAt);
-              const compacted =
-                latestCompactionMs !== null &&
-                Number.isFinite(nodeMs) &&
-                nodeMs < latestCompactionMs;
-              const unseen =
-                sessionUnseenIds.has(placed.node.id) || persistentUnseenIds.has(placed.node.id);
-              return (
-                <TreeChatCard
-                  key={placed.node.id}
-                  node={placed.node}
-                  x={placed.x}
-                  y={placed.y}
-                  width={placed.width}
-                  spawnOrigin={knownNodes.spawnOrigins.get(placed.node.id)}
-                  focused={focusedNodeId === placed.node.id}
-                  compacted={compacted}
-                  unseen={unseen}
-                  resolved={resolvedNodeIds.has(placed.node.id)}
-                  dimResolved={hideResolved}
-                  panCursorActive={isPanning || spaceHeld}
-                  composer={composerByNodeId[placed.node.id] ?? null}
-                  draft={draftByNodeId[placed.node.id] ?? ""}
-                  assistantAvatar={assistantAvatar}
-                  onFocus={handleFocusNode}
-                  onOpenComposer={handleOpenComposer}
-                  onClearQuote={handleClearQuote}
-                  onDraftChange={handleDraftChange}
-                  onCloseComposer={handleCloseComposer}
-                  onSubmitReply={handleSubmitNode}
-                  onSubmitEdit={handleSubmitEdit}
-                  onToggleReaction={handleToggleReaction}
-                  onHeightChange={handleHeightChange}
-                />
-              );
-            })}
+            {stageContent}
           </div>
+
+          <div
+            ref={panOverlayRef}
+            data-slot="tree-chat-pan-overlay"
+            aria-hidden="true"
+            className="absolute inset-0 z-10 hidden select-none"
+          />
 
           <TreeChatSelectionToolbar
             viewport={viewportEl}
@@ -1591,7 +1689,7 @@ export function TreeChatPanel(props: {
             ) : null}
             <div
               data-slot="tree-chat-controls"
-              className="pointer-events-auto flex items-center gap-0.5 rounded-full border border-border/80 bg-popover/95 p-1 shadow-md backdrop-blur-md dark:border-white/15 dark:bg-background/90 dark:shadow-xl dark:shadow-black/65"
+              className="pointer-events-auto flex items-center gap-0.5 rounded-full border border-border/80 bg-popover p-1 shadow-md dark:border-white/15 dark:bg-background dark:shadow-xl dark:shadow-black/65"
             >
               <Button
                 type="button"
