@@ -18,6 +18,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
@@ -90,10 +91,10 @@ function makeTestLayer(options?: {
   });
 
   const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" });
-  const baseLayer = Layer.mergeAll(sqliteLayer, threadManagementLayer, NodeCrypto.layer);
-  return TreeChatService.layerWithOptions({
+  const serviceLayer = TreeChatService.layerWithOptions({
     isEnabled: () => options?.enabled ?? true,
-  }).pipe(Layer.provide(baseLayer));
+  }).pipe(Layer.provide(Layer.mergeAll(threadManagementLayer, NodeCrypto.layer)));
+  return Layer.provideMerge(serviceLayer, sqliteLayer);
 }
 
 it.effect(
@@ -136,9 +137,10 @@ it.effect(
       expect(isSilentTriggerMessageId(sends[0]!.input.messageId)).toBe(true);
       expect(sends[0]!.input.mode).toBe("auto");
       expect(sends[0]!.input.text).toContain(root.node.id);
-      // Verify trigger prompt teaches reactions, consolidation, and replies.
+      // Verify trigger prompt teaches reactions, consolidation, editing, deletion, and replies.
       expect(sends[0]!.input.text).toContain("tree_chat_react");
       expect(sends[0]!.input.text).toContain("tree_chat_edit");
+      expect(sends[0]!.input.text).toContain("tree_chat_delete");
       expect(sends[0]!.input.text).toContain("tree_chat_reply");
 
       // Idempotent retry with same clientRequestId does not duplicate node.
@@ -382,8 +384,8 @@ it.effect(
         "user:👍",
       ]);
 
-      // 4. Assistant edits reply in place and links followUp as an additional parent.
-      const consolidated = yield* service.editAssistantNode({
+      // 4. Agent edits reply in place and links followUp as an additional parent.
+      const consolidated = yield* service.editNode({
         threadId,
         nodeId: reply.node.id,
         text: "Consolidated answer for both questions",
@@ -394,9 +396,9 @@ it.effect(
       expect(consolidated.node.text).toBe("Consolidated answer for both questions");
       expect(consolidated.node.reactions).toHaveLength(2);
 
-      // Reject self-loop, descendant cycle, wrong role, and empty assistant edit.
+      // Reject self-loop, descendant cycle, and wrong role on user WS edit.
       const selfLoopErr = yield* Effect.flip(
-        service.editAssistantNode({
+        service.editNode({
           threadId,
           nodeId: reply.node.id,
           addParentIds: [reply.node.id],
@@ -405,7 +407,7 @@ it.effect(
       expect(selfLoopErr.code).toBe("invalid_request");
 
       const cycleErr = yield* Effect.flip(
-        service.editAssistantNode({
+        service.editNode({
           threadId,
           nodeId: reply.node.id,
           addParentIds: [childUnderReply.node.id],
@@ -423,14 +425,29 @@ it.effect(
       );
       expect(wrongRoleUserEdit.code).toBe("invalid_request");
 
-      const wrongRoleAssistantEdit = yield* Effect.flip(
-        service.editAssistantNode({
-          threadId,
-          nodeId: root.node.id,
-          text: "Cannot edit user card",
-        }),
-      );
-      expect(wrongRoleAssistantEdit.code).toBe("invalid_request");
+      // Agent editNode can edit user cards (text, quote set/clear, parent replacement/removal) without triggering a user send.
+      const sendsBeforeAgentUserEdit = sends.length;
+      const editedUserByAgent = yield* service.editNode({
+        threadId,
+        nodeId: followUp.node.id,
+        text: "Updated user card by agent",
+        quote: "Highlighted constraint",
+        parentIds: [root.node.id],
+      });
+      expect(editedUserByAgent.node.role).toBe("user");
+      expect(editedUserByAgent.node.text).toBe("Updated user card by agent");
+      expect(editedUserByAgent.node.quote).toBe("Highlighted constraint");
+      expect(editedUserByAgent.node.parents).toEqual([root.node.id]);
+      expect(sends).toHaveLength(sendsBeforeAgentUserEdit);
+
+      const clearedUserQuoteAndParents = yield* service.editNode({
+        threadId,
+        nodeId: followUp.node.id,
+        quote: "",
+        parentIds: [],
+      });
+      expect(clearedUserQuoteAndParents.node.quote).toBeNull();
+      expect(clearedUserQuoteAndParents.node.parents).toEqual([]);
 
       const events = Array.from(
         yield* Fiber.join(receivedFiber),
@@ -463,6 +480,190 @@ it.effect("fails with not_found when referencing a missing parent card", () =>
     );
     expect(error.code).toBe("not_found");
   }).pipe(Effect.provide(makeTestLayer({ enabled: true }))),
+);
+
+it.effect(
+  "deletes cards with default splicing, optional cascade, reaction/editedFromId cleanup, monotonic latestSeq, and atomic nodes.deleted stream events",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* TreeChatService.TreeChatService;
+
+      const root1 = yield* service.postUserNode({
+        threadId,
+        parentIds: [],
+        text: "Root 1",
+        clientRequestId: "del-r1",
+      });
+      const root2 = yield* service.postUserNode({
+        threadId,
+        parentIds: [],
+        text: "Root 2",
+        clientRequestId: "del-r2",
+      });
+      const mid = yield* service.postAssistantNode({
+        threadId,
+        parentIds: [root1.node.id],
+        text: "Middle assistant card",
+      });
+      const editedSibling = yield* service.postUserNode({
+        threadId,
+        parentIds: [root1.node.id],
+        text: "Sibling edited from mid",
+        editedFromId: mid.node.id,
+        clientRequestId: "del-sib",
+      });
+      const child = yield* service.postAssistantNode({
+        threadId,
+        parentIds: [mid.node.id],
+        text: "Child under mid",
+      });
+      const exclusiveLeaf = yield* service.postAssistantNode({
+        threadId,
+        parentIds: [child.node.id],
+        text: "Exclusive leaf under child",
+      });
+      const sharedMerge = yield* service.postAssistantNode({
+        threadId,
+        parentIds: [child.node.id, root2.node.id],
+        text: "Shared merge with root2",
+      });
+
+      yield* service.setReaction({
+        threadId,
+        nodeId: mid.node.id,
+        actor: "assistant",
+        emoji: "👍",
+        active: true,
+      });
+      yield* service.setReaction({
+        threadId,
+        nodeId: child.node.id,
+        actor: "user",
+        emoji: "✅",
+        active: true,
+      });
+
+      const receivedFiber = yield* service
+        .subscribe(threadId)
+        .pipe(Stream.take(4), Stream.runCollect, Effect.forkChild);
+
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+
+      // 1. Default delete of `mid`: splices `child` -> `root1`, clears `editedSibling.editedFromId`, removes `mid` reaction, advances latestSeq 7 -> 8.
+      const spliced = yield* service.deleteNodes({
+        threadId,
+        nodeIds: [mid.node.id],
+      });
+      expect(spliced.deletedIds).toEqual([mid.node.id]);
+      expect(spliced.latestSeq).toBe(8);
+      expect(spliced.updatedNodes.map((n) => n.id)).toEqual([editedSibling.node.id, child.node.id]);
+      expect(spliced.updatedNodes[0]?.editedFromId).toBeNull();
+      expect(spliced.updatedNodes[1]?.parents).toEqual([root1.node.id]);
+      expect(spliced.updatedNodes[1]?.reactions).toHaveLength(1);
+
+      // 2. Cascade delete of `child`: deletes `child` and `exclusiveLeaf`, preserves `sharedMerge` with `[root2]`, advances latestSeq 8 -> 9.
+      const cascaded = yield* service.deleteNodes({
+        threadId,
+        nodeIds: [child.node.id],
+        cascade: true,
+      });
+      expect(cascaded.deletedIds).toEqual([child.node.id, exclusiveLeaf.node.id]);
+      expect(cascaded.latestSeq).toBe(9);
+      expect(cascaded.updatedNodes).toHaveLength(1);
+      expect(cascaded.updatedNodes[0]?.id).toBe(sharedMerge.node.id);
+      expect(cascaded.updatedNodes[0]?.parents).toEqual([root2.node.id]);
+
+      // Missing ID in batch fails atomically without deleting anything.
+      const missingErr = yield* Effect.flip(
+        service.deleteNodes({
+          threadId,
+          nodeIds: [root1.node.id, TreeNodeId.make("tc-does-not-exist")],
+        }),
+      );
+      expect(missingErr.code).toBe("not_found");
+
+      // 3. Delete all remaining cards -> tree is empty, latestSeq advances 9 -> 10, next insert gets seq 11.
+      const remaining = yield* service.getTree(threadId);
+      expect(remaining.latestSeq).toBe(9);
+      const cleared = yield* service.deleteNodes({
+        threadId,
+        nodeIds: remaining.nodes.map((n) => n.id),
+      });
+      expect(cleared.latestSeq).toBe(10);
+
+      const emptySnap = yield* service.getTree(threadId);
+      expect(emptySnap.nodes).toEqual([]);
+      expect(emptySnap.latestSeq).toBe(10);
+
+      const fresh = yield* service.postAssistantNode({
+        threadId,
+        parentIds: [],
+        text: "Fresh card after full delete",
+      });
+      expect(fresh.node.seq).toBe(11);
+      expect(fresh.latestSeq).toBe(11);
+
+      const events = Array.from(
+        yield* Fiber.join(receivedFiber),
+      ) as ReadonlyArray<TreeChatStreamEvent>;
+      expect(events.map((e) => e.type)).toEqual([
+        "snapshot",
+        "nodes.deleted",
+        "nodes.deleted",
+        "nodes.deleted",
+      ]);
+      if (events[1]?.type === "nodes.deleted") {
+        expect(events[1].deletedIds).toEqual([mid.node.id]);
+        expect(events[1].updatedNodes.map((n) => n.id)).toEqual([
+          editedSibling.node.id,
+          child.node.id,
+        ]);
+        expect(events[1].latestSeq).toBe(8);
+      }
+      if (events[2]?.type === "nodes.deleted") {
+        expect(events[2].deletedIds).toEqual([child.node.id, exclusiveLeaf.node.id]);
+        expect(events[2].updatedNodes.map((n) => n.id)).toEqual([sharedMerge.node.id]);
+        expect(events[2].latestSeq).toBe(9);
+      }
+      if (events[3]?.type === "nodes.deleted") {
+        expect(events[3].latestSeq).toBe(10);
+      }
+    }).pipe(Effect.provide(makeTestLayer({ enabled: true }))),
+);
+
+it.effect(
+  "preserves monotonic latestSeq when deleting cards on a pre-existing thread without a sequences row",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* TreeChatService.TreeChatService;
+      const sql = yield* SqlClient.SqlClient;
+      const card = yield* service.postAssistantNode({
+        threadId,
+        parentIds: [],
+        text: "Legacy card",
+      });
+      yield* sql`DELETE FROM fork_tree_chat_sequences WHERE thread_id = ${threadId}`;
+      yield* sql`
+        UPDATE fork_tree_chat_nodes
+        SET seq = 5
+        WHERE thread_id = ${threadId} AND id = ${card.node.id}
+      `;
+
+      const deleted = yield* service.deleteNodes({
+        threadId,
+        nodeIds: [card.node.id],
+      });
+      expect(deleted.latestSeq).toBe(6);
+
+      const nextCard = yield* service.postAssistantNode({
+        threadId,
+        parentIds: [],
+        text: "New card after deleting legacy row",
+      });
+      expect(nextCard.node.seq).toBe(7);
+      expect(nextCard.latestSeq).toBe(7);
+    }).pipe(Effect.provide(makeTestLayer({ enabled: true }))),
 );
 
 // Keep unused import check satisfied cleanly.

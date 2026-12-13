@@ -6,10 +6,12 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  TREE_CHAT_DELETE_TOOL_NAME,
   TREE_CHAT_EDIT_TOOL_NAME,
   TREE_CHAT_REACT_TOOL_NAME,
   TREE_CHAT_READ_TOOL_NAME,
   TREE_CHAT_REPLY_TOOL_NAME,
+  TreeNodeId,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
@@ -22,7 +24,7 @@ import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../../mcp/McpToolAccess.testkit.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import { TREE_CHAT_PANEL_ENV } from "./treeChatCapability.ts";
-import { treeChatThreadsOnly } from "./TreeChatMcpAccess.ts";
+import { TREE_CHAT_DIRECT_TOOLS, treeChatThreadsOnly } from "./TreeChatMcpAccess.ts";
 import * as TreeChatService from "./TreeChatService.ts";
 
 const environmentId = EnvironmentId.make("env-tree-mcp");
@@ -94,6 +96,17 @@ function makeToolkitLayer(enabled: boolean) {
       } as unknown as Effect.Success<
         ReturnType<ThreadManagementService.ThreadManagementService["Service"]["getThreadRecords"]>
       >),
+    sendToThread: () =>
+      Effect.succeed({
+        dispatch: { sequence: 1, storedEvents: [] },
+        projection: { thread: { id: threadId }, runs: [], messages: [], turnItems: [] },
+        message: null,
+        run: null,
+        turnItem: null,
+        delivery: "started",
+      } as unknown as Effect.Success<
+        ReturnType<ThreadManagementService.ThreadManagementService["Service"]["sendToThread"]>
+      >),
   });
 
   const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" });
@@ -102,13 +115,16 @@ function makeToolkitLayer(enabled: boolean) {
     Layer.provide(baseServices),
   );
 
-  return McpHttpServer.layerTreeChatToolkit.pipe(
-    Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-    Layer.provide(Layer.mergeAll(baseServices, treeChatLayer)),
+  return Layer.mergeAll(
+    treeChatLayer,
+    McpHttpServer.layerTreeChatToolkit.pipe(
+      Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+      Layer.provide(Layer.mergeAll(baseServices, treeChatLayer)),
+    ),
   );
 }
 
-it.effect("hides all four Tree Chat tools via EnabledWhen when T3CODE_TREE_CHAT_PANEL is off", () =>
+it.effect("hides all five Tree Chat tools via EnabledWhen when T3CODE_TREE_CHAT_PANEL is off", () =>
   withTreeChatEnv(
     undefined,
     Effect.gen(function* () {
@@ -118,9 +134,11 @@ it.effect("hides all four Tree Chat tools via EnabledWhen when T3CODE_TREE_CHAT_
           tool.name === TREE_CHAT_REPLY_TOOL_NAME ||
           tool.name === TREE_CHAT_READ_TOOL_NAME ||
           tool.name === TREE_CHAT_REACT_TOOL_NAME ||
-          tool.name === TREE_CHAT_EDIT_TOOL_NAME,
+          tool.name === TREE_CHAT_EDIT_TOOL_NAME ||
+          tool.name === TREE_CHAT_DELETE_TOOL_NAME,
       );
-      expect(treeTools).toHaveLength(4);
+      expect(treeTools).toHaveLength(5);
+      expect(TREE_CHAT_DIRECT_TOOLS).toContain(TREE_CHAT_DELETE_TOOL_NAME);
       for (const entry of treeTools) {
         const enabledWhen = Context.getOrUndefined(entry.annotations, McpSchema.EnabledWhen);
         expect(enabledWhen).toBe(treeChatThreadsOnly);
@@ -224,26 +242,124 @@ it.effect(
         };
         expect(reactRemoveData.reactions).toEqual([]);
 
-        // Edit an assistant card in place with updated text and an additional parent link.
+        // Edit an assistant card in place with updated text, quote, and parent links.
         const editRes = yield* call(TREE_CHAT_EDIT_TOOL_NAME, {
           nodeId: child2Data.id,
           text: "Option 2 (consolidated): Stream live updates via PubSub",
+          quote: "Keep SQLite table",
           addParentIds: [child1Data.id],
         });
         expect(editRes.isError, JSON.stringify(editRes)).not.toBe(true);
         const editData = editRes.structuredContent as {
           ok: true;
           id: string;
+          role: string;
           parents: ReadonlyArray<string>;
+          quote: string | null;
         };
+        expect(editData.role).toBe("assistant");
         expect(editData.parents).toEqual([rootData.id, child1Data.id]);
+        expect(editData.quote).toBe("Keep SQLite table");
 
-        // Reject cyclic parent link cleanly.
+        // Remove parent link and clear quote on assistant card.
+        const unlinkRes = yield* call(TREE_CHAT_EDIT_TOOL_NAME, {
+          nodeId: child2Data.id,
+          quote: "",
+          removeParentIds: [rootData.id],
+        });
+        expect(unlinkRes.isError, JSON.stringify(unlinkRes)).not.toBe(true);
+        const unlinkData = unlinkRes.structuredContent as {
+          ok: true;
+          parents: ReadonlyArray<string>;
+          quote: string | null;
+        };
+        expect(unlinkData.parents).toEqual([child1Data.id]);
+        expect(unlinkData.quote).toBeNull();
+
+        // Reject cyclic parent link and conflicting parent parameters cleanly.
         const cycleRes = yield* call(TREE_CHAT_EDIT_TOOL_NAME, {
           nodeId: rootData.id,
           addParentIds: [child2Data.id],
         });
         expect(cycleRes.isError).toBe(true);
+
+        const conflictRes = yield* call(TREE_CHAT_EDIT_TOOL_NAME, {
+          nodeId: child2Data.id,
+          parentIds: [rootData.id],
+          addParentIds: [child1Data.id],
+        });
+        expect(conflictRes.isError).toBe(true);
+
+        // Agent can edit a user card (text, quote, parentIds including promoting to root []).
+        const treeChat = yield* TreeChatService.TreeChatService;
+        const userCard = yield* treeChat.postUserNode({
+          threadId,
+          parentIds: [TreeNodeId.make(child1Data.id)],
+          text: "User note under option 1",
+          quote: "SQLite table",
+          clientRequestId: "mcp-user-1",
+        });
+
+        const editUserRes = yield* call(TREE_CHAT_EDIT_TOOL_NAME, {
+          nodeId: userCard.node.id,
+          text: "Refined user note promoted to root",
+          quote: null,
+          parentIds: [],
+        });
+        expect(editUserRes.isError, JSON.stringify(editUserRes)).not.toBe(true);
+        const editUserData = editUserRes.structuredContent as {
+          ok: true;
+          role: string;
+          parents: ReadonlyArray<string>;
+          quote: string | null;
+        };
+        expect(editUserData.role).toBe("user");
+        expect(editUserData.parents).toEqual([]);
+        expect(editUserData.quote).toBeNull();
+
+        // Delete middle card `child1` (default splice): `child2` splices to `rootData`.
+        const deleteSpliceRes = yield* call(TREE_CHAT_DELETE_TOOL_NAME, {
+          nodeId: child1Data.id,
+        });
+        expect(deleteSpliceRes.isError, JSON.stringify(deleteSpliceRes)).not.toBe(true);
+        const deleteSpliceData = deleteSpliceRes.structuredContent as {
+          ok: true;
+          deletedIds: ReadonlyArray<string>;
+          updatedNodes: ReadonlyArray<{ id: string; parents: ReadonlyArray<string> }>;
+          latestSeq: number;
+        };
+        expect(deleteSpliceData.deletedIds).toEqual([child1Data.id]);
+        expect(deleteSpliceData.updatedNodes).toEqual([
+          { id: child2Data.id, parents: [rootData.id] },
+        ]);
+        expect(deleteSpliceData.latestSeq).toBe(5);
+
+        // Cascade delete `rootData`: removes `rootData` and exclusive child `child2`, leaves root `userCard`.
+        const deleteCascadeRes = yield* call(TREE_CHAT_DELETE_TOOL_NAME, {
+          nodeIds: [rootData.id],
+          cascade: true,
+        });
+        expect(deleteCascadeRes.isError, JSON.stringify(deleteCascadeRes)).not.toBe(true);
+        const deleteCascadeData = deleteCascadeRes.structuredContent as {
+          ok: true;
+          deletedIds: ReadonlyArray<string>;
+          latestSeq: number;
+        };
+        expect(deleteCascadeData.deletedIds).toEqual([rootData.id, child2Data.id]);
+        expect(deleteCascadeData.latestSeq).toBe(6);
+
+        // Reject delete with neither nodeId nor nodeIds.
+        const emptyDeleteRes = yield* call(TREE_CHAT_DELETE_TOOL_NAME, {});
+        expect(emptyDeleteRes.isError).toBe(true);
+
+        const afterDeleteRead = yield* call(TREE_CHAT_READ_TOOL_NAME, {});
+        const afterDeleteData = afterDeleteRead.structuredContent as {
+          ok: true;
+          latestSeq: number;
+          nodes: ReadonlyArray<{ id: string }>;
+        };
+        expect(afterDeleteData.latestSeq).toBe(6);
+        expect(afterDeleteData.nodes.map((node) => node.id)).toEqual([userCard.node.id]);
       }),
     ).pipe(Effect.provide(makeToolkitLayer(true))),
 );

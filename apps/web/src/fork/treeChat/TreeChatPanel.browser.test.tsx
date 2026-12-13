@@ -2448,4 +2448,301 @@ describe("TreeChatPanel browser behavior", () => {
     expect(zoomInBtn.disabled).toBe(true);
     expect(zoomResetBtn.textContent).toBe("185%");
   });
+
+  it("applies atomic nodes.deleted stream events and keeps focus, unseen dots, and empty state consistent on delete/rewire", async () => {
+    using _scope = useTreeChatTestScope();
+    const rootId = TreeNodeId.make("tc-del-root");
+    const midId = TreeNodeId.make("tc-del-mid");
+    const childId = TreeNodeId.make("tc-del-child");
+    const farUnseenId = TreeNodeId.make("tc-del-unseen");
+
+    const initialSnapshot: TreeChatSnapshot = {
+      threadId,
+      latestSeq: 3,
+      compactions: [],
+      nodes: [
+        {
+          id: rootId,
+          threadId,
+          parents: [],
+          role: "user",
+          text: "Root topic",
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-09T01:00:00.000Z",
+          seq: 1,
+          reactions: [],
+        },
+        {
+          id: midId,
+          threadId,
+          parents: [rootId],
+          role: "assistant",
+          text: "Middle card to delete",
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-09T01:00:05.000Z",
+          seq: 2,
+          reactions: [],
+        },
+        {
+          id: childId,
+          threadId,
+          parents: [midId],
+          role: "assistant",
+          text: "Child card rewired to root",
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-09T01:00:10.000Z",
+          seq: 3,
+          reactions: [],
+        },
+      ],
+    };
+
+    // Pure stream reducer atomically removes deleted card and updates rewired child in one step.
+    const splicedSnapshot = applyTreeChatStreamEvent(initialSnapshot, {
+      type: "nodes.deleted",
+      threadId,
+      deletedIds: [midId],
+      updatedNodes: [{ ...initialSnapshot.nodes[2]!, parents: [rootId] }],
+      latestSeq: 4,
+    })!;
+    expect(splicedSnapshot.nodes.map((node) => node.id)).toEqual([rootId, childId]);
+    expect(splicedSnapshot.nodes[1]?.parents).toEqual([rootId]);
+    expect(splicedSnapshot.latestSeq).toBe(4);
+
+    setSnapshot(initialSnapshot);
+
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <div style={{ width: "640px", height: "420px", display: "flex", flexDirection: "column" }}>
+          <div className="relative inline-flex" data-testid="tab-icon-delete">
+            <TreeChatTabIcon threadRef={threadRef} />
+          </div>
+          <TreeChatPanel threadRef={threadRef} visible={true} />
+        </div>
+      </RegistryContext.Provider>,
+    );
+
+    const panelEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-panel"]')!;
+    const midCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${midId}"]`)!;
+
+    // Focus midCard and open a reply composer on it.
+    await userEvent.click(midCard);
+    expect(midCard.getAttribute("data-focused")).toBe("true");
+    await userEvent.click(
+      midCard.querySelector<HTMLButtonElement>('[data-slot="tree-chat-reply-trigger"]')!,
+    );
+    expect(
+      midCard.querySelector<HTMLTextAreaElement>('[data-slot="tree-chat-composer-input"]'),
+    ).not.toBeNull();
+
+    // Delete midCard and splice childId -> rootId live.
+    await act(async () => {
+      setSnapshot(splicedSnapshot);
+    });
+    expect(screen.container.querySelector(`[data-node-id="${midId}"]`)).toBeNull();
+    expect(screen.container.querySelector(`[data-node-id="${rootId}"]`)).not.toBeNull();
+    expect(screen.container.querySelector(`[data-node-id="${childId}"]`)).not.toBeNull();
+    expect(screen.container.querySelector('[data-slot="tree-chat-inline-composer"]')).toBeNull();
+    expect(screen.container.querySelectorAll('[data-slot="tree-chat-edge"]')).toHaveLength(1);
+
+    // Pan far away so a newly added assistant card lands off-screen and shows the off-screen unread dot.
+    await act(async () => {
+      dragPanCanvas(panelEl, 2400, 1800, 91);
+    });
+    const withOffscreenUnseen: TreeChatSnapshot = {
+      ...splicedSnapshot,
+      latestSeq: 5,
+      nodes: [
+        ...splicedSnapshot.nodes,
+        {
+          id: farUnseenId,
+          threadId,
+          parents: [childId],
+          role: "assistant",
+          text: "Off-screen assistant card",
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-09T01:00:20.000Z",
+          seq: 5,
+          reactions: [],
+        },
+      ],
+    };
+    await act(async () => {
+      setSnapshot(withOffscreenUnseen);
+    });
+    expect(
+      screen.container.querySelector('[data-slot="tree-chat-offscreen-unread"]'),
+    ).not.toBeNull();
+
+    // Deleting the off-screen unseen card immediately clears the off-screen unread dot.
+    const afterDeletingUnseen = applyTreeChatStreamEvent(withOffscreenUnseen, {
+      type: "nodes.deleted",
+      threadId,
+      deletedIds: [farUnseenId],
+      updatedNodes: [],
+      latestSeq: 6,
+    })!;
+    await act(async () => {
+      setSnapshot(afterDeletingUnseen);
+    });
+    expect(screen.container.querySelector('[data-slot="tree-chat-offscreen-unread"]')).toBeNull();
+
+    // Deleting all remaining cards transitions cleanly to the empty state.
+    const emptySnapshot = applyTreeChatStreamEvent(afterDeletingUnseen, {
+      type: "nodes.deleted",
+      threadId,
+      deletedIds: [rootId, childId],
+      updatedNodes: [],
+      latestSeq: 7,
+    })!;
+    await act(async () => {
+      setSnapshot(emptySnapshot);
+    });
+    expect(screen.container.querySelector('[data-slot="tree-chat-empty"]')).not.toBeNull();
+    expect(screen.container.querySelectorAll('[data-slot="tree-chat-card"]')).toHaveLength(0);
+
+    // Adding a fresh card after emptying re-centers the camera instead of keeping the far-panned offset.
+    const freshRootId = TreeNodeId.make("tc-del-fresh");
+    await act(async () => {
+      setSnapshot({
+        ...emptySnapshot,
+        latestSeq: 8,
+        nodes: [
+          {
+            id: freshRootId,
+            threadId,
+            parents: [],
+            role: "assistant",
+            text: "Fresh root after clearing canvas",
+            quote: null,
+            sourceRunId: null,
+            editedFromId: null,
+            createdAt: "2026-12-09T01:00:30.000Z",
+            seq: 8,
+            reactions: [],
+          },
+        ],
+      });
+    });
+    const freshCard = screen.container.querySelector<HTMLElement>(
+      `[data-node-id="${freshRootId}"]`,
+    )!;
+    expect(freshCard).not.toBeNull();
+    const panelRect = panelEl.getBoundingClientRect();
+    const freshRect = freshCard.getBoundingClientRect();
+    expect(freshRect.left).toBeGreaterThanOrEqual(panelRect.left - 8);
+    expect(freshRect.right).toBeLessThanOrEqual(panelRect.right + 8);
+    expect(freshRect.top).toBeGreaterThanOrEqual(panelRect.top - 8);
+  });
+
+  it("clears the hidden-tab unread dot when an unseen assistant card is deleted and still flags subsequent replies", async () => {
+    using _scope = useTreeChatTestScope();
+    const rootId = TreeNodeId.make("tc-tab-del-root");
+    const unseenId = TreeNodeId.make("tc-tab-del-unseen");
+    const nextReplyId = TreeNodeId.make("tc-tab-del-next");
+
+    const base: TreeChatSnapshot = {
+      threadId,
+      latestSeq: 1,
+      compactions: [],
+      nodes: [
+        {
+          id: rootId,
+          threadId,
+          parents: [],
+          role: "user",
+          text: "Question",
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-09T01:00:00.000Z",
+          seq: 1,
+          reactions: [],
+        },
+      ],
+    };
+    setSnapshot(base);
+
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <div style={{ width: "640px", height: "420px", display: "flex", flexDirection: "column" }}>
+          <div className="relative inline-flex" data-testid="tab-icon-hidden-del">
+            <TreeChatTabIcon threadRef={threadRef} />
+          </div>
+          <TreeChatPanel threadRef={threadRef} visible={false} />
+        </div>
+      </RegistryContext.Provider>,
+    );
+
+    expect(screen.container.querySelector('[data-slot="tree-chat-tab-unread"]')).toBeNull();
+
+    // Unseen assistant card arrives while hidden -> tab unread dot appears.
+    const withUnseen = applyTreeChatStreamEvent(base, {
+      type: "node.added",
+      threadId,
+      latestSeq: 2,
+      node: {
+        id: unseenId,
+        threadId,
+        parents: [rootId],
+        role: "assistant",
+        text: "Draft reply to be deleted",
+        quote: null,
+        sourceRunId: null,
+        editedFromId: null,
+        createdAt: "2026-12-09T01:00:10.000Z",
+        seq: 2,
+        reactions: [],
+      },
+    })!;
+    await act(async () => {
+      setSnapshot(withUnseen);
+    });
+    expect(screen.container.querySelector('[data-slot="tree-chat-tab-unread"]')).not.toBeNull();
+
+    // Deleting that unseen card while hidden clears the tab unread dot and bumps latestSeq monotonically.
+    const afterDelete = applyTreeChatStreamEvent(withUnseen, {
+      type: "nodes.deleted",
+      threadId,
+      deletedIds: [unseenId],
+      updatedNodes: [],
+      latestSeq: 3,
+    })!;
+    await act(async () => {
+      setSnapshot(afterDelete);
+    });
+    expect(screen.container.querySelector('[data-slot="tree-chat-tab-unread"]')).toBeNull();
+
+    // Next assistant card arrives with seq 4 (> monotonic latestSeq 3) -> tab unread dot lights up again.
+    const withNext = applyTreeChatStreamEvent(afterDelete, {
+      type: "node.added",
+      threadId,
+      latestSeq: 4,
+      node: {
+        id: nextReplyId,
+        threadId,
+        parents: [rootId],
+        role: "assistant",
+        text: "Final reply after delete",
+        quote: null,
+        sourceRunId: null,
+        editedFromId: null,
+        createdAt: "2026-12-09T01:00:20.000Z",
+        seq: 4,
+        reactions: [],
+      },
+    })!;
+    await act(async () => {
+      setSnapshot(withNext);
+    });
+    expect(screen.container.querySelector('[data-slot="tree-chat-tab-unread"]')).not.toBeNull();
+  });
 });

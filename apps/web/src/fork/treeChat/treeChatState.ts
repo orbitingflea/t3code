@@ -27,6 +27,36 @@ export function applyTreeChatStreamEvent(
   if (event.type === "snapshot") {
     return event.snapshot;
   }
+  if (event.type === "nodes.deleted") {
+    if (current === null) {
+      return {
+        threadId: event.threadId,
+        nodes: [...event.updatedNodes].toSorted((left, right) => left.seq - right.seq),
+        compactions: [],
+        latestSeq: event.latestSeq,
+      };
+    }
+    const deletedSet = new Set(event.deletedIds);
+    const updatedById = new Map(event.updatedNodes.map((node) => [node.id, node] as const));
+    const nextNodes = [];
+    const seen = new Set<string>();
+    for (const existing of current.nodes) {
+      if (deletedSet.has(existing.id)) continue;
+      const replacement = updatedById.get(existing.id) ?? existing;
+      nextNodes.push(replacement);
+      seen.add(replacement.id);
+    }
+    for (const updated of event.updatedNodes) {
+      if (!deletedSet.has(updated.id) && !seen.has(updated.id)) {
+        nextNodes.push(updated);
+      }
+    }
+    return {
+      ...current,
+      nodes: nextNodes.toSorted((left, right) => left.seq - right.seq),
+      latestSeq: Math.max(current.latestSeq, event.latestSeq),
+    };
+  }
   if (current === null) {
     return {
       threadId: event.threadId,

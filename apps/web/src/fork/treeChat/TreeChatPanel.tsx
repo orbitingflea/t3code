@@ -432,6 +432,41 @@ function addIdsToSet(
   return next ?? prev;
 }
 
+function pruneSetIds(
+  prev: ReadonlySet<TreeNodeId>,
+  liveIds: ReadonlyMap<TreeNodeId, unknown>,
+): ReadonlySet<TreeNodeId> {
+  let next: Set<TreeNodeId> | null = null;
+  for (const id of prev) {
+    if (!liveIds.has(id)) {
+      next ??= new Set(prev);
+      next.delete(id);
+    }
+  }
+  return next ?? prev;
+}
+
+function pruneRecordKeys<T>(
+  record: Readonly<Record<string, T>>,
+  liveIds: ReadonlyMap<TreeNodeId, unknown>,
+): Readonly<Record<string, T>> {
+  let changed = false;
+  for (const key of Object.keys(record)) {
+    if (!liveIds.has(key as TreeNodeId)) {
+      changed = true;
+      break;
+    }
+  }
+  if (!changed) return record;
+  const next: Record<string, T> = {};
+  for (const [key, value] of Object.entries(record)) {
+    if (liveIds.has(key as TreeNodeId)) {
+      next[key] = value;
+    }
+  }
+  return next;
+}
+
 function useThreadAssistantAvatar(threadRef: ScopedThreadRef): TreeChatAssistantAvatarInfo {
   const threadShell = useQuietThreadShell(threadRef);
   const providerInstanceId =
@@ -578,14 +613,13 @@ export function TreeChatPanel(props: {
   };
 
   const handleOpenComposer = (nodeId: TreeNodeId, mode: TreeCardComposerMode) => {
+    const targetNode = nodes.find((candidate) => candidate.id === nodeId);
+    if (targetNode === undefined) return;
     setFocusedNodeId(nodeId);
     setComposerByNodeId((prev) => ({ ...prev, [nodeId]: mode }));
     setPendingComposerRevealNodeId(nodeId);
     if (mode.kind === "edit") {
-      const targetNode = nodes.find((candidate) => candidate.id === nodeId);
-      if (targetNode !== undefined) {
-        setDraftByNodeId((prev) => ({ ...prev, [nodeId]: targetNode.text }));
-      }
+      setDraftByNodeId((prev) => ({ ...prev, [nodeId]: targetNode.text }));
     } else if (composerByNodeId[nodeId]?.kind === "edit") {
       setDraftByNodeId((prev) => ({ ...prev, [nodeId]: "" }));
     }
@@ -1067,6 +1101,47 @@ export function TreeChatPanel(props: {
   const cardWidth = computeResponsiveCardWidth(viewportSize.width);
   const layout = getCachedTreeLayout(nodes, heightsById, cardWidth);
 
+  // Reconcile per-node client state when cards are deleted or all cards are removed.
+  if (snapshot !== null) {
+    if (focusedNodeId !== null && !layout.nodeById.has(focusedNodeId)) {
+      setFocusedNodeId(null);
+    }
+    if (pendingFocusRevealNodeId !== null && !layout.nodeById.has(pendingFocusRevealNodeId)) {
+      setPendingFocusRevealNodeId(null);
+    }
+    if (pendingComposerRevealNodeId !== null && !layout.nodeById.has(pendingComposerRevealNodeId)) {
+      setPendingComposerRevealNodeId(null);
+    }
+    const nextComposers = pruneRecordKeys(composerByNodeId, layout.nodeById);
+    if (nextComposers !== composerByNodeId) {
+      setComposerByNodeId(nextComposers);
+    }
+    const nextDrafts = pruneRecordKeys(draftByNodeId, layout.nodeById);
+    if (nextDrafts !== draftByNodeId) {
+      setDraftByNodeId(nextDrafts);
+    }
+    const nextHeights = pruneRecordKeys(heightsById, layout.nodeById);
+    if (nextHeights !== heightsById) {
+      setHeightsById(nextHeights);
+    }
+    const nextSessionUnseen = pruneSetIds(sessionUnseenIds, layout.nodeById);
+    if (nextSessionUnseen !== sessionUnseenIds) {
+      setSessionUnseenIds(nextSessionUnseen);
+    }
+    const nextOffscreenUnseen = pruneSetIds(offscreenUnseenIds, layout.nodeById);
+    if (nextOffscreenUnseen !== offscreenUnseenIds) {
+      setOffscreenUnseenIds(nextOffscreenUnseen);
+    }
+    if (nodes.length === 0) {
+      if (centered) {
+        setCentered(false);
+      }
+      if (rootComposerOpen) {
+        setRootComposerOpen(false);
+      }
+    }
+  }
+
   // Center initial non-empty tree on its first root at readable scale once viewport has size.
   if (
     snapshot !== null &&
@@ -1091,9 +1166,26 @@ export function TreeChatPanel(props: {
       });
     } else {
       const addedNodes = layout.nodes.filter((placed) => !knownNodes.ids.has(placed.node.id));
-      if (addedNodes.length > 0) {
-        const nextIds = new Set(knownNodes.ids);
-        const nextOrigins = new Map(knownNodes.spawnOrigins);
+      let hasRemoved = false;
+      for (const id of knownNodes.ids) {
+        if (!layout.nodeById.has(id)) {
+          hasRemoved = true;
+          break;
+        }
+      }
+      if (addedNodes.length > 0 || hasRemoved) {
+        const nextIds = new Set<TreeNodeId>();
+        for (const id of knownNodes.ids) {
+          if (layout.nodeById.has(id)) {
+            nextIds.add(id);
+          }
+        }
+        const nextOrigins = new Map<TreeNodeId, { readonly x: number; readonly y: number }>();
+        for (const [id, origin] of knownNodes.spawnOrigins) {
+          if (layout.nodeById.has(id)) {
+            nextOrigins.set(id, origin);
+          }
+        }
         const newlyOffscreen: Array<TreeNodeId> = [];
         for (const placed of addedNodes) {
           nextIds.add(placed.node.id);
@@ -1135,8 +1227,12 @@ export function TreeChatPanel(props: {
           spawnOrigins: nextOrigins,
         });
         if (newlyOffscreen.length > 0) {
-          setOffscreenUnseenIds(addIdsToSet(offscreenUnseenIds, newlyOffscreen));
-          setSessionUnseenIds(addIdsToSet(sessionUnseenIds, newlyOffscreen));
+          setOffscreenUnseenIds((prev) =>
+            addIdsToSet(pruneSetIds(prev, layout.nodeById), newlyOffscreen),
+          );
+          setSessionUnseenIds((prev) =>
+            addIdsToSet(pruneSetIds(prev, layout.nodeById), newlyOffscreen),
+          );
         }
       }
     }

@@ -1,0 +1,271 @@
+import { ThreadId, TreeNodeId } from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  planTreeChatDeletion,
+  resolveEditedParents,
+  type TreeChatGraphNode,
+} from "./treeChatGraph.ts";
+
+const threadId = ThreadId.make("thread-graph-test");
+const id = (value: string) => TreeNodeId.make(value);
+
+function node(
+  nodeId: string,
+  seq: number,
+  parents: ReadonlyArray<string> = [],
+  editedFromId: string | null = null,
+): TreeChatGraphNode {
+  return {
+    id: id(nodeId),
+    seq,
+    parents: parents.map(id),
+    editedFromId: editedFromId === null ? null : id(editedFromId),
+  };
+}
+
+describe("resolveEditedParents", () => {
+  const graph = [
+    node("r1", 1),
+    node("r2", 2),
+    node("a", 3, ["r1"]),
+    node("b", 4, ["a"]),
+    node("c", 5, ["b"]),
+  ];
+
+  it("supports replacing full parents including empty root, adding, removing, and swap via remove+add", () => {
+    expect(
+      resolveEditedParents({
+        threadId,
+        nodeId: id("b"),
+        existingParents: [id("a")],
+        nodes: graph,
+        parentIds: [id("r2"), id("r1"), id("r2")],
+      }),
+    ).toEqual({ ok: true, value: [id("r2"), id("r1")] });
+
+    expect(
+      resolveEditedParents({
+        threadId,
+        nodeId: id("b"),
+        existingParents: [id("a")],
+        nodes: graph,
+        parentIds: [],
+      }),
+    ).toEqual({ ok: true, value: [] });
+
+    expect(
+      resolveEditedParents({
+        threadId,
+        nodeId: id("b"),
+        existingParents: [id("a"), id("r1")],
+        nodes: graph,
+        removeParentIds: [id("a")],
+        addParentIds: [id("r2")],
+      }),
+    ).toEqual({ ok: true, value: [id("r1"), id("r2")] });
+  });
+
+  it("rejects conflicting parent options, self-loops, missing parents, and descendant cycles", () => {
+    expect(
+      resolveEditedParents({
+        threadId,
+        nodeId: id("b"),
+        existingParents: [id("a")],
+        nodes: graph,
+        parentIds: [id("r1")],
+        addParentIds: [id("r2")],
+      }),
+    ).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+
+    expect(
+      resolveEditedParents({
+        threadId,
+        nodeId: id("b"),
+        existingParents: [id("a")],
+        nodes: graph,
+        addParentIds: [id("r2")],
+        removeParentIds: [id("r2")],
+      }),
+    ).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+
+    expect(
+      resolveEditedParents({
+        threadId,
+        nodeId: id("a"),
+        existingParents: [id("r1")],
+        nodes: graph,
+        parentIds: [id("a")],
+      }),
+    ).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+
+    expect(
+      resolveEditedParents({
+        threadId,
+        nodeId: id("a"),
+        existingParents: [id("r1")],
+        nodes: graph,
+        parentIds: [id("c")],
+      }),
+    ).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+
+    expect(
+      resolveEditedParents({
+        threadId,
+        nodeId: id("a"),
+        existingParents: [id("r1")],
+        nodes: graph,
+        addParentIds: [id("missing")],
+      }),
+    ).toMatchObject({ ok: false, error: { code: "not_found" } });
+  });
+});
+
+describe("planTreeChatDeletion", () => {
+  it("splices surviving children through single and multi-hop deleted ancestors without duplicates", () => {
+    const graph = [
+      node("a", 1),
+      node("b", 2, ["a"]),
+      node("c", 3, ["b"]),
+      node("d", 4, ["c"]),
+      node("e", 5, ["a", "b"]),
+    ];
+
+    const plan = planTreeChatDeletion({
+      threadId,
+      targetIds: [id("b"), id("c")],
+      cascade: false,
+      nodes: graph,
+    });
+
+    expect(plan).toEqual({
+      ok: true,
+      value: {
+        deletedIds: [id("b"), id("c")],
+        rewiredNodes: [
+          { id: id("d"), parents: [id("a")], editedFromId: null },
+          { id: id("e"), parents: [id("a")], editedFromId: null },
+        ],
+      },
+    });
+  });
+
+  it("promotes children of deleted roots to root cards and splices multi-parent merge cards in order", () => {
+    const graph = [
+      node("r1", 1),
+      node("r2", 2),
+      node("m", 3, ["r1", "r2"]),
+      node("child", 4, ["m"]),
+      node("rootOnly", 5),
+      node("underRootOnly", 6, ["rootOnly"]),
+    ];
+
+    const plan = planTreeChatDeletion({
+      threadId,
+      targetIds: [id("m"), id("rootOnly")],
+      cascade: false,
+      nodes: graph,
+    });
+
+    expect(plan).toEqual({
+      ok: true,
+      value: {
+        deletedIds: [id("m"), id("rootOnly")],
+        rewiredNodes: [
+          { id: id("child"), parents: [id("r1"), id("r2")], editedFromId: null },
+          { id: id("underRootOnly"), parents: [], editedFromId: null },
+        ],
+      },
+    });
+  });
+
+  it("cascades across exclusive subtrees and internal diamonds while preserving shared merge cards", () => {
+    const graph = [
+      node("r1", 1),
+      node("r2", 2),
+      node("a", 3, ["r1"]),
+      node("a1", 4, ["a"]),
+      node("a2", 5, ["a"]),
+      node("innerDiamond", 6, ["a1", "a2"]),
+      node("b", 7, ["r2"]),
+      node("sharedMerge", 8, ["a", "b"]),
+      node("afterMerge", 9, ["sharedMerge"]),
+    ];
+
+    const plan = planTreeChatDeletion({
+      threadId,
+      targetIds: [id("a")],
+      cascade: true,
+      nodes: graph,
+    });
+
+    expect(plan).toEqual({
+      ok: true,
+      value: {
+        deletedIds: [id("a"), id("a1"), id("a2"), id("innerDiamond")],
+        rewiredNodes: [{ id: id("sharedMerge"), parents: [id("b")], editedFromId: null }],
+      },
+    });
+
+    // Deleting both A and B with cascade removes the merge card and its descendants too.
+    const bothDeleted = planTreeChatDeletion({
+      threadId,
+      targetIds: [id("a"), id("b")],
+      cascade: true,
+      nodes: graph,
+    });
+
+    expect(bothDeleted).toEqual({
+      ok: true,
+      value: {
+        deletedIds: [
+          id("a"),
+          id("a1"),
+          id("a2"),
+          id("innerDiamond"),
+          id("b"),
+          id("sharedMerge"),
+          id("afterMerge"),
+        ],
+        rewiredNodes: [],
+      },
+    });
+  });
+
+  it("clears editedFromId on surviving siblings and rejects empty or missing targets", () => {
+    const graph = [node("r", 1), node("orig", 2, ["r"]), node("sibling", 3, ["r"], "orig")];
+
+    expect(
+      planTreeChatDeletion({
+        threadId,
+        targetIds: [id("orig")],
+        cascade: false,
+        nodes: graph,
+      }),
+    ).toEqual({
+      ok: true,
+      value: {
+        deletedIds: [id("orig")],
+        rewiredNodes: [{ id: id("sibling"), parents: [id("r")], editedFromId: null }],
+      },
+    });
+
+    expect(
+      planTreeChatDeletion({
+        threadId,
+        targetIds: [],
+        cascade: false,
+        nodes: graph,
+      }),
+    ).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+
+    expect(
+      planTreeChatDeletion({
+        threadId,
+        targetIds: [id("orig"), id("missing")],
+        cascade: false,
+        nodes: graph,
+      }),
+    ).toMatchObject({ ok: false, error: { code: "not_found" } });
+  });
+});
