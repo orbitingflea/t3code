@@ -2960,4 +2960,137 @@ describe("TreeChatPanel browser behavior", () => {
       expect(hiddenCards).toHaveLength(0);
     });
   });
+
+  it("keeps the focused inline reply composer above an overlapping lower card with an open composer", async () => {
+    using _scope = useTreeChatTestScope();
+    const upperId = TreeNodeId.make("tc-stack-upper");
+    const lowerId = TreeNodeId.make("tc-stack-lower");
+    setSnapshot({
+      threadId,
+      latestSeq: 2,
+      compactions: [],
+      nodes: [
+        {
+          id: upperId,
+          threadId,
+          parents: [],
+          role: "assistant",
+          text: "Upper card message.",
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-09T01:00:00.000Z",
+          seq: 1,
+          reactions: [],
+        },
+        {
+          id: lowerId,
+          threadId,
+          parents: [upperId],
+          role: "user",
+          text: "Lower card message that sits directly below the upper card's floating composer.\n\nSecond paragraph keeps the lower half of this card uncovered below the upper composer.",
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-09T01:00:05.000Z",
+          seq: 2,
+          reactions: [],
+        },
+      ],
+    });
+
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <div style={{ width: "400px", height: "720px", display: "flex" }}>
+          <TreeChatPanel threadRef={threadRef} visible={true} />
+        </div>
+      </RegistryContext.Provider>,
+    );
+
+    const panelEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-panel"]')!;
+    const upperCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${upperId}"]`)!;
+    const lowerCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${lowerId}"]`)!;
+
+    // Open the lower card's inline composer first, then focus the upper card and open its composer.
+    await userEvent.click(lowerCard.querySelector("article")!);
+    await userEvent.click(lowerCard.querySelector('[data-slot="tree-chat-reply-trigger"]')!);
+    await vi.waitFor(() => {
+      expect(lowerCard.querySelector('[data-slot="tree-chat-inline-composer"]')).not.toBeNull();
+    });
+
+    await userEvent.click(upperCard.querySelector("article")!);
+    await userEvent.click(upperCard.querySelector('[data-slot="tree-chat-reply-trigger"]')!);
+    const upperComposer = await vi.waitFor(() => {
+      const el = upperCard.querySelector<HTMLElement>('[data-slot="tree-chat-inline-composer"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    const upperInput = upperComposer.querySelector<HTMLTextAreaElement>(
+      '[data-slot="tree-chat-composer-input"]',
+    )!;
+    const upperSend = upperComposer.querySelector<HTMLButtonElement>(
+      '[data-slot="tree-chat-composer-submit"]',
+    )!;
+    await userEvent.type(upperInput, "Reply to upper");
+
+    const hitElementAtCenter = (el: HTMLElement): Element | null => {
+      const rect = el.getBoundingClientRect();
+      return document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    };
+
+    // Sanity-check that the upper composer's Send button actually overlaps the lower card box.
+    const sendRect = upperSend.getBoundingClientRect();
+    const lowerArticleRect = lowerCard.querySelector("article")!.getBoundingClientRect();
+    expect(sendRect.bottom).toBeGreaterThan(lowerArticleRect.top);
+
+    // 1. Focused upper card's composer must paint and hit-test above the unfocused lower card.
+    expect(upperCard.dataset.focused).toBe("true");
+    expect(lowerCard.dataset.focused).toBe("false");
+    expect(upperComposer.contains(hitElementAtCenter(upperSend))).toBe(true);
+
+    // 2. Focusing the lower card brings it on top; clicking back into the upper composer's visible
+    //    textarea re-focuses the upper card so its Send button is uncovered and clickable.
+    const upperComposerRect = upperComposer.getBoundingClientRect();
+    expect(lowerArticleRect.bottom).toBeGreaterThan(upperComposerRect.bottom + 8);
+    await userEvent.click(lowerCard.querySelector("article")!, {
+      position: { x: 24, y: Math.floor(lowerArticleRect.height - 12) },
+    });
+    expect(lowerCard.dataset.focused).toBe("true");
+    expect(upperCard.dataset.focused).toBe("false");
+    expect(lowerCard.contains(hitElementAtCenter(upperSend))).toBe(true);
+
+    await userEvent.click(upperInput, { position: { x: 24, y: 8 } });
+    expect(upperCard.dataset.focused).toBe("true");
+    expect(lowerCard.dataset.focused).toBe("false");
+    expect(upperComposer.contains(hitElementAtCenter(upperSend))).toBe(true);
+
+    // Submitting via real click succeeds rather than clicking through to the lower card.
+    await userEvent.click(upperSend);
+    await vi.waitFor(() => {
+      expect(mockState.posted).toHaveLength(1);
+    });
+    expect(mockState.posted[0]?.parentIds).toEqual([upperId]);
+    expect(mockState.posted[0]?.text).toBe("Reply to upper");
+
+    // 3. With the lower composer closed and no card focused, an open upper composer still floats
+    //    above the unfocused idle lower card.
+    const lowerCancel = [...lowerCard.querySelectorAll<HTMLButtonElement>("button")].find(
+      (btn) => btn.textContent?.trim() === "Cancel",
+    )!;
+    await userEvent.click(lowerCancel);
+    expect(lowerCard.querySelector('[data-slot="tree-chat-inline-composer"]')).toBeNull();
+
+    await userEvent.click(upperCard.querySelector("article")!);
+    await userEvent.click(upperCard.querySelector('[data-slot="tree-chat-reply-trigger"]')!);
+    const reopenedComposer = upperCard.querySelector<HTMLElement>(
+      '[data-slot="tree-chat-inline-composer"]',
+    )!;
+    const reopenedSend = reopenedComposer.querySelector<HTMLButtonElement>(
+      '[data-slot="tree-chat-composer-submit"]',
+    )!;
+    await userEvent.click(panelEl, { position: { x: 10, y: 10 } });
+    expect(upperCard.dataset.focused).toBe("false");
+    expect(lowerCard.dataset.focused).toBe("false");
+    expect(reopenedComposer.contains(hitElementAtCenter(reopenedSend))).toBe(true);
+  });
 });

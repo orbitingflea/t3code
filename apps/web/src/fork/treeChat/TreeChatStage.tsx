@@ -88,7 +88,10 @@ interface TreeChatStageContentProps {
   readonly composerByNodeId: Readonly<Record<string, TreeCardComposerMode>>;
   readonly draftByNodeId: Readonly<Record<string, string>>;
   readonly assistantAvatar: TreeChatAssistantAvatarInfo;
-  readonly onFocus: (nodeId: TreeNodeId) => void;
+  readonly onFocus: (
+    nodeId: TreeNodeId,
+    options?: { readonly reveal?: "article" | "composer" | "none" },
+  ) => void;
   readonly onOpenComposer: (nodeId: TreeNodeId, mode: TreeCardComposerMode) => void;
   readonly onClearQuote: (nodeId: TreeNodeId) => void;
   readonly onDraftChange: (nodeId: TreeNodeId, draft: string) => void;
