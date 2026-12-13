@@ -22,6 +22,7 @@ import * as ServerConfig from "../config.ts";
 import { readAgentScopeMemoryPolicy } from "../fork/agentScopeMemoryLimits.ts";
 import { prepareAgentParentSliceProperties } from "../fork/agentScopeTasksMax.ts";
 import { reapAgentScope } from "../fork/antigravityForegroundIdle/reapAgentScope.ts";
+import { applyBashLimits, makeJobExitReason } from "../fork/backgroundJobs/BashScope.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
 import { windowsKillJob } from "./windowsJob.ts";
@@ -567,6 +568,7 @@ export const make = Effect.gen(function* () {
       env,
       survivesRestart,
       shared,
+      limits,
     }) {
       const resolved = yield* resolve(command, env ?? hostEnvironment);
       if (resolved === null) return { command, args };
@@ -596,12 +598,14 @@ export const make = Effect.gen(function* () {
           ...(owned ? [] : ["--collect"]),
         ],
       };
+      const launchScope = applyBashLimits(systemdScope, limits, scope.supportsOomPolicy);
       return {
-        ...agentScopeCommand({ command: anchor(resolved), args, scope: systemdScope, shell }),
-        unit,
+        ...agentScopeCommand({ command: anchor(resolved), args, scope: launchScope, shell }),
+        unit: launchScope?.unit,
       };
     }),
     oomKilled,
+    exitReason: makeJobExitReason({ systemd, readScope, classifyScope, forget }),
     stop,
     reapScope,
     hold: () => Effect.void,

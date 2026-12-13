@@ -57,6 +57,7 @@ import {
 } from "../telemetry/ProviderDimensions.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import { customizeAdvertisedTool } from "../fork/threadSend/fyiForwarder.ts";
+import { makeBashTrial } from "../fork/agyBashTrial/BashTrial.ts";
 import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -324,6 +325,7 @@ const withLinkLabel = (
 const FORGE_LOOKUP_WAIT = Duration.seconds(1);
 
 const makeMcpAuthMiddleware = Effect.gen(function* () {
+  const bashTrial = yield* makeBashTrial;
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
   const clients = yield* Effect.serviceOption(McpClientAuthenticator);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -441,6 +443,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
     return {
       ...limited,
+      ...((yield* bashTrial(limited)) ? { bashTrial: true } : {}),
       linkedEnvironments: linksDisabled === undefined,
       agentFeedback,
       workflows,

@@ -1,6 +1,8 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
+export type AgentScopeExitReason = "oom-kill" | "timeout";
+
 export interface AgentScopeShape {
   readonly wrap: (input: {
     readonly command: string;
@@ -15,7 +17,12 @@ export interface AgentScopeShape {
      * Falls back to ordinary scope behavior on older systemd.
      */
     readonly shared?: boolean | undefined;
+    readonly limits?: { readonly timeoutSeconds: number; readonly memoryMiB: number } | undefined;
   }) => Effect.Effect<AgentScopeCommand>;
+  readonly exitReason?: (
+    unit: string,
+    clear: boolean,
+  ) => Effect.Effect<AgentScopeExitReason | undefined>;
   readonly oomKilled: (threadId: string) => Effect.Effect<boolean>;
   /**
    * Reaps processes left after the owning agent exits, including setsid
