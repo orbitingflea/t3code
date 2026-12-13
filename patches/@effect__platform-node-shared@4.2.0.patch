@@ -96,14 +96,48 @@ index 3f8f1f1d151de7f87f23afebe74ca017d13e2fe9..4ecce2093977538686d806b58412aa53
    if (globalThis.process.platform === "win32") {
      return yield* Effect.fail(PlatformError.systemError({
 diff --git a/dist/internal/proxyProcess.js b/dist/internal/proxyProcess.js
-index aa481514522573c3d707c362e8bce49ac43af1fa..e20e49e4cdd26feefe52a28bc5e293a5bb259ebb 100644
+index aa481514522573c3d707c362e8bce49ac43af1fa..73124907bcd3ec5caf17ba3aa111337e92b60a6f 100644
 --- a/dist/internal/proxyProcess.js
 +++ b/dist/internal/proxyProcess.js
-@@ -168,11 +168,16 @@ class Proxy {
+@@ -72,12 +72,14 @@ export class ProxiedProcess extends EventEmitter {
+     if (!this.referenced && !this.done) {
+       this.referenced = true;
+       this.proxy.ref();
++      this.proxy.setReferenced(this.id, true);
+     }
+   }
+   unref() {
+     if (this.referenced) {
+       this.referenced = false;
+       this.proxy.unref();
++      if (!this.done) this.proxy.setReferenced(this.id, false);
+     }
+   }
+   attach(fd, socket) {
+@@ -132,8 +134,8 @@ export class ProxiedProcess extends EventEmitter {
+     if (this.pendingExit !== undefined) this.onExit(...this.pendingExit);
+   }
+   finish() {
+-    this.unref();
+     this.done = true;
++    this.unref();
+     this.proxy.release(this.id);
+   }
+ }
+@@ -141,6 +143,7 @@ export class ProxiedProcess extends EventEmitter {
+ const noOwner = {
+   ref() {},
+   unref() {},
++  setReferenced() {},
+   release() {}
+ };
+ // Commands run with the credentials of the proxy process, which are fixed when
+@@ -168,11 +171,17 @@ class Proxy {
    child;
    // Bounds the wait for `Ready`, and for the reply to each sent request
    timers = /*#__PURE__*/new Map();
 +  heard = 0;
++  supportsRef = false;
 +  // Spawns failed for a late reply, whose command is killed if it starts after all
 +  abandoned = /*#__PURE__*/new Set();
 +  socketPath;
@@ -116,7 +150,7 @@ index aa481514522573c3d707c362e8bce49ac43af1fa..e20e49e4cdd26feefe52a28bc5e293a5
        if (Buffer.byteLength(socketPath) > maxSocketPathLength) {
          throw new Error(`The proxy process socket path ${socketPath} exceeds ${maxSocketPathLength} bytes; set TMPDIR to a shorter directory`);
        }
-@@ -190,7 +195,7 @@ class Proxy {
+@@ -190,7 +199,7 @@ class Proxy {
        }
        this.child = NodeChildProcess.spawn(options.executable ?? globalThis.process.execPath, options.args ?? ["--input-type=module", "-e", source], {
          env,
@@ -125,7 +159,31 @@ index aa481514522573c3d707c362e8bce49ac43af1fa..e20e49e4cdd26feefe52a28bc5e293a5
          windowsHide: true
        });
        this.pid = this.child.pid;
-@@ -299,26 +304,50 @@ class Proxy {
+@@ -265,6 +274,14 @@ class Proxy {
+     this.refs--;
+     this.updateRef();
+   }
++  setReferenced(id, referenced) {
++    if (this.ready && this.supportsRef) {
++      this.send({
++        _tag: referenced ? "Ref" : "Unref",
++        id
++      });
++    }
++  }
+   /**
+    * Disconnects from the proxy process, which exits once its commands have
+    * exited. Waits for that unless an unreferenced command may outlive it.
+@@ -277,7 +294,7 @@ class Proxy {
+       return resume(Effect.void);
+     }
+     // Each referenced command holds one reference
+-    const wait = this.refs === this.commands.size;
++    const wait = this.supportsRef || this.refs === this.commands.size;
+     if (wait) {
+       child.ref();
+       child.once("exit", () => resume(Effect.void));
+@@ -299,26 +316,50 @@ class Proxy {
    }
    startTimer(key) {
      const millis = this.options.responseTimeoutMillis;
@@ -190,12 +248,13 @@ index aa481514522573c3d707c362e8bce49ac43af1fa..e20e49e4cdd26feefe52a28bc5e293a5
      this.closeServer();
    }
    updateRef() {
-@@ -331,9 +360,19 @@ class Proxy {
+@@ -331,9 +372,19 @@ class Proxy {
      }
    }
    receive(message) {
+-    if (message._tag === "Ready") return this.onReady();
 +    this.heard++;
-     if (message._tag === "Ready") return this.onReady();
++    if (message._tag === "Ready") return this.onReady(message.supportsRef);
      const command = this.commands.get(message.id);
 -    if (command === undefined) return;
 +    if (command === undefined) {
@@ -211,7 +270,19 @@ index aa481514522573c3d707c362e8bce49ac43af1fa..e20e49e4cdd26feefe52a28bc5e293a5
      switch (message._tag) {
        case "Spawned":
          this.stopTimer(message.id);
-@@ -439,9 +478,11 @@ export const make = options => {
+@@ -345,9 +396,10 @@ class Proxy {
+         return command.onError(deserializeError(message.error));
+     }
+   }
+-  onReady() {
++  onReady(supportsRef) {
+     if (this.ready || this.exited) return;
+     this.ready = true;
++    this.supportsRef = supportsRef === true;
+     this.stopTimer("ready");
+     this.unref();
+     Deferred.doneUnsafe(this.started, Exit.void);
+@@ -439,9 +491,11 @@ export const make = options => {
    const get = () => {
      if (current.exited) {
        current = new Proxy(options);
