@@ -687,6 +687,144 @@ describe("TreeChatPanel browser behavior", () => {
     expect(mockState.posted[0]?.quote?.length).toBeLessThanOrEqual(TREE_CHAT_MAX_QUOTE_LENGTH);
   });
 
+  it("shows quote-reply on triple-click of single/last paragraphs and drags past card bottom without selecting action chrome", async () => {
+    using _scope = useTreeChatTestScope();
+    const rootId = TreeNodeId.make("tc-triple-root");
+    const childId = TreeNodeId.make("tc-triple-child");
+    const singleParagraph = "Single paragraph user message for triple-click quote.";
+    const lastParagraph = "Final paragraph right above the action bar.";
+    setSnapshot({
+      threadId,
+      latestSeq: 2,
+      compactions: [],
+      nodes: [
+        {
+          id: rootId,
+          threadId,
+          parents: [],
+          role: "user",
+          text: singleParagraph,
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-09T01:00:00.000Z",
+          seq: 1,
+          reactions: [],
+        },
+        {
+          id: childId,
+          threadId,
+          parents: [rootId],
+          role: "assistant",
+          text: `First paragraph inside assistant card.\n\n${lastParagraph}`,
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-09T01:00:10.000Z",
+          seq: 2,
+          reactions: [],
+        },
+      ],
+    });
+
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <div style={{ width: "900px", height: "640px", display: "flex" }}>
+          <TreeChatPanel threadRef={threadRef} visible={true} />
+        </div>
+      </RegistryContext.Provider>,
+    );
+
+    const rootCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${rootId}"]`)!;
+    const childCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${childId}"]`)!;
+
+    // 1. Triple-click the only paragraph of an unfocused single-paragraph user card.
+    const rootP = rootCard.querySelector<HTMLElement>('[data-slot="tree-chat-card-body"] p')!;
+    window.getSelection()?.removeAllRanges();
+    await userEvent.tripleClick(rootP, { position: { x: 40, y: 8 } });
+
+    const rootQuoteBtn = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLButtonElement>('[data-slot="tree-chat-quote-action"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    await userEvent.click(rootQuoteBtn);
+    const rootComposer = rootCard.querySelector<HTMLElement>(
+      '[data-slot="tree-chat-inline-composer"]',
+    )!;
+    expect(rootComposer.textContent).toContain(singleParagraph);
+    expect(rootComposer.textContent).not.toContain("Reply\n");
+    await userEvent.keyboard("{Escape}");
+
+    // 2. Focus the multi-paragraph assistant card and triple-click its final paragraph.
+    await userEvent.click(childCard);
+    expect(childCard.getAttribute("data-focused")).toBe("true");
+    const childParagraphs = childCard.querySelectorAll<HTMLElement>(
+      '[data-slot="tree-chat-card-body"] p',
+    );
+    const childLastP = childParagraphs[childParagraphs.length - 1]!;
+    window.getSelection()?.removeAllRanges();
+    await userEvent.tripleClick(childLastP, { position: { x: 40, y: 8 } });
+
+    const lastQuoteBtn = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLButtonElement>('[data-slot="tree-chat-quote-action"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    await userEvent.click(lastQuoteBtn);
+    const childComposer = childCard.querySelector<HTMLElement>(
+      '[data-slot="tree-chat-inline-composer"]',
+    )!;
+    expect(childComposer.textContent).toContain(lastParagraph);
+    await userEvent.keyboard("{Escape}");
+
+    // 3. Drag from the last paragraph past the body bottom into the focused action bar.
+    const pRect = childLastP.getBoundingClientRect();
+    const articleRect = childCard.querySelector("article")!.getBoundingClientRect();
+    const startCoords = { x: Math.round(pRect.left + 12), y: Math.round(pRect.top + 8) };
+    const endCoords = { x: Math.round(pRect.right - 8), y: Math.round(articleRect.bottom - 4) };
+    window.getSelection()?.removeAllRanges();
+    await userEvent.pointer([{ coords: startCoords }, { keys: "[MouseLeft>]" }]);
+    try {
+      await userEvent.pointer({
+        coords: { x: Math.round((startCoords.x + endCoords.x) / 2), y: startCoords.y },
+      });
+      await userEvent.pointer({ coords: endCoords });
+    } finally {
+      await userEvent.pointer({ keys: "[/MouseLeft]" });
+    }
+
+    const draggedSelection = window.getSelection()?.toString() ?? "";
+    expect(draggedSelection).toContain("paragraph right above");
+    expect(draggedSelection).not.toContain("Reply");
+    expect(draggedSelection).not.toContain("React");
+
+    const dragQuoteBtn = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLButtonElement>('[data-slot="tree-chat-quote-action"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    await userEvent.click(dragQuoteBtn);
+    const dragComposer = childCard.querySelector<HTMLElement>(
+      '[data-slot="tree-chat-inline-composer"]',
+    )!;
+    expect(dragComposer.textContent).toContain("paragraph right above");
+    expect(dragComposer.textContent).not.toContain("React");
+    await userEvent.keyboard("{Escape}");
+
+    // 4. A real cross-card selection spanning two card bodies must not show quote-reply.
+    await act(async () => {
+      const range = document.createRange();
+      range.setStart(rootP.firstChild!, 0);
+      range.setEnd(childLastP.firstChild!, 10);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      childCard.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    });
+    expect(document.querySelector('[data-slot="tree-chat-quote-action"]')).toBeNull();
+  });
+
   it("zooms around cursor on plain and Ctrl/Cmd wheel, yields to scrollable descendants, and ignores NaN deltas", async () => {
     using _scope = useTreeChatTestScope();
     const rootId = TreeNodeId.make("tc-wheel-root");
