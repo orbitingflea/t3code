@@ -6,6 +6,8 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  TREE_CHAT_EDIT_TOOL_NAME,
+  TREE_CHAT_REACT_TOOL_NAME,
   TREE_CHAT_READ_TOOL_NAME,
   TREE_CHAT_REPLY_TOOL_NAME,
 } from "@t3tools/contracts";
@@ -106,33 +108,34 @@ function makeToolkitLayer(enabled: boolean) {
   );
 }
 
-it.effect(
-  "hides tree_chat_reply and tree_chat_read via EnabledWhen when T3CODE_TREE_CHAT_PANEL is off",
-  () =>
-    withTreeChatEnv(
-      undefined,
-      Effect.gen(function* () {
-        const mcp = yield* McpServer.McpServer;
-        const treeTools = mcp.tools.filter(
-          ({ tool }) =>
-            tool.name === TREE_CHAT_REPLY_TOOL_NAME || tool.name === TREE_CHAT_READ_TOOL_NAME,
-        );
-        expect(treeTools).toHaveLength(2);
-        for (const entry of treeTools) {
-          const enabledWhen = Context.getOrUndefined(entry.annotations, McpSchema.EnabledWhen);
-          expect(enabledWhen).toBe(treeChatThreadsOnly);
-          expect(
-            yield* Effect.sync(() =>
-              enabledWhen!({
-                protocolVersion: "2025-06-18",
-                capabilities: {},
-                clientInfo: { name: "test", version: "1.0.0" },
-              }),
-            ).pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, threadScope)),
-          ).toBe(false);
-        }
-      }),
-    ).pipe(Effect.provide(makeToolkitLayer(false))),
+it.effect("hides all four Tree Chat tools via EnabledWhen when T3CODE_TREE_CHAT_PANEL is off", () =>
+  withTreeChatEnv(
+    undefined,
+    Effect.gen(function* () {
+      const mcp = yield* McpServer.McpServer;
+      const treeTools = mcp.tools.filter(
+        ({ tool }) =>
+          tool.name === TREE_CHAT_REPLY_TOOL_NAME ||
+          tool.name === TREE_CHAT_READ_TOOL_NAME ||
+          tool.name === TREE_CHAT_REACT_TOOL_NAME ||
+          tool.name === TREE_CHAT_EDIT_TOOL_NAME,
+      );
+      expect(treeTools).toHaveLength(4);
+      for (const entry of treeTools) {
+        const enabledWhen = Context.getOrUndefined(entry.annotations, McpSchema.EnabledWhen);
+        expect(enabledWhen).toBe(treeChatThreadsOnly);
+        expect(
+          yield* Effect.sync(() =>
+            enabledWhen!({
+              protocolVersion: "2025-06-18",
+              capabilities: {},
+              clientInfo: { name: "test", version: "1.0.0" },
+            }),
+          ).pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, threadScope)),
+        ).toBe(false);
+      }
+    }),
+  ).pipe(Effect.provide(makeToolkitLayer(false))),
 );
 
 it.effect(
@@ -193,6 +196,54 @@ it.effect(
           nodes: ReadonlyArray<{ id: string }>;
         };
         expect(focusData.nodes.map((node) => node.id)).toEqual([rootData.id, child1Data.id]);
+
+        // React to a card (default active=true) and remove reaction (active=false).
+        const reactAdd = yield* call(TREE_CHAT_REACT_TOOL_NAME, {
+          nodeId: rootData.id,
+          emoji: "👍",
+        });
+        expect(reactAdd.isError, JSON.stringify(reactAdd)).not.toBe(true);
+        const reactAddData = reactAdd.structuredContent as {
+          ok: true;
+          id: string;
+          reactions: ReadonlyArray<{ actor: string; emoji: string }>;
+        };
+        expect(reactAddData.reactions).toEqual([
+          expect.objectContaining({ actor: "assistant", emoji: "👍" }),
+        ]);
+
+        const reactRemove = yield* call(TREE_CHAT_REACT_TOOL_NAME, {
+          nodeId: rootData.id,
+          emoji: "👍",
+          active: false,
+        });
+        expect(reactRemove.isError, JSON.stringify(reactRemove)).not.toBe(true);
+        const reactRemoveData = reactRemove.structuredContent as {
+          ok: true;
+          reactions: ReadonlyArray<{ actor: string; emoji: string }>;
+        };
+        expect(reactRemoveData.reactions).toEqual([]);
+
+        // Edit an assistant card in place with updated text and an additional parent link.
+        const editRes = yield* call(TREE_CHAT_EDIT_TOOL_NAME, {
+          nodeId: child2Data.id,
+          text: "Option 2 (consolidated): Stream live updates via PubSub",
+          addParentIds: [child1Data.id],
+        });
+        expect(editRes.isError, JSON.stringify(editRes)).not.toBe(true);
+        const editData = editRes.structuredContent as {
+          ok: true;
+          id: string;
+          parents: ReadonlyArray<string>;
+        };
+        expect(editData.parents).toEqual([rootData.id, child1Data.id]);
+
+        // Reject cyclic parent link cleanly.
+        const cycleRes = yield* call(TREE_CHAT_EDIT_TOOL_NAME, {
+          nodeId: rootData.id,
+          addParentIds: [child2Data.id],
+        });
+        expect(cycleRes.isError).toBe(true);
       }),
     ).pipe(Effect.provide(makeToolkitLayer(true))),
 );

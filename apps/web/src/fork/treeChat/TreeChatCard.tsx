@@ -1,4 +1,9 @@
-import type { ProviderDriverKind, TreeChatNode, TreeNodeId } from "@t3tools/contracts";
+import type {
+  ProviderDriverKind,
+  TreeChatNode,
+  TreeChatReactionEmoji,
+  TreeNodeId,
+} from "@t3tools/contracts";
 import {
   BotIcon,
   ChevronDown,
@@ -23,6 +28,7 @@ import { Button } from "../../components/ui/button";
 import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import { TreeChatMarkdown } from "./TreeChatMarkdown";
+import { TreeChatReactionBar, TreeChatReactionPicker } from "./TreeChatReactions";
 
 const TREE_CARD_COLLAPSED_MAX_HEIGHT = 320;
 const TREE_CARD_COLLAPSE_THRESHOLD = 360;
@@ -78,6 +84,8 @@ export interface TreeChatCardProps {
   readonly focused: boolean;
   readonly compacted: boolean;
   readonly unseen: boolean;
+  readonly resolved: boolean;
+  readonly dimResolved: boolean;
   readonly panCursorActive?: boolean | undefined;
   readonly composer: TreeCardComposerMode | null;
   readonly draft: string;
@@ -91,8 +99,16 @@ export interface TreeChatCardProps {
     readonly parentIds: ReadonlyArray<TreeNodeId>;
     readonly text: string;
     readonly quote: string | null;
-    readonly editedFromId: TreeNodeId | null;
   }) => Promise<boolean>;
+  readonly onSubmitEdit: (input: {
+    readonly nodeId: TreeNodeId;
+    readonly text: string;
+  }) => Promise<boolean>;
+  readonly onToggleReaction: (
+    nodeId: TreeNodeId,
+    emoji: TreeChatReactionEmoji,
+    active: boolean,
+  ) => void;
   readonly onHeightChange: (nodeId: TreeNodeId, height: number) => void;
 }
 
@@ -159,8 +175,13 @@ export function TreeChatCard(props: TreeChatCardProps) {
   const [expandedScrollable, setExpandedScrollable] = useState(false);
   const [expandedFadeBottom, setExpandedFadeBottom] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
 
   const composerKind = composer?.kind ?? null;
+  const showActions = focused || composer !== null;
+  if (!showActions && pickerOpen) {
+    setPickerOpen(false);
+  }
 
   // Trigger a brief glide from parent coordinates to target slot for newly spawned cards only.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- one-shot animation frame to transition newly spawned cards from parent origin into computed layout slot
@@ -272,16 +293,33 @@ export function TreeChatCard(props: TreeChatCardProps) {
   const handleSubmit = () => {
     const trimmed = draft.trim();
     if (trimmed.length === 0 || composer === null || submitting) return;
-    const parentIds = composer.kind === "edit" ? node.parents : [node.id];
-    const quote = composer.kind === "reply" ? composer.quote : null;
-    const editedFromId = composer.kind === "edit" ? node.id : null;
+    if (composer.kind === "edit") {
+      if (trimmed === node.text.trim()) {
+        props.onDraftChange(node.id, "");
+        closeComposerAndBlur();
+        return;
+      }
+      setSubmitting(true);
+      void props
+        .onSubmitEdit({
+          nodeId: node.id,
+          text: trimmed,
+        })
+        .then((succeeded) => {
+          setSubmitting(false);
+          if (succeeded) {
+            props.onDraftChange(node.id, "");
+            closeComposerAndBlur();
+          }
+        });
+      return;
+    }
     setSubmitting(true);
     void props
       .onSubmitReply({
-        parentIds,
+        parentIds: [node.id],
         text: trimmed,
-        quote,
-        editedFromId,
+        quote: composer.quote,
       })
       .then((succeeded) => {
         setSubmitting(false);
@@ -310,7 +348,8 @@ export function TreeChatCard(props: TreeChatCardProps) {
   const renderX = spawning && props.spawnOrigin ? props.spawnOrigin.x : props.x;
   const renderY = spawning && props.spawnOrigin ? props.spawnOrigin.y : props.y;
   const clamped = !focused && overflows;
-  const showActions = focused || composer !== null;
+  const dimmed =
+    props.dimResolved && props.resolved && !focused && composer === null && !pickerOpen;
   const bodyFadeMask = clamped
     ? TREE_CARD_COLLAPSED_FADE_MASK
     : focused && expandedFadeBottom
@@ -328,6 +367,8 @@ export function TreeChatCard(props: TreeChatCardProps) {
       data-clamped={clamped ? "true" : "false"}
       data-compacted={props.compacted ? "true" : "false"}
       data-unseen={props.unseen ? "true" : "false"}
+      data-resolved={props.resolved ? "true" : "false"}
+      data-dimmed={dimmed ? "true" : "false"}
       data-entering={entering ? "true" : "false"}
       style={{
         width: `${props.width}px`,
@@ -420,6 +461,12 @@ export function TreeChatCard(props: TreeChatCardProps) {
           </div>
         ) : null}
 
+        <TreeChatReactionBar
+          nodeId={node.id}
+          reactions={node.reactions}
+          onToggleReaction={props.onToggleReaction}
+        />
+
         {showActions ? (
           <div className="mt-2 flex items-center justify-start gap-1">
             <Button
@@ -456,6 +503,13 @@ export function TreeChatCard(props: TreeChatCardProps) {
                 <span>Edit</span>
               </Button>
             ) : null}
+            <TreeChatReactionPicker
+              nodeId={node.id}
+              reactions={node.reactions}
+              open={pickerOpen}
+              onOpenChange={setPickerOpen}
+              onToggleReaction={props.onToggleReaction}
+            />
           </div>
         ) : null}
       </article>

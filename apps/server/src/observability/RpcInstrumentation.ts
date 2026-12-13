@@ -294,6 +294,8 @@ const RPC_AGGREGATES = {
   [ANYTASK_WS_METHODS.readTask]: "anytask",
   [TREE_CHAT_WS_METHODS.getTree]: "treeChat",
   [TREE_CHAT_WS_METHODS.postUserNode]: "treeChat",
+  [TREE_CHAT_WS_METHODS.editUserNode]: "treeChat",
+  [TREE_CHAT_WS_METHODS.setReaction]: "treeChat",
   [TREE_CHAT_WS_METHODS.subscribe]: "treeChat",
   [HOST_MONITOR_WS_METHODS.getSnapshot]: "hostMonitor",
   [WS_METHODS.subscribeServerConfig]: "server",

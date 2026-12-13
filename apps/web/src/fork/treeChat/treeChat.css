@@ -4,6 +4,23 @@
     opacity 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+[data-slot="tree-chat-card"] > article {
+  transition:
+    opacity 180ms ease,
+    color 150ms ease,
+    background-color 150ms ease,
+    border-color 150ms ease;
+}
+
+[data-slot="tree-chat-card"][data-dimmed="true"] > article {
+  opacity: 0.32;
+}
+
+[data-slot="tree-chat-card"][data-dimmed="true"]:hover > article,
+[data-slot="tree-chat-card"][data-dimmed="true"]:focus-within > article {
+  opacity: 1;
+}
+
 [data-slot="tree-chat-stage"][data-animate-pan="true"] {
   transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -54,6 +71,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   [data-slot="tree-chat-card"][data-entering="true"],
+  [data-slot="tree-chat-card"] > article,
   [data-slot="tree-chat-stage"][data-animate-pan="true"],
   [data-slot="tree-chat-edge"] {
     transition: none;

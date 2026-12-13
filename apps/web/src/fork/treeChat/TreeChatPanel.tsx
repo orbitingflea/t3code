@@ -1,9 +1,23 @@
 import "./treeChat.css";
 
 import { useAtomValue } from "@effect/atom-react";
-import type { ScopedThreadRef, TreeChatNode, TreeNodeId } from "@t3tools/contracts";
+import type {
+  ScopedThreadRef,
+  TreeChatNode,
+  TreeChatReactionEmoji,
+  TreeNodeId,
+} from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { LocateFixed, Plus, Scan, SendHorizontal } from "lucide-react";
+import {
+  Eye,
+  EyeOff,
+  LocateFixed,
+  Plus,
+  Scan,
+  SendHorizontal,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
@@ -31,7 +45,12 @@ import {
 } from "./TreeChatCard";
 import { clampTreeChatQuote, TreeChatSelectionToolbar } from "./TreeChatSelectionToolbar";
 import { useTreeChatPanelStatus } from "./treeChatCapability";
-import { postTreeChatUserNode, useTreeChatSnapshot } from "./treeChatState";
+import {
+  editTreeChatUserNode,
+  postTreeChatUserNode,
+  setTreeChatReaction,
+  useTreeChatSnapshot,
+} from "./treeChatState";
 import {
   getUnseenAssistantNodeIds,
   isTreeCardVisibleInViewport,
@@ -47,6 +66,8 @@ import { computeTreeLayout, TREE_CARD_WIDTH, type TreeLayoutResult } from "./tre
 
 const MIN_ZOOM = 0.2;
 const MAX_ZOOM = 1.85;
+const ZOOM_STOPS = [0.2, 0.25, 0.35, 0.5, 0.65, 0.8, 1, 1.15, 1.35, 1.6, 1.85] as const;
+const ZOOM_EPSILON = 0.005;
 const VIEWPORT_MARGIN = 36;
 const VIEWPORT_BOTTOM_CLEARANCE = 64;
 const MIN_RESPONSIVE_CARD_WIDTH = 296;
@@ -83,6 +104,20 @@ const EMPTY_KNOWN_NODES: KnownNodesState = {
 function clampZoom(value: number): number {
   if (!Number.isFinite(value)) return 1;
   return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value));
+}
+
+function stepZoom(currentZoom: number, direction: "in" | "out"): number {
+  if (direction === "in") {
+    for (const stop of ZOOM_STOPS) {
+      if (stop > currentZoom + ZOOM_EPSILON) return stop;
+    }
+    return MAX_ZOOM;
+  }
+  for (let index = ZOOM_STOPS.length - 1; index >= 0; index -= 1) {
+    const stop = ZOOM_STOPS[index]!;
+    if (stop < currentZoom - ZOOM_EPSILON) return stop;
+  }
+  return MIN_ZOOM;
 }
 
 function omitRecordKey<T>(
@@ -410,6 +445,7 @@ export function TreeChatPanel(props: {
   );
   const [rootComposerOpen, setRootComposerOpen] = useState(initialView.rootComposerOpen);
   const [rootDraft, setRootDraft] = useState(initialView.rootDraft);
+  const [hideResolved, setHideResolved] = useState(initialView.hideResolved);
   const [rootSubmitting, setRootSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [pendingUserFocusId, setPendingUserFocusId] = useState<TreeNodeId | null>(null);
@@ -441,6 +477,7 @@ export function TreeChatPanel(props: {
     setDraftByNodeId(nextView.draftByNodeId);
     setRootComposerOpen(nextView.rootComposerOpen);
     setRootDraft(nextView.rootDraft);
+    setHideResolved(nextView.hideResolved);
     setRootSubmitting(false);
     setErrorMessage(null);
     setPendingUserFocusId(null);
@@ -637,6 +674,7 @@ export function TreeChatPanel(props: {
       draftByNodeId,
       rootComposerOpen,
       rootDraft,
+      hideResolved,
     });
   }, [
     threadScopeKey,
@@ -647,6 +685,7 @@ export function TreeChatPanel(props: {
     draftByNodeId,
     rootComposerOpen,
     rootDraft,
+    hideResolved,
   ]);
 
   // Observe viewport size changes (including 0x0 CSS-collapsed shell expansion).
@@ -976,7 +1015,6 @@ export function TreeChatPanel(props: {
     readonly parentIds: ReadonlyArray<TreeNodeId>;
     readonly text: string;
     readonly quote: string | null;
-    readonly editedFromId: TreeNodeId | null;
   }): Promise<boolean> => {
     const submitScopeKey = threadScopeKey;
     const interactionVersionAtSubmit = cameraInteractionVersionRef.current;
@@ -988,7 +1026,6 @@ export function TreeChatPanel(props: {
       parentIds: [...input.parentIds],
       text: input.text,
       ...(clampedQuote === null || clampedQuote.length === 0 ? {} : { quote: clampedQuote }),
-      ...(input.editedFromId === null ? {} : { editedFromId: input.editedFromId }),
       clientRequestId,
     });
     if (activeScopeRef.current !== submitScopeKey) {
@@ -1012,6 +1049,56 @@ export function TreeChatPanel(props: {
     return false;
   };
 
+  const handleSubmitEdit = async (input: {
+    readonly nodeId: TreeNodeId;
+    readonly text: string;
+  }): Promise<boolean> => {
+    const submitScopeKey = threadScopeKey;
+    setErrorMessage(null);
+    const outcome = await editTreeChatUserNode(threadRef.environmentId, {
+      threadId: threadRef.threadId,
+      nodeId: input.nodeId,
+      text: input.text,
+      clientRequestId: randomUUID(),
+    });
+    if (activeScopeRef.current !== submitScopeKey) {
+      return outcome._tag === "Success";
+    }
+    if (outcome._tag === "Success") {
+      return true;
+    }
+    if (outcome._tag === "Failure") {
+      const detail = extractFailureMessage(outcome.cause);
+      if (detail.startsWith("Saved card ")) {
+        setErrorMessage("Edit saved, but the assistant could not be notified.");
+        return true;
+      }
+      setErrorMessage("Could not save edit.");
+      return false;
+    }
+    return false;
+  };
+
+  const handleToggleReaction = (
+    nodeId: TreeNodeId,
+    emoji: TreeChatReactionEmoji,
+    active: boolean,
+  ) => {
+    const submitScopeKey = threadScopeKey;
+    setErrorMessage(null);
+    void setTreeChatReaction(threadRef.environmentId, {
+      threadId: threadRef.threadId,
+      nodeId,
+      emoji,
+      active,
+    }).then((outcome) => {
+      if (activeScopeRef.current !== submitScopeKey) return;
+      if (outcome._tag === "Failure") {
+        setErrorMessage("Could not update reaction.");
+      }
+    });
+  };
+
   const closeRootComposerAndBlur = () => {
     const active = document.activeElement;
     if (
@@ -1032,7 +1119,6 @@ export function TreeChatPanel(props: {
       parentIds: [],
       text: trimmed,
       quote: null,
-      editedFromId: null,
     }).then((succeeded) => {
       setRootSubmitting(false);
       if (succeeded) {
@@ -1072,6 +1158,38 @@ export function TreeChatPanel(props: {
     setPendingFocusRevealNodeId(null);
     setAnimateCamera(true);
     setCamera(computeFitAllCamera(layout, viewportSize.width, viewportSize.height));
+  };
+
+  const zoomAroundViewportCenter = (resolveTargetZoom: (currentZoom: number) => number) => {
+    const centerX = viewportSize.width > 0 ? viewportSize.width / 2 : 0;
+    const centerY = viewportSize.height > 0 ? viewportSize.height / 2 : 0;
+    cameraInteractionVersionRef.current += 1;
+    setPendingUserFocusId(null);
+    setPendingFocusRevealNodeId(null);
+    setAnimateCamera(true);
+    setCamera((prev) => {
+      const nextZoom = clampZoom(resolveTargetZoom(prev.zoom));
+      if (Math.abs(nextZoom - prev.zoom) < 0.001) return prev;
+      const worldX = (centerX - prev.x) / prev.zoom;
+      const worldY = (centerY - prev.y) / prev.zoom;
+      return {
+        zoom: nextZoom,
+        x: Math.round(centerX - worldX * nextZoom),
+        y: Math.round(centerY - worldY * nextZoom),
+      };
+    });
+  };
+
+  const handleZoomOut = () => {
+    zoomAroundViewportCenter((currentZoom) => stepZoom(currentZoom, "out"));
+  };
+
+  const handleZoomIn = () => {
+    zoomAroundViewportCenter((currentZoom) => stepZoom(currentZoom, "in"));
+  };
+
+  const handleZoomReset = () => {
+    zoomAroundViewportCenter(() => 1);
   };
 
   const anchorPinchFromPointers = () => {
@@ -1268,6 +1386,22 @@ export function TreeChatPanel(props: {
   const cameraKey = `${camera.x}:${camera.y}:${camera.zoom.toFixed(3)}`;
   const isLoading = snapshot === null && !subscriptionFailed;
   const offscreenUnseenDot = offscreenUnseenIds.size > 0;
+  const zoomPercent = Math.round(camera.zoom * 100);
+  const atMinZoom = camera.zoom <= MIN_ZOOM + ZOOM_EPSILON;
+  const atMaxZoom = camera.zoom >= MAX_ZOOM - ZOOM_EPSILON;
+
+  const parentIdsWithChildren = new Set<TreeNodeId>();
+  for (const node of nodes) {
+    for (const parentId of node.parents) {
+      parentIdsWithChildren.add(parentId);
+    }
+  }
+  const resolvedNodeIds = new Set<TreeNodeId>();
+  for (const node of nodes) {
+    if (parentIdsWithChildren.has(node.id) || node.reactions.length > 0) {
+      resolvedNodeIds.add(node.id);
+    }
+  }
 
   return (
     <div
@@ -1379,15 +1513,17 @@ export function TreeChatPanel(props: {
                 const active =
                   focusedNodeId !== null &&
                   (edge.fromId === focusedNodeId || edge.toId === focusedNodeId);
+                const dimmed = hideResolved && !active && resolvedNodeIds.has(edge.toId);
                 return (
                   <path
                     key={edge.id}
                     data-slot="tree-chat-edge"
+                    data-dimmed={dimmed ? "true" : "false"}
                     d={edge.path}
                     fill="none"
                     stroke="currentColor"
                     strokeWidth={active ? 2 : 1.5}
-                    strokeOpacity={active ? 0.65 : 0.34}
+                    strokeOpacity={active ? 0.65 : dimmed ? 0.12 : 0.34}
                     vectorEffect="non-scaling-stroke"
                   />
                 );
@@ -1413,6 +1549,8 @@ export function TreeChatPanel(props: {
                   focused={focusedNodeId === placed.node.id}
                   compacted={compacted}
                   unseen={unseen}
+                  resolved={resolvedNodeIds.has(placed.node.id)}
+                  dimResolved={hideResolved}
                   panCursorActive={isPanning || spaceHeld}
                   composer={composerByNodeId[placed.node.id] ?? null}
                   draft={draftByNodeId[placed.node.id] ?? ""}
@@ -1423,6 +1561,8 @@ export function TreeChatPanel(props: {
                   onDraftChange={handleDraftChange}
                   onCloseComposer={handleCloseComposer}
                   onSubmitReply={handleSubmitNode}
+                  onSubmitEdit={handleSubmitEdit}
+                  onToggleReaction={handleToggleReaction}
                   onHeightChange={handleHeightChange}
                 />
               );
@@ -1453,6 +1593,57 @@ export function TreeChatPanel(props: {
               data-slot="tree-chat-controls"
               className="pointer-events-auto flex items-center gap-0.5 rounded-full border border-border/80 bg-popover/95 p-1 shadow-md backdrop-blur-md dark:border-white/15 dark:bg-background/90 dark:shadow-xl dark:shadow-black/65"
             >
+              <Button
+                type="button"
+                size="icon-sm-pill"
+                variant={hideResolved ? "secondary" : "ghost-muted"}
+                data-slot="tree-chat-hide-resolved-trigger"
+                aria-pressed={hideResolved}
+                aria-label={hideResolved ? "Show resolved cards" : "Dim resolved cards"}
+                title={hideResolved ? "Show resolved cards" : "Dim resolved cards"}
+                onClick={() => setHideResolved((prev) => !prev)}
+              >
+                {hideResolved ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+              </Button>
+              <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-border/70" />
+              <Button
+                type="button"
+                size="icon-sm-pill"
+                variant="ghost-muted"
+                data-slot="tree-chat-zoom-out-trigger"
+                aria-label="Zoom out"
+                title="Zoom out"
+                disabled={atMinZoom}
+                onClick={handleZoomOut}
+              >
+                <ZoomOut className="size-3.5" />
+              </Button>
+              <Button
+                type="button"
+                size="sm-pill"
+                variant="ghost-muted"
+                data-slot="tree-chat-zoom-reset-trigger"
+                aria-label="Reset zoom to 100%"
+                title="Reset zoom to 100%"
+                onClick={handleZoomReset}
+              >
+                <span className="min-w-[3.5ch] text-center font-mono text-xs tabular-nums">
+                  {zoomPercent}%
+                </span>
+              </Button>
+              <Button
+                type="button"
+                size="icon-sm-pill"
+                variant="ghost-muted"
+                data-slot="tree-chat-zoom-in-trigger"
+                aria-label="Zoom in"
+                title="Zoom in"
+                disabled={atMaxZoom}
+                onClick={handleZoomIn}
+              >
+                <ZoomIn className="size-3.5" />
+              </Button>
+              <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-border/70" />
               <Button
                 type="button"
                 size="icon-sm-pill"

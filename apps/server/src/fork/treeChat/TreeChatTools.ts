@@ -3,12 +3,16 @@ import {
   OrchestratorMcpClientRequestId,
   OrchestratorMcpFailure,
   ThreadId,
+  TREE_CHAT_EDIT_TOOL_NAME,
   TREE_CHAT_MAX_QUOTE_LENGTH,
   TREE_CHAT_MAX_TEXT_LENGTH,
+  TREE_CHAT_REACT_TOOL_NAME,
   TREE_CHAT_READ_TOOL_NAME,
   TREE_CHAT_REPLY_TOOL_NAME,
   TreeChatCompactionBoundary,
   TreeChatNode,
+  TreeChatReaction,
+  TreeChatReactionEmoji,
   TreeNodeId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
@@ -103,7 +107,86 @@ const TreeChatReadTool = Tool.make(TREE_CHAT_READ_TOOL_NAME, {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, treeChatThreadsOnly);
 
-export const TreeChatToolkit = Toolkit.make(TreeChatReplyTool, TreeChatReadTool);
+const TreeChatReactTool = Tool.make(TREE_CHAT_REACT_TOOL_NAME, {
+  description:
+    "Add or remove a basic emoji reaction on a Tree Chat card in this thread. Use this for simple acknowledgments or agreement instead of posting a new card.",
+  parameters: Schema.Struct({
+    nodeId: TreeNodeId.annotate({
+      description: "Card id to react to.",
+    }),
+    emoji: TreeChatReactionEmoji.annotate({
+      description: "Basic emoji reaction.",
+    }),
+    active: Schema.optional(
+      Schema.Boolean.annotate({
+        description: "Set true to add (default) or false to remove the assistant reaction.",
+      }),
+    ),
+  }),
+  success: Schema.Struct({
+    ok: Schema.Literal(true),
+    id: TreeNodeId,
+    reactions: Schema.Array(TreeChatReaction),
+    seq: NonNegativeInt,
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+  ],
+})
+  .annotate(Tool.Title, "React to Tree Chat card")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, treeChatThreadsOnly);
+
+const TreeChatEditTool = Tool.make(TREE_CHAT_EDIT_TOOL_NAME, {
+  description:
+    "Edit an existing assistant card on this thread's Tree Chat canvas in place, update its text, or add parent links (addParentIds) to consolidate overlapping topics into one card.",
+  parameters: Schema.Struct({
+    nodeId: TreeNodeId.annotate({
+      description: "Assistant card id to update in place.",
+    }),
+    text: Schema.optional(
+      TrimmedNonEmptyString.check(Schema.isMaxLength(TREE_CHAT_MAX_TEXT_LENGTH)).annotate({
+        description: "Replacement Markdown text for the assistant card.",
+      }),
+    ),
+    addParentIds: Schema.optional(
+      Schema.Array(TreeNodeId).check(Schema.isMinLength(1)).annotate({
+        description: "Additional parent card ids to link into this card without creating cycles.",
+      }),
+    ),
+  }),
+  success: Schema.Struct({
+    ok: Schema.Literal(true),
+    id: TreeNodeId,
+    parents: Schema.Array(TreeNodeId),
+    seq: NonNegativeInt,
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+  ],
+})
+  .annotate(Tool.Title, "Edit Tree Chat card")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, treeChatThreadsOnly);
+
+export const TreeChatToolkit = Toolkit.make(
+  TreeChatReplyTool,
+  TreeChatReadTool,
+  TreeChatReactTool,
+  TreeChatEditTool,
+);
 
 function collectParentIds(input: {
   readonly parentId?: TreeNodeId | undefined;
@@ -263,6 +346,57 @@ export const layerHandlers = McpToolAccess.toLayer(
             latestSeq: snapshot.latestSeq,
             nodes: snapshot.nodes,
             compactions: snapshot.compactions,
+          };
+        }),
+      ),
+      [TREE_CHAT_REACT_TOOL_NAME]: McpToolAccess.actsAsCaller((params) =>
+        Effect.gen(function* () {
+          if (!isTreeChatPanelEnvEnabled()) {
+            return yield* new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message: "Tree Chat panel is disabled on this server.",
+            });
+          }
+          const callerThread = yield* requireCallingThread();
+          const updated = yield* treeChat
+            .setReaction({
+              threadId: callerThread.threadId,
+              nodeId: params.nodeId,
+              actor: "assistant",
+              emoji: params.emoji,
+              active: params.active ?? true,
+            })
+            .pipe(Effect.mapError(mapTreeChatError));
+          return {
+            ok: true as const,
+            id: updated.node.id,
+            reactions: updated.node.reactions,
+            seq: updated.node.seq,
+          };
+        }),
+      ),
+      [TREE_CHAT_EDIT_TOOL_NAME]: McpToolAccess.actsAsCaller((params) =>
+        Effect.gen(function* () {
+          if (!isTreeChatPanelEnvEnabled()) {
+            return yield* new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message: "Tree Chat panel is disabled on this server.",
+            });
+          }
+          const callerThread = yield* requireCallingThread();
+          const updated = yield* treeChat
+            .editAssistantNode({
+              threadId: callerThread.threadId,
+              nodeId: params.nodeId,
+              text: params.text,
+              addParentIds: params.addParentIds,
+            })
+            .pipe(Effect.mapError(mapTreeChatError));
+          return {
+            ok: true as const,
+            id: updated.node.id,
+            parents: updated.node.parents,
+            seq: updated.node.seq,
           };
         }),
       ),
