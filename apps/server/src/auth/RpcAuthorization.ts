@@ -269,6 +269,8 @@ export const RPC_REQUIRED_SCOPES = {
   [ANYTASK_WS_METHODS.readTask]: AuthFilesystemReadScope,
   [TREE_CHAT_WS_METHODS.getTree]: AuthOrchestrationReadScope,
   [TREE_CHAT_WS_METHODS.postUserNode]: AuthOrchestrationOperateScope,
+  [TREE_CHAT_WS_METHODS.editUserNode]: AuthOrchestrationOperateScope,
+  [TREE_CHAT_WS_METHODS.setReaction]: AuthOrchestrationOperateScope,
   [TREE_CHAT_WS_METHODS.subscribe]: AuthOrchestrationReadScope,
   [HOST_MONITOR_WS_METHODS.getSnapshot]: AuthEnvironmentMaintainScope,
   [WS_METHODS.subscribeServerConfig]: AuthOrchestrationReadScope,

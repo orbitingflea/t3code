@@ -136,6 +136,9 @@ it.effect(
       expect(isSilentTriggerMessageId(sends[0]!.input.messageId)).toBe(true);
       expect(sends[0]!.input.mode).toBe("auto");
       expect(sends[0]!.input.text).toContain(root.node.id);
+      // Verify trigger prompt teaches reactions, consolidation, and replies.
+      expect(sends[0]!.input.text).toContain("tree_chat_react");
+      expect(sends[0]!.input.text).toContain("tree_chat_edit");
       expect(sends[0]!.input.text).toContain("tree_chat_reply");
 
       // Idempotent retry with same clientRequestId does not duplicate node.
@@ -280,6 +283,172 @@ it.effect("rejects getTree, postUserNode, and unknown parents cleanly", () =>
     const disabledExit = yield* Effect.exit(disabledService.getTree(threadId));
     expect(disabledExit._tag).toBe("Failure");
   }).pipe(Effect.provide(makeTestLayer({ enabled: false }))),
+);
+
+it.effect(
+  "supports in-place user edit, assistant edit/reparenting, reactions, and ordered node.updated streams",
+  () => {
+    const sends: Array<RecordedSend> = [];
+    return Effect.gen(function* () {
+      const service = yield* TreeChatService.TreeChatService;
+
+      const root = yield* service.postUserNode({
+        threadId,
+        parentIds: [],
+        text: "Original question",
+        clientRequestId: "req-u1",
+      });
+      const followUp = yield* service.postUserNode({
+        threadId,
+        parentIds: [],
+        text: "Overlapping follow-up question",
+        clientRequestId: "req-u2",
+      });
+      const reply = yield* service.postAssistantNode({
+        threadId,
+        parentIds: [root.node.id],
+        text: "Initial answer",
+      });
+      const childUnderReply = yield* service.postAssistantNode({
+        threadId,
+        parentIds: [reply.node.id],
+        text: "Child note under reply",
+      });
+
+      const sendsBefore = sends.length;
+
+      // Subscribe AFTER nodes exist so node.updated arrives for cards with seq <= initialSeq.
+      const receivedFiber = yield* service
+        .subscribe(threadId)
+        .pipe(Stream.take(5), Stream.runCollect, Effect.forkChild);
+
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+
+      // 1. User edits root in place -> preserves id/seq/parents, emits node.updated, notifies agent.
+      const edited = yield* service.editUserNode({
+        threadId,
+        nodeId: root.node.id,
+        text: "Refined question with constraints",
+        clientRequestId: "req-edit-u1",
+      });
+      expect(edited.node.id).toBe(root.node.id);
+      expect(edited.node.seq).toBe(root.node.seq);
+      expect(edited.node.text).toBe("Refined question with constraints");
+      expect(sends).toHaveLength(sendsBefore + 1);
+      const editTrigger = sends[sends.length - 1]!.input;
+      expect(isSilentTriggerMessageId(editTrigger.messageId)).toBe(true);
+      expect(editTrigger.mode).toBe("auto");
+      expect(editTrigger.text).toContain("Original question");
+      expect(editTrigger.text).toContain("Refined question with constraints");
+
+      // Identical text edit is a no-op (no agent trigger, no stream event).
+      yield* service.editUserNode({
+        threadId,
+        nodeId: root.node.id,
+        text: "Refined question with constraints",
+        clientRequestId: "req-edit-u1-noop",
+      });
+      expect(sends).toHaveLength(sendsBefore + 1);
+
+      // 2. User reaction -> idempotent, emits node.updated once, never triggers agent.
+      const reactedUser = yield* service.setUserReaction({
+        threadId,
+        nodeId: reply.node.id,
+        emoji: "👍",
+        active: true,
+      });
+      expect(reactedUser.node.reactions.map((r) => `${r.actor}:${r.emoji}`)).toEqual(["user:👍"]);
+      expect(sends).toHaveLength(sendsBefore + 1);
+
+      // Repeat active:true is idempotent (no extra event).
+      yield* service.setUserReaction({
+        threadId,
+        nodeId: reply.node.id,
+        emoji: "👍",
+        active: true,
+      });
+
+      // 3. Assistant reaction on the same card -> both actors preserved in canonical tie-break order.
+      const reactedAssistant = yield* service.setReaction({
+        threadId,
+        nodeId: reply.node.id,
+        actor: "assistant",
+        emoji: "👍",
+        active: true,
+      });
+      expect(reactedAssistant.node.reactions.map((r) => `${r.actor}:${r.emoji}`)).toEqual([
+        "assistant:👍",
+        "user:👍",
+      ]);
+
+      // 4. Assistant edits reply in place and links followUp as an additional parent.
+      const consolidated = yield* service.editAssistantNode({
+        threadId,
+        nodeId: reply.node.id,
+        text: "Consolidated answer for both questions",
+        addParentIds: [followUp.node.id],
+      });
+      expect(consolidated.node.id).toBe(reply.node.id);
+      expect(consolidated.node.parents).toEqual([root.node.id, followUp.node.id]);
+      expect(consolidated.node.text).toBe("Consolidated answer for both questions");
+      expect(consolidated.node.reactions).toHaveLength(2);
+
+      // Reject self-loop, descendant cycle, wrong role, and empty assistant edit.
+      const selfLoopErr = yield* Effect.flip(
+        service.editAssistantNode({
+          threadId,
+          nodeId: reply.node.id,
+          addParentIds: [reply.node.id],
+        }),
+      );
+      expect(selfLoopErr.code).toBe("invalid_request");
+
+      const cycleErr = yield* Effect.flip(
+        service.editAssistantNode({
+          threadId,
+          nodeId: reply.node.id,
+          addParentIds: [childUnderReply.node.id],
+        }),
+      );
+      expect(cycleErr.code).toBe("invalid_request");
+
+      const wrongRoleUserEdit = yield* Effect.flip(
+        service.editUserNode({
+          threadId,
+          nodeId: reply.node.id,
+          text: "Cannot edit assistant card",
+          clientRequestId: "req-wrong-role",
+        }),
+      );
+      expect(wrongRoleUserEdit.code).toBe("invalid_request");
+
+      const wrongRoleAssistantEdit = yield* Effect.flip(
+        service.editAssistantNode({
+          threadId,
+          nodeId: root.node.id,
+          text: "Cannot edit user card",
+        }),
+      );
+      expect(wrongRoleAssistantEdit.code).toBe("invalid_request");
+
+      const events = Array.from(
+        yield* Fiber.join(receivedFiber),
+      ) as ReadonlyArray<TreeChatStreamEvent>;
+      expect(events.map((e) => e.type)).toEqual([
+        "snapshot",
+        "node.updated",
+        "node.updated",
+        "node.updated",
+        "node.updated",
+      ]);
+      if (events[4]?.type === "node.updated") {
+        expect(events[4].node.parents).toEqual([root.node.id, followUp.node.id]);
+        expect(events[4].node.text).toBe("Consolidated answer for both questions");
+        expect(events[4].node.reactions).toHaveLength(2);
+      }
+    }).pipe(Effect.provide(makeTestLayer({ enabled: true, sends })));
+  },
 );
 
 it.effect("fails with not_found when referencing a missing parent card", () =>

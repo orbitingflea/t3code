@@ -104,8 +104,10 @@ import {
 import { ExternalLauncherError, LaunchEditorInput } from "./editor.ts";
 import { WsAnytaskGetBoardRpc, WsAnytaskReadTaskRpc } from "./fork/anytaskDashboard.ts";
 import {
+  WsTreeChatEditUserNodeRpc,
   WsTreeChatGetTreeRpc,
   WsTreeChatPostUserNodeRpc,
+  WsTreeChatSetReactionRpc,
   WsTreeChatSubscribeRpc,
 } from "./fork/treeChat.ts";
 import { WsHostMonitorGetSnapshotRpc } from "./fork/hostMonitor.ts";
@@ -2955,6 +2957,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsAnytaskReadTaskRpc,
   WsTreeChatGetTreeRpc,
   WsTreeChatPostUserNodeRpc,
+  WsTreeChatEditUserNodeRpc,
+  WsTreeChatSetReactionRpc,
   WsTreeChatSubscribeRpc,
   WsHostMonitorGetSnapshotRpc,
   WsSubscribeServerConfigRpc,

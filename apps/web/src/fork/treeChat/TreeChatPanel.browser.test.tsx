@@ -7,8 +7,10 @@ import {
   TREE_CHAT_MAX_QUOTE_LENGTH,
   ThreadId,
   TreeNodeId,
+  type TreeChatEditUserNodeInput,
   type TreeChatNode,
   type TreeChatPostUserNodeInput,
+  type TreeChatSetReactionInput,
   type TreeChatSnapshot,
 } from "@t3tools/contracts";
 import type { Atom } from "effect/reactivity";
@@ -21,6 +23,8 @@ const mockState = vi.hoisted(() => ({
   treeChatPanel: true as boolean | undefined,
   snapshot: null as TreeChatSnapshot | null,
   posted: [] as Array<TreeChatPostUserNodeInput>,
+  edited: [] as Array<TreeChatEditUserNodeInput>,
+  reactions: [] as Array<TreeChatSetReactionInput>,
   postFailNext: false,
   nextSeq: 10,
   capabilityAtom: null as Atom.Writable<number> | null,
@@ -96,6 +100,7 @@ vi.mock(import("./treeChatState"), async (importOriginal) => {
         editedFromId: input.editedFromId ?? null,
         createdAt: new Date(Date.UTC(2026, 11, 9, 2, 0, seq)).toISOString(),
         seq,
+        reactions: [],
       };
       if (mockState.snapshot !== null) {
         mockState.snapshot = {
@@ -106,6 +111,75 @@ vi.mock(import("./treeChatState"), async (importOriginal) => {
       }
       return { _tag: "Success" as const, value: { node, latestSeq: seq } };
     }) as unknown as typeof actual.postTreeChatUserNode,
+    editTreeChatUserNode: (async (
+      _environmentId: EnvironmentId,
+      input: TreeChatEditUserNodeInput,
+    ) => {
+      mockState.edited.push(input);
+      const current = mockState.snapshot;
+      const existing = current?.nodes.find((candidate) => candidate.id === input.nodeId);
+      if (current === null || existing === undefined) {
+        return { _tag: "Failure" as const, cause: new Error("Card not found") };
+      }
+      const updatedNode: TreeChatNode = { ...existing, text: input.text };
+      mockState.snapshot = {
+        ...current,
+        nodes: current.nodes.map((candidate) =>
+          candidate.id === input.nodeId ? updatedNode : candidate,
+        ),
+      };
+      if (mockState.snapshotAtom !== null) {
+        appAtomRegistry.set(
+          mockState.snapshotAtom,
+          appAtomRegistry.get(mockState.snapshotAtom) + 1,
+        );
+      }
+      return {
+        _tag: "Success" as const,
+        value: { node: updatedNode, latestSeq: current.latestSeq },
+      };
+    }) as unknown as typeof actual.editTreeChatUserNode,
+    setTreeChatReaction: (async (
+      _environmentId: EnvironmentId,
+      input: TreeChatSetReactionInput,
+    ) => {
+      mockState.reactions.push(input);
+      const current = mockState.snapshot;
+      const existing = current?.nodes.find((candidate) => candidate.id === input.nodeId);
+      if (current === null || existing === undefined) {
+        return { _tag: "Failure" as const, cause: new Error("Card not found") };
+      }
+      const withoutUserEmoji = existing.reactions.filter(
+        (reaction) => !(reaction.actor === "user" && reaction.emoji === input.emoji),
+      );
+      const nextReactions = input.active
+        ? [
+            ...withoutUserEmoji,
+            {
+              actor: "user" as const,
+              emoji: input.emoji,
+              createdAt: "2026-12-09T03:00:00.000Z",
+            },
+          ]
+        : withoutUserEmoji;
+      const updatedNode: TreeChatNode = { ...existing, reactions: nextReactions };
+      mockState.snapshot = {
+        ...current,
+        nodes: current.nodes.map((candidate) =>
+          candidate.id === input.nodeId ? updatedNode : candidate,
+        ),
+      };
+      if (mockState.snapshotAtom !== null) {
+        appAtomRegistry.set(
+          mockState.snapshotAtom,
+          appAtomRegistry.get(mockState.snapshotAtom) + 1,
+        );
+      }
+      return {
+        _tag: "Success" as const,
+        value: { node: updatedNode, latestSeq: current.latestSeq },
+      };
+    }) as unknown as typeof actual.setTreeChatReaction,
   };
 });
 
@@ -116,6 +190,7 @@ import { useRightPanelStore } from "../../rightPanelStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { threadHasModeSurface, useModeSurfaceActions } from "../dashboard/dashboardSurface";
 import { sanitizeDisabledTreeChatState } from "./treeChatCapability";
+import { applyTreeChatStreamEvent } from "./treeChatState";
 import { TreeChatPanel } from "./TreeChatPanel";
 import { TreeChatTabIcon } from "./TreeChatTabIcon";
 import { resetTreeChatViewStore } from "./treeChatViewStore";
@@ -144,6 +219,8 @@ function setSnapshot(snapshot: TreeChatSnapshot | null) {
 function useTreeChatTestScope(): Disposable {
   const reset = () => {
     mockState.posted = [];
+    mockState.edited = [];
+    mockState.reactions = [];
     mockState.postFailNext = false;
     mockState.nextSeq = 10;
     mockState.snapshot = null;
@@ -270,6 +347,7 @@ describe("TreeChatPanel browser behavior", () => {
           editedFromId: null,
           createdAt: "2026-12-09T01:00:00.000Z",
           seq: 1,
+          reactions: [],
         },
         {
           id: childId,
@@ -282,6 +360,7 @@ describe("TreeChatPanel browser behavior", () => {
           editedFromId: null,
           createdAt: "2026-12-09T01:00:05.000Z",
           seq: 2,
+          reactions: [],
         },
       ],
     });
@@ -367,7 +446,7 @@ describe("TreeChatPanel browser behavior", () => {
     expect(mockState.posted[1]?.parentIds).toEqual([childId]);
     expect(mockState.posted[1]?.text).toBe("Second sibling question");
 
-    // Recenter brings rootCard back into view after composer reveal panned down, then edit as sibling.
+    // Recenter brings rootCard back into view after composer reveal panned down, then edit in place.
     await userEvent.click(
       screen.container.querySelector<HTMLButtonElement>(
         '[data-slot="tree-chat-recenter-trigger"]',
@@ -376,6 +455,7 @@ describe("TreeChatPanel browser behavior", () => {
     await vi.waitFor(() => {
       expect(rootCard.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
     });
+    const nodeCountBeforeEdit = mockState.snapshot!.nodes.length;
     await userEvent.click(rootCard);
     await userEvent.click(
       rootCard.querySelector<HTMLButtonElement>('[data-slot="tree-chat-edit-trigger"]')!,
@@ -390,9 +470,12 @@ describe("TreeChatPanel browser behavior", () => {
       rootCard.querySelector<HTMLButtonElement>('[data-slot="tree-chat-composer-submit"]')!,
     );
 
-    expect(mockState.posted).toHaveLength(3);
-    expect(mockState.posted[2]?.editedFromId).toBe(rootId);
-    expect(mockState.posted[2]?.parentIds).toEqual([]);
+    expect(mockState.posted).toHaveLength(2);
+    expect(mockState.edited).toHaveLength(1);
+    expect(mockState.edited[0]?.nodeId).toBe(rootId);
+    expect(mockState.edited[0]?.text).toBe("Compare branching strategies for mobile and desktop");
+    expect(mockState.snapshot!.nodes).toHaveLength(nodeCountBeforeEdit);
+    expect(rootCard.textContent).toContain("Compare branching strategies for mobile and desktop");
 
     // Clicking empty canvas collapses expanded focus cleanly.
     const panelEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-panel"]')!;
@@ -440,6 +523,7 @@ describe("TreeChatPanel browser behavior", () => {
           editedFromId: null,
           createdAt: "2026-12-09T01:00:00.000Z",
           seq: 1,
+          reactions: [],
         },
       ],
     });
@@ -484,6 +568,7 @@ describe("TreeChatPanel browser behavior", () => {
             editedFromId: null,
             createdAt: "2026-12-09T01:00:10.000Z",
             seq: 2,
+            reactions: [],
           },
         ],
       });
@@ -520,6 +605,7 @@ describe("TreeChatPanel browser behavior", () => {
           editedFromId: null,
           createdAt: "2026-12-09T01:00:00.000Z",
           seq: 1,
+          reactions: [],
         },
       ],
     });
@@ -630,6 +716,7 @@ describe("TreeChatPanel browser behavior", () => {
           editedFromId: null,
           createdAt: "2026-12-09T01:00:00.000Z",
           seq: 1,
+          reactions: [],
         },
       ],
     });
@@ -907,6 +994,7 @@ describe("TreeChatPanel browser behavior", () => {
         editedFromId: null,
         createdAt: "2026-12-09T01:00:00.000Z",
         seq: 1,
+        reactions: [],
       },
       ...Array.from({ length: 4 }, (_, index) => ({
         id: TreeNodeId.make(`tc-zoom-b${index + 1}`),
@@ -919,6 +1007,7 @@ describe("TreeChatPanel browser behavior", () => {
         editedFromId: null,
         createdAt: `2026-12-09T01:00:0${index + 1}.000Z`,
         seq: index + 2,
+        reactions: [],
       })),
     ];
     setSnapshot({
@@ -1008,6 +1097,7 @@ describe("TreeChatPanel browser behavior", () => {
             editedFromId: null,
             createdAt: "2026-12-09T01:00:00.000Z",
             seq: 1,
+            reactions: [],
           },
         ],
       });
@@ -1120,6 +1210,7 @@ describe("TreeChatPanel browser behavior", () => {
           editedFromId: null,
           createdAt: "2026-12-09T01:00:00.000Z",
           seq: 1,
+          reactions: [],
         },
         {
           id: hugeId,
@@ -1132,6 +1223,7 @@ describe("TreeChatPanel browser behavior", () => {
           editedFromId: null,
           createdAt: "2026-12-09T01:00:05.000Z",
           seq: 2,
+          reactions: [],
         },
       ],
     });
@@ -1243,6 +1335,7 @@ describe("TreeChatPanel browser behavior", () => {
           editedFromId: null,
           createdAt: "2026-12-09T01:00:00.000Z",
           seq: 1,
+          reactions: [],
         },
       ],
     });
@@ -1341,6 +1434,7 @@ describe("TreeChatPanel browser behavior", () => {
           editedFromId: null,
           createdAt: "2026-12-09T01:00:00.000Z",
           seq: 1,
+          reactions: [],
         },
       ],
     });
@@ -1374,6 +1468,7 @@ describe("TreeChatPanel browser behavior", () => {
             editedFromId: null,
             createdAt: "2026-12-09T01:00:05.000Z",
             seq: 2,
+            reactions: [],
           },
         ],
       });
@@ -1430,6 +1525,7 @@ describe("TreeChatPanel browser behavior", () => {
           editedFromId: null,
           createdAt: "2026-12-09T01:00:00.000Z",
           seq: 1,
+          reactions: [],
         },
         {
           id: c1Id,
@@ -1442,6 +1538,7 @@ describe("TreeChatPanel browser behavior", () => {
           editedFromId: null,
           createdAt: "2026-12-09T01:00:01.000Z",
           seq: 2,
+          reactions: [],
         },
         {
           id: c2Id,
@@ -1454,6 +1551,7 @@ describe("TreeChatPanel browser behavior", () => {
           editedFromId: null,
           createdAt: "2026-12-09T01:00:02.000Z",
           seq: 3,
+          reactions: [],
         },
         {
           id: c3Id,
@@ -1466,6 +1564,7 @@ describe("TreeChatPanel browser behavior", () => {
           editedFromId: null,
           createdAt: "2026-12-09T01:00:03.000Z",
           seq: 4,
+          reactions: [],
         },
       ],
     });
@@ -1498,6 +1597,7 @@ describe("TreeChatPanel browser behavior", () => {
             editedFromId: null,
             createdAt: "2026-12-09T01:00:04.000Z",
             seq: 5,
+            reactions: [],
           },
         ],
       });
@@ -1537,6 +1637,7 @@ describe("TreeChatPanel browser behavior", () => {
             editedFromId: null,
             createdAt: "2026-12-09T01:00:05.000Z",
             seq: 6,
+            reactions: [],
           },
         ],
       });
@@ -1589,6 +1690,7 @@ describe("TreeChatPanel browser behavior", () => {
           editedFromId: null,
           createdAt: "2026-12-09T01:00:00.000Z",
           seq: 1,
+          reactions: [],
         },
         {
           id: dagRootId,
@@ -1601,6 +1703,7 @@ describe("TreeChatPanel browser behavior", () => {
           editedFromId: null,
           createdAt: "2026-12-09T01:01:00.000Z",
           seq: 2,
+          reactions: [],
         },
         {
           id: dagLeftId,
@@ -1613,6 +1716,7 @@ describe("TreeChatPanel browser behavior", () => {
           editedFromId: null,
           createdAt: "2026-12-09T01:01:10.000Z",
           seq: 3,
+          reactions: [],
         },
         {
           id: dagRightId,
@@ -1625,6 +1729,7 @@ describe("TreeChatPanel browser behavior", () => {
           editedFromId: null,
           createdAt: "2026-12-09T01:01:20.000Z",
           seq: 4,
+          reactions: [],
         },
         {
           id: dagMergeId,
@@ -1637,6 +1742,7 @@ describe("TreeChatPanel browser behavior", () => {
           editedFromId: null,
           createdAt: "2026-12-09T01:01:30.000Z",
           seq: 5,
+          reactions: [],
         },
       ],
     });
@@ -1804,6 +1910,7 @@ describe("TreeChatPanel browser behavior", () => {
             editedFromId: null,
             createdAt: "2026-12-09T01:00:00.000Z",
             seq: 1,
+            reactions: [],
           },
         ],
       });
@@ -1913,6 +2020,7 @@ describe("TreeChatPanel browser behavior", () => {
           editedFromId: null,
           createdAt: "2026-12-09T01:00:00.000Z",
           seq: 1,
+          reactions: [],
         },
         {
           id: longId,
@@ -1925,6 +2033,7 @@ describe("TreeChatPanel browser behavior", () => {
           editedFromId: null,
           createdAt: "2026-12-09T01:00:05.000Z",
           seq: 2,
+          reactions: [],
         },
       ],
     });
@@ -2078,5 +2187,265 @@ describe("TreeChatPanel browser behavior", () => {
     expect(longBodyEl.scrollHeight).toBeGreaterThan(longBodyEl.clientHeight + 2);
     expect(longBodyStyle.overflowY).toBe("auto");
     expect(longBodyStyle.touchAction).toBe("pan-y");
+  });
+
+  it("supports emoji reactions, zoom controls with 100% reset, hide-resolved dimming, and node.updated stream merging", async () => {
+    using _scope = useTreeChatTestScope();
+    const rootId = TreeNodeId.make("tc-rx-root");
+    const repliedId = TreeNodeId.make("tc-rx-replied");
+    const reactedOnlyId = TreeNodeId.make("tc-rx-reacted");
+    const openLeafId = TreeNodeId.make("tc-rx-open");
+
+    const baseSnapshot: TreeChatSnapshot = {
+      threadId,
+      latestSeq: 4,
+      compactions: [],
+      nodes: [
+        {
+          id: rootId,
+          threadId,
+          parents: [],
+          role: "user",
+          text: "Root question with child reply",
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-09T01:00:00.000Z",
+          seq: 1,
+          reactions: [],
+        },
+        {
+          id: repliedId,
+          threadId,
+          parents: [rootId],
+          role: "assistant",
+          text: "Assistant reply that gets a follow-up",
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-09T01:00:05.000Z",
+          seq: 2,
+          reactions: [],
+        },
+        {
+          id: openLeafId,
+          threadId,
+          parents: [repliedId],
+          role: "assistant",
+          text: "Open unresolved assistant note",
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-09T01:00:10.000Z",
+          seq: 3,
+          reactions: [],
+        },
+        {
+          id: reactedOnlyId,
+          threadId,
+          parents: [rootId],
+          role: "user",
+          text: "Acknowledged by assistant reaction only",
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-09T01:00:15.000Z",
+          seq: 4,
+          reactions: [
+            {
+              actor: "assistant",
+              emoji: "👍",
+              createdAt: "2026-12-09T01:00:20.000Z",
+            },
+          ],
+        },
+      ],
+    };
+
+    // Verify applyTreeChatStreamEvent handles node.updated in place.
+    const mergedSnapshot = applyTreeChatStreamEvent(baseSnapshot, {
+      type: "node.updated",
+      threadId,
+      latestSeq: 4,
+      node: {
+        ...baseSnapshot.nodes[0]!,
+        text: "Updated via stream",
+      },
+    });
+    expect(mergedSnapshot?.nodes).toHaveLength(4);
+    expect(mergedSnapshot?.nodes[0]?.text).toBe("Updated via stream");
+
+    setSnapshot(baseSnapshot);
+
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <div style={{ width: "900px", height: "640px", display: "flex" }}>
+          <TreeChatPanel threadRef={threadRef} visible={true} />
+        </div>
+      </RegistryContext.Provider>,
+    );
+
+    const panelEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-panel"]')!;
+    const stageEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-stage"]')!;
+    const rootCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${rootId}"]`)!;
+    const repliedCard = screen.container.querySelector<HTMLElement>(
+      `[data-node-id="${repliedId}"]`,
+    )!;
+    const reactedOnlyCard = screen.container.querySelector<HTMLElement>(
+      `[data-node-id="${reactedOnlyId}"]`,
+    )!;
+    const openLeafCard = screen.container.querySelector<HTMLElement>(
+      `[data-node-id="${openLeafId}"]`,
+    )!;
+
+    // Assistant reaction pill is visible immediately without focusing the card.
+    const initialPill = reactedOnlyCard.querySelector<HTMLButtonElement>(
+      '[data-slot="tree-chat-reaction-pill"][data-emoji="👍"]',
+    )!;
+    expect(initialPill).not.toBeNull();
+    expect(initialPill.getAttribute("aria-pressed")).toBe("false");
+    expect(initialPill.textContent).toBe("👍");
+
+    // Clicking existing pill adds user reaction -> count becomes 2 and aria-pressed becomes true.
+    await userEvent.click(initialPill);
+    expect(mockState.reactions).toHaveLength(1);
+    expect(mockState.reactions[0]).toMatchObject({
+      nodeId: reactedOnlyId,
+      emoji: "👍",
+      active: true,
+    });
+    const combinedPill = reactedOnlyCard.querySelector<HTMLButtonElement>(
+      '[data-slot="tree-chat-reaction-pill"][data-emoji="👍"]',
+    )!;
+    expect(combinedPill.getAttribute("aria-pressed")).toBe("true");
+    expect(combinedPill.textContent).toBe("👍2");
+    expect(combinedPill.getAttribute("aria-label")).toBe("You and Assistant reacted with 👍");
+
+    // Clicking again removes user reaction -> back to assistant-only pill.
+    await userEvent.click(combinedPill);
+    expect(mockState.reactions[1]).toMatchObject({
+      nodeId: reactedOnlyId,
+      emoji: "👍",
+      active: false,
+    });
+    expect(
+      reactedOnlyCard.querySelector('[data-slot="tree-chat-reaction-pill"][data-emoji="👍"]')
+        ?.textContent,
+    ).toBe("👍");
+
+    // Focus open leaf and open SmilePlus reaction picker popover.
+    await userEvent.click(openLeafCard);
+    const reactTrigger = openLeafCard.querySelector<HTMLButtonElement>(
+      '[data-slot="tree-chat-react-trigger"]',
+    )!;
+    await userEvent.click(reactTrigger);
+    const heartOption = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLButtonElement>(
+        '[data-slot="tree-chat-reaction-option"][data-emoji="❤️"]',
+      );
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    await userEvent.click(heartOption);
+    expect(
+      openLeafCard.querySelector('[data-slot="tree-chat-reaction-pill"][data-emoji="❤️"]'),
+    ).not.toBeNull();
+
+    // Remove the ❤️ reaction on openLeaf so it returns to unresolved before testing Hide Resolved.
+    await userEvent.click(
+      openLeafCard.querySelector<HTMLButtonElement>(
+        '[data-slot="tree-chat-reaction-pill"][data-emoji="❤️"]',
+      )!,
+    );
+    expect(
+      openLeafCard.querySelector('[data-slot="tree-chat-reaction-pill"][data-emoji="❤️"]'),
+    ).toBeNull();
+
+    // Unfocus openLeaf by clicking empty canvas.
+    await act(async () => {
+      panelEl.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          button: 0,
+          pointerId: 50,
+          clientX: 16,
+          clientY: 16,
+        }),
+      );
+      panelEl.dispatchEvent(
+        new PointerEvent("pointerup", {
+          bubbles: true,
+          button: 0,
+          pointerId: 50,
+          clientX: 16,
+          clientY: 16,
+        }),
+      );
+    });
+
+    // Toggle Hide Resolved -> dims replied cards and reacted cards, keeps open leaf bright.
+    const hideResolvedBtn = screen.container.querySelector<HTMLButtonElement>(
+      '[data-slot="tree-chat-hide-resolved-trigger"]',
+    )!;
+    expect(hideResolvedBtn.getAttribute("aria-pressed")).toBe("false");
+    await userEvent.click(hideResolvedBtn);
+    expect(hideResolvedBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(rootCard.getAttribute("data-dimmed")).toBe("true");
+    expect(repliedCard.getAttribute("data-dimmed")).toBe("true");
+    expect(reactedOnlyCard.getAttribute("data-dimmed")).toBe("true");
+    expect(openLeafCard.getAttribute("data-dimmed")).toBe("false");
+
+    // Edges targeting resolved cards are dimmed while edge to openLeaf stays clear.
+    const dimmedEdges = screen.container.querySelectorAll(
+      '[data-slot="tree-chat-edge"][data-dimmed="true"]',
+    );
+    const clearEdges = screen.container.querySelectorAll(
+      '[data-slot="tree-chat-edge"][data-dimmed="false"]',
+    );
+    expect(dimmedEdges.length).toBe(2);
+    expect(clearEdges.length).toBe(1);
+
+    // Focusing a resolved card restores legibility (data-dimmed becomes false).
+    await userEvent.click(repliedCard);
+    expect(repliedCard.getAttribute("data-dimmed")).toBe("false");
+
+    // Zoom toolbar: Zoom In, Zoom Out, 100% reset with smooth animation and boundary disabling.
+    const zoomOutBtn = screen.container.querySelector<HTMLButtonElement>(
+      '[data-slot="tree-chat-zoom-out-trigger"]',
+    )!;
+    const zoomResetBtn = screen.container.querySelector<HTMLButtonElement>(
+      '[data-slot="tree-chat-zoom-reset-trigger"]',
+    )!;
+    const zoomInBtn = screen.container.querySelector<HTMLButtonElement>(
+      '[data-slot="tree-chat-zoom-in-trigger"]',
+    )!;
+
+    expect(zoomResetBtn.textContent).toBe("100%");
+    await userEvent.click(zoomInBtn);
+    expect(stageEl.getAttribute("data-animate-pan")).toBe("true");
+    expect(Number(panelEl.getAttribute("data-camera-zoom"))).toBeGreaterThan(1);
+    expect(zoomResetBtn.textContent).toBe("115%");
+
+    await userEvent.click(zoomResetBtn);
+    expect(panelEl.getAttribute("data-camera-zoom")).toBe("1.00");
+    expect(zoomResetBtn.textContent).toBe("100%");
+
+    await userEvent.click(zoomOutBtn);
+    expect(Number(panelEl.getAttribute("data-camera-zoom"))).toBeLessThan(1);
+    expect(zoomResetBtn.textContent).toBe("80%");
+
+    // Step to MIN_ZOOM -> Zoom Out becomes disabled.
+    for (let step = 0; step < 10 && !zoomOutBtn.disabled; step += 1) {
+      await userEvent.click(zoomOutBtn);
+    }
+    expect(zoomOutBtn.disabled).toBe(true);
+    expect(zoomResetBtn.textContent).toBe("20%");
+
+    // Step to MAX_ZOOM -> Zoom In becomes disabled.
+    for (let step = 0; step < 15 && !zoomInBtn.disabled; step += 1) {
+      await userEvent.click(zoomInBtn);
+    }
+    expect(zoomInBtn.disabled).toBe(true);
+    expect(zoomResetBtn.textContent).toBe("185%");
   });
 });

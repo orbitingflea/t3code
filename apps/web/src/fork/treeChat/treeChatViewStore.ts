@@ -16,6 +16,7 @@ export interface TreeChatThreadViewState {
   readonly draftByNodeId: Readonly<Record<string, string>>;
   readonly rootComposerOpen: boolean;
   readonly rootDraft: string;
+  readonly hideResolved: boolean;
 }
 
 const DEFAULT_TREE_CHAT_CAMERA: TreeChatCameraState = { x: 0, y: 0, zoom: 1 };
@@ -28,6 +29,7 @@ const EMPTY_TREE_CHAT_VIEW_STATE: TreeChatThreadViewState = {
   draftByNodeId: {},
   rootComposerOpen: false,
   rootDraft: "",
+  hideResolved: false,
 };
 
 const viewStateByThreadScope = new Map<string, TreeChatThreadViewState>();

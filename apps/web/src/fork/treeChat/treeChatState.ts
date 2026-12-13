@@ -8,7 +8,9 @@ import {
   type EnvironmentId,
   type ScopedThreadRef,
   TREE_CHAT_WS_METHODS,
+  type TreeChatEditUserNodeInput,
   type TreeChatPostUserNodeInput,
+  type TreeChatSetReactionInput,
   type TreeChatSnapshot,
   type TreeChatStreamEvent,
 } from "@t3tools/contracts";
@@ -31,6 +33,17 @@ export function applyTreeChatStreamEvent(
       nodes: [event.node],
       compactions: [],
       latestSeq: event.latestSeq,
+    };
+  }
+  if (event.type === "node.updated") {
+    const exists = current.nodes.some((existing) => existing.id === event.node.id);
+    const nextNodes = exists
+      ? current.nodes.map((existing) => (existing.id === event.node.id ? event.node : existing))
+      : [...current.nodes, event.node].toSorted((left, right) => left.seq - right.seq);
+    return {
+      ...current,
+      nodes: nextNodes,
+      latestSeq: Math.max(current.latestSeq, event.latestSeq),
     };
   }
   if (current.nodes.some((existing) => existing.id === event.node.id)) {
@@ -71,6 +84,37 @@ export function postTreeChatUserNode(
   return runAtomCommand(
     appAtomRegistry,
     postTreeChatUserNodeCommand,
+    { environmentId, input },
+    { reportFailure: false },
+  );
+}
+
+export const editTreeChatUserNodeCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "fork:tree-chat:edit-user-node",
+  tag: TREE_CHAT_WS_METHODS.editUserNode,
+});
+
+export function editTreeChatUserNode(
+  environmentId: EnvironmentId,
+  input: TreeChatEditUserNodeInput,
+) {
+  return runAtomCommand(
+    appAtomRegistry,
+    editTreeChatUserNodeCommand,
+    { environmentId, input },
+    { reportFailure: false },
+  );
+}
+
+export const setTreeChatReactionCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "fork:tree-chat:set-reaction",
+  tag: TREE_CHAT_WS_METHODS.setReaction,
+});
+
+export function setTreeChatReaction(environmentId: EnvironmentId, input: TreeChatSetReactionInput) {
+  return runAtomCommand(
+    appAtomRegistry,
+    setTreeChatReactionCommand,
     { environmentId, input },
     { reportFailure: false },
   );
