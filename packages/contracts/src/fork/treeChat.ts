@@ -45,6 +45,7 @@ export const TREE_CHAT_REPLY_TOOL_NAME = "tree_chat_reply" as const;
 export const TREE_CHAT_READ_TOOL_NAME = "tree_chat_read" as const;
 export const TREE_CHAT_REACT_TOOL_NAME = "tree_chat_react" as const;
 export const TREE_CHAT_EDIT_TOOL_NAME = "tree_chat_edit" as const;
+export const TREE_CHAT_DELETE_TOOL_NAME = "tree_chat_delete" as const;
 
 export const TreeChatNode = Schema.Struct({
   id: TreeNodeId,
@@ -148,6 +149,13 @@ export const TreeChatStreamEvent = Schema.Union([
     type: Schema.Literal("node.updated"),
     threadId: ThreadId,
     node: TreeChatNode,
+    latestSeq: NonNegativeInt,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("nodes.deleted"),
+    threadId: ThreadId,
+    deletedIds: Schema.Array(TreeNodeId),
+    updatedNodes: Schema.Array(TreeChatNode),
     latestSeq: NonNegativeInt,
   }),
 ]);

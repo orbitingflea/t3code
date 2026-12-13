@@ -3,6 +3,7 @@ import {
   OrchestratorMcpClientRequestId,
   OrchestratorMcpFailure,
   ThreadId,
+  TREE_CHAT_DELETE_TOOL_NAME,
   TREE_CHAT_EDIT_TOOL_NAME,
   TREE_CHAT_MAX_QUOTE_LENGTH,
   TREE_CHAT_MAX_TEXT_LENGTH,
@@ -14,6 +15,7 @@ import {
   TreeChatReaction,
   TreeChatReactionEmoji,
   TreeNodeId,
+  TreeNodeRole,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -145,14 +147,25 @@ const TreeChatReactTool = Tool.make(TREE_CHAT_REACT_TOOL_NAME, {
 
 const TreeChatEditTool = Tool.make(TREE_CHAT_EDIT_TOOL_NAME, {
   description:
-    "Edit an existing assistant card on this thread's Tree Chat canvas in place, update its text, or add parent links (addParentIds) to consolidate overlapping topics into one card.",
+    "Edit any card (assistant or user) on this thread's Tree Chat canvas in place: update its text, set or clear its quote, or change parent links via parentIds (full replacement, including [] for a root card), addParentIds, or removeParentIds.",
   parameters: Schema.Struct({
     nodeId: TreeNodeId.annotate({
-      description: "Assistant card id to update in place.",
+      description: "Card id (assistant or user) to update in place.",
     }),
     text: Schema.optional(
       TrimmedNonEmptyString.check(Schema.isMaxLength(TREE_CHAT_MAX_TEXT_LENGTH)).annotate({
-        description: "Replacement Markdown text for the assistant card.",
+        description: "Replacement Markdown text for the card.",
+      }),
+    ),
+    quote: Schema.optional(
+      Schema.NullOr(Schema.String.check(Schema.isMaxLength(TREE_CHAT_MAX_QUOTE_LENGTH))).annotate({
+        description: "Replacement quoted excerpt. Pass an empty string or null to clear the quote.",
+      }),
+    ),
+    parentIds: Schema.optional(
+      Schema.Array(TreeNodeId).annotate({
+        description:
+          "Replace the card's full parent list (pass [] to make it a root card). Cannot be combined with addParentIds or removeParentIds.",
       }),
     ),
     addParentIds: Schema.optional(
@@ -160,11 +173,18 @@ const TreeChatEditTool = Tool.make(TREE_CHAT_EDIT_TOOL_NAME, {
         description: "Additional parent card ids to link into this card without creating cycles.",
       }),
     ),
+    removeParentIds: Schema.optional(
+      Schema.Array(TreeNodeId).check(Schema.isMinLength(1)).annotate({
+        description: "Parent card ids to unlink from this card.",
+      }),
+    ),
   }),
   success: Schema.Struct({
     ok: Schema.Literal(true),
     id: TreeNodeId,
+    role: TreeNodeRole,
     parents: Schema.Array(TreeNodeId),
+    quote: Schema.NullOr(Schema.String),
     seq: NonNegativeInt,
   }),
   failure: OrchestratorMcpFailure,
@@ -181,17 +201,64 @@ const TreeChatEditTool = Tool.make(TREE_CHAT_EDIT_TOOL_NAME, {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, treeChatThreadsOnly);
 
+const TreeChatDeleteTool = Tool.make(TREE_CHAT_DELETE_TOOL_NAME, {
+  description:
+    "Delete one or more cards (assistant or user) from this thread's Tree Chat canvas. By default, removes only the target card(s) and splices surviving children to their nearest surviving ancestor parents. Set cascade: true to also delete descendants whose parents are all deleted while preserving shared merge cards that keep an outside parent.",
+  parameters: Schema.Struct({
+    nodeId: Schema.optional(
+      TreeNodeId.annotate({
+        description: "Single card id to delete. Omit when using nodeIds.",
+      }),
+    ),
+    nodeIds: Schema.optional(
+      Schema.Array(TreeNodeId).check(Schema.isMinLength(1)).annotate({
+        description: "One or more card ids to delete in one atomic operation.",
+      }),
+    ),
+    cascade: Schema.optional(
+      Schema.Boolean.annotate({
+        description:
+          "Set true to also delete descendants whose parents are all deleted (shared merge cards with surviving parents are kept). Defaults to false (splice surviving children to surviving ancestors).",
+      }),
+    ),
+  }),
+  success: Schema.Struct({
+    ok: Schema.Literal(true),
+    deletedIds: Schema.Array(TreeNodeId),
+    updatedNodes: Schema.Array(
+      Schema.Struct({
+        id: TreeNodeId,
+        parents: Schema.Array(TreeNodeId),
+      }),
+    ),
+    latestSeq: NonNegativeInt,
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+  ],
+})
+  .annotate(Tool.Title, "Delete Tree Chat cards")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, treeChatThreadsOnly);
+
 export const TreeChatToolkit = Toolkit.make(
   TreeChatReplyTool,
   TreeChatReadTool,
   TreeChatReactTool,
   TreeChatEditTool,
+  TreeChatDeleteTool,
 );
 
-function collectParentIds(input: {
-  readonly parentId?: TreeNodeId | undefined;
-  readonly parentIds?: ReadonlyArray<TreeNodeId> | undefined;
-}): ReadonlyArray<TreeNodeId> {
+function collectUniqueIds(
+  single: TreeNodeId | undefined,
+  many: ReadonlyArray<TreeNodeId> | undefined,
+): ReadonlyArray<TreeNodeId> {
   const ordered: Array<TreeNodeId> = [];
   const seen = new Set<TreeNodeId>();
   const add = (id: TreeNodeId) => {
@@ -200,8 +267,8 @@ function collectParentIds(input: {
       ordered.push(id);
     }
   };
-  if (input.parentId !== undefined) add(input.parentId);
-  for (const id of input.parentIds ?? []) add(id);
+  if (single !== undefined) add(single);
+  for (const id of many ?? []) add(id);
   return ordered;
 }
 
@@ -290,7 +357,7 @@ export const layerHandlers = McpToolAccess.toLayer(
           }
           const callerThread = yield* requireCallingThread();
           const sourceRunId = yield* resolveActiveRunId(callerThread.threadId);
-          const parentIds = collectParentIds(params);
+          const parentIds = collectUniqueIds(params.parentId, params.parentIds);
           const created = yield* treeChat
             .postAssistantNode({
               threadId: callerThread.threadId,
@@ -385,18 +452,57 @@ export const layerHandlers = McpToolAccess.toLayer(
           }
           const callerThread = yield* requireCallingThread();
           const updated = yield* treeChat
-            .editAssistantNode({
+            .editNode({
               threadId: callerThread.threadId,
               nodeId: params.nodeId,
               text: params.text,
+              quote: params.quote,
+              parentIds: params.parentIds,
               addParentIds: params.addParentIds,
+              removeParentIds: params.removeParentIds,
             })
             .pipe(Effect.mapError(mapTreeChatError));
           return {
             ok: true as const,
             id: updated.node.id,
+            role: updated.node.role,
             parents: updated.node.parents,
+            quote: updated.node.quote,
             seq: updated.node.seq,
+          };
+        }),
+      ),
+      [TREE_CHAT_DELETE_TOOL_NAME]: McpToolAccess.actsAsCaller((params) =>
+        Effect.gen(function* () {
+          if (!isTreeChatPanelEnvEnabled()) {
+            return yield* new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message: "Tree Chat panel is disabled on this server.",
+            });
+          }
+          const callerThread = yield* requireCallingThread();
+          const targetIds = collectUniqueIds(params.nodeId, params.nodeIds);
+          if (targetIds.length === 0) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "Provide nodeId, nodeIds, or both.",
+            });
+          }
+          const deleted = yield* treeChat
+            .deleteNodes({
+              threadId: callerThread.threadId,
+              nodeIds: targetIds,
+              cascade: params.cascade,
+            })
+            .pipe(Effect.mapError(mapTreeChatError));
+          return {
+            ok: true as const,
+            deletedIds: deleted.deletedIds,
+            updatedNodes: deleted.updatedNodes.map((node) => ({
+              id: node.id,
+              parents: node.parents,
+            })),
+            latestSeq: deleted.latestSeq,
           };
         }),
       ),

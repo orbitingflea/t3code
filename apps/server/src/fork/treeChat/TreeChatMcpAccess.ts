@@ -1,4 +1,5 @@
 import {
+  TREE_CHAT_DELETE_TOOL_NAME,
   TREE_CHAT_EDIT_TOOL_NAME,
   TREE_CHAT_REACT_TOOL_NAME,
   TREE_CHAT_READ_TOOL_NAME,
@@ -15,6 +16,7 @@ export const TREE_CHAT_DIRECT_TOOLS = [
   TREE_CHAT_READ_TOOL_NAME,
   TREE_CHAT_REACT_TOOL_NAME,
   TREE_CHAT_EDIT_TOOL_NAME,
+  TREE_CHAT_DELETE_TOOL_NAME,
 ] as const;
 
 /** `McpSchema.EnabledWhen` for Tree Chat tools: enabled only for thread callers when `T3CODE_TREE_CHAT_PANEL` is on. */
