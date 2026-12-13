@@ -12,6 +12,8 @@ import { withConfiguredRemoteOpenTarget } from "../fork/remoteOpenSshTarget.ts";
 import { makeStaleWhileRevalidate } from "./staleWhileRevalidate.ts";
 
 const SSH_PORT = 22;
+// Host addresses carry no zone, so dialing one leaves through an arbitrary interface.
+const IPV6_LINK_LOCAL = /^fe[89ab][0-9a-f]:/i;
 const TARGETS_CACHE_TTL = "60 seconds";
 
 export class RemoteOpenTargets extends Context.Service<
@@ -70,7 +72,10 @@ export const make = Effect.gen(function* () {
     }
 
     const lanAddresses = hostAddresses.filter(
-      (address) => !isLocalLoopbackHost(address) && !tailnetAddresses.has(address),
+      (address) =>
+        !isLocalLoopbackHost(address) &&
+        !IPV6_LINK_LOCAL.test(address) &&
+        !tailnetAddresses.has(address),
     );
     if (!(yield* sshdListensOnAny(lanAddresses))) return targets;
 
