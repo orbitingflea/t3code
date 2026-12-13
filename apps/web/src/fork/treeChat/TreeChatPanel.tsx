@@ -1624,6 +1624,7 @@ export function TreeChatPanel(props: {
     ) {
       focusSinkRef.current?.focus({ preventScroll: true });
     }
+    setRootDraft(readTreeChatViewState(threadScopeKey).rootDraft);
     setRootComposerOpen(false);
   };
 
@@ -1698,6 +1699,7 @@ export function TreeChatPanel(props: {
   };
 
   const zoomAroundViewportCenter = (resolveTargetZoom: (currentZoom: number) => number) => {
+    const hadPendingWheelCommit = wheelCommitTimerRef.current !== null;
     if (wheelCommitTimerRef.current !== null) {
       window.clearTimeout(wheelCommitTimerRef.current);
       wheelCommitTimerRef.current = null;
@@ -1714,7 +1716,12 @@ export function TreeChatPanel(props: {
     setAnimateCamera(true);
     const prev = cameraRef.current;
     const nextZoom = clampZoom(resolveTargetZoom(prev.zoom));
-    if (Math.abs(nextZoom - prev.zoom) < 0.001) return;
+    if (Math.abs(nextZoom - prev.zoom) < 0.001) {
+      if (hadPendingWheelCommit) {
+        setCamera(prev);
+      }
+      return;
+    }
     const worldX = (centerX - prev.x) / prev.zoom;
     const worldY = (centerY - prev.y) / prev.zoom;
     const next: TreeChatCameraState = {
@@ -2236,7 +2243,14 @@ export function TreeChatPanel(props: {
                 data-slot="tree-chat-new-root-trigger"
                 aria-label="New topic"
                 title="New topic"
-                onClick={() => setRootComposerOpen((open) => !open)}
+                onClick={() => {
+                  if (rootComposerOpen) {
+                    closeRootComposerAndBlur();
+                  } else {
+                    setRootDraft(readTreeChatViewState(threadScopeKey).rootDraft);
+                    setRootComposerOpen(true);
+                  }
+                }}
               >
                 <Plus className="size-4" />
               </Button>
@@ -2246,12 +2260,9 @@ export function TreeChatPanel(props: {
           {rootComposerOpen ? (
             <TreeChatRootComposer
               visible={visible}
-              initialDraft={rootDraft}
+              initialDraft={readTreeChatViewState(threadScopeKey).rootDraft}
               onDraftChange={handleRootDraftChange}
-              onClose={() => {
-                setRootDraft(readTreeChatViewState(threadScopeKey).rootDraft);
-                closeRootComposerAndBlur();
-              }}
+              onClose={closeRootComposerAndBlur}
               onSubmit={(text) =>
                 stableHandleSubmitNode({
                   parentIds: [],
