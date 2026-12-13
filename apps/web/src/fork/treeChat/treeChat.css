@@ -63,12 +63,6 @@
   scrollbar-width: thin;
 }
 
-[data-slot="tree-chat-panel"][data-panning="true"],
-[data-slot="tree-chat-panel"][data-panning="true"] * {
-  user-select: none !important;
-  -webkit-user-select: none !important;
-}
-
 @media (prefers-reduced-motion: reduce) {
   [data-slot="tree-chat-card"][data-entering="true"],
   [data-slot="tree-chat-card"] > article,

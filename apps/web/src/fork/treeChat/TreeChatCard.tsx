@@ -86,7 +86,6 @@ export interface TreeChatCardProps {
   readonly unseen: boolean;
   readonly resolved: boolean;
   readonly dimResolved: boolean;
-  readonly panCursorActive?: boolean | undefined;
   readonly composer: TreeCardComposerMode | null;
   readonly draft: string;
   readonly assistantAvatar?: TreeChatAssistantAvatarInfo | undefined;
@@ -199,6 +198,16 @@ export function TreeChatCard(props: TreeChatCardProps) {
     };
   }, [spawning]);
 
+  // Clear entering flag if transitionend does not fire (e.g. prefers-reduced-motion) so the card drops its transform layer.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fallback timer to release the temporary entering transform after the 240ms glide
+  useEffect(() => {
+    if (!entering || spawning) return;
+    const timer = window.setTimeout(() => {
+      setEntering(false);
+    }, 320);
+    return () => window.clearTimeout(timer);
+  }, [entering, spawning]);
+
   // Focus inline composer without letting the browser scroll the clipped canvas viewport.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the newly opened inline composer textarea with preventScroll so canvas coordinates stay intact
   useLayoutEffect(() => {
@@ -268,7 +277,7 @@ export function TreeChatCard(props: TreeChatCardProps) {
   };
 
   const handleCardMouseUp = (event: ReactMouseEvent) => {
-    if (event.button !== 0 || props.panCursorActive) return;
+    if (event.button !== 0) return;
     if (hasNonCollapsedSelectionInside(cardRef.current)) return;
     props.onFocus(node.id);
   };
@@ -345,8 +354,11 @@ export function TreeChatCard(props: TreeChatCardProps) {
   };
 
   const isUser = node.role === "user";
-  const renderX = spawning && props.spawnOrigin ? props.spawnOrigin.x : props.x;
-  const renderY = spawning && props.spawnOrigin ? props.spawnOrigin.y : props.y;
+  const enteringTransform = entering
+    ? spawning && props.spawnOrigin
+      ? `translate3d(${props.spawnOrigin.x - props.x}px, ${props.spawnOrigin.y - props.y}px, 0) scale(0.96)`
+      : "translate3d(0, 0, 0)"
+    : undefined;
   const clamped = !focused && overflows;
   const dimmed =
     props.dimResolved && props.resolved && !focused && composer === null && !pickerOpen;
@@ -370,16 +382,22 @@ export function TreeChatCard(props: TreeChatCardProps) {
       data-resolved={props.resolved ? "true" : "false"}
       data-dimmed={dimmed ? "true" : "false"}
       data-entering={entering ? "true" : "false"}
-      style={{
-        width: `${props.width}px`,
-        transform: `translate3d(${renderX}px, ${renderY}px, 0)${spawning ? " scale(0.96)" : ""}`,
-        opacity: spawning ? 0 : 1,
-      }}
-      className={cn(
-        "absolute top-0 left-0",
-        props.panCursorActive ? "select-none" : "select-text",
-        (focused || composer !== null) && "z-20",
-      )}
+      style={
+        entering
+          ? {
+              width: `${props.width}px`,
+              left: `${props.x}px`,
+              top: `${props.y}px`,
+              transform: enteringTransform,
+              opacity: spawning ? 0 : 1,
+            }
+          : {
+              width: `${props.width}px`,
+              left: `${props.x}px`,
+              top: `${props.y}px`,
+            }
+      }
+      className={cn("absolute select-text", (focused || composer !== null) && "z-20")}
       onMouseUp={handleCardMouseUp}
       onClick={handleCardClick}
       onTransitionEnd={handleTransitionEnd}
@@ -429,7 +447,7 @@ export function TreeChatCard(props: TreeChatCardProps) {
           }
           className={cn(
             "relative flow-root min-h-7 min-w-0 pt-0.5",
-            !props.panCursorActive && (clamped ? "cursor-pointer" : "cursor-auto"),
+            clamped ? "cursor-pointer" : "cursor-auto",
             clamped && "overflow-y-hidden",
             focused && expandedScrollable && "overflow-y-auto overscroll-contain touch-pan-y",
             !(focused && expandedScrollable) && "touch-none",
