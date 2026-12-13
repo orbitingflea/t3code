@@ -31,7 +31,6 @@ export function applyOptimisticThreadTag(
       activeOrderAt: null,
       snoozedAt: null,
       snoozedUntil: null,
-      updatedAt: now,
     };
   }
   const clearsLegacySettled = thread.settledOverride === "settled";
