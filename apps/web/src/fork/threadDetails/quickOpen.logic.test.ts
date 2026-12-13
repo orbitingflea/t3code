@@ -51,19 +51,42 @@ describe("thread details quick open defaults and logic", () => {
     expect(order.indexOf("quickOpen")).toBe(order.indexOf("scripts") + 1);
   });
 
-  it("orders targets as Whiteboard, Taskboard, Terminal based on availability", () => {
-    expect(resolveQuickOpenTargets({ whiteboardOffered: true, terminalAvailable: true })).toEqual([
-      "whiteboard",
-      "taskboard",
-      "terminal",
-    ]);
-    expect(resolveQuickOpenTargets({ whiteboardOffered: false, terminalAvailable: true })).toEqual([
-      "taskboard",
-      "terminal",
-    ]);
-    expect(resolveQuickOpenTargets({ whiteboardOffered: false, terminalAvailable: false })).toEqual(
-      ["taskboard"],
-    );
+  it("orders targets as Whiteboard, Taskboard, Tree, Terminal based on availability", () => {
+    expect(
+      resolveQuickOpenTargets({
+        whiteboardOffered: true,
+        treeChatOffered: true,
+        terminalAvailable: true,
+      }),
+    ).toEqual(["whiteboard", "taskboard", "tree-chat", "terminal"]);
+    expect(
+      resolveQuickOpenTargets({
+        whiteboardOffered: true,
+        treeChatOffered: false,
+        terminalAvailable: true,
+      }),
+    ).toEqual(["whiteboard", "taskboard", "terminal"]);
+    expect(
+      resolveQuickOpenTargets({
+        whiteboardOffered: false,
+        treeChatOffered: true,
+        terminalAvailable: true,
+      }),
+    ).toEqual(["taskboard", "tree-chat", "terminal"]);
+    expect(
+      resolveQuickOpenTargets({
+        whiteboardOffered: false,
+        treeChatOffered: true,
+        terminalAvailable: false,
+      }),
+    ).toEqual(["taskboard", "tree-chat"]);
+    expect(
+      resolveQuickOpenTargets({
+        whiteboardOffered: false,
+        treeChatOffered: false,
+        terminalAvailable: false,
+      }),
+    ).toEqual(["taskboard"]);
   });
 
   it("prefers the active terminal, then the split pane terminal, then the first terminal tab", () => {

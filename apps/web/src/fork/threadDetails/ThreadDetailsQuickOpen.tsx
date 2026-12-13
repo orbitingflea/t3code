@@ -41,6 +41,7 @@ import { projectEnvironment } from "../../state/projects";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { FORK_SURFACES } from "../dashboard/dashboardSurface";
+import { useTreeChatOfferedFor } from "../treeChat/treeChatCapabilityRead";
 import { useBoardOfferedFor } from "../whiteboard/role";
 import {
   PROJECT_LINKS_FILE_PATH,
@@ -60,6 +61,7 @@ import {
 const SHORTCUT_PRESENTATION = {
   whiteboard: { label: FORK_SURFACES.whiteboard.label, icon: FORK_SURFACES.whiteboard.icon },
   taskboard: { label: FORK_SURFACES.taskboard.label, icon: FORK_SURFACES.taskboard.icon },
+  "tree-chat": { label: FORK_SURFACES["tree-chat"].label, icon: FORK_SURFACES["tree-chat"].icon },
   terminal: { label: "Terminal", icon: TerminalSquare },
 } as const satisfies Record<QuickOpenTarget, { readonly label: string; readonly icon: unknown }>;
 
@@ -75,6 +77,7 @@ export function ThreadDetailsQuickOpen(props: {
   const copy = useProjectLinksCopy();
 
   const whiteboardOffered = useBoardOfferedFor(threadRef);
+  const treeChatOffered = useTreeChatOfferedFor(threadRef);
   const canOperateTerminal = useEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope);
   const canReadFiles = useEnvironmentScope(threadRef.environmentId, AuthFilesystemReadScope);
   const canWriteFiles = useEnvironmentScope(threadRef.environmentId, AuthFilesystemWriteScope);
@@ -158,6 +161,7 @@ export function ThreadDetailsQuickOpen(props: {
 
   const targets = resolveQuickOpenTargets({
     whiteboardOffered,
+    treeChatOffered,
     terminalAvailable: hasExistingTerminal || (hasProject && canOperateTerminal),
   });
 
@@ -167,7 +171,7 @@ export function ThreadDetailsQuickOpen(props: {
     useRightPanelStore.getState().setThreadPanelOpen(threadRef, "popover", false);
   };
 
-  const openOrFocusSingleton = (kind: "whiteboard" | "taskboard") => {
+  const openOrFocusSingleton = (kind: "whiteboard" | "taskboard" | "tree-chat") => {
     const store = useRightPanelStore.getState();
     store.open(threadRef, kind);
     dockFloatingPreviewInPanel(rightPanelHostRef(threadRef));

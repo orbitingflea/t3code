@@ -8,7 +8,7 @@ export const FORK_THREAD_DETAILS_BLOCKS = [
   { id: "quickOpen", group: null, label: "Quick open" },
 ] as const;
 
-export type QuickOpenTarget = "whiteboard" | "taskboard" | "terminal";
+export type QuickOpenTarget = "whiteboard" | "taskboard" | "tree-chat" | "terminal";
 export type TerminalPanelSurface = Extract<RightPanelSurface, { kind: "terminal" }>;
 
 /**
@@ -34,11 +34,13 @@ export function findExistingTerminalSurface(
 
 export function resolveQuickOpenTargets(input: {
   readonly whiteboardOffered: boolean;
+  readonly treeChatOffered: boolean;
   readonly terminalAvailable: boolean;
 }): ReadonlyArray<QuickOpenTarget> {
   return [
     ...(input.whiteboardOffered ? (["whiteboard"] as const) : []),
     "taskboard",
+    ...(input.treeChatOffered ? (["tree-chat"] as const) : []),
     ...(input.terminalAvailable ? (["terminal"] as const) : []),
   ];
 }
