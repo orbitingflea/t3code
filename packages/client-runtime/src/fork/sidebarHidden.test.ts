@@ -87,7 +87,7 @@ describe("client-runtime fork/sidebarHidden", () => {
     assert.isNull(hidden.activeOrderAt);
     assert.isNull(hidden.snoozedAt);
     assert.isNull(hidden.snoozedUntil);
-    assert.deepEqual(hidden.updatedAt, NOW);
+    assert.deepEqual(hidden.updatedAt, EARLIER);
   });
 
   it("unhides optimistically and clears legacy settledOverride", () => {

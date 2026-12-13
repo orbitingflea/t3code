@@ -17,32 +17,39 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
-import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as RuntimeLayer from "../../orchestration-v2/runtimeLayer.ts";
-import { toShellApplicationEvent } from "../../orchestration-v2/ShellStream.ts";
+import {
+  loadShellUnlessResumable,
+  toShellApplicationEvent,
+} from "../../orchestration-v2/ShellStream.ts";
 import { Provider, Story, Thread } from "../../orchestration-v2/story/Story.ts";
 import type { CommandBuilder } from "../../orchestration-v2/story/ThreadCommands.ts";
 import * as ProviderReplayHarness from "../../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as OrchestrationEventStore from "../../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ProjectEnrichmentService from "../../project/ProjectEnrichmentService.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import { subscribeOrchestrationV2Shell } from "../../ws.ts";
-import { runForkSqliteStartup } from "../sqliteStartup.ts";
 import {
   SIDEBAR_HIDDEN_MIGRATION_KEY,
+  SIDEBAR_HIDDEN_SYNC_MIGRATION_KEY,
   initialForkThreadTags,
-  migrateLegacySidebarHiddenThreads,
   resolveInitialThreadHidden,
+  shouldBackfillMigratedHiddenThreadPayload,
   shouldMigrateLegacyThreadPayloadToHidden,
 } from "./SidebarHidden.ts";
+import {
+  makeLegacySidebarHiddenMigrationCommandId,
+  migrateLegacySidebarHiddenThreads,
+} from "./SidebarHiddenMigration.ts";
 
 const makeCustomCommand = (
   threadId: ThreadId,
@@ -201,6 +208,50 @@ describe("fork/sidebarHidden unit helpers", () => {
         deletedAt: "2026-12-01T00:00:00.000Z",
       }),
     );
+
+    // Backfill predicate for already-v1 DBs selects only active unpinned/unsnoozed hidden rows.
+    assert.isTrue(
+      shouldBackfillMigratedHiddenThreadPayload({
+        ...base,
+        tags: [HIDDEN_THREAD_TAG],
+      }),
+    );
+    assert.isTrue(
+      shouldBackfillMigratedHiddenThreadPayload({
+        ...base,
+        tags: [CHAT_THREAD_TAG, HIDDEN_THREAD_TAG],
+        settledOverride: "settled",
+      }),
+    );
+    assert.isFalse(shouldBackfillMigratedHiddenThreadPayload(base));
+    assert.isFalse(
+      shouldBackfillMigratedHiddenThreadPayload({
+        ...base,
+        tags: [HIDDEN_THREAD_TAG],
+        snoozedUntil: "2026-12-20T00:00:00.000Z",
+      }),
+    );
+    assert.isFalse(
+      shouldBackfillMigratedHiddenThreadPayload({
+        ...base,
+        tags: [HIDDEN_THREAD_TAG],
+        pinnedAt: "2026-12-01T00:00:00.000Z",
+      }),
+    );
+    assert.isFalse(
+      shouldBackfillMigratedHiddenThreadPayload({
+        ...base,
+        tags: [HIDDEN_THREAD_TAG],
+        archivedAt: "2026-12-01T00:00:00.000Z",
+      }),
+    );
+    assert.isFalse(
+      shouldBackfillMigratedHiddenThreadPayload({
+        ...base,
+        tags: [HIDDEN_THREAD_TAG],
+        lineage: { ...base.lineage, relationshipToParent: "subagent" },
+      }),
+    );
   });
 
   it("acknowledges thread.tags-updated in ShellStream", () => {
@@ -309,120 +360,6 @@ describe("fork/sidebarHidden orchestrator transitions", () => {
   );
 });
 
-const makeSqliteLayer = () => {
-  const databaseLayer = SqlitePersistence.layerMemory;
-  return Layer.mergeAll(
-    databaseLayer,
-    ProjectionStore.layer.pipe(Layer.provide(databaseLayer), Layer.provide(NodeCrypto.layerDigest)),
-  );
-};
-
-describe("fork/sidebarHidden sqlite startup migration", () => {
-  it.effect(
-    "migrates legacy Workers and Settled threads once and stays idempotent after unhide",
-    () =>
-      Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        const now = DateTime.formatIso(yield* DateTime.now);
-        // Reset the migration marker that layerMemory stamped on empty DB boot.
-        yield* sql`DELETE FROM fork_migrations WHERE name = ${SIDEBAR_HIDDEN_MIGRATION_KEY}`;
-
-        const insertThread = (
-          id: string,
-          payloadOverrides: Record<string, unknown> = {},
-          columns: { readonly archivedAt?: string | null; readonly deletedAt?: string | null } = {},
-        ) => {
-          const payload = {
-            id,
-            projectId: "proj-1",
-            title: id,
-            providerInstanceId: "codex",
-            modelSelection: { instanceId: "codex", model: "gpt-5.4" },
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: null,
-            activeProviderThreadId: null,
-            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
-            forkedFrom: null,
-            createdBy: "user",
-            creationSource: "web",
-            createdAt: now,
-            updatedAt: now,
-            archivedAt: columns.archivedAt ?? null,
-            settledOverride: null,
-            settledAt: null,
-            snoozedUntil: null,
-            snoozedAt: null,
-            pinnedAt: null,
-            lastVisitedAt: null,
-            deletedAt: columns.deletedAt ?? null,
-            ...payloadOverrides,
-          };
-          return sql`
-          INSERT INTO orchestration_v2_projection_threads (
-            thread_id, project_id, title, default_provider, provider_instance_id,
-            runtime_mode, interaction_mode, active_provider_thread_id,
-            created_at, updated_at, archived_at, deleted_at, payload_json
-          ) VALUES (
-            ${id}, 'proj-1', ${id}, 'codex', 'codex',
-            'full-access', 'default', NULL,
-            ${now}, ${now}, ${columns.archivedAt ?? null}, ${columns.deletedAt ?? null},
-            ${JSON.stringify(payload)}
-          )
-        `;
-        };
-
-        yield* insertThread("classic-worker");
-        yield* insertThread("chat-normal", { tags: [CHAT_THREAD_TAG] });
-        yield* insertThread("chat-settled", {
-          tags: [CHAT_THREAD_TAG],
-          settledOverride: "settled",
-          settledAt: now,
-        });
-        yield* insertThread("classic-pinned", { pinnedAt: now });
-        yield* insertThread("classic-archived", {}, { archivedAt: now });
-        yield* insertThread("subagent-child", {
-          lineage: {
-            parentThreadId: "classic-worker",
-            relationshipToParent: "subagent",
-            rootThreadId: "classic-worker",
-          },
-        });
-
-        yield* migrateLegacySidebarHiddenThreads(sql);
-
-        const readTags = (id: string) =>
-          sql<{ readonly payload_json: string }>`
-          SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id = ${id}
-        `.pipe(
-            Effect.map((rows) => {
-              const parsed = JSON.parse(rows[0]!.payload_json) as { tags?: ReadonlyArray<string> };
-              return parsed.tags ?? [];
-            }),
-          );
-
-        assert.deepEqual(yield* readTags("classic-worker"), [HIDDEN_THREAD_TAG]);
-        assert.deepEqual(yield* readTags("chat-normal"), [CHAT_THREAD_TAG]);
-        assert.deepEqual(yield* readTags("chat-settled"), [CHAT_THREAD_TAG, HIDDEN_THREAD_TAG]);
-        assert.deepEqual(yield* readTags("classic-pinned"), []);
-        assert.deepEqual(yield* readTags("classic-archived"), []);
-        assert.deepEqual(yield* readTags("subagent-child"), []);
-
-        // Simulate user unhiding classic-worker, then restarting the server.
-        yield* sql`
-        UPDATE orchestration_v2_projection_threads
-        SET payload_json = json_set(payload_json, '$.tags', json('[]'))
-        WHERE thread_id = 'classic-worker'
-      `;
-        yield* runForkSqliteStartup();
-
-        // Must NOT re-hide classic-worker after the one-time migration already ran.
-        assert.deepEqual(yield* readTags("classic-worker"), []);
-      }).pipe(Effect.provide(makeSqliteLayer())),
-  );
-});
-
 const makeShellMigrationTestLayer = () => {
   const databaseLayer = SqlitePersistence.layerMemory;
   const projectEnrichmentLayer = Layer.effect(
@@ -450,7 +387,7 @@ const makeShellMigrationTestLayer = () => {
     ),
   );
   const projectServiceLayer = Layer.succeed(ProjectService.ProjectService, {
-    getShell: () => Effect.succeed(Option.none()),
+    getShell: () => Effect.succeedNone,
   } as unknown as ProjectService.ProjectService["Service"]);
   const replayLayer = ProviderReplayHarness.layerWithRegistry(
     { name: "sidebar-hidden-migration-shell-resume" },
@@ -501,93 +438,371 @@ const applyResumedShellItems = (
   return next;
 };
 
+const captureInitialShellCache = Effect.gen(function* () {
+  const initialStream = yield* subscribeOrchestrationV2Shell({
+    requestCompletionMarker: true,
+  });
+  const initialItems = yield* initialStream.pipe(
+    Stream.takeUntil((item) => item.kind === "synchronized"),
+    Stream.runCollect,
+  );
+  const initialSnapshotItem = initialItems.find((item) => item.kind === "snapshot");
+  assert.isDefined(initialSnapshotItem);
+  return {
+    sequence: initialSnapshotItem.snapshot.snapshotSequence,
+    threads: new Map(
+      initialSnapshotItem.snapshot.threads.map((thread) => [thread.id, thread] as const),
+    ),
+  };
+});
+
+const resumeShellCache = (cached: {
+  readonly sequence: number;
+  readonly threads: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>;
+}) =>
+  Effect.gen(function* () {
+    const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+    const httpAnswer = yield* loadShellUnlessResumable({
+      events,
+      resumeFrom: cached.sequence,
+      loadSnapshot: Effect.succeed({ fallbackSnapshot: true as const }),
+    });
+    const resumedStream = yield* subscribeOrchestrationV2Shell({
+      afterSequence: cached.sequence,
+      requestCompletionMarker: true,
+      acceptShellDeltas: true,
+    });
+    const resumedItems = yield* resumedStream.pipe(
+      Stream.takeUntil((item) => item.kind === "synchronized"),
+      Stream.runCollect,
+    );
+    return {
+      httpAnswer,
+      resumedItems,
+      threads: applyResumedShellItems(cached.threads, resumedItems),
+    };
+  });
+
+const createTestThread = (
+  orchestrator: Orchestrator.OrchestratorV2["Service"],
+  projectId: ProjectId,
+  threadId: ThreadId,
+  options: { readonly chat?: boolean; readonly hidden?: boolean } = {},
+) =>
+  orchestrator.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make(`cmd:create:${threadId}`),
+    threadId,
+    projectId,
+    title: threadId,
+    modelSelection: {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5.4",
+    },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    createdBy: "user",
+    creationSource: "web",
+    ...(options.chat === undefined ? {} : { chat: options.chat }),
+    ...(options.hidden === undefined ? {} : { hidden: options.hidden }),
+  });
+
 describe("fork/sidebarHidden startup migration shell resume", () => {
   it.effect(
-    "syncs newly migrated legacy threads to a cached resuming shell client without losing updatedAt",
+    "syncs newly migrated legacy threads to a cached resuming shell client without losing updatedAt or re-hiding unhid threads",
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const projectId = ProjectId.make("project:migration-resume");
-        const modelSelection = {
-          instanceId: ProviderInstanceId.make("codex"),
-          model: "gpt-5.4",
-        };
         const classicId = ThreadId.make("thread:legacy-classic");
         const chatSettledId = ThreadId.make("thread:legacy-chat-settled");
         const chatNormalId = ThreadId.make("thread:legacy-chat-normal");
+        const pinnedId = ThreadId.make("thread:legacy-pinned");
+        const snoozedId = ThreadId.make("thread:legacy-snoozed");
+        const archivedId = ThreadId.make("thread:legacy-archived");
 
-        const createLegacyThread = (
-          threadId: ThreadId,
-          options: { readonly chat?: boolean } = {},
-        ) =>
-          orchestrator.dispatch({
-            type: "thread.create",
-            commandId: CommandId.make(`cmd:create:${threadId}`),
-            threadId,
-            projectId,
-            title: threadId,
-            modelSelection,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: null,
-            createdBy: "user",
-            creationSource: "web",
-            ...(options.chat ? { chat: true } : {}),
-          });
-
-        yield* createLegacyThread(classicId);
-        yield* createLegacyThread(chatSettledId, { chat: true });
-        yield* createLegacyThread(chatNormalId, { chat: true });
+        yield* createTestThread(orchestrator, projectId, classicId);
+        yield* TestClock.adjust("1 minute");
+        yield* createTestThread(orchestrator, projectId, chatSettledId, { chat: true });
         yield* orchestrator.dispatch({
           type: "thread.settle",
           commandId: CommandId.make(`cmd:settle:${chatSettledId}`),
           threadId: chatSettledId,
         });
-
-        const initialStream = yield* subscribeOrchestrationV2Shell({
-          requestCompletionMarker: true,
+        yield* TestClock.adjust("1 minute");
+        yield* createTestThread(orchestrator, projectId, chatNormalId, { chat: true });
+        yield* createTestThread(orchestrator, projectId, pinnedId);
+        yield* orchestrator.dispatch({
+          type: "thread.pin",
+          commandId: CommandId.make(`cmd:pin:${pinnedId}`),
+          threadId: pinnedId,
         });
-        const initialItems = yield* initialStream.pipe(
-          Stream.takeUntil((item) => item.kind === "synchronized"),
-          Stream.runCollect,
-        );
-        const initialSnapshotItem = initialItems.find((item) => item.kind === "snapshot");
-        assert.isDefined(initialSnapshotItem);
-        const cachedSequence = initialSnapshotItem.snapshot.snapshotSequence;
-        const cachedThreads = new Map(
-          initialSnapshotItem.snapshot.threads.map((thread) => [thread.id, thread] as const),
-        );
-        const classicUpdatedAtBefore = cachedThreads.get(classicId)!.updatedAt;
-        const chatSettledUpdatedAtBefore = cachedThreads.get(chatSettledId)!.updatedAt;
-
-        // Reset empty-DB marker and run startup migration.
-        yield* sql`DELETE FROM fork_migrations WHERE name = ${SIDEBAR_HIDDEN_MIGRATION_KEY}`;
-        yield* runForkSqliteStartup();
-
-        const resumedStream = yield* subscribeOrchestrationV2Shell({
-          afterSequence: cachedSequence,
-          requestCompletionMarker: true,
-          acceptShellDeltas: true,
+        yield* createTestThread(orchestrator, projectId, snoozedId);
+        yield* orchestrator.dispatch({
+          type: "thread.snooze",
+          commandId: CommandId.make(`cmd:snooze:${snoozedId}`),
+          threadId: snoozedId,
+          snoozedUntil: IsoDateTime.make("2099-01-01T00:00:00.000Z"),
         });
-        const resumedItems = yield* resumedStream.pipe(
-          Stream.takeUntil((item) => item.kind === "synchronized"),
-          Stream.runCollect,
-        );
-        const afterResume = applyResumedShellItems(cachedThreads, resumedItems);
+        yield* createTestThread(orchestrator, projectId, archivedId);
+        yield* orchestrator.dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make(`cmd:archive:${archivedId}`),
+          threadId: archivedId,
+        });
 
-        assert.isTrue(isHiddenThread(afterResume.get(classicId)!));
-        assert.isTrue(isHiddenThread(afterResume.get(chatSettledId)!));
-        assert.isFalse(isHiddenThread(afterResume.get(chatNormalId)!));
+        const cached = yield* captureInitialShellCache;
+        const classicUpdatedAtBefore = cached.threads.get(classicId)!.updatedAt;
+        const chatSettledUpdatedAtBefore = cached.threads.get(chatSettledId)!.updatedAt;
+
+        // Advance time before startup migration to verify updatedAt is never overwritten.
+        yield* TestClock.adjust("10 minutes");
+        const result = yield* migrateLegacySidebarHiddenThreads();
+        assert.deepEqual(result, {
+          mode: "fresh",
+          candidateCount: 2,
+          migratedCount: 2,
+          failedCount: 0,
+        });
+
+        const resumed = yield* resumeShellCache(cached);
+        assert.deepEqual(resumed.httpAnswer, { resumable: true });
+        assert.isTrue(isHiddenThread(resumed.threads.get(classicId)!));
+        assert.isTrue(isHiddenThread(resumed.threads.get(chatSettledId)!));
+        assert.isFalse(isHiddenThread(resumed.threads.get(chatNormalId)!));
+        assert.isFalse(isHiddenThread(resumed.threads.get(pinnedId)!));
+        assert.isFalse(isHiddenThread(resumed.threads.get(snoozedId)!));
         assert.strictEqual(
-          DateTime.toEpochMillis(afterResume.get(classicId)!.updatedAt),
+          DateTime.toEpochMillis(resumed.threads.get(classicId)!.updatedAt),
           DateTime.toEpochMillis(classicUpdatedAtBefore),
         );
         assert.strictEqual(
-          DateTime.toEpochMillis(afterResume.get(chatSettledId)!.updatedAt),
+          DateTime.toEpochMillis(resumed.threads.get(chatSettledId)!.updatedAt),
           DateTime.toEpochMillis(chatSettledUpdatedAtBefore),
         );
+
+        // Both v1 and v2 markers are stamped so neither old nor new builds re-migrate.
+        const markers = yield* sql<{ readonly name: string }>`
+          SELECT name FROM fork_migrations ORDER BY name ASC
+        `;
+        assert.deepEqual(
+          markers.map((row) => row.name),
+          [SIDEBAR_HIDDEN_MIGRATION_KEY, SIDEBAR_HIDDEN_SYNC_MIGRATION_KEY],
+        );
+
+        // Unhiding a migrated thread and restarting must keep it visible and skip migration.
+        yield* orchestrator.dispatch({
+          type: "thread.tag.set",
+          commandId: CommandId.make("cmd:unhide:legacy-classic"),
+          threadId: classicId,
+          tag: HIDDEN_THREAD_TAG,
+          tagged: false,
+        });
+        const secondResult = yield* migrateLegacySidebarHiddenThreads();
+        assert.deepEqual(secondResult, {
+          mode: "skipped",
+          candidateCount: 0,
+          migratedCount: 0,
+          failedCount: 0,
+        });
+        const afterRestart = yield* captureInitialShellCache;
+        assert.isFalse(isHiddenThread(afterRestart.threads.get(classicId)!));
       }).pipe(Effect.provide(makeShellMigrationTestLayer())),
+  );
+
+  it.effect(
+    "backfills events for already-v1 DBs without re-hiding unhid threads, unsnoozing snoozed threads, or scrambling updatedAt",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+        const projectId = ProjectId.make("project:v1-backfill");
+        const stillHiddenId = ThreadId.make("thread:v1-still-hidden");
+        const unhidAfterV1Id = ThreadId.make("thread:v1-unhid");
+        const snoozedHiddenId = ThreadId.make("thread:v1-snoozed-hidden");
+        const normalChatId = ThreadId.make("thread:v1-normal-chat");
+
+        yield* createTestThread(orchestrator, projectId, stillHiddenId);
+        yield* TestClock.adjust("2 minutes");
+        yield* createTestThread(orchestrator, projectId, unhidAfterV1Id);
+        yield* TestClock.adjust("2 minutes");
+        yield* createTestThread(orchestrator, projectId, snoozedHiddenId);
+        yield* createTestThread(orchestrator, projectId, normalChatId, { chat: true });
+
+        // Client caches shell snapshot BEFORE the legacy v1 raw-SQLite migration ran.
+        const staleClientCache = yield* captureInitialShellCache;
+        const stillHiddenUpdatedAtBefore = staleClientCache.threads.get(stillHiddenId)!.updatedAt;
+
+        // Simulate legacy sidebar_hidden_v1 raw SQLite UPDATE without emitting events.
+        yield* sql`
+          CREATE TABLE IF NOT EXISTS fork_migrations (
+            name TEXT PRIMARY KEY,
+            applied_at TEXT NOT NULL
+          )
+        `;
+        for (const id of [stillHiddenId, unhidAfterV1Id, snoozedHiddenId]) {
+          yield* sql`
+            UPDATE orchestration_v2_projection_threads
+            SET payload_json = json_set(payload_json, '$.tags', json(${JSON.stringify([HIDDEN_THREAD_TAG])}))
+            WHERE thread_id = ${id}
+          `;
+        }
+        yield* sql`
+          INSERT INTO fork_migrations (name, applied_at)
+          VALUES (${SIDEBAR_HIDDEN_MIGRATION_KEY}, '2026-12-13T16:49:35.342Z')
+        `;
+
+        // User unhid one thread and snoozed another after v1 ran.
+        yield* TestClock.adjust("5 minutes");
+        yield* orchestrator.dispatch({
+          type: "thread.tag.set",
+          commandId: CommandId.make("cmd:user-unhide-after-v1"),
+          threadId: unhidAfterV1Id,
+          tag: HIDDEN_THREAD_TAG,
+          tagged: false,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.snooze",
+          commandId: CommandId.make("cmd:user-snooze-after-v1"),
+          threadId: snoozedHiddenId,
+          snoozedUntil: IsoDateTime.make("2099-01-01T00:00:00.000Z"),
+        });
+
+        // Advance time, then run v2 startup backfill.
+        yield* TestClock.adjust("10 minutes");
+        const backfill = yield* migrateLegacySidebarHiddenThreads();
+        assert.deepEqual(backfill, {
+          mode: "backfill",
+          candidateCount: 1,
+          migratedCount: 1,
+          failedCount: 0,
+        });
+
+        const resumed = yield* resumeShellCache(staleClientCache);
+        assert.deepEqual(resumed.httpAnswer, { resumable: true });
+        assert.isTrue(isHiddenThread(resumed.threads.get(stillHiddenId)!));
+        assert.isFalse(isHiddenThread(resumed.threads.get(unhidAfterV1Id)!));
+        assert.isNotNull(resumed.threads.get(snoozedHiddenId)!.snoozedUntil);
+        assert.isFalse(isHiddenThread(resumed.threads.get(normalChatId)!));
+        assert.strictEqual(
+          DateTime.toEpochMillis(resumed.threads.get(stillHiddenId)!.updatedAt),
+          DateTime.toEpochMillis(stillHiddenUpdatedAtBefore),
+        );
+
+        // Second boot is a strict no-op and does not advance latestApplicationSequence.
+        const seqAfterBackfill = yield* events.latestApplicationSequence;
+        const second = yield* migrateLegacySidebarHiddenThreads();
+        assert.deepEqual(second, {
+          mode: "skipped",
+          candidateCount: 0,
+          migratedCount: 0,
+          failedCount: 0,
+        });
+        assert.strictEqual(yield* events.latestApplicationSequence, seqAfterBackfill);
+      }).pipe(Effect.provide(makeShellMigrationTestLayer())),
+  );
+
+  it.effect(
+    "deduplicates retries by deterministic commandId if a prior backfill run stopped before recording v2",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projectId = ProjectId.make("project:v1-crash-retry");
+        const firstId = ThreadId.make("thread:retry-a");
+        const secondId = ThreadId.make("thread:retry-b");
+
+        yield* createTestThread(orchestrator, projectId, firstId);
+        yield* createTestThread(orchestrator, projectId, secondId);
+
+        yield* sql`
+          CREATE TABLE IF NOT EXISTS fork_migrations (
+            name TEXT PRIMARY KEY,
+            applied_at TEXT NOT NULL
+          )
+        `;
+        for (const id of [firstId, secondId]) {
+          yield* sql`
+            UPDATE orchestration_v2_projection_threads
+            SET payload_json = json_set(payload_json, '$.tags', json(${JSON.stringify([HIDDEN_THREAD_TAG])}))
+            WHERE thread_id = ${id}
+          `;
+        }
+        yield* sql`
+          INSERT INTO fork_migrations (name, applied_at)
+          VALUES (${SIDEBAR_HIDDEN_MIGRATION_KEY}, '2026-12-13T16:49:35.342Z')
+        `;
+
+        // Simulate partial prior run that committed thread A before crashing.
+        yield* orchestrator.dispatch({
+          type: "thread.tag.set",
+          commandId: makeLegacySidebarHiddenMigrationCommandId(firstId),
+          threadId: firstId,
+          tag: HIDDEN_THREAD_TAG,
+          tagged: true,
+        });
+
+        const result = yield* migrateLegacySidebarHiddenThreads();
+        assert.deepEqual(result, {
+          mode: "backfill",
+          candidateCount: 2,
+          migratedCount: 2,
+          failedCount: 0,
+        });
+
+        // Thread A must have exactly one thread.tags-updated event (no duplicate on retry).
+        const tagEvents = yield* sql<{ readonly stream_id: string; readonly count: number }>`
+          SELECT stream_id, COUNT(*) AS count
+          FROM orchestration_events
+          WHERE aggregate_kind = 'thread' AND event_type = 'thread.tags-updated'
+          GROUP BY stream_id
+          ORDER BY stream_id ASC
+        `;
+        assert.deepEqual(tagEvents, [
+          { stream_id: firstId, count: 1 },
+          { stream_id: secondId, count: 1 },
+        ]);
+      }).pipe(Effect.provide(makeShellMigrationTestLayer())),
+  );
+
+  it.effect("syncs >50 migrated threads past ShellChangeLog capacity via event-log replay", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projectId = ProjectId.make("project:bulk-migration");
+      const count = 55;
+      const threadIds = Array.from({ length: count }, (_, index) =>
+        ThreadId.make(`thread:bulk-${String(index).padStart(2, "0")}`),
+      );
+      for (const threadId of threadIds) {
+        yield* createTestThread(orchestrator, projectId, threadId);
+      }
+
+      const cached = yield* captureInitialShellCache;
+      yield* TestClock.adjust("5 minutes");
+
+      const result = yield* migrateLegacySidebarHiddenThreads();
+      assert.deepEqual(result, {
+        mode: "fresh",
+        candidateCount: count,
+        migratedCount: count,
+        failedCount: 0,
+      });
+
+      const resumed = yield* resumeShellCache(cached);
+      assert.deepEqual(resumed.httpAnswer, { resumable: true });
+      for (const threadId of threadIds) {
+        const after = resumed.threads.get(threadId)!;
+        const before = cached.threads.get(threadId)!;
+        assert.isTrue(isHiddenThread(after));
+        assert.strictEqual(
+          DateTime.toEpochMillis(after.updatedAt),
+          DateTime.toEpochMillis(before.updatedAt),
+        );
+      }
+    }).pipe(Effect.provide(makeShellMigrationTestLayer())),
   );
 });
