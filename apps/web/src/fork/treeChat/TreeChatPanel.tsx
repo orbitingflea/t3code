@@ -751,7 +751,10 @@ export function TreeChatPanel(props: {
     setHeightsById((prev) => (prev[nodeId] === height ? prev : { ...prev, [nodeId]: height }));
   };
 
-  const handleFocusNode = (nodeId: TreeNodeId) => {
+  const handleFocusNode = (
+    nodeId: TreeNodeId,
+    options?: { readonly reveal?: "article" | "composer" | "none" },
+  ) => {
     if (
       spaceHeldRef.current ||
       panRef.current?.moved === true ||
@@ -760,7 +763,12 @@ export function TreeChatPanel(props: {
       return;
     }
     if (focusedNodeId !== nodeId) {
-      setPendingReveal({ nodeId, kind: "card" });
+      const reveal = options?.reveal ?? "article";
+      if (reveal === "article") {
+        setPendingReveal({ nodeId, kind: "card" });
+      } else if (reveal === "composer") {
+        setPendingReveal({ nodeId, kind: "composer" });
+      }
     }
     setFocusedNodeId(nodeId);
     setSessionUnseenIds((prev) => {

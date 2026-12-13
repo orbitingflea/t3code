@@ -86,7 +86,10 @@ export interface TreeChatCardProps {
   readonly composer: TreeCardComposerMode | null;
   readonly draft: string;
   readonly assistantAvatar?: TreeChatAssistantAvatarInfo | undefined;
-  readonly onFocus: (nodeId: TreeNodeId) => void;
+  readonly onFocus: (
+    nodeId: TreeNodeId,
+    options?: { readonly reveal?: "article" | "composer" | "none" },
+  ) => void;
   readonly onOpenComposer: (nodeId: TreeNodeId, mode: TreeCardComposerMode) => void;
   readonly onClearQuote: (nodeId: TreeNodeId) => void;
   readonly onDraftChange: (nodeId: TreeNodeId, draft: string) => void;
@@ -161,8 +164,13 @@ function TreeChatSpeakerAvatar(props: {
 interface TreeChatInlineComposerProps {
   readonly nodeId: TreeNodeId;
   readonly nodeText: string;
+  readonly focused: boolean;
   readonly composer: TreeCardComposerMode;
   readonly initialDraft: string;
+  readonly onFocus: (
+    nodeId: TreeNodeId,
+    options?: { readonly reveal?: "article" | "composer" | "none" },
+  ) => void;
   readonly onClearQuote: (nodeId: TreeNodeId) => void;
   readonly onDraftChange: (nodeId: TreeNodeId, draft: string) => void;
   readonly onCloseComposer: (nodeId: TreeNodeId) => void;
@@ -178,15 +186,17 @@ interface TreeChatInlineComposerProps {
 }
 
 function TreeChatInlineComposer(props: TreeChatInlineComposerProps) {
-  const { nodeId, nodeText, composer, initialDraft } = props;
+  const { nodeId, nodeText, focused, composer, initialDraft } = props;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const [shouldAutoFocus] = useState(focused);
   const [draft, setDraft] = useState(initialDraft);
   const [submitting, setSubmitting] = useState(false);
 
   // Focus inline composer without letting the browser scroll the clipped canvas viewport.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the newly opened inline composer textarea with preventScroll so canvas coordinates stay intact
   useLayoutEffect(() => {
+    if (!shouldAutoFocus) return;
     const textarea = textareaRef.current;
     if (!textarea) return;
     textarea.focus({ preventScroll: true });
@@ -194,7 +204,7 @@ function TreeChatInlineComposer(props: TreeChatInlineComposerProps) {
       const length = textarea.value.length;
       textarea.setSelectionRange(length, length);
     }
-  }, [composer.kind]);
+  }, [composer.kind, shouldAutoFocus]);
 
   const closeComposerAndBlur = () => {
     const active = document.activeElement;
@@ -274,7 +284,15 @@ function TreeChatInlineComposer(props: TreeChatInlineComposerProps) {
       className="absolute top-full right-0 left-0 z-20 mt-2 rounded-xl border border-border/80 bg-popover p-2.5 shadow-md select-text dark:border-white/15 dark:shadow-xl dark:shadow-black/65"
       onPointerDown={(event) => event.stopPropagation()}
       onMouseUp={(event) => event.stopPropagation()}
-      onClick={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation();
+        if (
+          !focused &&
+          !(event.target instanceof Element && event.target.closest("button") !== null)
+        ) {
+          props.onFocus(nodeId, { reveal: "composer" });
+        }
+      }}
     >
       {composer.kind === "reply" && composer.quote !== null ? (
         <div className="mb-2 flex items-start justify-between gap-2 border-l-2 border-primary/40 pl-2.5 text-sm leading-snug text-muted-foreground">
@@ -299,6 +317,11 @@ function TreeChatInlineComposer(props: TreeChatInlineComposerProps) {
         rows={2}
         value={draft}
         placeholder={composer.kind === "edit" ? "Edit message..." : "Reply..."}
+        onFocus={() => {
+          if (!focused) {
+            props.onFocus(nodeId, { reveal: "composer" });
+          }
+        }}
         onChange={(event) => {
           const nextValue = event.target.value;
           setDraft(nextValue);
@@ -559,7 +582,7 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
               top: `${props.y}px`,
             }
       }
-      className={cn("absolute", (focused || composer !== null) && "z-20")}
+      className={cn("absolute", focused ? "z-20" : composer !== null ? "z-10" : undefined)}
       onMouseUp={handleCardMouseUp}
       onClick={handleCardClick}
       onTransitionEnd={handleTransitionEnd}
@@ -706,8 +729,10 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
           key={composer.kind}
           nodeId={node.id}
           nodeText={node.text}
+          focused={focused}
           composer={composer}
           initialDraft={draft}
+          onFocus={props.onFocus}
           onClearQuote={props.onClearQuote}
           onDraftChange={props.onDraftChange}
           onCloseComposer={props.onCloseComposer}
