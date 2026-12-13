@@ -15,6 +15,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   whiteboardOffered: true,
+  treeChatOffered: true,
   canOperateTerminal: true,
   canReadFiles: true,
   canWriteFiles: true,
@@ -29,6 +30,11 @@ const state = vi.hoisted(() => ({
 
 vi.mock(import("../whiteboard/role"), () => ({
   useBoardOfferedFor: () => state.whiteboardOffered,
+}));
+
+vi.mock(import("../treeChat/treeChatCapabilityRead"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useTreeChatOfferedFor: () => state.treeChatOffered,
 }));
 
 vi.mock(import("../../state/session"), async (importOriginal) => {
@@ -206,6 +212,7 @@ const placement = { x: 908, y: 0, right: 12, width: 280, height: 600 } as const;
 
 function setup(options?: {
   whiteboardOffered?: boolean;
+  treeChatOffered?: boolean;
   canOperateTerminal?: boolean;
   canReadFiles?: boolean;
   canWriteFiles?: boolean;
@@ -214,6 +221,7 @@ function setup(options?: {
   threadDetailsItems?: Record<string, boolean>;
 }) {
   state.whiteboardOffered = options?.whiteboardOffered ?? true;
+  state.treeChatOffered = options?.treeChatOffered ?? true;
   state.canOperateTerminal = options?.canOperateTerminal ?? true;
   state.canReadFiles = options?.canReadFiles ?? true;
   state.canWriteFiles = options?.canWriteFiles ?? true;
@@ -314,8 +322,12 @@ function Panel({
   );
 }
 
-it("hides Add project script by default and shows Whiteboard, Taskboard, Terminal quick-open buttons", async () => {
-  using fixture = setup({ whiteboardOffered: true, canOperateTerminal: true });
+it("hides Add project script by default and shows Whiteboard, Taskboard, Tree, Terminal quick-open buttons in order", async () => {
+  using fixture = setup({
+    whiteboardOffered: true,
+    treeChatOffered: true,
+    canOperateTerminal: true,
+  });
   await using _screen = await render(<Panel fixture={fixture} />);
 
   await expect
@@ -323,11 +335,20 @@ it("hides Add project script by default and shows Whiteboard, Taskboard, Termina
     .not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "Whiteboard" })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Taskboard" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Tree" })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Terminal" })).toBeVisible();
+
+  const section = page.getByRole("region", { name: "Quick open" }).element();
+  const labels = Array.from(section.querySelectorAll("button")).map((el) => el.textContent?.trim());
+  expect(labels.slice(0, 4)).toEqual(["Whiteboard", "Taskboard", "Tree", "Terminal"]);
 });
 
-it("opens Whiteboard, Taskboard, and Terminal in the right panel and focuses an existing Terminal without duplicating it", async () => {
-  using fixture = setup({ whiteboardOffered: true, canOperateTerminal: true });
+it("opens Whiteboard, Taskboard, Tree, and Terminal in the right panel and focuses an existing Terminal without duplicating it", async () => {
+  using fixture = setup({
+    whiteboardOffered: true,
+    treeChatOffered: true,
+    canOperateTerminal: true,
+  });
   await using _screen = await render(<Panel fixture={fixture} />);
 
   await page.getByRole("button", { name: "Whiteboard" }).click();
@@ -344,6 +365,14 @@ it("opens Whiteboard, Taskboard, and Terminal in the right panel and focuses an 
   ).toMatchObject({
     isOpen: true,
     activeSurfaceId: "taskboard",
+  });
+
+  await page.getByRole("button", { name: "Tree" }).click();
+  expect(
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef),
+  ).toMatchObject({
+    isOpen: true,
+    activeSurfaceId: "tree-chat",
   });
 
   // First click launches a new right-panel terminal tab.
@@ -371,11 +400,16 @@ it("opens Whiteboard, Taskboard, and Terminal in the right panel and focuses an 
   });
 });
 
-it("omits Whiteboard when not offered and Terminal when permission is missing and no terminal exists", async () => {
-  using fixture = setup({ whiteboardOffered: false, canOperateTerminal: false });
+it("omits Whiteboard and Tree when not offered and Terminal when permission is missing and no terminal exists", async () => {
+  using fixture = setup({
+    whiteboardOffered: false,
+    treeChatOffered: false,
+    canOperateTerminal: false,
+  });
   await using _screen = await render(<Panel fixture={fixture} />);
 
   await expect.element(page.getByRole("button", { name: "Whiteboard" })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Tree" })).not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "Terminal" })).not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "Taskboard" })).toBeVisible();
 
