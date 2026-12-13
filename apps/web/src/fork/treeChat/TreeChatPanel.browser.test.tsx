@@ -3093,4 +3093,232 @@ describe("TreeChatPanel browser behavior", () => {
     expect(lowerCard.dataset.focused).toBe("false");
     expect(reopenedComposer.contains(hitElementAtCenter(reopenedSend))).toBe(true);
   });
+
+  it("pins any card unread on user 👀 across focus, tab switches, Dim Resolved, and offscreen panning, ignoring assistant 👀", async () => {
+    using _scope = useTreeChatTestScope();
+    const rootId = TreeNodeId.make("tc-eye-root");
+    const repliedId = TreeNodeId.make("tc-eye-replied");
+    const childId = TreeNodeId.make("tc-eye-child");
+    const assistantEyeId = TreeNodeId.make("tc-eye-assistant-only");
+
+    setSnapshot({
+      threadId,
+      latestSeq: 4,
+      compactions: [],
+      nodes: [
+        {
+          id: rootId,
+          threadId,
+          parents: [],
+          role: "user",
+          text: "Root user card",
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-13T01:00:00.000Z",
+          seq: 1,
+          reactions: [],
+        },
+        {
+          id: repliedId,
+          threadId,
+          parents: [rootId],
+          role: "assistant",
+          text: "Assistant card with follow-up reply",
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-13T01:00:05.000Z",
+          seq: 2,
+          reactions: [],
+        },
+        {
+          id: childId,
+          threadId,
+          parents: [repliedId],
+          role: "user",
+          text: "Follow-up leaf",
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-13T01:00:10.000Z",
+          seq: 3,
+          reactions: [],
+        },
+        {
+          id: assistantEyeId,
+          threadId,
+          parents: [rootId],
+          role: "assistant",
+          text: "Assistant reacted with eyes only",
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-13T01:00:15.000Z",
+          seq: 4,
+          reactions: [
+            {
+              actor: "assistant",
+              emoji: "👀",
+              createdAt: "2026-12-13T01:00:20.000Z",
+            },
+          ],
+        },
+      ],
+    });
+
+    const renderWithTab = (showPanel: boolean) => (
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <div style={{ width: "900px", height: "640px", display: "flex", flexDirection: "column" }}>
+          <div className="relative inline-flex" data-testid="tab-icon">
+            <TreeChatTabIcon threadRef={threadRef} />
+          </div>
+          {showPanel ? <TreeChatPanel threadRef={threadRef} visible={true} /> : null}
+        </div>
+      </RegistryContext.Provider>
+    );
+
+    await using screen = await render(renderWithTab(true));
+
+    const panelEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-panel"]')!;
+    const rootCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${rootId}"]`)!;
+    const repliedCard = screen.container.querySelector<HTMLElement>(
+      `[data-node-id="${repliedId}"]`,
+    )!;
+    const assistantEyeCard = screen.container.querySelector<HTMLElement>(
+      `[data-node-id="${assistantEyeId}"]`,
+    )!;
+
+    expect(screen.container.querySelector('[data-slot="tree-chat-tab-unread"]')).toBeNull();
+    expect(screen.container.querySelector('[data-slot="tree-chat-offscreen-unread"]')).toBeNull();
+    expect(assistantEyeCard.querySelector('[data-slot="tree-chat-card-unread"]')).toBeNull();
+    expect(assistantEyeCard.dataset.resolved).toBe("true");
+
+    const hideResolvedBtn = screen.container.querySelector<HTMLButtonElement>(
+      '[data-slot="tree-chat-hide-resolved-trigger"]',
+    )!;
+    await userEvent.click(hideResolvedBtn);
+    expect(rootCard.dataset.dimmed).toBe("true");
+    expect(repliedCard.dataset.dimmed).toBe("true");
+    expect(assistantEyeCard.dataset.dimmed).toBe("true");
+
+    await userEvent.click(repliedCard);
+    await userEvent.click(
+      repliedCard.querySelector<HTMLButtonElement>('[data-slot="tree-chat-react-trigger"]')!,
+    );
+    const eyeOption = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLButtonElement>(
+        '[data-slot="tree-chat-reaction-option"][data-emoji="👀"]',
+      );
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    await userEvent.click(eyeOption);
+
+    expect(repliedCard.querySelector('[data-slot="tree-chat-card-unread"]')).not.toBeNull();
+    expect(repliedCard.dataset.unseen).toBe("true");
+    expect(repliedCard.dataset.resolved).toBe("false");
+    expect(screen.container.querySelector('[data-slot="tree-chat-tab-unread"]')).not.toBeNull();
+
+    await userEvent.click(panelEl, { position: { x: 10, y: 10 } });
+    expect(repliedCard.dataset.focused).toBe("false");
+    expect(repliedCard.dataset.dimmed).toBe("false");
+    expect(repliedCard.querySelector('[data-slot="tree-chat-card-unread"]')).not.toBeNull();
+
+    await userEvent.click(repliedCard);
+    expect(repliedCard.querySelector('[data-slot="tree-chat-card-unread"]')).not.toBeNull();
+    expect(screen.container.querySelector('[data-slot="tree-chat-tab-unread"]')).not.toBeNull();
+
+    await screen.rerender(renderWithTab(false));
+    expect(screen.container.querySelector('[data-slot="tree-chat-tab-unread"]')).not.toBeNull();
+
+    await screen.rerender(renderWithTab(true));
+    const remountedPanel = screen.container.querySelector<HTMLElement>(
+      '[data-slot="tree-chat-panel"]',
+    )!;
+    const remountedReplied = screen.container.querySelector<HTMLElement>(
+      `[data-node-id="${repliedId}"]`,
+    )!;
+    expect(remountedReplied.querySelector('[data-slot="tree-chat-card-unread"]')).not.toBeNull();
+    expect(remountedReplied.dataset.dimmed).toBe("false");
+    expect(screen.container.querySelector('[data-slot="tree-chat-tab-unread"]')).not.toBeNull();
+    expect(screen.container.querySelector('[data-slot="tree-chat-offscreen-unread"]')).toBeNull();
+
+    await act(async () => {
+      dragPanCanvas(remountedPanel, 1800, 0, 71);
+    });
+    await vi.waitFor(() => {
+      expect(
+        screen.container.querySelector('[data-slot="tree-chat-offscreen-unread"]'),
+      ).not.toBeNull();
+    });
+
+    await act(async () => {
+      dragPanCanvas(remountedPanel, -1800, 0, 72);
+    });
+    await vi.waitFor(() => {
+      expect(screen.container.querySelector('[data-slot="tree-chat-offscreen-unread"]')).toBeNull();
+    });
+
+    await userEvent.click(remountedPanel, { position: { x: 10, y: 10 } });
+    await userEvent.click(
+      remountedReplied.querySelector<HTMLButtonElement>(
+        '[data-slot="tree-chat-reaction-pill"][data-emoji="👀"]',
+      )!,
+    );
+    expect(remountedReplied.querySelector('[data-slot="tree-chat-card-unread"]')).toBeNull();
+    expect(remountedReplied.dataset.resolved).toBe("true");
+    expect(remountedReplied.dataset.dimmed).toBe("true");
+    expect(screen.container.querySelector('[data-slot="tree-chat-tab-unread"]')).toBeNull();
+
+    const remountedRoot = screen.container.querySelector<HTMLElement>(
+      `[data-node-id="${rootId}"]`,
+    )!;
+    await userEvent.click(remountedRoot);
+    await userEvent.click(
+      remountedRoot.querySelector<HTMLButtonElement>('[data-slot="tree-chat-react-trigger"]')!,
+    );
+    const rootEyeOption = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLButtonElement>(
+        '[data-slot="tree-chat-reaction-option"][data-emoji="👀"]',
+      );
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    await userEvent.click(rootEyeOption);
+    expect(remountedRoot.querySelector('[data-slot="tree-chat-card-unread"]')).not.toBeNull();
+    expect(screen.container.querySelector('[data-slot="tree-chat-tab-unread"]')).not.toBeNull();
+
+    await userEvent.click(
+      remountedRoot.querySelector<HTMLButtonElement>(
+        '[data-slot="tree-chat-reaction-pill"][data-emoji="👀"]',
+      )!,
+    );
+    expect(remountedRoot.querySelector('[data-slot="tree-chat-card-unread"]')).toBeNull();
+    expect(screen.container.querySelector('[data-slot="tree-chat-tab-unread"]')).toBeNull();
+
+    const remountedAssistantEye = screen.container.querySelector<HTMLElement>(
+      `[data-node-id="${assistantEyeId}"]`,
+    )!;
+    await userEvent.click(
+      remountedAssistantEye.querySelector<HTMLButtonElement>(
+        '[data-slot="tree-chat-reaction-pill"][data-emoji="👀"]',
+      )!,
+    );
+    expect(
+      remountedAssistantEye.querySelector('[data-slot="tree-chat-card-unread"]'),
+    ).not.toBeNull();
+    expect(remountedAssistantEye.dataset.resolved).toBe("false");
+    expect(screen.container.querySelector('[data-slot="tree-chat-tab-unread"]')).not.toBeNull();
+
+    await userEvent.click(
+      remountedAssistantEye.querySelector<HTMLButtonElement>(
+        '[data-slot="tree-chat-reaction-pill"][data-emoji="👀"]',
+      )!,
+    );
+    expect(remountedAssistantEye.querySelector('[data-slot="tree-chat-card-unread"]')).toBeNull();
+    expect(remountedAssistantEye.dataset.resolved).toBe("true");
+    expect(remountedAssistantEye.dataset.dimmed).toBe("true");
+    expect(screen.container.querySelector('[data-slot="tree-chat-tab-unread"]')).toBeNull();
+  });
 });

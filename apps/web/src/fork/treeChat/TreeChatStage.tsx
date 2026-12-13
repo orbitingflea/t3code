@@ -6,6 +6,7 @@ import {
   type TreeCardComposerMode,
   type TreeChatAssistantAvatarInfo,
 } from "./TreeChatCard";
+import { isTreeNodePinnedUnread } from "./treeChatUnread";
 import type { TreeLayoutResult } from "./treeLayout";
 
 interface StageDerivedMaps {
@@ -28,7 +29,10 @@ function getStageDerivedMaps(layout: TreeLayoutResult): StageDerivedMaps {
   const resolvedNodeIds = new Set<TreeNodeId>();
   const createdAtMsById = new Map<TreeNodeId, number>();
   for (const placed of layout.nodes) {
-    if (parentIdsWithChildren.has(placed.node.id) || placed.node.reactions.length > 0) {
+    if (
+      !isTreeNodePinnedUnread(placed.node) &&
+      (parentIdsWithChildren.has(placed.node.id) || placed.node.reactions.length > 0)
+    ) {
       resolvedNodeIds.add(placed.node.id);
     }
     createdAtMsById.set(placed.node.id, Date.parse(placed.node.createdAt));
@@ -85,6 +89,7 @@ interface TreeChatStageContentProps {
   readonly spawnOrigins: ReadonlyMap<TreeNodeId, { readonly x: number; readonly y: number }>;
   readonly sessionUnseenIds: ReadonlySet<TreeNodeId>;
   readonly persistentUnseenIds: ReadonlySet<TreeNodeId>;
+  readonly pinnedUnreadIds: ReadonlySet<TreeNodeId>;
   readonly composerByNodeId: Readonly<Record<string, TreeCardComposerMode>>;
   readonly draftByNodeId: Readonly<Record<string, string>>;
   readonly assistantAvatar: TreeChatAssistantAvatarInfo;
@@ -124,6 +129,7 @@ export const TreeChatStageContent = memo(function TreeChatStageContent(
     spawnOrigins,
     sessionUnseenIds,
     persistentUnseenIds,
+    pinnedUnreadIds,
     composerByNodeId,
     draftByNodeId,
     assistantAvatar,
@@ -154,7 +160,9 @@ export const TreeChatStageContent = memo(function TreeChatStageContent(
         const compacted =
           latestCompactionMs !== null && Number.isFinite(nodeMs) && nodeMs < latestCompactionMs;
         const unseen =
-          sessionUnseenIds.has(placed.node.id) || persistentUnseenIds.has(placed.node.id);
+          sessionUnseenIds.has(placed.node.id) ||
+          persistentUnseenIds.has(placed.node.id) ||
+          pinnedUnreadIds.has(placed.node.id);
         return (
           <TreeChatCard
             key={placed.node.id}

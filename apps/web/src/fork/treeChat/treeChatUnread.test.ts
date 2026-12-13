@@ -1,9 +1,12 @@
-import { ThreadId, TreeNodeId } from "@t3tools/contracts";
+import { ThreadId, type TreeChatReaction, TreeNodeId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  getPinnedUnreadNodeIds,
   getUnseenAssistantNodeIds,
-  hasUnseenAssistantNodes,
+  hasOffscreenTreeNodes,
+  hasUnreadTreeChatNodes,
+  isTreeNodePinnedUnread,
   markTreeChatThreadSeen,
   reconcileTreeChatSeenState,
   type TreeChatSeenState,
@@ -12,18 +15,36 @@ import {
 const threadA = ThreadId.make("thread-unread-a");
 const threadB = ThreadId.make("thread-unread-b");
 
+const userEyeReaction: TreeChatReaction = {
+  actor: "user",
+  emoji: "👀",
+  createdAt: "2026-12-13T00:00:00.000Z",
+};
+
+const assistantEyeReaction: TreeChatReaction = {
+  actor: "assistant",
+  emoji: "👀",
+  createdAt: "2026-12-13T00:00:01.000Z",
+};
+
+const userThumbsReaction: TreeChatReaction = {
+  actor: "user",
+  emoji: "👍",
+  createdAt: "2026-12-13T00:00:02.000Z",
+};
+
 describe("treeChatUnread", () => {
   it("seeds baseline on first snapshot without flagging existing assistant cards", () => {
     const empty: TreeChatSeenState = { seenSeqByThread: {} };
     const nodes = [
-      { id: TreeNodeId.make("n1"), role: "user" as const, seq: 1 },
-      { id: TreeNodeId.make("n2"), role: "assistant" as const, seq: 2 },
+      { id: TreeNodeId.make("n1"), role: "user" as const, seq: 1, reactions: [] },
+      { id: TreeNodeId.make("n2"), role: "assistant" as const, seq: 2, reactions: [] },
     ];
 
-    expect(hasUnseenAssistantNodes(empty, threadA, nodes)).toBe(false);
+    expect(hasUnreadTreeChatNodes(empty, threadA, nodes)).toBe(false);
     const seeded = reconcileTreeChatSeenState(empty, threadA, 2, false);
     expect(seeded.seenSeqByThread[threadA]).toBe(2);
-    expect(hasUnseenAssistantNodes(seeded, threadA, nodes)).toBe(false);
+    expect(hasUnreadTreeChatNodes(seeded, threadA, nodes)).toBe(false);
   });
 
   it("flags new assistant cards while hidden, ignores user cards, and clears on view", () => {
@@ -31,28 +52,137 @@ describe("treeChatUnread", () => {
 
     // User card at seq 3 stays quiet.
     const withUser = [
-      { id: TreeNodeId.make("n1"), role: "user" as const, seq: 1 },
-      { id: TreeNodeId.make("n2"), role: "assistant" as const, seq: 2 },
-      { id: TreeNodeId.make("n3"), role: "user" as const, seq: 3 },
+      { id: TreeNodeId.make("n1"), role: "user" as const, seq: 1, reactions: [] },
+      { id: TreeNodeId.make("n2"), role: "assistant" as const, seq: 2, reactions: [] },
+      { id: TreeNodeId.make("n3"), role: "user" as const, seq: 3, reactions: [] },
     ];
-    expect(hasUnseenAssistantNodes(seen, threadA, withUser)).toBe(false);
+    expect(hasUnreadTreeChatNodes(seen, threadA, withUser)).toBe(false);
 
     // Assistant reply at seq 4 while tab is hidden shows unread dot.
     const withAssistant = [
       ...withUser,
-      { id: TreeNodeId.make("n4"), role: "assistant" as const, seq: 4 },
+      { id: TreeNodeId.make("n4"), role: "assistant" as const, seq: 4, reactions: [] },
     ];
     seen = reconcileTreeChatSeenState(seen, threadA, 4, false);
-    expect(hasUnseenAssistantNodes(seen, threadA, withAssistant)).toBe(true);
+    expect(hasUnreadTreeChatNodes(seen, threadA, withAssistant)).toBe(true);
     expect([...getUnseenAssistantNodeIds(seen, threadA, withAssistant)]).toEqual([
       TreeNodeId.make("n4"),
     ]);
     // Other threads stay independent.
-    expect(hasUnseenAssistantNodes(seen, threadB, withAssistant)).toBe(false);
+    expect(hasUnreadTreeChatNodes(seen, threadB, withAssistant)).toBe(false);
 
     // Viewing the Tree tab clears the unread dot.
     seen = reconcileTreeChatSeenState(seen, threadA, 4, true);
-    expect(hasUnseenAssistantNodes(seen, threadA, withAssistant)).toBe(false);
+    expect(hasUnreadTreeChatNodes(seen, threadA, withAssistant)).toBe(false);
     expect(markTreeChatThreadSeen(seen, threadA, 2)).toBe(seen);
+  });
+
+  it("pins any card unread on user 👀 regardless of seen state, ignoring assistant 👀", () => {
+    const empty: TreeChatSeenState = { seenSeqByThread: {} };
+    const seen = reconcileTreeChatSeenState(empty, threadA, 3, true);
+
+    expect(isTreeNodePinnedUnread({ reactions: [] })).toBe(false);
+    expect(isTreeNodePinnedUnread({ reactions: [assistantEyeReaction] })).toBe(false);
+    expect(isTreeNodePinnedUnread({ reactions: [userThumbsReaction] })).toBe(false);
+    expect(isTreeNodePinnedUnread({ reactions: [userEyeReaction] })).toBe(true);
+    expect(isTreeNodePinnedUnread({ reactions: [assistantEyeReaction, userEyeReaction] })).toBe(
+      true,
+    );
+
+    const n1 = TreeNodeId.make("p1");
+    const n2 = TreeNodeId.make("p2");
+    const n3 = TreeNodeId.make("p3");
+
+    const assistantEyeOnly = [
+      { id: n1, role: "user" as const, seq: 1, reactions: [assistantEyeReaction] },
+      { id: n2, role: "assistant" as const, seq: 2, reactions: [assistantEyeReaction] },
+    ];
+    expect(hasUnreadTreeChatNodes(empty, threadA, assistantEyeOnly)).toBe(false);
+    expect(hasUnreadTreeChatNodes(seen, threadA, assistantEyeOnly)).toBe(false);
+    expect(getPinnedUnreadNodeIds(assistantEyeOnly).size).toBe(0);
+
+    const userPinnedNodes = [
+      { id: n1, role: "user" as const, seq: 1, reactions: [userEyeReaction] },
+      { id: n2, role: "assistant" as const, seq: 2, reactions: [assistantEyeReaction] },
+      {
+        id: n3,
+        role: "assistant" as const,
+        seq: 3,
+        reactions: [assistantEyeReaction, userEyeReaction],
+      },
+    ];
+    expect(hasUnreadTreeChatNodes(empty, threadA, userPinnedNodes)).toBe(true);
+    expect(hasUnreadTreeChatNodes(seen, threadA, userPinnedNodes)).toBe(true);
+    expect([...getPinnedUnreadNodeIds(userPinnedNodes)]).toEqual([n1, n3]);
+    expect(getPinnedUnreadNodeIds(userPinnedNodes)).toBe(getPinnedUnreadNodeIds(userPinnedNodes));
+  });
+
+  it("detects when pinned unread cards sit outside the visible viewport", () => {
+    const n1 = TreeNodeId.make("off-1");
+    const n2 = TreeNodeId.make("off-2");
+    const nodeById = new Map([
+      [n1, { x: 40, y: 40, width: 320, height: 120 }],
+      [n2, { x: 1200, y: 40, width: 320, height: 120 }],
+    ]);
+
+    expect(
+      hasOffscreenTreeNodes({
+        nodeIds: new Set(),
+        nodeById,
+        cameraX: 0,
+        cameraY: 0,
+        zoom: 1,
+        viewportWidth: 800,
+        viewportHeight: 600,
+      }),
+    ).toBe(false);
+
+    expect(
+      hasOffscreenTreeNodes({
+        nodeIds: new Set([n2]),
+        nodeById,
+        cameraX: 0,
+        cameraY: 0,
+        zoom: 1,
+        viewportWidth: 0,
+        viewportHeight: 0,
+      }),
+    ).toBe(false);
+
+    expect(
+      hasOffscreenTreeNodes({
+        nodeIds: new Set([n1]),
+        nodeById,
+        cameraX: 0,
+        cameraY: 0,
+        zoom: 1,
+        viewportWidth: 800,
+        viewportHeight: 600,
+      }),
+    ).toBe(false);
+
+    expect(
+      hasOffscreenTreeNodes({
+        nodeIds: new Set([n1, n2]),
+        nodeById,
+        cameraX: 0,
+        cameraY: 0,
+        zoom: 1,
+        viewportWidth: 800,
+        viewportHeight: 600,
+      }),
+    ).toBe(true);
+
+    expect(
+      hasOffscreenTreeNodes({
+        nodeIds: new Set([n2]),
+        nodeById,
+        cameraX: -1000,
+        cameraY: 0,
+        zoom: 1,
+        viewportWidth: 800,
+        viewportHeight: 600,
+      }),
+    ).toBe(false);
   });
 });
