@@ -5,8 +5,11 @@ import { createPortal } from "react-dom";
 
 import { Button } from "../../components/ui/button";
 import { isSelectionRectVisible, observeSelectionActions } from "../../lib/selectionActions";
+import { mathWrapperOf } from "../../markdown-clipboard";
 
 const MIN_SELECTION_TOOLBAR_ZOOM = 0.6;
+const CONTROL_SELECTOR = "button, input, textarea, select, [role=button], [contenteditable]";
+const EXCLUDED_SELECTOR = `${CONTROL_SELECTOR}, .sr-only, [hidden], [aria-hidden=true], script, style, template, noscript, svg`;
 
 interface CapturedTreeSelection {
   readonly nodeId: TreeNodeId;
@@ -32,21 +35,70 @@ export function clampTreeChatQuote(text: string): string {
   return trimmed.slice(0, TREE_CHAT_MAX_QUOTE_LENGTH);
 }
 
+function isExcludedNode(node: Node): boolean {
+  const element = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+  return element !== null && element.closest(EXCLUDED_SELECTOR) !== null;
+}
+
+function isUnselectableText(text: Text): boolean {
+  const element = mathWrapperOf(text.parentElement) ?? text.parentElement;
+  if (!element) return true;
+  if (element.closest(".sr-only")) return true;
+  const view = element.ownerDocument?.defaultView;
+  return !!view && view.getComputedStyle(element).userSelect === "none";
+}
+
+function selectedTextBoundary(range: Range, node: Node, last: boolean): Text | null {
+  if (!range.intersectsNode(node)) return null;
+  if (node.nodeType === Node.TEXT_NODE) {
+    const text = node as Text;
+    const start = node === range.startContainer ? range.startOffset : 0;
+    const end = node === range.endContainer ? range.endOffset : text.length;
+    // Triple-click ranges can spill past a card body into unselectable chrome or the next card at offset 0.
+    return start < end && !isUnselectableText(text) ? text : null;
+  }
+  for (
+    let child = last ? node.lastChild : node.firstChild;
+    child !== null;
+    child = last ? child.previousSibling : child.nextSibling
+  ) {
+    const boundary = selectedTextBoundary(range, child, last);
+    if (boundary !== null) return boundary;
+  }
+  return null;
+}
+
 function captureTreeChatSelection(viewport: HTMLElement): CapturedTreeSelection | null {
   const selection = window.getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
   const quote = clampTreeChatQuote(selection.toString());
   if (quote.length === 0) return null;
 
-  const range = selection.getRangeAt(0);
-  const ancestor =
-    range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
-      ? (range.commonAncestorContainer as HTMLElement)
-      : range.commonAncestorContainer.parentElement;
-  if (!ancestor || !viewport.contains(ancestor)) return null;
+  const range = selection.getRangeAt(0).cloneRange();
+  const first = selectedTextBoundary(range, range.commonAncestorContainer, false);
+  const last = selectedTextBoundary(range, range.commonAncestorContainer, true);
+  if (first === null || last === null) return null;
 
-  const bodyEl = ancestor.closest<HTMLElement>('[data-slot="tree-chat-card-body"]');
-  if (!bodyEl || !viewport.contains(bodyEl)) return null;
+  const bodyEl = first.parentElement?.closest<HTMLElement>('[data-slot="tree-chat-card-body"]');
+  const lastBodyEl = last.parentElement?.closest<HTMLElement>('[data-slot="tree-chat-card-body"]');
+  if (!bodyEl || bodyEl !== lastBodyEl || !viewport.contains(bodyEl)) return null;
+
+  // Paragraph selection can end at a sibling button or next card's offset 0; tighten to selected body text.
+  const startFormula = mathWrapperOf(first.parentElement);
+  const endFormula = mathWrapperOf(last.parentElement);
+  if (startFormula) range.setStartBefore(startFormula);
+  else range.setStart(first, first === range.startContainer ? range.startOffset : 0);
+  if (endFormula) range.setEndAfter(endFormula);
+  else range.setEnd(last, last === range.endContainer ? range.endOffset : last.length);
+  if (
+    range.collapsed ||
+    !bodyEl.contains(range.startContainer) ||
+    !bodyEl.contains(range.endContainer) ||
+    isExcludedNode(range.startContainer) ||
+    isExcludedNode(range.endContainer)
+  ) {
+    return null;
+  }
 
   const cardEl = bodyEl.closest<HTMLElement>('[data-slot="tree-chat-card"]');
   const rawNodeId = cardEl?.dataset.nodeId;

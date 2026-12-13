@@ -397,7 +397,7 @@ export function TreeChatCard(props: TreeChatCardProps) {
               top: `${props.y}px`,
             }
       }
-      className={cn("absolute select-text", (focused || composer !== null) && "z-20")}
+      className={cn("absolute", (focused || composer !== null) && "z-20")}
       onMouseUp={handleCardMouseUp}
       onClick={handleCardClick}
       onTransitionEnd={handleTransitionEnd}
@@ -446,7 +446,7 @@ export function TreeChatCard(props: TreeChatCardProps) {
                 : undefined
           }
           className={cn(
-            "relative flow-root min-h-7 min-w-0 pt-0.5",
+            "relative flow-root min-h-7 min-w-0 pt-0.5 select-text",
             clamped ? "cursor-pointer" : "cursor-auto",
             clamped && "overflow-y-hidden",
             focused && expandedScrollable && "overflow-y-auto overscroll-contain touch-pan-y",
@@ -535,7 +535,7 @@ export function TreeChatCard(props: TreeChatCardProps) {
       {composer !== null ? (
         <div
           data-slot="tree-chat-inline-composer"
-          className="absolute top-full right-0 left-0 z-20 mt-2 rounded-xl border border-border/80 bg-popover p-2.5 shadow-md dark:border-white/15 dark:shadow-xl dark:shadow-black/65"
+          className="absolute top-full right-0 left-0 z-20 mt-2 rounded-xl border border-border/80 bg-popover p-2.5 shadow-md select-text dark:border-white/15 dark:shadow-xl dark:shadow-black/65"
           onPointerDown={(event) => event.stopPropagation()}
           onMouseUp={(event) => event.stopPropagation()}
           onClick={(event) => event.stopPropagation()}
