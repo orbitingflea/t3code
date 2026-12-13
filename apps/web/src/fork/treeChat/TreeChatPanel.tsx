@@ -141,6 +141,12 @@ function formatStageTransform(camera: TreeChatCameraState): string {
   return `translate3d(${camera.x}px, ${camera.y}px, 0) scale(${camera.zoom})`;
 }
 
+function readTransitionCamera(stage: HTMLDivElement | null): TreeChatCameraState | null {
+  if (stage?.dataset.animatePan !== "true" || stage.getAnimations().length === 0) return null;
+  const matrix = new DOMMatrixReadOnly(getComputedStyle(stage).transform);
+  return { x: matrix.e, y: matrix.f, zoom: matrix.a };
+}
+
 function syncViewportCameraDataset(
   viewport: HTMLDivElement | null,
   camera: TreeChatCameraState,
@@ -677,10 +683,10 @@ export function TreeChatPanel(props: {
   const [rootSubmitting, setRootSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [pendingUserFocusId, setPendingUserFocusId] = useState<TreeNodeId | null>(null);
-  const [pendingFocusRevealNodeId, setPendingFocusRevealNodeId] = useState<TreeNodeId | null>(null);
-  const [pendingComposerRevealNodeId, setPendingComposerRevealNodeId] = useState<TreeNodeId | null>(
-    null,
-  );
+  const [pendingReveal, setPendingReveal] = useState<{
+    readonly nodeId: TreeNodeId;
+    readonly kind: "card" | "composer";
+  } | null>(null);
   const [sessionUnseenIds, setSessionUnseenIds] = useState<ReadonlySet<TreeNodeId>>(
     () => new Set(),
   );
@@ -707,8 +713,7 @@ export function TreeChatPanel(props: {
     setRootSubmitting(false);
     setErrorMessage(null);
     setPendingUserFocusId(null);
-    setPendingFocusRevealNodeId(null);
-    setPendingComposerRevealNodeId(null);
+    setPendingReveal(null);
     setSessionUnseenIds(new Set());
     setOffscreenUnseenIds(new Set());
     setKnownNodes(EMPTY_KNOWN_NODES);
@@ -755,7 +760,7 @@ export function TreeChatPanel(props: {
       return;
     }
     if (focusedNodeId !== nodeId) {
-      setPendingFocusRevealNodeId(nodeId);
+      setPendingReveal({ nodeId, kind: "card" });
     }
     setFocusedNodeId(nodeId);
     setSessionUnseenIds((prev) => {
@@ -777,7 +782,7 @@ export function TreeChatPanel(props: {
     if (targetNode === undefined) return;
     setFocusedNodeId(nodeId);
     setComposerByNodeId((prev) => ({ ...prev, [nodeId]: mode }));
-    setPendingComposerRevealNodeId(nodeId);
+    setPendingReveal({ nodeId, kind: "composer" });
     if (mode.kind === "edit") {
       updateTreeChatViewDraft(threadScopeKey, nodeId, targetNode.text);
       setDraftByNodeId((prev) => ({ ...prev, [nodeId]: targetNode.text }));
@@ -944,7 +949,7 @@ export function TreeChatPanel(props: {
   useLayoutEffect(() => {
     pendingFocusStateRef.current = {
       userFocus: pendingUserFocusId !== null,
-      focusReveal: pendingFocusRevealNodeId !== null,
+      focusReveal: pendingReveal !== null,
     };
     const stage = stageRef.current;
     if (isActiveCameraGesture(panRef.current, pinchRef.current, wheelCommitTimerRef.current)) {
@@ -961,7 +966,7 @@ export function TreeChatPanel(props: {
       }
       syncViewportCameraDataset(viewportRef.current, camera);
     }
-  }, [camera, animateCamera, pendingUserFocusId, pendingFocusRevealNodeId]);
+  }, [camera, animateCamera, pendingUserFocusId, pendingReveal]);
 
   // Persist per-thread camera, focus, open composers, and unsent drafts across tab/panel unmounts.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes per-thread UI state to in-memory store so tab switches preserve camera and unsent drafts
@@ -1033,104 +1038,63 @@ export function TreeChatPanel(props: {
     rootTextareaRef.current?.focus({ preventScroll: true });
   }, [visible, emptyTreeReady]);
 
-  // Gently pan a newly focused card into view when partially clipped outside the viewport.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures a newly focused card rect on the next frame and shifts the camera just enough to keep it visible
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveal the final layout position, independent of any in-flight card or camera transform
   useEffect(() => {
-    if (pendingFocusRevealNodeId === null || viewportEl === null) return;
-    const targetNodeId = pendingFocusRevealNodeId;
+    if (pendingReveal === null || viewportEl === null) return;
     const frame = requestAnimationFrame(() => {
-      setPendingFocusRevealNodeId(null);
-      const cards = viewportEl.querySelectorAll<HTMLElement>('[data-slot="tree-chat-card"]');
-      let articleEl: HTMLElement | null = null;
-      for (const card of cards) {
-        if (card.dataset.nodeId === targetNodeId) {
-          articleEl = card.querySelector<HTMLElement>("article");
-          break;
-        }
-      }
-      if (articleEl === null) return;
+      setPendingReveal(null);
+      if (panRef.current?.moved || pinchRef.current) return;
 
-      const viewportRect = viewportEl.getBoundingClientRect();
-      if (viewportRect.width <= 0 || viewportRect.height <= 0) return;
-      const articleRect = articleEl.getBoundingClientRect();
+      const card = viewportEl.querySelector<HTMLElement>(
+        `[data-slot="tree-chat-card"][data-node-id="${CSS.escape(pendingReveal.nodeId)}"]`,
+      );
+      if (!card) return;
+      const composer = pendingReveal.kind === "composer";
+      const target = card.querySelector<HTMLElement>(
+        composer ? '[data-slot="tree-chat-inline-composer"]' : "article",
+      );
+      if (!target) return;
+      const width = viewportEl.clientWidth;
+      const height = viewportEl.clientHeight;
+      if (width <= 0 || height <= 0) return;
+      const base = cameraRef.current;
+      const left = base.x + (card.offsetLeft + target.offsetLeft) * base.zoom;
+      const top = base.y + (card.offsetTop + target.offsetTop) * base.zoom;
+      const targetWidth = target.offsetWidth * base.zoom;
+      const targetHeight = target.offsetHeight * base.zoom;
       const { dx, dy } = computeRevealPanDelta(
-        articleRect,
-        viewportRect,
-        20,
+        {
+          left,
+          top,
+          right: left + targetWidth,
+          bottom: top + targetHeight,
+          width: targetWidth,
+          height: targetHeight,
+        },
+        { left: 0, top: 0, right: width, bottom: height, width, height },
+        composer ? 16 : 20,
         VIEWPORT_BOTTOM_CLEARANCE,
       );
-      if (dx !== 0 || dy !== 0) {
-        if (wheelCommitTimerRef.current !== null) {
-          window.clearTimeout(wheelCommitTimerRef.current);
-          wheelCommitTimerRef.current = null;
-        }
-        if (liveCameraRafRef.current !== null) {
-          window.cancelAnimationFrame(liveCameraRafRef.current);
-          liveCameraRafRef.current = null;
-        }
-        const base = cameraRef.current;
-        const next: TreeChatCameraState = {
-          ...base,
-          x: Math.round(base.x + dx),
-          y: Math.round(base.y + dy),
-        };
-        cameraRef.current = next;
-        setAnimateCamera(true);
-        setCamera(next);
+      if (dx === 0 && dy === 0) return;
+      if (wheelCommitTimerRef.current !== null) {
+        window.clearTimeout(wheelCommitTimerRef.current);
+        wheelCommitTimerRef.current = null;
       }
+      if (liveCameraRafRef.current !== null) {
+        window.cancelAnimationFrame(liveCameraRafRef.current);
+        liveCameraRafRef.current = null;
+      }
+      const next = {
+        ...base,
+        x: Math.round(base.x + dx),
+        y: Math.round(base.y + dy),
+      };
+      cameraRef.current = next;
+      setAnimateCamera(true);
+      setCamera(next);
     });
     return () => cancelAnimationFrame(frame);
-  }, [pendingFocusRevealNodeId, viewportEl]);
-
-  // Keep a newly opened inline composer inside the clipped viewport without mutating scroll offsets.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures a newly opened inline composer DOM rect on the next frame and shifts the canvas camera if clipped
-  useEffect(() => {
-    if (pendingComposerRevealNodeId === null || viewportEl === null) return;
-    const targetNodeId = pendingComposerRevealNodeId;
-    const frame = requestAnimationFrame(() => {
-      setPendingComposerRevealNodeId(null);
-      const cards = viewportEl.querySelectorAll<HTMLElement>('[data-slot="tree-chat-card"]');
-      let composerEl: HTMLElement | null = null;
-      for (const card of cards) {
-        if (card.dataset.nodeId === targetNodeId) {
-          composerEl = card.querySelector<HTMLElement>('[data-slot="tree-chat-inline-composer"]');
-          break;
-        }
-      }
-      if (composerEl === null) return;
-
-      const viewportRect = viewportEl.getBoundingClientRect();
-      if (viewportRect.width <= 0 || viewportRect.height <= 0) return;
-      const composerRect = composerEl.getBoundingClientRect();
-      const { dx, dy } = computeRevealPanDelta(
-        composerRect,
-        viewportRect,
-        16,
-        VIEWPORT_BOTTOM_CLEARANCE,
-      );
-
-      if (dx !== 0 || dy !== 0) {
-        if (wheelCommitTimerRef.current !== null) {
-          window.clearTimeout(wheelCommitTimerRef.current);
-          wheelCommitTimerRef.current = null;
-        }
-        if (liveCameraRafRef.current !== null) {
-          window.cancelAnimationFrame(liveCameraRafRef.current);
-          liveCameraRafRef.current = null;
-        }
-        const base = cameraRef.current;
-        const next: TreeChatCameraState = {
-          ...base,
-          x: Math.round(base.x + dx),
-          y: Math.round(base.y + dy),
-        };
-        cameraRef.current = next;
-        setAnimateCamera(false);
-        setCamera(next);
-      }
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [pendingComposerRevealNodeId, viewportEl]);
+  }, [pendingReveal, viewportEl]);
 
   // Track held Spacebar for panning from anywhere on the canvas (including over cards).
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to window keydown/keyup/blur to track Space+drag pan modifier cleanly
@@ -1283,7 +1247,10 @@ export function TreeChatPanel(props: {
 
       event.preventDefault();
       if (panRef.current?.moved === true || pinchRef.current !== null) return;
-      const prev = cameraRef.current;
+      const prev =
+        wheelCommitTimerRef.current === null
+          ? (readTransitionCamera(stageRef.current) ?? cameraRef.current)
+          : cameraRef.current;
       let next: TreeChatCameraState | null = null;
       if (!isExplicitZoom && Math.abs(deltaX) > 0 && Math.abs(deltaX) > Math.abs(deltaY) * 1.5) {
         const nextX = Math.round(prev.x - deltaX);
@@ -1314,7 +1281,7 @@ export function TreeChatPanel(props: {
           setPendingUserFocusId(null);
         }
         if (pendingFocusStateRef.current.focusReveal) {
-          setPendingFocusRevealNodeId(null);
+          setPendingReveal(null);
         }
       }
       cameraRef.current = next;
@@ -1425,11 +1392,8 @@ export function TreeChatPanel(props: {
     if (focusedNodeId !== null && !layout.nodeById.has(focusedNodeId)) {
       setFocusedNodeId(null);
     }
-    if (pendingFocusRevealNodeId !== null && !layout.nodeById.has(pendingFocusRevealNodeId)) {
-      setPendingFocusRevealNodeId(null);
-    }
-    if (pendingComposerRevealNodeId !== null && !layout.nodeById.has(pendingComposerRevealNodeId)) {
-      setPendingComposerRevealNodeId(null);
+    if (pendingReveal !== null && !layout.nodeById.has(pendingReveal.nodeId)) {
+      setPendingReveal(null);
     }
     const nextComposers = pruneRecordKeys(composerByNodeId, layout.nodeById);
     if (nextComposers !== composerByNodeId) {
@@ -1698,7 +1662,7 @@ export function TreeChatPanel(props: {
     }
     cameraInteractionVersionRef.current += 1;
     setPendingUserFocusId(null);
-    setPendingFocusRevealNodeId(null);
+    setPendingReveal(null);
     setAnimateCamera(true);
     setCamera(computeCenteredCamera(layout, viewportSize.width));
   };
@@ -1715,7 +1679,7 @@ export function TreeChatPanel(props: {
     }
     cameraInteractionVersionRef.current += 1;
     setPendingUserFocusId(null);
-    setPendingFocusRevealNodeId(null);
+    setPendingReveal(null);
     setAnimateCamera(true);
     setCamera(computeFitAllCamera(layout, viewportSize.width, viewportSize.height));
   };
@@ -1734,7 +1698,7 @@ export function TreeChatPanel(props: {
     const centerY = viewportSize.height > 0 ? viewportSize.height / 2 : 0;
     cameraInteractionVersionRef.current += 1;
     setPendingUserFocusId(null);
-    setPendingFocusRevealNodeId(null);
+    setPendingReveal(null);
     setAnimateCamera(true);
     const prev = cameraRef.current;
     const nextZoom = clampZoom(resolveTargetZoom(prev.zoom));
@@ -1880,11 +1844,12 @@ export function TreeChatPanel(props: {
         window.clearTimeout(wheelCommitTimerRef.current);
         wheelCommitTimerRef.current = null;
       }
+      cameraRef.current = readTransitionCamera(stageRef.current) ?? cameraRef.current;
       onGestureStart();
       viewportRef.current?.dispatchEvent(new CustomEvent("tree-chat-camera-move"));
       cameraInteractionVersionRef.current += 1;
       setPendingUserFocusId(null);
-      setPendingFocusRevealNodeId(null);
+      setPendingReveal(null);
       window.getSelection()?.removeAllRanges();
       anchorPinchFromPointers();
       return;
@@ -1938,7 +1903,8 @@ export function TreeChatPanel(props: {
         window.clearTimeout(wheelCommitTimerRef.current);
         wheelCommitTimerRef.current = null;
       }
-      const current = cameraRef.current;
+      const current = readTransitionCamera(stageRef.current) ?? cameraRef.current;
+      cameraRef.current = current;
       activePan = {
         ...activePan,
         startCameraX: current.x,
@@ -1950,7 +1916,7 @@ export function TreeChatPanel(props: {
       viewportRef.current?.dispatchEvent(new CustomEvent("tree-chat-camera-move"));
       cameraInteractionVersionRef.current += 1;
       setPendingUserFocusId(null);
-      setPendingFocusRevealNodeId(null);
+      setPendingReveal(null);
       window.getSelection()?.removeAllRanges();
       syncPanOverlayDom(viewportRef.current, panOverlayRef.current, true, spaceHeldRef.current);
     }

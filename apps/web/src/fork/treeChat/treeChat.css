@@ -22,7 +22,7 @@
 }
 
 [data-slot="tree-chat-stage"][data-animate-pan="true"] {
-  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 210ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 [data-slot="tree-chat-edge"] {
@@ -61,6 +61,30 @@
 [data-slot="tree-chat-card-body"] [data-markdown-math="display"] {
   overflow-x: auto;
   scrollbar-width: thin;
+}
+
+@keyframes tree-chat-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(var(--tree-chat-offset, 0));
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-slot="tree-chat-card-actions"],
+  [data-slot="tree-chat-quote-action"],
+  [data-slot="tree-chat-inline-composer"],
+  [data-slot="tree-chat-root-composer"] {
+    animation: tree-chat-reveal 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  [data-slot="tree-chat-inline-composer"] {
+    --tree-chat-offset: -6px;
+  }
+
+  [data-slot="tree-chat-root-composer"] {
+    --tree-chat-offset: 6px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

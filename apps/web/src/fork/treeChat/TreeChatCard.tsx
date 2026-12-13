@@ -612,7 +612,10 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
         />
 
         {showActions ? (
-          <div className="mt-2 flex items-center justify-start gap-1">
+          <div
+            data-slot="tree-chat-card-actions"
+            className="mt-2 flex items-center justify-start gap-1"
+          >
             <Button
               type="button"
               size="sm"
