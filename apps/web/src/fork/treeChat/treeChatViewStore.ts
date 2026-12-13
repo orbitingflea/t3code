@@ -42,6 +42,42 @@ export function writeTreeChatViewState(scopeKey: string, state: TreeChatThreadVi
   viewStateByThreadScope.set(scopeKey, state);
 }
 
+export function updateTreeChatViewCamera(scopeKey: string, camera: TreeChatCameraState): void {
+  const existing = viewStateByThreadScope.get(scopeKey) ?? EMPTY_TREE_CHAT_VIEW_STATE;
+  if (
+    existing.camera.x === camera.x &&
+    existing.camera.y === camera.y &&
+    existing.camera.zoom === camera.zoom
+  ) {
+    return;
+  }
+  viewStateByThreadScope.set(scopeKey, { ...existing, camera });
+}
+
+export function updateTreeChatViewDraft(scopeKey: string, nodeId: string, draft: string): void {
+  const existing = viewStateByThreadScope.get(scopeKey) ?? EMPTY_TREE_CHAT_VIEW_STATE;
+  if (draft.length === 0) {
+    if (!(nodeId in existing.draftByNodeId)) return;
+    const nextDrafts: Record<string, string> = {};
+    for (const [key, value] of Object.entries(existing.draftByNodeId)) {
+      if (key !== nodeId) nextDrafts[key] = value;
+    }
+    viewStateByThreadScope.set(scopeKey, { ...existing, draftByNodeId: nextDrafts });
+    return;
+  }
+  if (existing.draftByNodeId[nodeId] === draft) return;
+  viewStateByThreadScope.set(scopeKey, {
+    ...existing,
+    draftByNodeId: { ...existing.draftByNodeId, [nodeId]: draft },
+  });
+}
+
+export function updateTreeChatViewRootDraft(scopeKey: string, rootDraft: string): void {
+  const existing = viewStateByThreadScope.get(scopeKey) ?? EMPTY_TREE_CHAT_VIEW_STATE;
+  if (existing.rootDraft === rootDraft) return;
+  viewStateByThreadScope.set(scopeKey, { ...existing, rootDraft });
+}
+
 export function resetTreeChatViewStore(): void {
   viewStateByThreadScope.clear();
 }

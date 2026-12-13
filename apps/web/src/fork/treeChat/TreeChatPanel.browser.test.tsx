@@ -2883,4 +2883,83 @@ describe("TreeChatPanel browser behavior", () => {
     });
     expect(screen.container.querySelector('[data-slot="tree-chat-tab-unread"]')).not.toBeNull();
   });
+
+  it("culls far-offscreen cards with hidden=until-found, reveals on beforematch, and unhides on Fit All", async () => {
+    using _scope = useTreeChatTestScope();
+    const rootId = TreeNodeId.make("tc-cull-root");
+    const nodes: Array<TreeChatNode> = [
+      {
+        id: rootId,
+        threadId,
+        parents: [],
+        role: "user",
+        text: "Root topic for wide culling tree",
+        quote: null,
+        sourceRunId: null,
+        editedFromId: null,
+        createdAt: "2026-12-09T01:00:00.000Z",
+        seq: 1,
+        reactions: [],
+      },
+      ...Array.from({ length: 18 }, (_, index) => ({
+        id: TreeNodeId.make(`tc-cull-b${index + 1}`),
+        threadId,
+        parents: [rootId],
+        role: "assistant" as const,
+        text: `Branch ${index + 1} content with unique token FIND_ME_${index + 1}.`,
+        quote: null,
+        sourceRunId: null,
+        editedFromId: null,
+        createdAt: `2026-12-09T01:00:${String(index + 2).padStart(2, "0")}.000Z`,
+        seq: index + 2,
+        reactions: [],
+      })),
+    ];
+    setSnapshot({
+      threadId,
+      latestSeq: nodes.length,
+      compactions: [],
+      nodes,
+    });
+
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <div style={{ width: "640px", height: "480px", display: "flex" }}>
+          <TreeChatPanel threadRef={threadRef} visible={true} />
+        </div>
+      </RegistryContext.Provider>,
+    );
+
+    const panelEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-panel"]')!;
+    const farCard = screen.container.querySelector<HTMLElement>('[data-node-id="tc-cull-b1"]')!;
+    const rootCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${rootId}"]`)!;
+
+    // Far-offscreen card becomes hidden="until-found" on idle while centered root stays visible.
+    await vi.waitFor(() => {
+      expect(farCard.getAttribute("hidden")).toBe("until-found");
+    });
+    expect(rootCard.hasAttribute("hidden")).toBe(false);
+
+    // Browser Ctrl+F match (beforematch) reveals the far card and pans camera toward it.
+    const camXBefore = Number(panelEl.getAttribute("data-camera-x"));
+    await act(async () => {
+      farCard.dispatchEvent(new Event("beforematch", { bubbles: true }));
+      farCard.removeAttribute("hidden");
+    });
+    await vi.waitFor(() => {
+      expect(Number(panelEl.getAttribute("data-camera-x"))).not.toBe(camXBefore);
+    });
+    expect(farCard.hasAttribute("hidden")).toBe(false);
+
+    // Fit All unhides all cards so the entire overview renders cleanly.
+    await userEvent.click(
+      screen.container.querySelector<HTMLButtonElement>('[data-slot="tree-chat-fit-all-trigger"]')!,
+    );
+    await vi.waitFor(() => {
+      const hiddenCards = [
+        ...screen.container.querySelectorAll<HTMLElement>('[data-slot="tree-chat-card"]'),
+      ].filter((card) => card.hasAttribute("hidden"));
+      expect(hiddenCards).toHaveLength(0);
+    });
+  });
 });

@@ -69,6 +69,8 @@ function selectedTextBoundary(range: Range, node: Node, last: boolean): Text | n
 }
 
 function captureTreeChatSelection(viewport: HTMLElement): CapturedTreeSelection | null {
+  const liveZoom = Number(viewport.dataset.cameraZoom);
+  if (Number.isFinite(liveZoom) && liveZoom < MIN_SELECTION_TOOLBAR_ZOOM) return null;
   const selection = window.getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
   const quote = clampTreeChatQuote(selection.toString());
@@ -230,9 +232,11 @@ export function TreeChatSelectionToolbar(props: {
     };
 
     viewport.addEventListener("mouseup", onViewportMouseUp);
+    viewport.addEventListener("tree-chat-camera-move", clear);
     document.addEventListener("selectionchange", actions.selectionChanged);
     return () => {
       viewport.removeEventListener("mouseup", onViewportMouseUp);
+      viewport.removeEventListener("tree-chat-camera-move", clear);
       document.removeEventListener("selectionchange", actions.selectionChanged);
       actions.dispose();
       actionsRef.current = null;
