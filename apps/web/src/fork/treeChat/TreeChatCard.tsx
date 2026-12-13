@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
+  memo,
   type MouseEvent as ReactMouseEvent,
   type TransitionEvent as ReactTransitionEvent,
   useEffect,
@@ -33,10 +34,6 @@ import { TreeChatReactionBar, TreeChatReactionPicker } from "./TreeChatReactions
 const TREE_CARD_COLLAPSED_MAX_HEIGHT = 320;
 const TREE_CARD_COLLAPSE_THRESHOLD = 360;
 const TREE_CARD_EXPANDED_MAX_HEIGHT = 960;
-const TREE_CARD_COLLAPSED_FADE_MASK =
-  "linear-gradient(to bottom, black calc(100% - 2.25rem), transparent)";
-const TREE_CARD_EXPANDED_FADE_MASK =
-  "linear-gradient(to bottom, black calc(100% - 1.75rem), transparent)";
 
 export type TreeCardComposerMode =
   | { readonly kind: "reply"; readonly quote: string | null }
@@ -161,22 +158,192 @@ function TreeChatSpeakerAvatar(props: {
   );
 }
 
-export function TreeChatCard(props: TreeChatCardProps) {
+interface TreeChatInlineComposerProps {
+  readonly nodeId: TreeNodeId;
+  readonly nodeText: string;
+  readonly composer: TreeCardComposerMode;
+  readonly initialDraft: string;
+  readonly onClearQuote: (nodeId: TreeNodeId) => void;
+  readonly onDraftChange: (nodeId: TreeNodeId, draft: string) => void;
+  readonly onCloseComposer: (nodeId: TreeNodeId) => void;
+  readonly onSubmitReply: (input: {
+    readonly parentIds: ReadonlyArray<TreeNodeId>;
+    readonly text: string;
+    readonly quote: string | null;
+  }) => Promise<boolean>;
+  readonly onSubmitEdit: (input: {
+    readonly nodeId: TreeNodeId;
+    readonly text: string;
+  }) => Promise<boolean>;
+}
+
+function TreeChatInlineComposer(props: TreeChatInlineComposerProps) {
+  const { nodeId, nodeText, composer, initialDraft } = props;
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const [draft, setDraft] = useState(initialDraft);
+  const [submitting, setSubmitting] = useState(false);
+
+  // Focus inline composer without letting the browser scroll the clipped canvas viewport.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the newly opened inline composer textarea with preventScroll so canvas coordinates stay intact
+  useLayoutEffect(() => {
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+    textarea.focus({ preventScroll: true });
+    if (composer.kind === "edit") {
+      const length = textarea.value.length;
+      textarea.setSelectionRange(length, length);
+    }
+  }, [composer.kind]);
+
+  const closeComposerAndBlur = () => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && containerRef.current?.contains(active)) {
+      const panel = containerRef.current.closest<HTMLElement>('[data-slot="tree-chat-panel"]');
+      const focusSink = panel?.querySelector<HTMLElement>('[data-slot="tree-chat-focus-sink"]');
+      if (focusSink) {
+        focusSink.focus({ preventScroll: true });
+      } else {
+        active.blur();
+      }
+    }
+    props.onCloseComposer(nodeId);
+  };
+
+  const handleSubmit = () => {
+    const trimmed = draft.trim();
+    if (trimmed.length === 0 || submitting) return;
+    if (composer.kind === "edit") {
+      if (trimmed === nodeText.trim()) {
+        setDraft("");
+        props.onDraftChange(nodeId, "");
+        closeComposerAndBlur();
+        return;
+      }
+      setSubmitting(true);
+      void props
+        .onSubmitEdit({
+          nodeId,
+          text: trimmed,
+        })
+        .then((succeeded) => {
+          setSubmitting(false);
+          if (succeeded) {
+            setDraft("");
+            props.onDraftChange(nodeId, "");
+            closeComposerAndBlur();
+          }
+        });
+      return;
+    }
+    setSubmitting(true);
+    void props
+      .onSubmitReply({
+        parentIds: [nodeId],
+        text: trimmed,
+        quote: composer.quote,
+      })
+      .then((succeeded) => {
+        setSubmitting(false);
+        if (succeeded) {
+          setDraft("");
+          props.onDraftChange(nodeId, "");
+          closeComposerAndBlur();
+        }
+      });
+  };
+
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (isImeComposingKeyEvent(event)) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      closeComposerAndBlur();
+      return;
+    }
+    if (event.key === "Enter" && !event.shiftKey && !isCoarsePointerDevice()) {
+      event.preventDefault();
+      handleSubmit();
+    }
+  };
+
+  return (
+    <div
+      ref={containerRef}
+      data-slot="tree-chat-inline-composer"
+      className="absolute top-full right-0 left-0 z-20 mt-2 rounded-xl border border-border/80 bg-popover p-2.5 shadow-md select-text dark:border-white/15 dark:shadow-xl dark:shadow-black/65"
+      onPointerDown={(event) => event.stopPropagation()}
+      onMouseUp={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
+    >
+      {composer.kind === "reply" && composer.quote !== null ? (
+        <div className="mb-2 flex items-start justify-between gap-2 border-l-2 border-primary/40 pl-2.5 text-sm leading-snug text-muted-foreground">
+          <span className="line-clamp-2 min-w-0 flex-1 [overflow-wrap:anywhere] [word-break:break-word]">
+            {composer.quote}
+          </span>
+          <Button
+            type="button"
+            size="icon-xs"
+            variant="ghost-muted"
+            aria-label="Clear quote"
+            className="shrink-0"
+            onClick={() => props.onClearQuote(nodeId)}
+          >
+            <X className="size-3.5" />
+          </Button>
+        </div>
+      ) : null}
+      <textarea
+        ref={textareaRef}
+        data-slot="tree-chat-composer-input"
+        rows={2}
+        value={draft}
+        placeholder={composer.kind === "edit" ? "Edit message..." : "Reply..."}
+        onChange={(event) => {
+          const nextValue = event.target.value;
+          setDraft(nextValue);
+          props.onDraftChange(nodeId, nextValue);
+        }}
+        onKeyDown={handleKeyDown}
+        className="w-full resize-none bg-transparent font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) leading-relaxed text-foreground outline-none placeholder:text-placeholder max-sm:pointer-coarse:text-(length:--font-size-prompt-touch)"
+      />
+      <div className="mt-1.5 flex items-center justify-end gap-1.5">
+        <Button type="button" size="sm" variant="ghost-muted" onClick={closeComposerAndBlur}>
+          Cancel
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="default"
+          data-slot="tree-chat-composer-submit"
+          disabled={submitting || draft.trim().length === 0}
+          onClick={handleSubmit}
+        >
+          <SendHorizontal className="size-3.5" />
+          <span>{composer.kind === "edit" ? "Save edit" : "Send"}</span>
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps) {
   const { node, focused, composer, draft, onHeightChange } = props;
   const cardRef = useRef<HTMLDivElement | null>(null);
   const articleRef = useRef<HTMLElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const lastReportedHeightRef = useRef<number>(0);
+  const lastOverflowsRef = useRef<boolean>(false);
+  const lastExpandedScrollableRef = useRef<boolean>(false);
+  const lastExpandedFadeBottomRef = useRef<boolean>(false);
 
   const [spawning, setSpawning] = useState(props.spawnOrigin !== undefined);
   const [entering, setEntering] = useState(props.spawnOrigin !== undefined);
   const [overflows, setOverflows] = useState(false);
   const [expandedScrollable, setExpandedScrollable] = useState(false);
   const [expandedFadeBottom, setExpandedFadeBottom] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
 
-  const composerKind = composer?.kind ?? null;
   const showActions = focused || composer !== null;
   if (!showActions && pickerOpen) {
     setPickerOpen(false);
@@ -208,18 +375,19 @@ export function TreeChatCard(props: TreeChatCardProps) {
     return () => window.clearTimeout(timer);
   }, [entering, spawning]);
 
-  // Focus inline composer without letting the browser scroll the clipped canvas viewport.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the newly opened inline composer textarea with preventScroll so canvas coordinates stay intact
+  const contentSignature = `${props.width}\0${node.text}\0${node.quote ?? ""}\0${node.reactions.length}`;
+  const prevSignatureRef = useRef(contentSignature);
+
+  // Unhide a culled offscreen card when its width or content changes so ResizeObserver re-measures it.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- removes hidden="until-found" on content/width change so ResizeObserver updates layout height
   useLayoutEffect(() => {
-    if (composerKind === null) return;
-    const textarea = textareaRef.current;
-    if (!textarea) return;
-    textarea.focus({ preventScroll: true });
-    if (composerKind === "edit") {
-      const length = textarea.value.length;
-      textarea.setSelectionRange(length, length);
+    if (prevSignatureRef.current === contentSignature) return;
+    prevSignatureRef.current = contentSignature;
+    const cardEl = cardRef.current;
+    if (cardEl?.hasAttribute("hidden")) {
+      cardEl.removeAttribute("hidden");
     }
-  }, [composerKind]);
+  }, [contentSignature]);
 
   // Measure unscaled world-space article height via shared observeResize so layout reflows cleanly
   // without shifting child cards when the anchored inline composer opens or closes.
@@ -230,20 +398,39 @@ export function TreeChatCard(props: TreeChatCardProps) {
     if (!articleEl) return;
 
     const report = () => {
+      if (cardRef.current?.hasAttribute("hidden")) return;
       const measuredHeight = Math.ceil(articleEl.offsetHeight);
-      if (measuredHeight > 0) {
+      if (measuredHeight > 0 && measuredHeight !== lastReportedHeightRef.current) {
+        lastReportedHeightRef.current = measuredHeight;
         onHeightChange(node.id, measuredHeight);
       }
       if (bodyEl) {
-        setOverflows(bodyEl.scrollHeight > TREE_CARD_COLLAPSE_THRESHOLD);
+        const nextOverflows = bodyEl.scrollHeight > TREE_CARD_COLLAPSE_THRESHOLD;
+        if (nextOverflows !== lastOverflowsRef.current) {
+          lastOverflowsRef.current = nextOverflows;
+          setOverflows(nextOverflows);
+        }
         if (focused) {
           const scrollable = bodyEl.scrollHeight > bodyEl.clientHeight + 2;
           const atBottom = bodyEl.scrollTop + bodyEl.clientHeight >= bodyEl.scrollHeight - 2;
-          setExpandedScrollable(scrollable);
-          setExpandedFadeBottom(scrollable && !atBottom);
+          const nextFadeBottom = scrollable && !atBottom;
+          if (scrollable !== lastExpandedScrollableRef.current) {
+            lastExpandedScrollableRef.current = scrollable;
+            setExpandedScrollable(scrollable);
+          }
+          if (nextFadeBottom !== lastExpandedFadeBottomRef.current) {
+            lastExpandedFadeBottomRef.current = nextFadeBottom;
+            setExpandedFadeBottom(nextFadeBottom);
+          }
         } else {
-          setExpandedScrollable(false);
-          setExpandedFadeBottom(false);
+          if (lastExpandedScrollableRef.current) {
+            lastExpandedScrollableRef.current = false;
+            setExpandedScrollable(false);
+          }
+          if (lastExpandedFadeBottomRef.current) {
+            lastExpandedFadeBottomRef.current = false;
+            setExpandedFadeBottom(false);
+          }
         }
       }
     };
@@ -258,22 +445,15 @@ export function TreeChatCard(props: TreeChatCardProps) {
     if (!bodyEl || !focused) return;
     const scrollable = bodyEl.scrollHeight > bodyEl.clientHeight + 2;
     const atBottom = bodyEl.scrollTop + bodyEl.clientHeight >= bodyEl.scrollHeight - 2;
-    setExpandedScrollable(scrollable);
-    setExpandedFadeBottom(scrollable && !atBottom);
-  };
-
-  const closeComposerAndBlur = () => {
-    const active = document.activeElement;
-    if (active instanceof HTMLElement && cardRef.current?.contains(active)) {
-      const panel = cardRef.current.closest<HTMLElement>('[data-slot="tree-chat-panel"]');
-      const focusSink = panel?.querySelector<HTMLElement>('[data-slot="tree-chat-focus-sink"]');
-      if (focusSink) {
-        focusSink.focus({ preventScroll: true });
-      } else {
-        active.blur();
-      }
+    const nextFadeBottom = scrollable && !atBottom;
+    if (scrollable !== lastExpandedScrollableRef.current) {
+      lastExpandedScrollableRef.current = scrollable;
+      setExpandedScrollable(scrollable);
     }
-    props.onCloseComposer(node.id);
+    if (nextFadeBottom !== lastExpandedFadeBottomRef.current) {
+      lastExpandedFadeBottomRef.current = nextFadeBottom;
+      setExpandedFadeBottom(nextFadeBottom);
+    }
   };
 
   const handleCardMouseUp = (event: ReactMouseEvent) => {
@@ -299,60 +479,6 @@ export function TreeChatCard(props: TreeChatCardProps) {
     }
   };
 
-  const handleSubmit = () => {
-    const trimmed = draft.trim();
-    if (trimmed.length === 0 || composer === null || submitting) return;
-    if (composer.kind === "edit") {
-      if (trimmed === node.text.trim()) {
-        props.onDraftChange(node.id, "");
-        closeComposerAndBlur();
-        return;
-      }
-      setSubmitting(true);
-      void props
-        .onSubmitEdit({
-          nodeId: node.id,
-          text: trimmed,
-        })
-        .then((succeeded) => {
-          setSubmitting(false);
-          if (succeeded) {
-            props.onDraftChange(node.id, "");
-            closeComposerAndBlur();
-          }
-        });
-      return;
-    }
-    setSubmitting(true);
-    void props
-      .onSubmitReply({
-        parentIds: [node.id],
-        text: trimmed,
-        quote: composer.quote,
-      })
-      .then((succeeded) => {
-        setSubmitting(false);
-        if (succeeded) {
-          props.onDraftChange(node.id, "");
-          closeComposerAndBlur();
-        }
-      });
-  };
-
-  const handleKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-    if (isImeComposingKeyEvent(event)) return;
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      closeComposerAndBlur();
-      return;
-    }
-    if (event.key === "Enter" && !event.shiftKey && !isCoarsePointerDevice()) {
-      event.preventDefault();
-      handleSubmit();
-    }
-  };
-
   const isUser = node.role === "user";
   const enteringTransform = entering
     ? spawning && props.spawnOrigin
@@ -362,11 +488,7 @@ export function TreeChatCard(props: TreeChatCardProps) {
   const clamped = !focused && overflows;
   const dimmed =
     props.dimResolved && props.resolved && !focused && composer === null && !pickerOpen;
-  const bodyFadeMask = clamped
-    ? TREE_CARD_COLLAPSED_FADE_MASK
-    : focused && expandedFadeBottom
-      ? TREE_CARD_EXPANDED_FADE_MASK
-      : undefined;
+  const showBottomFade = clamped || (focused && expandedFadeBottom);
 
   return (
     <div
@@ -405,7 +527,7 @@ export function TreeChatCard(props: TreeChatCardProps) {
       <article
         ref={articleRef}
         className={cn(
-          "group relative rounded-xl border px-3.5 py-3 shadow-sm transition-colors duration-150 dark:shadow-none",
+          "group relative rounded-xl border px-3.5 py-3 shadow-sm transition-colors duration-150 [contain:layout_style_paint] dark:shadow-none",
           isUser
             ? "border-primary/25 bg-message text-message-foreground dark:border-foreground/15"
             : "border-border/80 bg-card text-card-foreground",
@@ -424,41 +546,45 @@ export function TreeChatCard(props: TreeChatCardProps) {
           </blockquote>
         ) : null}
 
-        <div
-          ref={bodyRef}
-          data-slot="tree-chat-card-body"
-          data-scrollable-y={focused && expandedScrollable ? "true" : "false"}
-          onScroll={handleBodyScroll}
-          style={
-            clamped
-              ? {
-                  maxHeight: `${TREE_CARD_COLLAPSED_MAX_HEIGHT}px`,
-                  WebkitMaskImage: bodyFadeMask,
-                  maskImage: bodyFadeMask,
-                }
-              : focused
-                ? {
-                    maxHeight: `${TREE_CARD_EXPANDED_MAX_HEIGHT}px`,
-                    ...(bodyFadeMask
-                      ? { WebkitMaskImage: bodyFadeMask, maskImage: bodyFadeMask }
-                      : {}),
-                  }
-                : undefined
-          }
-          className={cn(
-            "relative flow-root min-h-7 min-w-0 pt-0.5 select-text",
-            clamped ? "cursor-pointer" : "cursor-auto",
-            clamped && "overflow-y-hidden",
-            focused && expandedScrollable && "overflow-y-auto overscroll-contain touch-pan-y",
-            !(focused && expandedScrollable) && "touch-none",
-          )}
-        >
-          <TreeChatSpeakerAvatar
-            role={node.role}
-            unseen={props.unseen}
-            assistantAvatar={props.assistantAvatar}
-          />
-          <TreeChatMarkdown text={node.text} role={node.role} />
+        <div className="relative">
+          <div
+            ref={bodyRef}
+            data-slot="tree-chat-card-body"
+            data-scrollable-y={focused && expandedScrollable ? "true" : "false"}
+            onScroll={handleBodyScroll}
+            style={
+              clamped
+                ? { maxHeight: `${TREE_CARD_COLLAPSED_MAX_HEIGHT}px` }
+                : focused
+                  ? { maxHeight: `${TREE_CARD_EXPANDED_MAX_HEIGHT}px` }
+                  : undefined
+            }
+            className={cn(
+              "relative flow-root min-h-7 min-w-0 pt-0.5 select-text",
+              clamped ? "cursor-pointer" : "cursor-auto",
+              clamped && "overflow-y-hidden",
+              focused && expandedScrollable && "overflow-y-auto overscroll-contain touch-pan-y",
+              !(focused && expandedScrollable) && "touch-none",
+            )}
+          >
+            <TreeChatSpeakerAvatar
+              role={node.role}
+              unseen={props.unseen}
+              assistantAvatar={props.assistantAvatar}
+            />
+            <TreeChatMarkdown text={node.text} role={node.role} />
+          </div>
+          {showBottomFade ? (
+            <div
+              data-slot="tree-chat-card-fade"
+              aria-hidden="true"
+              className={cn(
+                "pointer-events-none absolute inset-x-0 bottom-0 bg-linear-to-t to-transparent",
+                clamped ? "h-9" : "h-7",
+                isUser ? "from-message via-message/80" : "from-card via-card/80",
+              )}
+            />
+          ) : null}
         </div>
 
         {clamped ? (
@@ -533,58 +659,19 @@ export function TreeChatCard(props: TreeChatCardProps) {
       </article>
 
       {composer !== null ? (
-        <div
-          data-slot="tree-chat-inline-composer"
-          className="absolute top-full right-0 left-0 z-20 mt-2 rounded-xl border border-border/80 bg-popover p-2.5 shadow-md select-text dark:border-white/15 dark:shadow-xl dark:shadow-black/65"
-          onPointerDown={(event) => event.stopPropagation()}
-          onMouseUp={(event) => event.stopPropagation()}
-          onClick={(event) => event.stopPropagation()}
-        >
-          {composer.kind === "reply" && composer.quote !== null ? (
-            <div className="mb-2 flex items-start justify-between gap-2 border-l-2 border-primary/40 pl-2.5 text-sm leading-snug text-muted-foreground">
-              <span className="line-clamp-2 min-w-0 flex-1 [overflow-wrap:anywhere] [word-break:break-word]">
-                {composer.quote}
-              </span>
-              <Button
-                type="button"
-                size="icon-xs"
-                variant="ghost-muted"
-                aria-label="Clear quote"
-                className="shrink-0"
-                onClick={() => props.onClearQuote(node.id)}
-              >
-                <X className="size-3.5" />
-              </Button>
-            </div>
-          ) : null}
-          <textarea
-            ref={textareaRef}
-            data-slot="tree-chat-composer-input"
-            rows={2}
-            value={draft}
-            placeholder={composer.kind === "edit" ? "Edit message..." : "Reply..."}
-            onChange={(event) => props.onDraftChange(node.id, event.target.value)}
-            onKeyDown={handleKeyDown}
-            className="w-full resize-none bg-transparent font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) leading-relaxed text-foreground outline-none placeholder:text-placeholder max-sm:pointer-coarse:text-(length:--font-size-prompt-touch)"
-          />
-          <div className="mt-1.5 flex items-center justify-end gap-1.5">
-            <Button type="button" size="sm" variant="ghost-muted" onClick={closeComposerAndBlur}>
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="default"
-              data-slot="tree-chat-composer-submit"
-              disabled={submitting || draft.trim().length === 0}
-              onClick={handleSubmit}
-            >
-              <SendHorizontal className="size-3.5" />
-              <span>{composer.kind === "edit" ? "Save edit" : "Send"}</span>
-            </Button>
-          </div>
-        </div>
+        <TreeChatInlineComposer
+          key={composer.kind}
+          nodeId={node.id}
+          nodeText={node.text}
+          composer={composer}
+          initialDraft={draft}
+          onClearQuote={props.onClearQuote}
+          onDraftChange={props.onDraftChange}
+          onCloseComposer={props.onCloseComposer}
+          onSubmitReply={props.onSubmitReply}
+          onSubmitEdit={props.onSubmitEdit}
+        />
       ) : null}
     </div>
   );
-}
+});

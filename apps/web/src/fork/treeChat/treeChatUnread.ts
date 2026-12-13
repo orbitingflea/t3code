@@ -34,20 +34,39 @@ export function hasUnseenAssistantNodes(
   return nodes.some((node) => node.role === "assistant" && node.seq > seenSeq);
 }
 
+const EMPTY_UNSEEN_NODE_IDS: ReadonlySet<TreeNodeId> = new Set();
+
+interface CachedUnseenEntry {
+  readonly seenSeq: number;
+  readonly result: ReadonlySet<TreeNodeId>;
+}
+
+const unseenIdsByNodesCache = new WeakMap<
+  ReadonlyArray<Pick<TreeChatNode, "id" | "role" | "seq">>,
+  CachedUnseenEntry
+>();
+
 export function getUnseenAssistantNodeIds(
   seen: TreeChatSeenState,
   threadId: ThreadId,
   nodes: ReadonlyArray<Pick<TreeChatNode, "id" | "role" | "seq">>,
 ): ReadonlySet<TreeNodeId> {
-  if (!isTreeChatThreadInitialized(seen, threadId)) return new Set();
+  if (!isTreeChatThreadInitialized(seen, threadId)) return EMPTY_UNSEEN_NODE_IDS;
   const seenSeq = seen.seenSeqByThread[threadId] ?? 0;
-  const unseen = new Set<TreeNodeId>();
+  const cached = unseenIdsByNodesCache.get(nodes);
+  if (cached !== undefined && cached.seenSeq === seenSeq) {
+    return cached.result;
+  }
+  let unseen: Set<TreeNodeId> | null = null;
   for (const node of nodes) {
     if (node.role === "assistant" && node.seq > seenSeq) {
+      unseen ??= new Set();
       unseen.add(node.id);
     }
   }
-  return unseen;
+  const result: ReadonlySet<TreeNodeId> = unseen ?? EMPTY_UNSEEN_NODE_IDS;
+  unseenIdsByNodesCache.set(nodes, { seenSeq, result });
+  return result;
 }
 
 export function markTreeChatThreadSeen(

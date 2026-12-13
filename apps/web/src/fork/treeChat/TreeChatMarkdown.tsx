@@ -1,6 +1,12 @@
 import type { ScopedThreadRef, TreeNodeRole } from "@t3tools/contracts";
 import { normalizeMarkdownLinkDestination } from "@t3tools/shared/markdownLinks";
-import { createContext, Suspense, type ClipboardEvent as ReactClipboardEvent, use } from "react";
+import {
+  createContext,
+  memo,
+  Suspense,
+  type ClipboardEvent as ReactClipboardEvent,
+  use,
+} from "react";
 
 import { MarkdownCodeBlock, SuspenseShikiCodeBlock } from "../../components/chat/MarkdownCodeBlock";
 import {
@@ -170,7 +176,7 @@ function getTreeChatMarkdownRenderer(role: TreeNodeRole, math: boolean) {
   return renderer;
 }
 
-export function TreeChatMarkdown(props: {
+export const TreeChatMarkdown = memo(function TreeChatMarkdown(props: {
   readonly text: string;
   readonly role?: TreeNodeRole;
   readonly threadRef?: ScopedThreadRef;
@@ -210,4 +216,4 @@ export function TreeChatMarkdown(props: {
       </div>
     </TreeChatMarkdownThemeContext>
   );
-}
+});
