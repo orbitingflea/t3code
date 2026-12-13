@@ -79,6 +79,8 @@ const VIEWPORT_MARGIN = 36;
 const VIEWPORT_BOTTOM_CLEARANCE = 64;
 const MIN_RESPONSIVE_CARD_WIDTH = 296;
 const WHEEL_COMMIT_DELAY_MS = 140;
+const WHEEL_ZOOM_SENSITIVITY = 0.00125;
+const RESTING_UNITY_ZOOM_EPSILON = 1e-6;
 const EMPTY_ASSISTANT_AVATAR: TreeChatAssistantAvatarInfo = {};
 
 interface ActivePan {
@@ -139,8 +141,24 @@ function getCachedTreeLayout(
   return result;
 }
 
-function formatStageTransform(camera: TreeChatCameraState): string {
-  return `translate3d(${camera.x}px, ${camera.y}px, 0) scale(${camera.zoom})`;
+function formatStageTransform(camera: TreeChatCameraState, composited: boolean): string {
+  if (composited) {
+    return `translate3d(${camera.x}px, ${camera.y}px, 0) scale(${camera.zoom})`;
+  }
+  return Math.abs(camera.zoom - 1) < RESTING_UNITY_ZOOM_EPSILON
+    ? `translate(${camera.x}px, ${camera.y}px)`
+    : `translate(${camera.x}px, ${camera.y}px) scale(${camera.zoom})`;
+}
+
+function applyStageTransform(
+  stage: HTMLDivElement | null,
+  camera: TreeChatCameraState,
+  options: { readonly composited: boolean; readonly animatePan: boolean },
+): void {
+  if (!stage) return;
+  stage.dataset.animatePan = options.animatePan ? "true" : "false";
+  stage.style.willChange = options.composited ? "transform" : "";
+  stage.style.transform = formatStageTransform(camera, options.composited);
 }
 
 function readTransitionCamera(stage: HTMLDivElement | null): TreeChatCameraState | null {
@@ -940,6 +958,10 @@ export function TreeChatPanel(props: {
       window.cancelAnimationFrame(rafId);
     }
     syncPanOverlayDom(viewportRef.current, panOverlayRef.current, false, false);
+    const nextCamera = readTreeChatViewState(threadScopeKey).camera;
+    cameraRef.current = nextCamera;
+    applyStageTransform(stageRef.current, nextCamera, { composited: false, animatePan: false });
+    syncViewportCameraDataset(viewportRef.current, nextCamera);
     return () => {
       const cleanupTimerId = wheelCommitTimerRef.current;
       if (cleanupTimerId !== null) {
@@ -963,17 +985,11 @@ export function TreeChatPanel(props: {
     };
     const stage = stageRef.current;
     if (isActiveCameraGesture(panRef.current, pinchRef.current, wheelCommitTimerRef.current)) {
-      if (stage) {
-        stage.dataset.animatePan = "false";
-        stage.style.transform = formatStageTransform(cameraRef.current);
-      }
+      applyStageTransform(stage, cameraRef.current, { composited: true, animatePan: false });
       syncViewportCameraDataset(viewportRef.current, cameraRef.current);
     } else {
       cameraRef.current = camera;
-      if (stage) {
-        stage.dataset.animatePan = animateCamera ? "true" : "false";
-        stage.style.transform = formatStageTransform(camera);
-      }
+      applyStageTransform(stage, camera, { composited: false, animatePan: animateCamera });
       syncViewportCameraDataset(viewportRef.current, camera);
     }
   }, [camera, animateCamera, pendingUserFocusId, pendingReveal]);
@@ -1229,11 +1245,14 @@ export function TreeChatPanel(props: {
         window.cancelAnimationFrame(rafId);
       }
       const current = cameraRef.current;
-      const stage = stageRef.current;
-      if (stage) {
-        stage.dataset.animatePan = "false";
-        stage.style.transform = formatStageTransform(current);
-      }
+      applyStageTransform(stageRef.current, current, {
+        composited: isActiveCameraGesture(
+          panRef.current,
+          pinchRef.current,
+          wheelCommitTimerRef.current,
+        ),
+        animatePan: false,
+      });
       onLiveCameraApplied(current);
     };
 
@@ -1270,7 +1289,7 @@ export function TreeChatPanel(props: {
         if (deltaY === 0) return;
         const cursorX = event.clientX - rect.left;
         const cursorY = event.clientY - rect.top;
-        const factor = Math.exp(-deltaY * 0.0025);
+        const factor = Math.exp(-deltaY * WHEEL_ZOOM_SENSITIVITY);
         if (!Number.isFinite(factor)) return;
         const nextZoom = clampZoom(prev.zoom * factor);
         if (nextZoom === prev.zoom) return;
@@ -1284,25 +1303,9 @@ export function TreeChatPanel(props: {
 
       const wasWheelActive = wheelCommitTimerRef.current !== null;
       cameraInteractionVersionRef.current += 1;
-      if (!wasWheelActive) {
-        onGestureStart();
-        viewport.dispatchEvent(new CustomEvent("tree-chat-camera-move"));
-        if (pendingFocusStateRef.current.userFocus) {
-          setPendingUserFocusId(null);
-        }
-        if (pendingFocusStateRef.current.focusReveal) {
-          setPendingReveal(null);
-        }
-      }
       cameraRef.current = next;
       syncViewportCameraDataset(viewport, next);
       updateTreeChatViewCamera(activeScopeRef.current, next);
-      if (liveCameraRafRef.current === null) {
-        liveCameraRafRef.current = window.requestAnimationFrame(() => {
-          liveCameraRafRef.current = null;
-          flushWheelDom();
-        });
-      }
       const prevTimerId = wheelCommitTimerRef.current;
       if (prevTimerId !== null) {
         window.clearTimeout(prevTimerId);
@@ -1318,6 +1321,23 @@ export function TreeChatPanel(props: {
             : committed,
         );
       }, WHEEL_COMMIT_DELAY_MS);
+      if (!wasWheelActive) {
+        applyStageTransform(stageRef.current, prev, { composited: true, animatePan: false });
+        onGestureStart();
+        viewport.dispatchEvent(new CustomEvent("tree-chat-camera-move"));
+        if (pendingFocusStateRef.current.userFocus) {
+          setPendingUserFocusId(null);
+        }
+        if (pendingFocusStateRef.current.focusReveal) {
+          setPendingReveal(null);
+        }
+      }
+      if (liveCameraRafRef.current === null) {
+        liveCameraRafRef.current = window.requestAnimationFrame(() => {
+          liveCameraRafRef.current = null;
+          flushWheelDom();
+        });
+      }
     };
 
     const onSelectStart = (event: Event) => {
@@ -1729,6 +1749,7 @@ export function TreeChatPanel(props: {
     const nextZoom = clampZoom(resolveTargetZoom(prev.zoom));
     if (Math.abs(nextZoom - prev.zoom) < 0.001) {
       if (hadPendingWheelCommit) {
+        applyStageTransform(stageRef.current, prev, { composited: false, animatePan: false });
         setCamera(prev);
       }
       return;
@@ -1763,11 +1784,14 @@ export function TreeChatPanel(props: {
       window.cancelAnimationFrame(rafId);
     }
     const current = cameraRef.current;
-    const stage = stageRef.current;
-    if (stage) {
-      stage.dataset.animatePan = "false";
-      stage.style.transform = formatStageTransform(current);
-    }
+    applyStageTransform(stageRef.current, current, {
+      composited: isActiveCameraGesture(
+        panRef.current,
+        pinchRef.current,
+        wheelCommitTimerRef.current,
+      ),
+      animatePan: false,
+    });
     onLiveCameraApplied(current);
   };
 
@@ -1877,6 +1901,12 @@ export function TreeChatPanel(props: {
       setPendingReveal(null);
       window.getSelection()?.removeAllRanges();
       anchorPinchFromPointers();
+      if (pinchRef.current !== null) {
+        applyStageTransform(stageRef.current, cameraRef.current, {
+          composited: true,
+          animatePan: false,
+        });
+      }
       return;
     }
 
@@ -1937,6 +1967,7 @@ export function TreeChatPanel(props: {
         moved: true,
       };
       panRef.current = activePan;
+      applyStageTransform(stageRef.current, current, { composited: true, animatePan: false });
       onGestureStart();
       viewportRef.current?.dispatchEvent(new CustomEvent("tree-chat-camera-move"));
       cameraInteractionVersionRef.current += 1;
@@ -2153,10 +2184,10 @@ export function TreeChatPanel(props: {
             data-slot="tree-chat-stage"
             data-animate-pan={animateCamera ? "true" : "false"}
             style={{
-              transform: formatStageTransform(camera),
+              transform: formatStageTransform(camera, false),
               transformOrigin: "0 0",
             }}
-            className="absolute top-0 left-0 will-change-transform"
+            className="absolute top-0 left-0"
           >
             {stageContent}
           </div>
