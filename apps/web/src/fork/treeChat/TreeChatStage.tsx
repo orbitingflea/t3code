@@ -1,4 +1,5 @@
 import type { TreeChatReactionEmoji, TreeNodeId } from "@t3tools/contracts";
+import { memo } from "react";
 
 import {
   TreeChatCard,
@@ -6,6 +7,75 @@ import {
   type TreeChatAssistantAvatarInfo,
 } from "./TreeChatCard";
 import type { TreeLayoutResult } from "./treeLayout";
+
+interface StageDerivedMaps {
+  readonly resolvedNodeIds: ReadonlySet<TreeNodeId>;
+  readonly createdAtMsById: ReadonlyMap<TreeNodeId, number>;
+}
+
+const stageDerivedCache = new WeakMap<TreeLayoutResult, StageDerivedMaps>();
+
+function getStageDerivedMaps(layout: TreeLayoutResult): StageDerivedMaps {
+  const cached = stageDerivedCache.get(layout);
+  if (cached !== undefined) return cached;
+
+  const parentIdsWithChildren = new Set<TreeNodeId>();
+  for (const placed of layout.nodes) {
+    for (const parentId of placed.node.parents) {
+      parentIdsWithChildren.add(parentId);
+    }
+  }
+  const resolvedNodeIds = new Set<TreeNodeId>();
+  const createdAtMsById = new Map<TreeNodeId, number>();
+  for (const placed of layout.nodes) {
+    if (parentIdsWithChildren.has(placed.node.id) || placed.node.reactions.length > 0) {
+      resolvedNodeIds.add(placed.node.id);
+    }
+    createdAtMsById.set(placed.node.id, Date.parse(placed.node.createdAt));
+  }
+  const derived: StageDerivedMaps = { resolvedNodeIds, createdAtMsById };
+  stageDerivedCache.set(layout, derived);
+  return derived;
+}
+
+const TreeChatEdges = memo(function TreeChatEdges(props: {
+  readonly layout: TreeLayoutResult;
+  readonly focusedNodeId: TreeNodeId | null;
+  readonly hideResolved: boolean;
+  readonly resolvedNodeIds: ReadonlySet<TreeNodeId>;
+}) {
+  const { layout, focusedNodeId, hideResolved, resolvedNodeIds } = props;
+  const svgWidth = Math.max(1, layout.bounds.maxX + 200);
+  const svgHeight = Math.max(1, layout.bounds.maxY + 200);
+
+  return (
+    <svg
+      aria-hidden
+      width={svgWidth}
+      height={svgHeight}
+      className="pointer-events-none absolute top-0 left-0 overflow-visible"
+    >
+      {layout.edges.map((edge) => {
+        const active =
+          focusedNodeId !== null && (edge.fromId === focusedNodeId || edge.toId === focusedNodeId);
+        const dimmed = hideResolved && !active && resolvedNodeIds.has(edge.toId);
+        return (
+          <path
+            key={edge.id}
+            data-slot="tree-chat-edge"
+            data-dimmed={dimmed ? "true" : "false"}
+            d={edge.path}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={active ? 2 : 1.5}
+            strokeOpacity={active ? 0.65 : dimmed ? 0.12 : 0.34}
+            vectorEffect="non-scaling-stroke"
+          />
+        );
+      })}
+    </svg>
+  );
+});
 
 interface TreeChatStageContentProps {
   readonly layout: TreeLayoutResult;
@@ -40,7 +110,9 @@ interface TreeChatStageContentProps {
   readonly onHeightChange: (nodeId: TreeNodeId, height: number) => void;
 }
 
-export function TreeChatStageContent(props: TreeChatStageContentProps) {
+export const TreeChatStageContent = memo(function TreeChatStageContent(
+  props: TreeChatStageContentProps,
+) {
   const {
     layout,
     latestCompactionMs,
@@ -63,53 +135,19 @@ export function TreeChatStageContent(props: TreeChatStageContentProps) {
     onHeightChange,
   } = props;
 
-  const svgWidth = Math.max(1, layout.bounds.maxX + 200);
-  const svgHeight = Math.max(1, layout.bounds.maxY + 200);
-
-  const parentIdsWithChildren = new Set<TreeNodeId>();
-  for (const placed of layout.nodes) {
-    for (const parentId of placed.node.parents) {
-      parentIdsWithChildren.add(parentId);
-    }
-  }
-  const resolvedNodeIds = new Set<TreeNodeId>();
-  for (const placed of layout.nodes) {
-    if (parentIdsWithChildren.has(placed.node.id) || placed.node.reactions.length > 0) {
-      resolvedNodeIds.add(placed.node.id);
-    }
-  }
+  const { resolvedNodeIds, createdAtMsById } = getStageDerivedMaps(layout);
 
   return (
     <>
-      <svg
-        aria-hidden
-        width={svgWidth}
-        height={svgHeight}
-        className="pointer-events-none absolute top-0 left-0 overflow-visible"
-      >
-        {layout.edges.map((edge) => {
-          const active =
-            focusedNodeId !== null &&
-            (edge.fromId === focusedNodeId || edge.toId === focusedNodeId);
-          const dimmed = hideResolved && !active && resolvedNodeIds.has(edge.toId);
-          return (
-            <path
-              key={edge.id}
-              data-slot="tree-chat-edge"
-              data-dimmed={dimmed ? "true" : "false"}
-              d={edge.path}
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={active ? 2 : 1.5}
-              strokeOpacity={active ? 0.65 : dimmed ? 0.12 : 0.34}
-              vectorEffect="non-scaling-stroke"
-            />
-          );
-        })}
-      </svg>
+      <TreeChatEdges
+        layout={layout}
+        focusedNodeId={focusedNodeId}
+        hideResolved={hideResolved}
+        resolvedNodeIds={resolvedNodeIds}
+      />
 
       {layout.nodes.map((placed) => {
-        const nodeMs = Date.parse(placed.node.createdAt);
+        const nodeMs = createdAtMsById.get(placed.node.id) ?? Number.NaN;
         const compacted =
           latestCompactionMs !== null && Number.isFinite(nodeMs) && nodeMs < latestCompactionMs;
         const unseen =
@@ -144,4 +182,4 @@ export function TreeChatStageContent(props: TreeChatStageContentProps) {
       })}
     </>
   );
-}
+});
