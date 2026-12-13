@@ -12,6 +12,8 @@ import { cn } from "../../lib/utils";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { InlineButton } from "../ui/button";
 import { SidebarMenuItem } from "../ui/sidebar";
+import { SIDEBAR_HIDDEN_COPY } from "../../fork/forkCopy";
+import { isHiddenShelfEnabled } from "../../fork/sidebarHidden/sidebarHidden";
 
 const SHORT_SUMMARY = {
   Settled: ({ count }: { count: number }) =>
@@ -62,7 +64,11 @@ export function SidebarThreadUndoNotice() {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const m = useMessages();
   // Short enough to fit beside the utility icons; screen readers hear the full summary.
-  const summary = notice ? m(SHORT_SUMMARY[notice.action]({ count: notice.count })) : null;
+  const summary = notice
+    ? notice.action === "Settled" && isHiddenShelfEnabled()
+      ? SIDEBAR_HIDDEN_COPY.hiddenUndo(notice.count)
+      : m(SHORT_SUMMARY[notice.action]({ count: notice.count }))
+    : null;
 
   // Keeps the last text on screen while it fades out, then unmounts on transitionend.
   const [shownSummary, setShownSummary] = useState(summary);

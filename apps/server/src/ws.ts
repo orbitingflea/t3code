@@ -3075,6 +3075,7 @@ export const layerWsRpc = (
                         runtimeMode: input.runtimeMode,
                         interactionMode: input.interactionMode,
                         ...(input.chat === undefined ? {} : { chat: input.chat }),
+                        ...(input.hidden === undefined ? {} : { hidden: input.hidden }),
                         workspaceStrategy,
                         ...(input.group === undefined ? {} : { group: input.group }),
                         ...(input.initialMessage === undefined

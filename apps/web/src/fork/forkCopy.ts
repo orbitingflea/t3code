@@ -12,7 +12,23 @@ export const COMPACT_IDLE_THREADS_DESCRIPTION =
   "When to compact a large idle Claude thread: after you return, just before its prompt cache expires, when idle, or never. Each Claude provider can override this.";
 
 export const OLD_READING_LABEL = "As of";
-export const WORKERS_SHELF_LABEL = "Workers";
+export const SIDEBAR_HIDDEN_COPY = {
+  shelfLabel: "Hidden",
+  hideAction: "Hide",
+  unhideAction: "Unhide",
+  hideThreadAction: "Hide thread",
+  unhideThreadAction: "Unhide thread",
+  hideGroupAction: "Hide group",
+  unhideGroupAction: "Unhide group",
+  hideCount: (count: number) => `Hide (${count})`,
+  unhideCount: (count: number) => `Unhide (${count})`,
+  failedToHide: "Failed to hide thread",
+  failedToUnhide: "Failed to unhide thread",
+  failedToUndoHide: "Failed to undo hide",
+  hiddenStatus: "Hidden",
+  unhidingStatus: "Unhiding...",
+  hiddenUndo: (count: number) => (count === 1 ? "Hidden," : `Hidden ${count},`),
+} as const;
 
 export const RIGHT_PANEL_SETTINGS_COPY = {
   intro:

@@ -5,13 +5,13 @@ export async function expandWorkersShelfForThread(
   thread: Locator,
   timeoutMs: number,
 ): Promise<void> {
-  const workersToggle = page.locator('[data-testid="sidebar-workers-shelf-toggle"]');
-  await thread.or(workersToggle).first().waitFor({ timeout: timeoutMs });
+  const hiddenToggle = page.locator('[data-testid="sidebar-settled-shelf-toggle"]');
+  await thread.or(hiddenToggle).first().waitFor({ timeout: timeoutMs });
   if (
     !(await thread.isVisible()) &&
-    (await workersToggle.isVisible()) &&
-    (await workersToggle.getAttribute("aria-expanded")) === "false"
+    (await hiddenToggle.isVisible()) &&
+    (await hiddenToggle.getAttribute("aria-expanded")) === "false"
   ) {
-    await workersToggle.click();
+    await hiddenToggle.click();
   }
 }

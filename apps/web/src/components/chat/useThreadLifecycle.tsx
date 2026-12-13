@@ -54,6 +54,12 @@ import {
 import { useUiStateStore } from "../../uiStateStore";
 import { type ChatMessage, DEFAULT_INTERACTION_MODE } from "../../types";
 import { AlarmClockIcon, CheckCircle2Icon } from "lucide-react";
+import {
+  isHiddenShelfEnabled,
+  isSidebarThreadHidden,
+} from "../../fork/sidebarHidden/sidebarHidden";
+import { resolveHiddenStatusLineProps } from "../../fork/sidebarHidden/sidebarHiddenUi";
+import { useSidebarHiddenTriage } from "../../fork/sidebarHidden/useSidebarHiddenActions";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { titleRegenerationToast } from "../threadTitleRegenerationToast";
 import { newMessageId } from "~/lib/utils";
@@ -257,13 +263,25 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     lastVisitedAt: activeThreadLastVisitedAt,
     latestRunCompletedAt: activeLatestRun?.completedAt ?? null,
   });
+  const hiddenShelfEnabled = isHiddenShelfEnabled();
   const activeThreadSettled =
-    serverConfigLoaded && activeThreadShell?.settledOverride === "settled";
+    serverConfigLoaded && isSidebarThreadHidden(activeThreadShell, hiddenShelfEnabled);
   const unsettleThreadMutation = useOrchestrationCommand(
     threadEnvironment.unsettle,
     { reportFailure: false },
     threadTriagePermitted,
   );
+  const hiddenTriage = useSidebarHiddenTriage({
+    hiddenShelfEnabled,
+    settleThread,
+    unsettleThread: (ref) =>
+      unsettleThreadMutation({
+        environmentId: ref.environmentId,
+        input: { threadId: ref.threadId, reason: "user" },
+      }),
+    failedToSettleTitle: m(msg("Failed to settle thread")),
+    failedToUnsettleTitle: m(msg("Failed to un-settle thread")),
+  });
   const [unsettlingThreadKey, setUnsettlingThreadKey] = useState<string | null>(null);
   const isUnsettling = unsettlingThreadKey !== null && unsettlingThreadKey === activeThreadKey;
   const handleUnsettleActiveThread = async () => {
@@ -271,16 +289,13 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     const threadKey = scopedThreadKey(activeThreadRef);
     setUnsettlingThreadKey(threadKey);
     // Commands settle into a result, so this always runs.
-    const result = await unsettleThreadMutation({
-      environmentId: activeThreadRef.environmentId,
-      input: { threadId: activeThreadRef.threadId, reason: "user" },
-    });
+    const result = await hiddenTriage.unparkThread(activeThreadRef);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: m(msg("Failed to un-settle thread")),
+          title: hiddenTriage.failedToUnparkTitle,
           description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
         }),
       );
@@ -680,6 +695,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     Date.parse(snoozedUntil) > Date.parse(snoozeNow)
       ? snoozeWakeLabel(snoozedUntil, { now: snoozeNow }, messages)
       : null;
+  const hiddenStatus = hiddenShelfEnabled ? resolveHiddenStatusLineProps(isUnsettling) : null;
   const threadStatusLine = activeThreadSnoozed ? (
     limitRecoveryHoldsSnooze ? null : (
       <ThreadStatusLine
@@ -697,14 +713,15 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     )
   ) : activeThreadSettled ? (
     <ThreadStatusLine
-      icon={<CheckCircle2Icon />}
+      icon={hiddenStatus?.icon ?? <CheckCircle2Icon />}
       label={
-        settledAt
+        hiddenStatus?.label ??
+        (settledAt
           ? gt`Settled ${{ time: formatRelativeTimeLabel(settledAt, undefined, messages) }}`
-          : gt({ context: "thread status" })`Settled`
+          : gt({ context: "thread status" })`Settled`)
       }
       clockMinute={nowMinute}
-      actionLabel={isUnsettling ? gt`Un-settling...` : gt`Un-settle`}
+      actionLabel={hiddenStatus?.actionLabel ?? (isUnsettling ? gt`Un-settling...` : gt`Un-settle`)}
       actionDisabled={!canTriageThread || isUnsettling}
       onAction={() => void handleUnsettleActiveThreadStable()}
     />
@@ -740,9 +757,9 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         return;
       }
       if (settleAndAdvance(activeThreadRef)) return;
-      void settleThread(activeThreadRef).then(
-        toastThreadActionFailure(m(msg("Failed to settle thread"))),
-      );
+      void hiddenTriage
+        .parkThread(activeThreadRef)
+        .then(toastThreadActionFailure(hiddenTriage.failedToParkTitle));
     },
     "thread.pin": ({ event }) => {
       if (eventDocument(event).querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)

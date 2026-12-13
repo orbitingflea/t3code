@@ -45,6 +45,7 @@ export * from "./fork/anytaskDashboard.ts";
 export * from "./fork/treeChat.ts";
 export * from "./fork/hostMonitor.ts";
 export * from "./fork/chatMode.ts";
+export * from "./fork/sidebarHidden.ts";
 export * from "./fork/threadSendOptions.ts";
 export * from "./fork/sessionViews.ts";
 export * from "./fork/remoteOpenSshTarget.ts";

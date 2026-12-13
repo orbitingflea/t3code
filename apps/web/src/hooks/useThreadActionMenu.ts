@@ -68,6 +68,12 @@ import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
+import {
+  adaptThreadActionMenuForHidden,
+  isHiddenShelfEnabled,
+  isSidebarThreadHidden,
+} from "../fork/sidebarHidden/sidebarHidden";
+import { useSidebarHiddenTriage } from "../fork/sidebarHidden/useSidebarHiddenActions";
 
 function failureToast(title: string, error: unknown) {
   toastManager.add(
@@ -136,6 +142,15 @@ export function useThreadActionMenu(input: {
     onError: (error) => failureToast(m(msg("Failed to copy thread ID")), error),
   });
 
+  const hiddenShelfEnabled = isHiddenShelfEnabled();
+  const hiddenTriage = useSidebarHiddenTriage({
+    hiddenShelfEnabled,
+    settleThread,
+    unsettleThread,
+    failedToSettleTitle: m(msg("Failed to settle thread")),
+    failedToUnsettleTitle: m(msg("Failed to un-settle thread")),
+  });
+
   /** The thread's menu as of now, and a runner for its actions. Null until the thread loads. */
   const readMenu = (shortcutLabel?: ThreadActionMenuState["shortcutLabel"]) => {
     if (threadRef === null) return null;
@@ -155,7 +170,7 @@ export function useThreadActionMenu(input: {
     const groups = joinableGroups([thread]);
     // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
     const wasPoppedOut = isThreadPoppedOut(threadRef);
-    const items = buildThreadActionMenuItems({
+    const baseItems = buildThreadActionMenuItems({
       canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
       canTriage: threadTriagePermitted(threadRef.environmentId),
       canFind: onFind !== undefined,
@@ -166,7 +181,7 @@ export function useThreadActionMenu(input: {
       ...(groups ? { grouped: !!thread.group, groups } : {}),
       branch: thread.branch ?? null,
       isPinned: thread.pinnedAt != null,
-      isSettled: supports.settlement && thread.settledOverride === "settled",
+      isSettled: supports.settlement && isSidebarThreadHidden(thread, hiddenShelfEnabled),
       autoSettleEnabled: thread.autoSettleDisabledAt == null,
       isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
       canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
@@ -185,6 +200,7 @@ export function useThreadActionMenu(input: {
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
       ...(shortcutLabel ? { shortcutLabel } : {}),
     });
+    const items = adaptThreadActionMenuForHidden(baseItems, hiddenShelfEnabled, "header");
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();
       if (!api) return;
@@ -286,11 +302,13 @@ export function useThreadActionMenu(input: {
         }
         case "settle":
           if (settleAndAdvance(threadRef)) return;
-          await reportFailure(m(msg("Failed to settle thread")), () => settleThread(threadRef));
+          await reportFailure(hiddenTriage.failedToParkTitle, () =>
+            hiddenTriage.parkThread(threadRef),
+          );
           return;
         case "unsettle":
-          await reportFailure(m(msg("Failed to un-settle thread")), () =>
-            unsettleThread(threadRef),
+          await reportFailure(hiddenTriage.failedToUnparkTitle, () =>
+            hiddenTriage.unparkThread(threadRef),
           );
           return;
         case "unsnooze":

@@ -596,6 +596,7 @@ const launchesThread = McpToolAccess.startsThreads(
         runtimeMode: startedRuntimeMode,
         interactionMode,
         ...(input.chat === undefined ? {} : { chat: input.chat }),
+        ...(input.hidden === undefined ? {} : { hidden: input.hidden }),
         // A worker gets its caller's tools as they are now; later changes stay with the caller.
         ...(caller?.toolOverrides === undefined ? {} : { toolOverrides: caller.toolOverrides }),
         workspaceStrategy: strategy ?? { type: "root" },

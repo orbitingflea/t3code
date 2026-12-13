@@ -53,7 +53,6 @@
   "apps/web/src/fork/chatMode/chatQueuedRuns.browser.test.tsx",
   "apps/web/src/fork/chatMode/classicDraft.browser.test.tsx",
   "apps/web/src/fork/chatMode/draftHeroClassic.browser.test.tsx",
-  "apps/web/src/fork/chatMode/workersShelf.browser.test.tsx",
   "apps/web/src/fork/composerImeComposition.browser.test.tsx",
   "apps/web/src/fork/domMirror/mirrorDocument.browser.test.ts",
   "apps/web/src/fork/draftHeroNoHeaderOverlap.browser.test.tsx",
