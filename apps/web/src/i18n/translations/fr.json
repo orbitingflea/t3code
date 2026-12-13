@@ -23540,17 +23540,14 @@
     ],
     ")"
   ],
-<<<<<<< origin/main
-  "4f2eea92d1368cf3": "Modifié",
-  "558519899337eba9": "Fil classique",
-  "83cbb60cf92de992": "Classique"
-=======
   "00965e5fc25107db": ["Interrompre (", ["shortcut"], ")"],
   "d01cbbcbbb3545c6": "Monter",
   "020d18c320e5dd3f": "Descendre",
   "f706aecb14cff5d5": ["Entrée : ", ["tokens"], ", ", ["cached"], " en cache"],
   "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
   "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]],
-  "eaf3beb8101eccd9": "Aucune sélection"
->>>>>>> upstream/main
+  "eaf3beb8101eccd9": "Aucune sélection",
+  "4f2eea92d1368cf3": "Modifié",
+  "558519899337eba9": "Fil classique",
+  "83cbb60cf92de992": "Classique"
 }

@@ -25082,17 +25082,14 @@
     ],
     ")"
   ],
-<<<<<<< origin/main
-  "4f2eea92d1368cf3": "Edytowano",
-  "558519899337eba9": "Klasyczny wątek",
-  "83cbb60cf92de992": "Klasyczny"
-=======
   "00965e5fc25107db": ["Przerwij (", ["shortcut"], ")"],
   "d01cbbcbbb3545c6": "Przenieś wyżej",
   "020d18c320e5dd3f": "Przenieś niżej",
   "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
   "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Nic nie wybrano"
->>>>>>> upstream/main
+  "eaf3beb8101eccd9": "Nic nie wybrano",
+  "4f2eea92d1368cf3": "Edytowano",
+  "558519899337eba9": "Klasyczny wątek",
+  "83cbb60cf92de992": "Klasyczny"
 }

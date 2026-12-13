@@ -3326,15 +3326,10 @@ function useThreadFeedPresentation(
       props.runlessWorkActive ?? false,
       feedCache,
       {
-<<<<<<< origin/main
-        ...chatFeedDisplay(props.toolCallVisibility, revealedMessageId, props.chatPresentation),
-=======
         hasSubagents: props.onOpenAgents !== undefined,
         environmentId: props.environmentId,
         childThreadInputs: props.childThreadInputs,
-        toolCallVisibility: props.toolCallVisibility ?? "showAll",
-        revealedMessageId,
->>>>>>> upstream/main
+        ...chatFeedDisplay(props.toolCallVisibility, revealedMessageId, props.chatPresentation),
         windowsHost: props.windowsHost ?? false,
       },
       messages,

@@ -6254,13 +6254,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
                 AND (
                   ${booleanInt(options.includePendingResumes === true)}
-                  OR (
-                    julianday(json_extract(item.payload_json, '$.failure.resetAt')) <= julianday(${DateTime.formatIso(options.now)})
-                    AND (
-                      json_extract(t.payload_json, '$.snoozedUntil') IS NULL
-                      OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${DateTime.formatIso(options.now)})
-                    )
-                  )
+                  OR json_extract(t.payload_json, '$.snoozedUntil') IS NULL
+                  OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${DateTime.formatIso(options.now)})
                 )
               )
               OR (
@@ -6385,11 +6380,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly exclude?: ReadonlyArray<string>;
         },
       ) {
-<<<<<<< origin/main
         const excludePrunedBinding = yield* runtimeExcludePrunedBindingFragment(sql, kind);
-=======
         // The outer IN deduplicates candidates before ordering threads for recovery.
->>>>>>> upstream/main
         const candidates = (() => {
           switch (kind) {
             case "queued-runs":
@@ -10429,26 +10421,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       sql
         .withTransaction(
           Effect.gen(function* () {
-<<<<<<< origin/main
             const chatPage = yield* ChatProjection.tryTimelinePage(sql, threadId, options, () =>
               readSnapshotTimelineIndex(threadId, false).pipe(Effect.map((index) => index.visible)),
             );
             if (chatPage !== null) return chatPage;
-            const sessionViewPage = yield* SessionViewTimeline.tryTimelinePage(
-              sql,
-              threadId,
-              options,
-              () =>
-                readSnapshotTimelineIndex(threadId, false).pipe(
-                  Effect.map((index) => index.visible),
-                ),
-            );
-            if (sessionViewPage !== null) return sessionViewPage;
-=======
             // With crossed bounds or a zero-size backward page the two flags use different cursors.
             const { afterPosition = -1, beforePosition } = options;
->>>>>>> upstream/main
-            const local =
+            const canUseLocalTimeline =
               options.attachmentId === undefined &&
               Number.isSafeInteger(options.limit) &&
               options.limit >= 0 &&
@@ -10458,9 +10437,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 (options.limit > 0 &&
                   beforePosition > afterPosition &&
                   (beforePosition === Number.POSITIVE_INFINITY ||
-                    Number.isSafeInteger(beforePosition))))
-                ? yield* openLocalTimeline(threadId)
-                : null;
+                    Number.isSafeInteger(beforePosition))));
+            const sessionViewPage = yield* SessionViewTimeline.tryTimelinePage(
+              sql,
+              threadId,
+              options,
+              () =>
+                readSnapshotTimelineIndex(threadId, false).pipe(
+                  Effect.map((index) => index.visible),
+                ),
+              () =>
+                canUseLocalTimeline
+                  ? openLocalTimeline(threadId).pipe(
+                      Effect.map((localTimeline) =>
+                        localTimeline === null
+                          ? null
+                          : localTimeline.hidden.map((row) => row.turn_item_id),
+                      ),
+                    )
+                  : Effect.succeed(null),
+            );
+            if (sessionViewPage !== null) return sessionViewPage;
+            const local = canUseLocalTimeline ? yield* openLocalTimeline(threadId) : null;
             const whole = Effect.gen(function* () {
               const index = yield* readSnapshotTimelineIndex(threadId, false);
               const attachmentOwners =
@@ -12381,21 +12379,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         FROM orchestration_v2_projection_threads t ${index}
         WHERE t.deleted_at IS NULL
           AND t.archived_at IS NULL
-<<<<<<< origin/main
-          AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
-          AND json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
-          AND json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1
-          AND json_type(t.payload_json, '$.delegatedFrom') IS NOT 'object'
-          AND json_extract(t.payload_json, '$.settledOverride') = 'settled'
-          AND json_extract(t.payload_json, '$.settledAt') IS NOT NULL${
-            projectIds === undefined ? sql`` : sql` AND t.project_id IN ${sql.in(projectIds)}`
-          }
-=======
           AND ${field("$.lineage.relationshipToParent")} IS NOT 'subagent'
           AND ${field("$.lineage.sideChat")} IS NOT 1
+          AND json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1
           AND ${field("$.settledOverride")} = 'settled'
           ${projectIds === undefined ? sql`` : sql`AND t.project_id IN ${sql.in(projectIds)}`}
->>>>>>> upstream/main
       `;
       const belowCursor =
         before.threadId === undefined

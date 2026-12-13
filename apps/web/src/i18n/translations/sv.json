@@ -23273,17 +23273,14 @@
     ],
     ")"
   ],
-<<<<<<< origin/main
-  "4f2eea92d1368cf3": "Redigerad",
-  "558519899337eba9": "Klassisk tråd",
-  "83cbb60cf92de992": "Klassisk"
-=======
   "00965e5fc25107db": ["Avbryt (", ["shortcut"], ")"],
   "d01cbbcbbb3545c6": "Flytta upp",
   "020d18c320e5dd3f": "Flytta ned",
   "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
   "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Inget valt"
->>>>>>> upstream/main
+  "eaf3beb8101eccd9": "Inget valt",
+  "4f2eea92d1368cf3": "Redigerad",
+  "558519899337eba9": "Klassisk tråd",
+  "83cbb60cf92de992": "Klassisk"
 }

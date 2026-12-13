@@ -950,31 +950,12 @@ export const layer: Layer.Layer<
         );
         // Every settled run, failed or stopped included, captures a rollback point for the next message; enqueue before later starts on this effect lane.
         const finalization = {
-<<<<<<< origin/main
-          effects:
-            input.terminal.status === "completed" ||
-            input.terminal.status === "interrupted" ||
-            input.terminal.status === "cancelled"
-              ? [
-                  {
-                    id: `effect:checkpoint.capture:${input.attempt.id}`,
-                    commandId: checkpointCaptureCommandId,
-                    threadId: input.run.threadId,
-                    request: {
-                      type: "checkpoint.capture" as const,
-                      runId: input.run.id,
-                      scopeId: input.checkpointScope.id,
-                    },
-                  },
-                ]
-              : [],
-=======
           // Stored usage is never older than this run's snapshot, and a report that arrived
           // after the turn settled may only be in the store.
           keepStoredContextUsage: true,
           effects: [
             {
-              id: `effect:checkpoint.capture:${input.run.id}`,
+              id: `effect:checkpoint.capture:${input.attempt.id}`,
               commandId: checkpointCaptureCommandId,
               threadId: input.run.threadId,
               request: {
@@ -984,7 +965,6 @@ export const layer: Layer.Layer<
               },
             },
           ],
->>>>>>> upstream/main
           events: [
             ...cascadedSubagentEvents,
             ...(yield* interruptLostToolCalls({

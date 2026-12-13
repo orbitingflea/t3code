@@ -2064,7 +2064,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
             assert.strictEqual(yield* manager.isLive(sBoundary), true);
 
             // Emit turn error report + turn.terminal -> subscribers receive turn.terminal cleanly before release!
-            const boundarySubscription = yield* runtimeBoundary.subscribeEvents!;
+            const boundarySubscription = yield* runtimeBoundary.subscribeEvents!();
             const boundarySubscriberFiber = yield* boundarySubscription.events.pipe(
               Stream.takeUntil((ev) => ev.type === "turn.terminal"),
               Stream.runCollect,

@@ -10,6 +10,7 @@ import {
   RunAttemptId,
   RunId,
   RuntimeRequestId,
+  NodeId,
   type ProjectId,
   ProviderUserInputAnswers,
   ThreadId,
@@ -307,17 +308,6 @@ export class EventSinkV2 extends Context.Service<EventSinkV2, EventSinkV2Shape>(
   "t3/orchestration-v2/EventSink/EventSinkV2",
 ) {}
 
-const cancelledRuntimeRequestId = (event: OrchestrationV2DomainEvent) =>
-  !("status" in event.payload) || event.payload.status !== "cancelled"
-    ? null
-    : event.type === "runtime-request.updated"
-      ? event.payload.id
-      : event.type === "node.updated"
-        ? event.payload.runtimeRequestId
-        : event.type === "turn-item.updated" && "requestId" in event.payload
-          ? event.payload.requestId
-          : null;
-
 const layerBase: Layer.Layer<
   EventSinkV2,
   never,
@@ -414,26 +404,12 @@ const layerBase: Layer.Layer<
 
     // A user can answer after terminal normalization reads the pending request.
     // Recheck inside the write transaction so stale cleanup cannot erase answers.
-<<<<<<< origin/main
-    const guardRuntimeRequestCancellations =
-=======
     const guardRequestCancellations =
->>>>>>> upstream/main
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(function* (events: ReadonlyArray<OrchestrationV2DomainEvent>) {
         const staleRequests = new Set<RuntimeRequestId>();
+        const staleNodes = new Set<NodeId>();
         for (const event of events) {
-<<<<<<< origin/main
-          const requestId = cancelledRuntimeRequestId(event);
-          if (requestId === null) continue;
-          const current = yield* projectionStore.getRuntimeRequest(event.threadId, requestId);
-          if (
-            (event.type === "runtime-request.updated"
-              ? current?.status !== "pending" ||
-                current.providerTurnId !== event.payload.providerTurnId
-              : current?.status === "resolved") ||
-            (current?.kind === "user_input" && current.responseCapability.type === "message")
-=======
           if (event.type !== "runtime-request.updated" || event.payload.status !== "cancelled")
             continue;
           const current = yield* projectionStore.getRuntimeRequest(
@@ -445,16 +421,12 @@ const layerBase: Layer.Layer<
             current.kind !== event.payload.kind ||
             current.providerTurnId !== event.payload.providerTurnId ||
             current.responseCapability.type === "message"
->>>>>>> upstream/main
           ) {
-            staleRequests.add(requestId);
+            staleRequests.add(event.payload.id);
+            staleNodes.add(event.payload.nodeId);
           }
         }
         return events.filter((event) => {
-<<<<<<< origin/main
-          const requestId = cancelledRuntimeRequestId(event);
-          return requestId === null || !staleRequests.has(requestId);
-=======
           switch (event.type) {
             case "runtime-request.updated":
               return event.payload.status !== "cancelled" || !staleRequests.has(event.payload.id);
@@ -470,7 +442,6 @@ const layerBase: Layer.Layer<
             default:
               return true;
           }
->>>>>>> upstream/main
         });
       });
 
@@ -521,13 +492,6 @@ const layerBase: Layer.Layer<
       return event;
     });
 
-<<<<<<< origin/main
-    const normalizeEvents = Effect.fn("EventSink.normalizeEvents")(function* (
-      inputEvents: ReadonlyArray<OrchestrationV2DomainEvent>,
-      moveTurnItemToEnd?: OrchestrationV2TurnItem["id"],
-    ) {
-      const events = yield* recoveryRowEvents(inputEvents, projectionStore.getTurnItem);
-=======
     // Some agents report usage after their turn settles. The adapter publishes that report
     // session-scoped, so it is stored while the run's own older snapshots of the thread are
     // still queued. A run's snapshot never replaces usage stored from a newer report.
@@ -576,12 +540,12 @@ const layerBase: Layer.Layer<
       };
     });
 
-    const normalizeEvents = (
-      events: ReadonlyArray<OrchestrationV2DomainEvent>,
+    const normalizeEvents = Effect.fn("EventSink.normalizeEvents")(function* (
+      inputEvents: ReadonlyArray<OrchestrationV2DomainEvent>,
       moveTurnItemToEnd?: OrchestrationV2TurnItem["id"],
       keepStoredContextUsage = false,
-    ) => {
->>>>>>> upstream/main
+    ) {
+      const events = yield* recoveryRowEvents(inputEvents, projectionStore.getTurnItem);
       const runOrdinals = new Map(
         events.flatMap((event) =>
           event.type === "run.created" || event.type === "run.updated"
@@ -709,13 +673,8 @@ const layerBase: Layer.Layer<
             ? yield* updateDelegatedCompletionOnly(input.events, () => true)
             : input.events;
           const normalized = yield* normalizeEvents(
-<<<<<<< origin/main
-            input.guardPendingUserInputCancellations === true
-              ? yield* guardRuntimeRequestCancellations(events)
-=======
             input.guardPendingRequestCancellations === true
               ? yield* guardRequestCancellations(events)
->>>>>>> upstream/main
               : events,
             input.moveTurnItemToEnd,
             input.keepStoredContextUsage,
@@ -795,13 +754,8 @@ const layerBase: Layer.Layer<
             }
 
             const normalized = yield* normalizeEvents(
-<<<<<<< origin/main
-              input.guardPendingUserInputCancellations === true
-                ? yield* guardRuntimeRequestCancellations(input.events)
-=======
               input.guardPendingRequestCancellations === true
                 ? yield* guardRequestCancellations(input.events)
->>>>>>> upstream/main
                 : input.events,
               undefined,
               input.keepStoredContextUsage,
@@ -869,13 +823,8 @@ const layerBase: Layer.Layer<
           }
 
           const normalized = yield* normalizeEvents(
-<<<<<<< origin/main
-            input.guardPendingUserInputCancellations === true
-              ? yield* guardRuntimeRequestCancellations(input.events)
-=======
             input.guardPendingRequestCancellations === true
               ? yield* guardRequestCancellations(input.events)
->>>>>>> upstream/main
               : input.events,
           );
           yield* assertSealedWriteAllowed(sql, normalized);

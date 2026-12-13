@@ -423,7 +423,6 @@ export const layerExecutor: Layer.Layer<
                     const message = projection.messages.find((item) => item.id === messageId);
                     const run = projection.runs.find((item) => item.id === message?.runId);
                     if (message === undefined || run === undefined) return yield* error;
-<<<<<<< origin/main
                     if (
                       yield* ChatSteerOrder.isSteerAnsweredByChatReply(threads, {
                         thread: projection.thread,
@@ -434,16 +433,8 @@ export const layerExecutor: Layer.Layer<
                     ) {
                       return;
                     }
-                    // Notifications must be queued messages.
-                    const queued =
-                      message.delegatedCompletion !== undefined ||
-                      message.notification !== undefined ||
-                      error.steerDeclined === true;
-                    // Reuse message ids and receipts so retries cannot duplicate messages or follow-ups.
-=======
                     // A turn can complete while Stop is in flight. Keep the source run so the
                     // orchestrator checks its Stop marker instead of treating this as a new send.
->>>>>>> upstream/main
                     yield* threads
                       .dispatch({
                         type: "message.dispatch",

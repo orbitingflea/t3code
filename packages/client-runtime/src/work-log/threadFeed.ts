@@ -2325,18 +2325,14 @@ export function deriveThreadFeedPresentation(
       if (!firstEntryByRun.has(runId)) firstEntryByRun.set(runId, index);
       lastEntryByRun.set(runId, index);
     }
-<<<<<<< origin/main
     const filteredEntry = filterChatFeedEntry(entry, display.chatPresentation);
     if (filteredEntry === null) continue;
     entry = filteredEntry;
-    if (entry.type === "activity-group" && toolCallVisibility !== "showAll") {
-=======
     if (
       entry.type === "activity-group" &&
       toolCallVisibility !== "showAll" &&
       !(display.hasSubagents && isAgentGroup(entry))
     ) {
->>>>>>> upstream/main
       const shown = activityGroupForVisibility(entry, toolCallVisibility);
       if (shown === null) continue;
       entry = shown;
@@ -2418,13 +2414,8 @@ export function deriveThreadFeedPresentation(
       : undefined;
   const liveRunId =
     activeRunId ?? (runlessPrompt ? RunId.make(`runless:${runlessPrompt.id}`) : null);
-<<<<<<< origin/main
-  const liveFold =
-    !skipRunFolds &&
-=======
   let liveFold =
-    !zen &&
->>>>>>> upstream/main
+    !skipRunFolds &&
     isWorking &&
     activeWorkStartedAt !== null &&
     liveRunId !== null &&

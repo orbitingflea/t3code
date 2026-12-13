@@ -40,11 +40,7 @@ export interface ProjectThreadStartTurnSpec {
   readonly startFromOrigin: boolean;
   /** Tracked repositories a new worktree takes, by path; absent leaves the choice to the server. */
   readonly worktreeRepositories?: ReadonlyArray<string>;
-<<<<<<< origin/main
-  readonly worktreeBranchName: string;
   readonly chat?: boolean;
-=======
->>>>>>> upstream/main
 }
 
 export function buildProjectThreadStartTurnInput(spec: ProjectThreadStartTurnSpec) {

@@ -1240,11 +1240,7 @@ export function createThreadOutboxDelivery(): {
         ...(workspace.repositories === undefined
           ? {}
           : { worktreeRepositories: workspace.repositories }),
-<<<<<<< origin/main
-        worktreeBranchName: buildTemporaryWorktreeBranchName(randomHex),
         ...(creation.chat === undefined ? {} : { chat: creation.chat }),
-=======
->>>>>>> upstream/main
       }),
     });
     if (AsyncResult.isFailure(deliveryResult) && !hasAccess()) return;

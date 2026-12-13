@@ -4367,26 +4367,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const disposeDelegatedCompletionCohort = Effect.fn(
     "Orchestrator.disposeDelegatedCompletionCohort",
-<<<<<<< origin/main
-  )(function* (input: {
-    readonly command: OrchestrationV2ServerCommand;
-    readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
-    readonly projection: Pick<
-      OrchestrationV2ThreadProjection,
-      "runs" | "subagents" | "messages" | "nodes" | "attempts"
-    >;
-    readonly parentRunId: RunId;
-    readonly disposition: "stopped" | "disposed";
-    readonly now: DateTime.Utc;
-    readonly cancelQueuedDelivery?: boolean;
-    // An interrupted or cancelled wake disposes only the results it carried. The cohort stays
-    // open, and its delivery stays the wake's, so the wake's terminal reserves any sibling's result.
-    readonly interruptedWakeTaskIds?: ReadonlyArray<NodeId>;
-    // Keeps the cohort's delivery while its wake is reserved or still queued. Those tasks already
-    // finished, so the wake still delivers their results; other undelivered tasks are still disposed.
-    readonly keepQueuedDelivery?: boolean;
-  }) {
-=======
   )(function* (
     input: CompletionDisposal & {
       readonly command: OrchestrationV2ServerCommand;
@@ -4397,9 +4377,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // An interrupted or cancelled wake disposes only the results it carried. The cohort stays
       // open, and its delivery stays the wake's, so the wake's terminal reserves any sibling's result.
       readonly interruptedWakeTaskIds?: ReadonlyArray<NodeId>;
+      // Keeps the cohort's delivery while its wake is reserved or still queued. Those tasks already
+      // finished, so the wake still delivers their results; other undelivered tasks are still disposed.
+      readonly keepQueuedDelivery?: boolean;
     },
   ) {
->>>>>>> upstream/main
     const parentRun = input.projection.runs.find((candidate) => candidate.id === input.parentRunId);
     if (parentRun === undefined) {
       return;
@@ -4413,7 +4395,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const emitEvent = emit(input.events, input.command);
     const wakeTaskIds = input.interruptedWakeTaskIds;
-    const deliveryRun = completionDeliveryRun(input.projection, cohort?.delivery ?? null);
+    const deliveryRun =
+      input.cancelQueuedDelivery === false
+        ? undefined
+        : completionDeliveryRun(input.projection, cohort?.delivery);
     const keptTaskIds = new Set([
       ...(wakeTaskIds !== undefined && cohort?.disposition === "open"
         ? tasks
@@ -4482,17 +4467,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
       });
     }
-<<<<<<< origin/main
-    if (
-      keptTaskIds.size === 0 &&
-      input.cancelQueuedDelivery !== false &&
-      deliveryRun?.status === "queued"
-    ) {
-=======
     if (keptTaskIds.size > 0 || input.cancelQueuedDelivery === false) return;
-    const deliveryRun = completionDeliveryRun(input.projection, cohort?.delivery);
     if (deliveryRun?.status === "queued") {
->>>>>>> upstream/main
       yield* emitQueuedRunCancellation({
         command: input.command,
         events: input.events,
@@ -18002,7 +17978,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               recovery &&
               limitRecoveryCommand(
                 recovery,
-                settings.autoResumeLimitedThreads,
+                settings.autoResumeLimitedThreads ||
+                  (recovery.limitRecovery?.autoResume === true &&
+                    recovery.latestRunMessageId?.startsWith("limit-retry:") === true),
                 DateTime.toEpochMillis(now),
                 settings.snoozeLimitedThreads,
               );

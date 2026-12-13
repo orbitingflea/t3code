@@ -3846,7 +3846,6 @@ export const layerWithOptions = (
                       }),
                     ),
                   ),
-<<<<<<< origin/main
                 ),
                 Effect.mapError(
                   (cause) =>
@@ -3861,27 +3860,9 @@ export const layerWithOptions = (
                   attributes: { provider: adapter.driver, operation: "open" },
                 }),
               );
-              const eventSubscribers = yield* Ref.make<
-                ReadonlyMap<number, Queue.Queue<ProviderSessionEventSignal, Cause.Done>>
-              >(new Map());
-=======
-                  Effect.mapError(
-                    (cause) =>
-                      new ProviderSessionOpenError({
-                        instanceId: input.modelSelection.instanceId,
-                        providerSessionId: input.providerSessionId,
-                        cause,
-                      }),
-                  ),
-                  withMetrics({
-                    counter: providerSessionsTotal,
-                    attributes: { provider: adapter.driver, operation: "open" },
-                  }),
-                );
               const eventSubscribers = yield* Ref.make<ReadonlyMap<number, SessionSubscriber>>(
                 new Map(),
               );
->>>>>>> upstream/main
               const exposedRuntime = decorateRuntime(runtime, eventSubscribers);
               const entry: LiveSessionEntry = {
                 attachedThreadIds: new Set([input.threadId]),

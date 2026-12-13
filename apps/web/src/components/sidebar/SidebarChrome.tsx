@@ -236,13 +236,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const isOnUtilityPage = useLocation({
     select: (location) => isSidebarUtilityPage(location.pathname),
   });
-<<<<<<< origin/main
-  const { pullRequests: pullRequestsSupported, issues: issuesSupported } = useSidebarUtilityLinks();
-=======
   const hasMcpFailures = useAtomValue(hasMcpFailuresAtom);
-  const pullRequestsSupported = usePullRequestsSupported();
-  const issuesSupported = useIssuesSupported();
->>>>>>> upstream/main
+  const { pullRequests: pullRequestsSupported, issues: issuesSupported } = useSidebarUtilityLinks();
   const [hiddenEntries] = useHiddenNavigationEntries();
   const closeMobileSidebar = () => {
     if (isMobile) {

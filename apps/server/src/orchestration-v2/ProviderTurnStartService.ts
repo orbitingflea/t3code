@@ -1794,9 +1794,8 @@ export const layer: Layer.Layer<
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const baseUserText =
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
-<<<<<<< origin/main
-          ? messageText
-          : `${messageText}\n\n${outputInstructions(run.outputSchema)}`;
+          ? promptText
+          : `${promptText}\n\n${outputInstructions(run.outputSchema)}`;
       const chatThread = isChatThread(projection.thread);
       const chatUserText = annotateChatUserMessageForProvider({
         chatThread,
@@ -1811,10 +1810,6 @@ export const layer: Layer.Layer<
         text: chatUserText,
         skipAnnotation: goalCommand,
       });
-=======
-          ? promptText
-          : `${promptText}\n\n${outputInstructions(run.outputSchema)}`;
->>>>>>> upstream/main
       // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.
       const noteContinuation = isRestartNoteContinuation(
         run,

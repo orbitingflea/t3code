@@ -1550,10 +1550,6 @@ const CHAT_MARKDOWN_COMPONENTS = {
         <span>{label}</span>
       );
     }
-<<<<<<< origin/main
-    const authoredHref = href ? normalizeMarkdownLinkHrefKey(href) : "";
-    const normalizedHref = hostFileAnchorHref(authoredHref, node, hostFileOrigins);
-=======
     const workflowRun = href ? parseWorkflowRunHref(href) : null;
     if (workflowRun) {
       return (
@@ -1567,8 +1563,8 @@ const CHAT_MARKDOWN_COMPONENTS = {
         </Link>
       );
     }
-    const normalizedHref = href ? normalizeMarkdownLinkHrefKey(href) : "";
->>>>>>> upstream/main
+    const authoredHref = href ? normalizeMarkdownLinkHrefKey(href) : "";
+    const normalizedHref = hostFileAnchorHref(authoredHref, node, hostFileOrigins);
     const fileLinkMeta = normalizedHref
       ? (markdownFileLinkMetaByHref.get(normalizedHref) ??
         resolveMarkdownFileLinkMeta(normalizedHref, cwd, imageBaseDir ?? cwd))

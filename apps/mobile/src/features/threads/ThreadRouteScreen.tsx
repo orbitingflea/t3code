@@ -1381,11 +1381,7 @@ function ThreadRouteContent(
         branch: null,
         worktreePath: null,
         startFromOrigin: false,
-<<<<<<< origin/main
-        worktreeBranchName: "",
         chat: isChatThread(selectedThread.source),
-=======
->>>>>>> upstream/main
       }),
     });
     localResendBusy.current = false;

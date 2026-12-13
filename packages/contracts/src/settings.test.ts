@@ -9,7 +9,6 @@ import {
   ProviderInstanceId,
 } from "./providerInstance.ts";
 import {
-  ClientSettingsPatch,
   ClientSettingsSchema,
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
@@ -23,7 +22,6 @@ import {
 } from "./settings.ts";
 
 const decodeClientSettings = Schema.decodeUnknownSync(ClientSettingsSchema);
-const decodeClientSettingsPatch = Schema.decodeUnknownSync(ClientSettingsPatch);
 const encodeClientSettings = Schema.encodeSync(ClientSettingsSchema);
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 const encodeProviderInstanceEnvironment = Schema.encodeSync(ProviderInstanceEnvironment);
@@ -79,14 +77,13 @@ describe("storage cleanup settings", () => {
 });
 
 describe("ClientSettings math rendering", () => {
-  it("turns math on by default and preserves its preference through patches and persistence", () => {
+  it("turns math on by default and preserves its preference through persistence", () => {
     expect(decodeClientSettings({}).mathRenderingEnabled).toBe(true);
     for (const mathRenderingEnabled of [true, false]) {
       const preference = { mathRenderingEnabled };
-      expect(decodeClientSettingsPatch(preference)).toEqual(preference);
       expect(encodeClientSettings(decodeClientSettings(preference))).toMatchObject(preference);
     }
-    expect(() => decodeClientSettingsPatch({ mathRenderingEnabled: "yes" })).toThrow();
+    expect(() => decodeClientSettings({ mathRenderingEnabled: "yes" })).toThrow();
   });
 });
 
