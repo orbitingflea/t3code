@@ -115,6 +115,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Send stores and sends a report from a thread's turn: the bar of running that thread.
   [WS_METHODS.agentFeedbackAnswerRequest]: AuthOrchestrationOperateScope,
   [TREE_CHAT_WS_METHODS.postUserNode]: AuthOrchestrationOperateScope,
+  [TREE_CHAT_WS_METHODS.editUserNode]: AuthOrchestrationOperateScope,
+  [TREE_CHAT_WS_METHODS.setReaction]: AuthOrchestrationOperateScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 

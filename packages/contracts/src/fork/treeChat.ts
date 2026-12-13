@@ -19,8 +19,32 @@ export type TreeNodeRole = typeof TreeNodeRole.Type;
 export const TREE_CHAT_MAX_TEXT_LENGTH = 64_000;
 export const TREE_CHAT_MAX_QUOTE_LENGTH = 4_000;
 
+export const TREE_CHAT_REACTION_EMOJIS = [
+  "👍",
+  "👌",
+  "✅",
+  "👀",
+  "🤔",
+  "❤️",
+  "🎉",
+  "😂",
+  "👎",
+] as const;
+
+export const TreeChatReactionEmoji = Schema.Literals(TREE_CHAT_REACTION_EMOJIS);
+export type TreeChatReactionEmoji = typeof TreeChatReactionEmoji.Type;
+
+export const TreeChatReaction = Schema.Struct({
+  actor: TreeNodeRole,
+  emoji: TreeChatReactionEmoji,
+  createdAt: Schema.String,
+});
+export type TreeChatReaction = typeof TreeChatReaction.Type;
+
 export const TREE_CHAT_REPLY_TOOL_NAME = "tree_chat_reply" as const;
 export const TREE_CHAT_READ_TOOL_NAME = "tree_chat_read" as const;
+export const TREE_CHAT_REACT_TOOL_NAME = "tree_chat_react" as const;
+export const TREE_CHAT_EDIT_TOOL_NAME = "tree_chat_edit" as const;
 
 export const TreeChatNode = Schema.Struct({
   id: TreeNodeId,
@@ -33,6 +57,7 @@ export const TreeChatNode = Schema.Struct({
   editedFromId: Schema.NullOr(TreeNodeId),
   createdAt: Schema.String,
   seq: PositiveInt,
+  reactions: Schema.Array(TreeChatReaction),
 });
 export type TreeChatNode = typeof TreeChatNode.Type;
 
@@ -59,6 +84,8 @@ export class TreeChatError extends Schema.TaggedError<TreeChatError>()("TreeChat
 export const TREE_CHAT_WS_METHODS = {
   getTree: "fork.treeChat.getTree",
   postUserNode: "fork.treeChat.postUserNode",
+  editUserNode: "fork.treeChat.editUserNode",
+  setReaction: "fork.treeChat.setReaction",
   subscribe: "fork.treeChat.subscribe",
 } as const;
 
@@ -78,6 +105,22 @@ export const TreeChatPostUserNodeInput = Schema.Struct({
   clientRequestId: TrimmedNonEmptyString,
 });
 export type TreeChatPostUserNodeInput = typeof TreeChatPostUserNodeInput.Type;
+
+export const TreeChatEditUserNodeInput = Schema.Struct({
+  threadId: ThreadId,
+  nodeId: TreeNodeId,
+  text: TrimmedNonEmptyString.check(Schema.isMaxLength(TREE_CHAT_MAX_TEXT_LENGTH)),
+  clientRequestId: TrimmedNonEmptyString,
+});
+export type TreeChatEditUserNodeInput = typeof TreeChatEditUserNodeInput.Type;
+
+export const TreeChatSetReactionInput = Schema.Struct({
+  threadId: ThreadId,
+  nodeId: TreeNodeId,
+  emoji: TreeChatReactionEmoji,
+  active: Schema.Boolean,
+});
+export type TreeChatSetReactionInput = typeof TreeChatSetReactionInput.Type;
 
 export const TreeChatPostUserNodeResult = Schema.Struct({
   node: TreeChatNode,
@@ -101,6 +144,12 @@ export const TreeChatStreamEvent = Schema.Union([
     node: TreeChatNode,
     latestSeq: NonNegativeInt,
   }),
+  Schema.Struct({
+    type: Schema.Literal("node.updated"),
+    threadId: ThreadId,
+    node: TreeChatNode,
+    latestSeq: NonNegativeInt,
+  }),
 ]);
 export type TreeChatStreamEvent = typeof TreeChatStreamEvent.Type;
 
@@ -112,6 +161,18 @@ export const WsTreeChatGetTreeRpc = Rpc.make(TREE_CHAT_WS_METHODS.getTree, {
 
 export const WsTreeChatPostUserNodeRpc = Rpc.make(TREE_CHAT_WS_METHODS.postUserNode, {
   payload: TreeChatPostUserNodeInput,
+  success: TreeChatPostUserNodeResult,
+  error: Schema.Union([EnvironmentAuthorizationError, TreeChatError]),
+});
+
+export const WsTreeChatEditUserNodeRpc = Rpc.make(TREE_CHAT_WS_METHODS.editUserNode, {
+  payload: TreeChatEditUserNodeInput,
+  success: TreeChatPostUserNodeResult,
+  error: Schema.Union([EnvironmentAuthorizationError, TreeChatError]),
+});
+
+export const WsTreeChatSetReactionRpc = Rpc.make(TREE_CHAT_WS_METHODS.setReaction, {
+  payload: TreeChatSetReactionInput,
   success: TreeChatPostUserNodeResult,
   error: Schema.Union([EnvironmentAuthorizationError, TreeChatError]),
 });

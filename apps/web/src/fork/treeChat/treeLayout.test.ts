@@ -25,6 +25,7 @@ function makeNode(
     editedFromId: options?.editedFromId == null ? null : TreeNodeId.make(options.editedFromId),
     createdAt: `2026-12-09T00:00:0${seq}.000Z`,
     seq,
+    reactions: [],
   };
 }
 

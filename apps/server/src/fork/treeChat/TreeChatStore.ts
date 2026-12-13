@@ -2,8 +2,10 @@ import {
   RunId,
   ThreadId,
   TreeChatError,
+  TreeChatReactionEmoji,
   TreeNodeId,
   type TreeChatNode,
+  type TreeChatReaction,
   type TreeNodeRole,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -11,6 +13,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 const isTreeChatError = Schema.is(TreeChatError);
+const isReactionEmoji = Schema.is(TreeChatReactionEmoji);
 const encodeParentsJson = Schema.encodeSync(Schema.fromJsonString(Schema.Array(TreeNodeId)));
 
 interface TreeChatNodeRow {
@@ -24,6 +27,13 @@ interface TreeChatNodeRow {
   readonly edited_from_id: string | null;
   readonly created_at: string;
   readonly seq: number;
+}
+
+interface TreeChatReactionRow {
+  readonly node_id: string;
+  readonly actor: string;
+  readonly emoji: string;
+  readonly created_at: string;
 }
 
 export const ensureTreeChatSchema = Effect.fn("TreeChatStore.ensureSchema")(function* (
@@ -53,6 +63,16 @@ export const ensureTreeChatSchema = Effect.fn("TreeChatStore.ensureSchema")(func
       ON fork_tree_chat_nodes (thread_id, client_request_id)
       WHERE client_request_id IS NOT NULL
   `;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS fork_tree_chat_reactions (
+      thread_id TEXT NOT NULL,
+      node_id TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      emoji TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (thread_id, node_id, actor, emoji)
+    )
+  `;
 });
 
 function parseParentsJson(raw: string): ReadonlyArray<TreeNodeId> {
@@ -67,7 +87,7 @@ function parseParentsJson(raw: string): ReadonlyArray<TreeNodeId> {
   }
 }
 
-function rowToNode(row: TreeChatNodeRow): TreeChatNode {
+function rowToNode(row: TreeChatNodeRow, reactions: ReadonlyArray<TreeChatReaction>): TreeChatNode {
   return {
     id: TreeNodeId.make(row.id),
     threadId: ThreadId.make(row.thread_id),
@@ -79,7 +99,57 @@ function rowToNode(row: TreeChatNodeRow): TreeChatNode {
     editedFromId: row.edited_from_id === null ? null : TreeNodeId.make(row.edited_from_id),
     createdAt: row.created_at,
     seq: row.seq,
+    reactions,
   };
+}
+
+function mapReactionRows(
+  rows: ReadonlyArray<TreeChatReactionRow>,
+): Map<TreeNodeId, Array<TreeChatReaction>> {
+  const byNodeId = new Map<TreeNodeId, Array<TreeChatReaction>>();
+  for (const row of rows) {
+    if (!isReactionEmoji(row.emoji)) continue;
+    const nodeId = TreeNodeId.make(row.node_id);
+    const list = byNodeId.get(nodeId) ?? [];
+    list.push({
+      actor: row.actor === "assistant" ? "assistant" : "user",
+      emoji: row.emoji,
+      createdAt: row.created_at,
+    });
+    byNodeId.set(nodeId, list);
+  }
+  return byNodeId;
+}
+
+const listReactionsForNodeIds = Effect.fn("TreeChatStore.listReactionsForNodeIds")(function* (
+  sql: SqlClient.SqlClient,
+  threadId: ThreadId,
+  nodeIds: ReadonlyArray<TreeNodeId>,
+) {
+  if (nodeIds.length === 0) return new Map<TreeNodeId, Array<TreeChatReaction>>();
+  const uniqueIds = [...new Set(nodeIds)];
+  const rows = yield* sql<TreeChatReactionRow>`
+    SELECT node_id, actor, emoji, created_at
+    FROM fork_tree_chat_reactions
+    WHERE thread_id = ${threadId}
+      AND node_id IN ${sql.in(uniqueIds)}
+    ORDER BY created_at ASC, emoji ASC, actor ASC
+  `;
+  return mapReactionRows(rows);
+});
+
+function mapStoreError<A, E, R>(
+  action: string,
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, TreeChatError, R> {
+  return Effect.mapError(effect, (error) =>
+    isTreeChatError(error)
+      ? error
+      : new TreeChatError({
+          code: "internal",
+          message: `Failed to ${action}: ${String(error)}`,
+        }),
+  );
 }
 
 export interface InsertTreeChatNodeInput {
@@ -101,6 +171,28 @@ export interface InsertTreeChatNodeResult {
   readonly created: boolean;
 }
 
+export interface UpdateTreeChatNodeResult {
+  readonly node: TreeChatNode;
+  readonly latestSeq: number;
+  readonly changed: boolean;
+  readonly previousText: string;
+}
+
+export interface SetTreeChatReactionStoreInput {
+  readonly threadId: ThreadId;
+  readonly nodeId: TreeNodeId;
+  readonly actor: TreeNodeRole;
+  readonly emoji: TreeChatReactionEmoji;
+  readonly active: boolean;
+  readonly createdAt: string;
+}
+
+export interface SetTreeChatReactionStoreResult {
+  readonly node: TreeChatNode;
+  readonly latestSeq: number;
+  readonly changed: boolean;
+}
+
 export const listTreeChatNodes = Effect.fn("TreeChatStore.listNodes")(function* (
   sql: SqlClient.SqlClient,
   threadId: ThreadId,
@@ -114,7 +206,10 @@ export const listTreeChatNodes = Effect.fn("TreeChatStore.listNodes")(function* 
       AND seq > ${afterSeq}
     ORDER BY seq ASC
   `;
-  return rows.map(rowToNode);
+  if (rows.length === 0) return [] as ReadonlyArray<TreeChatNode>;
+  const nodeIds = rows.map((row) => TreeNodeId.make(row.id));
+  const reactionsByNodeId = yield* listReactionsForNodeIds(sql, threadId, nodeIds);
+  return rows.map((row) => rowToNode(row, reactionsByNodeId.get(TreeNodeId.make(row.id)) ?? []));
 });
 
 export const getTreeChatLatestSeq = Effect.fn("TreeChatStore.getLatestSeq")(function* (
@@ -143,7 +238,13 @@ export const getTreeChatNodesByIds = Effect.fn("TreeChatStore.getNodesByIds")(fu
       AND id IN ${sql.in(uniqueIds)}
     ORDER BY seq ASC
   `;
-  return rows.map(rowToNode);
+  if (rows.length === 0) return [] as ReadonlyArray<TreeChatNode>;
+  const reactionsByNodeId = yield* listReactionsForNodeIds(
+    sql,
+    threadId,
+    rows.map((row) => TreeNodeId.make(row.id)),
+  );
+  return rows.map((row) => rowToNode(row, reactionsByNodeId.get(TreeNodeId.make(row.id)) ?? []));
 });
 
 export const insertTreeChatNode = Effect.fn("TreeChatStore.insertNode")(function* (
@@ -151,8 +252,9 @@ export const insertTreeChatNode = Effect.fn("TreeChatStore.insertNode")(function
   input: InsertTreeChatNodeInput,
 ): Effect.fn.Return<InsertTreeChatNodeResult, TreeChatError> {
   const dedupedParents = [...new Set(input.parents)];
-  return yield* sql
-    .withTransaction(
+  return yield* mapStoreError(
+    "store Tree Chat card",
+    sql.withTransaction(
       Effect.gen(function* () {
         if (input.clientRequestId !== null) {
           const existingRows = yield* sql<TreeChatNodeRow>`
@@ -165,7 +267,15 @@ export const insertTreeChatNode = Effect.fn("TreeChatStore.insertNode")(function
           const existing = existingRows[0];
           if (existing !== undefined) {
             const latestSeq = yield* getTreeChatLatestSeq(sql, input.threadId);
-            return { node: rowToNode(existing), latestSeq, created: false };
+            const existingId = TreeNodeId.make(existing.id);
+            const reactionsByNodeId = yield* listReactionsForNodeIds(sql, input.threadId, [
+              existingId,
+            ]);
+            return {
+              node: rowToNode(existing, reactionsByNodeId.get(existingId) ?? []),
+              latestSeq,
+              created: false,
+            };
           }
         }
 
@@ -235,20 +345,311 @@ export const insertTreeChatNode = Effect.fn("TreeChatStore.insertNode")(function
           editedFromId: input.editedFromId,
           createdAt: input.createdAt,
           seq: nextSeq,
+          reactions: [],
         };
         return { node, latestSeq: nextSeq, created: true };
       }),
-    )
-    .pipe(
-      Effect.catchIf(
-        (error): error is Exclude<typeof error, TreeChatError> => !isTreeChatError(error),
-        (error) =>
-          Effect.fail(
-            new TreeChatError({
-              code: "internal",
-              message: `Failed to store Tree Chat card: ${String(error)}`,
-            }),
+    ),
+  );
+});
+
+export const updateTreeChatUserNode = Effect.fn("TreeChatStore.updateUserNode")(function* (
+  sql: SqlClient.SqlClient,
+  input: {
+    readonly threadId: ThreadId;
+    readonly nodeId: TreeNodeId;
+    readonly text: string;
+  },
+): Effect.fn.Return<UpdateTreeChatNodeResult, TreeChatError> {
+  const trimmedText = input.text.trim();
+  if (trimmedText.length === 0) {
+    return yield* new TreeChatError({
+      code: "invalid_request",
+      message: "Tree Chat card text cannot be empty.",
+    });
+  }
+  return yield* mapStoreError(
+    "update Tree Chat user card",
+    sql.withTransaction(
+      Effect.gen(function* () {
+        const rows = yield* sql<TreeChatNodeRow>`
+          SELECT id, thread_id, parents_json, role, text, quote, source_run_id, edited_from_id, created_at, seq
+          FROM fork_tree_chat_nodes
+          WHERE thread_id = ${input.threadId}
+            AND id = ${input.nodeId}
+          LIMIT 1
+        `;
+        const existing = rows[0];
+        if (existing === undefined) {
+          return yield* new TreeChatError({
+            code: "not_found",
+            message: `Tree Chat card ${input.nodeId} was not found in thread ${input.threadId}.`,
+          });
+        }
+        if (existing.role !== "user") {
+          return yield* new TreeChatError({
+            code: "invalid_request",
+            message: `Tree Chat card ${input.nodeId} is not a user card.`,
+          });
+        }
+
+        const changed = existing.text !== trimmedText;
+        if (changed) {
+          yield* sql`
+            UPDATE fork_tree_chat_nodes
+            SET text = ${trimmedText}
+            WHERE thread_id = ${input.threadId}
+              AND id = ${input.nodeId}
+          `;
+        }
+        const latestSeq = yield* getTreeChatLatestSeq(sql, input.threadId);
+        const reactionsByNodeId = yield* listReactionsForNodeIds(sql, input.threadId, [
+          input.nodeId,
+        ]);
+        return {
+          node: rowToNode(
+            { ...existing, text: trimmedText },
+            reactionsByNodeId.get(input.nodeId) ?? [],
           ),
+          latestSeq,
+          changed,
+          previousText: existing.text,
+        };
+      }),
+    ),
+  );
+});
+
+function collectDescendantIds(
+  allRows: ReadonlyArray<{ readonly id: string; readonly parents_json: string }>,
+  rootId: TreeNodeId,
+): Set<TreeNodeId> {
+  const childrenByParent = new Map<TreeNodeId, Array<TreeNodeId>>();
+  for (const row of allRows) {
+    const childId = TreeNodeId.make(row.id);
+    for (const parentId of parseParentsJson(row.parents_json)) {
+      const list = childrenByParent.get(parentId) ?? [];
+      list.push(childId);
+      childrenByParent.set(parentId, list);
+    }
+  }
+  const visited = new Set<TreeNodeId>([rootId]);
+  const stack: Array<TreeNodeId> = [rootId];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    for (const childId of childrenByParent.get(current) ?? []) {
+      if (!visited.has(childId)) {
+        visited.add(childId);
+        stack.push(childId);
+      }
+    }
+  }
+  return visited;
+}
+
+export const updateTreeChatAssistantNode = Effect.fn("TreeChatStore.updateAssistantNode")(
+  function* (
+    sql: SqlClient.SqlClient,
+    input: {
+      readonly threadId: ThreadId;
+      readonly nodeId: TreeNodeId;
+      readonly text?: string | undefined;
+      readonly addParentIds?: ReadonlyArray<TreeNodeId> | undefined;
+    },
+  ): Effect.fn.Return<UpdateTreeChatNodeResult, TreeChatError> {
+    const trimmedText = input.text === undefined ? undefined : input.text.trim();
+    const dedupedAddParents =
+      input.addParentIds === undefined ? [] : [...new Set(input.addParentIds)];
+
+    if (trimmedText === undefined && dedupedAddParents.length === 0) {
+      return yield* new TreeChatError({
+        code: "invalid_request",
+        message: "Provide updated text, addParentIds, or both.",
+      });
+    }
+    if (trimmedText !== undefined && trimmedText.length === 0) {
+      return yield* new TreeChatError({
+        code: "invalid_request",
+        message: "Tree Chat card text cannot be empty.",
+      });
+    }
+
+    return yield* mapStoreError(
+      "update Tree Chat assistant card",
+      sql.withTransaction(
+        Effect.gen(function* () {
+          const rows = yield* sql<TreeChatNodeRow>`
+            SELECT id, thread_id, parents_json, role, text, quote, source_run_id, edited_from_id, created_at, seq
+            FROM fork_tree_chat_nodes
+            WHERE thread_id = ${input.threadId}
+              AND id = ${input.nodeId}
+            LIMIT 1
+          `;
+          const existing = rows[0];
+          if (existing === undefined) {
+            return yield* new TreeChatError({
+              code: "not_found",
+              message: `Tree Chat card ${input.nodeId} was not found in thread ${input.threadId}.`,
+            });
+          }
+          if (existing.role !== "assistant") {
+            return yield* new TreeChatError({
+              code: "invalid_request",
+              message: `Tree Chat card ${input.nodeId} is not an assistant card.`,
+            });
+          }
+
+          const existingParents = parseParentsJson(existing.parents_json);
+          let nextParents: ReadonlyArray<TreeNodeId> = existingParents;
+
+          if (dedupedAddParents.length > 0) {
+            for (const parentId of dedupedAddParents) {
+              if (parentId === input.nodeId) {
+                return yield* new TreeChatError({
+                  code: "invalid_request",
+                  message: `Card ${input.nodeId} cannot link to itself as a parent.`,
+                });
+              }
+            }
+            const graphRows = yield* sql<{ readonly id: string; readonly parents_json: string }>`
+              SELECT id, parents_json
+              FROM fork_tree_chat_nodes
+              WHERE thread_id = ${input.threadId}
+            `;
+            const existingIds = new Set(graphRows.map((row) => TreeNodeId.make(row.id)));
+            for (const parentId of dedupedAddParents) {
+              if (!existingIds.has(parentId)) {
+                return yield* new TreeChatError({
+                  code: "not_found",
+                  message: `Parent card ${parentId} was not found in thread ${input.threadId}.`,
+                });
+              }
+            }
+            const descendants = collectDescendantIds(graphRows, input.nodeId);
+            for (const parentId of dedupedAddParents) {
+              if (descendants.has(parentId)) {
+                return yield* new TreeChatError({
+                  code: "invalid_request",
+                  message: `Linking parent ${parentId} to ${input.nodeId} would create a cycle.`,
+                });
+              }
+            }
+            const existingParentSet = new Set(existingParents);
+            const appended = dedupedAddParents.filter(
+              (parentId) => !existingParentSet.has(parentId),
+            );
+            if (appended.length > 0) {
+              nextParents = [...existingParents, ...appended];
+            }
+          }
+
+          const nextText = trimmedText ?? existing.text;
+          const nextParentsJson = encodeParentsJson(nextParents);
+          const changed =
+            nextText !== existing.text || nextParents.length !== existingParents.length;
+
+          if (changed) {
+            yield* sql`
+              UPDATE fork_tree_chat_nodes
+              SET text = ${nextText},
+                  parents_json = ${nextParentsJson}
+              WHERE thread_id = ${input.threadId}
+                AND id = ${input.nodeId}
+            `;
+          }
+
+          const latestSeq = yield* getTreeChatLatestSeq(sql, input.threadId);
+          const reactionsByNodeId = yield* listReactionsForNodeIds(sql, input.threadId, [
+            input.nodeId,
+          ]);
+          return {
+            node: rowToNode(
+              { ...existing, text: nextText, parents_json: nextParentsJson },
+              reactionsByNodeId.get(input.nodeId) ?? [],
+            ),
+            latestSeq,
+            changed,
+            previousText: existing.text,
+          };
+        }),
       ),
     );
+  },
+);
+
+export const setTreeChatReaction = Effect.fn("TreeChatStore.setReaction")(function* (
+  sql: SqlClient.SqlClient,
+  input: SetTreeChatReactionStoreInput,
+): Effect.fn.Return<SetTreeChatReactionStoreResult, TreeChatError> {
+  return yield* mapStoreError(
+    "update Tree Chat reaction",
+    sql.withTransaction(
+      Effect.gen(function* () {
+        const rows = yield* sql<TreeChatNodeRow>`
+          SELECT id, thread_id, parents_json, role, text, quote, source_run_id, edited_from_id, created_at, seq
+          FROM fork_tree_chat_nodes
+          WHERE thread_id = ${input.threadId}
+            AND id = ${input.nodeId}
+          LIMIT 1
+        `;
+        const existing = rows[0];
+        if (existing === undefined) {
+          return yield* new TreeChatError({
+            code: "not_found",
+            message: `Tree Chat card ${input.nodeId} was not found in thread ${input.threadId}.`,
+          });
+        }
+
+        const existingReaction = yield* sql<{ readonly emoji: string }>`
+          SELECT emoji
+          FROM fork_tree_chat_reactions
+          WHERE thread_id = ${input.threadId}
+            AND node_id = ${input.nodeId}
+            AND actor = ${input.actor}
+            AND emoji = ${input.emoji}
+          LIMIT 1
+        `;
+        const alreadyPresent = existingReaction.length > 0;
+        let changed = false;
+
+        if (input.active && !alreadyPresent) {
+          yield* sql`
+            INSERT OR IGNORE INTO fork_tree_chat_reactions (
+              thread_id,
+              node_id,
+              actor,
+              emoji,
+              created_at
+            ) VALUES (
+              ${input.threadId},
+              ${input.nodeId},
+              ${input.actor},
+              ${input.emoji},
+              ${input.createdAt}
+            )
+          `;
+          changed = true;
+        } else if (!input.active && alreadyPresent) {
+          yield* sql`
+            DELETE FROM fork_tree_chat_reactions
+            WHERE thread_id = ${input.threadId}
+              AND node_id = ${input.nodeId}
+              AND actor = ${input.actor}
+              AND emoji = ${input.emoji}
+          `;
+          changed = true;
+        }
+
+        const latestSeq = yield* getTreeChatLatestSeq(sql, input.threadId);
+        const reactionsByNodeId = yield* listReactionsForNodeIds(sql, input.threadId, [
+          input.nodeId,
+        ]);
+        return {
+          node: rowToNode(existing, reactionsByNodeId.get(input.nodeId) ?? []),
+          latestSeq,
+          changed,
+        };
+      }),
+    ),
+  );
 });
