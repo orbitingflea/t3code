@@ -27,7 +27,6 @@ import {
   type EnvironmentAuthCredentialFailureReason as EnvironmentAuthCredentialFailureReasonType,
   mcpClientScopes,
 } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
 import * as Context from "effect/Context";
@@ -45,7 +44,11 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerConfig from "../config.ts";
-import { UNSAFE_NO_AUTH_SESSION } from "../fork/unsafeNoAuth.ts";
+import {
+  UNSAFE_NO_AUTH_SESSION,
+  allowsUnsafeNoAuthRequest,
+  readUnsafeNoAuthPolicy,
+} from "../fork/unsafeNoAuth.ts";
 import * as EnvironmentAuthPolicy from "./EnvironmentAuthPolicy.ts";
 import * as PairingGrantStore from "./PairingGrantStore.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
@@ -866,7 +869,7 @@ export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
   const devAuth = resolveReusableDevAuth(config);
-  const unsafeNoAuth = (yield* HostProcess.Environment).T3CODE_UNSAFE_NO_AUTH === "1";
+  const unsafeNoAuthPolicy = yield* readUnsafeNoAuthPolicy();
 
   const authenticateToken = (
     token: string,
@@ -925,7 +928,7 @@ export const make = Effect.gen(function* () {
     const dpopToken = parseDpopToken(request);
     const credential = resolveRequestCredential(request);
     if (!credential?.token) {
-      return unsafeNoAuth
+      return allowsUnsafeNoAuthRequest(unsafeNoAuthPolicy, request)
         ? Effect.succeed(UNSAFE_NO_AUTH_SESSION)
         : Effect.fail(new ServerAuthMissingCredentialError({}));
     }
@@ -971,7 +974,9 @@ export const make = Effect.gen(function* () {
         return Effect.succeed(session);
       }),
       Effect.catchIf(
-        (error) => unsafeNoAuth && isServerAuthCredentialError(error),
+        (error) =>
+          allowsUnsafeNoAuthRequest(unsafeNoAuthPolicy, request) &&
+          isServerAuthCredentialError(error),
         () => Effect.succeed(UNSAFE_NO_AUTH_SESSION),
       ),
     );
@@ -1644,7 +1649,7 @@ export const make = Effect.gen(function* () {
           const session = yield* sessions.verifyWebSocketToken(websocketTicket).pipe(
             Effect.catchIf(
               (error) =>
-                unsafeNoAuth &&
+                unsafeNoAuthPolicy.mode !== "disabled" &&
                 error._tag === "UnknownWebSocketSessionError" &&
                 error.sessionId === UNSAFE_NO_AUTH_SESSION.sessionId,
               () => Effect.succeed(UNSAFE_NO_AUTH_SESSION),
