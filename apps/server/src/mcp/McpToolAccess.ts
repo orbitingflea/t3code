@@ -21,6 +21,7 @@ import type { Tool, Toolkit } from "effect/ai";
 
 import { CHAT_THREAD_ONLY_GUARDS } from "../fork/chatMode/ChatMcpAccess.ts";
 import { treeChatThreadsOnly } from "../fork/treeChat/TreeChatMcpAccess.ts";
+import { bashTrialOnly, legacyBackgroundStartOnly } from "../fork/agyBashTrial/BashTrial.ts";
 import {
   DispatchModeLimit,
   type DispatchModeRefusal,
@@ -448,6 +449,8 @@ const linksUnavailable = new OrchestratorMcpFailure({
 });
 
 const THREAD_ONLY = new Set<unknown>([
+  bashTrialOnly,
+  legacyBackgroundStartOnly,
   McpInvocationContext.hiddenFromOutsideClients,
   McpInvocationContext.hiddenWithoutBackgroundWait,
   ...CHAT_THREAD_ONLY_GUARDS,

@@ -6,15 +6,20 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { ForegroundCommands, makeForegroundCommands } from "./ForegroundCommands.ts";
+import * as BashLimits from "./BashLimits.ts";
+import * as BashOutput from "./BashOutput.ts";
 import * as ServerConfig from "../../config.ts";
 import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import * as PortScanner from "../../preview/PortScanner.ts";
@@ -51,7 +56,7 @@ const EXCLUDED_ENV_KEYS = new Set([
 // record the exit status atomically. Redirect stdout/stderr directly to out.log so descendants
 // that keep stdio open cannot block wrapper exit on a pipe.
 const POSIX_WRAPPER_SCRIPT = [
-  'exec >>"$3" 2>&1',
+  'printf .; exec >>"$3" 2>&1',
   '"$4" -c "$1"',
   "code=$?",
   'printf "%s\\n" "$code" > "$2.tmp" && mv -f "$2.tmp" "$2"',
@@ -112,22 +117,30 @@ export interface InspectedBackgroundJob {
     | { readonly kind: "exited"; readonly exitCode: number | null };
 }
 
+interface JobInput {
+  readonly threadId: ThreadId;
+  readonly command: string;
+  readonly cwd: string;
+  readonly name?: string | undefined;
+  readonly caller: CommandCheckCallerContext;
+}
+
+interface BashInput extends JobInput {
+  readonly wait?: number | undefined;
+  readonly timeout?: number | undefined;
+  readonly memoryMiB?: number | undefined;
+}
+
+type StartError = BackgroundJobStartError | CommandCheckDeniedError | CommandCheckHookError;
+
 export interface BackgroundJobServiceShape {
-  readonly start: (input: {
-    readonly threadId: ThreadId;
-    readonly command: string;
-    readonly cwd: string;
-    readonly name?: string | undefined;
-    readonly caller: CommandCheckCallerContext;
-  }) => Effect.Effect<
-    StartedBackgroundJob,
-    BackgroundJobStartError | CommandCheckDeniedError | CommandCheckHookError
-  >;
+  readonly start: (input: JobInput) => Effect.Effect<StartedBackgroundJob, StartError>;
+  readonly bash: (input: BashInput) => Effect.Effect<string, StartError>;
   readonly list: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<ListedBackgroundJob>>;
   readonly stop: (input: {
     readonly threadId: ThreadId;
     readonly id: string;
-  }) => Effect.Effect<StoppedBackgroundJob, BackgroundJobNotFoundError>;
+  }) => Effect.Effect<StoppedBackgroundJob, BackgroundJobNotFoundError | BackgroundJobStartError>;
   readonly inspectAll: () => Effect.Effect<ReadonlyArray<InspectedBackgroundJob>>;
   readonly markDelivered: (input: {
     readonly record: BackgroundJobRecord;
@@ -195,6 +208,7 @@ function statusFromInspection(inspected: InspectedBackgroundJob): BackgroundJobS
     case "stopped":
       return "stopped";
     case "exited":
+      if (inspected.record.limitFailure) return "failed";
       if (inspected.state.exitCode === 0) return "completed";
       if (inspected.state.exitCode === null) return "unknown";
       return "failed";
@@ -211,6 +225,7 @@ const makeWithPendingWork = Effect.gen(function* () {
   const hostEnvironment = yield* HostProcess.Environment;
   const random = yield* SecureRandom.SecureRandom;
   const checkCommand = yield* makeCommandCheck;
+  const foreground = makeForegroundCommands();
 
   const store = makeBackgroundJobStore({ stateDir, fileSystem, path });
   const writeRecord = (record: BackgroundJobRecord) =>
@@ -287,7 +302,7 @@ const makeWithPendingWork = Effect.gen(function* () {
   });
 
   // Called on the periodic 2s reactor sweep; untraced to avoid flooding rotating trace logs.
-  const inspectRecord = Effect.fnUntraced(function* (
+  const inspectStatus = Effect.fnUntraced(function* (
     record: BackgroundJobRecord,
     nowMs: number,
   ): Effect.fn.Return<InspectedBackgroundJob> {
@@ -331,6 +346,20 @@ const makeWithPendingWork = Effect.gen(function* () {
     return { record, logPath: paths.logPath, state: { kind: "running" } };
   });
 
+  const limitFailure = Effect.fnUntraced(function* (record: BackgroundJobRecord, clear = false) {
+    if (!record.unit || !record.limits || !agentScope.exitReason) return undefined;
+    const reason = yield* agentScope.exitReason(record.unit, clear);
+    return reason ? BashLimits.formatBashLimitFailure(reason, record.limits) : undefined;
+  });
+
+  const inspectRecord = Effect.fnUntraced(function* (record: BackgroundJobRecord, nowMs: number) {
+    const item = yield* inspectStatus(record, nowMs);
+    if (!record.limits || record.deliveredAt || item.state.kind !== "exited") return item;
+    const failure = yield* limitFailure(record);
+    if (record.unit && agentScope.reapScope) yield* agentScope.reapScope(record.unit);
+    return failure ? { ...item, record: { ...record, limitFailure: failure } } : item;
+  });
+
   // Called on the periodic 2s reactor sweep; untraced to avoid flooding rotating trace logs.
   const inspectAll: BackgroundJobServiceShape["inspectAll"] = Effect.fnUntraced(function* () {
     const nowMs = yield* Clock.currentTimeMillis;
@@ -342,7 +371,7 @@ const makeWithPendingWork = Effect.gen(function* () {
         yield* fileSystem
           .remove(store.jobPaths(record.id)!.dir, { recursive: true })
           .pipe(Effect.ignore({ log: true }));
-      } else {
+      } else if (!record.foregroundLog) {
         records.push(record);
       }
     }
@@ -351,143 +380,254 @@ const makeWithPendingWork = Effect.gen(function* () {
     return inspected;
   });
 
+  const spawn = Effect.fn("BackgroundJobService.spawn")(function* (
+    input: JobInput,
+    limits?: BashLimits.ResolvedBashLimits,
+  ) {
+    if (platform === "win32") {
+      return yield* new BackgroundJobStartError({
+        message: "Server background jobs need a POSIX host.",
+      });
+    }
+    const cwdInfo = yield* fileSystem.stat(input.cwd).pipe(
+      Effect.mapError(
+        (cause) =>
+          new BackgroundJobStartError({
+            message: `Working directory does not exist: ${input.cwd}`,
+            cause,
+          }),
+      ),
+    );
+    if (cwdInfo.type !== "Directory") {
+      return yield* new BackgroundJobStartError({
+        message: `Working directory is not a folder: ${input.cwd}`,
+      });
+    }
+    const actualCwd = yield* checkCommand({
+      ...input,
+      tool: limits ? "bash" : "t3_background_job_start",
+    });
+
+    const id = `job_${(yield* random.uuidV4()).replaceAll("-", "").slice(0, 16)}`;
+    const paths = store.jobPaths(id)!;
+
+    const env = buildJobEnvironment(hostEnvironment, input.threadId);
+    const shell = yield* resolvePosixShell(env);
+    const interpreter =
+      limits === undefined
+        ? shell
+        : yield* resolveCommandPath("bash", { env }).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+            Effect.provideService(HostProcess.Platform, platform),
+          );
+    if (!interpreter)
+      return yield* new BackgroundJobStartError({
+        message: "Could not start background job command.",
+      });
+    const wrapper = {
+      command: shell,
+      args: [
+        "-c",
+        POSIX_WRAPPER_SCRIPT,
+        "t3-job",
+        input.command,
+        paths.exitPath,
+        paths.logPath,
+        interpreter,
+      ],
+    };
+
+    const launch = yield* agentScope.wrap({
+      command: wrapper.command,
+      args: wrapper.args,
+      name: "job",
+      env,
+      survivesRestart: true,
+      limits,
+    });
+    if (limits && !launch.unit)
+      return yield* new BackgroundJobStartError({
+        message: BashOutput.scopeUnavailable(limits.memoryMiB),
+      });
+    yield* fileSystem.makeDirectory(paths.dir, { recursive: true }).pipe(
+      Effect.mapError(
+        (cause) =>
+          new BackgroundJobStartError({
+            message: `Could not create background job folder: ${paths.dir}`,
+            cause,
+          }),
+      ),
+    );
+    yield* fileSystem.writeFileString(paths.logPath, "").pipe(
+      Effect.mapError(
+        (cause) =>
+          new BackgroundJobStartError({
+            message: `Could not create background job log: ${paths.logPath}`,
+            cause,
+          }),
+      ),
+    );
+
+    let handedOff = false;
+    let keepLog = false;
+    yield* Effect.addFinalizer(() =>
+      Effect.gen(function* () {
+        if (handedOff) return;
+        if (launch.unit !== undefined && agentScope.reapScope)
+          yield* agentScope.reapScope(launch.unit);
+        if (!keepLog) yield* fileSystem.remove(paths.dir, { recursive: true }).pipe(Effect.ignore);
+      }),
+    );
+
+    const startedAt = DateTime.formatIso(yield* DateTime.now);
+    const handle = yield* spawner
+      .spawn(
+        ChildProcess.make(launch.command, launch.args, {
+          cwd: actualCwd,
+          env,
+          extendEnv: false,
+          detached: true,
+          forceKillAfter: "1 second",
+          stdin: "ignore",
+          stdout: limits ? "pipe" : "ignore",
+          stderr: "ignore",
+        }),
+      )
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new BackgroundJobStartError({
+              message: `Could not start background job command.`,
+              cause,
+            }),
+        ),
+        Effect.catchDefect((cause) =>
+          Effect.fail(
+            new BackgroundJobStartError({
+              message: `Could not start background job command.`,
+              cause,
+            }),
+          ),
+        ),
+      );
+
+    // systemd-run may start successfully and still reject the requested scope.
+    if (limits) {
+      const ready = yield* Stream.runHead(handle.stdout).pipe(
+        Effect.timeout("5 seconds"),
+        Effect.orElseSucceed(() => Option.none()),
+      );
+      if (Option.isNone(ready))
+        return yield* new BackgroundJobStartError({
+          message: BashOutput.scopeUnavailable(limits.memoryMiB),
+        });
+    }
+    const trimmedName = input.name?.trim();
+    const record: BackgroundJobRecord = {
+      id,
+      threadId: input.threadId,
+      command: input.command,
+      cwd: actualCwd,
+      ...(trimmedName && trimmedName.length > 0 ? { name: trimmedName } : {}),
+      ...(launch.unit === undefined ? {} : { unit: launch.unit }),
+      pid: Number(handle.pid),
+      ...(limits ? { limits } : {}),
+      startedAt,
+    };
+    // Only the atomic job.json publication lets a sweep see the command.
+    // The process stays owned by this call until that handoff succeeds.
+    const persist = (job: BackgroundJobRecord) =>
+      writeRecord(job).pipe(
+        Effect.mapError(
+          (cause) =>
+            new BackgroundJobStartError({
+              message: "Could not save background job metadata.",
+              cause,
+            }),
+        ),
+      );
+    const publish = Effect.gen(function* () {
+      yield* persist(record);
+      yield* handle.unref.pipe(Effect.orDie, Effect.asVoid);
+      handedOff = true;
+      addActiveRecord(record);
+    }).pipe(Effect.uninterruptible);
+    const started: StartedBackgroundJob = {
+      id,
+      logPath: paths.logPath,
+      cwd: actualCwd,
+      startedAt,
+      survivesRestart: launch.unit !== undefined,
+    };
+    const retain = Effect.gen(function* () {
+      const finishedAt = DateTime.formatIso(yield* DateTime.now);
+      yield* persist({ ...record, foregroundLog: true, finishedAt, deliveredAt: finishedAt });
+      keepLog = true;
+    });
+    return { record, started, publish, retain, exit: handle.exitStatus };
+  });
+
   const start: BackgroundJobServiceShape["start"] = Effect.fn("BackgroundJobService.start")(
     function* (input) {
-      if (platform === "win32") {
+      const job = yield* spawn(input);
+      yield* job.publish;
+      return job.started;
+    },
+    Effect.scoped,
+  );
+
+  const bash: BackgroundJobServiceShape["bash"] = Effect.fn("BackgroundJobService.bash")(
+    function* (input) {
+      const { runId } = input.caller;
+      if (runId === null)
         return yield* new BackgroundJobStartError({
-          message: "Server background jobs need a POSIX host.",
+          message: "The calling provider no longer owns an active thread run.",
         });
-      }
-      const cwdInfo = yield* fileSystem.stat(input.cwd).pipe(
-        Effect.mapError(
-          (cause) =>
-            new BackgroundJobStartError({
-              message: `Working directory does not exist: ${input.cwd}`,
-              cause,
-            }),
-        ),
+      const wait = input.wait ?? 30;
+      if (wait > 30)
+        return yield* new BackgroundJobStartError({ message: BashOutput.waitExceeded(wait) });
+      const limits = yield* BashLimits.resolveBashLimits(hostEnvironment, input).pipe(
+        Effect.mapError((error) => new BackgroundJobStartError({ message: error.message })),
       );
-      if (cwdInfo.type !== "Directory") {
-        return yield* new BackgroundJobStartError({
-          message: `Working directory is not a folder: ${input.cwd}`,
-        });
-      }
-      const actualCwd = yield* checkCommand(input);
-
-      const id = `job_${(yield* random.uuidV4()).replaceAll("-", "").slice(0, 16)}`;
-      const paths = store.jobPaths(id)!;
-
-      yield* fileSystem.makeDirectory(paths.dir, { recursive: true }).pipe(
-        Effect.mapError(
-          (cause) =>
-            new BackgroundJobStartError({
-              message: `Could not create background job folder: ${paths.dir}`,
-              cause,
-            }),
-        ),
-      );
-      yield* fileSystem.writeFileString(paths.logPath, "").pipe(
-        Effect.mapError(
-          (cause) =>
-            new BackgroundJobStartError({
-              message: `Could not create background job log: ${paths.logPath}`,
-              cause,
-            }),
-        ),
-      );
-
-      const env = buildJobEnvironment(hostEnvironment, input.threadId);
-      const shell = yield* resolvePosixShell(env);
-      const wrapper = {
-        command: shell,
-        args: [
-          "-c",
-          POSIX_WRAPPER_SCRIPT,
-          "t3-job",
-          input.command,
-          paths.exitPath,
-          paths.logPath,
-          shell,
-        ],
-      };
-
-      // Omit threadId so the job gets its own `--collect` scope in `app-t3code-agents.slice`
-      // without touching the thread's agent scope tracking. On non-systemd hosts, `wrap`
-      // falls back to a plain detached child (does not survive server restart).
-      const launch = yield* agentScope.wrap({
-        command: wrapper.command,
-        args: wrapper.args,
-        name: "job",
-        env,
-        survivesRestart: true,
-      });
-
-      const spawnResult = yield* spawner
-        .spawn(
-          ChildProcess.make(launch.command, launch.args, {
-            cwd: actualCwd,
-            env,
-            extendEnv: false,
-            detached: true,
-            stdin: "ignore",
-            stdout: "ignore",
-            stderr: "ignore",
-          }),
-        )
-        .pipe(
-          Effect.tap((handle) => handle.unref),
-          Effect.map((handle) => ({ pid: Number(handle.pid) })),
-          Effect.scoped,
-          Effect.mapError(
-            (cause) =>
-              new BackgroundJobStartError({
-                message: `Could not start background job command.`,
-                cause,
-              }),
-          ),
-          Effect.catchDefect((cause) =>
-            Effect.fail(
-              new BackgroundJobStartError({
-                message: `Could not start background job command.`,
-                cause,
-              }),
+      const execute = Effect.scoped(
+        Effect.gen(function* () {
+          const job = yield* spawn(input, limits);
+          const { id, logPath } = job.started;
+          const status =
+            wait === 0
+              ? Option.none()
+              : yield* job.exit.pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new BackgroundJobStartError({
+                        message: "Could not start background job command.",
+                        cause,
+                      }),
+                  ),
+                  Effect.timeoutOption(Duration.seconds(wait)),
+                );
+          const output = yield* BashOutput.readBashOutput(logPath).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.mapError(
+              (cause) =>
+                new BackgroundJobStartError({
+                  message: "Could not start background job command.",
+                  cause,
+                }),
             ),
-          ),
-          Effect.onError(() =>
-            fileSystem.remove(paths.dir, { recursive: true }).pipe(Effect.ignore),
-          ),
-        );
-
-      const startedAt = DateTime.formatIso(yield* DateTime.now);
-      const trimmedName = input.name?.trim();
-      const record: BackgroundJobRecord = {
-        id,
-        threadId: input.threadId,
-        command: input.command,
-        cwd: actualCwd,
-        ...(trimmedName && trimmedName.length > 0 ? { name: trimmedName } : {}),
-        ...(launch.unit === undefined ? {} : { unit: launch.unit }),
-        pid: spawnResult.pid,
-        startedAt,
-      };
-      yield* writeRecord(record).pipe(
-        Effect.mapError(
-          (cause) =>
-            new BackgroundJobStartError({
-              message: `Could not save background job metadata.`,
-              cause,
-            }),
-        ),
+          );
+          if (Option.isNone(status)) {
+            yield* job.publish;
+            return BashOutput.background(id, logPath, wait, output.output);
+          }
+          const exitCode = Option.getOrNull(yield* store.readExitCode(id));
+          const failure = yield* limitFailure(job.record, true);
+          if (output.truncated) yield* job.retain;
+          return BashOutput.finished(exitCode, output.output, failure);
+        }),
       );
-      addActiveRecord(record);
-
-      return {
-        id,
-        logPath: paths.logPath,
-        cwd: actualCwd,
-        startedAt,
-        survivesRestart: launch.unit !== undefined,
-      } satisfies StartedBackgroundJob;
+      return yield* foreground.run(input.threadId, runId, execute);
     },
   );
 
@@ -517,67 +657,83 @@ const makeWithPendingWork = Effect.gen(function* () {
     },
   );
 
-  const stop: BackgroundJobServiceShape["stop"] = Effect.fn("BackgroundJobService.stop")(
-    function* (input) {
-      if (!isValidBackgroundJobId(input.id)) {
-        return yield* new BackgroundJobNotFoundError({
-          id: input.id,
-          message: `Background job "${input.id}" was not found for this thread.`,
-        });
-      }
-      const record = yield* store.readRecord(input.id);
-      if (record === undefined || record.threadId !== input.threadId) {
-        return yield* new BackgroundJobNotFoundError({
-          id: input.id,
-          message: `Background job "${input.id}" was not found for this thread.`,
-        });
-      }
-      const nowMs = yield* Clock.currentTimeMillis;
-      const inspected = yield* inspectRecord(record, nowMs);
-      if (inspected.state.kind === "stopped") {
-        removeActiveRecord(record);
-        return {
-          id: record.id,
-          status: "already_stopped",
-          ...(record.exitCode === undefined ? {} : { exitCode: record.exitCode }),
-          logPath: inspected.logPath,
-        } satisfies StoppedBackgroundJob;
-      }
-      if (inspected.state.kind === "exited") {
-        removeActiveRecord(record);
-        return {
-          id: record.id,
-          status: "already_exited",
-          exitCode: inspected.state.exitCode,
-          logPath: inspected.logPath,
-        } satisfies StoppedBackgroundJob;
-      }
-
-      // Write stoppedAt + deliveredAt before sending the kill signal so a concurrent reactor sweep
-      // never dispatches a spurious exit notification for a job the agent explicitly stopped.
-      const nowIso = DateTime.formatIso(yield* DateTime.now);
-      const updated: BackgroundJobRecord = {
-        ...record,
-        stoppedAt: nowIso,
-        finishedAt: nowIso,
-        deliveredAt: nowIso,
-      };
-      yield* writeRecord(updated).pipe(Effect.ignore({ log: true }));
-      removeActiveRecord(updated);
-
-      if (record.unit !== undefined) {
-        yield* agentScope.stop(record.unit).pipe(Effect.ignore({ log: true }));
-      } else if (record.pid !== undefined) {
-        yield* Effect.sync(() => terminateDetachedPid(record.pid!));
-      }
-
+  const stop: BackgroundJobServiceShape["stop"] = Effect.fn("BackgroundJobService.stop")(function* (
+    input,
+  ) {
+    if (!isValidBackgroundJobId(input.id)) {
+      return yield* new BackgroundJobNotFoundError({
+        id: input.id,
+        message: `Background job "${input.id}" was not found for this thread.`,
+      });
+    }
+    const record = yield* store.readRecord(input.id);
+    if (record === undefined || record.threadId !== input.threadId) {
+      return yield* new BackgroundJobNotFoundError({
+        id: input.id,
+        message: `Background job "${input.id}" was not found for this thread.`,
+      });
+    }
+    const nowMs = yield* Clock.currentTimeMillis;
+    const inspected = yield* inspectRecord(record, nowMs);
+    if (inspected.state.kind === "stopped") {
+      removeActiveRecord(record);
       return {
         id: record.id,
-        status: "stopped",
+        status: "already_stopped",
+        ...(record.exitCode === undefined ? {} : { exitCode: record.exitCode }),
         logPath: inspected.logPath,
       } satisfies StoppedBackgroundJob;
-    },
-  );
+    }
+    if (inspected.state.kind === "exited") {
+      removeActiveRecord(record);
+      return {
+        id: record.id,
+        status: "already_exited",
+        exitCode: inspected.state.exitCode,
+        logPath: inspected.logPath,
+      } satisfies StoppedBackgroundJob;
+    }
+
+    // Write stoppedAt + deliveredAt before sending the kill signal so a concurrent reactor sweep
+    // never dispatches a spurious exit notification for a job the agent explicitly stopped.
+    const nowIso = DateTime.formatIso(yield* DateTime.now);
+    const updated: BackgroundJobRecord = {
+      ...record,
+      stoppedAt: nowIso,
+      finishedAt: nowIso,
+      deliveredAt: nowIso,
+    };
+    yield* writeRecord(updated).pipe(
+      Effect.mapError(
+        (cause) =>
+          new BackgroundJobStartError({
+            message: "Could not save background job metadata.",
+            cause,
+          }),
+      ),
+    );
+    removeActiveRecord(updated);
+
+    if (record.unit !== undefined) {
+      if (record.limits && agentScope.reapScope) {
+        if (!(yield* agentScope.reapScope(record.unit))) {
+          yield* writeRecord(record).pipe(Effect.ignore({ log: true }));
+          addActiveRecord(record);
+          return yield* new BackgroundJobStartError({
+            message: "Stop was requested, but process group termination could not be confirmed.",
+          });
+        }
+      } else yield* agentScope.stop(record.unit).pipe(Effect.ignore({ log: true }));
+    } else if (record.pid !== undefined) {
+      yield* Effect.sync(() => terminateDetachedPid(record.pid!));
+    }
+
+    return {
+      id: record.id,
+      status: "stopped",
+      logPath: inspected.logPath,
+    } satisfies StoppedBackgroundJob;
+  }, Effect.uninterruptible);
 
   const markDelivered: BackgroundJobServiceShape["markDelivered"] = Effect.fn(
     "BackgroundJobService.markDelivered",
@@ -588,8 +744,11 @@ const makeWithPendingWork = Effect.gen(function* () {
       finishedAt: input.record.finishedAt ?? input.deliveredAt,
       deliveredAt: input.deliveredAt,
     };
-    yield* writeRecord(updated).pipe(Effect.ignore({ log: true }));
+    const saved = yield* writeRecord(updated).pipe(Effect.isSuccess);
+    if (!saved) return;
     removeActiveRecord(updated);
+    if (updated.limitFailure && updated.unit && agentScope.exitReason)
+      yield* agentScope.exitReason(updated.unit, true);
   });
 
   const pendingWork: BackgroundJobPendingWorkShape = {
@@ -603,6 +762,7 @@ const makeWithPendingWork = Effect.gen(function* () {
   return {
     service: {
       start,
+      bash,
       list,
       stop,
       inspectAll,
@@ -610,6 +770,7 @@ const makeWithPendingWork = Effect.gen(function* () {
       readLogTail: (id, options) => store.readLogTail(id, options),
     } satisfies BackgroundJobServiceShape,
     pendingWork,
+    foreground,
   };
 });
 
@@ -619,9 +780,10 @@ export const layer = Layer.effect(
 );
 
 export const layerWithPendingWork = Layer.effectContext(
-  Effect.map(makeWithPendingWork, ({ service, pendingWork }) =>
+  Effect.map(makeWithPendingWork, ({ service, pendingWork, foreground }) =>
     Context.make(BackgroundJobService, service).pipe(
       Context.add(BackgroundJobPendingWork, pendingWork),
+      Context.add(ForegroundCommands, foreground),
     ),
   ),
 );

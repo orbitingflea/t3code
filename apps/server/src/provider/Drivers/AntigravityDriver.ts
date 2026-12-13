@@ -1,3 +1,4 @@
+import { makeGuardedSpawn } from "../../fork/agyBashTrial/nativeToolGuard.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
@@ -419,6 +420,7 @@ export const AntigravityDriver: ProviderDriver<
     const random = yield* SecureRandom.SecureRandom;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    const guardSpawn = makeGuardedSpawn(instanceId, fileSystem, path);
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const host = yield* ProviderHost.ProviderHost;
     const selfInvocation = yield* resolveSelfInvocation();
@@ -770,7 +772,7 @@ export const AntigravityDriver: ProviderDriver<
       | undefined;
 
     const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
-      input: AntigravityAdapterV2RuntimeInput,
+      { bashTrialMarker, ...input }: AntigravityAdapterV2RuntimeInput,
       trackAccount = false,
     ): Effect.fn.Return<
       AcpSessionRuntime.AcpSessionRuntime["Service"],
@@ -824,7 +826,7 @@ export const AntigravityDriver: ProviderDriver<
         ...runtimeInput,
         authMethod: auth.authMethod,
         childProcessSpawner: spawner,
-        spawn: effectiveSpawn,
+        spawn: yield* guardSpawn(effectiveSpawn, spawnState, bashTrialMarker),
         profileMcpNames,
       }).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
       const startCompatible = Effect.fn("AntigravityDriver.startCompatible")(function* () {

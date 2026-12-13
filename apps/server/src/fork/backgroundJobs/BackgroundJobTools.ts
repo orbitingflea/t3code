@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure, TrimmedNonEmptyString } from "@t3tools/contracts";
+import { OrchestratorMcpFailure, PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -8,11 +8,41 @@ import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
 import { assertNotLinked } from "../../mcp/linkOrigin.ts";
-import { loadCaller } from "../../mcp/threadAccess.ts";
+import { assertFullAccess, loadCaller } from "../../mcp/threadAccess.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
+import { bashTrialOnly, legacyBackgroundStartOnly } from "../agyBashTrial/BashTrial.ts";
 import { BackgroundJobService } from "./BackgroundJobService.ts";
+import type { CommandCheckCallerContext } from "./CommandCheckHook.ts";
+
+const commandDependencies = [
+  McpInvocationContext.McpInvocationContext,
+  ThreadManagementService.ThreadManagementService,
+  ProjectService.ProjectService,
+  FileSystem.FileSystem,
+  ProviderRegistry,
+  BackgroundJobService,
+] as const;
+
+const BashTool = Tool.make("bash", {
+  description: "Run shell command. wait 30s (0=background), wakes on exit; timeout 1800s.",
+  parameters: Schema.Struct({
+    command: TrimmedNonEmptyString,
+    cwd: Schema.optional(TrimmedNonEmptyString),
+    wait: Schema.optional(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
+    timeout: Schema.optional(PositiveInt),
+    memoryMiB: Schema.optional(PositiveInt),
+  }),
+  success: Schema.String,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [...commandDependencies],
+})
+  .annotate(Tool.Title, "Run shell command")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, bashTrialOnly);
 
 const BackgroundJobStartTool = Tool.make("t3_background_job_start", {
   description:
@@ -41,19 +71,12 @@ const BackgroundJobStartTool = Tool.make("t3_background_job_start", {
   }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
-  dependencies: [
-    McpInvocationContext.McpInvocationContext,
-    ThreadManagementService.ThreadManagementService,
-    ProjectService.ProjectService,
-    FileSystem.FileSystem,
-    ProviderRegistry,
-    BackgroundJobService,
-  ],
+  dependencies: [...commandDependencies],
 })
   .annotate(Tool.Title, "Start background job")
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+  .annotate(McpSchema.EnabledWhen, legacyBackgroundStartOnly);
 
 const BackgroundJobListTool = Tool.make("t3_background_job_list", {
   description:
@@ -111,6 +134,7 @@ const BackgroundJobStopTool = Tool.make("t3_background_job_stop", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 export const BackgroundJobToolkit = Toolkit.make(
+  BashTool,
   BackgroundJobStartTool,
   BackgroundJobListTool,
   BackgroundJobStopTool,
@@ -145,61 +169,121 @@ const resolveDefaultCwd = Effect.fn("BackgroundJobTools.resolveDefaultCwd")(func
   });
 });
 
+const mapJobError = (error: { readonly _tag: string; readonly message: string }) =>
+  new OrchestratorMcpFailure({
+    code:
+      error._tag === "CommandCheckDeniedError"
+        ? "capability_denied"
+        : error._tag === "CommandCheckHookError"
+          ? "orchestration_error"
+          : "invalid_request",
+    message: error.message,
+  });
+
+const prepareCommandLaunch = Effect.fn("BackgroundJobTools.prepareCommandLaunch")(
+  function* (input: {
+    readonly tool: "bash" | "t3_background_job_start";
+    readonly action: string;
+    readonly cwd?: string | undefined;
+  }) {
+    const caller = yield* loadCaller();
+    const threadScope = yield* McpInvocationContext.requireThreadScope(caller.scope, input.tool);
+    // Same link fence as project setup scripts: refuse threads started by below-full-access links.
+    yield* assertNotLinked(caller, input.action);
+    if (
+      caller.scope.runtimeModeCeiling !== undefined &&
+      caller.scope.runtimeModeCeiling !== "full-access"
+    ) {
+      return yield* new OrchestratorMcpFailure({
+        code: "capability_denied",
+        message: `Only full-access, non-plan threads can ${input.action}. This environment caps runtime mode at ${caller.scope.runtimeModeCeiling}.`,
+      });
+    }
+    yield* assertFullAccess(
+      caller,
+      `Only full-access, non-plan threads can ${input.action}. This thread is in ${caller.limits.runtimeMode}/${caller.limits.interactionMode}.`,
+    );
+    const cwd =
+      input.cwd !== undefined
+        ? input.cwd
+        : caller.caller !== undefined
+          ? yield* resolveDefaultCwd(caller.caller)
+          : yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "Could not resolve a working folder for this thread. Pass `cwd` explicitly.",
+            });
+    const registry = yield* ProviderRegistry;
+    const providers = yield* registry.getProviders;
+    const { providerInstanceId, providerSessionId, subagent } = threadScope.thread;
+    const commandCaller: CommandCheckCallerContext = {
+      environmentId: threadScope.environmentId,
+      sessionId: providerSessionId,
+      runId: caller.caller?.activeRunId ?? null,
+      providerInstanceId,
+      provider: providers.find((p) => p.instanceId === providerInstanceId)?.driver ?? null,
+      runtimeMode: caller.limits.runtimeMode,
+      interactionMode: caller.limits.interactionMode,
+      subagent: subagent === true,
+    };
+    return {
+      threadId: threadScope.thread.threadId,
+      cwd,
+      caller: commandCaller,
+      scope: caller.scope,
+    };
+  },
+);
+
 const handlers = {
+  bash: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const launch = yield* prepareCommandLaunch({
+        tool: "bash",
+        action: "run shell commands",
+        cwd: input.cwd,
+      });
+      if (launch.scope.bashTrial !== true) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "The bash tool is not enabled for this session.",
+        });
+      }
+      const jobs = yield* BackgroundJobService;
+      return yield* jobs
+        .bash({
+          threadId: launch.threadId,
+          command: input.command,
+          cwd: launch.cwd,
+          wait: input.wait,
+          timeout: input.timeout,
+          memoryMiB: input.memoryMiB,
+          caller: launch.caller,
+        })
+        .pipe(Effect.mapError(mapJobError));
+    }),
+  ),
   t3_background_job_start: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
-      const caller = yield* loadCaller();
-      const threadScope = yield* McpInvocationContext.requireThreadScope(
-        caller.scope,
-        "t3_background_job_start",
-      );
-      // Same link fence as project setup scripts: refuse threads started by below-full-access links.
-      yield* assertNotLinked(caller, "start server background jobs");
-      const cwd =
-        input.cwd !== undefined
-          ? input.cwd
-          : caller.caller !== undefined
-            ? yield* resolveDefaultCwd(caller.caller)
-            : yield* new OrchestratorMcpFailure({
-                code: "invalid_request",
-                message:
-                  "Could not resolve a working folder for this thread. Pass `cwd` explicitly.",
-              });
-      const registry = yield* ProviderRegistry;
-      const providers = yield* registry.getProviders;
-      const { providerInstanceId, providerSessionId, subagent } = threadScope.thread;
+      const launch = yield* prepareCommandLaunch({
+        tool: "t3_background_job_start",
+        action: "start server background jobs",
+        cwd: input.cwd,
+      });
+      if (launch.scope.bashTrial)
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Use the T3 `bash` tool for shell commands.",
+        });
       const jobs = yield* BackgroundJobService;
       return yield* jobs
         .start({
-          threadId: threadScope.thread.threadId,
+          threadId: launch.threadId,
           command: input.command,
-          cwd,
+          cwd: launch.cwd,
           name: input.name,
-          caller: {
-            environmentId: threadScope.environmentId,
-            sessionId: providerSessionId,
-            runId: caller.caller?.activeRunId ?? null,
-            providerInstanceId,
-            provider: providers.find((p) => p.instanceId === providerInstanceId)?.driver ?? null,
-            runtimeMode: caller.limits.runtimeMode,
-            interactionMode: caller.limits.interactionMode,
-            subagent: subagent === true,
-          },
+          caller: launch.caller,
         })
-        .pipe(
-          Effect.mapError(
-            (error) =>
-              new OrchestratorMcpFailure({
-                code:
-                  error._tag === "CommandCheckDeniedError"
-                    ? "capability_denied"
-                    : error._tag === "CommandCheckHookError"
-                      ? "orchestration_error"
-                      : "invalid_request",
-                message: error.message,
-              }),
-          ),
-        );
+        .pipe(Effect.mapError(mapJobError));
     }),
   ),
   t3_background_job_list: McpToolAccess.readsAsCaller(() =>
@@ -232,7 +316,10 @@ const handlers = {
           Effect.mapError(
             (error) =>
               new OrchestratorMcpFailure({
-                code: "task_not_found",
+                code:
+                  error._tag === "BackgroundJobNotFoundError"
+                    ? "task_not_found"
+                    : "orchestration_error",
                 message: error.message,
               }),
           ),
