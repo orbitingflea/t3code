@@ -61,6 +61,7 @@ import {
   ChatReplyPublishCommand,
   ChatThreadCreateFields,
 } from "./fork/chatMode.ts";
+import { HiddenThreadCreateFields } from "./fork/sidebarHidden.ts";
 import { SessionRecovery } from "./fork/recoveryHandoff.ts";
 import { ThreadSendCommandFields } from "./fork/threadSendOptions.ts";
 import { DelegateTaskRootContextCommandFields } from "./fork/sessionViews.ts";
@@ -3520,6 +3521,7 @@ export const OrchestrationV2Command = Schema.Union([
     branch: Schema.NullOr(GitRefName),
     worktreePath: Schema.NullOr(TrimmedNonEmptyString),
     ...ChatThreadCreateFields,
+    ...HiddenThreadCreateFields,
     toolOverrides: Schema.optional(ThreadToolOverrides),
     /** The group the new thread starts in. Ignored while Thread groups is off. */
     group: Schema.optional(ThreadGroup),
@@ -4478,6 +4480,7 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   ...ChatThreadCreateFields,
+  ...HiddenThreadCreateFields,
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
   /** The group a new thread starts in. Ignored for an existing thread or while Thread groups is off. */
   group: Schema.optional(ThreadGroup),

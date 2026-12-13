@@ -56,6 +56,7 @@ import {
   setThreadInteractionMode,
   setThreadRuntimeMode,
   setThreadGroup,
+  setThreadTag,
   setThreadToolOverrides,
   pinThread,
   reorderPinnedThread,
@@ -81,6 +82,10 @@ import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import { bumpMcpGatewayRevision } from "./mcpGatewayRevision.ts";
+import {
+  applyOptimisticThreadTag,
+  stripHiddenTagFromOptimisticPin,
+} from "../fork/sidebarHidden.ts";
 
 export type LoadEarlierThreadHistoryInput = {
   readonly threadId: ThreadId;
@@ -437,6 +442,12 @@ export function createThreadEnvironmentAtoms<R, E>(
       scheduler,
       concurrency,
     }),
+    setTag: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:set-tag",
+      execute: withShellReceipt(setThreadTag),
+      scheduler,
+      concurrency,
+    }),
     setToolOverrides: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:set-tool-overrides",
       execute: setThreadToolOverrides,
@@ -598,6 +609,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     unsnooze: rowAction(sent.unsnooze),
     pin: rowAction(sent.pin),
     unpin: rowAction(sent.unpin),
+    setTag: rowAction(sent.setTag),
   };
   const triage = createThreadTriageOutbox({
     runtime,
@@ -708,20 +720,24 @@ export function createThreadEnvironmentAtoms<R, E>(
       ...thread,
       autoSettleDisabledAt: input.enabled ? null : (thread.autoSettleDisabledAt ?? now),
     })),
-    pin: optimistic.wrap(commands.pin, (thread, input, now) => ({
-      ...thread,
-      pinnedAt: thread.pinnedAt ?? now,
-      pinOrderKey: thread.pinnedAt == null ? (input.orderKey ?? null) : thread.pinOrderKey,
-      ...(thread.settledOverride === "settled"
-        ? {
-            settledOverride: "active" as const,
-            settledAt: null,
-            unsettledAt: now,
-          }
-        : {}),
-      snoozedUntil: null,
-      snoozedAt: null,
-    })),
+    pin: optimistic.wrap(commands.pin, (thread, input, now) => {
+      const next = {
+        ...thread,
+        pinnedAt: thread.pinnedAt ?? now,
+        pinOrderKey: thread.pinnedAt == null ? (input.orderKey ?? null) : thread.pinOrderKey,
+        ...(thread.settledOverride === "settled"
+          ? {
+              settledOverride: "active" as const,
+              settledAt: null,
+              unsettledAt: now,
+            }
+          : {}),
+        snoozedUntil: null,
+        snoozedAt: null,
+      };
+      return stripHiddenTagFromOptimisticPin(next);
+    }),
+    setTag: optimistic.wrap(commands.setTag, applyOptimisticThreadTag),
     unpin: optimistic.wrap(commands.unpin, (thread) => ({
       ...thread,
       pinnedAt: null,

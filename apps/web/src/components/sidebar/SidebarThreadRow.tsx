@@ -6,6 +6,11 @@ import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
+import { isHiddenShelfEnabled } from "../../fork/sidebarHidden/sidebarHidden";
+import {
+  resolveSidebarDropVerbBadge,
+  resolveSidebarHiddenRowAction,
+} from "../../fork/sidebarHidden/sidebarHiddenUi";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
@@ -699,6 +704,7 @@ type SidebarThreadRowProps = {
   section?: SidebarSection | undefined;
   variantAction: SidebarSweepAction;
   settlementSupported: boolean;
+  hiddenShelfEnabled?: boolean | undefined;
   snoozeSupported: boolean;
   pinningSupported: boolean;
   multiplePullRequestsSupported: boolean;
@@ -1227,13 +1233,21 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     : props.sweepAction === "unsnooze"
       ? "wake"
       : props.sweepAction;
+  const hiddenShelfEnabled = props.hiddenShelfEnabled ?? isHiddenShelfEnabled();
+  const hiddenUnhideAction = resolveSidebarHiddenRowAction("unhide", hiddenShelfEnabled);
+  const hiddenCompactAction = resolveSidebarHiddenRowAction("hide-icon", hiddenShelfEnabled);
+  const hiddenLabeledAction = resolveSidebarHiddenRowAction("hide-labeled", hiddenShelfEnabled);
   const dragDestination =
     destinationVerb !== null ? (
       <span
         role="status"
         className="pointer-events-none ml-auto inline-flex h-5 shrink-0 items-center gap-1 rounded-sm border border-primary/40 bg-primary/10 px-1.5 text-2xs font-medium text-primary"
       >
-        {dropVerbBadge[destinationVerb]}
+        {resolveSidebarDropVerbBadge(
+          destinationVerb,
+          hiddenShelfEnabled,
+          dropVerbBadge[destinationVerb],
+        )}
       </span>
     ) : null;
 
@@ -2005,7 +2019,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     render={
                       <button
                         type="button"
-                        aria-label={gt`Un-settle thread`}
+                        aria-label={hiddenUnhideAction?.ariaLabel ?? gt`Un-settle thread`}
                         onClick={handleUnsettleClick}
                         onPointerDown={handleActionPointerDown}
                         className={cn(
@@ -2015,13 +2029,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         )}
                       />
                     }
-                    label={
-                      <>
-                        <T>Un-settle thread</T>
-                      </>
-                    }
+                    label={hiddenUnhideAction?.label ?? <T>Un-settle thread</T>}
                   >
-                    <Undo2Icon className="mb-px size-3.5" />
+                    {hiddenUnhideAction?.content ?? <Undo2Icon className="mb-px size-3.5" />}
                   </SharedTooltipTrigger>
                 ) : (
                   <span
@@ -2048,19 +2058,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         render={
                           <button
                             type="button"
-                            aria-label={gt`Settle thread`}
+                            aria-label={hiddenCompactAction?.ariaLabel ?? gt`Settle thread`}
                             onClick={handleSettleClick}
                             onPointerDown={handleActionPointerDown}
                             className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-2 text-xs text-muted-foreground hover:text-foreground"
                           />
                         }
-                        label={
-                          <>
-                            <T>Settle thread</T>
-                          </>
-                        }
+                        label={hiddenCompactAction?.label ?? <T>Settle thread</T>}
                       >
-                        <CheckIcon className="size-3" />
+                        {hiddenCompactAction?.content ?? <CheckIcon className="size-3" />}
                       </SharedTooltipTrigger>
                     ) : null}
                   </span>
@@ -2223,20 +2229,20 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         render={
                           <button
                             type="button"
-                            aria-label={gt`Settle thread`}
+                            aria-label={hiddenLabeledAction?.ariaLabel ?? gt`Settle thread`}
                             onClick={handleSettleClick}
                             onPointerDown={handleActionPointerDown}
                             className="-mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-foreground"
                           />
                         }
-                        label={
-                          <>
-                            <T>Settle thread</T>
-                          </>
-                        }
+                        label={hiddenLabeledAction?.label ?? <T>Settle thread</T>}
                       >
-                        <CheckIcon className="size-3.5" />
-                        <T>Settle</T>
+                        {hiddenLabeledAction?.content ?? (
+                          <>
+                            <CheckIcon className="size-3.5" />
+                            <T>Settle</T>
+                          </>
+                        )}
                       </SharedTooltipTrigger>
                     ) : null}
                   </span>

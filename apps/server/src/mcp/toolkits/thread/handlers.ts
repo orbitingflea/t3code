@@ -8,6 +8,7 @@ import {
   OrchestratorMcpFailure,
   type OrchestrationV2Command,
 } from "@t3tools/contracts";
+import { makeHiddenOrganizeCommand } from "../../../fork/sidebarHidden/SidebarHidden.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -525,6 +526,10 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           break;
         case "mark_unread":
           command = { ...common, type: "thread.mark-unread" };
+          break;
+        case "hide":
+        case "unhide":
+          command = makeHiddenOrganizeCommand(common, input.action);
           break;
         case "pin": {
           // Always send a key, as the client does: the reducer ignores it for a

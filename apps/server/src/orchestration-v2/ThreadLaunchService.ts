@@ -115,6 +115,7 @@ export interface ThreadLaunchInput {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly chat?: boolean;
+  readonly hidden?: boolean;
   readonly toolOverrides?: ThreadToolOverrides;
   /** The group a new thread starts in. */
   readonly group?: ThreadGroup;
@@ -1649,6 +1650,7 @@ const make = Effect.gen(function* () {
               branch: initialBranch,
               worktreePath: initialWorktreePath,
               ...(input.chat === undefined ? {} : { chat: input.chat }),
+              ...(input.hidden === undefined ? {} : { hidden: input.hidden }),
               ...(input.toolOverrides === undefined ? {} : { toolOverrides: input.toolOverrides }),
               ...(input.group === undefined ? {} : { group: input.group }),
               ...(input.importedNativeThread === undefined

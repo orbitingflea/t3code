@@ -32,6 +32,7 @@ import {
   UngroupIcon,
 } from "lucide-react";
 import { cn } from "~/lib/utils";
+import { SidebarHiddenGroupMenuItem } from "../../fork/sidebarHidden/sidebarHiddenUi";
 import { textDirection } from "~/textDirection";
 import {
   animateSidebarLayoutChanges,
@@ -183,6 +184,7 @@ export function SidebarThreadGroup(props: {
   outline: Outline;
   canEdit: boolean;
   canSettle: boolean;
+  hiddenShelfEnabled?: boolean | undefined;
   canPin: boolean;
   /** Pins the threads under the heading, or in Pinned unpins every pinned thread of the group. */
   onPin: (outlineId: string) => void;
@@ -424,8 +426,14 @@ export function SidebarThreadGroup(props: {
             </MenuItem>
           ) : null}
           <MenuItem disabled={!props.canSettle} onClick={props.onSettle}>
-            {settled ? <Undo2Icon /> : <CircleCheckIcon />}
-            {settled ? <T>Reopen group</T> : <T>Settle group</T>}
+            {props.hiddenShelfEnabled ? (
+              <SidebarHiddenGroupMenuItem settled={settled} />
+            ) : (
+              <>
+                {settled ? <Undo2Icon /> : <CircleCheckIcon />}
+                {settled ? <T>Reopen group</T> : <T>Settle group</T>}
+              </>
+            )}
           </MenuItem>
           {snoozed ? (
             <MenuItem disabled={!props.canSettle} onClick={props.onWake}>

@@ -112,6 +112,7 @@ import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
 import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullRequestWatch.ts";
 import { outputRequestProblem } from "./runOutput.ts";
 import { resolveReusableProviderSessionId } from "../fork/launchHook/launchHook.ts";
+import * as SidebarHidden from "../fork/sidebarHidden/SidebarHidden.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { withoutParentSpan } from "../serverActivation.ts";
@@ -4600,7 +4601,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       interactionMode: command.interactionMode,
       branch: command.branch,
       worktreePath: command.worktreePath,
-      ...ChatReplyCommands.chatThreadInitialTags(command.chat),
+      ...SidebarHidden.initialForkThreadTags(command),
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
       ...(group === undefined ? {} : { group }),
       activeProviderThreadId: null,
@@ -5752,7 +5753,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.pin": {
           const alreadyPinned = thread.pinnedAt != null;
           const promotes = thread.settledOverride === "settled" || thread.snoozedUntil != null;
-          return {
+          const pinned = {
             ...thread,
             pinnedAt: alreadyPinned ? thread.pinnedAt : now,
             ...(alreadyPinned || command.orderKey === undefined
@@ -5767,6 +5768,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             lastSnoozeWakeAt: thread.snoozedUntil == null ? thread.lastSnoozeWakeAt : now,
             updatedAt: alreadyPinned && !promotes ? thread.updatedAt : now,
           };
+          return SidebarHidden.stripHiddenTagFromPinnedThread(thread, pinned, now);
         }
         case "thread.unpin": {
           const alreadyUnpinned = thread.pinnedAt == null;
@@ -5810,14 +5812,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               };
         case "thread.tag.set": {
           const current = thread.tags ?? [];
-          return {
+          return SidebarHidden.applyHiddenTagTransition(thread, command, now, {
             ...thread,
             tags: command.tagged
               ? current.includes(command.tag)
                 ? current
                 : [...current, command.tag]
               : current.filter((tag) => tag !== command.tag),
-          };
+          });
         }
         case "thread.mark-unread": {
           // Retire the wake before rewinding the visit, preserving its settlement timer.

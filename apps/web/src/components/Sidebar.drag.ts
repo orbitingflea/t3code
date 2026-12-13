@@ -27,7 +27,6 @@ type Layout = Parameters<SortingStrategy>[0];
 const isShelfHeader = (item: SidebarListItem | undefined) =>
   item?.kind === "marker" &&
   (item.marker === "working-header" ||
-    item.marker === "workers-header" ||
     item.marker === "snoozed-header" ||
     item.marker === "settled-header");
 
@@ -188,7 +187,6 @@ export function createSidebarSortingStrategy(input: {
   snoozedThreadCount?: number;
   cardHeight?: number;
   slimHeight?: number;
-  canDropInActive?: (key: string) => boolean;
 }): SortingStrategy {
   if (input.enabled === false) return () => stationary;
   const { items } = input;
@@ -200,9 +198,7 @@ export function createSidebarSortingStrategy(input: {
     const active = items[activeIndex];
     const over = items[overIndex] ?? active;
     if (!active || active.kind === "marker" || !over || !rects[0]) return [];
-    const target = resolveSidebarDropTarget(items, active.key, sidebarListItemId(over), {
-      canDropInActive: input.canDropInActive?.(active.key) ?? true,
-    });
+    const target = resolveSidebarDropTarget(items, active.key, sidebarListItemId(over));
     if (!target) return [];
     // A heading drags its members with it.
     const block: Row[] = [active];
@@ -216,7 +212,6 @@ export function createSidebarSortingStrategy(input: {
       pinned: [],
       active: [],
       working: [],
-      workers: [],
       snoozed: [],
       settled: [],
     };
@@ -304,10 +299,6 @@ export function createSidebarSortingStrategy(input: {
     if (items.some((item) => item.kind === "marker" && item.marker === "working-header")) {
       marker("working-header");
       projected.push(...groups.working);
-    }
-    if (items.some((item) => item.kind === "marker" && item.marker === "workers-header")) {
-      marker("workers-header");
-      projected.push(...groups.workers);
     }
     if (
       groups.snoozed.length > 0 ||
