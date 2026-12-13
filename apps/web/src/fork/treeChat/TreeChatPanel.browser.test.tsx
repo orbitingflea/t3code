@@ -1912,14 +1912,12 @@ describe("TreeChatPanel browser behavior", () => {
 
     // Opening inline Reply composer below dagRoot does NOT push dagLeft downward.
     await userEvent.click(dagRootCard);
-    const leftTopBeforeComposer = dagLeftCard.getBoundingClientRect().top;
+    const leftTopBeforeComposer = dagLeftCard.offsetTop;
     await userEvent.click(
       dagRootCard.querySelector<HTMLButtonElement>('[data-slot="tree-chat-reply-trigger"]')!,
     );
     expect(dagRootCard.querySelector('[data-slot="tree-chat-inline-composer"]')).not.toBeNull();
-    expect(
-      Math.abs(dagLeftCard.getBoundingClientRect().top - leftTopBeforeComposer),
-    ).toBeLessThanOrEqual(1);
+    expect(dagLeftCard.offsetTop).toBe(leftTopBeforeComposer);
 
     // New topic composer closes on empty-canvas click-outside.
     await userEvent.click(

@@ -337,8 +337,12 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
   const lastExpandedScrollableRef = useRef<boolean>(false);
   const lastExpandedFadeBottomRef = useRef<boolean>(false);
 
-  const [spawning, setSpawning] = useState(props.spawnOrigin !== undefined);
-  const [entering, setEntering] = useState(props.spawnOrigin !== undefined);
+  const [spawning, setSpawning] = useState(
+    () =>
+      props.spawnOrigin !== undefined &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+  const [entering, setEntering] = useState(spawning);
   const [overflows, setOverflows] = useState(false);
   const [expandedScrollable, setExpandedScrollable] = useState(false);
   const [expandedFadeBottom, setExpandedFadeBottom] = useState(false);
@@ -435,9 +439,45 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
       }
     };
 
+    const before = lastReportedHeightRef.current;
     report();
+    const after = lastReportedHeightRef.current;
     const observed: Array<Element> = bodyEl ? [articleEl, bodyEl] : [articleEl];
-    return observeResize(observed, report);
+    if (
+      !bodyEl ||
+      !before ||
+      before === after ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      return observeResize(observed, report);
+    }
+
+    // Measure the destination once. On collapse, keep the body painted behind the shrinking clip.
+    const timing = { duration: 190, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
+    let hold: Animation | undefined;
+    if (before > after) {
+      const expanded = { height: `${bodyEl.offsetHeight + before - after}px`, maxHeight: "none" };
+      hold = bodyEl.animate([expanded, expanded], timing);
+    }
+    const clip = articleEl.animate(
+      {
+        // Isolate the moving clip only for this animation, never all resting cards.
+        transform: ["translateZ(0)", "translateZ(0)"],
+        clipPath: [
+          `inset(-2px -2px ${Math.max(0, after - before) - 2}px round 12px)`,
+          `inset(-2px -2px ${Math.max(0, before - after) - 2}px round 12px)`,
+        ],
+      },
+      timing,
+    );
+    const stop = observeResize(observed, () => {
+      if (!hold || hold.playState === "finished") report();
+    });
+    return () => {
+      stop();
+      hold?.cancel();
+      clip.cancel();
+    };
   }, [node.id, focused, onHeightChange]);
 
   const handleBodyScroll = () => {
@@ -612,7 +652,10 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
         />
 
         {showActions ? (
-          <div className="mt-2 flex items-center justify-start gap-1">
+          <div
+            data-slot="tree-chat-card-actions"
+            className="mt-2 flex items-center justify-start gap-1"
+          >
             <Button
               type="button"
               size="sm"

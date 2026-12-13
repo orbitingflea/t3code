@@ -50,6 +50,59 @@ function computeCullBounds(
   };
 }
 
+function animateLayout(
+  stage: HTMLDivElement,
+  previous: TreeLayoutResult,
+  layout: TreeLayoutResult,
+  bounds: WorldBounds,
+) {
+  const timing = { duration: 190, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
+  const visible = new Set<TreeNodeId>();
+  for (const child of stage.children) {
+    if (!(child instanceof HTMLElement) || child.hidden || child.dataset.entering === "true") {
+      continue;
+    }
+    const id = child.dataset.nodeId as TreeNodeId;
+    const from = previous.nodeById.get(id);
+    const to = layout.nodeById.get(id);
+    if (!from || !to) continue;
+    if (
+      Math.min(from.x, to.x) > bounds.maxX ||
+      Math.max(from.x, to.x) + to.width < bounds.minX ||
+      Math.min(from.y, to.y) > bounds.maxY ||
+      Math.max(from.y + from.height, to.y + to.height) < bounds.minY
+    ) {
+      continue;
+    }
+
+    visible.add(id);
+    const dx = from.x - to.x;
+    const dy = from.y - to.y;
+    if (dx !== 0 || dy !== 0) {
+      child.animate({ translate: [`${dx}px ${dy}px`, "0px 0px"] }, { ...timing, composite: "add" });
+    }
+  }
+
+  const paths = stage.querySelector(":scope > svg")?.children;
+  if (!paths || !visible.size) return;
+  const previousEdges = new Map(previous.edges.map((edge) => [edge.id, edge]));
+  layout.edges.forEach((edge, index) => {
+    if (!visible.has(edge.fromId) && !visible.has(edge.toId)) return;
+    const from = previousEdges.get(edge.id);
+    if (!from || from.path === edge.path) return;
+    const dx = from.x1 - edge.x1;
+    const dy = from.y1 - edge.y1;
+    if (dx === from.x2 - edge.x2 && dy === from.y2 - edge.y2) {
+      paths[index]?.animate(
+        { translate: [`${dx}px ${dy}px`, "0px 0px"] },
+        { ...timing, composite: "add" },
+      );
+    } else {
+      paths[index]?.animate({ d: [`path("${from.path}")`, `path("${edge.path}")`] }, timing);
+    }
+  });
+}
+
 function isLiveViewportNearCullEdge(
   camera: TreeChatCameraState,
   viewportWidth: number,
@@ -198,7 +251,7 @@ export function useTreeChatOffscreenCulling(input: {
 
   const safeBoundsRef = useRef<WorldBounds | null>(null);
   const findRevealedIdsRef = useRef<Set<TreeNodeId>>(new Set());
-  const prevCardWidthRef = useRef<number>(cardWidth);
+  const previousLayoutRef = useRef({ layout, focusedNodeId, cardWidth });
   const contextRef = useRef<OffscreenCullContext>({
     visible,
     viewportWidth,
@@ -221,16 +274,38 @@ export function useTreeChatOffscreenCulling(input: {
       focusedNodeId,
       composerByNodeId,
     };
+    const previous = previousLayoutRef.current;
+    if (layout !== previous.layout)
+      previousLayoutRef.current = { layout, focusedNodeId, cardWidth };
     contextRef.current = nextCtx;
-    if (prevCardWidthRef.current !== cardWidth) {
-      prevCardWidthRef.current = cardWidth;
+    if (previous.cardWidth !== cardWidth) {
       unhideAllStageCards(getStage());
       safeBoundsRef.current = null;
       return;
     }
-    const activeCamera = isGestureActive() ? getLiveCamera() : camera;
+    const gestureActive = isGestureActive();
+    const activeCamera = gestureActive ? getLiveCamera() : camera;
+    const stage = getStage();
+    if (
+      stage &&
+      visible &&
+      layout !== previous.layout &&
+      (focusedNodeId !== null ||
+        previous.focusedNodeId !== null ||
+        layout.nodes.length !== previous.layout.nodes.length) &&
+      previous.layout.nodes.length > 0 &&
+      !gestureActive &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      animateLayout(
+        stage,
+        previous.layout,
+        layout,
+        computeCullBounds(camera, viewportWidth, viewportHeight, 0.1),
+      );
+    }
     const result = reconcileStageOffscreenCulling(
-      getStage(),
+      stage,
       activeCamera,
       nextCtx,
       findRevealedIdsRef.current,
