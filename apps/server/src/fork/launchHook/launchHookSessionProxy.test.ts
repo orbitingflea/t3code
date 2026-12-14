@@ -4062,4 +4062,1525 @@ rl.on("close", () => process.exit(0));
         }),
       ),
   );
+
+  it.effect(
+    "Codex interrupted rollover resumes via startTurn with maintenance prompt ignoring turn_aborted notice",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          // Case A: graceful restart_required on Codex with continuation flags on original turnInput.
+          {
+            const driver = ProviderDriverKind.make("codex");
+            const instanceId = ProviderInstanceId.make("codex-inst");
+            const providerSessionId = ProviderSessionId.make("psess-codex-maint-a");
+            const threadId = ThreadId.make("thread-codex-maint-a");
+            const providerThreadId = ProviderThreadId.make("pth-codex-maint-a");
+            const runId = RunId.make("run-codex-maint-a");
+            const attemptId = RunAttemptId.make("attempt-codex-maint-a");
+            const turn1Id = ProviderTurnId.make("pturn-codex-maint-1");
+            const turn2Id = ProviderTurnId.make("pturn-codex-maint-2");
+
+            const rig = makeFakeCoordinatorRig();
+            const factory = makeFakeInnerFactory({
+              driver,
+              instanceId,
+              providerSessionId,
+              supportsResumeTurn: true,
+              timeline: rig.timeline,
+              onCreated: (handle) => {
+                if (handle.gen === 1) {
+                  handle.onStartTurn = () =>
+                    Effect.sync(() => {
+                      Queue.offerUnsafe(handle.events, {
+                        type: "provider_turn.updated",
+                        driver,
+                        threadId,
+                        providerTurn: makeRunningProviderTurn({
+                          driver,
+                          providerThreadId,
+                          providerTurnId: turn1Id,
+                          attemptId,
+                          status: "running",
+                        }),
+                      });
+                    });
+                  handle.onInterrupt = () =>
+                    Effect.sync(() => {
+                      Queue.offerUnsafe(handle.events, {
+                        type: "provider_turn.updated",
+                        driver,
+                        threadId,
+                        providerTurn: makeRunningProviderTurn({
+                          driver,
+                          providerThreadId,
+                          providerTurnId: turn1Id,
+                          attemptId,
+                          status: "interrupted",
+                        }),
+                      });
+                      Queue.offerUnsafe(handle.events, {
+                        type: "turn.terminal",
+                        driver,
+                        providerThreadId,
+                        providerTurnId: turn1Id,
+                        runOrdinal: PositiveInt.make(1),
+                        status: "interrupted",
+                        failure: null,
+                        threadDisposition: "reusable",
+                      });
+                    });
+                } else if (handle.gen === 2) {
+                  const completeSeg2 = () =>
+                    Effect.sync(() => {
+                      Queue.offerUnsafe(handle.events, {
+                        type: "provider_turn.updated",
+                        driver,
+                        threadId,
+                        providerTurn: makeRunningProviderTurn({
+                          driver,
+                          providerThreadId,
+                          providerTurnId: turn2Id,
+                          attemptId,
+                          status: "running",
+                        }),
+                      });
+                      Queue.offerUnsafe(handle.events, {
+                        type: "turn.terminal",
+                        driver,
+                        providerThreadId,
+                        providerTurnId: turn2Id,
+                        runOrdinal: PositiveInt.make(1),
+                        status: "completed",
+                        failure: null,
+                        threadDisposition: "reusable",
+                      });
+                    });
+                  handle.onStartTurn = completeSeg2;
+                  handle.onResumeTurn = completeSeg2;
+                }
+              },
+            });
+
+            const sessionScope = yield* Scope.make();
+            const proxy = yield* openSessionWithLaunchHookRollover({
+              launchHook: rig.coordinator,
+              sessionScope,
+              providerSessionId,
+              threadId,
+              driver,
+              modelSelection: { instanceId, model: "gpt-test" },
+              cwd: "/tmp/workspace",
+              openInnerSession: factory.openInnerSession,
+              safepointPollMs: 25,
+            });
+            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
+              Effect.forkIn(sessionScope),
+            );
+
+            const pThread = makeProviderThread({
+              driver,
+              instanceId,
+              threadId,
+              providerSessionId,
+              providerThreadId,
+              nativeId: "codex-maint-native-a",
+            });
+            const baseInput = makeTurnInput({
+              driver,
+              instanceId,
+              threadId,
+              providerThread: pThread,
+              runId,
+              attemptId,
+              text: "Complete the multi-step task",
+            });
+            yield* proxy.startTurn({
+              ...baseInput,
+              resume: true,
+              restartContinuationOfRunId: RunId.make("run-prior"),
+              inlineContextLength: 12,
+              message: {
+                ...baseInput.message,
+                carriedSteerMessageIds: [MessageId.make("steer-carried-1")],
+              },
+            });
+            yield* collectUntilMatch(observed, (list) =>
+              list.some((e) => e.type === "provider_turn.updated" && e.providerTurn.id === turn1Id),
+            );
+
+            yield* rig.emitRestartRequired({
+              event: "restart_required",
+              leaseId: "lease-1",
+              leaseEpoch: 1,
+              reason: "maintenance_restart",
+              deadlineAtMs: undefined,
+            });
+
+            yield* collectUntilMatch(observed, (list) =>
+              list.some((e) => e.type === "turn.terminal" && e.status === "completed"),
+            );
+
+            assert.strictEqual(factory.handles.length, 2);
+            assert.strictEqual(factory.handles[1]!.resumedTurns.length, 0);
+            assert.strictEqual(factory.handles[1]!.startedTurns.length, 1);
+            const seg2Input = factory.handles[1]!.startedTurns[0]!;
+            assert.strictEqual(seg2Input.providerTurnOrdinal, 2);
+            assert.strictEqual(seg2Input.nativeThreadHasTurns, true);
+            assert.isUndefined(seg2Input.resume);
+            assert.isUndefined(seg2Input.restartContinuationOfRunId);
+            assert.isUndefined(seg2Input.inlineContextLength);
+            assert.isUndefined(seg2Input.message.carriedSteerMessageIds);
+            assert.deepStrictEqual(seg2Input.message.attachments, []);
+            assert.match(seg2Input.message.text, /system maintenance/i);
+            assert.match(seg2Input.message.text, /ignore/i);
+            assert.match(seg2Input.message.text, /<turn_aborted>/);
+            assert.match(seg2Input.message.text, /continue/i);
+            assert.isFalse(/\baccount\b|\bswitch/i.test(seg2Input.message.text));
+            yield* Scope.close(sessionScope, Exit.void);
+          }
+
+          // Case B: deadline-interrupted Codex rollover followed by promptDropped usage_limit keeps maintenance prompt.
+          {
+            const driver = ProviderDriverKind.make("codex");
+            const instanceId = ProviderInstanceId.make("codex-inst");
+            const providerSessionId = ProviderSessionId.make("psess-codex-maint-b");
+            const threadId = ThreadId.make("thread-codex-maint-b");
+            const providerThreadId = ProviderThreadId.make("pth-codex-maint-b");
+            const runId = RunId.make("run-codex-maint-b");
+            const attemptId = RunAttemptId.make("attempt-codex-maint-b");
+            const turn1Id = ProviderTurnId.make("pturn-codex-maint-b1");
+            const turn2Id = ProviderTurnId.make("pturn-codex-maint-b2");
+            const turn3Id = ProviderTurnId.make("pturn-codex-maint-b3");
+
+            const rig = makeFakeCoordinatorRig();
+            const factory = makeFakeInnerFactory({
+              driver,
+              instanceId,
+              providerSessionId,
+              supportsResumeTurn: true,
+              timeline: rig.timeline,
+              onCreated: (handle) => {
+                if (handle.gen === 1) {
+                  handle.safe = false;
+                  handle.onStartTurn = () =>
+                    Effect.sync(() => {
+                      Queue.offerUnsafe(handle.events, {
+                        type: "provider_turn.updated",
+                        driver,
+                        threadId,
+                        providerTurn: makeRunningProviderTurn({
+                          driver,
+                          providerThreadId,
+                          providerTurnId: turn1Id,
+                          attemptId,
+                          status: "running",
+                        }),
+                      });
+                    });
+                  handle.onInterrupt = () =>
+                    Effect.sync(() => {
+                      Queue.offerUnsafe(handle.events, {
+                        type: "turn.terminal",
+                        driver,
+                        providerThreadId,
+                        providerTurnId: turn1Id,
+                        runOrdinal: PositiveInt.make(1),
+                        status: "interrupted",
+                        failure: null,
+                        threadDisposition: "reusable",
+                      });
+                    });
+                } else if (handle.gen === 2) {
+                  const failSeg2Dropped = () =>
+                    Effect.sync(() => {
+                      Queue.offerUnsafe(handle.events, {
+                        type: "provider_turn.updated",
+                        driver,
+                        threadId,
+                        providerTurn: makeRunningProviderTurn({
+                          driver,
+                          providerThreadId,
+                          providerTurnId: turn2Id,
+                          attemptId,
+                          status: "running",
+                        }),
+                      });
+                      Queue.offerUnsafe(handle.events, {
+                        type: "turn.terminal",
+                        driver,
+                        providerThreadId,
+                        providerTurnId: turn2Id,
+                        runOrdinal: PositiveInt.make(1),
+                        failureItemOrdinal: PositiveInt.make(201),
+                        status: "failed",
+                        failure: makeProviderFailure({ class: "usage_limit", retryable: true }),
+                        threadDisposition: "reusable",
+                        promptDropped: true,
+                      });
+                    });
+                  handle.onStartTurn = failSeg2Dropped;
+                  handle.onResumeTurn = failSeg2Dropped;
+                } else if (handle.gen === 3) {
+                  const completeSeg3 = () =>
+                    Effect.sync(() => {
+                      Queue.offerUnsafe(handle.events, {
+                        type: "provider_turn.updated",
+                        driver,
+                        threadId,
+                        providerTurn: makeRunningProviderTurn({
+                          driver,
+                          providerThreadId,
+                          providerTurnId: turn3Id,
+                          attemptId,
+                          status: "running",
+                        }),
+                      });
+                      Queue.offerUnsafe(handle.events, {
+                        type: "turn.terminal",
+                        driver,
+                        providerThreadId,
+                        providerTurnId: turn3Id,
+                        runOrdinal: PositiveInt.make(1),
+                        status: "completed",
+                        failure: null,
+                        threadDisposition: "reusable",
+                      });
+                    });
+                  handle.onStartTurn = completeSeg3;
+                  handle.onResumeTurn = completeSeg3;
+                }
+              },
+            });
+
+            const sessionScope = yield* Scope.make();
+            const proxy = yield* openSessionWithLaunchHookRollover({
+              launchHook: rig.coordinator,
+              sessionScope,
+              providerSessionId,
+              threadId,
+              driver,
+              modelSelection: { instanceId, model: "gpt-test" },
+              cwd: "/tmp/workspace",
+              openInnerSession: factory.openInnerSession,
+              safepointPollMs: 25,
+            });
+            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
+              Effect.forkIn(sessionScope),
+            );
+
+            const pThread = makeProviderThread({
+              driver,
+              instanceId,
+              threadId,
+              providerSessionId,
+              providerThreadId,
+              nativeId: "codex-maint-native-b",
+            });
+            yield* proxy.startTurn(
+              makeTurnInput({
+                driver,
+                instanceId,
+                threadId,
+                providerThread: pThread,
+                runId,
+                attemptId,
+              }),
+            );
+            yield* collectUntilMatch(observed, (list) =>
+              list.some((e) => e.type === "provider_turn.updated" && e.providerTurn.id === turn1Id),
+            );
+
+            const handled = yield* rig.emitRestartDeadline({
+              event: "restart_required",
+              leaseId: "lease-1",
+              leaseEpoch: 1,
+              reason: "deadline_cutoff",
+              deadlineAtMs: yield* Clock.currentTimeMillis,
+            });
+            assert.strictEqual(handled, true);
+
+            yield* collectUntilMatch(observed, (list) =>
+              list.some((e) => e.type === "turn.terminal" && e.status === "completed"),
+            );
+            assert.strictEqual(factory.handles.length, 3);
+            assert.strictEqual(factory.handles[2]!.resumedTurns.length, 0);
+            assert.strictEqual(factory.handles[2]!.startedTurns.length, 1);
+            assert.match(factory.handles[2]!.startedTurns[0]!.message.text, /system maintenance/i);
+            assert.match(factory.handles[2]!.startedTurns[0]!.message.text, /<turn_aborted>/);
+            yield* Scope.close(sessionScope, Exit.void);
+          }
+        }),
+      ),
+  );
+
+  it.effect(
+    "Antigravity suppresses spurious outgoing proxy authentication errors once restart is pending or rollover is active",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const spuriousProxyAuthText =
+            '\n⚠ agent executor error: generating and executing: request failed: Post "https://example.invalid/v1internal:streamGenerateContent?alt=sse": Proxy Authentication Required\n';
+          const normalDiscussionText =
+            "Investigating the 407 Proxy Authentication Required response from the proxy.";
+
+          // Case A: pendingRestart armed while rolloverState is idle (zero-grace mid-tool race).
+          {
+            const driver = ProviderDriverKind.make("antigravity");
+            const instanceId = ProviderInstanceId.make("agy-inst");
+            const providerSessionId = ProviderSessionId.make("psess-agy-407-a");
+            const threadId = ThreadId.make("thread-agy-407-a");
+            const providerThreadId = ProviderThreadId.make("pth-agy-407-a");
+            const runId = RunId.make("run-agy-407-a");
+            const attemptId = RunAttemptId.make("attempt-agy-407-a");
+            const turn1Id = ProviderTurnId.make("pturn-agy-407-1");
+            const turn2Id = ProviderTurnId.make("pturn-agy-407-2");
+
+            const rig = makeFakeCoordinatorRig();
+            const factory = makeFakeInnerFactory({
+              driver,
+              instanceId,
+              providerSessionId,
+              supportsResumeTurn: false,
+              timeline: rig.timeline,
+              onCreated: (handle) => {
+                if (handle.gen === 1) {
+                  handle.safe = false;
+                  handle.onStartTurn = () =>
+                    Effect.sync(() => {
+                      Queue.offerUnsafe(handle.events, {
+                        type: "provider_turn.updated",
+                        driver,
+                        threadId,
+                        providerTurn: makeRunningProviderTurn({
+                          driver,
+                          providerThreadId,
+                          providerTurnId: turn1Id,
+                          attemptId,
+                          status: "running",
+                        }),
+                      });
+                      Queue.offerUnsafe(handle.events, {
+                        type: "turn_item.updated",
+                        driver,
+                        turnItem: {
+                          id: TurnItemId.make("item-agy-cmd-1"),
+                          threadId,
+                          runId,
+                          nodeId: NodeId.make("node-1"),
+                          providerThreadId,
+                          providerTurnId: turn1Id,
+                          nativeItemRef: null,
+                          parentItemId: null,
+                          ordinal: PositiveInt.make(1),
+                          type: "command_execution",
+                          title: "sleep 1",
+                          status: "running",
+                          input: "sleep 1",
+                          output: "",
+                          startedAt: NOW,
+                          completedAt: null,
+                          updatedAt: NOW,
+                        },
+                      });
+                    });
+                  handle.onInterrupt = () =>
+                    Effect.sync(() => {
+                      Queue.offerUnsafe(handle.events, {
+                        type: "turn.terminal",
+                        driver,
+                        providerThreadId,
+                        providerTurnId: turn1Id,
+                        runOrdinal: PositiveInt.make(1),
+                        status: "interrupted",
+                        failure: null,
+                        threadDisposition: "reusable",
+                      });
+                    });
+                } else if (handle.gen === 2) {
+                  handle.onStartTurn = () =>
+                    Effect.sync(() => {
+                      Queue.offerUnsafe(handle.events, {
+                        type: "provider_turn.updated",
+                        driver,
+                        threadId,
+                        providerTurn: makeRunningProviderTurn({
+                          driver,
+                          providerThreadId,
+                          providerTurnId: turn2Id,
+                          attemptId,
+                          status: "running",
+                        }),
+                      });
+                      Queue.offerUnsafe(handle.events, {
+                        type: "message.updated",
+                        driver,
+                        message: {
+                          createdBy: "agent",
+                          creationSource: "provider",
+                          id: MessageId.make("msg-agy-seg2"),
+                          threadId,
+                          runId,
+                          nodeId: NodeId.make("node-2"),
+                          role: "assistant",
+                          text: "Task completed cleanly.",
+                          attachments: [],
+                          streaming: false,
+                          createdAt: NOW,
+                          updatedAt: NOW,
+                        },
+                      });
+                      Queue.offerUnsafe(handle.events, {
+                        type: "turn.terminal",
+                        driver,
+                        providerThreadId,
+                        providerTurnId: turn2Id,
+                        runOrdinal: PositiveInt.make(1),
+                        status: "completed",
+                        failure: null,
+                        threadDisposition: "reusable",
+                      });
+                    });
+                }
+              },
+            });
+
+            const sessionScope = yield* Scope.make();
+            const proxy = yield* openSessionWithLaunchHookRollover({
+              launchHook: rig.coordinator,
+              sessionScope,
+              providerSessionId,
+              threadId,
+              driver,
+              modelSelection: { instanceId, model: "gemini-test" },
+              cwd: "/tmp/workspace",
+              openInnerSession: factory.openInnerSession,
+              safepointPollMs: 50,
+            });
+            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
+              Effect.forkIn(sessionScope),
+            );
+
+            const pThread = makeProviderThread({
+              driver,
+              instanceId,
+              threadId,
+              providerSessionId,
+              providerThreadId,
+              nativeId: "agy-407-native-a",
+            });
+            yield* proxy.startTurn(
+              makeTurnInput({
+                driver,
+                instanceId,
+                threadId,
+                providerThread: pThread,
+                runId,
+                attemptId,
+              }),
+            );
+            yield* collectUntilMatch(observed, (list) =>
+              list.some((e) => e.type === "turn_item.updated" && e.turnItem.status === "running"),
+            );
+
+            yield* rig.emitRestartRequired({
+              event: "restart_required",
+              leaseId: "lease-1",
+              leaseEpoch: 1,
+              reason: "credentials_changed",
+              deadlineAtMs: undefined,
+            });
+
+            // Outgoing process finishes tool and hits revoked proxy before safepoint rollover runs.
+            Queue.offerUnsafe(factory.handles[0]!.events, {
+              type: "message.updated",
+              driver,
+              message: {
+                createdBy: "agent",
+                creationSource: "provider",
+                id: MessageId.make("msg-agy-spurious-407"),
+                threadId,
+                runId,
+                nodeId: NodeId.make("node-spurious"),
+                role: "assistant",
+                text: spuriousProxyAuthText,
+                attachments: [],
+                streaming: false,
+                createdAt: NOW,
+                updatedAt: NOW,
+              },
+            });
+            Queue.offerUnsafe(factory.handles[0]!.events, {
+              type: "turn_item.updated",
+              driver,
+              turnItem: {
+                id: TurnItemId.make("item-agy-spurious-407"),
+                threadId,
+                runId,
+                nodeId: NodeId.make("node-spurious"),
+                providerThreadId,
+                providerTurnId: turn1Id,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: PositiveInt.make(2),
+                type: "assistant_message",
+                title: null,
+                messageId: MessageId.make("msg-agy-spurious-407"),
+                text: spuriousProxyAuthText,
+                streaming: false,
+                status: "completed",
+                startedAt: NOW,
+                completedAt: NOW,
+                updatedAt: NOW,
+              },
+            });
+            Queue.offerUnsafe(factory.handles[0]!.events, {
+              type: "turn_item.updated",
+              driver,
+              turnItem: {
+                id: TurnItemId.make("item-agy-err-407"),
+                threadId,
+                runId,
+                nodeId: NodeId.make("node-err"),
+                providerThreadId,
+                providerTurnId: turn1Id,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: PositiveInt.make(3),
+                type: "error",
+                title: null,
+                failure: makeProviderFailure({
+                  class: "provider_error",
+                  message: "407 Proxy Authentication Required",
+                }),
+                status: "failed",
+                startedAt: NOW,
+                completedAt: NOW,
+                updatedAt: NOW,
+              },
+            });
+            // Ordinary assistant prose mentioning 407 must NOT be suppressed.
+            Queue.offerUnsafe(factory.handles[0]!.events, {
+              type: "message.updated",
+              driver,
+              message: {
+                createdBy: "agent",
+                creationSource: "provider",
+                id: MessageId.make("msg-agy-normal"),
+                threadId,
+                runId,
+                nodeId: NodeId.make("node-normal"),
+                role: "assistant",
+                text: normalDiscussionText,
+                attachments: [],
+                streaming: false,
+                createdAt: NOW,
+                updatedAt: NOW,
+              },
+            });
+
+            factory.handles[0]!.safe = true;
+            Queue.offerUnsafe(factory.handles[0]!.events, {
+              type: "turn_item.updated",
+              driver,
+              turnItem: {
+                id: TurnItemId.make("item-agy-cmd-1"),
+                threadId,
+                runId,
+                nodeId: NodeId.make("node-1"),
+                providerThreadId,
+                providerTurnId: turn1Id,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: PositiveInt.make(1),
+                type: "command_execution",
+                title: "sleep 1",
+                status: "completed",
+                input: "sleep 1",
+                output: "done",
+                exitCode: 0,
+                startedAt: NOW,
+                completedAt: NOW,
+                updatedAt: NOW,
+              },
+            });
+
+            const events = yield* collectUntilMatch(observed, (list) =>
+              list.some((e) => e.type === "turn.terminal" && e.status === "completed"),
+            );
+            assert.isFalse(
+              events.some(
+                (e) =>
+                  e.type === "message.updated" && e.message.text.includes("agent executor error"),
+              ),
+            );
+            assert.isFalse(
+              events.some(
+                (e) =>
+                  e.type === "turn_item.updated" &&
+                  ((e.turnItem.type === "assistant_message" &&
+                    e.turnItem.text.includes("agent executor error")) ||
+                    (e.turnItem.type === "error" &&
+                      e.turnItem.failure.message.includes("Proxy Authentication Required"))),
+              ),
+            );
+            assert.isTrue(
+              events.some(
+                (e) => e.type === "message.updated" && e.message.text === normalDiscussionText,
+              ),
+            );
+            assert.strictEqual(factory.handles.length, 2);
+            yield* Scope.close(sessionScope, Exit.void);
+          }
+
+          // Case B: rollover teardown underway via emitRestartDeadline without prior pendingRestart.
+          {
+            const driver = ProviderDriverKind.make("antigravity");
+            const instanceId = ProviderInstanceId.make("agy-inst");
+            const providerSessionId = ProviderSessionId.make("psess-agy-407-b");
+            const threadId = ThreadId.make("thread-agy-407-b");
+            const providerThreadId = ProviderThreadId.make("pth-agy-407-b");
+            const runId = RunId.make("run-agy-407-b");
+            const attemptId = RunAttemptId.make("attempt-agy-407-b");
+            const turn1Id = ProviderTurnId.make("pturn-agy-407-b1");
+            const turn2Id = ProviderTurnId.make("pturn-agy-407-b2");
+
+            const rig = makeFakeCoordinatorRig();
+            const factory = makeFakeInnerFactory({
+              driver,
+              instanceId,
+              providerSessionId,
+              supportsResumeTurn: false,
+              timeline: rig.timeline,
+              onCreated: (handle) => {
+                if (handle.gen === 1) {
+                  handle.safe = false;
+                  handle.onStartTurn = () =>
+                    Effect.sync(() => {
+                      Queue.offerUnsafe(handle.events, {
+                        type: "provider_turn.updated",
+                        driver,
+                        threadId,
+                        providerTurn: makeRunningProviderTurn({
+                          driver,
+                          providerThreadId,
+                          providerTurnId: turn1Id,
+                          attemptId,
+                          status: "running",
+                        }),
+                      });
+                    });
+                  handle.onInterrupt = () =>
+                    Effect.sync(() => {
+                      Queue.offerUnsafe(handle.events, {
+                        type: "message.updated",
+                        driver,
+                        message: {
+                          createdBy: "agent",
+                          creationSource: "provider",
+                          id: MessageId.make("msg-agy-407-teardown"),
+                          threadId,
+                          runId,
+                          nodeId: NodeId.make("node-td"),
+                          role: "assistant",
+                          text: spuriousProxyAuthText,
+                          attachments: [],
+                          streaming: false,
+                          createdAt: NOW,
+                          updatedAt: NOW,
+                        },
+                      });
+                      Queue.offerUnsafe(handle.events, {
+                        type: "turn_item.updated",
+                        driver,
+                        turnItem: {
+                          id: TurnItemId.make("item-agy-407-teardown"),
+                          threadId,
+                          runId,
+                          nodeId: NodeId.make("node-td"),
+                          providerThreadId,
+                          providerTurnId: turn1Id,
+                          nativeItemRef: null,
+                          parentItemId: null,
+                          ordinal: PositiveInt.make(2),
+                          type: "assistant_message",
+                          title: null,
+                          messageId: MessageId.make("msg-agy-407-teardown"),
+                          text: spuriousProxyAuthText,
+                          streaming: false,
+                          status: "completed",
+                          startedAt: NOW,
+                          completedAt: NOW,
+                          updatedAt: NOW,
+                        },
+                      });
+                      Queue.offerUnsafe(handle.events, {
+                        type: "turn.terminal",
+                        driver,
+                        providerThreadId,
+                        providerTurnId: turn1Id,
+                        runOrdinal: PositiveInt.make(1),
+                        status: "interrupted",
+                        failure: null,
+                        threadDisposition: "reusable",
+                      });
+                    });
+                } else if (handle.gen === 2) {
+                  handle.onStartTurn = () =>
+                    Effect.sync(() => {
+                      Queue.offerUnsafe(handle.events, {
+                        type: "provider_turn.updated",
+                        driver,
+                        threadId,
+                        providerTurn: makeRunningProviderTurn({
+                          driver,
+                          providerThreadId,
+                          providerTurnId: turn2Id,
+                          attemptId,
+                          status: "running",
+                        }),
+                      });
+                      Queue.offerUnsafe(handle.events, {
+                        type: "turn.terminal",
+                        driver,
+                        providerThreadId,
+                        providerTurnId: turn2Id,
+                        runOrdinal: PositiveInt.make(1),
+                        status: "completed",
+                        failure: null,
+                        threadDisposition: "reusable",
+                      });
+                    });
+                }
+              },
+            });
+
+            const sessionScope = yield* Scope.make();
+            const proxy = yield* openSessionWithLaunchHookRollover({
+              launchHook: rig.coordinator,
+              sessionScope,
+              providerSessionId,
+              threadId,
+              driver,
+              modelSelection: { instanceId, model: "gemini-test" },
+              cwd: "/tmp/workspace",
+              openInnerSession: factory.openInnerSession,
+            });
+            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
+              Effect.forkIn(sessionScope),
+            );
+
+            const pThread = makeProviderThread({
+              driver,
+              instanceId,
+              threadId,
+              providerSessionId,
+              providerThreadId,
+              nativeId: "agy-407-native-b",
+            });
+            yield* proxy.startTurn(
+              makeTurnInput({
+                driver,
+                instanceId,
+                threadId,
+                providerThread: pThread,
+                runId,
+                attemptId,
+              }),
+            );
+            yield* collectUntilMatch(observed, (list) =>
+              list.some((e) => e.type === "provider_turn.updated" && e.providerTurn.id === turn1Id),
+            );
+
+            const handled = yield* rig.emitRestartDeadline({
+              event: "restart_required",
+              leaseId: "lease-1",
+              leaseEpoch: 1,
+              reason: "deadline_cutoff",
+              deadlineAtMs: yield* Clock.currentTimeMillis,
+            });
+            assert.strictEqual(handled, true);
+
+            const events = yield* collectUntilMatch(observed, (list) =>
+              list.some((e) => e.type === "turn.terminal" && e.status === "completed"),
+            );
+            assert.isFalse(
+              events.some(
+                (e) =>
+                  e.type === "message.updated" && e.message.text.includes("agent executor error"),
+              ),
+            );
+            assert.isFalse(
+              events.some(
+                (e) =>
+                  e.type === "turn_item.updated" &&
+                  e.turnItem.type === "assistant_message" &&
+                  e.turnItem.text.includes("agent executor error"),
+              ),
+            );
+            yield* Scope.close(sessionScope, Exit.void);
+          }
+
+          // Case C: normal session with no pending restart or rollover still forwards genuine errors.
+          {
+            const driver = ProviderDriverKind.make("antigravity");
+            const instanceId = ProviderInstanceId.make("agy-inst");
+            const providerSessionId = ProviderSessionId.make("psess-agy-407-c");
+            const threadId = ThreadId.make("thread-agy-407-c");
+            const providerThreadId = ProviderThreadId.make("pth-agy-407-c");
+            const runId = RunId.make("run-agy-407-c");
+            const attemptId = RunAttemptId.make("attempt-agy-407-c");
+            const turn1Id = ProviderTurnId.make("pturn-agy-407-c1");
+
+            const rig = makeFakeCoordinatorRig();
+            const factory = makeFakeInnerFactory({
+              driver,
+              instanceId,
+              providerSessionId,
+              supportsResumeTurn: false,
+              timeline: rig.timeline,
+              onCreated: (handle) => {
+                handle.onStartTurn = () =>
+                  Effect.sync(() => {
+                    Queue.offerUnsafe(handle.events, {
+                      type: "provider_turn.updated",
+                      driver,
+                      threadId,
+                      providerTurn: makeRunningProviderTurn({
+                        driver,
+                        providerThreadId,
+                        providerTurnId: turn1Id,
+                        attemptId,
+                        status: "running",
+                      }),
+                    });
+                    Queue.offerUnsafe(handle.events, {
+                      type: "message.updated",
+                      driver,
+                      message: {
+                        createdBy: "agent",
+                        creationSource: "provider",
+                        id: MessageId.make("msg-agy-genuine-407"),
+                        threadId,
+                        runId,
+                        nodeId: NodeId.make("node-gen"),
+                        role: "assistant",
+                        text: spuriousProxyAuthText,
+                        attachments: [],
+                        streaming: false,
+                        createdAt: NOW,
+                        updatedAt: NOW,
+                      },
+                    });
+                    Queue.offerUnsafe(handle.events, {
+                      type: "turn.terminal",
+                      driver,
+                      providerThreadId,
+                      providerTurnId: turn1Id,
+                      runOrdinal: PositiveInt.make(1),
+                      status: "completed",
+                      failure: null,
+                      threadDisposition: "reusable",
+                    });
+                  });
+              },
+            });
+
+            const sessionScope = yield* Scope.make();
+            const proxy = yield* openSessionWithLaunchHookRollover({
+              launchHook: rig.coordinator,
+              sessionScope,
+              providerSessionId,
+              threadId,
+              driver,
+              modelSelection: { instanceId, model: "gemini-test" },
+              cwd: "/tmp/workspace",
+              openInnerSession: factory.openInnerSession,
+            });
+            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
+              Effect.forkIn(sessionScope),
+            );
+
+            const pThread = makeProviderThread({
+              driver,
+              instanceId,
+              threadId,
+              providerSessionId,
+              providerThreadId,
+              nativeId: "agy-407-native-c",
+            });
+            yield* proxy.startTurn(
+              makeTurnInput({
+                driver,
+                instanceId,
+                threadId,
+                providerThread: pThread,
+                runId,
+                attemptId,
+              }),
+            );
+            const events = yield* collectUntilMatch(observed, (list) =>
+              list.some((e) => e.type === "turn.terminal" && e.status === "completed"),
+            );
+            assert.isTrue(
+              events.some(
+                (e) => e.type === "message.updated" && e.message.text === spuriousProxyAuthText,
+              ),
+            );
+            yield* Scope.close(sessionScope, Exit.void);
+          }
+        }),
+      ),
+  );
+
+  it.effect(
+    "defers graceful rollover while assistant_message or reasoning is streaming during a future deadline window, then rotates on finish or deadline",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          // Case A: streaming assistant_message defers rollover during grace window and rotates immediately on completion.
+          {
+            const driver = ProviderDriverKind.make("claudeAgent");
+            const instanceId = ProviderInstanceId.make("claude-inst");
+            const providerSessionId = ProviderSessionId.make("psess-grace-msg");
+            const threadId = ThreadId.make("thread-grace-msg");
+            const providerThreadId = ProviderThreadId.make("pth-grace-msg");
+            const runId = RunId.make("run-grace-msg");
+            const attemptId = RunAttemptId.make("attempt-grace-msg");
+            const turn1Id = ProviderTurnId.make("pturn-grace-msg-1");
+            const turn2Id = ProviderTurnId.make("pturn-grace-msg-2");
+
+            const rig = makeFakeCoordinatorRig();
+            const factory = makeFakeInnerFactory({
+              driver,
+              instanceId,
+              providerSessionId,
+              supportsResumeTurn: true,
+              timeline: rig.timeline,
+              onCreated: (handle) => {
+                if (handle.gen === 1) {
+                  handle.onStartTurn = () =>
+                    Effect.sync(() => {
+                      Queue.offerUnsafe(handle.events, {
+                        type: "provider_turn.updated",
+                        driver,
+                        threadId,
+                        providerTurn: makeRunningProviderTurn({
+                          driver,
+                          providerThreadId,
+                          providerTurnId: turn1Id,
+                          attemptId,
+                          status: "running",
+                        }),
+                      });
+                      Queue.offerUnsafe(handle.events, {
+                        type: "turn_item.updated",
+                        driver,
+                        turnItem: {
+                          id: TurnItemId.make("item-stream-msg-1"),
+                          threadId,
+                          runId,
+                          nodeId: NodeId.make("node-1"),
+                          providerThreadId,
+                          providerTurnId: turn1Id,
+                          nativeItemRef: null,
+                          parentItemId: null,
+                          ordinal: PositiveInt.make(1),
+                          type: "assistant_message",
+                          title: null,
+                          messageId: MessageId.make("msg-stream-1"),
+                          text: "Streaming reply in progress...",
+                          streaming: true,
+                          status: "running",
+                          startedAt: NOW,
+                          completedAt: null,
+                          updatedAt: NOW,
+                        },
+                      });
+                    });
+                  handle.onInterrupt = () =>
+                    Effect.sync(() => {
+                      Queue.offerUnsafe(handle.events, {
+                        type: "turn.terminal",
+                        driver,
+                        providerThreadId,
+                        providerTurnId: turn1Id,
+                        runOrdinal: PositiveInt.make(1),
+                        status: "interrupted",
+                        failure: null,
+                        threadDisposition: "reusable",
+                      });
+                    });
+                } else if (handle.gen === 2) {
+                  handle.onResumeTurn = () =>
+                    Effect.sync(() => {
+                      Queue.offerUnsafe(handle.events, {
+                        type: "provider_turn.updated",
+                        driver,
+                        threadId,
+                        providerTurn: makeRunningProviderTurn({
+                          driver,
+                          providerThreadId,
+                          providerTurnId: turn2Id,
+                          attemptId,
+                          status: "running",
+                        }),
+                      });
+                      Queue.offerUnsafe(handle.events, {
+                        type: "turn.terminal",
+                        driver,
+                        providerThreadId,
+                        providerTurnId: turn2Id,
+                        runOrdinal: PositiveInt.make(1),
+                        status: "completed",
+                        failure: null,
+                        threadDisposition: "reusable",
+                      });
+                    });
+                }
+              },
+            });
+
+            const sessionScope = yield* Scope.make();
+            const proxy = yield* openSessionWithLaunchHookRollover({
+              launchHook: rig.coordinator,
+              sessionScope,
+              providerSessionId,
+              threadId,
+              driver,
+              modelSelection: { instanceId, model: "claude-sonnet" },
+              cwd: "/tmp/workspace",
+              openInnerSession: factory.openInnerSession,
+              safepointPollMs: 60_000,
+            });
+            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
+              Effect.forkIn(sessionScope),
+            );
+
+            const pThread = makeProviderThread({
+              driver,
+              instanceId,
+              threadId,
+              providerSessionId,
+              providerThreadId,
+              nativeId: "claude-grace-msg-native",
+            });
+            yield* proxy.startTurn(
+              makeTurnInput({
+                driver,
+                instanceId,
+                threadId,
+                providerThread: pThread,
+                runId,
+                attemptId,
+              }),
+            );
+            yield* collectUntilMatch(observed, (list) =>
+              list.some(
+                (e) =>
+                  e.type === "turn_item.updated" &&
+                  e.turnItem.type === "assistant_message" &&
+                  e.turnItem.streaming,
+              ),
+            );
+
+            yield* rig.emitRestartRequired({
+              event: "restart_required",
+              leaseId: "lease-1",
+              leaseEpoch: 1,
+              reason: "pool_rebalance",
+              deadlineAtMs: (yield* Clock.currentTimeMillis) + 300_000,
+            });
+            for (let i = 0; i < 10; i += 1) {
+              yield* Effect.yieldNow;
+            }
+            yield* TestClock.adjust(Duration.millis(120));
+            for (let i = 0; i < 10; i += 1) {
+              yield* Effect.yieldNow;
+            }
+            assert.strictEqual(factory.handles.length, 1);
+            assert.strictEqual(factory.handles[0]!.interruptedTurns.length, 0);
+
+            // Completing the streaming reply immediately wakes safepoint watcher without waiting for safepointPollMs.
+            Queue.offerUnsafe(factory.handles[0]!.events, {
+              type: "turn_item.updated",
+              driver,
+              turnItem: {
+                id: TurnItemId.make("item-stream-msg-1"),
+                threadId,
+                runId,
+                nodeId: NodeId.make("node-1"),
+                providerThreadId,
+                providerTurnId: turn1Id,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: PositiveInt.make(1),
+                type: "assistant_message",
+                title: null,
+                messageId: MessageId.make("msg-stream-1"),
+                text: "Streaming reply finished.",
+                streaming: false,
+                status: "completed",
+                startedAt: NOW,
+                completedAt: NOW,
+                updatedAt: NOW,
+              },
+            });
+
+            yield* collectUntilMatch(observed, (list) =>
+              list.some((e) => e.type === "turn.terminal" && e.status === "completed"),
+            );
+            assert.strictEqual(factory.handles.length, 2);
+            yield* Scope.close(sessionScope, Exit.void);
+          }
+
+          // Case B: streaming reasoning defers rollover during grace window and still forces rotation at deadline.
+          {
+            const driver = ProviderDriverKind.make("claudeAgent");
+            const instanceId = ProviderInstanceId.make("claude-inst");
+            const providerSessionId = ProviderSessionId.make("psess-grace-reason");
+            const threadId = ThreadId.make("thread-grace-reason");
+            const providerThreadId = ProviderThreadId.make("pth-grace-reason");
+            const runId = RunId.make("run-grace-reason");
+            const attemptId = RunAttemptId.make("attempt-grace-reason");
+            const turn1Id = ProviderTurnId.make("pturn-grace-reason-1");
+            const turn2Id = ProviderTurnId.make("pturn-grace-reason-2");
+
+            const rig = makeFakeCoordinatorRig();
+            const factory = makeFakeInnerFactory({
+              driver,
+              instanceId,
+              providerSessionId,
+              supportsResumeTurn: true,
+              timeline: rig.timeline,
+              onCreated: (handle) => {
+                if (handle.gen === 1) {
+                  handle.onStartTurn = () =>
+                    Effect.sync(() => {
+                      Queue.offerUnsafe(handle.events, {
+                        type: "provider_turn.updated",
+                        driver,
+                        threadId,
+                        providerTurn: makeRunningProviderTurn({
+                          driver,
+                          providerThreadId,
+                          providerTurnId: turn1Id,
+                          attemptId,
+                          status: "running",
+                        }),
+                      });
+                      Queue.offerUnsafe(handle.events, {
+                        type: "turn_item.updated",
+                        driver,
+                        turnItem: {
+                          id: TurnItemId.make("item-stream-reason-1"),
+                          threadId,
+                          runId,
+                          nodeId: NodeId.make("node-1"),
+                          providerThreadId,
+                          providerTurnId: turn1Id,
+                          nativeItemRef: null,
+                          parentItemId: null,
+                          ordinal: PositiveInt.make(1),
+                          type: "reasoning",
+                          title: "Thinking",
+                          text: "Analyzing step...",
+                          streaming: true,
+                          status: "running",
+                          startedAt: NOW,
+                          completedAt: null,
+                          updatedAt: NOW,
+                        },
+                      });
+                    });
+                  handle.onInterrupt = () =>
+                    Effect.sync(() => {
+                      Queue.offerUnsafe(handle.events, {
+                        type: "turn.terminal",
+                        driver,
+                        providerThreadId,
+                        providerTurnId: turn1Id,
+                        runOrdinal: PositiveInt.make(1),
+                        status: "interrupted",
+                        failure: null,
+                        threadDisposition: "reusable",
+                      });
+                    });
+                } else if (handle.gen === 2) {
+                  handle.onResumeTurn = () =>
+                    Effect.sync(() => {
+                      Queue.offerUnsafe(handle.events, {
+                        type: "provider_turn.updated",
+                        driver,
+                        threadId,
+                        providerTurn: makeRunningProviderTurn({
+                          driver,
+                          providerThreadId,
+                          providerTurnId: turn2Id,
+                          attemptId,
+                          status: "running",
+                        }),
+                      });
+                      Queue.offerUnsafe(handle.events, {
+                        type: "turn.terminal",
+                        driver,
+                        providerThreadId,
+                        providerTurnId: turn2Id,
+                        runOrdinal: PositiveInt.make(1),
+                        status: "completed",
+                        failure: null,
+                        threadDisposition: "reusable",
+                      });
+                    });
+                }
+              },
+            });
+
+            const sessionScope = yield* Scope.make();
+            const proxy = yield* openSessionWithLaunchHookRollover({
+              launchHook: rig.coordinator,
+              sessionScope,
+              providerSessionId,
+              threadId,
+              driver,
+              modelSelection: { instanceId, model: "claude-sonnet" },
+              cwd: "/tmp/workspace",
+              openInnerSession: factory.openInnerSession,
+              safepointPollMs: 50,
+            });
+            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
+              Effect.forkIn(sessionScope),
+            );
+
+            const pThread = makeProviderThread({
+              driver,
+              instanceId,
+              threadId,
+              providerSessionId,
+              providerThreadId,
+              nativeId: "claude-grace-reason-native",
+            });
+            yield* proxy.startTurn(
+              makeTurnInput({
+                driver,
+                instanceId,
+                threadId,
+                providerThread: pThread,
+                runId,
+                attemptId,
+              }),
+            );
+            yield* collectUntilMatch(observed, (list) =>
+              list.some(
+                (e) =>
+                  e.type === "turn_item.updated" &&
+                  e.turnItem.type === "reasoning" &&
+                  e.turnItem.streaming,
+              ),
+            );
+
+            const deadlineAtMs = (yield* Clock.currentTimeMillis) + 300_000;
+            yield* rig.emitRestartRequired({
+              event: "restart_required",
+              leaseId: "lease-1",
+              leaseEpoch: 1,
+              reason: "pool_rebalance",
+              deadlineAtMs,
+            });
+            for (let i = 0; i < 10; i += 1) {
+              yield* Effect.yieldNow;
+            }
+            yield* TestClock.adjust(Duration.millis(120));
+            for (let i = 0; i < 10; i += 1) {
+              yield* Effect.yieldNow;
+            }
+            assert.strictEqual(factory.handles.length, 1);
+            assert.strictEqual(factory.handles[0]!.interruptedTurns.length, 0);
+
+            const handled = yield* rig.emitRestartDeadline({
+              event: "restart_required",
+              leaseId: "lease-1",
+              leaseEpoch: 1,
+              reason: "pool_rebalance",
+              deadlineAtMs,
+            });
+            assert.strictEqual(handled, true);
+
+            yield* collectUntilMatch(observed, (list) =>
+              list.some((e) => e.type === "turn.terminal" && e.status === "completed"),
+            );
+            assert.strictEqual(factory.handles.length, 2);
+            yield* Scope.close(sessionScope, Exit.void);
+          }
+
+          // Case C: with no future deadline (deadlineAtMs: undefined), streaming assistant_message does not block rollover.
+          {
+            const driver = ProviderDriverKind.make("claudeAgent");
+            const instanceId = ProviderInstanceId.make("claude-inst");
+            const providerSessionId = ProviderSessionId.make("psess-nograce-msg");
+            const threadId = ThreadId.make("thread-nograce-msg");
+            const providerThreadId = ProviderThreadId.make("pth-nograce-msg");
+            const runId = RunId.make("run-nograce-msg");
+            const attemptId = RunAttemptId.make("attempt-nograce-msg");
+            const turn1Id = ProviderTurnId.make("pturn-nograce-msg-1");
+            const turn2Id = ProviderTurnId.make("pturn-nograce-msg-2");
+
+            const rig = makeFakeCoordinatorRig();
+            const factory = makeFakeInnerFactory({
+              driver,
+              instanceId,
+              providerSessionId,
+              supportsResumeTurn: true,
+              timeline: rig.timeline,
+              onCreated: (handle) => {
+                if (handle.gen === 1) {
+                  handle.onStartTurn = () =>
+                    Effect.sync(() => {
+                      Queue.offerUnsafe(handle.events, {
+                        type: "provider_turn.updated",
+                        driver,
+                        threadId,
+                        providerTurn: makeRunningProviderTurn({
+                          driver,
+                          providerThreadId,
+                          providerTurnId: turn1Id,
+                          attemptId,
+                          status: "running",
+                        }),
+                      });
+                      Queue.offerUnsafe(handle.events, {
+                        type: "turn_item.updated",
+                        driver,
+                        turnItem: {
+                          id: TurnItemId.make("item-nograce-msg-1"),
+                          threadId,
+                          runId,
+                          nodeId: NodeId.make("node-1"),
+                          providerThreadId,
+                          providerTurnId: turn1Id,
+                          nativeItemRef: null,
+                          parentItemId: null,
+                          ordinal: PositiveInt.make(1),
+                          type: "assistant_message",
+                          title: null,
+                          messageId: MessageId.make("msg-nograce-1"),
+                          text: "Partial streaming output...",
+                          streaming: true,
+                          status: "running",
+                          startedAt: NOW,
+                          completedAt: null,
+                          updatedAt: NOW,
+                        },
+                      });
+                    });
+                  handle.onInterrupt = () =>
+                    Effect.sync(() => {
+                      Queue.offerUnsafe(handle.events, {
+                        type: "turn.terminal",
+                        driver,
+                        providerThreadId,
+                        providerTurnId: turn1Id,
+                        runOrdinal: PositiveInt.make(1),
+                        status: "interrupted",
+                        failure: null,
+                        threadDisposition: "reusable",
+                      });
+                    });
+                } else if (handle.gen === 2) {
+                  handle.onResumeTurn = () =>
+                    Effect.sync(() => {
+                      Queue.offerUnsafe(handle.events, {
+                        type: "provider_turn.updated",
+                        driver,
+                        threadId,
+                        providerTurn: makeRunningProviderTurn({
+                          driver,
+                          providerThreadId,
+                          providerTurnId: turn2Id,
+                          attemptId,
+                          status: "running",
+                        }),
+                      });
+                      Queue.offerUnsafe(handle.events, {
+                        type: "turn.terminal",
+                        driver,
+                        providerThreadId,
+                        providerTurnId: turn2Id,
+                        runOrdinal: PositiveInt.make(1),
+                        status: "completed",
+                        failure: null,
+                        threadDisposition: "reusable",
+                      });
+                    });
+                }
+              },
+            });
+
+            const sessionScope = yield* Scope.make();
+            const proxy = yield* openSessionWithLaunchHookRollover({
+              launchHook: rig.coordinator,
+              sessionScope,
+              providerSessionId,
+              threadId,
+              driver,
+              modelSelection: { instanceId, model: "claude-sonnet" },
+              cwd: "/tmp/workspace",
+              openInnerSession: factory.openInnerSession,
+              safepointPollMs: 50,
+            });
+            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
+              Effect.forkIn(sessionScope),
+            );
+
+            const pThread = makeProviderThread({
+              driver,
+              instanceId,
+              threadId,
+              providerSessionId,
+              providerThreadId,
+              nativeId: "claude-nograce-msg-native",
+            });
+            yield* proxy.startTurn(
+              makeTurnInput({
+                driver,
+                instanceId,
+                threadId,
+                providerThread: pThread,
+                runId,
+                attemptId,
+              }),
+            );
+            yield* collectUntilMatch(observed, (list) =>
+              list.some(
+                (e) =>
+                  e.type === "turn_item.updated" &&
+                  e.turnItem.type === "assistant_message" &&
+                  e.turnItem.streaming,
+              ),
+            );
+
+            yield* rig.emitRestartRequired({
+              event: "restart_required",
+              leaseId: "lease-1",
+              leaseEpoch: 1,
+              reason: "emergency_revocation",
+              deadlineAtMs: undefined,
+            });
+
+            yield* collectUntilMatch(observed, (list) =>
+              list.some((e) => e.type === "turn.terminal" && e.status === "completed"),
+            );
+            assert.strictEqual(factory.handles.length, 2);
+            yield* Scope.close(sessionScope, Exit.void);
+          }
+        }),
+      ),
+  );
 });
