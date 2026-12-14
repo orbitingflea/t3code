@@ -1,9 +1,11 @@
-import type {
-  EnvironmentId,
-  ThreadId,
-  TreeChatNode,
-  TreeChatReactionEmoji,
-  TreeNodeId,
+import {
+  getTreeNodeUpdatedSeq,
+  isTreeNodeVisible,
+  type EnvironmentId,
+  type ThreadId,
+  type TreeChatNode,
+  type TreeChatReactionEmoji,
+  type TreeNodeId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
@@ -16,7 +18,22 @@ export interface TreeChatSeenState {
   readonly seenSeqByThread: Readonly<Record<string, number>>;
 }
 
-type TreeChatUnreadNode = Pick<TreeChatNode, "role" | "seq" | "reactions">;
+type TreeChatUnreadNode = Pick<
+  TreeChatNode,
+  "role" | "seq" | "updatedSeq" | "reactions" | "consolidatedById"
+>;
+
+function isNodeUnreadAtSeenSeq(
+  node: Pick<TreeChatNode, "role" | "seq" | "updatedSeq" | "consolidatedById">,
+  seenSeq: number,
+): boolean {
+  if (!isTreeNodeVisible(node)) return false;
+  const updatedSeq = getTreeNodeUpdatedSeq(node);
+  if (node.role === "assistant") {
+    return updatedSeq > seenSeq;
+  }
+  return updatedSeq > node.seq && updatedSeq > seenSeq;
+}
 
 const EMPTY_TREE_CHAT_SEEN_STATE: TreeChatSeenState = {
   seenSeqByThread: {},
@@ -53,26 +70,26 @@ export function hasUnreadTreeChatNodes(
   const seenSeq = initialized ? (seen.seenSeqByThread[threadId] ?? 0) : Number.POSITIVE_INFINITY;
   return nodes.some(
     (node) =>
-      isTreeNodePinnedUnread(node) ||
-      (initialized && node.role === "assistant" && node.seq > seenSeq),
+      isTreeNodeVisible(node) &&
+      (isTreeNodePinnedUnread(node) || (initialized && isNodeUnreadAtSeenSeq(node, seenSeq))),
   );
 }
 
 const EMPTY_NODE_IDS: ReadonlySet<TreeNodeId> = new Set();
 
 const pinnedUnreadIdsByNodesCache = new WeakMap<
-  ReadonlyArray<Pick<TreeChatNode, "id" | "reactions">>,
+  ReadonlyArray<Pick<TreeChatNode, "id" | "reactions" | "consolidatedById">>,
   ReadonlySet<TreeNodeId>
 >();
 
 export function getPinnedUnreadNodeIds(
-  nodes: ReadonlyArray<Pick<TreeChatNode, "id" | "reactions">>,
+  nodes: ReadonlyArray<Pick<TreeChatNode, "id" | "reactions" | "consolidatedById">>,
 ): ReadonlySet<TreeNodeId> {
   const cached = pinnedUnreadIdsByNodesCache.get(nodes);
   if (cached !== undefined) return cached;
   let pinned: Set<TreeNodeId> | null = null;
   for (const node of nodes) {
-    if (isTreeNodePinnedUnread(node)) {
+    if (isTreeNodeVisible(node) && isTreeNodePinnedUnread(node)) {
       pinned ??= new Set();
       pinned.add(node.id);
     }
@@ -88,14 +105,16 @@ interface CachedUnseenEntry {
 }
 
 const unseenIdsByNodesCache = new WeakMap<
-  ReadonlyArray<Pick<TreeChatNode, "id" | "role" | "seq">>,
+  ReadonlyArray<Pick<TreeChatNode, "id" | "role" | "seq" | "updatedSeq" | "consolidatedById">>,
   CachedUnseenEntry
 >();
 
 export function getUnseenAssistantNodeIds(
   seen: TreeChatSeenState,
   threadId: ThreadId,
-  nodes: ReadonlyArray<Pick<TreeChatNode, "id" | "role" | "seq">>,
+  nodes: ReadonlyArray<
+    Pick<TreeChatNode, "id" | "role" | "seq" | "updatedSeq" | "consolidatedById">
+  >,
 ): ReadonlySet<TreeNodeId> {
   if (!isTreeChatThreadInitialized(seen, threadId)) return EMPTY_NODE_IDS;
   const seenSeq = seen.seenSeqByThread[threadId] ?? 0;
@@ -105,7 +124,7 @@ export function getUnseenAssistantNodeIds(
   }
   let unseen: Set<TreeNodeId> | null = null;
   for (const node of nodes) {
-    if (node.role === "assistant" && node.seq > seenSeq) {
+    if (isNodeUnreadAtSeenSeq(node, seenSeq)) {
       unseen ??= new Set();
       unseen.add(node.id);
     }
@@ -168,7 +187,9 @@ export function isTreeCardVisibleInViewport(input: {
   const screenBottom = (input.y + input.height) * input.zoom + input.cameraY;
   const visibleWidth = Math.min(screenRight, input.viewportWidth) - Math.max(screenLeft, 0);
   const visibleHeight = Math.min(screenBottom, input.viewportHeight) - Math.max(screenTop, 0);
-  return visibleWidth > 16 && visibleHeight > 16;
+  const minVisibleWidth = Math.min(16, Math.max(0, (screenRight - screenLeft) * 0.5));
+  const minVisibleHeight = Math.min(16, Math.max(0, (screenBottom - screenTop) * 0.5));
+  return visibleWidth > minVisibleWidth && visibleHeight > minVisibleHeight;
 }
 
 export function hasOffscreenTreeNodes(input: {

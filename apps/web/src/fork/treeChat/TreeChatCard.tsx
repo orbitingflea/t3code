@@ -1,10 +1,11 @@
-import type {
-  ProviderDriverKind,
-  ScopedThreadRef,
-  TreeChatDoneOverride,
-  TreeChatNode,
-  TreeChatReactionEmoji,
-  TreeNodeId,
+import {
+  getTreeNodeConsolidatedFromIds,
+  type ProviderDriverKind,
+  type ScopedThreadRef,
+  type TreeChatDoneOverride,
+  type TreeChatNode,
+  type TreeChatReactionEmoji,
+  type TreeNodeId,
 } from "@t3tools/contracts";
 import {
   BotIcon,
@@ -578,6 +579,7 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
   };
 
   const isUser = node.role === "user";
+  const consolidatedCount = getTreeNodeConsolidatedFromIds(node).length;
   const enteringTransform = entering
     ? spawning && props.spawnOrigin
       ? `translate3d(${props.spawnOrigin.x - props.x}px, ${props.spawnOrigin.y - props.y}px, 0) scale(0.96)`
@@ -596,6 +598,8 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
       data-node-id={node.id}
       data-node-role={node.role}
       data-rich-kind={richKind}
+      data-consolidated={consolidatedCount > 0 ? "true" : "false"}
+      data-consolidated-count={consolidatedCount > 0 ? consolidatedCount : undefined}
       data-focused={focused ? "true" : "false"}
       data-expanded={focused ? "true" : "false"}
       data-clamped={clamped ? "true" : "false"}

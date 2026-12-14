@@ -5,9 +5,7 @@ import type {
   TreeNodeId,
 } from "./treeChat.ts";
 
-export const TREE_CHAT_CONFIRM_REACTION_EMOJIS = ["👍", "👌", "✅"] as const;
-
-const CONFIRM_SET: ReadonlySet<TreeChatReactionEmoji> = new Set(TREE_CHAT_CONFIRM_REACTION_EMOJIS);
+const CONFIRM_SET: ReadonlySet<TreeChatReactionEmoji> = new Set(["👍", "👌", "✅"]);
 
 export interface TreeChatNodeDoneState {
   readonly autoDone: boolean;
@@ -21,6 +19,9 @@ export interface OrderedTreeChatBranch {
   readonly children: ReadonlyArray<OrderedTreeChatBranch>;
 }
 
+export const getTreeNodeUpdatedSeq = (n: Pick<TreeChatNode, "seq" | "updatedSeq">): number =>
+  n.updatedSeq !== undefined && n.updatedSeq > n.seq ? n.updatedSeq : n.seq;
+
 export const getTreeNodeConsolidatedFromIds = (
   n: Pick<TreeChatNode, "consolidatedFromIds">,
 ): ReadonlyArray<TreeNodeId> => n.consolidatedFromIds ?? [];
@@ -33,7 +34,7 @@ export const isTreeNodeConsolidatedSummary = (
   n: Pick<TreeChatNode, "consolidatedFromIds">,
 ): boolean => (n.consolidatedFromIds?.length ?? 0) > 0;
 
-const isTreeNodeVisible = (n: Pick<TreeChatNode, "consolidatedById">): boolean =>
+export const isTreeNodeVisible = (n: Pick<TreeChatNode, "consolidatedById">): boolean =>
   (n.consolidatedById ?? null) === null;
 
 const pushMap = <K, V>(m: Map<K, Array<V>>, k: K, v: V) => {
@@ -159,6 +160,25 @@ export function collectExclusiveSubtreeIds(
     }
   }
   return [rootId, ...sorted.filter((n) => n.id !== rootId && included.has(n.id)).map((n) => n.id)];
+}
+
+export function collectSubtreeReachableIds(
+  nodes: ReadonlyArray<Pick<TreeChatNode, "id" | "parents">>,
+  rootId: TreeNodeId,
+): ReadonlyArray<TreeNodeId> {
+  const { idSet, children } = buildChildGraph(nodes);
+  if (!idSet.has(rootId)) return [];
+  const seen = new Set<TreeNodeId>([rootId]);
+  const out: Array<TreeNodeId> = [rootId];
+  for (let i = 0; i < out.length; i += 1) {
+    for (const cid of children.get(out[i]!) ?? []) {
+      if (!seen.has(cid)) {
+        seen.add(cid);
+        out.push(cid);
+      }
+    }
+  }
+  return out;
 }
 
 export function computeTreeChatDoneStateMap(

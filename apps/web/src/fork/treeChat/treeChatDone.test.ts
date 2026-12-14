@@ -9,6 +9,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   computeNextManualDoneOverride,
+  computeTargetManualDoneOverride,
   computeTreeChatDoneState,
   formatDoneToggleLabel,
   getTreeChatNodeDoneState,
@@ -196,5 +197,26 @@ describe("treeChatDone auto-derivation and manual override locking", () => {
     expect(computeSkeletonMix(0.275)).toBeCloseTo(0.5, 4);
     expect(computeSkeletonMix(TREE_CHAT_SKELETON_END_ZOOM)).toBe(0);
     expect(computeSkeletonMix(0.05)).toBe(0);
+  });
+
+  it("computes target manual overrides for subtree batch updates while unlocking matches with autoDone", () => {
+    expect(
+      computeTargetManualDoneOverride({ autoDone: false, done: false, manualOverride: null }, true),
+    ).toBe("done");
+    expect(
+      computeTargetManualDoneOverride(
+        { autoDone: true, done: false, manualOverride: "undone" },
+        true,
+      ),
+    ).toBeNull();
+    expect(
+      computeTargetManualDoneOverride({ autoDone: true, done: true, manualOverride: null }, false),
+    ).toBe("undone");
+    expect(
+      computeTargetManualDoneOverride(
+        { autoDone: false, done: true, manualOverride: "done" },
+        false,
+      ),
+    ).toBeNull();
   });
 });
