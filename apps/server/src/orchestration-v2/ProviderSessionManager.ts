@@ -74,6 +74,7 @@ import {
 import { readLoginShellVariables } from "../os-jank.ts";
 import * as ServerConfig from "../config.ts";
 import { LaunchHookSessionContext } from "../fork/launchHook/launchHook.ts";
+import { sleepDynamicIdleTimeout } from "../fork/acpIdleReaping/acpIdleTimeout.ts";
 import { openSessionWithLaunchHookRollover } from "../fork/launchHook/launchHookSessionProxy.ts";
 import { makeLaunchHookCoordinator } from "../fork/launchHook/launchHookWatch.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -737,57 +738,37 @@ export const layerWithOptions = (
         const loaded = entry.loadedProviderThreadKeyByThread.get(pending.threadId);
         return loaded !== undefined && isLoadKeyFor(loaded, pending.providerThread);
       };
-      const idleTimeoutFor = (runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime) => {
-        const override = options.idleTimeoutMs ?? runtime.idleTimeoutMs;
-        const canResume =
-          runtime.canResumeAfterRestart ??
-          runtime.providerSession.capabilities.turns.supportsNativeResume === true;
-        return {
-          override,
-          canResume,
-          timeout: Math.max(
-            1,
-            override ?? (canResume ? DEFAULT_IDLE_TIMEOUT_MS : NO_RESUME_IDLE_TIMEOUT_MS),
-          ),
-        };
-      };
       const checkWhenIdle = Effect.fnUntraced(function* (
         runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
         check: Effect.Effect<void | "retry">,
         providerThreadId?: ProviderThreadId,
       ) {
-        const initial = idleTimeoutFor(runtime);
+        const override = options.idleTimeoutMs ?? runtime.idleTimeoutMs;
+        const canResume =
+          runtime.canResumeAfterRestart ??
+          runtime.providerSession.capabilities.turns.supportsNativeResume === true;
+        const timeout = Math.max(
+          1,
+          override ?? (canResume ? DEFAULT_IDLE_TIMEOUT_MS : NO_RESUME_IDLE_TIMEOUT_MS),
+        );
         const startedAt =
-          initial.override === undefined && initial.canResume
-            ? yield* Clock.currentTimeMillis
-            : undefined;
+          override === undefined && canResume ? yield* Clock.currentTimeMillis : undefined;
         do {
-          let sleptMs = idleTimeoutFor(runtime).timeout;
-          yield* Effect.sleep(Duration.millis(sleptMs));
-          // Re-read in case canResumeAfterRestart flipped after arming.
-          while (true) {
-            const latestMs = idleTimeoutFor(runtime).timeout;
-            if (latestMs <= sleptMs) break;
-            yield* Effect.sleep(Duration.millis(latestMs - sleptMs));
-            sleptMs = latestMs;
-          }
+          yield* sleepDynamicIdleTimeout(
+            runtime,
+            options.idleTimeoutMs,
+            DEFAULT_IDLE_TIMEOUT_MS,
+            NO_RESUME_IDLE_TIMEOUT_MS,
+          );
           while (true) {
             const entry = (yield* Ref.get(sessions)).get(sessionKey(runtime.providerSessionId));
             if (entry?.runtime !== runtime) return;
             const policy = entry.viewedIdlePolicy;
-            const current = idleTimeoutFor(runtime);
-            if (
-              startedAt === undefined ||
-              !current.canResume ||
-              !policy ||
-              !isViewed(entry, providerThreadId)
-            ) {
-              break;
-            }
+            if (startedAt === undefined || !policy || !isViewed(entry, providerThreadId)) break;
             const remaining = startedAt + policy.timeoutMs - (yield* Clock.currentTimeMillis);
             if (remaining <= 0) break;
             const invalidated = yield* policy.invalidated.pipe(
-              Effect.timeoutOption(Math.min(current.timeout, remaining)),
+              Effect.timeoutOption(Math.min(timeout, remaining)),
             );
             if (Option.isSome(invalidated)) break;
           }

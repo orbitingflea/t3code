@@ -9,9 +9,16 @@ import {
 } from "@t3tools/contracts";
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import { AcpProviderCapabilitiesV2, makeAcpAdapterV2 } from "@t3tools/provider-acp/server/adapter";
+import {
+  acpTransportError,
+  defaultAcpInitializeResult,
+  makeFakeAcpRuntime,
+  type FakeAcpRuntimeController,
+} from "@t3tools/provider-acp/testing";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
@@ -19,6 +26,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -143,5 +151,82 @@ describe("AcpAdapterV2 fork accountChanged swap re-probe", () => {
         );
         assert.deepEqual(probedOrdinals, [1, 2]);
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("tracks accountChanged across ACP runtime replacement and termination", () =>
+    Effect.gen(function* () {
+      const selfInvocation = yield* resolveSelfInvocation();
+      let account = Option.some("account-a");
+      const controllers: Array<FakeAcpRuntimeController> = [];
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId: ProviderInstanceId.make("acp-test-account-changed"),
+        selfInvocation,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: (runtimeInput) =>
+            Effect.gen(function* () {
+              const baseline = account;
+              const fake = yield* makeFakeAcpRuntime({
+                sessionId: "acp-session-account-changed",
+                initializeResult: defaultAcpInitializeResult({
+                  agentCapabilities: { loadSession: true },
+                }),
+                onPrompt: () => Effect.succeed({ stopReason: "end_turn" }),
+              });
+              controllers.push(fake.controller);
+              yield* Effect.addFinalizer(() => fake.controller.close());
+              return {
+                ...fake.attach(runtimeInput),
+                accountChanged: Effect.sync(
+                  () =>
+                    Option.isSome(account) &&
+                    (Option.isNone(baseline) || account.value !== baseline.value),
+                ),
+              };
+            }),
+        },
+      });
+      const threadId = ThreadId.make("thread-acp-account-changed");
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: "/workspace",
+      });
+      const modelSelection = {
+        instanceId: ProviderInstanceId.make("acp-test-account-changed"),
+        model: "default",
+      };
+      const harness = yield* AdapterHarness.open(adapter, {
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const thread = yield* harness.ensureThread({ modelSelection, runtimePolicy });
+      const accountChanged = harness.session.accountChanged;
+      assert.isDefined(accountChanged);
+      assert.isFalse(yield* accountChanged!, "unchanged");
+
+      account = Option.some("account-b");
+      assert.isTrue(yield* accountChanged!, "changed after spawn");
+      yield* controllers[0]!.terminate(acpTransportError("Injected unexpected writer termination"));
+      const t1 = yield* thread.turn("turn after termination");
+      assert.equal(t1.terminal.status, "completed");
+      assert.lengthOf(controllers, 2);
+      assert.isFalse(yield* accountChanged!, "restarted process read the new account");
+
+      account = Option.some("account-c");
+      yield* harness.session.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+        existingProviderThread: { ...thread.currentProviderThread(), nativeThreadRef: null },
+        forceNewNativeThread: true,
+      });
+      assert.lengthOf(controllers, 3);
+      assert.isFalse(yield* accountChanged!, "replacement process read the new account");
+      account = Option.none();
+      assert.isFalse(yield* accountChanged!, "unreadable");
+    }).pipe(Effect.provide(layerTest)),
   );
 });
