@@ -1286,7 +1286,7 @@ describe("LaunchHookSessionProxy", () => {
                     });
                   });
               } else if (handle.gen === 2) {
-                handle.onResumeTurn = () =>
+                handle.onStartTurn = () =>
                   Effect.sync(() => {
                     Queue.offerUnsafe(handle.events, {
                       type: "provider_turn.updated",
@@ -3787,7 +3787,7 @@ rl.on("close", () => process.exit(0));
                       });
                     });
                 } else if (handle.gen === 2) {
-                  handle.onResumeTurn = () =>
+                  handle.onStartTurn = () =>
                     Effect.sync(() => {
                       Queue.offerUnsafe(handle.events, {
                         type: "provider_turn.updated",
