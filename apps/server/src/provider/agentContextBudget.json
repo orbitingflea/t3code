@@ -1,5 +1,11 @@
 {
+<<<<<<< origin/main
   "claudeSystemAppendBytes": 6279,
   "codexAdditionalContextBytes": 8083,
   "mcpToolListJsonBytes": 66639
+=======
+  "claudeSystemAppendBytes": 6264,
+  "codexAdditionalContextBytes": 8068,
+  "mcpToolListJsonBytes": 64177
+>>>>>>> upstream/main
 }
