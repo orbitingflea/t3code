@@ -152,7 +152,6 @@ import {
   recordInitialResumeRejection,
   recordResumeMethodRejectionIfUnsupported,
   resolveAcpResumeMethod,
-  type AcpResumeMode,
 } from "./fork/acpResumeCapabilities.ts";
 import {
   createAcpAccountSwitchRolloverAdapterController,
@@ -311,7 +310,7 @@ export interface AcpAdapterV2RuntimeInput {
   readonly httpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly processEnvironment?: NodeJS.ProcessEnv;
   readonly resumeSessionId?: string;
-  readonly resumeMethod?: AcpResumeMode;
+  readonly resumeMethod?: "load" | "resume" | undefined;
   readonly onInitialized?: NonNullable<AcpSessionRuntime.AcpSessionRuntimeOptions["onInitialized"]>;
   readonly interruptPromptOnCancel?: boolean;
   readonly sessionMeta?: NonNullable<AcpSessionRuntime.AcpSessionRuntimeOptions["sessionMeta"]>;
@@ -563,7 +562,7 @@ export interface AcpAdapterV2Flavor {
     turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
   ) => Effect.Effect<string, never, ChildProcessSpawner.ChildProcessSpawner>;
   readonly driver: ProviderDriverKind;
-  readonly resumeMethod?: AcpResumeMode;
+  readonly resumeMethod?: "load" | "resume";
   readonly capabilities: OrchestrationV2ProviderCapabilities;
   readonly supportsNativeGoals?: Effect.Effect<boolean>;
   readonly clientCapabilitiesMeta?: NonNullable<

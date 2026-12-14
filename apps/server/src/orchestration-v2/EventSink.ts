@@ -759,7 +759,6 @@ const layerBase: Layer.Layer<
           event.type === "plan.updated" ||
           (event.type === "provider-turn.updated" && event.payload.tokenUsage !== undefined)
         ) {
-          yield* assertSealedWriteAllowed(sql, [event], []);
           const insert = yield* prepareInsert(event, position?.ordinal, input.skipUnchangedNode);
           const projections = yield* projectionStore.prepareProgress(
             event,

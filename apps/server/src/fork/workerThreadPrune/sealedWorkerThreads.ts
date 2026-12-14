@@ -129,6 +129,28 @@ function parseJsonRecord(raw: string): Record<string, unknown> | null {
   }
 }
 
+const SEALED_PROGRESS_TRIGGER_MARKER = "T3_PRUNED_WORKER_HISTORY";
+
+function isSealedProgressTriggerError(value: unknown): boolean {
+  const seen = new Set<unknown>();
+  const stack: Array<unknown> = [value];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (typeof current === "string") {
+      if (current.includes(SEALED_PROGRESS_TRIGGER_MARKER)) return true;
+      continue;
+    }
+    if (!Predicate.isObject(current) || seen.has(current)) continue;
+    seen.add(current);
+    for (const key of ["message", "errstr", "cause", "reason"] as const) {
+      if (key in current) {
+        stack.push((current as Record<string, unknown>)[key]);
+      }
+    }
+  }
+  return false;
+}
+
 const sqlClientsWithPrunedLedger = new WeakSet<SqlClient.SqlClient>();
 
 export const ensureSealedWorkerThreadsSchema = Effect.fn("SealedWorkerThreads.ensureSchema")(
@@ -140,6 +162,31 @@ export const ensureSealedWorkerThreadsSchema = Effect.fn("SealedWorkerThreads.en
     ) WITHOUT ROWID
   `;
     sqlClientsWithPrunedLedger.add(sql);
+
+    const eventsTable = yield* sql`
+    SELECT 1 FROM sqlite_schema
+    WHERE type = 'table' AND name = 'orchestration_events'
+  `;
+    if (eventsTable.length > 0) {
+      yield* sql`
+      CREATE TRIGGER IF NOT EXISTS fork_block_sealed_progress_events
+      BEFORE INSERT ON orchestration_events
+      WHEN NEW.aggregate_kind = 'thread'
+        AND NEW.event_type IN (
+          'message.updated',
+          'node.updated',
+          'plan.updated',
+          'turn-item.updated',
+          'provider-turn.updated'
+        )
+        AND EXISTS (
+          SELECT 1 FROM fork_pruned_worker_threads WHERE thread_id = NEW.stream_id
+        )
+      BEGIN
+        SELECT RAISE(ABORT, 'T3_PRUNED_WORKER_HISTORY');
+      END
+    `;
+    }
 
     const threadsTable = yield* sql`
     SELECT 1 FROM sqlite_schema
@@ -699,17 +746,36 @@ export function wrapEventSinkWithSealedErrors(
 ): EventSink.EventSinkV2Shape {
   const unwrap = <A, R>(
     effect: Effect.Effect<A, EventSink.EventSinkV2Error, R>,
+    candidateThreadIds?: ReadonlyArray<ThreadId>,
   ): Effect.Effect<A, EventSink.EventSinkV2Error, R> =>
     effect.pipe(
-      Effect.mapError((error) =>
-        error._tag === "EventSinkWriteError" && isPrunedWorkerHistoryError(error.cause)
-          ? error.cause
-          : error,
-      ),
+      Effect.catch((error) => {
+        if (error._tag === "EventSinkWriteError" && isPrunedWorkerHistoryError(error.cause)) {
+          return Effect.fail(error.cause);
+        }
+        if (
+          error._tag === "EventSinkWriteError" &&
+          candidateThreadIds !== undefined &&
+          candidateThreadIds.length > 0 &&
+          isSealedProgressTriggerError(error.cause)
+        ) {
+          return findFirstPrunedWorkerRecord(sql, candidateThreadIds).pipe(
+            Effect.orElseSucceed(() => null),
+            Effect.flatMap((sealed) =>
+              Effect.fail(sealed !== null ? new PrunedWorkerHistoryError(sealed) : error),
+            ),
+          );
+        }
+        return Effect.fail(error);
+      }),
     );
   const wrapped: EventSink.EventSinkV2Shape = {
     ...service,
-    write: (input) => unwrap(service.write(input)),
+    write: (input) =>
+      unwrap(
+        service.write(input),
+        input.events.map((event) => event.threadId),
+      ),
     writeWithEffects: (input) => unwrap(service.writeWithEffects(input)),
     writeIfRunCurrent: (input) => unwrap(service.writeIfRunCurrent(input)),
     writeIfProviderThreadOwner: (input) => unwrap(service.writeIfProviderThreadOwner(input)),

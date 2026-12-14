@@ -40,7 +40,7 @@ import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import { makeAcpGracefulShutdownController } from "./fork/acpGracefulShutdown.ts";
-import { resolveAcpResumeMethod, type AcpResumeMode } from "./fork/acpResumeCapabilities.ts";
+import { resolveAcpResumeMethod } from "./fork/acpResumeCapabilities.ts";
 import { makeAcpRuntimeContainment } from "./fork/acpRuntimeContainment.ts";
 import { appendAcpStderrTail, sanitizeAcpStderrExcerpt } from "./stderr.ts";
 import {
@@ -120,7 +120,7 @@ export interface AcpSessionRuntimeOptions {
   readonly spawn: AcpSpawnInput;
   readonly cwd: string;
   readonly resumeSessionId?: string;
-  readonly resumeMethod?: AcpResumeMode;
+  readonly resumeMethod?: "load" | "resume" | undefined;
   readonly sessionLoadTimeout?: Duration.Input;
   readonly sessionLoadReplayIdleGap?: Duration.Input;
   // Treat replay going quiet as loaded, for agents whose session/load may never reply.
