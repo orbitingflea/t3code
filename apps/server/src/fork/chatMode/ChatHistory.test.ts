@@ -664,6 +664,17 @@ describe("ChatHistory regressions", () => {
             },
           },
           {
+            label: "user_message[scheduled-user]",
+            item: {
+              ...userBase,
+              id: TurnItemId.make("ti:var:scheduled-user"),
+              ordinal: ordinal++,
+              createdBy: "user",
+              creationSource: "web",
+              scheduledTaskId: ScheduledTaskId.make("task:2"),
+            },
+          },
+          {
             label: "user_message[unscheduled-agent]",
             item: {
               ...userBase,
