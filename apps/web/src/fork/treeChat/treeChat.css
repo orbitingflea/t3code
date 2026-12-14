@@ -31,7 +31,9 @@
     stroke-opacity 200ms ease;
 }
 
-[data-slot="tree-chat-card-body"] {
+[data-slot="tree-chat-card-body"],
+[data-slot="tree-chat-composer-input"],
+[data-slot="tree-chat-root-input"] {
   scrollbar-width: thin;
 }
 

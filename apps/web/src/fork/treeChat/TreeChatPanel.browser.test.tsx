@@ -3441,4 +3441,182 @@ describe("TreeChatPanel browser behavior", () => {
     expect(remountedAssistantEye.dataset.dimmed).toBe("true");
     expect(screen.container.querySelector('[data-slot="tree-chat-tab-unread"]')).toBeNull();
   });
+
+  it("auto-grows inline, floating root, and empty-tree composers up to 6 lines before vertically scrolling", async () => {
+    using _scope = useTreeChatTestScope();
+    const lines = (count: number) =>
+      Array.from({ length: count }, (_, index) => `Line ${index + 1} content`).join("\n");
+    const lineHeightOf = (el: HTMLTextAreaElement) =>
+      Number.parseFloat(getComputedStyle(el).lineHeight);
+
+    // 1. Empty-tree root composer starts at ~3 lines, grows through 6 lines, caps and scrolls at 9 lines.
+    setSnapshot({
+      threadId,
+      latestSeq: 0,
+      compactions: [],
+      nodes: [],
+    });
+
+    {
+      await using emptyScreen = await render(
+        <RegistryContext.Provider value={appAtomRegistry}>
+          <div style={{ width: "540px", height: "640px", display: "flex" }}>
+            <TreeChatPanel threadRef={threadRef} visible={true} />
+          </div>
+        </RegistryContext.Provider>,
+      );
+
+      const emptyInput = emptyScreen.container.querySelector<HTMLTextAreaElement>(
+        '[data-slot="tree-chat-empty"] [data-slot="tree-chat-root-input"]',
+      )!;
+      const emptyLh = lineHeightOf(emptyInput);
+      const emptyCompactHeight = emptyInput.clientHeight;
+      expect(Math.abs(emptyCompactHeight - emptyLh * 3)).toBeLessThanOrEqual(1);
+      expect(emptyInput.scrollHeight).toBeLessThanOrEqual(emptyCompactHeight + 1);
+
+      await userEvent.fill(emptyInput, lines(5));
+      expect(emptyInput.clientHeight).toBeGreaterThan(emptyLh * 4.5);
+      expect(emptyInput.clientHeight).toBeLessThanOrEqual(Math.ceil(emptyLh * 6));
+      expect(emptyInput.scrollHeight).toBeLessThanOrEqual(emptyInput.clientHeight + 1);
+
+      await userEvent.fill(emptyInput, lines(9));
+      const emptyMaxHeight = emptyInput.clientHeight;
+      expect(Math.abs(emptyMaxHeight - Math.ceil(emptyLh * 6))).toBeLessThanOrEqual(1);
+      expect(emptyInput.scrollHeight).toBeGreaterThan(emptyMaxHeight + emptyLh * 2);
+
+      // Clearing shrinks the empty-tree composer back to its 3-line floor and clears rootDraft.
+      await userEvent.clear(emptyInput);
+      expect(emptyInput.clientHeight).toBe(emptyCompactHeight);
+      expect(emptyInput.scrollHeight).toBeLessThanOrEqual(emptyCompactHeight + 1);
+    }
+
+    // 2. Non-empty tree: inline reply/edit and floating root composers start compact (~2 lines).
+    const rootId = TreeNodeId.make("tc-autosize-root");
+    const userId = TreeNodeId.make("tc-autosize-user");
+    setSnapshot({
+      threadId,
+      latestSeq: 2,
+      compactions: [],
+      nodes: [
+        {
+          id: rootId,
+          threadId,
+          parents: [],
+          role: "assistant",
+          text: "Discuss the composer sizing behavior.",
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-14T00:00:00.000Z",
+          seq: 1,
+          reactions: [],
+        },
+        {
+          id: userId,
+          threadId,
+          parents: [rootId],
+          role: "user",
+          text: lines(9),
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-14T00:00:05.000Z",
+          seq: 2,
+          reactions: [],
+        },
+      ],
+    });
+
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <div style={{ width: "540px", height: "640px", display: "flex" }}>
+          <TreeChatPanel threadRef={threadRef} visible={true} />
+        </div>
+      </RegistryContext.Provider>,
+    );
+
+    const panelEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-panel"]')!;
+    const rootCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${rootId}"]`)!;
+    await userEvent.click(rootCard.querySelector("article")!);
+    await userEvent.click(rootCard.querySelector('[data-slot="tree-chat-reply-trigger"]')!);
+    const replyInput = await vi.waitFor(() => {
+      const el = rootCard.querySelector<HTMLTextAreaElement>(
+        '[data-slot="tree-chat-composer-input"]',
+      );
+      expect(el).not.toBeNull();
+      return el!;
+    });
+
+    const lh = lineHeightOf(replyInput);
+    const compactHeight = replyInput.clientHeight;
+    expect(Math.abs(compactHeight - lh * 2)).toBeLessThanOrEqual(1);
+    expect(replyInput.scrollHeight).toBeLessThanOrEqual(compactHeight + 1);
+
+    await userEvent.fill(replyInput, lines(4));
+    const fourLineHeight = replyInput.clientHeight;
+    expect(fourLineHeight).toBeGreaterThan(compactHeight + lh * 1.5);
+    expect(replyInput.scrollHeight).toBeLessThanOrEqual(fourLineHeight + 1);
+
+    await userEvent.fill(replyInput, lines(6));
+    const sixLineHeight = replyInput.clientHeight;
+    expect(sixLineHeight).toBeGreaterThan(fourLineHeight + lh * 1.5);
+    expect(Math.abs(sixLineHeight - Math.ceil(lh * 6))).toBeLessThanOrEqual(1);
+    expect(replyInput.scrollHeight).toBeLessThanOrEqual(sixLineHeight + 1);
+
+    await userEvent.fill(replyInput, lines(10));
+    expect(replyInput.clientHeight).toBe(sixLineHeight);
+    expect(replyInput.scrollHeight).toBeGreaterThan(sixLineHeight + lh * 3);
+
+    // Wheel over an overflowing composer scrolls the textarea instead of zooming the canvas.
+    const zoomBeforeWheel = panelEl.dataset.cameraZoom;
+    const wheelEvent = new WheelEvent("wheel", {
+      deltaY: 60,
+      bubbles: true,
+      cancelable: true,
+    });
+    replyInput.dispatchEvent(wheelEvent);
+    expect(wheelEvent.defaultPrevented).toBe(false);
+    expect(panelEl.dataset.cameraZoom).toBe(zoomBeforeWheel);
+
+    // Reducing content shrinks the textarea back down to its 2-line floor.
+    await userEvent.fill(replyInput, "Short again");
+    expect(replyInput.clientHeight).toBe(compactHeight);
+    expect(replyInput.scrollHeight).toBeLessThanOrEqual(compactHeight + 1);
+
+    // Opening Edit on a 9-line user card starts already grown and capped at 6 lines with scroll.
+    const userCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${userId}"]`)!;
+    await userEvent.click(userCard.querySelector("article")!);
+    await userEvent.click(userCard.querySelector('[data-slot="tree-chat-edit-trigger"]')!);
+    const editInput = await vi.waitFor(() => {
+      const el = userCard.querySelector<HTMLTextAreaElement>(
+        '[data-slot="tree-chat-composer-input"]',
+      );
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(editInput.clientHeight).toBe(sixLineHeight);
+    expect(editInput.scrollHeight).toBeGreaterThan(sixLineHeight + lh * 2);
+
+    // Floating root composer starts compact (~2 lines), grows to 6 lines, and caps with scroll.
+    await userEvent.click(
+      screen.container.querySelector('[data-slot="tree-chat-new-root-trigger"]')!,
+    );
+    const floatingRootInput = await vi.waitFor(() => {
+      const el = screen.container.querySelector<HTMLTextAreaElement>(
+        '[data-slot="tree-chat-root-composer"] [data-slot="tree-chat-root-input"]',
+      );
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(floatingRootInput.clientHeight).toBe(compactHeight);
+    expect(floatingRootInput.scrollHeight).toBeLessThanOrEqual(compactHeight + 1);
+
+    await userEvent.fill(floatingRootInput, lines(6));
+    expect(floatingRootInput.clientHeight).toBe(sixLineHeight);
+    expect(floatingRootInput.scrollHeight).toBeLessThanOrEqual(sixLineHeight + 1);
+
+    await userEvent.fill(floatingRootInput, lines(9));
+    expect(floatingRootInput.clientHeight).toBe(sixLineHeight);
+    expect(floatingRootInput.scrollHeight).toBeGreaterThan(sixLineHeight + lh * 2);
+  });
 });

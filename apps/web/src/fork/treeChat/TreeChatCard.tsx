@@ -35,6 +35,11 @@ const TREE_CARD_COLLAPSED_MAX_HEIGHT = 320;
 const TREE_CARD_COLLAPSE_THRESHOLD = 360;
 const TREE_CARD_EXPANDED_MAX_HEIGHT = 960;
 
+// field-sizing: content ignores `rows`, so callers pair this with a min-h-[Nlh] floor;
+// round(up, 6lh, 1px) avoids fractional-pixel 1px scrollbars at exactly 6 lines.
+export const TREE_CHAT_COMPOSER_TEXTAREA_CLASS =
+  "field-sizing-content block max-h-[round(up,6lh,1px)] w-full resize-none overflow-y-auto overscroll-contain touch-pan-y bg-transparent font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) leading-relaxed text-foreground outline-none wrap-anywhere placeholder:text-placeholder max-sm:pointer-coarse:text-(length:--font-size-prompt-touch)";
+
 export type TreeCardComposerMode =
   | { readonly kind: "reply"; readonly quote: string | null }
   | { readonly kind: "edit" };
@@ -328,7 +333,7 @@ function TreeChatInlineComposer(props: TreeChatInlineComposerProps) {
           props.onDraftChange(nodeId, nextValue);
         }}
         onKeyDown={handleKeyDown}
-        className="w-full resize-none bg-transparent font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) leading-relaxed text-foreground outline-none placeholder:text-placeholder max-sm:pointer-coarse:text-(length:--font-size-prompt-touch)"
+        className={cn(TREE_CHAT_COMPOSER_TEXTAREA_CLASS, "min-h-[2lh]")}
       />
       <div className="mt-1.5 flex items-center justify-end gap-1.5">
         <Button type="button" size="sm" variant="ghost-muted" onClick={closeComposerAndBlur}>

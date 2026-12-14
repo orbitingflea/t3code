@@ -30,7 +30,7 @@ import {
 import { Button } from "../../components/ui/button";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { observeResize } from "../../lib/observeResize";
-import { randomUUID } from "../../lib/utils";
+import { cn, randomUUID } from "../../lib/utils";
 import {
   brandProviderInstanceEntries,
   deriveProviderInstanceEntries,
@@ -40,6 +40,7 @@ import { serverEnvironment } from "../../state/server";
 import {
   isCoarsePointerDevice,
   isImeComposingKeyEvent,
+  TREE_CHAT_COMPOSER_TEXTAREA_CLASS,
   type TreeCardComposerMode,
   type TreeChatAssistantAvatarInfo,
 } from "./TreeChatCard";
@@ -624,7 +625,7 @@ function TreeChatRootComposer(props: {
           onDraftChange(nextValue);
         }}
         onKeyDown={handleKeyDown}
-        className="w-full resize-none bg-transparent font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) leading-relaxed text-foreground outline-none placeholder:text-placeholder max-sm:pointer-coarse:text-(length:--font-size-prompt-touch)"
+        className={cn(TREE_CHAT_COMPOSER_TEXTAREA_CLASS, "min-h-[2lh]")}
       />
       <div className="mt-1.5 flex items-center justify-end gap-1.5">
         <Button type="button" size="sm" variant="ghost-muted" onClick={onClose}>
@@ -2155,7 +2156,7 @@ export function TreeChatPanel(props: {
                 setRootDraft(nextValue);
               }}
               onKeyDown={handleRootKeyDown}
-              className="w-full resize-none bg-transparent font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) leading-relaxed text-foreground outline-none placeholder:text-placeholder max-sm:pointer-coarse:text-(length:--font-size-prompt-touch)"
+              className={cn(TREE_CHAT_COMPOSER_TEXTAREA_CLASS, "min-h-[3lh]")}
             />
             <div className="mt-2 flex items-center justify-end">
               <Button
