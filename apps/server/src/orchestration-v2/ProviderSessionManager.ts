@@ -737,32 +737,57 @@ export const layerWithOptions = (
         const loaded = entry.loadedProviderThreadKeyByThread.get(pending.threadId);
         return loaded !== undefined && isLoadKeyFor(loaded, pending.providerThread);
       };
+      const idleTimeoutFor = (runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime) => {
+        const override = options.idleTimeoutMs ?? runtime.idleTimeoutMs;
+        const canResume =
+          runtime.canResumeAfterRestart ??
+          runtime.providerSession.capabilities.turns.supportsNativeResume === true;
+        return {
+          override,
+          canResume,
+          timeout: Math.max(
+            1,
+            override ?? (canResume ? DEFAULT_IDLE_TIMEOUT_MS : NO_RESUME_IDLE_TIMEOUT_MS),
+          ),
+        };
+      };
       const checkWhenIdle = Effect.fnUntraced(function* (
         runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
         check: Effect.Effect<void | "retry">,
         providerThreadId?: ProviderThreadId,
       ) {
-        const override = options.idleTimeoutMs ?? runtime.idleTimeoutMs;
-        const canResume =
-          runtime.canResumeAfterRestart ??
-          runtime.providerSession.capabilities.turns.supportsNativeResume === true;
-        const timeout = Math.max(
-          1,
-          override ?? (canResume ? DEFAULT_IDLE_TIMEOUT_MS : NO_RESUME_IDLE_TIMEOUT_MS),
-        );
+        const initial = idleTimeoutFor(runtime);
         const startedAt =
-          override === undefined && canResume ? yield* Clock.currentTimeMillis : undefined;
+          initial.override === undefined && initial.canResume
+            ? yield* Clock.currentTimeMillis
+            : undefined;
         do {
-          yield* Effect.sleep(Duration.millis(timeout));
+          let sleptMs = idleTimeoutFor(runtime).timeout;
+          yield* Effect.sleep(Duration.millis(sleptMs));
+          // Re-read in case canResumeAfterRestart flipped after arming.
+          while (true) {
+            const latestMs = idleTimeoutFor(runtime).timeout;
+            if (latestMs <= sleptMs) break;
+            yield* Effect.sleep(Duration.millis(latestMs - sleptMs));
+            sleptMs = latestMs;
+          }
           while (true) {
             const entry = (yield* Ref.get(sessions)).get(sessionKey(runtime.providerSessionId));
             if (entry?.runtime !== runtime) return;
             const policy = entry.viewedIdlePolicy;
-            if (startedAt === undefined || !policy || !isViewed(entry, providerThreadId)) break;
+            const current = idleTimeoutFor(runtime);
+            if (
+              startedAt === undefined ||
+              !current.canResume ||
+              !policy ||
+              !isViewed(entry, providerThreadId)
+            ) {
+              break;
+            }
             const remaining = startedAt + policy.timeoutMs - (yield* Clock.currentTimeMillis);
             if (remaining <= 0) break;
             const invalidated = yield* policy.invalidated.pipe(
-              Effect.timeoutOption(Math.min(timeout, remaining)),
+              Effect.timeoutOption(Math.min(current.timeout, remaining)),
             );
             if (Option.isSome(invalidated)) break;
           }
@@ -2035,12 +2060,7 @@ export const layerWithOptions = (
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
           readonly generation: number;
-<<<<<<< origin/main
-          readonly armedTimeoutMs: number;
-        }): Effect.fn.Return<void> {
-=======
         }): Effect.fn.Return<void | "retry"> {
->>>>>>> upstream/main
           const current = yield* Ref.get(sessions);
           const key = sessionKey(input.providerSessionId);
           const entry = current.get(key);
@@ -2053,11 +2073,6 @@ export const layerWithOptions = (
           }
           // Capture runtime identity before yielding; replacements can reuse the session id.
           const probedRuntime = entry.runtime;
-          const currentTimeoutMs = idleTimeoutFor(probedRuntime);
-          if (currentTimeoutMs > input.armedTimeoutMs) {
-            yield* Effect.sleep(Duration.millis(currentTimeoutMs - input.armedTimeoutMs));
-            return yield* releaseIfStillIdle({ ...input, armedTimeoutMs: currentTimeoutMs });
-          }
           // Probe idlePinState before hasPendingBackgroundWork to pair with adapter exit handoff.
           const idlePin = yield* probeSessionIdlePinState(probedRuntime);
           const hasPendingRuntimeWork =
@@ -2117,14 +2132,7 @@ export const layerWithOptions = (
                 pinnedForMs: now - pinnedSinceMs,
                 ...(hasListeningAgentServer ? { listeningAgentServer: true } : {}),
               });
-<<<<<<< origin/main
-              // Recheck on this fiber; scheduleIdleReleaseInternal would interrupt it and self-deadlock.
-              const recheckTimeoutMs = idleTimeoutFor(probedRuntime);
-              yield* Effect.sleep(Duration.millis(recheckTimeoutMs));
-              return yield* releaseIfStillIdle({ ...input, armedTimeoutMs: recheckTimeoutMs });
-=======
               return "retry";
->>>>>>> upstream/main
             }
             yield* Effect.logWarning("orchestration-v2.driver-session.idle-release-pin-expired", {
               providerSessionId: input.providerSessionId,
@@ -2232,18 +2240,10 @@ export const layerWithOptions = (
 
         yield* cancelIdleFiber(entry.idleFiber);
         const generation = entry.idleGeneration + 1;
-<<<<<<< origin/main
-        const armedTimeoutMs = idleTimeoutFor(entry.runtime);
-        const idleFiber = yield* Effect.sleep(Duration.millis(armedTimeoutMs)).pipe(
-          Effect.andThen(releaseIfStillIdle({ providerSessionId, generation, armedTimeoutMs })),
-          Effect.forkIn(layerScope),
-        );
-=======
         const idleFiber = yield* checkWhenIdle(
           entry.runtime,
           releaseIfStillIdle({ providerSessionId, generation }),
         ).pipe(Effect.forkIn(layerScope));
->>>>>>> upstream/main
         yield* Ref.update(sessions, (latest) => {
           const latestEntry = latest.get(key);
           if (latestEntry === undefined || latestEntry.busyTurns.size > 0) {
@@ -3841,7 +3841,7 @@ export const layerWithOptions = (
               const sessionClosed = yield* Deferred.make<void>();
               yield* Scope.addFinalizer(sessionScope, Deferred.done(sessionClosed, Exit.void));
               yield* agentScope.clear(input.threadId);
-<<<<<<< origin/main
+              const viewedIdlePolicy = adapter.viewedIdlePolicy?.();
               const runtime = yield* openSessionWithLaunchHookRollover({
                 launchHook,
                 sessionScope,
@@ -3891,14 +3891,6 @@ export const layerWithOptions = (
                     ),
                 closeInnerScope: (innerScope, reason) =>
                   closeScopeWithin(innerScope, {
-=======
-              const viewedIdlePolicy = adapter.viewedIdlePolicy?.();
-              const runtime = yield* installationGate
-                .execute(
-                  input.modelSelection.instanceId,
-                  adapter.openSession({
-                    threadId: input.threadId,
->>>>>>> upstream/main
                     providerSessionId: input.providerSessionId,
                     reason,
                   }),

@@ -15181,11 +15181,6 @@
   "c868b348e6b2f4b0": "Usuń z kolejki",
   "a8edc9a3b31cf829": "Usuń z kolejki?",
   "eaf3beb8101eccd9": "Nic nie wybrano",
-<<<<<<< origin/main
-  "4f2eea92d1368cf3": "Edytowano",
-  "558519899337eba9": "Klasyczny wątek",
-  "83cbb60cf92de992": "Klasyczny"
-=======
   "dea49c81fa97b424": "Funkcje Labs nie są stabilne",
   "1e238b283c385d38": "Włącz tylko to, co chcesz wypróbować. Każdą z nich możesz później wyłączyć tutaj.",
   "2d4a87c5a5983b82": "Rozumiem",
@@ -15201,6 +15196,8 @@
   "a244ed9424fae977": "Przywróć domyślne akcje przesunięcia",
   "2e7e31ce49484ffa": ["Otwiera wątek. Przesuń w lewo, aby zobaczyć akcje ", ["actions"], "."],
   "21b356f469c39669": "Nieczytane",
-  "32f0cde520fa2f89": "Otwórz automatyzację"
->>>>>>> upstream/main
+  "32f0cde520fa2f89": "Otwórz automatyzację",
+  "4f2eea92d1368cf3": "Edytowano",
+  "558519899337eba9": "Klasyczny wątek",
+  "83cbb60cf92de992": "Klasyczny"
 }

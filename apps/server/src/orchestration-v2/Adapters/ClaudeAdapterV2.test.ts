@@ -84,16 +84,8 @@ import { attachmentRelativePath } from "../../attachmentStore.ts";
 import { EnvironmentToolkit } from "../../mcp/toolkits/environment/tools.ts";
 import { HtmlToolkit } from "../../mcp/toolkits/html/tools.ts";
 import { MessageToolkit } from "../../mcp/toolkits/message/tools.ts";
-<<<<<<< origin/main
 import { ChatReplyToolkit } from "../../fork/chatMode/ChatReplyTools.ts";
 import { TreeChatToolkit } from "../../fork/treeChat/TreeChatTools.ts";
-import { EnvironmentToolkit } from "../../mcp/toolkits/environment/tools.ts";
-import { ThemeToolkit } from "../../mcp/toolkits/theme/tools.ts";
-import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
-import { WorktreeToolkit } from "../../mcp/toolkits/worktree/tools.ts";
-import { ThreadToolkit } from "../../mcp/toolkits/thread/tools.ts";
-=======
->>>>>>> upstream/main
 import { OrchestratorToolkit } from "../../mcp/toolkits/orchestrator/tools.ts";
 import { PreviewControlsToolkit } from "../../mcp/toolkits/previewControls/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
@@ -591,7 +583,6 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
     assert.isUndefined(options.extraArgs?.["dangerously-skip-permissions"]);
   });
 
-<<<<<<< origin/main
   it("loads a session-local plugin configured by the hosting T3 instance", () => {
     const options = ClaudeAdapterV2.makeClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,
@@ -603,10 +594,7 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
     assert.deepEqual(options.plugins, [{ type: "local", path: "/path/to/whiteboard" }]);
   });
 
-  it("passes the thread's other folders and every --add-dir and --plugin-dir launch directory to Claude", () => {
-=======
   it("passes workspace folders and every --add-dir and --plugin-dir launch directory to Claude", () => {
->>>>>>> upstream/main
     const options = ClaudeAdapterV2.makeClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,
       nativeThreadId: "native-add-dir",
@@ -782,6 +770,8 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
       ...Object.values(PreviewControlsToolkit.tools),
       ...Object.values(HtmlToolkit.tools),
       ...Object.values(MessageToolkit.tools),
+      ...Object.values(ChatReplyToolkit.tools),
+      ...Object.values(TreeChatToolkit.tools),
     ]
       .filter((tool) => Context.get(tool.annotations, Tool.Readonly))
       .map((tool) => `mcp__t3-code__${tool.name}`)
@@ -908,50 +898,7 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
     assert.notEqual(clearedKey, initialKey);
   });
 
-<<<<<<< origin/main
-  it("matches the read-only allowlist to the orchestrator toolkit annotations", () => {
-    const readOnlyToolNames = [
-      ...Object.values(OrchestratorToolkit.tools),
-      ...Object.values(ThreadToolkit.tools),
-      ...Object.values(WorktreeToolkit.tools),
-      ...Object.values(ProjectToolkit.tools),
-      ...Object.values(EnvironmentToolkit.tools),
-      ...Object.values(ThemeToolkit.tools),
-      ...Object.values(PreviewControlsToolkit.tools),
-      ...Object.values(HtmlToolkit.tools),
-      ...Object.values(MessageToolkit.tools),
-      ...Object.values(ChatReplyToolkit.tools),
-      ...Object.values(TreeChatToolkit.tools),
-    ]
-      .filter((tool) => Context.get(tool.annotations, Tool.Readonly))
-      .map((tool) => `mcp__t3-code__${tool.name}`)
-      .sort();
-
-    // regression: #32022 Claude Plan mode asks before every non-read-only MCP call
-    assert.include(readOnlyToolNames, "mcp__t3-code__t3_background_wait");
-    assert.deepEqual(
-      [...ClaudeAdapterV2.CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS].sort(),
-      readOnlyToolNames,
-    );
-  });
-});
-
-describe("ClaudeAdapterV2 native protocol logging", () => {
-  it("injects thread-scoped MCP configuration without logging the credential", () => {
-    const threadId = ThreadId.make("thread-claude-mcp");
-    const mcpSession = {
-      environmentId: EnvironmentId.make("environment-claude-mcp"),
-      threadId,
-      providerSessionId: "mcp-session-claude",
-      providerInstanceId: ProviderInstanceId.make("claudeAgent"),
-      endpoint: "http://127.0.0.1:43123/mcp",
-      authorizationHeader: "Bearer secret-claude-token",
-      browserToolsAvailable: true,
-    };
-
-=======
   it("redacts MCP credentials and --settings values in logged query options", () => {
->>>>>>> upstream/main
     const overrides = ClaudeAdapterV2.claudeMcpQueryOverrides({
       mcpSession: makeMcpSession(ThreadId.make("thread-claude-mcp")),
       readOnlySandbox: false,
@@ -981,64 +928,8 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
     const logged = ClaudeAdapterV2.loggedClaudeQueryOptions(options);
     assert.equal(logged.hasMcpServers, true);
     assert.deepEqual(logged.settingKeys, ["env", "showThinkingSummaries"]);
-<<<<<<< origin/main
-    assert.notInclude(JSON.stringify(logged), "secret-settings-key");
-  });
-});
-
-describe("ClaudeAdapterV2 T3 tool instructions", () => {
-  const NOT_INSTALLED_BROWSER_RULE =
-    "A browser tool that project docs name but that is not installed is no reason to switch: use preview, and do not install it.";
-  const options = (input: {
-    readonly mcp: boolean;
-    readonly deviceToolsAvailable: boolean;
-    readonly browserToolsAvailable?: boolean;
-    readonly agentFeedback?: "off" | "on-request" | "auto";
-  }) =>
-    ClaudeAdapterV2.makeClaudeQueryOptions({
-      modelSelection: {
-        instanceId: ProviderInstanceId.make("claudeAgent"),
-        model: "claude-opus-5-5",
-      },
-      nativeThreadId: "native-thread-claude-devices",
-      resume: false,
-      cwd: "/workspace",
-      ...(input.mcp
-        ? { mcpServers: { "t3-code": { type: "http" as const, url: "http://127.0.0.1/mcp" } } }
-        : {}),
-      deviceToolsAvailable: input.deviceToolsAvailable,
-      browserToolsAvailable: input.browserToolsAvailable ?? false,
-      agentFeedback: input.agentFeedback ?? "off",
-      environment: {},
-    });
-  const append = (input: Parameters<typeof options>[0]) =>
-    (options(input).systemPrompt as { readonly append?: string }).append ?? "";
-
-  it("gives a session with device or browser access that block, and the ToolSearch line for devices", () => {
-    const text = append({ mcp: true, deviceToolsAvailable: true });
-    assert.include(text, T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH);
-    assert.include(text, "with `delegate_task`");
-    assert.include(
-      append({ mcp: true, deviceToolsAvailable: false, browserToolsAvailable: true }),
-      `${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()} ${NOT_INSTALLED_BROWSER_RULE}`,
-    );
-  });
-
-  it("leaves the device and browser blocks out without that access or without T3 tools", () => {
-    const withoutAccess = append({ mcp: true, deviceToolsAvailable: false });
-    assert.notInclude(withoutAccess, "## T3 Code devices");
-    assert.notInclude(withoutAccess, "## T3 Code browser");
-    const withoutMcp = append({
-      mcp: false,
-      deviceToolsAvailable: true,
-      browserToolsAvailable: true,
-    });
-    assert.notInclude(withoutMcp, "## T3 Code devices");
-    assert.notInclude(withoutMcp, "## T3 Code browser");
-=======
     assert.notInclude(encodeJsonString(logged), "secret-claude-token");
     assert.notInclude(encodeJsonString(logged), "secret-settings-key");
->>>>>>> upstream/main
   });
 
   it("gives native subagents browser and device blocks only with the corresponding access", async () => {

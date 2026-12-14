@@ -14086,11 +14086,6 @@
   "c868b348e6b2f4b0": "Quitar de la cola",
   "a8edc9a3b31cf829": "¿Quitar de la cola?",
   "eaf3beb8101eccd9": "Ninguna opción seleccionada",
-<<<<<<< origin/main
-  "4f2eea92d1368cf3": "Editado",
-  "558519899337eba9": "Hilo clásico",
-  "83cbb60cf92de992": "Clásico"
-=======
   "dea49c81fa97b424": "Las funciones de Labs no son estables",
   "1e238b283c385d38": "Activa solo lo que quieras probar. Puedes desactivar cualquiera de ellas aquí más adelante.",
   "2d4a87c5a5983b82": "Entendido",
@@ -14106,6 +14101,8 @@
   "a244ed9424fae977": "Restablecer acciones al deslizar",
   "2e7e31ce49484ffa": ["Abre el hilo. Desliza a la izquierda para ver ", ["actions"], "."],
   "21b356f469c39669": "No leído",
-  "32f0cde520fa2f89": "Abrir automatización"
->>>>>>> upstream/main
+  "32f0cde520fa2f89": "Abrir automatización",
+  "4f2eea92d1368cf3": "Editado",
+  "558519899337eba9": "Hilo clásico",
+  "83cbb60cf92de992": "Clásico"
 }

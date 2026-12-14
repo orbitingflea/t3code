@@ -8528,24 +8528,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.map((rows) => rows[0]?.count ?? 0),
         Effect.mapError(controlReadError(threadId)),
       );
-<<<<<<< origin/main
-    // Tool output reaches the export unchanged, so the bytes of its text, also inside a structured
-    // result, are a floor for the export. Other stored bytes are not: decoding drops fields. A
-    // rolled back run is the only way the export hides a tool row, and rows a fork inherits only
-    // add to it. The output sum parses payloads, so it runs only when the tool rows exceed `limit`.
-    const classicTranscriptByteFloorSql = (threadId: ThreadId, limit: number) =>
-      sql`
-=======
     // Settled tool output reaches the export unchanged, so its text bytes are a floor (active
     // commands are excluded because live-tail overlay can shorten them). Other stored bytes are not
     // a floor: decoding drops fields; rolled-back runs hide rows; inherited fork rows only add.
     // Payload parsing runs only when tool rows exceed `limit`.
-    const getTranscriptByteFloor: ProjectionStoreV2Shape["getTranscriptByteFloor"] = (
-      threadId,
-      limit,
-    ) =>
-      sql<{ bytes: number }>`
->>>>>>> upstream/main
+    const classicTranscriptByteFloorSql = (threadId: ThreadId, limit: number) =>
+      sql`
         WITH tool_rows AS (
           SELECT payload_json FROM orchestration_v2_projection_turn_items
           WHERE thread_id = ${threadId}

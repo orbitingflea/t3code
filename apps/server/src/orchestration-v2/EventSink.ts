@@ -246,17 +246,9 @@ export interface EventSinkV2Shape {
     readonly onlyIf?: Effect.Effect<boolean, SqlError.SqlError>;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
-<<<<<<< origin/main
     readonly targetThreadIds?: ReadonlyArray<ThreadId>;
     readonly allowedOnSealed?: boolean;
-    readonly cancelUnsettledEffects?: {
-      readonly threadIds?: ReadonlyArray<ThreadId>;
-      readonly effectTypes: ReadonlyArray<EffectOutbox.OrchestrationEffectRequestV2["type"]>;
-      readonly reason: string;
-    };
-=======
     readonly cancelUnsettledEffects?: EffectCancellation;
->>>>>>> upstream/main
     /** Like writeWithEffects' updateDelegatedCompletionOnly, for this run's run.updated only. */
     readonly updateDelegatedCompletionOnlyRunId?: RunId;
   }) => Effect.Effect<

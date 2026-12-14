@@ -247,12 +247,8 @@ interface AntigravityProviderOptions {
     EffectAcpErrors.AcpError | ProviderSetupError | AntigravityProbeIncompatibility
   >;
   readonly supportsTextGeneration: Effect.Effect<boolean>;
-<<<<<<< origin/main
-  readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
-  readonly shouldProbeUsage?: Effect.Effect<boolean>;
-=======
   readonly probeUsage?: Effect.Effect<AntigravityUsageResult>;
->>>>>>> upstream/main
+  readonly shouldProbeUsage?: Effect.Effect<boolean>;
   /** Whether the user lets `probeUsage` read the sign-in. Absent means not allowed. */
   readonly usageAccess?: Effect.Effect<boolean>;
   readonly clearUsage?: Effect.Effect<void>;
@@ -651,22 +647,19 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       ) {
         return [supportedRuntimeModes, state] as const;
       }
-<<<<<<< origin/main
       const {
         message: _previousMessage,
         modelsIncomplete: _previousModelsIncomplete,
         ...draft
       } = state.draft;
-=======
-      const { message: _previousMessage, ...draft } = state.draft;
       const email = state.authRevision === before.authRevision ? sessionEmail : draft.auth.email;
->>>>>>> upstream/main
       const workspaces = draft.workspaceSnapshots ?? [];
       const workspace = cwd ? workspaces.find((entry) => entry.cwd === cwd) : undefined;
       const skills = cwd ? discoveredSkills.get(cwd) : undefined;
       const models = buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {
         defaultModel: defaultModelSlug,
         authoritative,
+        supportsAudioInput,
       });
       const startedVersion = started.initializeResult.agentInfo?.version;
       const next = {
@@ -684,18 +677,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             ...(email && !draft.usageLimits?.needsUsageAccess ? { email } : {}),
           },
           checkedAt: updatedAt,
-<<<<<<< origin/main
           models,
           ...(options.externalAuth !== undefined && models.length === 0
             ? { modelsIncomplete: true }
             : {}),
-=======
-          models: buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {
-            defaultModel: defaultModelSlug,
-            authoritative,
-            supportsAudioInput,
-          }),
->>>>>>> upstream/main
           supportedRuntimeModes,
           supportsTextGeneration,
           ...(isOtherAccount(draft.auth.email, email) ? { usageLimits: undefined } : {}),
@@ -768,10 +753,13 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const authoritative = update?.fromCatalogProbe === true;
     observeThinkingLevels(configOptions, authoritative);
     yield* SubscriptionRef.updateSome(metadata, (state) => {
-<<<<<<< origin/main
-      if (state.draft.auth.status !== "authenticated" || Equal.equals(state.draft.models, models)) {
-        return Option.none();
-      }
+      if (state.draft.auth.status !== "authenticated") return Option.none();
+      const models = buildAntigravityModelsFromSession({ configOptions }, thinkingLevels, {
+        defaultModel: defaultModelSlug,
+        authoritative,
+        supportsAudioInput: state.supportsAudioInput,
+      });
+      if (Equal.equals(state.draft.models, models)) return Option.none();
       const { modelsIncomplete: _previousModelsIncomplete, ...draft } = state.draft;
       return Option.some({
         ...state,
@@ -783,16 +771,6 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             : {}),
         },
       });
-=======
-      if (state.draft.auth.status !== "authenticated") return Option.none();
-      const models = buildAntigravityModelsFromSession({ configOptions }, thinkingLevels, {
-        defaultModel: defaultModelSlug,
-        authoritative,
-        supportsAudioInput: state.supportsAudioInput,
-      });
-      if (Equal.equals(state.draft.models, models)) return Option.none();
-      return Option.some({ ...state, draft: { ...state.draft, models } });
->>>>>>> upstream/main
     });
   });
 
@@ -837,13 +815,13 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     yield* resetUsage;
     if (!settings.enabled) return;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
-<<<<<<< origin/main
     const previousModes = yield* SubscriptionRef.modify(metadata, (state) => {
       const { modelsIncomplete: _previousModelsIncomplete, ...draft } = state.draft;
       return [
         draft.supportedRuntimeModes,
         {
           authRevision: state.authRevision + 1,
+          supportsAudioInput: false,
           draft: {
             ...draft,
             auth: {
@@ -860,18 +838,6 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO,
             supportsTextGeneration: false,
             usageLimits: undefined,
-=======
-    const previousModes = yield* SubscriptionRef.modify(metadata, (state) => [
-      state.draft.supportedRuntimeModes,
-      {
-        authRevision: state.authRevision + 1,
-        supportsAudioInput: false,
-        draft: {
-          ...state.draft,
-          auth: {
-            status: "unauthenticated",
-            ...(usesCredentials ? options.auth : {}),
->>>>>>> upstream/main
           },
         } satisfies AntigravityProviderState,
       ] as const;

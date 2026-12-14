@@ -260,15 +260,12 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   agentFeedback: Schema.optionalKey(Schema.Boolean),
   /** Answers `issues.linkedThreads`, the threads an issue is linked to. */
   issueLinkedThreads: Schema.optionalKey(Schema.Boolean),
-<<<<<<< origin/main
   /** Sent only by a whiteboard board host: the panel board and the machine's menu defaults. */
   whiteboardPanel: Schema.optionalKey(WhiteboardPanelCapability),
   /** Sent when the optional right-panel Tree Chat canvas is enabled. */
   treeChatPanel: Schema.optionalKey(Schema.Boolean),
-=======
   /** Reads linked GitLab issues through `issues.summaries`. */
   gitLabIssueSummaries: Schema.optionalKey(Schema.Boolean),
->>>>>>> upstream/main
   /** Keeps more than one account per standalone issue tracker; older servers keep one. */
   issueTrackerAccounts: Schema.optionalKey(Schema.Boolean),
   /** Max count-windowed stream chunks a single WebSocket Ack releases when `?ackWindow=<n>` is set. */

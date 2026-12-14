@@ -23559,11 +23559,6 @@
   "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
   "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]],
   "eaf3beb8101eccd9": "Aucune sélection",
-<<<<<<< origin/main
-  "4f2eea92d1368cf3": "Modifié",
-  "558519899337eba9": "Fil classique",
-  "83cbb60cf92de992": "Classique"
-=======
   "6a1d62b29c4562f0": "Les fonctionnalités Labs ne sont pas stables",
   "d35a2f7b216acf35": "Tout ce qui se trouve dans Labs est encore en cours de développement. Ces fonctionnalités peuvent changer, cesser de fonctionner ou disparaître à chaque mise à jour, et certaines agissent sur vos fils et vos machines.",
   "66825eec862c9c1c": "N’activez que ce que vous voulez essayer. Vous pourrez les désactiver ici plus tard.",
@@ -23581,6 +23576,8 @@
     "Sur cette machine, mettez T3 Code à jour manuellement vers la version ",
     ["version"],
     "."
-  ]
->>>>>>> upstream/main
+  ],
+  "4f2eea92d1368cf3": "Modifié",
+  "558519899337eba9": "Fil classique",
+  "83cbb60cf92de992": "Classique"
 }

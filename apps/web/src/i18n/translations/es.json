@@ -23451,11 +23451,6 @@
   "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Salida: ", ["tokens"]],
   "eaf3beb8101eccd9": "Ninguna opción seleccionada",
-<<<<<<< origin/main
-  "4f2eea92d1368cf3": "Editado",
-  "558519899337eba9": "Hilo clásico",
-  "83cbb60cf92de992": "Clásico"
-=======
   "6a1d62b29c4562f0": "Las funciones de Labs no son estables",
   "d35a2f7b216acf35": "Todo lo que hay en Labs sigue en desarrollo. Estas funciones pueden cambiar, fallar o desaparecer en cualquier actualización, y algunas actúan sobre tus hilos y máquinas.",
   "66825eec862c9c1c": "Activa solo lo que quieras probar. Puedes desactivar cualquiera de ellas aquí más adelante.",
@@ -23473,6 +23468,8 @@
     "Actualiza T3 Code a la versión ",
     ["version"],
     " manualmente en este equipo."
-  ]
->>>>>>> upstream/main
+  ],
+  "4f2eea92d1368cf3": "Editado",
+  "558519899337eba9": "Hilo clásico",
+  "83cbb60cf92de992": "Clásico"
 }

@@ -118,9 +118,9 @@ function isSuppressedChatRow(row: MessagesTimelineRow): boolean {
 }
 
 export function applyChatPresentationRows(
-  rows: MessagesTimelineRow[],
+  rows: readonly MessagesTimelineRow[],
   chatPresentation: boolean,
-): MessagesTimelineRow[] {
+): readonly MessagesTimelineRow[] {
   if (!chatPresentation) return rows;
   const visible: MessagesTimelineRow[] = [];
   for (const row of rows) {

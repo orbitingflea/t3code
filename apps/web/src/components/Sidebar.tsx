@@ -2083,7 +2083,7 @@ export default function Sidebar({
   const moveThreadContextDrag = (point: { x: number; y: number }) => {
     // Search results cannot reorder, so their context preview starts inside the list.
     const contextDrag = searchResultsListRef.current !== null || pointerOutsideThreadList(point);
-<<<<<<< origin/main
+    const scroll = dragScrollRef.current;
     const folderMove =
       contextDrag || boringHiddenDrag.isDraggedFromHidden() ? null : resolveFolderMove(point);
     const nextTarget = boringHiddenDrag.resolveMoveTargetSection(
@@ -2092,27 +2092,18 @@ export default function Sidebar({
       folderMove !== null,
       null,
     );
-    setDragState((current) => {
-      if (current === null) return current;
-      const targetSection = boringHiddenDrag.isEnabled() ? nextTarget : current.targetSection;
-      if (current.contextDrag === contextDrag && current.targetSection === targetSection) {
-        return current;
-      }
-      return { ...current, contextDrag, targetSection };
-    });
-=======
-    const scroll = dragScrollRef.current;
     const updateDragState = () =>
-      setDragState((current) =>
-        current === null || current.contextDrag === contextDrag
-          ? current
-          : { ...current, contextDrag },
-      );
+      setDragState((current) => {
+        if (current === null) return current;
+        const targetSection = boringHiddenDrag.isEnabled() ? nextTarget : current.targetSection;
+        if (current.contextDrag === contextDrag && current.targetSection === targetSection) {
+          return current;
+        }
+        return { ...current, contextDrag, targetSection };
+      });
     // The list regains the labels' room before the scroll back, or a short list clamps it.
     if (!contextDrag && scroll?.outside) flushSync(updateDragState);
     else updateDragState();
-    const folderMove = contextDrag ? null : resolveFolderMove(point);
->>>>>>> upstream/main
     showFolderMoveTarget(folderMove?.row ?? null);
     if (!contextDrag) {
       if (scroll?.outside) {

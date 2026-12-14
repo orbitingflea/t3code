@@ -32,19 +32,6 @@ function antigravityWindowLimitsModel(
   return antigravityWindowFamily(window.id) === family;
 }
 
-export function sortAntigravityDisplayWindows<
-  W extends Pick<ServerProviderUsageWindow, "id" | "kind">,
->(windows: readonly W[], kindOrder: Record<ServerProviderUsageWindow["kind"], number>): W[] {
-  return [...windows].sort(
-    (left, right) =>
-      Number(!left.id.startsWith("gemini-")) - Number(!right.id.startsWith("gemini-")) ||
-      left.id
-        .replace(/-(5h|weekly|quota)$/, "")
-        .localeCompare(right.id.replace(/-(5h|weekly|quota)$/, "")) ||
-      kindOrder[left.kind] - kindOrder[right.kind],
-  );
-}
-
 export function filterAntigravityHubAccount<
   A extends {
     readonly driver: string;

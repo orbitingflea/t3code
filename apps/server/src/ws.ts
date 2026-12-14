@@ -3084,55 +3084,6 @@ export const layerWsRpc = (
             Effect.andThen(
               startup
                 .enqueueCommand(
-<<<<<<< origin/main
-                  threadLaunch.resolveClientWorkspaceStrategy(input).pipe(
-                    Effect.tap((workspaceStrategy) =>
-                      threadLaunch.checkWorktreeBase({
-                        commandId: input.commandId,
-                        projectId: input.projectId,
-                        workspaceStrategy,
-                      }),
-                    ),
-                    Effect.flatMap((workspaceStrategy) =>
-                      ThreadMessageIntake.launchThread({
-                        commandId: input.commandId,
-                        ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
-                        ...(input.reuseExistingThread === undefined
-                          ? {}
-                          : { reuseExistingThread: input.reuseExistingThread }),
-                        projectId: input.projectId,
-                        title: input.title,
-                        ...(input.generateTitle === undefined
-                          ? {}
-                          : { generateTitle: input.generateTitle }),
-                        modelSelection: input.modelSelection,
-                        runtimeMode: input.runtimeMode,
-                        interactionMode: input.interactionMode,
-                        ...(input.chat === undefined ? {} : { chat: input.chat }),
-                        ...(input.hidden === undefined ? {} : { hidden: input.hidden }),
-                        workspaceStrategy,
-                        ...(input.group === undefined ? {} : { group: input.group }),
-                        ...(input.initialMessage === undefined
-                          ? {}
-                          : {
-                              initialMessage: {
-                                ...(input.initialMessage.messageId === undefined
-                                  ? {}
-                                  : { messageId: input.initialMessage.messageId }),
-                                text: input.initialMessage.text,
-                                attachments: input.initialMessage.attachments,
-                                ...(input.initialMessage.context === undefined
-                                  ? {}
-                                  : { context: input.initialMessage.context }),
-                              },
-                            }),
-                        createdBy: "user",
-                        creationSource: input.creationSource ?? "web",
-                      }),
-                    ),
-                    Effect.provide(intakeContext),
-                  ),
-=======
                   Effect.gen(function* () {
                     const projectCheckStartedAt =
                       input.workspaceStrategy.type === "worktree" &&
@@ -3161,6 +3112,8 @@ export const layerWsRpc = (
                       modelSelection: input.modelSelection,
                       runtimeMode: input.runtimeMode,
                       interactionMode: input.interactionMode,
+                      ...(input.chat === undefined ? {} : { chat: input.chat }),
+                      ...(input.hidden === undefined ? {} : { hidden: input.hidden }),
                       workspaceStrategy,
                       ...(input.group === undefined ? {} : { group: input.group }),
                       ...(input.initialMessage === undefined
@@ -3181,7 +3134,6 @@ export const layerWsRpc = (
                       creationSource: input.creationSource ?? "web",
                     });
                   }).pipe(Effect.provide(intakeContext)),
->>>>>>> upstream/main
                 )
                 .pipe(
                   // A resumed launch is a retry of one already counted.

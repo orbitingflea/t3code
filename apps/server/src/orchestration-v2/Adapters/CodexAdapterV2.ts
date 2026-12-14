@@ -64,8 +64,7 @@ import {
 } from "@t3tools/contracts";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
-<<<<<<< origin/main
-import { AgentScope } from "@t3tools/shared/AgentScope";
+import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import {
   LaunchHookSessionContext,
   applyLaunchHookCodexEnvironment,
@@ -73,9 +72,6 @@ import {
   codexCapabilitiesWithLaunchHook,
 } from "../../fork/launchHook/launchHook.ts";
 import { AGENT_BASE_DIR_ENV } from "@t3tools/shared/agentEnvironment";
-=======
-import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
->>>>>>> upstream/main
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   COMPUTER_USE_TOOL_SOURCE,

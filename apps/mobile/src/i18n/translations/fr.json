@@ -14135,11 +14135,6 @@
   "c868b348e6b2f4b0": "Retirer de la file d’attente",
   "a8edc9a3b31cf829": "Retirer de la file d’attente ?",
   "eaf3beb8101eccd9": "Aucune sélection",
-<<<<<<< origin/main
-  "4f2eea92d1368cf3": "Modifié",
-  "558519899337eba9": "Fil classique",
-  "83cbb60cf92de992": "Classique"
-=======
   "dea49c81fa97b424": "Les fonctionnalités Labs ne sont pas stables",
   "1e238b283c385d38": "N’activez que ce que vous voulez essayer. Vous pourrez les désactiver ici plus tard.",
   "2d4a87c5a5983b82": "J’ai compris",
@@ -14159,6 +14154,8 @@
     "."
   ],
   "21b356f469c39669": "Non lu",
-  "32f0cde520fa2f89": "Ouvrir l’automatisation"
->>>>>>> upstream/main
+  "32f0cde520fa2f89": "Ouvrir l’automatisation",
+  "4f2eea92d1368cf3": "Modifié",
+  "558519899337eba9": "Fil classique",
+  "83cbb60cf92de992": "Classique"
 }

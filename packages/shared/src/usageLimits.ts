@@ -21,10 +21,7 @@ import {
 import * as DateTime from "effect/DateTime";
 
 import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
-import {
-  filterAntigravityHubAccount,
-  sortAntigravityDisplayWindows,
-} from "./fork/antigravityUsageLimits.ts";
+import { filterAntigravityHubAccount } from "./fork/antigravityUsageLimits.ts";
 import { createUsageSourceLabels } from "./fork/usageSourceLabel.ts";
 
 export { filterAntigravityHubAccount };
@@ -513,36 +510,8 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         // A resolved account already has an identity; its public key must stay distinct from others'.
         const hub = resolved ? `${environmentId}:${source.id}` : hubIdentity(environmentId, source);
         const key = `${hub}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
-<<<<<<< origin/main
-        const rowKey = hubRowKey(resolveKey, environmentId, source, account);
-        hubLabels.record(rowKey, account.label);
-        merge(rowKey, {
-          key,
-          driver: account.driver,
-          displayName: account.email ? null : hubAccountName(account),
-          email: account.email,
-          plan: account.plan,
-          accentColor: undefined,
-          environments: [],
-          sourceLabel,
-          redeem: account.usageLimits.resetCredits?.nextCreditId
-            ? {
-                environmentId,
-                input: {
-                  sourceId: source.id,
-                  accountId: account.id,
-                  creditId: account.usageLimits.resetCredits.nextCreditId,
-                },
-              }
-            : null,
-          limits: account.usageLimits,
-        });
-      }
-    }
-  }
-  return hubLabels.apply(accounts);
-=======
         const identity = hubRowKey(resolveKey, environmentId, source, account);
+        hubLabels.record(identity, account.label);
         merge(
           identity,
           {
@@ -587,8 +556,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       ),
     });
   }
-  return [...accounts.values()];
->>>>>>> upstream/main
+  return hubLabels.apply(accounts);
 }
 
 /** Hub accounts whose read failed and that no other report shows as a row, with their names. */
@@ -680,9 +648,6 @@ function hasDuplicateCursorTotal(pool: LimitPool): boolean {
 }
 
 export function displayLimitWindows(pool: LimitPool) {
-  if (pool.driver === "antigravity") {
-    return sortAntigravityDisplayWindows(pool.windows, WINDOW_KIND_ORDER);
-  }
   if (pool.driver !== "cursor") return pool.windows;
   const hasAuto = pool.windows.some((window) => window.id === "autoPercentUsed");
   const hasApi = pool.windows.some((window) => window.id === "apiPercentUsed");

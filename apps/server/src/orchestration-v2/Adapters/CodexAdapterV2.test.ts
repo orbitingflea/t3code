@@ -894,7 +894,6 @@ describe("CodexAdapterV2 session lifecycle & initialize", () => {
   );
 });
 
-<<<<<<< origin/main
 describe("CodexAdapterV2 account probe", () => {
   const authJson = (input: { accountId: string; userId: string; accessToken: string }) => {
     const claims = { "https://api.openai.com/auth": { user_id: input.userId } };
@@ -918,22 +917,12 @@ describe("CodexAdapterV2 account probe", () => {
         authJson({ accountId: "acct-a", userId: "user-a", accessToken: "access-1" }),
       );
       const scenario = "account-probe";
-      const driver = yield* CodexReplay.makeReplayDriver(
-        makeCodexReplayTranscript({ scenario, entries: [] }),
-      );
+      const fake = yield* makeFakeCodexClient();
       const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
         instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
         settings: { ...DEFAULT_CODEX_SETTINGS, homePath },
         environment: {},
-        clientFactory: {
-          open: () =>
-            Layer.build(CodexReplay.layerReplayWithDriver(driver)).pipe(
-              Effect.flatMap((context) =>
-                Effect.service(CodexClient.CodexAppServerClient).pipe(Effect.provide(context)),
-              ),
-              Effect.orDie,
-            ),
-        },
+        clientFactory: { open: () => Effect.succeed(fake.client) },
         digest: yield* Digest.Digest,
         fileSystem: fs,
         idAllocator: yield* IdAllocator.IdAllocatorV2,
@@ -980,186 +969,7 @@ describe("CodexAdapterV2 account probe", () => {
   );
 });
 
-describe("CodexAdapterV2 post-settle continuation", () => {
-  // The harness notifies after every recorded event or continuation, so a wait
-  // re-checks exactly when the state it reads changes. Subscribing before the
-  // first check means a change that lands in between is not lost.
-  const makeChangeSignal = Effect.gen(function* () {
-    const changes = yield* PubSub.unbounded<void>();
-    const until = (predicate: () => boolean): Effect.Effect<void> =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const subscription = yield* PubSub.subscribe(changes);
-          while (!predicate()) yield* PubSub.take(subscription);
-        }),
-      );
-    return { notify: PubSub.publish(changes, undefined), until };
-  });
-
-  const makeCodexReplayHarness = (
-    transcript: CodexReplay.CodexAppServerReplayTranscript,
-    onEvent: (event: ProviderAdapter.ProviderAdapterV2Event) => Effect.Effect<unknown> = () =>
-      Effect.void,
-    onRequest: (method: string, params: unknown) => Effect.Effect<void> = () => Effect.void,
-    readChildMetadata?: Parameters<typeof withCodexReplayChildMetadata>[2],
-    beforeEmitInbound?: CodexReplay.CodexAppServerReplayDriver["beforeEmitInbound"],
-    onUsageLimits?: CodexAdapterV2.CodexAdapterV2Options["onUsageLimits"],
-    promptSuggestions: Effect.Effect<boolean> = Effect.succeed(false),
-    onNotification: (method: string) => Effect.Effect<void> = () => Effect.void,
-    models?: CodexAdapterV2.CodexAdapterV2Options["models"],
-    backgroundCompaction: Effect.Effect<boolean> = Effect.succeed(false),
-    attachmentsDir?: string,
-  ) =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const idAllocator = yield* IdAllocator.IdAllocatorV2;
-      const serverConfig = yield* ProviderReplayHarness.makeReplayServerConfig(
-        transcript.scenario,
-      ).pipe(Effect.orDie);
-      const changes = yield* makeChangeSignal;
-      const continuationRequests: Array<ProviderContinuationRequests.ProviderContinuationRequest> =
-        [];
-      const commandStopWatchers: Array<PortScanner.AgentCommandStopWatcher> = [];
-      const driver = yield* CodexReplay.makeReplayDriver(
-        withConfigReads(transcript),
-        beforeEmitInbound === undefined ? {} : { beforeEmitInbound },
-      );
-      const clientFactory: CodexAdapterV2.CodexAppServerClientFactoryShape = {
-        open: (openInput) =>
-          Layer.build(CodexReplay.layerReplayWithDriver(driver)).pipe(
-            Effect.mapError(
-              (cause) =>
-                new ProviderAdapter.ProviderAdapterOpenSessionError({
-                  driver: CodexAdapterV2.CODEX_DRIVER_KIND,
-                  providerSessionId: openInput.providerSessionId,
-                  cause,
-                }),
-            ),
-            Effect.flatMap((context) =>
-              Effect.service(CodexClient.CodexAppServerClient).pipe(
-                Effect.map((client) =>
-                  withCodexReplayChildMetadata(client, transcript, readChildMetadata),
-                ),
-                Effect.map(
-                  (client) =>
-                    ({
-                      ...client,
-                      request: (method, params) =>
-                        onRequest(method, params).pipe(
-                          Effect.andThen(client.request(method, params)),
-                        ),
-                      handleServerNotification: (method, handler) =>
-                        client.handleServerNotification(method, (payload) =>
-                          onNotification(method).pipe(Effect.andThen(handler(payload))),
-                        ),
-                      raw: {
-                        ...client.raw,
-                        request: (method, params) =>
-                          onRequest(method, params).pipe(
-                            Effect.andThen(client.raw.request(method, params)),
-                          ),
-                      },
-                    }) satisfies CodexClient.CodexAppServerClient["Service"],
-                ),
-                Effect.provide(context),
-              ),
-            ),
-          ),
-      };
-      const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
-        instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
-        settings: DEFAULT_CODEX_SETTINGS,
-        environment: {},
-        clientFactory,
-        ...(onUsageLimits ? { onUsageLimits } : {}),
-        ...(models ? { models } : {}),
-        digest: yield* Digest.Digest,
-        fileSystem,
-        idAllocator,
-        serverConfig: attachmentsDir ? { ...serverConfig, attachmentsDir } : serverConfig,
-        continuationRequests: {
-          offer: (request) =>
-            Effect.sync(() => {
-              continuationRequests.push(request);
-            }).pipe(Effect.andThen(changes.notify)),
-        },
-        watchCommandStops: (watcher) =>
-          Effect.sync(() => {
-            commandStopWatchers.push(watcher);
-          }),
-      });
-      const threadId = ThreadId.make(`thread-${transcript.scenario}`);
-      const runtime = yield* adapter.openSession({
-        threadId,
-        providerSessionId: ProviderSessionId.make(`provider-session-${transcript.scenario}`),
-        modelSelection: CODEX_TEST_MODEL_SELECTION,
-        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
-        promptSuggestions,
-        backgroundCompaction,
-      });
-      const providerThread = yield* runtime.ensureThread({
-        threadId,
-        modelSelection: CODEX_TEST_MODEL_SELECTION,
-        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
-      });
-      const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
-      const firstTerminal = yield* Deferred.make<void>();
-      yield* runtime.events.pipe(
-        Stream.runForEach((event) =>
-          Effect.sync(() => {
-            events.push(event);
-          }).pipe(
-            Effect.andThen(
-              event.type === "turn.terminal"
-                ? Deferred.succeed(firstTerminal, undefined)
-                : Effect.void,
-            ),
-            Effect.andThen(changes.notify),
-            Effect.andThen(onEvent(event)),
-          ),
-        ),
-        Effect.forkScoped,
-      );
-      if (runtime.hasPendingBackgroundWork === undefined) {
-        return yield* Effect.die("Codex adapter runtime must expose hasPendingBackgroundWork.");
-      }
-      const hasPendingBackgroundWork = runtime.hasPendingBackgroundWork;
-      const terminalEvents = () =>
-        events.filter(
-          (
-            event,
-          ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
-            event.type === "turn.terminal",
-        );
-      const subagentUpdates = () =>
-        events.filter(
-          (
-            event,
-          ): event is Extract<
-            ProviderAdapter.ProviderAdapterV2Event,
-            { type: "subagent.updated" }
-          > => event.type === "subagent.updated",
-        );
-      return {
-        runtime,
-        providerThread,
-        threadId,
-        serverConfig,
-        events,
-        continuationRequests,
-        commandStopWatchers,
-        terminalEvents,
-        subagentUpdates,
-        hasPendingBackgroundWork,
-        firstTerminal: Deferred.await(firstTerminal),
-        until: changes.until,
-        awaitTerminal: (count: number) => changes.until(() => terminalEvents().length >= count),
-      };
-    });
-
-=======
 describe("CodexAdapterV2 model, approvals, MCP & steering", () => {
->>>>>>> upstream/main
   // regression: #53556 a resume that moves a thread to another model sends no thread/settings/updated
   it.effect("records the model Codex resumed the thread on over an older settings update", () =>
     Effect.gen(function* () {
@@ -1741,120 +1551,6 @@ describe("CodexAdapterV2 model, approvals, MCP & steering", () => {
               name: "switched",
               transport: { type: "http", url: "https://example.com/mcp", headers: [] },
             },
-<<<<<<< origin/main
-          ],
-          disabledSkills: [],
-          // Only a server Codex's config defines takes the switch; another name would fail it.
-          disabledAgentMcpServers: ["absent", "dotted.name", "remote"],
-          fingerprint: "a",
-        },
-      });
-      const requests: Array<unknown> = [];
-      const preamble = codexReplayPreamble({
-        nativeThreadId: "launch-mcp-thread",
-        nativeTurnId: "unused",
-        prompt: "unused",
-      });
-      yield* makeCodexReplayHarness(
-        makeCodexReplayTranscript({
-          scenario,
-          entries: [
-            ...preamble.slice(0, 3),
-            {
-              type: "expect_outbound",
-              label: "config/read",
-              frame: { id: 2, method: "config/read", params: { includeLayers: false } },
-            },
-            {
-              type: "emit_inbound",
-              label: "config/read",
-              frame: {
-                id: 2,
-                result: {
-                  config: {
-                    mcp_servers: {
-                      envprobe: { command: "python3", env: { FOO: "bar" } },
-                      shared: { command: "node" },
-                      switched: { command: "node" },
-                      remote: { url: "https://example.com/mcp" },
-                      "dotted.name": { command: "node" },
-                    },
-                  },
-                  origins: {},
-                },
-              },
-            },
-            ...preamble.slice(3, 5).map((entry) => withReplayRequestId(entry, 3)),
-          ],
-        }),
-        () => Effect.void,
-        (method, params) =>
-          Effect.sync(() => {
-            if (method === "thread/start") requests.push(params);
-          }),
-      );
-      assert.deepEqual(requests, [
-        {
-          cwd: "/workspace",
-          model: "gpt-5.4",
-          threadSource: "user",
-          config: {
-            "agents.enabled": false,
-            "features.multi_agent_v2": false,
-            "tools.update_plan.enabled": true,
-            mcp_optional_startup_grace_ms: 10_000,
-            "features.concurrent_reasoning_summaries": true,
-            "shell_environment_policy.set.T3CODE_THREAD_ID": `thread-${scenario}`,
-            "mcp_servers.envprobe.env.T3CODE_THREAD_ID": `thread-${scenario}`,
-            "mcp_servers.shared": {
-              command: "node",
-              args: ["shared.js"],
-              env: { SOURCE: "pilot", T3CODE_THREAD_ID: `thread-${scenario}` },
-            },
-            "mcp_servers.managed": {
-              command: "node",
-              args: [],
-              env: { T3CODE_THREAD_ID: `thread-${scenario}` },
-            },
-            "mcp_servers.switched": { url: "https://example.com/mcp", http_headers: {} },
-            "mcp_servers.remote.enabled": false,
-            "mcp_servers.t3-code": {
-              url: "http://127.0.0.1:43123/mcp",
-              tool_timeout_sec: 3_900,
-              http_headers: { Authorization: "Bearer secret-codex-token" },
-              disabled_tools: ["t3_thread_wait", "delegate_task"],
-            },
-            "mcp_servers.t3-code-direct": {
-              url: "http://127.0.0.1:43123/mcp",
-              tool_timeout_sec: 3_900,
-              http_headers: {
-                Authorization: "Bearer secret-codex-token",
-                "t3-direct-tools": "1",
-              },
-              enabled_tools: ["t3_thread_wait", "delegate_task"],
-              omit_tools_from: ["code_mode", "deferred"],
-            },
-          },
-        },
-      ]);
-    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
-  );
-
-  it.effect("adds the user's MCP servers and skill switches as their own config keys", () =>
-    Effect.gen(function* () {
-      const scenario = "user-mcp-servers";
-      yield* (yield* McpProviderSessions.McpProviderSessions).set({
-        environmentId: EnvironmentId.make("environment-codex-user-tools"),
-        threadId: ThreadId.make(`thread-${scenario}`),
-        providerSessionId: `provider-session-${scenario}`,
-        providerInstanceId: ProviderInstanceId.make("codex"),
-        endpoint: "http://127.0.0.1:43123/mcp",
-        authorizationHeader: "Bearer secret-codex-token",
-        browserToolsAvailable: true,
-        tools: {
-          servers: [
-=======
->>>>>>> upstream/main
             {
               name: "linear",
               transport: {

@@ -23151,11 +23151,6 @@
   "4dfea773d58f15a8": ["Input: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Output: ", ["tokens"]],
   "eaf3beb8101eccd9": "None selected",
-<<<<<<< origin/main
-  "4f2eea92d1368cf3": "Edited",
-  "558519899337eba9": "Classic thread",
-  "83cbb60cf92de992": "Classic"
-=======
   "6a1d62b29c4562f0": "Labs features are not stable",
   "d35a2f7b216acf35": "Everything in Labs is still being built. Features here can change, break, or go away in any update, and some act on your threads and machines.",
   "66825eec862c9c1c": "Turn on only what you want to try. You can turn any of them off here later.",
@@ -23169,6 +23164,8 @@
   "50423d47fe8e463f": "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
   "c38ec1ad5100c82e": "Manual update required",
   "bfd4ecb7c3b3287e": "Open downloads",
-  "f463760dbdf1e4fa": ["Update T3 Code to ", ["version"], " manually on this machine."]
->>>>>>> upstream/main
+  "f463760dbdf1e4fa": ["Update T3 Code to ", ["version"], " manually on this machine."],
+  "4f2eea92d1368cf3": "Edited",
+  "558519899337eba9": "Classic thread",
+  "83cbb60cf92de992": "Classic"
 }

@@ -1439,25 +1439,25 @@ const MAX_DESCENDANT_DEPTH = 4;
  * its own `subagents/`) still work; agy kills that whole tree when the root runtime recycles.
  */
 async function hasDescendantAtWork(
-  profileRoot: string,
+  brainRoot: string,
   parentId: string,
   depth = 0,
 ): Promise<boolean> {
   if (depth >= MAX_DESCENDANT_DEPTH) return false;
-  const childIds = await listDetachedChildIds(profileRoot, parentId);
+  const childIds = await listDetachedChildIds(brainRoot, parentId);
   if (childIds === undefined || childIds.length === 0) return false;
   let parent: ParentInbox | undefined;
   for (const childId of childIds) {
-    const record = await readDetachedSubagent(profileRoot, parentId, childId);
+    const record = await readDetachedSubagent(brainRoot, parentId, childId);
     if (record === undefined || record.state === "SUBAGENT_STATE_KILLED") continue;
-    parent ??= await readParentInbox(profileRoot, parentId).catch(() => undefined);
+    parent ??= await readParentInbox(brainRoot, parentId).catch(() => undefined);
     if (parent === undefined) return false;
-    const childInbox = await readInbox(profileRoot, childId).catch(() => undefined);
+    const childInbox = await readInbox(brainRoot, childId).catch(() => undefined);
     if (childInbox === undefined) continue;
     const working =
       instructedSinceReport(parent.reported, childId, childInbox, parentId) ||
-      (await hasDescendantAtWork(profileRoot, childId, depth + 1));
-    if (working && !(await stoppedByNotice(profileRoot, childId, childInbox, parent.stoppedAt))) {
+      (await hasDescendantAtWork(brainRoot, childId, depth + 1));
+    if (working && !(await stoppedByNotice(brainRoot, childId, childInbox, parent.stoppedAt))) {
       return true;
     }
   }
@@ -1985,7 +1985,7 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
             }
             if (
               !instructedSinceReport(reported, childId, childMessages, input.rootSessionId) &&
-              !(await hasDescendantAtWork(profileRoot, childId).catch(() => false))
+              !(await hasDescendantAtWork(brainRoot, childId).catch(() => false))
             ) {
               continue;
             }
@@ -2064,7 +2064,7 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
       if (childInbox === undefined) continue;
       if (
         !instructedSinceReport(parent.reported, childId, childInbox, input.rootSessionId) &&
-        !(await hasDescendantAtWork(profileRoot, childId).catch(() => false))
+        !(await hasDescendantAtWork(brainRoot, childId).catch(() => false))
       ) {
         continue;
       }

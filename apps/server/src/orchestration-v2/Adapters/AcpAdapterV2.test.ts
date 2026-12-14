@@ -3013,36 +3013,30 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-<<<<<<< origin/main
-  it.live("replaces an unexpectedly terminated ACP runtime before the next turn", () =>
+  it.effect("tracks accountChanged across ACP runtime replacement and termination", () =>
     Effect.gen(function* () {
-      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const selfInvocation = yield* resolveSelfInvocation();
-      const mockAgentPath = yield* bundledMockAgentPath;
-      const runtimeInputs: AcpAdapterV2RuntimeInput[] = [];
-      let runtimeOrdinalSeen = 0;
       let account = Option.some("account-a");
-      const baseMakeRuntime = makeMockRuntime({
-        childProcessSpawner,
-        mockAgentPath,
-        environment: (runtimeOrdinal) => {
-          runtimeOrdinalSeen = runtimeOrdinal;
-          return {};
-        },
-      });
-      const instanceId = ProviderInstanceId.make("acp-test-unexpected-termination");
+      const controllers: Array<FakeAcpRuntimeController> = [];
       const adapter = yield* makeAcpAdapterV2({
-        instanceId,
+        instanceId: ProviderInstanceId.make("acp-test-account-changed"),
+        selfInvocation,
         flavor: {
           driver: ACP_TEST_DRIVER,
           capabilities: AcpProviderCapabilitiesV2,
           makeRuntime: (runtimeInput) =>
             Effect.gen(function* () {
-              runtimeInputs.push(runtimeInput);
               const baseline = account;
-              const inner = yield* baseMakeRuntime(runtimeInput);
+              const fake = yield* makeFakeAcpRuntime({
+                sessionId: SESSION_ID,
+                initializeResult: acpInit(),
+                configOptions: DEFAULT_CONFIG_OPTIONS(),
+                onPrompt: () => Effect.succeed(END_TURN),
+              });
+              controllers.push(fake.controller);
+              yield* Effect.addFinalizer(() => fake.controller.close());
               return {
-                ...inner,
+                ...fake.attach(runtimeInput),
                 accountChanged: Effect.sync(
                   () =>
                     Option.isSome(account) &&
@@ -3051,97 +3045,55 @@ describe("AcpAdapterV2", () => {
               };
             }),
         },
-        selfInvocation,
       });
-      const threadId = ThreadId.make("thread-acp-unexpected-termination");
+      const threadId = ThreadId.make("thread-acp-account-changed");
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
-        cwd: process.cwd(),
+        cwd: "/workspace",
       });
-      const modelSelection = { instanceId, model: "default" } as const;
-      const runtime = yield* adapter.openSession({
-        threadId,
-        providerSessionId: ProviderSessionId.make("provider-session-acp-unexpected-termination"),
-        modelSelection,
-        runtimePolicy,
-      });
-      const providerThread = yield* runtime.ensureThread({
+      const modelSelection = {
+        instanceId: ProviderInstanceId.make("acp-test-account-changed"),
+        model: "default",
+      };
+      const harness = yield* AdapterHarness.open(adapter, {
         threadId,
         modelSelection,
         runtimePolicy,
       });
-      assert.equal(runtimeOrdinalSeen, 1);
-      const accountChanged = runtime.accountChanged;
+      const thread = yield* harness.ensureThread({ modelSelection, runtimePolicy });
+      const accountChanged = harness.session.accountChanged;
       assert.isDefined(accountChanged);
       assert.isFalse(yield* accountChanged!, "unchanged");
+
       account = Option.some("account-b");
       assert.isTrue(yield* accountChanged!, "changed after spawn");
-      yield* runtimeInputs[0]!.onTermination!(
+      yield* controllers[0]!.terminate(
         new EffectAcpErrors.AcpTransportError({
           detail: "Injected unexpected writer termination",
-          cause: "test",
+          cause: undefined,
         }),
       );
-      // Clients see the next send launch an agent before the server opens its turn.
-      const gone = yield* runtime.events.pipe(
-        Stream.filter((event) => event.type === "provider_session.updated"),
-        Stream.take(1),
-        Stream.runCollect,
-      );
-      assert.deepEqual(
-        Array.from(gone, (event) =>
-          event.type === "provider_session.updated" ? event.providerSession.startupPhase : null,
-        ),
-        ["launch"],
-      );
-
-      yield* runtime.startTurn(
-        makeTurnInput({
-          threadId,
-          providerThread,
-          instanceId,
-          runtimePolicy,
-          now: yield* DateTime.now,
-        }),
-      );
-      const startup = yield* runtime.events.pipe(
-        Stream.takeUntil((event) => event.type === "turn.terminal"),
-        Stream.filter(
-          (event) =>
-            event.type === "provider_session.updated" ||
-            (event.type === "provider_turn.updated" && event.providerTurn.status === "running"),
-        ),
-        Stream.runCollect,
-      );
-      assert.equal(runtimeOrdinalSeen, 2);
-      assert.lengthOf(runtimeInputs, 2);
-      // Loading the thread into the replacement agent is reported, and cleared before the turn runs.
-      assert.deepEqual(
-        Array.from(startup, (event) =>
-          event.type === "provider_session.updated"
-            ? (event.providerSession.startupPhase ?? null)
-            : "turn running",
-        ).slice(0, 3),
-        ["resume", null, "turn running"],
-      );
+      const t1 = yield* thread.turn("turn after termination");
+      assert.equal(t1.terminal.status, "completed");
+      assert.lengthOf(controllers, 2);
       assert.isFalse(yield* accountChanged!, "restarted process read the new account");
 
       account = Option.some("account-c");
-      yield* runtime.ensureThread({
+      yield* harness.session.ensureThread({
         threadId,
         modelSelection,
         runtimePolicy,
-        existingProviderThread: { ...providerThread, nativeThreadRef: null },
+        existingProviderThread: { ...thread.currentProviderThread(), nativeThreadRef: null },
         forceNewNativeThread: true,
       });
-      assert.lengthOf(runtimeInputs, 3);
+      assert.lengthOf(controllers, 3);
       assert.isFalse(yield* accountChanged!, "replacement process read the new account");
       account = Option.none();
       assert.isFalse(yield* accountChanged!, "unreadable");
     }).pipe(Effect.provide(layerTest)),
   );
-=======
+
   const openInactivityHarness = Effect.fn("openInactivityHarness")(function* (
     opts: {
       readonly runtimeMode?: RuntimeMode;
@@ -3185,7 +3137,6 @@ describe("AcpAdapterV2", () => {
       acp.thread.startTurn("blocked").pipe(Effect.exit, Effect.map(Exit.isFailure));
     return { ...acp, inactivityChecks, nextTurnRejected };
   });
->>>>>>> upstream/main
 
   it.effect("fails a prompt its agent leaves silent past the inactivity timeout", () =>
     Effect.gen(function* () {
@@ -3199,22 +3150,13 @@ describe("AcpAdapterV2", () => {
       yield* TestClock.adjust(Duration.millis(10 * 60_000 - 1));
       assert.isTrue(yield* acp.nextTurnRejected());
       yield* TestClock.adjust("1 millis");
-<<<<<<< origin/main
-      yield* harness.startTurn(2);
-      const [silent, next] = yield* harness.terminals(2);
-      assert.equal(silent?.status, "failed");
-      assert.include(silent?.failure?.message, "15 minutes");
-      assert.isTrue(silent?.failure?.retryable);
-      assert.equal(next?.status, "completed");
-      assert.lengthOf(harness.natives, 2);
-=======
       const t2 = yield* acp.thread.turn("turn 2");
       const silent = yield* t1.awaitTerminal();
       assert.equal(silent.status, "failed");
       assert.include(silent.failure?.message, "15 minutes");
+      assert.isTrue(silent.failure?.retryable);
       assert.equal(t2.terminal.status, "completed");
       assert.equal(acp.spawnCount(), 2);
->>>>>>> upstream/main
     }).pipe(Effect.provide(layerTest)),
   );
 

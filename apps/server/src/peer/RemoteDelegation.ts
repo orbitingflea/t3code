@@ -373,15 +373,11 @@ const make = Effect.gen(function* () {
           modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
           ...(runtimeMode === undefined ? {} : { runtimeMode }),
           ...(interactionMode === undefined ? {} : { interactionMode }),
-<<<<<<< origin/main
-          message: remoteMessage,
-=======
           // A remote worktree branches from the peer project's default branch, fetching only its configured remote.
           ...(input.isolation === "worktree"
             ? { workspaceStrategy: { type: "worktree" as const, startFromOrigin: true } }
             : {}),
-          message: task,
->>>>>>> upstream/main
+          message: remoteMessage,
           clientRequestId: `delegate:${scope.thread.threadId}:${key}`,
           // The thread there shows it is this thread's subagent, with a way back.
           delegatedFrom: {

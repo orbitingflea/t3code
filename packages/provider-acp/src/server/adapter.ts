@@ -13336,13 +13336,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 generation,
                 Effect.gen(function* () {
                   if (context.finalized || context.interrupted) return false;
-<<<<<<< origin/main
-                  yield* (
-                    foregroundIdleController?.onSteerCommitted(
-                      context,
-                      userInputCountBeforeSteer,
-                    ) ?? Effect.void
-=======
                   if (
                     trackSteer &&
                     ((yield* Ref.get(pendingRuntimeRequests)).size > 0 || agentRequests.size > 0)
@@ -13353,9 +13346,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       providerTurnId: turnInput.providerTurnId,
                     });
                   }
-                  const compactionMarker = (yield* Ref.get(compactionMarkers)).get(
-                    context.nativeThreadId,
->>>>>>> upstream/main
+                  yield* (
+                    foregroundIdleController?.onSteerCommitted(
+                      context,
+                      userInputCountBeforeSteer,
+                    ) ?? Effect.void
                   );
                   rollover?.setSteerPending(context, true);
                   let appContextEntries: ReadonlyArray<AcpAppContextEntry>;
