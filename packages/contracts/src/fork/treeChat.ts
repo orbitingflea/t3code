@@ -31,6 +31,11 @@ export const TREE_CHAT_REACTION_EMOJIS = [
   "👎",
 ] as const;
 
+export const TREE_CHAT_CONFIRM_REACTION_EMOJIS = ["👍", "👌", "✅"] as const;
+
+export const TreeChatDoneOverride = Schema.Literals(["done", "undone"]);
+export type TreeChatDoneOverride = typeof TreeChatDoneOverride.Type;
+
 export const TreeChatReactionEmoji = Schema.Literals(TREE_CHAT_REACTION_EMOJIS);
 export type TreeChatReactionEmoji = typeof TreeChatReactionEmoji.Type;
 
@@ -59,6 +64,7 @@ export const TreeChatNode = Schema.Struct({
   createdAt: Schema.String,
   seq: PositiveInt,
   reactions: Schema.Array(TreeChatReaction),
+  doneOverride: Schema.NullOr(TreeChatDoneOverride),
 });
 export type TreeChatNode = typeof TreeChatNode.Type;
 
@@ -87,6 +93,7 @@ export const TREE_CHAT_WS_METHODS = {
   postUserNode: "fork.treeChat.postUserNode",
   editUserNode: "fork.treeChat.editUserNode",
   setReaction: "fork.treeChat.setReaction",
+  setDoneOverride: "fork.treeChat.setDoneOverride",
   subscribe: "fork.treeChat.subscribe",
 } as const;
 
@@ -122,6 +129,13 @@ export const TreeChatSetReactionInput = Schema.Struct({
   active: Schema.Boolean,
 });
 export type TreeChatSetReactionInput = typeof TreeChatSetReactionInput.Type;
+
+export const TreeChatSetDoneOverrideInput = Schema.Struct({
+  threadId: ThreadId,
+  nodeId: TreeNodeId,
+  doneOverride: Schema.NullOr(TreeChatDoneOverride),
+});
+export type TreeChatSetDoneOverrideInput = typeof TreeChatSetDoneOverrideInput.Type;
 
 export const TreeChatPostUserNodeResult = Schema.Struct({
   node: TreeChatNode,
@@ -181,6 +195,12 @@ export const WsTreeChatEditUserNodeRpc = Rpc.make(TREE_CHAT_WS_METHODS.editUserN
 
 export const WsTreeChatSetReactionRpc = Rpc.make(TREE_CHAT_WS_METHODS.setReaction, {
   payload: TreeChatSetReactionInput,
+  success: TreeChatPostUserNodeResult,
+  error: Schema.Union([EnvironmentAuthorizationError, TreeChatError]),
+});
+
+export const WsTreeChatSetDoneOverrideRpc = Rpc.make(TREE_CHAT_WS_METHODS.setDoneOverride, {
+  payload: TreeChatSetDoneOverrideInput,
   success: TreeChatPostUserNodeResult,
   error: Schema.Union([EnvironmentAuthorizationError, TreeChatError]),
 });

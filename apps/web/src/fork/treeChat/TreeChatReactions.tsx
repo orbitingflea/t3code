@@ -144,7 +144,7 @@ export function TreeChatReactionPicker(props: {
         render={
           <Button
             type="button"
-            size="sm"
+            size="icon-sm"
             variant="ghost-muted"
             data-slot="tree-chat-react-trigger"
             aria-label="Add reaction"
@@ -156,7 +156,6 @@ export function TreeChatReactionPicker(props: {
         }
       >
         <SmilePlus className="size-3.5" />
-        <span>React</span>
       </PopoverTrigger>
       <PopoverPopup
         padding="none"

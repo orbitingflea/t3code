@@ -107,6 +107,7 @@ import {
   WsTreeChatEditUserNodeRpc,
   WsTreeChatGetTreeRpc,
   WsTreeChatPostUserNodeRpc,
+  WsTreeChatSetDoneOverrideRpc,
   WsTreeChatSetReactionRpc,
   WsTreeChatSubscribeRpc,
 } from "./fork/treeChat.ts";
@@ -2969,6 +2970,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsTreeChatPostUserNodeRpc,
   WsTreeChatEditUserNodeRpc,
   WsTreeChatSetReactionRpc,
+  WsTreeChatSetDoneOverrideRpc,
   WsTreeChatSubscribeRpc,
   WsHostMonitorGetSnapshotRpc,
   WsSubscribeServerConfigRpc,

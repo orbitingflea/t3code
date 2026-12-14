@@ -10,6 +10,7 @@ import {
   type TreeChatEditUserNodeInput,
   type TreeChatNode,
   type TreeChatPostUserNodeInput,
+  type TreeChatSetDoneOverrideInput,
   type TreeChatSetReactionInput,
   type TreeChatSnapshot,
 } from "@t3tools/contracts";
@@ -25,6 +26,7 @@ const mockState = vi.hoisted(() => ({
   posted: [] as Array<TreeChatPostUserNodeInput>,
   edited: [] as Array<TreeChatEditUserNodeInput>,
   reactions: [] as Array<TreeChatSetReactionInput>,
+  doneOverrides: [] as Array<TreeChatSetDoneOverrideInput>,
   postFailNext: false,
   nextSeq: 10,
   capabilityAtom: null as Atom.Writable<number> | null,
@@ -101,6 +103,7 @@ vi.mock(import("./treeChatState"), async (importOriginal) => {
         createdAt: new Date(Date.UTC(2026, 11, 9, 2, 0, seq)).toISOString(),
         seq,
         reactions: [],
+        doneOverride: null,
       };
       if (mockState.snapshot !== null) {
         mockState.snapshot = {
@@ -180,6 +183,34 @@ vi.mock(import("./treeChatState"), async (importOriginal) => {
         value: { node: updatedNode, latestSeq: current.latestSeq },
       };
     }) as unknown as typeof actual.setTreeChatReaction,
+    setTreeChatDoneOverride: (async (
+      _environmentId: EnvironmentId,
+      input: TreeChatSetDoneOverrideInput,
+    ) => {
+      mockState.doneOverrides.push(input);
+      const current = mockState.snapshot;
+      const existing = current?.nodes.find((candidate) => candidate.id === input.nodeId);
+      if (current === null || existing === undefined) {
+        return { _tag: "Failure" as const, cause: new Error("Card not found") };
+      }
+      const updatedNode: TreeChatNode = { ...existing, doneOverride: input.doneOverride };
+      mockState.snapshot = {
+        ...current,
+        nodes: current.nodes.map((candidate) =>
+          candidate.id === input.nodeId ? updatedNode : candidate,
+        ),
+      };
+      if (mockState.snapshotAtom !== null) {
+        appAtomRegistry.set(
+          mockState.snapshotAtom,
+          appAtomRegistry.get(mockState.snapshotAtom) + 1,
+        );
+      }
+      return {
+        _tag: "Success" as const,
+        value: { node: updatedNode, latestSeq: current.latestSeq },
+      };
+    }) as unknown as typeof actual.setTreeChatDoneOverride,
   };
 });
 
@@ -221,6 +252,7 @@ function useTreeChatTestScope(): Disposable {
     mockState.posted = [];
     mockState.edited = [];
     mockState.reactions = [];
+    mockState.doneOverrides = [];
     mockState.postFailNext = false;
     mockState.nextSeq = 10;
     mockState.snapshot = null;
@@ -348,6 +380,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-09T01:00:00.000Z",
           seq: 1,
           reactions: [],
+          doneOverride: null,
         },
         {
           id: childId,
@@ -361,6 +394,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-09T01:00:05.000Z",
           seq: 2,
           reactions: [],
+          doneOverride: null,
         },
       ],
     });
@@ -383,16 +417,17 @@ describe("TreeChatPanel browser behavior", () => {
     const childRect = childCard.getBoundingClientRect();
     expect(childRect.top).toBeGreaterThan(rootRect.bottom);
 
-    // Click overflowing assistant card -> expands in place.
+    // Click overflowing assistant card -> expands completely in place from landscape resting height.
     const collapsedHeight = childCard
       .querySelector('[data-slot="tree-chat-card-body"]')!
       .getBoundingClientRect().height;
-    expect(collapsedHeight).toBeLessThanOrEqual(326);
-    expect(childCard.querySelector('[data-slot="tree-chat-card-expand-cue"]')).not.toBeNull();
+    expect(collapsedHeight).toBeLessThanOrEqual(230);
+    expect(childCard.querySelector('[data-slot="tree-chat-card-fade"]')).not.toBeNull();
+    expect(childCard.querySelector('[data-slot="tree-chat-card-expand-cue"]')).toBeNull();
 
     await userEvent.click(childCard);
     expect(childCard.getAttribute("data-expanded")).toBe("true");
-    expect(childCard.querySelector('[data-slot="tree-chat-card-expand-cue"]')).toBeNull();
+    expect(childCard.querySelector('[data-slot="tree-chat-card-fade"]')).toBeNull();
     const expandedHeight = childCard
       .querySelector('[data-slot="tree-chat-card-body"]')!
       .getBoundingClientRect().height;
@@ -477,29 +512,36 @@ describe("TreeChatPanel browser behavior", () => {
     expect(mockState.snapshot!.nodes).toHaveLength(nodeCountBeforeEdit);
     expect(rootCard.textContent).toContain("Compare branching strategies for mobile and desktop");
 
-    // Clicking empty canvas collapses expanded focus cleanly.
+    // Single-clicking empty canvas keeps focused card expanded and its bottom icon bar visible;
+    // double-clicking empty canvas collapses focus cleanly.
     const panelEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-panel"]')!;
-    await act(async () => {
-      window.getSelection()?.removeAllRanges();
-      panelEl.dispatchEvent(
-        new PointerEvent("pointerdown", {
-          bubbles: true,
-          button: 0,
-          pointerId: 1,
-          clientX: 20,
-          clientY: 20,
-        }),
-      );
-      panelEl.dispatchEvent(
-        new PointerEvent("pointerup", {
-          bubbles: true,
-          button: 0,
-          pointerId: 1,
-          clientX: 20,
-          clientY: 20,
-        }),
-      );
-    });
+    const tapEmptyCanvas = async (pointerId: number) => {
+      await act(async () => {
+        window.getSelection()?.removeAllRanges();
+        panelEl.dispatchEvent(
+          new PointerEvent("pointerdown", {
+            bubbles: true,
+            button: 0,
+            pointerId,
+            clientX: 20,
+            clientY: 20,
+          }),
+        );
+        panelEl.dispatchEvent(
+          new PointerEvent("pointerup", {
+            bubbles: true,
+            button: 0,
+            pointerId,
+            clientX: 20,
+            clientY: 20,
+          }),
+        );
+      });
+    };
+    await tapEmptyCanvas(1);
+    expect(rootCard.getAttribute("data-expanded")).toBe("true");
+    expect(rootCard.querySelector('[data-slot="tree-chat-card-actions"]')).not.toBeNull();
+    await tapEmptyCanvas(2);
     expect(rootCard.getAttribute("data-expanded")).toBe("false");
     expect(childCard.getAttribute("data-expanded")).toBe("false");
   });
@@ -524,6 +566,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-09T01:00:00.000Z",
           seq: 1,
           reactions: [],
+          doneOverride: null,
         },
       ],
     });
@@ -569,6 +612,7 @@ describe("TreeChatPanel browser behavior", () => {
             createdAt: "2026-12-09T01:00:10.000Z",
             seq: 2,
             reactions: [],
+            doneOverride: null,
           },
         ],
       });
@@ -606,6 +650,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-09T01:00:00.000Z",
           seq: 1,
           reactions: [],
+          doneOverride: null,
         },
       ],
     });
@@ -710,6 +755,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-09T01:00:00.000Z",
           seq: 1,
           reactions: [],
+          doneOverride: null,
         },
         {
           id: childId,
@@ -723,6 +769,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-09T01:00:10.000Z",
           seq: 2,
           reactions: [],
+          doneOverride: null,
         },
       ],
     });
@@ -855,6 +902,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-09T01:00:00.000Z",
           seq: 1,
           reactions: [],
+          doneOverride: null,
         },
       ],
     });
@@ -1029,41 +1077,11 @@ describe("TreeChatPanel browser behavior", () => {
     expect(panelEl.getAttribute("data-camera-y")).toBe(yBeforeNaN);
     expect(panelEl.getAttribute("data-camera-zoom")).toBe(zoomBeforeNaN);
 
-    // Expand card so its body becomes scrollable.
+    // Expanded cards show their full height without an inner vertical scrollbar, so vertical wheel
+    // zooms the canvas smoothly while horizontal swipes pan horizontally without changing zoom.
     await userEvent.click(cardEl);
     const bodyEl = cardEl.querySelector<HTMLElement>('[data-slot="tree-chat-card-body"]')!;
-    expect(bodyEl.scrollHeight).toBeGreaterThan(bodyEl.clientHeight + 1);
-
-    // Vertical wheel down over a scrollable expanded card body yields to native scroll (no zoom).
-    bodyEl.scrollTop = 0;
-    const zoomBeforeBodyDown = panelEl.getAttribute("data-camera-zoom");
-    const bodyScrollDown = new WheelEvent("wheel", {
-      bubbles: true,
-      cancelable: true,
-      deltaY: 120,
-      clientX: rect.left + 450,
-      clientY: rect.top + 200,
-    });
-    await act(async () => {
-      bodyEl.dispatchEvent(bodyScrollDown);
-    });
-    expect(bodyScrollDown.defaultPrevented).toBe(false);
-    expect(panelEl.getAttribute("data-camera-zoom")).toBe(zoomBeforeBodyDown);
-
-    // At top of expanded body (scrollTop === 0), vertical wheel UP stays locked inside the card
-    // instead of abruptly zooming the canvas.
-    const bodyTopWheelUp = new WheelEvent("wheel", {
-      bubbles: true,
-      cancelable: true,
-      deltaY: -120,
-      clientX: rect.left + 450,
-      clientY: rect.top + 200,
-    });
-    await act(async () => {
-      bodyEl.dispatchEvent(bodyTopWheelUp);
-    });
-    expect(bodyTopWheelUp.defaultPrevented).toBe(false);
-    expect(panelEl.getAttribute("data-camera-zoom")).toBe(zoomBeforeBodyDown);
+    expect(bodyEl.getBoundingClientRect().height).toBeGreaterThan(960);
 
     // Pure and predominantly horizontal wheel swipes on empty canvas pan horizontally without changing zoom.
     const xBeforeHoriz = Number(panelEl.getAttribute("data-camera-x"));
@@ -1152,15 +1170,21 @@ describe("TreeChatPanel browser behavior", () => {
     });
     expect(preWheel.defaultPrevented).toBe(false);
 
-    // Pan canvas up to bring the bottom Reply button of the 960px expanded card into the 640px viewport.
-    await act(async () => {
-      dragPanCanvas(panelEl, 0, -450, 15);
-    });
+    // Pan canvas up to bring the bottom Reply button of the fully expanded card into the 640px viewport.
+    const replyBtn = cardEl.querySelector<HTMLButtonElement>(
+      '[data-slot="tree-chat-reply-trigger"]',
+    )!;
+    const replyTop = replyBtn.getBoundingClientRect().top;
+    const panelBottom = panelEl.getBoundingClientRect().bottom;
+    if (replyTop > panelBottom - 80) {
+      const panUp = Math.ceil(replyTop - (panelBottom - 160));
+      await act(async () => {
+        dragPanCanvas(panelEl, 0, -panUp, 15);
+      });
+    }
 
     // Vertical wheel over an overflowing <textarea> yields to textarea scroll (no zoom).
-    await userEvent.click(
-      cardEl.querySelector<HTMLButtonElement>('[data-slot="tree-chat-reply-trigger"]')!,
-    );
+    await userEvent.click(replyBtn);
     const textareaEl = cardEl.querySelector<HTMLTextAreaElement>(
       '[data-slot="tree-chat-composer-input"]',
     )!;
@@ -1199,6 +1223,7 @@ describe("TreeChatPanel browser behavior", () => {
         createdAt: "2026-12-09T01:00:00.000Z",
         seq: 1,
         reactions: [],
+        doneOverride: null,
       },
       ...Array.from({ length: 4 }, (_, index) => ({
         id: TreeNodeId.make(`tc-zoom-b${index + 1}`),
@@ -1212,6 +1237,7 @@ describe("TreeChatPanel browser behavior", () => {
         createdAt: `2026-12-09T01:00:0${index + 1}.000Z`,
         seq: index + 2,
         reactions: [],
+        doneOverride: null,
       })),
     ];
     setSnapshot({
@@ -1302,6 +1328,7 @@ describe("TreeChatPanel browser behavior", () => {
             createdAt: "2026-12-09T01:00:00.000Z",
             seq: 1,
             reactions: [],
+            doneOverride: null,
           },
         ],
       });
@@ -1415,6 +1442,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-09T01:00:00.000Z",
           seq: 1,
           reactions: [],
+          doneOverride: null,
         },
         {
           id: hugeId,
@@ -1428,6 +1456,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-09T01:00:05.000Z",
           seq: 2,
           reactions: [],
+          doneOverride: null,
         },
       ],
     });
@@ -1465,59 +1494,22 @@ describe("TreeChatPanel browser behavior", () => {
       tableCard.getBoundingClientRect().right + 1,
     );
 
-    // Expanding a huge card caps body height at 960px with inner scrolling, bottom scroll cue,
-    // touch-pan-y, and single-finger touch passthrough instead of canvas pan hijack.
+    // Expanding a huge card reveals its full natural height without capping or inner scroll cues,
+    // and shows an icon-only action bar with no visible text labels.
     await userEvent.click(hugeCard);
     const hugeBody = hugeCard.querySelector<HTMLElement>('[data-slot="tree-chat-card-body"]')!;
-    expect(hugeBody.getBoundingClientRect().height).toBeLessThanOrEqual(962);
-    expect(hugeBody.scrollHeight).toBeGreaterThan(hugeBody.clientHeight);
-    expect(hugeCard.querySelector('[data-slot="tree-chat-card-scroll-cue"]')).not.toBeNull();
-    expect(window.getComputedStyle(hugeBody).touchAction).toBe("pan-y");
-
-    const panelEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-panel"]')!;
-    const cameraBeforeTouch = {
-      x: panelEl.getAttribute("data-camera-x"),
-      y: panelEl.getAttribute("data-camera-y"),
-    };
-    await act(async () => {
-      hugeBody.dispatchEvent(
-        new PointerEvent("pointerdown", {
-          bubbles: true,
-          pointerId: 51,
-          pointerType: "touch",
-          button: 0,
-          clientX: 450,
-          clientY: 220,
-        }),
-      );
-      panelEl.dispatchEvent(
-        new PointerEvent("pointermove", {
-          bubbles: true,
-          pointerId: 51,
-          pointerType: "touch",
-          clientX: 450,
-          clientY: 120,
-        }),
-      );
-      panelEl.dispatchEvent(
-        new PointerEvent("pointerup", {
-          bubbles: true,
-          pointerId: 51,
-          pointerType: "touch",
-          clientX: 450,
-          clientY: 120,
-        }),
-      );
-    });
-    expect(panelEl.getAttribute("data-camera-x")).toBe(cameraBeforeTouch.x);
-    expect(panelEl.getAttribute("data-camera-y")).toBe(cameraBeforeTouch.y);
-
-    // Scrolling the overflowing expanded card to bottom clears its scroll cue.
-    await act(async () => {
-      hugeBody.scrollTop = hugeBody.scrollHeight;
-      hugeBody.dispatchEvent(new Event("scroll"));
-    });
+    expect(hugeBody.getBoundingClientRect().height).toBeGreaterThan(962);
     expect(hugeCard.querySelector('[data-slot="tree-chat-card-scroll-cue"]')).toBeNull();
+    expect(window.getComputedStyle(hugeBody).touchAction).toBe("none");
+    const actionButtons = [
+      ...hugeCard.querySelectorAll<HTMLButtonElement>(
+        '[data-slot="tree-chat-card-actions"] button',
+      ),
+    ];
+    expect(actionButtons.length).toBeGreaterThanOrEqual(3);
+    for (const button of actionButtons) {
+      expect(button.textContent?.trim()).toBe("");
+    }
   });
 
   it("re-centers after width-0 mount, prevents focus scroll, supports touch pan on cards, and has recenter button", async () => {
@@ -1540,6 +1532,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-09T01:00:00.000Z",
           seq: 1,
           reactions: [],
+          doneOverride: null,
         },
       ],
     });
@@ -1639,6 +1632,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-09T01:00:00.000Z",
           seq: 1,
           reactions: [],
+          doneOverride: null,
         },
       ],
     });
@@ -1673,6 +1667,7 @@ describe("TreeChatPanel browser behavior", () => {
             createdAt: "2026-12-09T01:00:05.000Z",
             seq: 2,
             reactions: [],
+            doneOverride: null,
           },
         ],
       });
@@ -1730,6 +1725,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-09T01:00:00.000Z",
           seq: 1,
           reactions: [],
+          doneOverride: null,
         },
         {
           id: c1Id,
@@ -1743,6 +1739,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-09T01:00:01.000Z",
           seq: 2,
           reactions: [],
+          doneOverride: null,
         },
         {
           id: c2Id,
@@ -1756,6 +1753,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-09T01:00:02.000Z",
           seq: 3,
           reactions: [],
+          doneOverride: null,
         },
         {
           id: c3Id,
@@ -1769,6 +1767,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-09T01:00:03.000Z",
           seq: 4,
           reactions: [],
+          doneOverride: null,
         },
       ],
     });
@@ -1802,6 +1801,7 @@ describe("TreeChatPanel browser behavior", () => {
             createdAt: "2026-12-09T01:00:04.000Z",
             seq: 5,
             reactions: [],
+            doneOverride: null,
           },
         ],
       });
@@ -1842,6 +1842,7 @@ describe("TreeChatPanel browser behavior", () => {
             createdAt: "2026-12-09T01:00:05.000Z",
             seq: 6,
             reactions: [],
+            doneOverride: null,
           },
         ],
       });
@@ -1895,6 +1896,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-09T01:00:00.000Z",
           seq: 1,
           reactions: [],
+          doneOverride: null,
         },
         {
           id: dagRootId,
@@ -1908,6 +1910,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-09T01:01:00.000Z",
           seq: 2,
           reactions: [],
+          doneOverride: null,
         },
         {
           id: dagLeftId,
@@ -1921,6 +1924,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-09T01:01:10.000Z",
           seq: 3,
           reactions: [],
+          doneOverride: null,
         },
         {
           id: dagRightId,
@@ -1934,6 +1938,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-09T01:01:20.000Z",
           seq: 4,
           reactions: [],
+          doneOverride: null,
         },
         {
           id: dagMergeId,
@@ -1947,6 +1952,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-09T01:01:30.000Z",
           seq: 5,
           reactions: [],
+          doneOverride: null,
         },
       ],
     });
@@ -2113,6 +2119,7 @@ describe("TreeChatPanel browser behavior", () => {
             createdAt: "2026-12-09T01:00:00.000Z",
             seq: 1,
             reactions: [],
+            doneOverride: null,
           },
         ],
       });
@@ -2223,6 +2230,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-09T01:00:00.000Z",
           seq: 1,
           reactions: [],
+          doneOverride: null,
         },
         {
           id: longId,
@@ -2236,6 +2244,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-09T01:00:05.000Z",
           seq: 2,
           reactions: [],
+          doneOverride: null,
         },
       ],
     });
@@ -2382,13 +2391,12 @@ describe("TreeChatPanel browser behavior", () => {
     expect(shortBodyStyle.overflowY).not.toBe("auto");
     expect(shortBodyStyle.touchAction).toBe("none");
 
-    // Overflowing (> 960px) focused card body enables vertical touch scrolling cleanly.
+    // Focusing a long card expands it completely while keeping touch-action: none.
     await userEvent.click(longCard);
     const longBodyEl = longCard.querySelector<HTMLElement>('[data-slot="tree-chat-card-body"]')!;
     const longBodyStyle = window.getComputedStyle(longBodyEl);
-    expect(longBodyEl.scrollHeight).toBeGreaterThan(longBodyEl.clientHeight + 2);
-    expect(longBodyStyle.overflowY).toBe("auto");
-    expect(longBodyStyle.touchAction).toBe("pan-y");
+    expect(longBodyEl.getBoundingClientRect().height).toBeGreaterThan(962);
+    expect(longBodyStyle.touchAction).toBe("none");
   });
 
   it("supports emoji reactions, zoom controls with 100% reset, hide-resolved dimming, and node.updated stream merging", async () => {
@@ -2415,6 +2423,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-09T01:00:00.000Z",
           seq: 1,
           reactions: [],
+          doneOverride: null,
         },
         {
           id: repliedId,
@@ -2428,19 +2437,21 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-09T01:00:05.000Z",
           seq: 2,
           reactions: [],
+          doneOverride: null,
         },
         {
           id: openLeafId,
           threadId,
           parents: [repliedId],
-          role: "assistant",
-          text: "Open unresolved assistant note",
+          role: "user",
+          text: "Open unresolved user follow-up",
           quote: null,
           sourceRunId: null,
           editedFromId: null,
           createdAt: "2026-12-09T01:00:10.000Z",
           seq: 3,
           reactions: [],
+          doneOverride: null,
         },
         {
           id: reactedOnlyId,
@@ -2460,6 +2471,7 @@ describe("TreeChatPanel browser behavior", () => {
               createdAt: "2026-12-09T01:00:20.000Z",
             },
           ],
+          doneOverride: null,
         },
       ],
     };
@@ -2563,27 +2575,29 @@ describe("TreeChatPanel browser behavior", () => {
       openLeafCard.querySelector('[data-slot="tree-chat-reaction-pill"][data-emoji="❤️"]'),
     ).toBeNull();
 
-    // Unfocus openLeaf by clicking empty canvas.
-    await act(async () => {
-      panelEl.dispatchEvent(
-        new PointerEvent("pointerdown", {
-          bubbles: true,
-          button: 0,
-          pointerId: 50,
-          clientX: 16,
-          clientY: 16,
-        }),
-      );
-      panelEl.dispatchEvent(
-        new PointerEvent("pointerup", {
-          bubbles: true,
-          button: 0,
-          pointerId: 50,
-          clientX: 16,
-          clientY: 16,
-        }),
-      );
-    });
+    // Unfocus openLeaf by double-clicking empty canvas.
+    for (const pointerId of [50, 51]) {
+      await act(async () => {
+        panelEl.dispatchEvent(
+          new PointerEvent("pointerdown", {
+            bubbles: true,
+            button: 0,
+            pointerId,
+            clientX: 16,
+            clientY: 16,
+          }),
+        );
+        panelEl.dispatchEvent(
+          new PointerEvent("pointerup", {
+            bubbles: true,
+            button: 0,
+            pointerId,
+            clientX: 16,
+            clientY: 16,
+          }),
+        );
+      });
+    }
 
     // Toggle Hide Resolved -> dims replied cards and reacted cards, keeps open leaf bright.
     const hideResolvedBtn = screen.container.querySelector<HTMLButtonElement>(
@@ -2661,19 +2675,21 @@ describe("TreeChatPanel browser behavior", () => {
     expect(Number(panelEl.getAttribute("data-camera-zoom"))).toBeLessThan(1);
     expect(zoomResetBtn.textContent).toBe("80%");
 
-    // Step to MIN_ZOOM -> Zoom Out becomes disabled.
-    for (let step = 0; step < 10 && !zoomOutBtn.disabled; step += 1) {
+    // Step to minZoom (5%) -> Zoom Out becomes disabled and switches to zoomed-out overview canvas.
+    for (let step = 0; step < 16 && !zoomOutBtn.disabled; step += 1) {
       await userEvent.click(zoomOutBtn);
     }
     expect(zoomOutBtn.disabled).toBe(true);
-    expect(zoomResetBtn.textContent).toBe("20%");
+    expect(zoomResetBtn.textContent).toBe("5%");
+    expect(panelEl.getAttribute("data-zoom-mode")).toBe("overview");
 
-    // Step to MAX_ZOOM -> Zoom In becomes disabled.
-    for (let step = 0; step < 15 && !zoomInBtn.disabled; step += 1) {
+    // Step to MAX_ZOOM -> Zoom In becomes disabled and returns to readable mode.
+    for (let step = 0; step < 20 && !zoomInBtn.disabled; step += 1) {
       await userEvent.click(zoomInBtn);
     }
     expect(zoomInBtn.disabled).toBe(true);
     expect(zoomResetBtn.textContent).toBe("185%");
+    expect(panelEl.getAttribute("data-zoom-mode")).toBe("read");
 
     // Switching threads mid-wheel clears compositing so the next thread starts crisp in 2D.
     await act(async () => {
@@ -2729,6 +2745,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-09T01:00:00.000Z",
           seq: 1,
           reactions: [],
+          doneOverride: null,
         },
         {
           id: midId,
@@ -2742,6 +2759,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-09T01:00:05.000Z",
           seq: 2,
           reactions: [],
+          doneOverride: null,
         },
         {
           id: childId,
@@ -2755,6 +2773,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-09T01:00:10.000Z",
           seq: 3,
           reactions: [],
+          doneOverride: null,
         },
       ],
     };
@@ -2828,6 +2847,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-09T01:00:20.000Z",
           seq: 5,
           reactions: [],
+          doneOverride: null,
         },
       ],
     };
@@ -2884,6 +2904,7 @@ describe("TreeChatPanel browser behavior", () => {
             createdAt: "2026-12-09T01:00:30.000Z",
             seq: 8,
             reactions: [],
+            doneOverride: null,
           },
         ],
       });
@@ -2922,6 +2943,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-09T01:00:00.000Z",
           seq: 1,
           reactions: [],
+          doneOverride: null,
         },
       ],
     };
@@ -2957,6 +2979,7 @@ describe("TreeChatPanel browser behavior", () => {
         createdAt: "2026-12-09T01:00:10.000Z",
         seq: 2,
         reactions: [],
+        doneOverride: null,
       },
     })!;
     await act(async () => {
@@ -2994,6 +3017,7 @@ describe("TreeChatPanel browser behavior", () => {
         createdAt: "2026-12-09T01:00:20.000Z",
         seq: 4,
         reactions: [],
+        doneOverride: null,
       },
     })!;
     await act(async () => {
@@ -3018,6 +3042,7 @@ describe("TreeChatPanel browser behavior", () => {
         createdAt: "2026-12-09T01:00:00.000Z",
         seq: 1,
         reactions: [],
+        doneOverride: null,
       },
       ...Array.from({ length: 18 }, (_, index) => ({
         id: TreeNodeId.make(`tc-cull-b${index + 1}`),
@@ -3031,6 +3056,7 @@ describe("TreeChatPanel browser behavior", () => {
         createdAt: `2026-12-09T01:00:${String(index + 2).padStart(2, "0")}.000Z`,
         seq: index + 2,
         reactions: [],
+        doneOverride: null,
       })),
     ];
     setSnapshot({
@@ -3102,6 +3128,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-09T01:00:00.000Z",
           seq: 1,
           reactions: [],
+          doneOverride: null,
         },
         {
           id: lowerId,
@@ -3115,6 +3142,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-09T01:00:05.000Z",
           seq: 2,
           reactions: [],
+          doneOverride: null,
         },
       ],
     });
@@ -3208,10 +3236,12 @@ describe("TreeChatPanel browser behavior", () => {
     const reopenedSend = reopenedComposer.querySelector<HTMLButtonElement>(
       '[data-slot="tree-chat-composer-submit"]',
     )!;
-    await userEvent.click(panelEl, { position: { x: 10, y: 10 } });
-    expect(upperCard.dataset.focused).toBe("false");
-    expect(lowerCard.dataset.focused).toBe("false");
     expect(reopenedComposer.contains(hitElementAtCenter(reopenedSend))).toBe(true);
+    // Single-clicking empty canvas dismisses the transient composer while keeping upperCard focused.
+    await userEvent.click(panelEl, { position: { x: 10, y: 10 } });
+    expect(upperCard.querySelector('[data-slot="tree-chat-inline-composer"]')).toBeNull();
+    expect(upperCard.dataset.focused).toBe("true");
+    expect(lowerCard.dataset.focused).toBe("false");
   });
 
   it("pins any card unread on user 👀 across focus, tab switches, Dim Resolved, and offscreen panning, ignoring assistant 👀", async () => {
@@ -3238,6 +3268,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-13T01:00:00.000Z",
           seq: 1,
           reactions: [],
+          doneOverride: null,
         },
         {
           id: repliedId,
@@ -3251,6 +3282,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-13T01:00:05.000Z",
           seq: 2,
           reactions: [],
+          doneOverride: null,
         },
         {
           id: childId,
@@ -3264,6 +3296,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-13T01:00:10.000Z",
           seq: 3,
           reactions: [],
+          doneOverride: null,
         },
         {
           id: assistantEyeId,
@@ -3283,6 +3316,7 @@ describe("TreeChatPanel browser behavior", () => {
               createdAt: "2026-12-13T01:00:20.000Z",
             },
           ],
+          doneOverride: null,
         },
       ],
     });
@@ -3312,7 +3346,9 @@ describe("TreeChatPanel browser behavior", () => {
     expect(screen.container.querySelector('[data-slot="tree-chat-tab-unread"]')).toBeNull();
     expect(screen.container.querySelector('[data-slot="tree-chat-offscreen-unread"]')).toBeNull();
     expect(assistantEyeCard.querySelector('[data-slot="tree-chat-card-unread"]')).toBeNull();
-    expect(assistantEyeCard.dataset.resolved).toBe("true");
+    // Assistant's own 👀 reaction does not auto-complete an assistant card.
+    expect(assistantEyeCard.dataset.done).toBe("false");
+    expect(assistantEyeCard.dataset.resolved).toBe("false");
 
     const hideResolvedBtn = screen.container.querySelector<HTMLButtonElement>(
       '[data-slot="tree-chat-hide-resolved-trigger"]',
@@ -3320,7 +3356,7 @@ describe("TreeChatPanel browser behavior", () => {
     await userEvent.click(hideResolvedBtn);
     expect(rootCard.dataset.dimmed).toBe("true");
     expect(repliedCard.dataset.dimmed).toBe("true");
-    expect(assistantEyeCard.dataset.dimmed).toBe("true");
+    expect(assistantEyeCard.dataset.dimmed).toBe("false");
 
     await userEvent.click(repliedCard);
     await userEvent.click(
@@ -3340,7 +3376,7 @@ describe("TreeChatPanel browser behavior", () => {
     expect(repliedCard.dataset.resolved).toBe("false");
     expect(screen.container.querySelector('[data-slot="tree-chat-tab-unread"]')).not.toBeNull();
 
-    await userEvent.click(panelEl, { position: { x: 10, y: 10 } });
+    await userEvent.dblClick(panelEl, { position: { x: 10, y: 10 } });
     expect(repliedCard.dataset.focused).toBe("false");
     expect(repliedCard.dataset.dimmed).toBe("false");
     expect(repliedCard.querySelector('[data-slot="tree-chat-card-unread"]')).not.toBeNull();
@@ -3380,7 +3416,7 @@ describe("TreeChatPanel browser behavior", () => {
       expect(screen.container.querySelector('[data-slot="tree-chat-offscreen-unread"]')).toBeNull();
     });
 
-    await userEvent.click(remountedPanel, { position: { x: 10, y: 10 } });
+    await userEvent.dblClick(remountedPanel, { position: { x: 10, y: 10 } });
     await userEvent.click(
       remountedReplied.querySelector<HTMLButtonElement>(
         '[data-slot="tree-chat-reaction-pill"][data-emoji="👀"]',
@@ -3437,8 +3473,8 @@ describe("TreeChatPanel browser behavior", () => {
       )!,
     );
     expect(remountedAssistantEye.querySelector('[data-slot="tree-chat-card-unread"]')).toBeNull();
-    expect(remountedAssistantEye.dataset.resolved).toBe("true");
-    expect(remountedAssistantEye.dataset.dimmed).toBe("true");
+    expect(remountedAssistantEye.dataset.resolved).toBe("false");
+    expect(remountedAssistantEye.dataset.dimmed).toBe("false");
     expect(screen.container.querySelector('[data-slot="tree-chat-tab-unread"]')).toBeNull();
   });
 
@@ -3510,6 +3546,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-14T00:00:00.000Z",
           seq: 1,
           reactions: [],
+          doneOverride: null,
         },
         {
           id: userId,
@@ -3523,6 +3560,7 @@ describe("TreeChatPanel browser behavior", () => {
           createdAt: "2026-12-14T00:00:05.000Z",
           seq: 2,
           reactions: [],
+          doneOverride: null,
         },
       ],
     });
@@ -3618,5 +3656,171 @@ describe("TreeChatPanel browser behavior", () => {
     await userEvent.fill(floatingRootInput, lines(9));
     expect(floatingRootInput.clientHeight).toBe(sixLineHeight);
     expect(floatingRootInput.scrollHeight).toBeGreaterThan(sixLineHeight + lh * 2);
+  });
+
+  it("anchors B on A->B focus switch, toggles manual done locks, and transitions smoothly to zoomed-out canvas", async () => {
+    using _scope = useTreeChatTestScope();
+    const topId = TreeNodeId.make("tc-b1-top");
+    const bottomId = TreeNodeId.make("tc-b1-bottom");
+    const longText = Array.from(
+      { length: 7 },
+      (_, index) => `Section ${index + 1}: Architectural tradeoff details for anchor stability.`,
+    ).join("\n\n");
+
+    setSnapshot({
+      threadId,
+      latestSeq: 2,
+      compactions: [],
+      nodes: [
+        {
+          id: topId,
+          threadId,
+          parents: [],
+          role: "assistant",
+          text: longText,
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-14T01:00:00.000Z",
+          seq: 1,
+          reactions: [],
+          doneOverride: null,
+        },
+        {
+          id: bottomId,
+          threadId,
+          parents: [topId],
+          role: "user",
+          text: "Follow-up question below the tall parent card",
+          quote: "Architectural tradeoff details",
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-14T01:00:05.000Z",
+          seq: 2,
+          reactions: [],
+          doneOverride: null,
+        },
+      ],
+    });
+
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <div style={{ width: "900px", height: "720px", display: "flex" }}>
+          <TreeChatPanel threadRef={threadRef} visible={true} />
+        </div>
+      </RegistryContext.Provider>,
+    );
+
+    const panelEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-panel"]')!;
+    const stageEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-stage"]')!;
+    const zoomCanvas = screen.container.querySelector<HTMLCanvasElement>(
+      '[data-slot="tree-chat-zoom-canvas"]',
+    )!;
+    const topCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${topId}"]`)!;
+    const bottomCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${bottomId}"]`)!;
+
+    // Quote-reply does not auto-complete the parent assistant card.
+    expect(topCard.dataset.done).toBe("false");
+    expect(bottomCard.dataset.done).toBe("false");
+
+    // Expand top card A, then click bottom card B -> B's top edge stays pinned on screen (0px drift).
+    await userEvent.click(topCard);
+    expect(topCard.dataset.expanded).toBe("true");
+    await vi.waitFor(() => {
+      expect(bottomCard.getAnimations()).toHaveLength(0);
+    });
+    const bottomTopBeforeSwitch = bottomCard.getBoundingClientRect().top;
+
+    await userEvent.click(bottomCard);
+    expect(bottomCard.dataset.expanded).toBe("true");
+    expect(topCard.dataset.expanded).toBe("false");
+    const bottomTopAfterSwitch = bottomCard.getBoundingClientRect().top;
+    expect(Math.abs(bottomTopAfterSwitch - bottomTopBeforeSwitch)).toBeLessThanOrEqual(2);
+
+    // Manual done toggle locks to "done", then toggles back to match autoDone -> unlocks (null).
+    const doneBtn = bottomCard.querySelector<HTMLButtonElement>(
+      '[data-slot="tree-chat-done-trigger"]',
+    )!;
+    expect(doneBtn.dataset.doneState).toBe("undone");
+    expect(doneBtn.dataset.doneMode).toBe("auto");
+    await userEvent.click(doneBtn);
+    expect(mockState.doneOverrides[0]).toEqual({
+      threadId,
+      nodeId: bottomId,
+      doneOverride: "done",
+    });
+    expect(bottomCard.dataset.done).toBe("true");
+    expect(bottomCard.dataset.doneOverride).toBe("done");
+
+    await userEvent.click(doneBtn);
+    expect(mockState.doneOverrides[1]).toEqual({
+      threadId,
+      nodeId: bottomId,
+      doneOverride: null,
+    });
+    expect(bottomCard.dataset.done).toBe("false");
+    expect(bottomCard.dataset.doneOverride).toBe("auto");
+
+    // Zooming out below 42% switches to zoomed-out canvas, collapses focus, shows hover preview,
+    // and clicking a zoomed-out block zooms smoothly back to readable mode focused on that card.
+    const zoomOutBtn = screen.container.querySelector<HTMLButtonElement>(
+      '[data-slot="tree-chat-zoom-out-trigger"]',
+    )!;
+    for (let step = 0; step < 8 && Number(panelEl.dataset.cameraZoom) >= 0.42; step += 1) {
+      await userEvent.click(zoomOutBtn);
+    }
+    expect(panelEl.dataset.zoomMode).toBe("overview");
+    expect(stageEl.style.visibility).toBe("hidden");
+    expect(zoomCanvas.style.display).toBe("block");
+    expect(bottomCard.dataset.expanded).toBe("false");
+
+    const topRectOverview = topCard.getBoundingClientRect();
+    const hitX = topRectOverview.left + topRectOverview.width / 2;
+    const hitY = topRectOverview.top + topRectOverview.height / 2;
+
+    await act(async () => {
+      panelEl.dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          pointerId: 70,
+          pointerType: "mouse",
+          buttons: 0,
+          clientX: hitX,
+          clientY: hitY,
+        }),
+      );
+    });
+    const preview = screen.container.querySelector<HTMLElement>(
+      '[data-slot="tree-chat-zoom-preview"]',
+    );
+    expect(preview).not.toBeNull();
+    expect(preview?.textContent).toContain("Section 1:");
+    expect(preview?.textContent).toContain("Assistant · Undone");
+
+    await act(async () => {
+      panelEl.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          pointerId: 71,
+          pointerType: "mouse",
+          button: 0,
+          clientX: hitX,
+          clientY: hitY,
+        }),
+      );
+      panelEl.dispatchEvent(
+        new PointerEvent("pointerup", {
+          bubbles: true,
+          pointerId: 71,
+          pointerType: "mouse",
+          button: 0,
+          clientX: hitX,
+          clientY: hitY,
+        }),
+      );
+    });
+    expect(panelEl.dataset.zoomMode).toBe("read");
+    expect(Number(panelEl.dataset.cameraZoom)).toBeGreaterThanOrEqual(0.42);
+    expect(topCard.dataset.expanded).toBe("true");
   });
 });

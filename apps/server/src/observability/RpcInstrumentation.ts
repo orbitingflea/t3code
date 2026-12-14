@@ -297,6 +297,7 @@ const RPC_AGGREGATES = {
   [TREE_CHAT_WS_METHODS.postUserNode]: "treeChat",
   [TREE_CHAT_WS_METHODS.editUserNode]: "treeChat",
   [TREE_CHAT_WS_METHODS.setReaction]: "treeChat",
+  [TREE_CHAT_WS_METHODS.setDoneOverride]: "treeChat",
   [TREE_CHAT_WS_METHODS.subscribe]: "treeChat",
   [HOST_MONITOR_WS_METHODS.getSnapshot]: "hostMonitor",
   [WS_METHODS.subscribeServerConfig]: "server",

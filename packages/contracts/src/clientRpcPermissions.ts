@@ -117,6 +117,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [TREE_CHAT_WS_METHODS.postUserNode]: AuthOrchestrationOperateScope,
   [TREE_CHAT_WS_METHODS.editUserNode]: AuthOrchestrationOperateScope,
   [TREE_CHAT_WS_METHODS.setReaction]: AuthOrchestrationOperateScope,
+  [TREE_CHAT_WS_METHODS.setDoneOverride]: AuthOrchestrationOperateScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 

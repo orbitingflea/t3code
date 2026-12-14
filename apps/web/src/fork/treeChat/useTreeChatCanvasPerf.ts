@@ -55,6 +55,7 @@ function animateLayout(
   previous: TreeLayoutResult,
   layout: TreeLayoutResult,
   bounds: WorldBounds,
+  cameraWorldDelta: { readonly x: number; readonly y: number },
 ) {
   const timing = { duration: 190, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
   const visible = new Set<TreeNodeId>();
@@ -76,9 +77,9 @@ function animateLayout(
     }
 
     visible.add(id);
-    const dx = from.x - to.x;
-    const dy = from.y - to.y;
-    if (dx !== 0 || dy !== 0) {
+    const dx = from.x - to.x - cameraWorldDelta.x;
+    const dy = from.y - to.y - cameraWorldDelta.y;
+    if (Math.abs(dx) > 0.25 || Math.abs(dy) > 0.25) {
       child.animate({ translate: [`${dx}px ${dy}px`, "0px 0px"] }, { ...timing, composite: "add" });
     }
   }
@@ -89,15 +90,26 @@ function animateLayout(
   layout.edges.forEach((edge, index) => {
     if (!visible.has(edge.fromId) && !visible.has(edge.toId)) return;
     const from = previousEdges.get(edge.id);
-    if (!from || from.path === edge.path) return;
-    const dx = from.x1 - edge.x1;
-    const dy = from.y1 - edge.y1;
-    if (dx === from.x2 - edge.x2 && dy === from.y2 - edge.y2) {
+    if (!from) return;
+    const dx1 = from.x1 - edge.x1 - cameraWorldDelta.x;
+    const dy1 = from.y1 - edge.y1 - cameraWorldDelta.y;
+    const dx2 = from.x2 - edge.x2 - cameraWorldDelta.x;
+    const dy2 = from.y2 - edge.y2 - cameraWorldDelta.y;
+    if (
+      Math.abs(dx1) <= 0.25 &&
+      Math.abs(dy1) <= 0.25 &&
+      Math.abs(dx2) <= 0.25 &&
+      Math.abs(dy2) <= 0.25 &&
+      from.path === edge.path
+    ) {
+      return;
+    }
+    if (Math.abs(dx1 - dx2) <= 0.5 && Math.abs(dy1 - dy2) <= 0.5) {
       paths[index]?.animate(
-        { translate: [`${dx}px ${dy}px`, "0px 0px"] },
+        { translate: [`${dx1}px ${dy1}px`, "0px 0px"] },
         { ...timing, composite: "add" },
       );
-    } else {
+    } else if (cameraWorldDelta.x === 0 && cameraWorldDelta.y === 0) {
       paths[index]?.animate({ d: [`path("${from.path}")`, `path("${edge.path}")`] }, timing);
     }
   });
@@ -220,6 +232,14 @@ function scheduleIdleTask(callback: () => void): () => void {
   };
 }
 
+interface TreeChatCardAnchor {
+  readonly nodeId: TreeNodeId;
+  readonly screenX: number;
+  readonly screenY: number;
+}
+
+const CARD_ANCHOR_WINDOW_MS = 260;
+
 export function useTreeChatOffscreenCulling(input: {
   readonly getStage: () => HTMLDivElement | null;
   readonly visible: boolean;
@@ -233,6 +253,7 @@ export function useTreeChatOffscreenCulling(input: {
   readonly camera: TreeChatCameraState;
   readonly getLiveCamera: () => TreeChatCameraState;
   readonly isGestureActive: () => boolean;
+  readonly applyAnchoredCamera?: (nextCam: TreeChatCameraState) => void;
 }) {
   const {
     getStage,
@@ -247,10 +268,13 @@ export function useTreeChatOffscreenCulling(input: {
     camera,
     getLiveCamera,
     isGestureActive,
+    applyAnchoredCamera,
   } = input;
 
   const safeBoundsRef = useRef<WorldBounds | null>(null);
   const findRevealedIdsRef = useRef<Set<TreeNodeId>>(new Set());
+  const pendingAnchorRef = useRef<TreeChatCardAnchor | null>(null);
+  const pendingAnchorTimerRef = useRef<number | null>(null);
   const previousLayoutRef = useRef({ layout, focusedNodeId, cardWidth });
   const contextRef = useRef<OffscreenCullContext>({
     visible,
@@ -284,7 +308,34 @@ export function useTreeChatOffscreenCulling(input: {
       return;
     }
     const gestureActive = isGestureActive();
-    const activeCamera = gestureActive ? getLiveCamera() : camera;
+    let cameraWorldDelta = { x: 0, y: 0 };
+    const anchor = pendingAnchorRef.current;
+    if (anchor !== null && layout !== previous.layout) {
+      if (gestureActive) {
+        pendingAnchorRef.current = null;
+      } else {
+        const placed = layout.nodeById.get(anchor.nodeId);
+        if (placed === undefined) {
+          pendingAnchorRef.current = null;
+        } else {
+          const cam = getLiveCamera();
+          const nextX = Math.round(anchor.screenX - placed.x * cam.zoom);
+          const nextY = Math.round(anchor.screenY - placed.y * cam.zoom);
+          if (nextX !== cam.x || nextY !== cam.y) {
+            const nextCam: TreeChatCameraState = { ...cam, x: nextX, y: nextY };
+            applyAnchoredCamera?.(nextCam);
+            cameraWorldDelta = {
+              x: (nextX - cam.x) / cam.zoom,
+              y: (nextY - cam.y) / cam.zoom,
+            };
+          }
+        }
+      }
+    }
+    const activeCamera =
+      gestureActive || cameraWorldDelta.x !== 0 || cameraWorldDelta.y !== 0
+        ? getLiveCamera()
+        : camera;
     const stage = getStage();
     if (
       stage &&
@@ -301,7 +352,8 @@ export function useTreeChatOffscreenCulling(input: {
         stage,
         previous.layout,
         layout,
-        computeCullBounds(camera, viewportWidth, viewportHeight, 0.1),
+        computeCullBounds(activeCamera, viewportWidth, viewportHeight, 0.1),
+        cameraWorldDelta,
       );
     }
     const result = reconcileStageOffscreenCulling(
@@ -325,6 +377,7 @@ export function useTreeChatOffscreenCulling(input: {
     camera,
     getLiveCamera,
     isGestureActive,
+    applyAnchoredCamera,
   ]);
 
   // Hide far-offscreen measured cards on idle using hidden="until-found" so browser Ctrl+F stays intact.
@@ -395,8 +448,35 @@ export function useTreeChatOffscreenCulling(input: {
     }
   });
 
+  const clearCardAnchor = useStableCallback(() => {
+    pendingAnchorRef.current = null;
+    if (pendingAnchorTimerRef.current !== null) {
+      window.clearTimeout(pendingAnchorTimerRef.current);
+      pendingAnchorTimerRef.current = null;
+    }
+  });
+
+  const captureCardAnchor = useStableCallback((nodeId: TreeNodeId) => {
+    const placed = contextRef.current.layout?.nodeById.get(nodeId);
+    if (placed === undefined) return;
+    const cam = getLiveCamera();
+    pendingAnchorRef.current = {
+      nodeId,
+      screenX: cam.x + placed.x * cam.zoom,
+      screenY: cam.y + placed.y * cam.zoom,
+    };
+    if (pendingAnchorTimerRef.current !== null) {
+      window.clearTimeout(pendingAnchorTimerRef.current);
+    }
+    pendingAnchorTimerRef.current = window.setTimeout(() => {
+      pendingAnchorTimerRef.current = null;
+      pendingAnchorRef.current = null;
+    }, CARD_ANCHOR_WINDOW_MS);
+  });
+
   const onGestureStart = useStableCallback(() => {
     findRevealedIdsRef.current.clear();
+    clearCardAnchor();
   });
 
   const pinFindRevealedCard = useStableCallback((nodeId: TreeNodeId) => {
@@ -414,12 +494,19 @@ export function useTreeChatOffscreenCulling(input: {
   const resetForThreadSwitch = useStableCallback(() => {
     safeBoundsRef.current = null;
     findRevealedIdsRef.current.clear();
+    clearCardAnchor();
   });
+
+  // Clean up any pending card anchor timeout on unmount.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears pending anchor timeout on unmount
+  useEffect(() => () => clearCardAnchor(), [clearCardAnchor]);
 
   return {
     onLiveCameraApplied,
     onGestureStart,
     pinFindRevealedCard,
     resetForThreadSwitch,
+    captureCardAnchor,
+    clearCardAnchor,
   };
 }

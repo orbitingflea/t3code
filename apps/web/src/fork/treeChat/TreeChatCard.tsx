@@ -1,12 +1,14 @@
 import type {
   ProviderDriverKind,
+  TreeChatDoneOverride,
   TreeChatNode,
   TreeChatReactionEmoji,
   TreeNodeId,
 } from "@t3tools/contracts";
 import {
   BotIcon,
-  ChevronDown,
+  CheckCircle2,
+  Circle,
   CornerDownRight,
   Pencil,
   SendHorizontal,
@@ -30,10 +32,15 @@ import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import { TreeChatMarkdown } from "./TreeChatMarkdown";
 import { TreeChatReactionBar, TreeChatReactionPicker } from "./TreeChatReactions";
+import {
+  computeNextManualDoneOverride,
+  formatDoneToggleLabel,
+  type TreeChatNodeDoneState,
+} from "./treeChatDone";
 
-const TREE_CARD_COLLAPSED_MAX_HEIGHT = 320;
-const TREE_CARD_COLLAPSE_THRESHOLD = 360;
-const TREE_CARD_EXPANDED_MAX_HEIGHT = 960;
+// Landscape resting card geometry (~1.68:1 at 420px wide, between sqrt(2):1 and golden ratio).
+const TREE_CARD_COLLAPSED_MAX_HEIGHT = 224;
+const TREE_CARD_COLLAPSE_THRESHOLD = 256;
 
 // field-sizing: content ignores `rows`, so callers pair this with a min-h-[Nlh] floor;
 // round(up, 6lh, 1px) avoids fractional-pixel 1px scrollbars at exactly 6 lines.
@@ -86,6 +93,7 @@ export interface TreeChatCardProps {
   readonly focused: boolean;
   readonly compacted: boolean;
   readonly unseen: boolean;
+  readonly doneState: TreeChatNodeDoneState;
   readonly resolved: boolean;
   readonly dimResolved: boolean;
   readonly composer: TreeCardComposerMode | null;
@@ -113,12 +121,14 @@ export interface TreeChatCardProps {
     emoji: TreeChatReactionEmoji,
     active: boolean,
   ) => void;
+  readonly onToggleDone: (nodeId: TreeNodeId, doneOverride: TreeChatDoneOverride | null) => void;
   readonly onHeightChange: (nodeId: TreeNodeId, height: number) => void;
 }
 
 function TreeChatSpeakerAvatar(props: {
   readonly role: TreeChatNode["role"];
   readonly unseen: boolean;
+  readonly done: boolean;
   readonly assistantAvatar?: TreeChatAssistantAvatarInfo | undefined;
 }) {
   const isUser = props.role === "user";
@@ -159,6 +169,15 @@ function TreeChatSpeakerAvatar(props: {
           className={cn(
             "pointer-events-none absolute -top-0.5 -right-0.5 size-2 rounded-full bg-success ring-2",
             isUser ? "ring-message" : "ring-card",
+          )}
+        />
+      ) : !props.done ? (
+        <span
+          data-slot="tree-chat-card-undone"
+          aria-hidden="true"
+          className={cn(
+            "pointer-events-none absolute -top-0.5 -right-0.5 size-1.5 rounded-full border border-success/80 ring-1",
+            isUser ? "bg-message ring-message" : "bg-card ring-card",
           )}
         />
       ) : null}
@@ -356,14 +375,12 @@ function TreeChatInlineComposer(props: TreeChatInlineComposerProps) {
 }
 
 export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps) {
-  const { node, focused, composer, draft, onHeightChange } = props;
+  const { node, focused, doneState, composer, draft, onHeightChange } = props;
   const cardRef = useRef<HTMLDivElement | null>(null);
   const articleRef = useRef<HTMLElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const lastReportedHeightRef = useRef<number>(0);
   const lastOverflowsRef = useRef<boolean>(false);
-  const lastExpandedScrollableRef = useRef<boolean>(false);
-  const lastExpandedFadeBottomRef = useRef<boolean>(false);
 
   const [spawning, setSpawning] = useState(
     () =>
@@ -372,8 +389,6 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
   );
   const [entering, setEntering] = useState(spawning);
   const [overflows, setOverflows] = useState(false);
-  const [expandedScrollable, setExpandedScrollable] = useState(false);
-  const [expandedFadeBottom, setExpandedFadeBottom] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
 
   const showActions = focused || composer !== null;
@@ -442,28 +457,6 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
           lastOverflowsRef.current = nextOverflows;
           setOverflows(nextOverflows);
         }
-        if (focused) {
-          const scrollable = bodyEl.scrollHeight > bodyEl.clientHeight + 2;
-          const atBottom = bodyEl.scrollTop + bodyEl.clientHeight >= bodyEl.scrollHeight - 2;
-          const nextFadeBottom = scrollable && !atBottom;
-          if (scrollable !== lastExpandedScrollableRef.current) {
-            lastExpandedScrollableRef.current = scrollable;
-            setExpandedScrollable(scrollable);
-          }
-          if (nextFadeBottom !== lastExpandedFadeBottomRef.current) {
-            lastExpandedFadeBottomRef.current = nextFadeBottom;
-            setExpandedFadeBottom(nextFadeBottom);
-          }
-        } else {
-          if (lastExpandedScrollableRef.current) {
-            lastExpandedScrollableRef.current = false;
-            setExpandedScrollable(false);
-          }
-          if (lastExpandedFadeBottomRef.current) {
-            lastExpandedFadeBottomRef.current = false;
-            setExpandedFadeBottom(false);
-          }
-        }
       }
     };
 
@@ -506,23 +499,8 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
       hold?.cancel();
       clip.cancel();
     };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- focused toggles collapsed/expanded height so we re-measure synchronously to animate clip-path
   }, [node.id, focused, onHeightChange]);
-
-  const handleBodyScroll = () => {
-    const bodyEl = bodyRef.current;
-    if (!bodyEl || !focused) return;
-    const scrollable = bodyEl.scrollHeight > bodyEl.clientHeight + 2;
-    const atBottom = bodyEl.scrollTop + bodyEl.clientHeight >= bodyEl.scrollHeight - 2;
-    const nextFadeBottom = scrollable && !atBottom;
-    if (scrollable !== lastExpandedScrollableRef.current) {
-      lastExpandedScrollableRef.current = scrollable;
-      setExpandedScrollable(scrollable);
-    }
-    if (nextFadeBottom !== lastExpandedFadeBottomRef.current) {
-      lastExpandedFadeBottomRef.current = nextFadeBottom;
-      setExpandedFadeBottom(nextFadeBottom);
-    }
-  };
 
   const handleCardMouseUp = (event: ReactMouseEvent) => {
     if (event.button !== 0) return;
@@ -556,7 +534,7 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
   const clamped = !focused && overflows;
   const dimmed =
     props.dimResolved && props.resolved && !focused && composer === null && !pickerOpen;
-  const showBottomFade = clamped || (focused && expandedFadeBottom);
+  const doneLabel = formatDoneToggleLabel(doneState);
 
   return (
     <div
@@ -569,6 +547,8 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
       data-clamped={clamped ? "true" : "false"}
       data-compacted={props.compacted ? "true" : "false"}
       data-unseen={props.unseen ? "true" : "false"}
+      data-done={doneState.done ? "true" : "false"}
+      data-done-override={doneState.manualOverride ?? "auto"}
       data-resolved={props.resolved ? "true" : "false"}
       data-dimmed={dimmed ? "true" : "false"}
       data-entering={entering ? "true" : "false"}
@@ -618,60 +598,32 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
           <div
             ref={bodyRef}
             data-slot="tree-chat-card-body"
-            data-scrollable-y={focused && expandedScrollable ? "true" : "false"}
-            onScroll={handleBodyScroll}
-            style={
-              clamped
-                ? { maxHeight: `${TREE_CARD_COLLAPSED_MAX_HEIGHT}px` }
-                : focused
-                  ? { maxHeight: `${TREE_CARD_EXPANDED_MAX_HEIGHT}px` }
-                  : undefined
-            }
+            data-scrollable-y="false"
+            style={clamped ? { maxHeight: `${TREE_CARD_COLLAPSED_MAX_HEIGHT}px` } : undefined}
             className={cn(
-              "relative flow-root min-h-7 min-w-0 pt-0.5 select-text",
-              clamped ? "cursor-pointer" : "cursor-auto",
-              clamped && "overflow-y-hidden",
-              focused && expandedScrollable && "overflow-y-auto overscroll-contain touch-pan-y",
-              !(focused && expandedScrollable) && "touch-none",
+              "relative flow-root min-h-7 min-w-0 pt-0.5 touch-none select-text",
+              clamped ? "cursor-pointer overflow-y-hidden" : "cursor-auto",
             )}
           >
             <TreeChatSpeakerAvatar
               role={node.role}
               unseen={props.unseen}
+              done={doneState.done}
               assistantAvatar={props.assistantAvatar}
             />
             <TreeChatMarkdown text={node.text} role={node.role} />
           </div>
-          {showBottomFade ? (
+          {clamped ? (
             <div
               data-slot="tree-chat-card-fade"
               aria-hidden="true"
               className={cn(
-                "pointer-events-none absolute inset-x-0 bottom-0 bg-linear-to-t to-transparent",
-                clamped ? "h-9" : "h-7",
+                "pointer-events-none absolute inset-x-0 bottom-0 h-9 bg-linear-to-t to-transparent",
                 isUser ? "from-message via-message/80" : "from-card via-card/80",
               )}
             />
           ) : null}
         </div>
-
-        {clamped ? (
-          <div
-            data-slot="tree-chat-card-expand-cue"
-            aria-hidden="true"
-            className="pointer-events-none -mt-0.5 flex justify-center text-muted-foreground"
-          >
-            <ChevronDown className="size-3.5" />
-          </div>
-        ) : focused && expandedFadeBottom ? (
-          <div
-            data-slot="tree-chat-card-scroll-cue"
-            aria-hidden="true"
-            className="pointer-events-none -mt-0.5 flex justify-center text-muted-foreground"
-          >
-            <ChevronDown className="size-3.5" />
-          </div>
-        ) : null}
 
         <TreeChatReactionBar
           nodeId={node.id}
@@ -682,49 +634,76 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
         {showActions ? (
           <div
             data-slot="tree-chat-card-actions"
-            className="mt-2 flex items-center justify-start gap-1"
+            className="mt-2 flex items-center justify-between gap-1"
           >
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost-muted"
-              data-slot="tree-chat-reply-trigger"
-              aria-label="Reply to message"
-              onPointerDown={(event) => event.stopPropagation()}
-              onClick={(event) => {
-                event.stopPropagation();
-                props.onFocus(node.id);
-                props.onOpenComposer(node.id, { kind: "reply", quote: null });
-              }}
-            >
-              <CornerDownRight className="size-3.5" />
-              <span>Reply</span>
-            </Button>
-            {isUser ? (
+            <div className="flex items-center gap-0.5">
               <Button
                 type="button"
-                size="sm"
+                size="icon-sm"
                 variant="ghost-muted"
-                data-slot="tree-chat-edit-trigger"
-                aria-label="Edit message"
+                data-slot="tree-chat-reply-trigger"
+                aria-label="Reply"
+                title="Reply"
                 onPointerDown={(event) => event.stopPropagation()}
+                onMouseUp={(event) => event.stopPropagation()}
                 onClick={(event) => {
                   event.stopPropagation();
                   props.onFocus(node.id);
-                  props.onOpenComposer(node.id, { kind: "edit" });
+                  props.onOpenComposer(node.id, { kind: "reply", quote: null });
                 }}
               >
-                <Pencil className="size-3.5" />
-                <span>Edit</span>
+                <CornerDownRight className="size-3.5" />
               </Button>
-            ) : null}
-            <TreeChatReactionPicker
-              nodeId={node.id}
-              reactions={node.reactions}
-              open={pickerOpen}
-              onOpenChange={setPickerOpen}
-              onToggleReaction={props.onToggleReaction}
-            />
+              {isUser ? (
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost-muted"
+                  data-slot="tree-chat-edit-trigger"
+                  aria-label="Edit"
+                  title="Edit"
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onMouseUp={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    props.onFocus(node.id);
+                    props.onOpenComposer(node.id, { kind: "edit" });
+                  }}
+                >
+                  <Pencil className="size-3.5" />
+                </Button>
+              ) : null}
+              <TreeChatReactionPicker
+                nodeId={node.id}
+                reactions={node.reactions}
+                open={pickerOpen}
+                onOpenChange={setPickerOpen}
+                onToggleReaction={props.onToggleReaction}
+              />
+            </div>
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost-muted"
+              data-slot="tree-chat-done-trigger"
+              data-done-state={doneState.done ? "done" : "undone"}
+              data-done-mode={doneState.manualOverride === null ? "auto" : "manual"}
+              aria-pressed={doneState.done}
+              aria-label={doneLabel}
+              title={doneLabel}
+              onPointerDown={(event) => event.stopPropagation()}
+              onMouseUp={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation();
+                props.onToggleDone(node.id, computeNextManualDoneOverride(doneState));
+              }}
+            >
+              {doneState.done ? (
+                <CheckCircle2 className="size-3.5 text-success/75" />
+              ) : (
+                <Circle className="size-3.5 opacity-60" />
+              )}
+            </Button>
           </div>
         ) : null}
       </article>

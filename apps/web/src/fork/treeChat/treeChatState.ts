@@ -10,6 +10,7 @@ import {
   TREE_CHAT_WS_METHODS,
   type TreeChatEditUserNodeInput,
   type TreeChatPostUserNodeInput,
+  type TreeChatSetDoneOverrideInput,
   type TreeChatSetReactionInput,
   type TreeChatSnapshot,
   type TreeChatStreamEvent,
@@ -145,6 +146,23 @@ export function setTreeChatReaction(environmentId: EnvironmentId, input: TreeCha
   return runAtomCommand(
     appAtomRegistry,
     setTreeChatReactionCommand,
+    { environmentId, input },
+    { reportFailure: false },
+  );
+}
+
+export const setTreeChatDoneOverrideCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "fork:tree-chat:set-done-override",
+  tag: TREE_CHAT_WS_METHODS.setDoneOverride,
+});
+
+export function setTreeChatDoneOverride(
+  environmentId: EnvironmentId,
+  input: TreeChatSetDoneOverrideInput,
+) {
+  return runAtomCommand(
+    appAtomRegistry,
+    setTreeChatDoneOverrideCommand,
     { environmentId, input },
     { reportFailure: false },
   );

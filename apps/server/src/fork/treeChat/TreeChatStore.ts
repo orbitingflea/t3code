@@ -4,6 +4,7 @@ import {
   TreeChatError,
   TreeChatReactionEmoji,
   TreeNodeId,
+  type TreeChatDoneOverride,
   type TreeChatNode,
   type TreeChatReaction,
   type TreeNodeRole,
@@ -34,6 +35,7 @@ interface TreeChatNodeRow {
   readonly edited_from_id: string | null;
   readonly created_at: string;
   readonly seq: number;
+  readonly done_override: string | null;
 }
 
 interface TreeChatReactionRow {
@@ -58,9 +60,16 @@ export const ensureTreeChatSchema = Effect.fn("TreeChatStore.ensureSchema")(func
       edited_from_id TEXT,
       created_at TEXT NOT NULL,
       seq INTEGER NOT NULL,
-      client_request_id TEXT
+      client_request_id TEXT,
+      done_override TEXT
     )
   `;
+  const nodeColumns = yield* sql<{ readonly name: string }>`
+    PRAGMA table_info(fork_tree_chat_nodes)
+  `;
+  if (!nodeColumns.some((column) => column.name === "done_override")) {
+    yield* sql`ALTER TABLE fork_tree_chat_nodes ADD COLUMN done_override TEXT`;
+  }
   yield* sql`
     CREATE INDEX IF NOT EXISTS fork_tree_chat_nodes_thread_seq_idx
       ON fork_tree_chat_nodes (thread_id, seq)
@@ -100,6 +109,10 @@ function parseParentsJson(raw: string): ReadonlyArray<TreeNodeId> {
   }
 }
 
+function parseDoneOverride(raw: string | null | undefined): TreeChatDoneOverride | null {
+  return raw === "done" || raw === "undone" ? raw : null;
+}
+
 function rowToNode(row: TreeChatNodeRow, reactions: ReadonlyArray<TreeChatReaction>): TreeChatNode {
   return {
     id: TreeNodeId.make(row.id),
@@ -113,6 +126,7 @@ function rowToNode(row: TreeChatNodeRow, reactions: ReadonlyArray<TreeChatReacti
     createdAt: row.created_at,
     seq: row.seq,
     reactions,
+    doneOverride: parseDoneOverride(row.done_override),
   };
 }
 
@@ -206,6 +220,18 @@ export interface SetTreeChatReactionStoreResult {
   readonly changed: boolean;
 }
 
+export interface SetTreeChatDoneOverrideStoreInput {
+  readonly threadId: ThreadId;
+  readonly nodeId: TreeNodeId;
+  readonly doneOverride: TreeChatDoneOverride | null;
+}
+
+export interface SetTreeChatDoneOverrideStoreResult {
+  readonly node: TreeChatNode;
+  readonly latestSeq: number;
+  readonly changed: boolean;
+}
+
 export interface UpdateTreeChatNodeInput {
   readonly threadId: ThreadId;
   readonly nodeId: TreeNodeId;
@@ -235,7 +261,7 @@ export const listTreeChatNodes = Effect.fn("TreeChatStore.listNodes")(function* 
 ) {
   const afterSeq = options?.afterSeq ?? 0;
   const rows = yield* sql<TreeChatNodeRow>`
-    SELECT id, thread_id, parents_json, role, text, quote, source_run_id, edited_from_id, created_at, seq
+    SELECT id, thread_id, parents_json, role, text, quote, source_run_id, edited_from_id, created_at, seq, done_override
     FROM fork_tree_chat_nodes
     WHERE thread_id = ${threadId}
       AND seq > ${afterSeq}
@@ -289,7 +315,7 @@ export const getTreeChatNodesByIds = Effect.fn("TreeChatStore.getNodesByIds")(fu
   if (ids.length === 0) return [] as ReadonlyArray<TreeChatNode>;
   const uniqueIds = [...new Set(ids)];
   const rows = yield* sql<TreeChatNodeRow>`
-    SELECT id, thread_id, parents_json, role, text, quote, source_run_id, edited_from_id, created_at, seq
+    SELECT id, thread_id, parents_json, role, text, quote, source_run_id, edited_from_id, created_at, seq, done_override
     FROM fork_tree_chat_nodes
     WHERE thread_id = ${threadId}
       AND id IN ${sql.in(uniqueIds)}
@@ -315,7 +341,7 @@ export const insertTreeChatNode = Effect.fn("TreeChatStore.insertNode")(function
       Effect.gen(function* () {
         if (input.clientRequestId !== null) {
           const existingRows = yield* sql<TreeChatNodeRow>`
-            SELECT id, thread_id, parents_json, role, text, quote, source_run_id, edited_from_id, created_at, seq
+            SELECT id, thread_id, parents_json, role, text, quote, source_run_id, edited_from_id, created_at, seq, done_override
             FROM fork_tree_chat_nodes
             WHERE thread_id = ${input.threadId}
               AND client_request_id = ${input.clientRequestId}
@@ -402,6 +428,7 @@ export const insertTreeChatNode = Effect.fn("TreeChatStore.insertNode")(function
           createdAt: input.createdAt,
           seq: nextSeq,
           reactions: [],
+          doneOverride: null,
         };
         return { node, latestSeq: nextSeq, created: true };
       }),
@@ -429,7 +456,7 @@ export const updateTreeChatUserNode = Effect.fn("TreeChatStore.updateUserNode")(
     sql.withTransaction(
       Effect.gen(function* () {
         const rows = yield* sql<TreeChatNodeRow>`
-          SELECT id, thread_id, parents_json, role, text, quote, source_run_id, edited_from_id, created_at, seq
+          SELECT id, thread_id, parents_json, role, text, quote, source_run_id, edited_from_id, created_at, seq, done_override
           FROM fork_tree_chat_nodes
           WHERE thread_id = ${input.threadId}
             AND id = ${input.nodeId}
@@ -525,7 +552,7 @@ export const updateTreeChatNode = Effect.fn("TreeChatStore.updateNode")(function
     sql.withTransaction(
       Effect.gen(function* () {
         const rows = yield* sql<TreeChatNodeRow>`
-          SELECT id, thread_id, parents_json, role, text, quote, source_run_id, edited_from_id, created_at, seq
+          SELECT id, thread_id, parents_json, role, text, quote, source_run_id, edited_from_id, created_at, seq, done_override
           FROM fork_tree_chat_nodes
           WHERE thread_id = ${input.threadId}
             AND id = ${input.nodeId}
@@ -612,7 +639,7 @@ export const deleteTreeChatNodes = Effect.fn("TreeChatStore.deleteNodes")(functi
     sql.withTransaction(
       Effect.gen(function* () {
         const rows = yield* sql<TreeChatNodeRow>`
-          SELECT id, thread_id, parents_json, role, text, quote, source_run_id, edited_from_id, created_at, seq
+          SELECT id, thread_id, parents_json, role, text, quote, source_run_id, edited_from_id, created_at, seq, done_override
           FROM fork_tree_chat_nodes
           WHERE thread_id = ${input.threadId}
           ORDER BY seq ASC
@@ -699,7 +726,7 @@ export const setTreeChatReaction = Effect.fn("TreeChatStore.setReaction")(functi
     sql.withTransaction(
       Effect.gen(function* () {
         const rows = yield* sql<TreeChatNodeRow>`
-          SELECT id, thread_id, parents_json, role, text, quote, source_run_id, edited_from_id, created_at, seq
+          SELECT id, thread_id, parents_json, role, text, quote, source_run_id, edited_from_id, created_at, seq, done_override
           FROM fork_tree_chat_nodes
           WHERE thread_id = ${input.threadId}
             AND id = ${input.nodeId}
@@ -759,6 +786,57 @@ export const setTreeChatReaction = Effect.fn("TreeChatStore.setReaction")(functi
         ]);
         return {
           node: rowToNode(existing, reactionsByNodeId.get(input.nodeId) ?? []),
+          latestSeq,
+          changed,
+        };
+      }),
+    ),
+  );
+});
+
+export const setTreeChatDoneOverride = Effect.fn("TreeChatStore.setDoneOverride")(function* (
+  sql: SqlClient.SqlClient,
+  input: SetTreeChatDoneOverrideStoreInput,
+): Effect.fn.Return<SetTreeChatDoneOverrideStoreResult, TreeChatError> {
+  return yield* mapStoreError(
+    "update Tree Chat done override",
+    sql.withTransaction(
+      Effect.gen(function* () {
+        const rows = yield* sql<TreeChatNodeRow>`
+          SELECT id, thread_id, parents_json, role, text, quote, source_run_id, edited_from_id, created_at, seq, done_override
+          FROM fork_tree_chat_nodes
+          WHERE thread_id = ${input.threadId}
+            AND id = ${input.nodeId}
+          LIMIT 1
+        `;
+        const existing = rows[0];
+        if (existing === undefined) {
+          return yield* new TreeChatError({
+            code: "not_found",
+            message: `Tree Chat card ${input.nodeId} was not found in thread ${input.threadId}.`,
+          });
+        }
+
+        const currentOverride = parseDoneOverride(existing.done_override);
+        const changed = currentOverride !== input.doneOverride;
+        if (changed) {
+          yield* sql`
+            UPDATE fork_tree_chat_nodes
+            SET done_override = ${input.doneOverride}
+            WHERE thread_id = ${input.threadId}
+              AND id = ${input.nodeId}
+          `;
+        }
+
+        const latestSeq = yield* getTreeChatLatestSeq(sql, input.threadId);
+        const reactionsByNodeId = yield* listReactionsForNodeIds(sql, input.threadId, [
+          input.nodeId,
+        ]);
+        return {
+          node: rowToNode(
+            { ...existing, done_override: input.doneOverride },
+            reactionsByNodeId.get(input.nodeId) ?? [],
+          ),
           latestSeq,
           changed,
         };
