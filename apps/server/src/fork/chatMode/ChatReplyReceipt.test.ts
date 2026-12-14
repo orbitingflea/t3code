@@ -228,6 +228,20 @@ describe("ChatReplyReceipt", () => {
         creationSource: "server",
         idleCompaction: "onReturn",
       }),
+      makeUserMessage({
+        id: MessageId.make("msg:scheduled-agent"),
+        text: "Check status",
+        createdBy: "agent",
+        creationSource: "server",
+        scheduledTaskId: ScheduledTaskId.make("sched:1"),
+      }),
+      makeUserMessage({
+        id: MessageId.make("msg:scheduled-user"),
+        text: "Check status",
+        createdBy: "user",
+        creationSource: "web",
+        scheduledTaskId: ScheduledTaskId.make("sched:2"),
+      }),
     ];
     for (const hidden of hiddenCases) {
       assert.equal(
@@ -239,23 +253,6 @@ describe("ChatReplyReceipt", () => {
         hidden.text,
       );
     }
-
-    // Scheduled tasks are Chat-visible and receive receipt tags.
-    const scheduled = makeUserMessage({
-      id: MessageId.make("msg:scheduled"),
-      text: "Check status",
-      createdBy: "agent",
-      creationSource: "server",
-      scheduledTaskId: ScheduledTaskId.make("sched:1"),
-    });
-    assert.include(
-      annotateChatUserMessageForProvider({
-        chatThread: true,
-        message: scheduled,
-        text: scheduled.text,
-      }),
-      formatChatUserReceiptTag(chatUserMessageReceiptId(threadA, scheduled.id)),
-    );
   });
 
   it("annotates same-thread Chat handoff user turn items and skips cross-thread, hidden, or provider-command items", () => {

@@ -56,10 +56,11 @@ export function isHiddenInternalUserRecord(record: ChatUserRecordFields): boolea
     return true;
   }
   if (record.senderThreadId != null) return true;
+  if (record.scheduledTaskId != null) return true;
   if (record.delegatedCompletion != null) return true;
   if (record.notification != null) return true;
   if (record.createdBy === "system") return true;
-  if (record.createdBy === "agent" && record.scheduledTaskId == null) return true;
+  if (record.createdBy === "agent") return true;
   return false;
 }
 
@@ -251,13 +252,11 @@ export const chatHiddenUserRecordSql = (idExpr: string, payloadExpr: string): st
     )
   )
   OR json_extract(${payloadExpr}, '$.senderThreadId') IS NOT NULL
+  OR json_extract(${payloadExpr}, '$.scheduledTaskId') IS NOT NULL
   OR json_extract(${payloadExpr}, '$.delegatedCompletion') IS NOT NULL
   OR json_extract(${payloadExpr}, '$.notification') IS NOT NULL
   OR json_extract(${payloadExpr}, '$.createdBy') IS 'system'
-  OR (
-    json_extract(${payloadExpr}, '$.createdBy') IS 'agent'
-    AND json_extract(${payloadExpr}, '$.scheduledTaskId') IS NULL
-  )
+  OR json_extract(${payloadExpr}, '$.createdBy') IS 'agent'
 )`;
 
 /**

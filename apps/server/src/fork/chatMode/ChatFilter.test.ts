@@ -100,6 +100,16 @@ describe("ChatFilter", () => {
     assert.isTrue(isChatVisibleMessage(baseMessage("msg:user-mcp", { creationSource: "mcp" })));
     assert.isTrue(
       isChatVisibleMessage(
+        baseMessage("chat-reply:1", {
+          role: "assistant",
+          createdBy: "agent",
+          creationSource: "mcp",
+        }),
+      ),
+    );
+
+    assert.isFalse(
+      isChatVisibleMessage(
         baseMessage("msg:scheduled-agent", {
           createdBy: "agent",
           creationSource: "server",
@@ -107,12 +117,12 @@ describe("ChatFilter", () => {
         }),
       ),
     );
-    assert.isTrue(
+    assert.isFalse(
       isChatVisibleMessage(
-        baseMessage("chat-reply:1", {
-          role: "assistant",
-          createdBy: "agent",
-          creationSource: "mcp",
+        baseMessage("msg:scheduled-user", {
+          createdBy: "user",
+          creationSource: "web",
+          scheduledTaskId: ScheduledTaskId.make("task:2"),
         }),
       ),
     );
@@ -556,6 +566,34 @@ describe("ChatFilter", () => {
       type: "message.updated",
       payload: baseMessage("msg:raw", { role: "assistant", createdBy: "agent" }),
     };
+    const scheduledMsgEvent: OrchestrationV2DomainEvent = {
+      id: EventId.make("ev:scheduled-msg"),
+      threadId,
+      occurredAt: now,
+      type: "message.updated",
+      payload: baseMessage("msg:scheduled-live", {
+        createdBy: "user",
+        creationSource: "web",
+        scheduledTaskId: ScheduledTaskId.make("task:live"),
+      }),
+    };
+    const scheduledItemEvent: OrchestrationV2DomainEvent = {
+      id: EventId.make("ev:scheduled-item"),
+      threadId,
+      occurredAt: now,
+      type: "turn-item.updated",
+      payload: {
+        ...baseItem("ti:scheduled-live"),
+        type: "user_message",
+        messageId: MessageId.make("msg:scheduled-live"),
+        inputIntent: "turn_start",
+        text: "Check status",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        scheduledTaskId: ScheduledTaskId.make("task:live"),
+      },
+    };
 
     assert.isTrue(isChatVisibleDomainEvent(planEvent));
     assert.isTrue(isChatVisibleStoredEvent(stored(planEvent)));
@@ -563,6 +601,8 @@ describe("ChatFilter", () => {
     assert.isFalse(isChatVisibleDomainEvent(hiddenReasoningEvent));
     assert.isFalse(isChatVisibleStoredEvent(stored(hiddenReasoningEvent)));
     assert.isFalse(isChatVisibleDomainEvent(rawAssistantMsgEvent));
+    assert.isFalse(isChatVisibleDomainEvent(scheduledMsgEvent));
+    assert.isFalse(isChatVisibleDomainEvent(scheduledItemEvent));
   });
 
   it("filterChatThreadProjection preserves shared identity and all non-message/item metadata", () => {
@@ -582,6 +622,17 @@ describe("ChatFilter", () => {
       type: "command_execution",
       input: "rm -rf /secret",
       output: "CMD_SECRET",
+    };
+    const hiddenScheduled: OrchestrationV2TurnItem = {
+      ...baseItem("ti:scheduled-proj", 3),
+      type: "user_message",
+      messageId: MessageId.make("msg:scheduled-proj"),
+      inputIntent: "turn_start",
+      text: "Nightly check",
+      attachments: [],
+      createdBy: "user",
+      creationSource: "web",
+      scheduledTaskId: ScheduledTaskId.make("task:proj"),
     };
     const planArtifact = {
       id: PlanId.make("plan:keep"),
@@ -642,10 +693,16 @@ describe("ChatFilter", () => {
       messages: [
         baseMessage("msg:user-1"),
         baseMessage("msg:raw-assistant", { role: "assistant", createdBy: "agent" }),
+        baseMessage("msg:scheduled-proj", {
+          createdBy: "user",
+          creationSource: "web",
+          scheduledTaskId: ScheduledTaskId.make("task:proj"),
+          text: "Nightly check",
+        }),
         baseMessage("chat-reply:1", { role: "assistant", createdBy: "agent" }),
       ],
       plans: [planArtifact],
-      turnItems: [hiddenCmd, htmlCard],
+      turnItems: [hiddenCmd, htmlCard, hiddenScheduled],
       checkpointScopes: [],
       checkpoints: [checkpoint],
       contextHandoffs: [],
@@ -664,6 +721,13 @@ describe("ChatFilter", () => {
           sourceThreadId: threadId,
           sourceItemId: htmlCard.id,
           item: htmlCard,
+        },
+        {
+          position: 2,
+          visibility: "local",
+          sourceThreadId: threadId,
+          sourceItemId: hiddenScheduled.id,
+          item: hiddenScheduled,
         },
       ],
       updatedAt: now,
@@ -800,6 +864,28 @@ describe("ChatFilter", () => {
               text: "/compact",
             }),
             expectedVisible: true,
+          },
+          {
+            label: "scheduled agent trigger is hidden",
+            msg: baseMessage("msg:sched-agent", {
+              threadId: chatThreadId,
+              createdBy: "agent",
+              creationSource: "server",
+              scheduledTaskId: ScheduledTaskId.make("task:agent"),
+              text: "Check service health",
+            }),
+            expectedVisible: false,
+          },
+          {
+            label: "scheduled user trigger is hidden",
+            msg: baseMessage("msg:sched-user", {
+              threadId: chatThreadId,
+              createdBy: "user",
+              creationSource: "web",
+              scheduledTaskId: ScheduledTaskId.make("task:user"),
+              text: "Check service health",
+            }),
+            expectedVisible: false,
           },
           {
             label: "scheduled agent server /compact without attachments is hidden",
