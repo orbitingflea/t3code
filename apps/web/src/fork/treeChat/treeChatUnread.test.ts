@@ -184,5 +184,53 @@ describe("treeChatUnread", () => {
         viewportHeight: 600,
       }),
     ).toBe(false);
+
+    // Overview zoom where scaled card height is under 16px still counts on-screen cards as visible.
+    expect(
+      hasOffscreenTreeNodes({
+        nodeIds: new Set([n1]),
+        nodeById: new Map([[n1, { x: 40, y: 40, width: 320, height: 80 }]]),
+        cameraX: 100,
+        cameraY: 100,
+        zoom: 0.15,
+        viewportWidth: 800,
+        viewportHeight: 600,
+      }),
+    ).toBe(false);
+    expect(
+      hasOffscreenTreeNodes({
+        nodeIds: new Set([n2]),
+        nodeById: new Map([[n2, { x: 8000, y: 40, width: 320, height: 80 }]]),
+        cameraX: 0,
+        cameraY: 0,
+        zoom: 0.15,
+        viewportWidth: 800,
+        viewportHeight: 600,
+      }),
+    ).toBe(true);
+  });
+
+  it("refreshes unread state on agent in-place updates (updatedSeq > seq) and ignores hidden consolidated cards", () => {
+    const seen = reconcileTreeChatSeenState({ seenSeqByThread: {} }, threadA, 4, true);
+    const n1 = TreeNodeId.make("upd-1");
+    const n2 = TreeNodeId.make("upd-2");
+    const hidden = TreeNodeId.make("upd-hidden");
+    const summary = TreeNodeId.make("upd-summary");
+
+    // In-place update on an existing card (updatedSeq > seq) lights up unread again; hidden cards stay ignored.
+    const nodes = [
+      { id: n1, role: "assistant" as const, seq: 2, updatedSeq: 5, reactions: [] },
+      { id: n2, role: "user" as const, seq: 3, updatedSeq: 6, reactions: [] },
+      {
+        id: hidden,
+        role: "assistant" as const,
+        seq: 7,
+        reactions: [userEyeReaction],
+        consolidatedById: summary,
+      },
+    ];
+    expect(hasUnreadTreeChatNodes(seen, threadA, nodes)).toBe(true);
+    expect([...getUnseenAssistantNodeIds(seen, threadA, nodes)]).toEqual([n1, n2]);
+    expect([...getPinnedUnreadNodeIds(nodes)]).toEqual([]);
   });
 });

@@ -2,12 +2,18 @@ import "./treeChat.css";
 
 import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import type {
-  ScopedThreadRef,
-  TreeChatDoneOverride,
-  TreeChatNode,
-  TreeChatReactionEmoji,
-  TreeNodeId,
+import {
+  collectExclusiveSubtreeIds,
+  collectSubtreeReachableIds,
+  getTreeNodeUpdatedSeq,
+  isTreeNodeConsolidatedSummary,
+  projectVisibleTreeChatNodes,
+  type ScopedThreadRef,
+  type TreeChatActionKind,
+  type TreeChatDoneOverride,
+  type TreeChatNode,
+  type TreeChatReactionEmoji,
+  type TreeNodeId,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import {
@@ -22,6 +28,7 @@ import {
 } from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   useEffect,
   useLayoutEffect,
@@ -47,6 +54,7 @@ import {
   type TreeCardComposerMode,
   type TreeChatAssistantAvatarInfo,
 } from "./TreeChatCard";
+import { TreeChatContextMenu, type TreeChatContextMenuTarget } from "./TreeChatContextMenu";
 import {
   TreeChatImageLightbox,
   TreeChatRichInteractionContext,
@@ -65,13 +73,18 @@ import {
 } from "./TreeChatZoomCanvas";
 import { useTreeChatPanelStatus } from "./treeChatCapability";
 import {
+  computeTargetManualDoneOverride,
   computeTreeChatDoneState,
   getTreeChatNodeDoneState,
   type TreeChatNodeDoneState,
 } from "./treeChatDone";
 import {
+  deleteTreeChatUserNode,
+  dispatchTreeChatAction,
   editTreeChatUserNode,
+  expandTreeChatConsolidated,
   postTreeChatUserNode,
+  reportTreeChatViewport,
   setTreeChatDoneOverride,
   setTreeChatReaction,
   useTreeChatSnapshot,
@@ -110,6 +123,7 @@ const WHEEL_ZOOM_SENSITIVITY = 0.00125;
 const RESTING_UNITY_ZOOM_EPSILON = 1e-6;
 const EMPTY_DOUBLE_TAP_MS = 340;
 const EMPTY_DOUBLE_TAP_DISTANCE = 28;
+const VIEWPORT_REPORT_DEBOUNCE_MS = 220;
 const EMPTY_ASSISTANT_AVATAR: TreeChatAssistantAvatarInfo = {};
 
 function syncTreeChatZoomSurfaceDom(input: {
@@ -188,18 +202,28 @@ interface ActivePinch {
 
 interface KnownNodesState {
   readonly scopeKey: string | null;
-  readonly ids: ReadonlySet<TreeNodeId>;
+  readonly updatedSeqById: ReadonlyMap<TreeNodeId, number>;
   readonly spawnOrigins: ReadonlyMap<TreeNodeId, { readonly x: number; readonly y: number }>;
 }
 
 const EMPTY_KNOWN_NODES: KnownNodesState = {
   scopeKey: null,
-  ids: new Set(),
+  updatedSeqById: new Map(),
   spawnOrigins: new Map(),
 };
 
 const EMPTY_NODES: ReadonlyArray<TreeChatNode> = [];
 const EMPTY_COMPACTIONS: ReadonlyArray<{ readonly createdAt: string }> = [];
+
+const visibleNodesCache = new WeakMap<ReadonlyArray<TreeChatNode>, ReadonlyArray<TreeChatNode>>();
+
+function getCachedVisibleNodes(nodes: ReadonlyArray<TreeChatNode>): ReadonlyArray<TreeChatNode> {
+  const cached = visibleNodesCache.get(nodes);
+  if (cached !== undefined) return cached;
+  const visible = projectVisibleTreeChatNodes(nodes).nodes;
+  visibleNodesCache.set(nodes, visible);
+  return visible;
+}
 
 interface CachedTreeLayoutEntry {
   readonly heightsById: Readonly<Record<string, number>>;
@@ -791,6 +815,7 @@ export function TreeChatPanel(props: {
     readonly time: number;
   } | null>(null);
   const hoveredZoomNodeIdRef = useRef<TreeNodeId | null>(null);
+  const lastReportedViewportSigRef = useRef<string | null>(null);
   const pendingFocusStateRef = useRef<{ userFocus: boolean; focusReveal: boolean }>({
     userFocus: false,
     focusReveal: false,
@@ -822,6 +847,9 @@ export function TreeChatPanel(props: {
     readonly kind: "card" | "composer";
   } | null>(null);
   const [hoveredZoomPreview, setHoveredZoomPreview] = useState<ZoomHoverPreview | null>(null);
+  const [contextMenuTarget, setContextMenuTarget] = useState<TreeChatContextMenuTarget | null>(
+    null,
+  );
   const [lightboxImage, setLightboxImage] = useState<TreeChatLightboxImage | null>(null);
   const [sessionUnseenIds, setSessionUnseenIds] = useState<ReadonlySet<TreeNodeId>>(
     () => new Set(),
@@ -851,6 +879,7 @@ export function TreeChatPanel(props: {
     setPendingUserFocusId(null);
     setPendingReveal(null);
     setHoveredZoomPreview(null);
+    setContextMenuTarget(null);
     setLightboxImage(null);
     setSessionUnseenIds(new Set());
     setOffscreenUnseenIds(new Set());
@@ -860,11 +889,12 @@ export function TreeChatPanel(props: {
   const snapshot = AsyncResult.getOrElse(result, () => null);
   const subscriptionFailed = AsyncResult.isFailure(result);
   const nodes: ReadonlyArray<TreeChatNode> = snapshot?.nodes ?? EMPTY_NODES;
+  const visibleNodes = getCachedVisibleNodes(nodes);
   const compactions = snapshot?.compactions ?? EMPTY_COMPACTIONS;
   const cardWidth = computeResponsiveCardWidth(viewportSize.width);
   const layout = getCachedTreeLayout(nodes, heightsById, cardWidth);
-  const doneById = computeTreeChatDoneState(nodes);
-  const pinnedUnreadIds = getPinnedUnreadNodeIds(nodes);
+  const doneById = computeTreeChatDoneState(visibleNodes);
+  const pinnedUnreadIds = getPinnedUnreadNodeIds(visibleNodes);
   const minZoom = computeMinZoom(layout, viewportSize.width, viewportSize.height);
 
   const getStage = useStableCallback(() => stageRef.current);
@@ -1138,6 +1168,84 @@ export function TreeChatPanel(props: {
     });
   };
 
+  const handleCloseContextMenu = useStableCallback(() => setContextMenuTarget(null));
+
+  const runScopedMenuRpc = (
+    request: Promise<{ readonly _tag: string }>,
+    failureMessage: string,
+  ) => {
+    const submitScopeKey = threadScopeKey;
+    setErrorMessage(null);
+    void request.then((outcome) => {
+      if (activeScopeRef.current === submitScopeKey && outcome._tag === "Failure") {
+        setErrorMessage(failureMessage);
+      }
+    });
+  };
+
+  const handleDispatchAction = (action: TreeChatActionKind, nodeId?: TreeNodeId) =>
+    runScopedMenuRpc(
+      dispatchTreeChatAction(threadRef.environmentId, {
+        threadId: threadRef.threadId,
+        action,
+        ...(nodeId === undefined ? {} : { nodeId }),
+        clientRequestId: randomUUID(),
+      }),
+      "Could not send request to assistant.",
+    );
+
+  const handleExpandConsolidated = (nodeId: TreeNodeId) => {
+    clearCardAnchor();
+    runScopedMenuRpc(
+      expandTreeChatConsolidated(threadRef.environmentId, {
+        threadId: threadRef.threadId,
+        nodeId,
+      }),
+      "Could not expand original subtree.",
+    );
+  };
+
+  const handleSetSubtreeDone = (nodeId: TreeNodeId, targetDone: boolean) => {
+    const subtreeIds = collectSubtreeReachableIds(visibleNodes, nodeId);
+    const updates = subtreeIds.flatMap((id) => {
+      const state = getTreeChatNodeDoneState(doneById, id);
+      const nextOverride = computeTargetManualDoneOverride(state, targetDone);
+      return nextOverride === state.manualOverride ? [] : [{ id, nextOverride }];
+    });
+    if (updates.length === 0) return;
+    runScopedMenuRpc(
+      Promise.all(
+        updates.map(({ id, nextOverride }) =>
+          setTreeChatDoneOverride(threadRef.environmentId, {
+            threadId: threadRef.threadId,
+            nodeId: id,
+            doneOverride: nextOverride,
+          }),
+        ),
+      ).then((outcomes) => outcomes.find((o) => o._tag === "Failure") ?? { _tag: "Success" }),
+      "Could not update subtree done state.",
+    );
+  };
+
+  const handleCopyCardText = (node: TreeChatNode) => {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(node.text).catch(() => {
+        setErrorMessage("Could not copy card text.");
+      });
+    }
+  };
+
+  const handleDeleteUserNode = (nodeId: TreeNodeId) => {
+    clearCardAnchor();
+    runScopedMenuRpc(
+      deleteTreeChatUserNode(threadRef.environmentId, {
+        threadId: threadRef.threadId,
+        nodeId,
+      }),
+      "Could not delete card.",
+    );
+  };
+
   const handleShowRichTooltip = useStableCallback(
     (text: string, clientX: number, clientY: number) => {
       if (
@@ -1165,6 +1273,9 @@ export function TreeChatPanel(props: {
   if (!visible && lightboxImage !== null) {
     setLightboxImage(null);
   }
+  if (!visible && contextMenuTarget !== null) {
+    setContextMenuTarget(null);
+  }
 
   const stableHandleHeightChange = useStableCallback(handleHeightChange);
   const stableHandleFocusNode = useStableCallback(handleFocusNode);
@@ -1189,6 +1300,7 @@ export function TreeChatPanel(props: {
     anchorAppliedRef.current = false;
     lastEmptyTapRef.current = null;
     hoveredZoomNodeIdRef.current = null;
+    lastReportedViewportSigRef.current = null;
     richTooltipRef.current?.hide();
     pointersRef.current.clear();
     resetForThreadSwitch();
@@ -1342,12 +1454,73 @@ export function TreeChatPanel(props: {
   }, [viewportEl]);
 
   // Focus empty-tree root composer textarea without letting the browser scroll the clipped canvas viewport.
-  const emptyTreeReady = snapshot !== null && nodes.length === 0;
+  const emptyTreeReady = snapshot !== null && visibleNodes.length === 0;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses empty-tree root composer textarea with preventScroll when opened
   useLayoutEffect(() => {
     if (!visible || !emptyTreeReady) return;
     rootTextareaRef.current?.focus({ preventScroll: true });
   }, [visible, emptyTreeReady]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- debounced synchronization of settled viewport visibility to server ephemeral state
+  useEffect(() => {
+    if (
+      !visible ||
+      snapshot === null ||
+      viewportSize.width <= 0 ||
+      viewportSize.height <= 0 ||
+      isActiveCameraGesture(panRef.current, pinchRef.current, wheelCommitTimerRef.current)
+    ) {
+      return;
+    }
+    const viewMode = camera.zoom < TREE_CHAT_READ_ZOOM ? ("overview" as const) : ("read" as const);
+    const visibleNodeIds = layout.nodes
+      .filter((p) =>
+        isTreeCardVisibleInViewport({
+          x: p.x,
+          y: p.y,
+          width: p.width,
+          height: p.height,
+          cameraX: camera.x,
+          cameraY: camera.y,
+          zoom: camera.zoom,
+          viewportWidth: viewportSize.width,
+          viewportHeight: viewportSize.height,
+        }),
+      )
+      .toSorted((l, r) => l.y - r.y || l.x - r.x)
+      .map((p) => p.node.id);
+    const activeFocusedId =
+      focusedNodeId !== null && layout.nodeById.has(focusedNodeId) ? focusedNodeId : null;
+    const sig = `${threadScopeKey}|${viewMode}|${activeFocusedId ?? ""}|${visibleNodeIds.join(",")}`;
+    if (lastReportedViewportSigRef.current === sig) return;
+    const timer = window.setTimeout(() => {
+      if (
+        activeScopeRef.current !== threadScopeKey ||
+        isActiveCameraGesture(panRef.current, pinchRef.current, wheelCommitTimerRef.current)
+      ) {
+        return;
+      }
+      lastReportedViewportSigRef.current = sig;
+      void reportTreeChatViewport(threadRef.environmentId, {
+        threadId: threadRef.threadId,
+        focusedNodeId: activeFocusedId,
+        visibleNodeIds,
+        viewMode,
+      });
+    }, VIEWPORT_REPORT_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [
+    visible,
+    snapshot,
+    layout,
+    camera,
+    focusedNodeId,
+    viewportSize.width,
+    viewportSize.height,
+    threadScopeKey,
+    threadRef.environmentId,
+    threadRef.threadId,
+  ]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveal the final layout position, independent of any in-flight card or camera transform
   useEffect(() => {
@@ -1592,6 +1765,7 @@ export function TreeChatPanel(props: {
       const wasWheelActive = wheelCommitTimerRef.current !== null;
       clearCardAnchor();
       richTooltipRef.current?.hide();
+      handleCloseContextMenu();
       if (hoveredZoomNodeIdRef.current !== null) {
         hoveredZoomNodeIdRef.current = null;
         setHoveredZoomPreview(null);
@@ -1725,6 +1899,7 @@ export function TreeChatPanel(props: {
     clearCardAnchor,
     stableSyncZoomSurfaceDom,
     stableCollapseForZoomOut,
+    handleCloseContextMenu,
   ]);
 
   if (status === "unknown") return null;
@@ -1760,12 +1935,18 @@ export function TreeChatPanel(props: {
     if (nextOffscreenUnseen !== offscreenUnseenIds) {
       setOffscreenUnseenIds(nextOffscreenUnseen);
     }
-    if (nodes.length === 0) {
+    if (contextMenuTarget?.kind === "card" && !layout.nodeById.has(contextMenuTarget.nodeId)) {
+      setContextMenuTarget(null);
+    }
+    if (visibleNodes.length === 0) {
       if (framedCardWidth !== null) {
         setFramedCardWidth(null);
       }
       if (rootComposerOpen) {
         setRootComposerOpen(false);
+      }
+      if (contextMenuTarget !== null) {
+        setContextMenuTarget(null);
       }
     }
   }
@@ -1797,30 +1978,41 @@ export function TreeChatPanel(props: {
     }
   }
 
-  // Record initial or newly added nodes in state so newly spawned cards glide from their parent
-  // and off-screen newly arrived assistant replies flag the off-screen unread dot.
+  // Record initial or newly added/updated visible nodes so newly spawned cards glide from their
+  // parent, off-screen assistant replies flag the off-screen unread dot, and in-place agent updates
+  // (TLDR / Refresh) re-light the card's unread dot without altering done state.
   if (snapshot !== null) {
     if (knownNodes.scopeKey !== threadScopeKey) {
+      const initialSeqs = new Map<TreeNodeId, number>();
+      for (const placed of layout.nodes) {
+        initialSeqs.set(placed.node.id, getTreeNodeUpdatedSeq(placed.node));
+      }
       setKnownNodes({
         scopeKey: threadScopeKey,
-        ids: new Set(nodes.map((node) => node.id)),
+        updatedSeqById: initialSeqs,
         spawnOrigins: new Map(),
       });
     } else {
-      const addedNodes = layout.nodes.filter((placed) => !knownNodes.ids.has(placed.node.id));
+      const addedNodes = layout.nodes.filter(
+        (placed) => !knownNodes.updatedSeqById.has(placed.node.id),
+      );
+      const refreshedInPlaceNodes = layout.nodes.filter((placed) => {
+        const prevUpdatedSeq = knownNodes.updatedSeqById.get(placed.node.id);
+        if (prevUpdatedSeq === undefined) return false;
+        const currentUpdatedSeq = getTreeNodeUpdatedSeq(placed.node);
+        return currentUpdatedSeq > prevUpdatedSeq && currentUpdatedSeq > placed.node.seq;
+      });
       let hasRemoved = false;
-      for (const id of knownNodes.ids) {
+      for (const id of knownNodes.updatedSeqById.keys()) {
         if (!layout.nodeById.has(id)) {
           hasRemoved = true;
           break;
         }
       }
-      if (addedNodes.length > 0 || hasRemoved) {
-        const nextIds = new Set<TreeNodeId>();
-        for (const id of knownNodes.ids) {
-          if (layout.nodeById.has(id)) {
-            nextIds.add(id);
-          }
+      if (addedNodes.length > 0 || refreshedInPlaceNodes.length > 0 || hasRemoved) {
+        const nextUpdatedSeqs = new Map<TreeNodeId, number>();
+        for (const placed of layout.nodes) {
+          nextUpdatedSeqs.set(placed.node.id, getTreeNodeUpdatedSeq(placed.node));
         }
         const nextOrigins = new Map<TreeNodeId, { readonly x: number; readonly y: number }>();
         for (const [id, origin] of knownNodes.spawnOrigins) {
@@ -1829,8 +2021,8 @@ export function TreeChatPanel(props: {
           }
         }
         const newlyOffscreen: Array<TreeNodeId> = [];
+        const newlySessionUnseen: Array<TreeNodeId> = [];
         for (const placed of addedNodes) {
-          nextIds.add(placed.node.id);
           const parentLayout =
             placed.primaryParentId === null
               ? undefined
@@ -1860,20 +2052,42 @@ export function TreeChatPanel(props: {
             });
             if (!inside) {
               newlyOffscreen.push(placed.node.id);
+              newlySessionUnseen.push(placed.node.id);
+            }
+          }
+        }
+        for (const placed of refreshedInPlaceNodes) {
+          newlySessionUnseen.push(placed.node.id);
+          if (visible && viewportSize.width > 0 && viewportSize.height > 0) {
+            const inside = isTreeCardVisibleInViewport({
+              x: placed.x,
+              y: placed.y,
+              width: placed.width,
+              height: placed.height,
+              cameraX: camera.x,
+              cameraY: camera.y,
+              zoom: camera.zoom,
+              viewportWidth: viewportSize.width,
+              viewportHeight: viewportSize.height,
+            });
+            if (!inside) {
+              newlyOffscreen.push(placed.node.id);
             }
           }
         }
         setKnownNodes({
           scopeKey: threadScopeKey,
-          ids: nextIds,
+          updatedSeqById: nextUpdatedSeqs,
           spawnOrigins: nextOrigins,
         });
         if (newlyOffscreen.length > 0) {
           setOffscreenUnseenIds((prev) =>
             addIdsToSet(pruneSetIds(prev, layout.nodeById), newlyOffscreen),
           );
+        }
+        if (newlySessionUnseen.length > 0) {
           setSessionUnseenIds((prev) =>
-            addIdsToSet(pruneSetIds(prev, layout.nodeById), newlyOffscreen),
+            addIdsToSet(pruneSetIds(prev, layout.nodeById), newlySessionUnseen),
           );
         }
       }
@@ -1947,7 +2161,11 @@ export function TreeChatPanel(props: {
 
   // Snapshot unread assistant card IDs into session highlight set before the effect advances the
   // persistent tab watermark so per-card avatar dots remain visible on open until focused.
-  const persistentUnseenIds = getUnseenAssistantNodeIds(seenState, threadRef.threadId, nodes);
+  const persistentUnseenIds = getUnseenAssistantNodeIds(
+    seenState,
+    threadRef.threadId,
+    visibleNodes,
+  );
   if (visible && persistentUnseenIds.size > 0) {
     const nextSessionUnseen = addIdsToSet(sessionUnseenIds, persistentUnseenIds);
     if (nextSessionUnseen !== sessionUnseenIds) {
@@ -2294,6 +2512,7 @@ export function TreeChatPanel(props: {
         event.buttons === 0 &&
         pointersRef.current.size === 0 &&
         wheelCommitTimerRef.current === null &&
+        contextMenuTarget === null &&
         cameraRef.current.zoom < TREE_CHAT_READ_ZOOM
       ) {
         const viewport = viewportRef.current;
@@ -2487,9 +2706,48 @@ export function TreeChatPanel(props: {
     }
   };
 
+  const handleCanvasContextMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
+    const viewport = viewportRef.current;
+    if (
+      isEditableTarget(event.target) ||
+      visibleNodes.length === 0 ||
+      !viewport ||
+      (event.target instanceof Element &&
+        event.target.closest(
+          '[data-slot="tree-chat-controls"], [data-slot="tree-chat-root-composer"], [data-slot="tree-chat-lightbox"]',
+        ) !== null)
+    ) {
+      return;
+    }
+    event.preventDefault();
+    clearZoomHover();
+    richTooltipRef.current?.hide();
+    const rect = viewport.getBoundingClientRect();
+    const localX = event.clientX - rect.left;
+    const localY = event.clientY - rect.top;
+    let hitNodeId: TreeNodeId | null = null;
+    if (cameraRef.current.zoom < TREE_CHAT_READ_ZOOM) {
+      hitNodeId = hitTestTreeLayoutNode(layout, cameraRef.current, localX, localY)?.node.id ?? null;
+    } else if (event.target instanceof Element) {
+      const rawId = event.target.closest<HTMLElement>('[data-slot="tree-chat-card"]')?.dataset
+        .nodeId;
+      if (rawId && layout.nodeById.has(rawId as TreeNodeId)) hitNodeId = rawId as TreeNodeId;
+    }
+    setContextMenuTarget(
+      hitNodeId
+        ? { kind: "card", nodeId: hitNodeId, localX, localY }
+        : { kind: "canvas", localX, localY },
+    );
+  };
+
   const handlePanelKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "Escape") return;
     if (isEditableTarget(event.target)) return;
+    if (contextMenuTarget !== null) {
+      event.preventDefault();
+      setContextMenuTarget(null);
+      return;
+    }
     if (rootComposerOpen) {
       event.preventDefault();
       closeRootComposerAndBlur();
@@ -2531,6 +2789,22 @@ export function TreeChatPanel(props: {
     activeZoomPreview !== null
       ? getTreeChatNodeDoneState(doneById, activeZoomPreview.node.id).done
       : false;
+
+  const contextMenuNode =
+    contextMenuTarget?.kind === "card"
+      ? (layout.nodeById.get(contextMenuTarget.nodeId)?.node ?? null)
+      : null;
+  const contextMenuIsConsolidated =
+    contextMenuNode !== null && isTreeNodeConsolidatedSummary(contextMenuNode);
+  const contextMenuCanConsolidate =
+    contextMenuNode !== null &&
+    !contextMenuIsConsolidated &&
+    collectExclusiveSubtreeIds(visibleNodes, contextMenuNode.id).length >= 2;
+  const contextMenuSubtreeIds =
+    contextMenuNode !== null ? collectSubtreeReachableIds(visibleNodes, contextMenuNode.id) : [];
+  const contextMenuAllSubtreeDone =
+    contextMenuSubtreeIds.length > 0 &&
+    contextMenuSubtreeIds.every((id) => getTreeChatNodeDoneState(doneById, id).done);
 
   const stageContent = (
     <TreeChatRichInteractionContext
@@ -2580,9 +2854,12 @@ export function TreeChatPanel(props: {
       data-camera-x={camera.x}
       data-camera-y={camera.y}
       data-camera-zoom={camera.zoom.toFixed(2)}
-      data-zoom-mode={camera.zoom < TREE_CHAT_READ_ZOOM && nodes.length > 0 ? "overview" : "read"}
+      data-zoom-mode={
+        camera.zoom < TREE_CHAT_READ_ZOOM && visibleNodes.length > 0 ? "overview" : "read"
+      }
       className="relative flex min-h-0 flex-1 cursor-grab overflow-clip bg-accent/60 outline-none select-none touch-none dark:bg-background"
       onKeyDown={handlePanelKeyDown}
+      onContextMenu={handleCanvasContextMenu}
       onPointerDownCapture={() => {
         suppressClickUntilRef.current = 0;
       }}
@@ -2623,7 +2900,7 @@ export function TreeChatPanel(props: {
         <div data-slot="tree-chat-loading" className="m-auto text-sm text-muted-foreground">
           Loading Tree Chat...
         </div>
-      ) : nodes.length === 0 ? (
+      ) : visibleNodes.length === 0 ? (
         <div
           data-slot="tree-chat-empty"
           className="m-auto flex w-full max-w-[380px] cursor-default flex-col gap-2 px-4 select-text"
@@ -2882,6 +3159,23 @@ export function TreeChatPanel(props: {
           ) : null}
         </>
       )}
+      <TreeChatContextMenu
+        target={visible ? contextMenuTarget : null}
+        node={contextMenuNode}
+        isConsolidated={contextMenuIsConsolidated}
+        canConsolidateSubtree={contextMenuCanConsolidate}
+        subtreeCount={contextMenuSubtreeIds.length}
+        allSubtreeDone={contextMenuAllSubtreeDone}
+        hasVisibleCards={visibleNodes.length > 0}
+        viewportWidth={viewportSize.width}
+        viewportHeight={viewportSize.height}
+        onClose={handleCloseContextMenu}
+        onDispatchAction={handleDispatchAction}
+        onExpandConsolidated={handleExpandConsolidated}
+        onSetSubtreeDone={handleSetSubtreeDone}
+        onCopyText={handleCopyCardText}
+        onDeleteUserNode={handleDeleteUserNode}
+      />
       <TreeChatRichTooltip ref={richTooltipRef} />
       <TreeChatImageLightbox image={visible ? lightboxImage : null} onClose={handleCloseLightbox} />
     </div>

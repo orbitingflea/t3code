@@ -8,8 +8,12 @@ import {
   type EnvironmentId,
   type ScopedThreadRef,
   TREE_CHAT_WS_METHODS,
+  type TreeChatDeleteUserNodeInput,
+  type TreeChatDispatchActionInput,
   type TreeChatEditUserNodeInput,
+  type TreeChatExpandConsolidatedInput,
   type TreeChatPostUserNodeInput,
+  type TreeChatReportViewportInput,
   type TreeChatSetDoneOverrideInput,
   type TreeChatSetReactionInput,
   type TreeChatSnapshot,
@@ -163,6 +167,74 @@ export function setTreeChatDoneOverride(
   return runAtomCommand(
     appAtomRegistry,
     setTreeChatDoneOverrideCommand,
+    { environmentId, input },
+    { reportFailure: false },
+  );
+}
+
+const deleteTreeChatUserNodeCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "fork:tree-chat:delete-user-node",
+  tag: TREE_CHAT_WS_METHODS.deleteUserNode,
+});
+
+export function deleteTreeChatUserNode(
+  environmentId: EnvironmentId,
+  input: TreeChatDeleteUserNodeInput,
+) {
+  return runAtomCommand(
+    appAtomRegistry,
+    deleteTreeChatUserNodeCommand,
+    { environmentId, input },
+    { reportFailure: false },
+  );
+}
+
+const expandTreeChatConsolidatedCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "fork:tree-chat:expand-consolidated",
+  tag: TREE_CHAT_WS_METHODS.expandConsolidated,
+});
+
+export function expandTreeChatConsolidated(
+  environmentId: EnvironmentId,
+  input: TreeChatExpandConsolidatedInput,
+) {
+  return runAtomCommand(
+    appAtomRegistry,
+    expandTreeChatConsolidatedCommand,
+    { environmentId, input },
+    { reportFailure: false },
+  );
+}
+
+const dispatchTreeChatActionCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "fork:tree-chat:dispatch-action",
+  tag: TREE_CHAT_WS_METHODS.dispatchAction,
+});
+
+export function dispatchTreeChatAction(
+  environmentId: EnvironmentId,
+  input: TreeChatDispatchActionInput,
+) {
+  return runAtomCommand(
+    appAtomRegistry,
+    dispatchTreeChatActionCommand,
+    { environmentId, input },
+    { reportFailure: false },
+  );
+}
+
+const reportTreeChatViewportCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "fork:tree-chat:report-viewport",
+  tag: TREE_CHAT_WS_METHODS.reportViewport,
+});
+
+export function reportTreeChatViewport(
+  environmentId: EnvironmentId,
+  input: TreeChatReportViewportInput,
+) {
+  return runAtomCommand(
+    appAtomRegistry,
+    reportTreeChatViewportCommand,
     { environmentId, input },
     { reportFailure: false },
   );

@@ -7,9 +7,13 @@ import {
   TREE_CHAT_MAX_QUOTE_LENGTH,
   ThreadId,
   TreeNodeId,
+  type TreeChatDeleteUserNodeInput,
+  type TreeChatDispatchActionInput,
   type TreeChatEditUserNodeInput,
+  type TreeChatExpandConsolidatedInput,
   type TreeChatNode,
   type TreeChatPostUserNodeInput,
+  type TreeChatReportViewportInput,
   type TreeChatSetDoneOverrideInput,
   type TreeChatSetReactionInput,
   type TreeChatSnapshot,
@@ -27,6 +31,10 @@ const mockState = vi.hoisted(() => ({
   edited: [] as Array<TreeChatEditUserNodeInput>,
   reactions: [] as Array<TreeChatSetReactionInput>,
   doneOverrides: [] as Array<TreeChatSetDoneOverrideInput>,
+  deletedUserNodes: [] as Array<TreeChatDeleteUserNodeInput>,
+  expandedConsolidated: [] as Array<TreeChatExpandConsolidatedInput>,
+  dispatchedActions: [] as Array<TreeChatDispatchActionInput>,
+  reportedViewports: [] as Array<TreeChatReportViewportInput>,
   postFailNext: false,
   nextSeq: 10,
   capabilityAtom: null as Atom.Writable<number> | null,
@@ -211,6 +219,69 @@ vi.mock(import("./treeChatState"), async (importOriginal) => {
         value: { node: updatedNode, latestSeq: current.latestSeq },
       };
     }) as unknown as typeof actual.setTreeChatDoneOverride,
+    deleteTreeChatUserNode: (async (_env: EnvironmentId, input: TreeChatDeleteUserNodeInput) => {
+      mockState.deletedUserNodes.push(input);
+      const cur = mockState.snapshot;
+      if (!cur) return { _tag: "Failure" as const, cause: new Error("No snapshot") };
+      const nextSeq = cur.latestSeq + 1;
+      mockState.snapshot = {
+        ...cur,
+        nodes: cur.nodes.filter((c) => c.id !== input.nodeId),
+        latestSeq: nextSeq,
+      };
+      if (mockState.snapshotAtom) {
+        appAtomRegistry.set(
+          mockState.snapshotAtom,
+          appAtomRegistry.get(mockState.snapshotAtom) + 1,
+        );
+      }
+      return {
+        _tag: "Success" as const,
+        value: { deletedIds: [input.nodeId], updatedNodes: [], latestSeq: nextSeq },
+      };
+    }) as unknown as typeof actual.deleteTreeChatUserNode,
+    expandTreeChatConsolidated: (async (
+      _env: EnvironmentId,
+      input: TreeChatExpandConsolidatedInput,
+    ) => {
+      mockState.expandedConsolidated.push(input);
+      const cur = mockState.snapshot;
+      if (!cur) return { _tag: "Failure" as const, cause: new Error("No snapshot") };
+      const nextSeq = cur.latestSeq + 1;
+      const restoredIds: Array<TreeNodeId> = [];
+      mockState.snapshot = {
+        ...cur,
+        nodes: cur.nodes
+          .filter((c) => c.id !== input.nodeId)
+          .map((c) => {
+            if (c.consolidatedById !== input.nodeId) return c;
+            restoredIds.push(c.id);
+            return { ...c, consolidatedById: null };
+          }),
+        latestSeq: nextSeq,
+      };
+      if (mockState.snapshotAtom) {
+        appAtomRegistry.set(
+          mockState.snapshotAtom,
+          appAtomRegistry.get(mockState.snapshotAtom) + 1,
+        );
+      }
+      return {
+        _tag: "Success" as const,
+        value: { expandedNodeId: input.nodeId, restoredIds, latestSeq: nextSeq },
+      };
+    }) as unknown as typeof actual.expandTreeChatConsolidated,
+    dispatchTreeChatAction: (async (_env: EnvironmentId, input: TreeChatDispatchActionInput) => {
+      mockState.dispatchedActions.push(input);
+      return {
+        _tag: "Success" as const,
+        value: { ok: true as const, action: input.action, nodeId: input.nodeId ?? null },
+      };
+    }) as unknown as typeof actual.dispatchTreeChatAction,
+    reportTreeChatViewport: (async (_env: EnvironmentId, input: TreeChatReportViewportInput) => {
+      mockState.reportedViewports.push(input);
+      return { _tag: "Success" as const, value: { ok: true as const } };
+    }) as unknown as typeof actual.reportTreeChatViewport,
   };
 });
 
@@ -253,6 +324,10 @@ function useTreeChatTestScope(): Disposable {
     mockState.edited = [];
     mockState.reactions = [];
     mockState.doneOverrides = [];
+    mockState.deletedUserNodes = [];
+    mockState.expandedConsolidated = [];
+    mockState.dispatchedActions = [];
+    mockState.reportedViewports = [];
     mockState.postFailNext = false;
     mockState.nextSeq = 10;
     mockState.snapshot = null;
@@ -3995,5 +4070,221 @@ describe("TreeChatPanel browser behavior", () => {
       '[data-slot="tree-chat-inline-composer"]',
     );
     expect(mediaComposer?.textContent).toContain("Architecture overview");
+  });
+
+  it("opens settled card and empty-canvas right-click menus at readable and overview zoom, dispatches single-agent actions, expands consolidated subtrees, refreshes unread dots on in-place updates, and reports viewport visibility", async () => {
+    using _scope = useTreeChatTestScope();
+    const rootId = TreeNodeId.make("tc-b3-root");
+    const userChildId = TreeNodeId.make("tc-b3-user");
+    const leafId = TreeNodeId.make("tc-b3-leaf");
+    const hiddenRootId = TreeNodeId.make("tc-b3-hidden-root");
+    const hiddenChildId = TreeNodeId.make("tc-b3-hidden-child");
+    const summaryId = TreeNodeId.make("tc-b3-summary");
+    const card = (
+      id: TreeNodeId,
+      seq: number,
+      parents: ReadonlyArray<TreeNodeId>,
+      role: "user" | "assistant",
+      text: string,
+      extra?: Partial<TreeChatNode>,
+    ): TreeChatNode => ({
+      id,
+      threadId,
+      parents: [...parents],
+      role,
+      text,
+      quote: null,
+      sourceRunId: null,
+      editedFromId: null,
+      createdAt: `2026-12-14T10:00:0${seq}.000Z`,
+      seq,
+      reactions: [],
+      doneOverride: null,
+      ...extra,
+    });
+
+    setSnapshot({
+      threadId,
+      latestSeq: 6,
+      compactions: [],
+      nodes: [
+        card(rootId, 1, [], "assistant", "Root architecture topic", { doneOverride: "done" }),
+        card(userChildId, 2, [rootId], "user", "User branch question"),
+        card(leafId, 3, [userChildId], "assistant", "Assistant branch detail"),
+        card(hiddenRootId, 4, [rootId], "assistant", "Hidden original branch root", {
+          consolidatedById: summaryId,
+        }),
+        card(hiddenChildId, 5, [hiddenRootId], "user", "Hidden original detail", {
+          consolidatedById: summaryId,
+        }),
+        card(summaryId, 6, [rootId], "assistant", "Consolidated summary of right branch", {
+          consolidatedFromIds: [hiddenRootId, hiddenChildId],
+        }),
+      ],
+    });
+
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <div style={{ width: "1200px", height: "800px", display: "flex" }}>
+          <TreeChatPanel threadRef={threadRef} visible />
+        </div>
+      </RegistryContext.Provider>,
+    );
+
+    const q = (sel: string) => screen.container.querySelector<HTMLElement>(sel);
+    const openMenu = (el: HTMLElement, dx = 20, dy = 20) => {
+      const r = el.getBoundingClientRect();
+      el.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: r.left + dx,
+          clientY: r.top + dy,
+        }),
+      );
+    };
+    const panel = q('[data-slot="tree-chat-panel"]')!;
+    const rootCard = q(`[data-node-id="${rootId}"]`)!;
+    const userCard = q(`[data-node-id="${userChildId}"]`)!;
+    const summaryCard = q(`[data-node-id="${summaryId}"]`)!;
+
+    expect(q(`[data-node-id="${hiddenRootId}"]`)).toBeNull();
+    expect(summaryCard.dataset.consolidated).toBe("true");
+    expect(summaryCard.dataset.consolidatedCount).toBe("2");
+
+    openMenu(rootCard);
+    await vi.waitFor(() => expect(q('[data-slot="tree-chat-context-menu"]')).not.toBeNull());
+    const menu = q('[data-slot="tree-chat-context-menu"]')!;
+    expect(menu.dataset.menuKind).toBe("card");
+    expect(
+      [...menu.querySelectorAll<HTMLElement>('[data-slot="tree-chat-menu-item"]')].map(
+        (i) => i.dataset.menuAction,
+      ),
+    ).toEqual([
+      "card.tldr",
+      "card.refresh",
+      "card.consolidate_subtree",
+      "card.toggle_subtree_done",
+      "card.copy",
+    ]);
+    expect(menu.textContent).not.toContain("Export");
+    expect(menu.textContent).not.toContain("Highlight");
+
+    await userEvent.click(q('[data-menu-action="card.tldr"]')!);
+    expect(mockState.dispatchedActions).toEqual([
+      expect.objectContaining({ action: "card.tldr", nodeId: rootId }),
+    ]);
+    expect(mockState.posted).toHaveLength(0);
+
+    // Agent in-place edit bumps updatedSeq while keeping done state; unread dot re-lights and clears on click.
+    await act(() => {
+      setSnapshot({
+        ...mockState.snapshot!,
+        latestSeq: 7,
+        nodes: mockState.snapshot!.nodes.map((n) =>
+          n.id === rootId ? { ...n, text: "Short TLDR architecture", updatedSeq: 7 } : n,
+        ),
+      });
+    });
+    await vi.waitFor(() =>
+      expect(q(`[data-node-id="${rootId}"] [data-slot="tree-chat-card-unread"]`)).not.toBeNull(),
+    );
+    expect(q(`[data-node-id="${rootId}"]`)?.dataset.done).toBe("true");
+    await userEvent.click(rootCard);
+    expect(q(`[data-node-id="${rootId}"] [data-slot="tree-chat-card-unread"]`)).toBeNull();
+
+    // Subtree batch done updates undone descendants, then Mark Subtree Undone flips the whole subtree.
+    openMenu(userCard);
+    await vi.waitFor(() => expect(q('[data-menu-action="card.delete"]')).not.toBeNull());
+    await userEvent.click(q('[data-menu-action="card.toggle_subtree_done"]')!);
+    await vi.waitFor(() =>
+      expect(mockState.doneOverrides).toEqual([
+        expect.objectContaining({ nodeId: leafId, doneOverride: "done" }),
+      ]),
+    );
+    expect(q(`[data-node-id="${leafId}"]`)?.dataset.done).toBe("true");
+
+    mockState.doneOverrides = [];
+    openMenu(userCard);
+    await vi.waitFor(() =>
+      expect(q('[data-menu-action="card.toggle_subtree_done"]')?.textContent).toContain(
+        "Mark Subtree Undone",
+      ),
+    );
+    await userEvent.click(q('[data-menu-action="card.toggle_subtree_done"]')!);
+    await vi.waitFor(() =>
+      expect(mockState.doneOverrides).toEqual([
+        expect.objectContaining({ nodeId: userChildId, doneOverride: "undone" }),
+        expect.objectContaining({ nodeId: leafId, doneOverride: null }),
+      ]),
+    );
+
+    // Consolidated summary card offers Expand Original Subtree and restores hidden sources.
+    openMenu(summaryCard);
+    await vi.waitFor(() => expect(q('[data-menu-action="card.expand_subtree"]')).not.toBeNull());
+    expect(q('[data-menu-action="card.consolidate_subtree"]')).toBeNull();
+    await userEvent.click(q('[data-menu-action="card.expand_subtree"]')!);
+    expect(mockState.expandedConsolidated[0]?.nodeId).toBe(summaryId);
+    await vi.waitFor(() => {
+      expect(q(`[data-node-id="${hiddenRootId}"]`)).not.toBeNull();
+      expect(q(`[data-node-id="${hiddenChildId}"]`)).not.toBeNull();
+    });
+
+    // Empty-canvas right-click opens tree-level actions.
+    openMenu(panel, 12, 12);
+    await vi.waitFor(() =>
+      expect(q('[data-slot="tree-chat-context-menu"]')?.dataset.menuKind).toBe("canvas"),
+    );
+    expect(
+      [
+        ...q('[data-slot="tree-chat-context-menu"]')!.querySelectorAll<HTMLElement>(
+          '[data-slot="tree-chat-menu-item"]',
+        ),
+      ].map((i) => i.dataset.menuAction),
+    ).toEqual(["tree.check_gaps", "tree.organize"]);
+    await userEvent.click(q('[data-menu-action="tree.check_gaps"]')!);
+    expect(mockState.dispatchedActions.at(-1)).toMatchObject({ action: "tree.check_gaps" });
+
+    // Settled viewport visibility reports focused + visible node IDs without raw coordinates/zoom.
+    await vi.waitFor(() => {
+      const vp = mockState.reportedViewports.at(-1);
+      expect(vp?.focusedNodeId).toBe(rootId);
+      expect(vp?.viewMode).toBe("read");
+      expect(vp?.visibleNodeIds).toContain(rootId);
+      expect(vp && ("x" in vp || "zoom" in vp)).toBe(false);
+    });
+
+    // Overview zoom hit-tests card blocks for card context menu and empty space for canvas menu.
+    for (let i = 0; i < 6; i += 1) {
+      await userEvent.click(q('[data-slot="tree-chat-zoom-out-trigger"]')!);
+    }
+    await vi.waitFor(() => expect(panel.dataset.zoomMode).toBe("overview"));
+    const panelRect = panel.getBoundingClientRect();
+    const camX = Number(panel.dataset.cameraX);
+    const camY = Number(panel.dataset.cameraY);
+    const camZoom = Number(panel.dataset.cameraZoom);
+    const rootStyle = q(`[data-node-id="${rootId}"]`)!.style;
+    const rootScreenX = Number.parseFloat(rootStyle.left) * camZoom + camX + 12;
+    const rootScreenY = Number.parseFloat(rootStyle.top) * camZoom + camY + 10;
+    panel.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: panelRect.left + rootScreenX,
+        clientY: panelRect.top + rootScreenY,
+      }),
+    );
+    await vi.waitFor(() => {
+      const overviewMenu = q('[data-slot="tree-chat-context-menu"]');
+      expect(overviewMenu?.dataset.menuKind).toBe("card");
+      expect(overviewMenu?.dataset.targetNodeId).toBe(rootId);
+    });
+    await userEvent.keyboard("{Escape}");
+    expect(q('[data-slot="tree-chat-context-menu"]')).toBeNull();
+    await vi.waitFor(() => {
+      const overviewVp = mockState.reportedViewports.at(-1);
+      expect(overviewVp?.viewMode).toBe("overview");
+      expect(overviewVp?.visibleNodeIds).toContain(rootId);
+    });
   });
 });
