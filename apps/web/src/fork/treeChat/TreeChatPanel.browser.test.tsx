@@ -3823,4 +3823,177 @@ describe("TreeChatPanel browser behavior", () => {
     expect(Number(panelEl.dataset.cameraZoom)).toBeGreaterThanOrEqual(0.42);
     expect(topCard.dataset.expanded).toBe("true");
   });
+
+  it("renders interactive charts, code diffs, figure-first visual clamping, image lightbox, and clickable local file links", async () => {
+    using _scope = useTreeChatTestScope();
+    const chartId = TreeNodeId.make("tc-rich-chart");
+    const diffId = TreeNodeId.make("tc-rich-diff");
+    const mediaId = TreeNodeId.make("tc-rich-media");
+    const longLead = Array.from(
+      { length: 6 },
+      (_, idx) => `Lead paragraph ${idx + 1}: summarizing canvas frame timing across zoom levels.`,
+    ).join("\n\n");
+    const longDiffLines = Array.from({ length: 12 }, (_, idx) =>
+      idx % 2 === 0 ? `-const oldMetric${idx} = ${idx};` : `+const nextMetric${idx} = ${idx + 1};`,
+    ).join("\n");
+
+    setSnapshot({
+      threadId,
+      latestSeq: 3,
+      compactions: [],
+      nodes: [
+        {
+          id: chartId,
+          threadId,
+          parents: [],
+          role: "assistant",
+          text: [
+            longLead,
+            "",
+            "```tree-chart",
+            JSON.stringify({
+              type: "bar-chart",
+              title: "Render budget",
+              unit: "ms",
+              series: [
+                { label: "Canvas", value: 12, color: "live" },
+                { label: "Layout", value: 4, color: "blue" },
+              ],
+            }),
+            "```",
+          ].join("\n"),
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-14T02:00:00.000Z",
+          seq: 1,
+          reactions: [],
+          doneOverride: null,
+        },
+        {
+          id: diffId,
+          threadId,
+          parents: [chartId],
+          role: "assistant",
+          text: [
+            "Proposed clamp tweak:",
+            "",
+            '```diff title="TreeChatCard.tsx"',
+            longDiffLines,
+            "```",
+          ].join("\n"),
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-14T02:00:05.000Z",
+          seq: 2,
+          reactions: [],
+          doneOverride: null,
+        },
+        {
+          id: mediaId,
+          threadId,
+          parents: [chartId],
+          role: "assistant",
+          text: [
+            "Reference spec [notes.md](/home/dev/notes.md) and mockup:",
+            "",
+            `![Canvas diagram](${window.location.origin}/favicon.ico "Architecture overview")`,
+          ].join("\n"),
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-14T02:00:10.000Z",
+          seq: 3,
+          reactions: [],
+          doneOverride: null,
+        },
+      ],
+    });
+
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <div style={{ width: "1100px", height: "800px", display: "flex" }}>
+          <TreeChatPanel threadRef={threadRef} visible={true} />
+        </div>
+      </RegistryContext.Provider>,
+    );
+
+    const chartCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${chartId}"]`)!;
+    const diffCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${diffId}"]`)!;
+    const mediaCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${mediaId}"]`)!;
+
+    // Visual card compacts lead prose while leaving the bar chart completely visible.
+    expect(chartCard.dataset.richKind).toBe("visual");
+    expect(chartCard.dataset.clamped).toBe("true");
+    const leadProse = chartCard.querySelector<HTMLElement>(
+      '[data-slot="tree-chat-prose-segment"][data-prose-position="lead"]',
+    )!;
+    expect(leadProse.getBoundingClientRect().height).toBeLessThanOrEqual(74);
+    const barBlock = chartCard.querySelector<HTMLElement>('[data-rich-type="bar-chart"]')!;
+    expect(barBlock.getBoundingClientRect().height).toBeGreaterThan(40);
+
+    // Hovering a chart bar shows tooltip; clicking it opens the inline reply composer with the quote.
+    const firstBarHit = barBlock.querySelector<HTMLElement>('[data-slot="tree-chat-rich-hit"]')!;
+    await userEvent.hover(firstBarHit);
+    const tooltip = document.querySelector<HTMLElement>('[data-slot="tree-chat-rich-tooltip"]')!;
+    expect(tooltip.hidden).toBe(false);
+    expect(tooltip.textContent).toContain("Canvas: 12ms");
+
+    await userEvent.click(firstBarHit);
+    expect(tooltip.hidden).toBe(true);
+    expect(chartCard.dataset.expanded).toBe("true");
+    const chartComposer = chartCard.querySelector<HTMLElement>(
+      '[data-slot="tree-chat-inline-composer"]',
+    );
+    expect(chartComposer).not.toBeNull();
+    expect(chartComposer?.textContent).toContain("Render budget · Canvas: 12ms");
+    expect(leadProse.getBoundingClientRect().height).toBeGreaterThan(100);
+
+    // Code-diff card clamps long diffs when collapsed and supports click-to-quote on diff lines.
+    expect(diffCard.dataset.richKind).toBe("code-diff");
+    expect(diffCard.dataset.clamped).toBe("true");
+    const diffWrap = diffCard.querySelector<HTMLElement>('[data-slot="tree-chat-diff-wrap"]')!;
+    expect(diffWrap.getBoundingClientRect().height).toBeLessThanOrEqual(116);
+    const firstDiffLine = diffCard.querySelector<HTMLElement>('[data-slot="tree-chat-rich-hit"]')!;
+    await userEvent.click(firstDiffLine);
+    expect(diffCard.dataset.expanded).toBe("true");
+    expect(diffWrap.getBoundingClientRect().height).toBeGreaterThan(150);
+    const diffComposer = diffCard.querySelector<HTMLElement>(
+      '[data-slot="tree-chat-inline-composer"]',
+    );
+    expect(diffComposer?.textContent).toContain("TreeChatCard.tsx: - const oldMetric0 = 0;");
+
+    // Clickable local file link opens the file in the right panel store.
+    const fileChip = mediaCard.querySelector<HTMLElement>(
+      '[data-slot="tree-chat-file-link"] a, [data-slot="tree-chat-file-link"] button',
+    );
+    expect(fileChip).not.toBeNull();
+    await userEvent.click(fileChip!);
+    const panelState = useRightPanelStore.getState().byThreadKey[`${environmentId}:${threadId}`];
+    expect(panelState?.surfaces.some((surface) => surface.kind === "file")).toBe(true);
+
+    // Clicking the embedded image opens the quiet lightbox; Escape closes it.
+    const imageTrigger = mediaCard.querySelector<HTMLButtonElement>(
+      '[data-slot="tree-chat-image-trigger"]',
+    )!;
+    await userEvent.click(imageTrigger);
+    const lightbox = document.querySelector<HTMLElement>('[data-slot="tree-chat-image-lightbox"]');
+    expect(lightbox).not.toBeNull();
+    expect(
+      lightbox?.querySelector<HTMLElement>('[data-slot="tree-chat-lightbox-caption"]')?.textContent,
+    ).toBe("Architecture overview");
+    await userEvent.keyboard("{Escape}");
+    expect(document.querySelector('[data-slot="tree-chat-image-lightbox"]')).toBeNull();
+
+    // Clicking the image caption opens an inline reply composer quoting the figure.
+    const captionHit = mediaCard.querySelector<HTMLElement>(
+      '[data-slot="tree-chat-image-caption"]',
+    )!;
+    await userEvent.click(captionHit);
+    const mediaComposer = mediaCard.querySelector<HTMLElement>(
+      '[data-slot="tree-chat-inline-composer"]',
+    );
+    expect(mediaComposer?.textContent).toContain("Architecture overview");
+  });
 });
