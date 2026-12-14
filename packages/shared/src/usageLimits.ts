@@ -1049,7 +1049,9 @@ export function isUsageLimitsCommand(prompt: string): boolean {
 // A hub that could not be read may route any driver. An HTTP quota source never lists accounts
 // here, so its failure says nothing about which providers have limits.
 const unreadableHub = (source: UsageLimitSourceSnapshots[number]) =>
-  source.kind === "cliproxy" && source.error !== undefined && source.accounts.length === 0;
+  (source.kind === "cliproxy" || source.kind === "pool") &&
+  source.error !== undefined &&
+  source.accounts.length === 0;
 
 export function hasProviderUsageLimits(
   driver: ServerProvider["driver"],

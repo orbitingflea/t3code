@@ -86,6 +86,11 @@ import {
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog";
 import { UsageLimitsSection } from "./UsageLimitsPooled";
+import {
+  QuotaForecastNavButton,
+  QuotaForecastTab,
+  useQuotaForecastTab,
+} from "../../fork/quotaForecast/QuotaForecastTab";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
 import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
@@ -202,8 +207,9 @@ export function UsagePage() {
       preferences.windowDays === 1 ? "hour" : "day",
     ),
   }));
-  const metric = preferences.metric;
-  const showingLimits = metric === "limits";
+  const forecast = useQuotaForecastTab();
+  const metric = forecast.active ? null : preferences.metric;
+  const showingLimits = metric === "limits" || forecast.active;
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [limitsNow, setLimitsNow] = useState(() => Date.now());
   const refreshingRef = useRef(false);
@@ -264,6 +270,7 @@ export function UsagePage() {
     });
   };
   const selectMetric = (nextMetric: UsageMetric) => {
+    forecast.close();
     if (nextMetric === "limits") setLimitsNow(Date.now());
     updatePreferences({ metric: nextMetric });
   };
@@ -328,6 +335,7 @@ export function UsagePage() {
     if (showingLimits) {
       refreshingRef.current = true;
       setIsRefreshing(true);
+      forecast.refresh();
       void refreshLimits().finally(() => {
         refreshingRef.current = false;
         setIsRefreshing(false);
@@ -475,6 +483,7 @@ export function UsagePage() {
             </span>
           </InlineButton>
         ))}
+        <QuotaForecastNavButton tab={forecast} />
       </nav>
       <div className="flex shrink-0 items-center gap-1">
         <Button
@@ -512,6 +521,8 @@ export function UsagePage() {
                     : gt`Connect an environment to see usage.`
                   : gt`Select an environment to see usage.`}
               </p>
+            ) : forecast.active ? (
+              <QuotaForecastTab now={limitsNow} tab={forecast} />
             ) : showingLimits ? (
               <UsageLimitsSection now={limitsNow} accessPrompts={accessPrompts} />
             ) : accessPrompts.length > 0 ? (

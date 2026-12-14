@@ -1,6 +1,7 @@
 import {
   ANYTASK_WS_METHODS,
   HOST_MONITOR_WS_METHODS,
+  QUOTA_FORECAST_WS_METHODS,
   ORCHESTRATION_V2_WS_METHODS,
   TREE_CHAT_WS_METHODS,
   WS_METHODS,
@@ -300,6 +301,7 @@ const RPC_AGGREGATES = {
   [TREE_CHAT_WS_METHODS.setDoneOverride]: "treeChat",
   [TREE_CHAT_WS_METHODS.subscribe]: "treeChat",
   [HOST_MONITOR_WS_METHODS.getSnapshot]: "hostMonitor",
+  [QUOTA_FORECAST_WS_METHODS.getHistory]: "quotaForecast",
   [WS_METHODS.subscribeServerConfig]: "server",
   [WS_METHODS.subscribeServerLifecycle]: "server",
   [WS_METHODS.subscribeAuthAccess]: "auth",
@@ -314,6 +316,7 @@ const RPC_METHODS_WITH_TRACING_DISABLED: ReadonlySet<string> = new Set([
   WS_METHODS.serverGetTraceDiagnostics,
   WS_METHODS.serverGetProcessDiagnostics,
   HOST_MONITOR_WS_METHODS.getSnapshot,
+  QUOTA_FORECAST_WS_METHODS.getHistory,
   WS_METHODS.serverGetProcessResourceHistory,
   WS_METHODS.serverSignalProcess,
 ]);

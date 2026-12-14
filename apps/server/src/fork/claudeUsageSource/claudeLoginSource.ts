@@ -83,7 +83,10 @@ export const makeClaudeLoginSource = Effect.fn("makeClaudeLoginSource")(function
           ),
           Effect.flatMap((settings) => {
             const hubs = Object.values(settings.usageLimitSources)
-              .filter((config) => config.enabled && config.managementKey !== "")
+              .filter(
+                (config) =>
+                  config.kind === "cliproxy" && config.enabled && config.managementKey !== "",
+              )
               .map((config) => readHub(sources.value.secrets, config));
             if (hubs.length === 0) return Effect.undefined;
             return readLogin.pipe(Effect.flatMap((login) => claude.findLogin(hubs, login)));

@@ -3,7 +3,7 @@ import { type UnifiedSettings, UsageLimitSourceId } from "@t3tools/contracts";
 export function sourceIdFromUrl(
   url: string,
   sources: UnifiedSettings["usageLimitSources"],
-  kind: "http" | "cliproxy" = "cliproxy",
+  kind: "http" | "cliproxy" | "pool" = "cliproxy",
 ): UsageLimitSourceId {
   const saved = Object.entries(sources).find(
     ([, source]) => source.kind === kind && source.url === url,

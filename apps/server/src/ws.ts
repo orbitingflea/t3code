@@ -138,6 +138,7 @@ import {
   type PullRequestRef,
   ANYTASK_WS_METHODS,
   HOST_MONITOR_WS_METHODS,
+  QUOTA_FORECAST_WS_METHODS,
   TREE_CHAT_WS_METHODS,
   WS_METHODS,
   WsRpcGroup,
@@ -258,6 +259,7 @@ import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as AnytaskBoard from "./fork/anytask/AnytaskBoard.ts";
 import * as HostMonitor from "./fork/hostMonitor/HostMonitorService.ts";
+import * as QuotaForecast from "./fork/quotaPool/QuotaForecastService.ts";
 import * as TreeChatService from "./fork/treeChat/TreeChatService.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
 import * as PreviewManager from "./preview/Manager.ts";
@@ -2162,6 +2164,7 @@ export const layerWsRpc = (
       const deviceService = yield* DeviceService.DeviceService;
       const anytaskBoard = yield* AnytaskBoard.orUnavailable;
       const hostMonitor = yield* HostMonitor.orUnavailable;
+      const quotaForecast = yield* QuotaForecast.orUnavailable;
       const treeChat = yield* TreeChatService.orUnavailable;
       const deviceHostContext =
         yield* Effect.context<Effect.Services<ReturnType<typeof remoteSshDeviceHosts>>>();
@@ -4500,6 +4503,7 @@ export const layerWsRpc = (
         [TREE_CHAT_WS_METHODS.setDoneOverride]: (input) => treeChat.setDoneOverride(input),
         [TREE_CHAT_WS_METHODS.subscribe]: (input) => treeChat.subscribe(input.threadId),
         [HOST_MONITOR_WS_METHODS.getSnapshot]: (input) => hostMonitor.getSnapshot(input),
+        [QUOTA_FORECAST_WS_METHODS.getHistory]: (input) => quotaForecast.getHistory(input),
         [WS_METHODS.previewStopLocalServer]: (input) => portDiscovery.stopServer(input),
         [WS_METHODS.subscribeDiscoveredLocalServers]: (input) =>
           Stream.callback<DiscoveredLocalServerList>((queue) =>

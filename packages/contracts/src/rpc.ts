@@ -112,6 +112,7 @@ import {
   WsTreeChatSubscribeRpc,
 } from "./fork/treeChat.ts";
 import { WsHostMonitorGetSnapshotRpc } from "./fork/hostMonitor.ts";
+import { WsQuotaForecastGetHistoryRpc } from "./fork/quotaForecast.ts";
 import {
   AuthAccessStreamError,
   AuthAccessStreamEvent,
@@ -2973,6 +2974,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsTreeChatSetDoneOverrideRpc,
   WsTreeChatSubscribeRpc,
   WsHostMonitorGetSnapshotRpc,
+  WsQuotaForecastGetHistoryRpc,
   WsSubscribeServerConfigRpc,
   WsSubscribeServerLifecycleRpc,
   WsSubscribeAuthAccessRpc,
