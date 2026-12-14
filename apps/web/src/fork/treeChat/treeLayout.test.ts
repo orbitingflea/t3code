@@ -26,6 +26,7 @@ function makeNode(
     createdAt: `2026-12-09T00:00:0${seq}.000Z`,
     seq,
     reactions: [],
+    doneOverride: null,
   };
 }
 

@@ -1,4 +1,4 @@
-import type { TreeChatReactionEmoji, TreeNodeId } from "@t3tools/contracts";
+import type { TreeChatDoneOverride, TreeChatReactionEmoji, TreeNodeId } from "@t3tools/contracts";
 import { memo } from "react";
 
 import {
@@ -6,38 +6,37 @@ import {
   type TreeCardComposerMode,
   type TreeChatAssistantAvatarInfo,
 } from "./TreeChatCard";
+import { getTreeChatNodeDoneState, type TreeChatNodeDoneState } from "./treeChatDone";
 import { isTreeNodePinnedUnread } from "./treeChatUnread";
 import type { TreeLayoutResult } from "./treeLayout";
 
 interface StageDerivedMaps {
+  readonly doneById: ReadonlyMap<TreeNodeId, TreeChatNodeDoneState>;
   readonly resolvedNodeIds: ReadonlySet<TreeNodeId>;
   readonly createdAtMsById: ReadonlyMap<TreeNodeId, number>;
 }
 
 const stageDerivedCache = new WeakMap<TreeLayoutResult, StageDerivedMaps>();
 
-function getStageDerivedMaps(layout: TreeLayoutResult): StageDerivedMaps {
+function getStageDerivedMaps(
+  layout: TreeLayoutResult,
+  doneById: ReadonlyMap<TreeNodeId, TreeChatNodeDoneState>,
+): StageDerivedMaps {
   const cached = stageDerivedCache.get(layout);
-  if (cached !== undefined) return cached;
+  if (cached !== undefined && cached.doneById === doneById) return cached;
 
-  const parentIdsWithChildren = new Set<TreeNodeId>();
-  for (const placed of layout.nodes) {
-    for (const parentId of placed.node.parents) {
-      parentIdsWithChildren.add(parentId);
-    }
-  }
   const resolvedNodeIds = new Set<TreeNodeId>();
   const createdAtMsById = new Map<TreeNodeId, number>();
   for (const placed of layout.nodes) {
     if (
       !isTreeNodePinnedUnread(placed.node) &&
-      (parentIdsWithChildren.has(placed.node.id) || placed.node.reactions.length > 0)
+      getTreeChatNodeDoneState(doneById, placed.node.id).done
     ) {
       resolvedNodeIds.add(placed.node.id);
     }
     createdAtMsById.set(placed.node.id, Date.parse(placed.node.createdAt));
   }
-  const derived: StageDerivedMaps = { resolvedNodeIds, createdAtMsById };
+  const derived: StageDerivedMaps = { doneById, resolvedNodeIds, createdAtMsById };
   stageDerivedCache.set(layout, derived);
   return derived;
 }
@@ -83,6 +82,7 @@ const TreeChatEdges = memo(function TreeChatEdges(props: {
 
 interface TreeChatStageContentProps {
   readonly layout: TreeLayoutResult;
+  readonly doneById: ReadonlyMap<TreeNodeId, TreeChatNodeDoneState>;
   readonly latestCompactionMs: number | null;
   readonly focusedNodeId: TreeNodeId | null;
   readonly hideResolved: boolean;
@@ -115,6 +115,7 @@ interface TreeChatStageContentProps {
     emoji: TreeChatReactionEmoji,
     active: boolean,
   ) => void;
+  readonly onToggleDone: (nodeId: TreeNodeId, doneOverride: TreeChatDoneOverride | null) => void;
   readonly onHeightChange: (nodeId: TreeNodeId, height: number) => void;
 }
 
@@ -123,6 +124,7 @@ export const TreeChatStageContent = memo(function TreeChatStageContent(
 ) {
   const {
     layout,
+    doneById,
     latestCompactionMs,
     focusedNodeId,
     hideResolved,
@@ -141,10 +143,11 @@ export const TreeChatStageContent = memo(function TreeChatStageContent(
     onSubmitReply,
     onSubmitEdit,
     onToggleReaction,
+    onToggleDone,
     onHeightChange,
   } = props;
 
-  const { resolvedNodeIds, createdAtMsById } = getStageDerivedMaps(layout);
+  const { resolvedNodeIds, createdAtMsById } = getStageDerivedMaps(layout, doneById);
 
   return (
     <>
@@ -174,6 +177,7 @@ export const TreeChatStageContent = memo(function TreeChatStageContent(
             focused={focusedNodeId === placed.node.id}
             compacted={compacted}
             unseen={unseen}
+            doneState={getTreeChatNodeDoneState(doneById, placed.node.id)}
             resolved={resolvedNodeIds.has(placed.node.id)}
             dimResolved={hideResolved}
             composer={composerByNodeId[placed.node.id] ?? null}
@@ -187,6 +191,7 @@ export const TreeChatStageContent = memo(function TreeChatStageContent(
             onSubmitReply={onSubmitReply}
             onSubmitEdit={onSubmitEdit}
             onToggleReaction={onToggleReaction}
+            onToggleDone={onToggleDone}
             onHeightChange={onHeightChange}
           />
         );

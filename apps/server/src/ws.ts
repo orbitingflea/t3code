@@ -4497,6 +4497,7 @@ export const layerWsRpc = (
         [TREE_CHAT_WS_METHODS.postUserNode]: (input) => treeChat.postUserNode(input),
         [TREE_CHAT_WS_METHODS.editUserNode]: (input) => treeChat.editUserNode(input),
         [TREE_CHAT_WS_METHODS.setReaction]: (input) => treeChat.setUserReaction(input),
+        [TREE_CHAT_WS_METHODS.setDoneOverride]: (input) => treeChat.setDoneOverride(input),
         [TREE_CHAT_WS_METHODS.subscribe]: (input) => treeChat.subscribe(input.threadId),
         [HOST_MONITOR_WS_METHODS.getSnapshot]: (input) => hostMonitor.getSnapshot(input),
         [WS_METHODS.previewStopLocalServer]: (input) => portDiscovery.stopServer(input),

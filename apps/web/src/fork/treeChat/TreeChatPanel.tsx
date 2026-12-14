@@ -3,6 +3,7 @@ import "./treeChat.css";
 import { useAtomValue } from "@effect/atom-react";
 import type {
   ScopedThreadRef,
+  TreeChatDoneOverride,
   TreeChatNode,
   TreeChatReactionEmoji,
   TreeNodeId,
@@ -29,6 +30,7 @@ import {
 
 import { Button } from "../../components/ui/button";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { useRenderedAppearance } from "../../hooks/useTheme";
 import { observeResize } from "../../lib/observeResize";
 import { cn, randomUUID } from "../../lib/utils";
 import {
@@ -46,10 +48,23 @@ import {
 } from "./TreeChatCard";
 import { TreeChatSelectionToolbar, clampTreeChatQuote } from "./TreeChatSelectionToolbar";
 import { TreeChatStageContent } from "./TreeChatStage";
+import {
+  drawTreeChatZoomCanvas,
+  extractNodePreview,
+  hitTestTreeLayoutNode,
+  readTreeChatZoomPalette,
+  TREE_CHAT_READ_ZOOM,
+} from "./TreeChatZoomCanvas";
 import { useTreeChatPanelStatus } from "./treeChatCapability";
+import {
+  computeTreeChatDoneState,
+  getTreeChatNodeDoneState,
+  type TreeChatNodeDoneState,
+} from "./treeChatDone";
 import {
   editTreeChatUserNode,
   postTreeChatUserNode,
+  setTreeChatDoneOverride,
   setTreeChatReaction,
   useTreeChatSnapshot,
 } from "./treeChatState";
@@ -72,9 +87,12 @@ import {
 import { computeTreeLayout, TREE_CARD_WIDTH, type TreeLayoutResult } from "./treeLayout";
 import { useTreeChatOffscreenCulling } from "./useTreeChatCanvasPerf";
 
-const MIN_ZOOM = 0.2;
+const ABSOLUTE_MIN_ZOOM = 0.012;
+const DEFAULT_MIN_ZOOM = 0.05;
 const MAX_ZOOM = 1.85;
-const ZOOM_STOPS = [0.2, 0.25, 0.35, 0.5, 0.65, 0.8, 1, 1.15, 1.35, 1.6, 1.85] as const;
+const ZOOM_STOPS = [
+  0.05, 0.08, 0.13, 0.2, 0.28, 0.42, 0.55, 0.65, 0.8, 1, 1.15, 1.35, 1.6, 1.85,
+] as const;
 const ZOOM_EPSILON = 0.005;
 const VIEWPORT_MARGIN = 36;
 const VIEWPORT_BOTTOM_CLEARANCE = 64;
@@ -82,7 +100,66 @@ const MIN_RESPONSIVE_CARD_WIDTH = 296;
 const WHEEL_COMMIT_DELAY_MS = 140;
 const WHEEL_ZOOM_SENSITIVITY = 0.00125;
 const RESTING_UNITY_ZOOM_EPSILON = 1e-6;
+const EMPTY_DOUBLE_TAP_MS = 340;
+const EMPTY_DOUBLE_TAP_DISTANCE = 28;
 const EMPTY_ASSISTANT_AVATAR: TreeChatAssistantAvatarInfo = {};
+
+function syncTreeChatZoomSurfaceDom(input: {
+  readonly stage: HTMLDivElement | null;
+  readonly zoomCanvas: HTMLCanvasElement | null;
+  readonly viewport: HTMLDivElement | null;
+  readonly viewportSize: { readonly width: number; readonly height: number };
+  readonly layout: TreeLayoutResult;
+  readonly camera: TreeChatCameraState;
+  readonly doneById: ReadonlyMap<TreeNodeId, TreeChatNodeDoneState>;
+  readonly hoveredNodeId: TreeNodeId | null;
+  readonly hideResolved: boolean;
+  readonly pinnedUnreadIds: ReadonlySet<TreeNodeId>;
+  readonly resolvedTheme: string;
+}): void {
+  const { stage, zoomCanvas, viewport, viewportSize, layout, camera } = input;
+  const zoomedOut = camera.zoom < TREE_CHAT_READ_ZOOM && layout.nodes.length > 0;
+  if (viewport) {
+    viewport.dataset.zoomMode = zoomedOut ? "overview" : "read";
+  }
+  if (!zoomedOut) {
+    if (stage) {
+      stage.style.visibility = "";
+      stage.style.pointerEvents = "";
+    }
+    if (zoomCanvas) {
+      zoomCanvas.style.display = "none";
+    }
+    return;
+  }
+  if (stage) {
+    stage.style.visibility = "hidden";
+    stage.style.pointerEvents = "none";
+  }
+  if (zoomCanvas && viewport && viewportSize.width > 0 && viewportSize.height > 0) {
+    zoomCanvas.style.display = "block";
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    drawTreeChatZoomCanvas({
+      canvas: zoomCanvas,
+      width: viewportSize.width,
+      height: viewportSize.height,
+      dpr,
+      layout,
+      camera,
+      doneById: input.doneById,
+      hoveredNodeId: input.hoveredNodeId,
+      hideResolved: input.hideResolved,
+      pinnedUnreadIds: input.pinnedUnreadIds,
+      palette: readTreeChatZoomPalette(viewport, input.resolvedTheme),
+    });
+  }
+}
+
+interface ZoomHoverPreview {
+  readonly node: TreeChatNode;
+  readonly localX: number;
+  readonly localY: number;
+}
 
 interface ActivePan {
   readonly pointerId: number;
@@ -208,12 +285,16 @@ function syncPanOverlayDom(
   }
 }
 
-function clampZoom(value: number): number {
+function clampZoom(value: number, minZoom = DEFAULT_MIN_ZOOM): number {
   if (!Number.isFinite(value)) return 1;
-  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value));
+  return Math.min(MAX_ZOOM, Math.max(minZoom, value));
 }
 
-function stepZoom(currentZoom: number, direction: "in" | "out"): number {
+function stepZoom(
+  currentZoom: number,
+  direction: "in" | "out",
+  minZoom = DEFAULT_MIN_ZOOM,
+): number {
   if (direction === "in") {
     for (const stop of ZOOM_STOPS) {
       if (stop > currentZoom + ZOOM_EPSILON) return stop;
@@ -222,9 +303,41 @@ function stepZoom(currentZoom: number, direction: "in" | "out"): number {
   }
   for (let index = ZOOM_STOPS.length - 1; index >= 0; index -= 1) {
     const stop = ZOOM_STOPS[index]!;
-    if (stop < currentZoom - ZOOM_EPSILON) return stop;
+    if (stop >= minZoom - ZOOM_EPSILON && stop < currentZoom - ZOOM_EPSILON) {
+      return Math.max(minZoom, stop);
+    }
   }
-  return MIN_ZOOM;
+  return minZoom;
+}
+
+function computeFitZoom(
+  layout: TreeLayoutResult,
+  viewportWidth: number,
+  viewportHeight: number,
+): number {
+  if (layout.nodes.length === 0 || viewportWidth <= 0 || viewportHeight <= 0) {
+    return DEFAULT_MIN_ZOOM;
+  }
+  const padX = 24;
+  const padTop = 24;
+  const padBottom = VIEWPORT_BOTTOM_CLEARANCE;
+  const availWidth = Math.max(1, viewportWidth - padX * 2);
+  const availHeight = Math.max(1, viewportHeight - padTop - padBottom);
+  const contentWidth = Math.max(1, layout.bounds.width);
+  const contentHeight = Math.max(1, layout.bounds.height);
+  return Math.max(
+    ABSOLUTE_MIN_ZOOM,
+    Math.min(1, availWidth / contentWidth, availHeight / contentHeight),
+  );
+}
+
+function computeMinZoom(
+  layout: TreeLayoutResult,
+  viewportWidth: number,
+  viewportHeight: number,
+): number {
+  const fitZoom = computeFitZoom(layout, viewportWidth, viewportHeight);
+  return Math.max(ABSOLUTE_MIN_ZOOM, Math.min(DEFAULT_MIN_ZOOM, fitZoom * 0.78));
 }
 
 function omitRecordKey<T>(
@@ -300,14 +413,10 @@ function computeFitAllCamera(
   viewportWidth: number,
   viewportHeight: number,
 ): TreeChatCameraState {
-  const padX = 24;
   const padTop = 24;
   const padBottom = VIEWPORT_BOTTOM_CLEARANCE;
-  const availWidth = Math.max(1, viewportWidth - padX * 2);
   const availHeight = Math.max(1, viewportHeight - padTop - padBottom);
-  const contentWidth = Math.max(1, layout.bounds.width);
-  const contentHeight = Math.max(1, layout.bounds.height);
-  const fitZoom = clampZoom(Math.min(1, availWidth / contentWidth, availHeight / contentHeight));
+  const fitZoom = computeFitZoom(layout, viewportWidth, viewportHeight);
   const centerX = layout.bounds.minX + layout.bounds.width / 2;
   const centerY = layout.bounds.minY + layout.bounds.height / 2;
   return {
@@ -395,25 +504,6 @@ function tryReleasePointerCapture(target: HTMLElement, pointerId: number): void 
   } catch {
     // Ignore stale pointer release errors.
   }
-}
-
-function isInsideVerticallyScrollableFocusedBody(
-  target: EventTarget | null,
-  boundary: HTMLElement,
-): boolean {
-  let el: Element | null =
-    target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
-  while (el !== null && el !== boundary) {
-    if (el.getAttribute("data-slot") === "tree-chat-card-body") {
-      const style = window.getComputedStyle(el);
-      return (
-        (style.overflowY === "auto" || style.overflowY === "scroll") &&
-        el.scrollHeight > el.clientHeight + 2
-      );
-    }
-    el = el.parentElement;
-  }
-  return false;
 }
 
 function canDescendantConsumeWheel(
@@ -657,12 +747,14 @@ export function TreeChatPanel(props: {
   const result = useTreeChatSnapshot(threadRef, enabled);
   const [seenState, setSeenState] = useTreeChatSeenState(threadRef.environmentId);
   const assistantAvatar = useThreadAssistantAvatar(threadRef);
+  const resolvedTheme = useRenderedAppearance();
 
   const threadScopeKey = `${threadRef.environmentId}:${threadRef.threadId}`;
   const [activeScopeKey, setActiveScopeKey] = useState(threadScopeKey);
   const initialView = readTreeChatViewState(threadScopeKey);
 
   const [viewportEl, setViewportEl] = useState<HTMLDivElement | null>(null);
+  const [zoomCanvasEl, setZoomCanvasEl] = useState<HTMLCanvasElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const panOverlayRef = useRef<HTMLDivElement | null>(null);
@@ -678,6 +770,13 @@ export function TreeChatPanel(props: {
   const suppressClickUntilRef = useRef(0);
   const liveCameraRafRef = useRef<number | null>(null);
   const wheelCommitTimerRef = useRef<number | null>(null);
+  const anchorAppliedRef = useRef(false);
+  const lastEmptyTapRef = useRef<{
+    readonly x: number;
+    readonly y: number;
+    readonly time: number;
+  } | null>(null);
+  const hoveredZoomNodeIdRef = useRef<TreeNodeId | null>(null);
   const pendingFocusStateRef = useRef<{ userFocus: boolean; focusReveal: boolean }>({
     userFocus: false,
     focusReveal: false,
@@ -708,6 +807,7 @@ export function TreeChatPanel(props: {
     readonly nodeId: TreeNodeId;
     readonly kind: "card" | "composer";
   } | null>(null);
+  const [hoveredZoomPreview, setHoveredZoomPreview] = useState<ZoomHoverPreview | null>(null);
   const [sessionUnseenIds, setSessionUnseenIds] = useState<ReadonlySet<TreeNodeId>>(
     () => new Set(),
   );
@@ -735,6 +835,7 @@ export function TreeChatPanel(props: {
     setErrorMessage(null);
     setPendingUserFocusId(null);
     setPendingReveal(null);
+    setHoveredZoomPreview(null);
     setSessionUnseenIds(new Set());
     setOffscreenUnseenIds(new Set());
     setKnownNodes(EMPTY_KNOWN_NODES);
@@ -746,27 +847,93 @@ export function TreeChatPanel(props: {
   const compactions = snapshot?.compactions ?? EMPTY_COMPACTIONS;
   const cardWidth = computeResponsiveCardWidth(viewportSize.width);
   const layout = getCachedTreeLayout(nodes, heightsById, cardWidth);
+  const doneById = computeTreeChatDoneState(nodes);
+  const pinnedUnreadIds = getPinnedUnreadNodeIds(nodes);
+  const minZoom = computeMinZoom(layout, viewportSize.width, viewportSize.height);
 
   const getStage = useStableCallback(() => stageRef.current);
   const getLiveCamera = useStableCallback(() => cameraRef.current);
+  const getMinZoom = useStableCallback(() => minZoom);
   const isGestureActive = useStableCallback(() =>
     isActiveCameraGesture(panRef.current, pinchRef.current, wheelCommitTimerRef.current),
   );
-  const { onLiveCameraApplied, onGestureStart, pinFindRevealedCard, resetForThreadSwitch } =
-    useTreeChatOffscreenCulling({
-      getStage,
-      visible,
-      viewportWidth: viewportSize.width,
-      viewportHeight: viewportSize.height,
+  const applyAnchoredCamera = useStableCallback((nextCam: TreeChatCameraState) => {
+    anchorAppliedRef.current = true;
+    cameraRef.current = nextCam;
+    applyStageTransform(stageRef.current, nextCam, { composited: false, animatePan: false });
+    syncViewportCameraDataset(viewportEl, nextCam);
+    updateTreeChatViewCamera(threadScopeKey, nextCam);
+    setAnimateCamera(false);
+    setCamera((prev) =>
+      prev.x === nextCam.x && prev.y === nextCam.y && prev.zoom === nextCam.zoom ? prev : nextCam,
+    );
+  });
+  const {
+    onLiveCameraApplied,
+    onGestureStart,
+    pinFindRevealedCard,
+    resetForThreadSwitch,
+    captureCardAnchor,
+    clearCardAnchor,
+  } = useTreeChatOffscreenCulling({
+    getStage,
+    visible,
+    viewportWidth: viewportSize.width,
+    viewportHeight: viewportSize.height,
+    layout,
+    cardWidth,
+    heightsById,
+    focusedNodeId,
+    composerByNodeId,
+    camera,
+    getLiveCamera,
+    isGestureActive,
+    applyAnchoredCamera,
+  });
+
+  const syncZoomSurface = (liveCamera: TreeChatCameraState, hoveredId: TreeNodeId | null) => {
+    syncTreeChatZoomSurfaceDom({
+      stage: stageRef.current,
+      zoomCanvas: zoomCanvasEl,
+      viewport: viewportEl,
+      viewportSize,
       layout,
-      cardWidth,
-      heightsById,
-      focusedNodeId,
-      composerByNodeId,
-      camera,
-      getLiveCamera,
-      isGestureActive,
+      camera: liveCamera,
+      doneById,
+      hoveredNodeId: hoveredId,
+      hideResolved,
+      pinnedUnreadIds,
+      resolvedTheme,
     });
+  };
+  const stableSyncZoomSurfaceDom = useStableCallback(syncZoomSurface);
+
+  const collapseFocusedCard = () => {
+    if (focusedNodeId === null && Object.keys(composerByNodeId).length === 0) return;
+    if (focusedNodeId !== null) {
+      captureCardAnchor(focusedNodeId);
+    }
+    setFocusedNodeId(null);
+    setComposerByNodeId({});
+    setPendingReveal(null);
+  };
+
+  const collapseForZoomOut = () => {
+    clearCardAnchor();
+    if (focusedNodeId !== null) {
+      setFocusedNodeId(null);
+    }
+    if (Object.keys(composerByNodeId).length > 0) {
+      setComposerByNodeId({});
+    }
+    if (rootComposerOpen) {
+      setRootComposerOpen(false);
+    }
+    if (pendingReveal !== null) {
+      setPendingReveal(null);
+    }
+  };
+  const stableCollapseForZoomOut = useStableCallback(collapseForZoomOut);
 
   const handleHeightChange = (nodeId: TreeNodeId, height: number) => {
     setHeightsById((prev) => (prev[nodeId] === height ? prev : { ...prev, [nodeId]: height }));
@@ -783,11 +950,12 @@ export function TreeChatPanel(props: {
     ) {
       return;
     }
+    lastEmptyTapRef.current = null;
     if (focusedNodeId !== nodeId) {
-      const reveal = options?.reveal ?? "article";
-      if (reveal === "article") {
-        setPendingReveal({ nodeId, kind: "card" });
-      } else if (reveal === "composer") {
+      if (cameraRef.current.zoom >= TREE_CHAT_READ_ZOOM) {
+        captureCardAnchor(nodeId);
+      }
+      if (options?.reveal === "composer") {
         setPendingReveal({ nodeId, kind: "composer" });
       }
     }
@@ -809,6 +977,9 @@ export function TreeChatPanel(props: {
   const handleOpenComposer = (nodeId: TreeNodeId, mode: TreeCardComposerMode) => {
     const targetNode = nodes.find((candidate) => candidate.id === nodeId);
     if (targetNode === undefined) return;
+    if (focusedNodeId !== nodeId && cameraRef.current.zoom >= TREE_CHAT_READ_ZOOM) {
+      captureCardAnchor(nodeId);
+    }
     setFocusedNodeId(nodeId);
     setComposerByNodeId((prev) => ({ ...prev, [nodeId]: mode }));
     setPendingReveal({ nodeId, kind: "composer" });
@@ -861,7 +1032,14 @@ export function TreeChatPanel(props: {
     }
     if (outcome._tag === "Success") {
       if (cameraInteractionVersionRef.current === interactionVersionAtSubmit) {
-        setPendingUserFocusId(outcome.value.node.id);
+        const replyParentId = input.parentIds[0];
+        if (replyParentId !== undefined) {
+          // Keep focus and expansion on the parent card and anchor its top-left on screen.
+          captureCardAnchor(replyParentId);
+          setFocusedNodeId(replyParentId);
+        } else {
+          setPendingUserFocusId(outcome.value.node.id);
+        }
       }
       return true;
     }
@@ -883,6 +1061,7 @@ export function TreeChatPanel(props: {
   }): Promise<boolean> => {
     const submitScopeKey = threadScopeKey;
     setErrorMessage(null);
+    captureCardAnchor(input.nodeId);
     const outcome = await editTreeChatUserNode(threadRef.environmentId, {
       threadId: threadRef.threadId,
       nodeId: input.nodeId,
@@ -914,6 +1093,7 @@ export function TreeChatPanel(props: {
   ) => {
     const submitScopeKey = threadScopeKey;
     setErrorMessage(null);
+    captureCardAnchor(focusedNodeId ?? nodeId);
     void setTreeChatReaction(threadRef.environmentId, {
       threadId: threadRef.threadId,
       nodeId,
@@ -927,6 +1107,21 @@ export function TreeChatPanel(props: {
     });
   };
 
+  const handleToggleDone = (nodeId: TreeNodeId, doneOverride: TreeChatDoneOverride | null) => {
+    const submitScopeKey = threadScopeKey;
+    setErrorMessage(null);
+    void setTreeChatDoneOverride(threadRef.environmentId, {
+      threadId: threadRef.threadId,
+      nodeId,
+      doneOverride,
+    }).then((outcome) => {
+      if (activeScopeRef.current !== submitScopeKey) return;
+      if (outcome._tag === "Failure") {
+        setErrorMessage("Could not update done state.");
+      }
+    });
+  };
+
   const stableHandleHeightChange = useStableCallback(handleHeightChange);
   const stableHandleFocusNode = useStableCallback(handleFocusNode);
   const stableHandleOpenComposer = useStableCallback(handleOpenComposer);
@@ -936,6 +1131,7 @@ export function TreeChatPanel(props: {
   const stableHandleSubmitNode = useStableCallback(handleSubmitNode);
   const stableHandleSubmitEdit = useStableCallback(handleSubmitEdit);
   const stableHandleToggleReaction = useStableCallback(handleToggleReaction);
+  const stableHandleToggleDone = useStableCallback(handleToggleDone);
 
   // Reset transient pointer gesture refs and timers on thread switch or unmount.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets transient pointer gesture refs and timers on thread switch or unmount
@@ -946,6 +1142,9 @@ export function TreeChatPanel(props: {
     spaceHeldRef.current = false;
     middlePanActiveRef.current = false;
     suppressClickUntilRef.current = 0;
+    anchorAppliedRef.current = false;
+    lastEmptyTapRef.current = null;
+    hoveredZoomNodeIdRef.current = null;
     pointersRef.current.clear();
     resetForThreadSwitch();
     const timerId = wheelCommitTimerRef.current;
@@ -985,7 +1184,11 @@ export function TreeChatPanel(props: {
       focusReveal: pendingReveal !== null,
     };
     const stage = stageRef.current;
-    if (isActiveCameraGesture(panRef.current, pinchRef.current, wheelCommitTimerRef.current)) {
+    if (anchorAppliedRef.current) {
+      anchorAppliedRef.current = false;
+    } else if (
+      isActiveCameraGesture(panRef.current, pinchRef.current, wheelCommitTimerRef.current)
+    ) {
       applyStageTransform(stage, cameraRef.current, { composited: true, animatePan: false });
       syncViewportCameraDataset(viewportRef.current, cameraRef.current);
     } else {
@@ -994,6 +1197,42 @@ export function TreeChatPanel(props: {
       syncViewportCameraDataset(viewportRef.current, camera);
     }
   }, [camera, animateCamera, pendingUserFocusId, pendingReveal]);
+
+  // Redraw the zoomed-out canvas when layout, status, hover, viewport, or theme changes.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronizes imperative <canvas> surface with committed tree layout and camera state
+  useLayoutEffect(() => {
+    const liveCamera = isActiveCameraGesture(
+      panRef.current,
+      pinchRef.current,
+      wheelCommitTimerRef.current,
+    )
+      ? cameraRef.current
+      : camera;
+    syncTreeChatZoomSurfaceDom({
+      stage: stageRef.current,
+      zoomCanvas: zoomCanvasEl,
+      viewport: viewportEl,
+      viewportSize,
+      layout,
+      camera: liveCamera,
+      doneById,
+      hoveredNodeId: hoveredZoomPreview?.node.id ?? null,
+      hideResolved,
+      pinnedUnreadIds,
+      resolvedTheme,
+    });
+  }, [
+    camera,
+    layout,
+    doneById,
+    hideResolved,
+    pinnedUnreadIds,
+    viewportSize,
+    hoveredZoomPreview,
+    resolvedTheme,
+    zoomCanvasEl,
+    viewportEl,
+  ]);
 
   // Persist per-thread camera, focus, open composers, and unsent drafts across tab/panel unmounts.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes per-thread UI state to in-memory store so tab switches preserve camera and unsent drafts
@@ -1111,6 +1350,7 @@ export function TreeChatPanel(props: {
         window.cancelAnimationFrame(liveCameraRafRef.current);
         liveCameraRafRef.current = null;
       }
+      clearCardAnchor();
       const next = {
         ...base,
         x: Math.round(base.x + dx),
@@ -1121,7 +1361,7 @@ export function TreeChatPanel(props: {
       setCamera(next);
     });
     return () => cancelAnimationFrame(frame);
-  }, [pendingReveal, viewportEl]);
+  }, [pendingReveal, viewportEl, clearCardAnchor]);
 
   // Track held Spacebar for panning from anywhere on the canvas (including over cards).
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to window keydown/keyup/blur to track Space+drag pan modifier cleanly
@@ -1254,6 +1494,7 @@ export function TreeChatPanel(props: {
         ),
         animatePan: false,
       });
+      stableSyncZoomSurfaceDom(current, null);
       onLiveCameraApplied(current);
     };
 
@@ -1292,7 +1533,7 @@ export function TreeChatPanel(props: {
         const cursorY = event.clientY - rect.top;
         const factor = Math.exp(-deltaY * WHEEL_ZOOM_SENSITIVITY);
         if (!Number.isFinite(factor)) return;
-        const nextZoom = clampZoom(prev.zoom * factor);
+        const nextZoom = clampZoom(prev.zoom * factor, getMinZoom());
         if (nextZoom === prev.zoom) return;
         const worldX = (cursorX - prev.x) / prev.zoom;
         const worldY = (cursorY - prev.y) / prev.zoom;
@@ -1303,6 +1544,14 @@ export function TreeChatPanel(props: {
       }
 
       const wasWheelActive = wheelCommitTimerRef.current !== null;
+      clearCardAnchor();
+      if (hoveredZoomNodeIdRef.current !== null) {
+        hoveredZoomNodeIdRef.current = null;
+        setHoveredZoomPreview(null);
+      }
+      if (next.zoom < TREE_CHAT_READ_ZOOM && prev.zoom >= TREE_CHAT_READ_ZOOM) {
+        stableCollapseForZoomOut();
+      }
       cameraInteractionVersionRef.current += 1;
       cameraRef.current = next;
       syncViewportCameraDataset(viewport, next);
@@ -1359,7 +1608,16 @@ export function TreeChatPanel(props: {
       const matchTarget = pinFindRevealedCard(nodeId);
       if (matchTarget === null) return;
       const { placed, viewportWidth, viewportHeight } = matchTarget;
-      const cam = cameraRef.current;
+      const baseCam = cameraRef.current;
+      const targetZoom = baseCam.zoom < TREE_CHAT_READ_ZOOM ? 1 : baseCam.zoom;
+      const cam: TreeChatCameraState =
+        targetZoom === baseCam.zoom
+          ? baseCam
+          : {
+              zoom: targetZoom,
+              x: Math.round(viewportWidth / 2 - (placed.x + placed.width / 2) * targetZoom),
+              y: Math.round(viewportHeight * 0.25 - placed.y * targetZoom),
+            };
       const left = placed.x * cam.zoom + cam.x;
       const right = (placed.x + placed.width) * cam.zoom + cam.x;
       const top = placed.y * cam.zoom + cam.y;
@@ -1384,7 +1642,7 @@ export function TreeChatPanel(props: {
         20,
         VIEWPORT_BOTTOM_CLEARANCE,
       );
-      if (dx !== 0 || dy !== 0) {
+      if (dx !== 0 || dy !== 0 || targetZoom !== baseCam.zoom) {
         const prevTimerId = wheelCommitTimerRef.current;
         if (prevTimerId !== null) {
           wheelCommitTimerRef.current = null;
@@ -1411,7 +1669,16 @@ export function TreeChatPanel(props: {
       viewport.removeEventListener("selectstart", onSelectStart);
       viewport.removeEventListener("beforematch", onBeforeMatch);
     };
-  }, [viewportEl, onLiveCameraApplied, onGestureStart, pinFindRevealedCard]);
+  }, [
+    viewportEl,
+    onLiveCameraApplied,
+    onGestureStart,
+    pinFindRevealedCard,
+    getMinZoom,
+    clearCardAnchor,
+    stableSyncZoomSurfaceDom,
+    stableCollapseForZoomOut,
+  ]);
 
   if (status === "unknown") return null;
   if (!enabled) return null;
@@ -1634,7 +1901,6 @@ export function TreeChatPanel(props: {
   // Snapshot unread assistant card IDs into session highlight set before the effect advances the
   // persistent tab watermark so per-card avatar dots remain visible on open until focused.
   const persistentUnseenIds = getUnseenAssistantNodeIds(seenState, threadRef.threadId, nodes);
-  const pinnedUnreadIds = getPinnedUnreadNodeIds(nodes);
   if (visible && persistentUnseenIds.size > 0) {
     const nextSessionUnseen = addIdsToSet(sessionUnseenIds, persistentUnseenIds);
     if (nextSessionUnseen !== sessionUnseenIds) {
@@ -1696,6 +1962,19 @@ export function TreeChatPanel(props: {
     }
   };
 
+  const clearZoomHover = () => {
+    if (hoveredZoomNodeIdRef.current !== null) {
+      hoveredZoomNodeIdRef.current = null;
+      setHoveredZoomPreview(null);
+      if (viewportRef.current) {
+        viewportRef.current.style.cursor = "";
+      }
+      if (cameraRef.current.zoom < TREE_CHAT_READ_ZOOM) {
+        stableSyncZoomSurfaceDom(cameraRef.current, null);
+      }
+    }
+  };
+
   const handleRecenter = () => {
     if (layout.nodes.length === 0 || viewportSize.width <= 0) return;
     if (wheelCommitTimerRef.current !== null) {
@@ -1706,6 +1985,8 @@ export function TreeChatPanel(props: {
       cancelAnimationFrame(liveCameraRafRef.current);
       liveCameraRafRef.current = null;
     }
+    clearCardAnchor();
+    clearZoomHover();
     cameraInteractionVersionRef.current += 1;
     setPendingUserFocusId(null);
     setPendingReveal(null);
@@ -1723,11 +2004,17 @@ export function TreeChatPanel(props: {
       cancelAnimationFrame(liveCameraRafRef.current);
       liveCameraRafRef.current = null;
     }
+    clearCardAnchor();
+    clearZoomHover();
     cameraInteractionVersionRef.current += 1;
     setPendingUserFocusId(null);
     setPendingReveal(null);
+    const nextCamera = computeFitAllCamera(layout, viewportSize.width, viewportSize.height);
+    if (nextCamera.zoom < TREE_CHAT_READ_ZOOM) {
+      stableCollapseForZoomOut();
+    }
     setAnimateCamera(true);
-    setCamera(computeFitAllCamera(layout, viewportSize.width, viewportSize.height));
+    setCamera(nextCamera);
   };
 
   const zoomAroundViewportCenter = (resolveTargetZoom: (currentZoom: number) => number) => {
@@ -1742,12 +2029,14 @@ export function TreeChatPanel(props: {
     }
     const centerX = viewportSize.width > 0 ? viewportSize.width / 2 : 0;
     const centerY = viewportSize.height > 0 ? viewportSize.height / 2 : 0;
+    clearCardAnchor();
+    clearZoomHover();
     cameraInteractionVersionRef.current += 1;
     setPendingUserFocusId(null);
     setPendingReveal(null);
     setAnimateCamera(true);
     const prev = cameraRef.current;
-    const nextZoom = clampZoom(resolveTargetZoom(prev.zoom));
+    const nextZoom = clampZoom(resolveTargetZoom(prev.zoom), minZoom);
     if (Math.abs(nextZoom - prev.zoom) < 0.001) {
       if (hadPendingWheelCommit) {
         applyStageTransform(stageRef.current, prev, { composited: false, animatePan: false });
@@ -1762,16 +2051,19 @@ export function TreeChatPanel(props: {
       x: Math.round(centerX - worldX * nextZoom),
       y: Math.round(centerY - worldY * nextZoom),
     };
+    if (nextZoom < TREE_CHAT_READ_ZOOM) {
+      stableCollapseForZoomOut();
+    }
     cameraRef.current = next;
     setCamera(next);
   };
 
   const handleZoomOut = () => {
-    zoomAroundViewportCenter((currentZoom) => stepZoom(currentZoom, "out"));
+    zoomAroundViewportCenter((currentZoom) => stepZoom(currentZoom, "out", minZoom));
   };
 
   const handleZoomIn = () => {
-    zoomAroundViewportCenter((currentZoom) => stepZoom(currentZoom, "in"));
+    zoomAroundViewportCenter((currentZoom) => stepZoom(currentZoom, "in", minZoom));
   };
 
   const handleZoomReset = () => {
@@ -1793,6 +2085,7 @@ export function TreeChatPanel(props: {
       ),
       animatePan: false,
     });
+    stableSyncZoomSurfaceDom(current, null);
     onLiveCameraApplied(current);
   };
 
@@ -1859,9 +2152,11 @@ export function TreeChatPanel(props: {
     const isPrimaryMouse = event.pointerType === "mouse" && event.button === 0;
     if (event.pointerType === "mouse" && !isPrimaryMouse && !isMiddleMouse) return;
 
-    // Keep plain mouse drags inside cards available for text selection, while middle-mouse,
-    // Space+drag, and touch/pen gestures pan and pinch freely from anywhere.
+    const isZoomedOut = cameraRef.current.zoom < TREE_CHAT_READ_ZOOM;
+    // Keep plain mouse drags inside cards available for text selection in readable view, while
+    // zoomed-out view, middle-mouse, Space+drag, and touch/pen gestures pan freely from anywhere.
     if (
+      !isZoomedOut &&
       event.pointerType === "mouse" &&
       !isMiddleMouse &&
       !isSpaceLeftDrag &&
@@ -1870,15 +2165,7 @@ export function TreeChatPanel(props: {
     ) {
       return;
     }
-    // Allow single-finger touch scrolling inside an overflowing focused card body
-    // instead of hijacking the touch gesture into canvas pan.
-    if (
-      event.pointerType === "touch" &&
-      pointersRef.current.size === 0 &&
-      isInsideVerticallyScrollableFocusedBody(event.target, event.currentTarget)
-    ) {
-      return;
-    }
+    clearZoomHover();
     if (isMiddleMouse) {
       middlePanActiveRef.current = true;
       window.getSelection()?.removeAllRanges();
@@ -1937,9 +2224,13 @@ export function TreeChatPanel(props: {
       if (first && second && viewport) {
         const rect = viewport.getBoundingClientRect();
         const distance = Math.max(1, Math.hypot(second.x - first.x, second.y - first.y));
-        const nextZoom = clampZoom((pinch.startZoom * distance) / pinch.startDistance);
+        const nextZoom = clampZoom((pinch.startZoom * distance) / pinch.startDistance, minZoom);
         const midX = (first.x + second.x) / 2 - rect.left;
         const midY = (first.y + second.y) / 2 - rect.top;
+        clearCardAnchor();
+        if (nextZoom < TREE_CHAT_READ_ZOOM && cameraRef.current.zoom >= TREE_CHAT_READ_ZOOM) {
+          stableCollapseForZoomOut();
+        }
         scheduleLiveCamera({
           zoom: nextZoom,
           x: Math.round(midX - pinch.anchorWorldX * nextZoom),
@@ -1950,11 +2241,42 @@ export function TreeChatPanel(props: {
     }
 
     const pan = panRef.current;
-    if (pan === null || pan.pointerId !== event.pointerId) return;
+    if (pan === null || pan.pointerId !== event.pointerId) {
+      if (
+        event.pointerType !== "touch" &&
+        event.buttons === 0 &&
+        pointersRef.current.size === 0 &&
+        wheelCommitTimerRef.current === null &&
+        cameraRef.current.zoom < TREE_CHAT_READ_ZOOM
+      ) {
+        const viewport = viewportRef.current;
+        if (viewport) {
+          const rect = viewport.getBoundingClientRect();
+          const localX = event.clientX - rect.left;
+          const localY = event.clientY - rect.top;
+          const hit = hitTestTreeLayoutNode(layout, cameraRef.current, localX, localY);
+          const nextId = hit?.node.id ?? null;
+          viewport.style.cursor = hit !== null ? "pointer" : "";
+          if (nextId !== hoveredZoomNodeIdRef.current) {
+            hoveredZoomNodeIdRef.current = nextId;
+            stableSyncZoomSurfaceDom(cameraRef.current, nextId);
+          }
+          if (hit !== null) {
+            setHoveredZoomPreview({ node: hit.node, localX, localY });
+          } else if (hoveredZoomPreview !== null) {
+            setHoveredZoomPreview(null);
+          }
+        }
+      }
+      return;
+    }
     const dx = event.clientX - pan.startClientX;
     const dy = event.clientY - pan.startClientY;
     let activePan = pan;
     if (!activePan.moved && Math.hypot(dx, dy) >= 4) {
+      lastEmptyTapRef.current = null;
+      clearCardAnchor();
+      clearZoomHover();
       if (wheelCommitTimerRef.current !== null) {
         window.clearTimeout(wheelCommitTimerRef.current);
         wheelCommitTimerRef.current = null;
@@ -2038,11 +2360,101 @@ export function TreeChatPanel(props: {
       }
     }
     if (hadPointer && !wasDrag && event.button !== 1) {
+      const currentCam = cameraRef.current;
+      if (currentCam.zoom < TREE_CHAT_READ_ZOOM) {
+        const viewport = viewportRef.current;
+        if (viewport) {
+          const rect = viewport.getBoundingClientRect();
+          const hit = hitTestTreeLayoutNode(
+            layout,
+            currentCam,
+            event.clientX - rect.left,
+            event.clientY - rect.top,
+          );
+          if (hit !== null) {
+            clearZoomHover();
+            const targetZoom =
+              viewportSize.width >= cardWidth + 24
+                ? 1
+                : clampZoom((viewportSize.width - 24) / cardWidth, minZoom);
+            const screenY = Math.min(
+              viewportSize.height * 0.28,
+              Math.max(34, (viewportSize.height - Math.min(hit.height, 360) * targetZoom) * 0.24),
+            );
+            const nextCam: TreeChatCameraState = {
+              zoom: targetZoom,
+              x: Math.round(viewportSize.width / 2 - (hit.x + hit.width / 2) * targetZoom),
+              y: Math.round(screenY - hit.y * targetZoom),
+            };
+            clearCardAnchor();
+            cameraInteractionVersionRef.current += 1;
+            setPendingUserFocusId(null);
+            setPendingReveal(null);
+            setFocusedNodeId(hit.node.id);
+            setSessionUnseenIds((prev) => {
+              if (!prev.has(hit.node.id)) return prev;
+              const next = new Set(prev);
+              next.delete(hit.node.id);
+              return next;
+            });
+            setOffscreenUnseenIds((prev) => {
+              if (!prev.has(hit.node.id)) return prev;
+              const next = new Set(prev);
+              next.delete(hit.node.id);
+              return next;
+            });
+            cameraRef.current = nextCam;
+            setAnimateCamera(true);
+            setCamera(nextCam);
+            return;
+          }
+        }
+        closeRootComposerAndBlur();
+        return;
+      }
+
       const selection = window.getSelection();
       if (!selection || selection.isCollapsed) {
-        setFocusedNodeId(null);
-        closeRootComposerAndBlur();
+        const now = performance.now();
+        const prevTap = lastEmptyTapRef.current;
+        const isDoubleTap =
+          prevTap !== null &&
+          now - prevTap.time < EMPTY_DOUBLE_TAP_MS &&
+          Math.hypot(event.clientX - prevTap.x, event.clientY - prevTap.y) <
+            EMPTY_DOUBLE_TAP_DISTANCE;
+        if (isDoubleTap && focusedNodeId !== null) {
+          lastEmptyTapRef.current = null;
+          collapseFocusedCard();
+          closeRootComposerAndBlur();
+        } else {
+          // Single click on empty canvas closes transient composers but preserves the focused card's
+          // expansion and bottom icon bar.
+          lastEmptyTapRef.current = { x: event.clientX, y: event.clientY, time: now };
+          if (Object.keys(composerByNodeId).length > 0) {
+            setComposerByNodeId({});
+          }
+          closeRootComposerAndBlur();
+        }
       }
+    }
+  };
+
+  const handlePanelKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Escape") return;
+    if (isEditableTarget(event.target)) return;
+    if (rootComposerOpen) {
+      event.preventDefault();
+      closeRootComposerAndBlur();
+      return;
+    }
+    if (Object.keys(composerByNodeId).length > 0) {
+      event.preventDefault();
+      setComposerByNodeId({});
+      return;
+    }
+    if (focusedNodeId !== null) {
+      event.preventDefault();
+      collapseFocusedCard();
     }
   };
 
@@ -2061,12 +2473,21 @@ export function TreeChatPanel(props: {
         viewportHeight: viewportSize.height,
       }));
   const zoomPercent = Math.round(camera.zoom * 100);
-  const atMinZoom = camera.zoom <= MIN_ZOOM + ZOOM_EPSILON;
+  const atMinZoom = camera.zoom <= minZoom + ZOOM_EPSILON;
   const atMaxZoom = camera.zoom >= MAX_ZOOM - ZOOM_EPSILON;
+  const activeZoomPreview =
+    hoveredZoomPreview !== null && camera.zoom < TREE_CHAT_READ_ZOOM ? hoveredZoomPreview : null;
+  const zoomPreviewContent =
+    activeZoomPreview !== null ? extractNodePreview(activeZoomPreview.node) : null;
+  const zoomPreviewDone =
+    activeZoomPreview !== null
+      ? getTreeChatNodeDoneState(doneById, activeZoomPreview.node.id).done
+      : false;
 
   const stageContent = (
     <TreeChatStageContent
       layout={layout}
+      doneById={doneById}
       latestCompactionMs={latestCompactionMs}
       focusedNodeId={focusedNodeId}
       hideResolved={hideResolved}
@@ -2085,6 +2506,7 @@ export function TreeChatPanel(props: {
       onSubmitReply={stableHandleSubmitNode}
       onSubmitEdit={stableHandleSubmitEdit}
       onToggleReaction={stableHandleToggleReaction}
+      onToggleDone={stableHandleToggleDone}
       onHeightChange={stableHandleHeightChange}
     />
   );
@@ -2094,13 +2516,15 @@ export function TreeChatPanel(props: {
       ref={bindViewportRef}
       tabIndex={-1}
       data-workspace-focus-default=""
-      aria-keyshortcuts="Space Shift+Space"
+      aria-keyshortcuts="Space Shift+Space Escape"
       data-slot="tree-chat-panel"
       data-thread-id={threadRef.threadId}
       data-camera-x={camera.x}
       data-camera-y={camera.y}
       data-camera-zoom={camera.zoom.toFixed(2)}
+      data-zoom-mode={camera.zoom < TREE_CHAT_READ_ZOOM && nodes.length > 0 ? "overview" : "read"}
       className="relative flex min-h-0 flex-1 cursor-grab overflow-clip bg-accent/60 outline-none select-none touch-none dark:bg-background"
+      onKeyDown={handlePanelKeyDown}
       onPointerDownCapture={() => {
         suppressClickUntilRef.current = 0;
       }}
@@ -2126,6 +2550,7 @@ export function TreeChatPanel(props: {
       onPointerUp={handleCanvasPointerEnd}
       onPointerCancel={handleCanvasPointerEnd}
       onLostPointerCapture={handleCanvasPointerEnd}
+      onPointerLeave={clearZoomHover}
     >
       <div
         ref={focusSinkRef}
@@ -2192,6 +2617,54 @@ export function TreeChatPanel(props: {
           >
             {stageContent}
           </div>
+
+          <canvas
+            ref={setZoomCanvasEl}
+            data-slot="tree-chat-zoom-canvas"
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 hidden size-full"
+          />
+
+          {activeZoomPreview !== null && zoomPreviewContent !== null ? (
+            <div
+              data-slot="tree-chat-zoom-preview"
+              role="tooltip"
+              style={{
+                left: `${Math.round(
+                  Math.max(8, Math.min(activeZoomPreview.localX + 16, viewportSize.width - 288)),
+                )}px`,
+                top: `${Math.round(
+                  activeZoomPreview.localY > viewportSize.height * 0.65
+                    ? Math.max(8, activeZoomPreview.localY - 104)
+                    : Math.min(
+                        activeZoomPreview.localY + 12,
+                        Math.max(8, viewportSize.height - 96),
+                      ),
+                )}px`,
+              }}
+              className="pointer-events-none absolute z-30 w-70 max-w-[calc(100%-16px)] rounded-xl border border-border/80 bg-popover px-3 py-2 text-xs leading-relaxed shadow-md dark:border-white/15 dark:shadow-xl dark:shadow-black/65"
+            >
+              {zoomPreviewContent.title.length > 0 ? (
+                <div className="line-clamp-2 font-semibold text-foreground [overflow-wrap:anywhere]">
+                  {zoomPreviewContent.title}
+                </div>
+              ) : null}
+              {zoomPreviewContent.excerpt.length > 0 ? (
+                <p className="mt-1 line-clamp-3 text-muted-foreground [overflow-wrap:anywhere]">
+                  {zoomPreviewContent.excerpt}
+                </p>
+              ) : null}
+              <div
+                className={cn(
+                  "mt-1 text-2xs font-medium",
+                  zoomPreviewDone ? "text-muted-foreground" : "text-success",
+                )}
+              >
+                {activeZoomPreview.node.role === "user" ? "You" : "Assistant"} ·{" "}
+                {zoomPreviewDone ? "Done" : "Undone"}
+              </div>
+            </div>
+          ) : null}
 
           <div
             ref={panOverlayRef}

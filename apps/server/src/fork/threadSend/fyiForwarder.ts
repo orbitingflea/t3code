@@ -130,7 +130,7 @@ export const customizeAdvertisedTool = <Options extends { readonly tool: McpSche
   );
 
 /** Returns true when a thread can accept an external FYI instead of failing on dispatch. */
-function canForwardFyiToThread(
+export function canForwardFyiToThread(
   thread: Pick<OrchestrationV2AppThread, "archivedAt" | "handoff" | "lineage" | "creationSource">,
   isPrunedWorker = false,
 ): boolean {

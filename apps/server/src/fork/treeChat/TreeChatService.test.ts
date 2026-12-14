@@ -4,6 +4,7 @@ import {
   isSilentTriggerMessageId,
   MessageId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   RunId,
   ThreadId,
@@ -13,6 +14,7 @@ import {
   type OrchestrationV2TurnItem,
   type TreeChatStreamEvent,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -21,9 +23,14 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
+import * as ServerConfig from "../../config.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
+import * as ProcessRunner from "../../processRunner.ts";
+import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import { validateChatReplyAfter } from "../chatMode/ChatReplyReceipt.ts";
+import { FyiForwardCommand, type FyiForwardPayload } from "../threadSend/fyiForwarder.ts";
 import * as TreeChatService from "./TreeChatService.ts";
+import { ensureTreeChatSchema } from "./TreeChatStore.ts";
 
 const projectId = ProjectId.make("proj-tree-1");
 const threadId = ThreadId.make("thread-tree-1");
@@ -666,6 +673,234 @@ it.effect(
     }).pipe(Effect.provide(makeTestLayer({ enabled: true }))),
 );
 
+it.effect(
+  "persists manual doneOverride with idempotent node.updated events and upgrades legacy tables",
+  () => {
+    const sends: Array<RecordedSend> = [];
+    return Effect.gen(function* () {
+      const service = yield* TreeChatService.TreeChatService;
+      const card = yield* service.postAssistantNode({
+        threadId,
+        parentIds: [],
+        text: "Design proposal",
+      });
+      expect(card.node.doneOverride).toBeNull();
+
+      const receivedFiber = yield* service
+        .subscribe(threadId)
+        .pipe(Stream.take(4), Stream.runCollect, Effect.forkChild);
+
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+
+      const lockedDone = yield* service.setDoneOverride({
+        threadId,
+        nodeId: card.node.id,
+        doneOverride: "done",
+      });
+      expect(lockedDone.node.doneOverride).toBe("done");
+      expect(lockedDone.latestSeq).toBe(card.latestSeq);
+
+      // Idempotent repeat does not emit a duplicate stream event.
+      yield* service.setDoneOverride({
+        threadId,
+        nodeId: card.node.id,
+        doneOverride: "done",
+      });
+
+      const lockedUndone = yield* service.setDoneOverride({
+        threadId,
+        nodeId: card.node.id,
+        doneOverride: "undone",
+      });
+      expect(lockedUndone.node.doneOverride).toBe("undone");
+
+      const cleared = yield* service.setDoneOverride({
+        threadId,
+        nodeId: card.node.id,
+        doneOverride: null,
+      });
+      expect(cleared.node.doneOverride).toBeNull();
+      expect(sends).toHaveLength(0);
+
+      const snapshot = yield* service.getTree(threadId);
+      expect(snapshot.nodes[0]?.doneOverride).toBeNull();
+
+      const events = Array.from(
+        yield* Fiber.join(receivedFiber),
+      ) as ReadonlyArray<TreeChatStreamEvent>;
+      expect(events.map((event) => event.type)).toEqual([
+        "snapshot",
+        "node.updated",
+        "node.updated",
+        "node.updated",
+      ]);
+      if (events[1]?.type === "node.updated") expect(events[1].node.doneOverride).toBe("done");
+      if (events[2]?.type === "node.updated") expect(events[2].node.doneOverride).toBe("undone");
+      if (events[3]?.type === "node.updated") expect(events[3].node.doneOverride).toBeNull();
+
+      // Verify legacy fork_tree_chat_nodes table without done_override upgrades cleanly.
+      yield* Effect.gen(function* () {
+        const legacySql = yield* SqlClient.SqlClient;
+        yield* legacySql`
+          CREATE TABLE fork_tree_chat_nodes (
+            id TEXT PRIMARY KEY,
+            thread_id TEXT NOT NULL,
+            role TEXT NOT NULL,
+            text TEXT NOT NULL,
+            quote TEXT,
+            source_run_id TEXT,
+            edited_from_id TEXT,
+            client_request_id TEXT,
+            created_at TEXT NOT NULL,
+            seq INTEGER NOT NULL
+          )
+        `;
+        yield* legacySql`
+          INSERT INTO fork_tree_chat_nodes (id, thread_id, role, text, created_at, seq)
+          VALUES ('tc-legacy', ${threadId}, 'assistant', 'Legacy card', '2026-12-14T00:00:00.000Z', 1)
+        `;
+        yield* ensureTreeChatSchema(legacySql);
+        const rows = yield* legacySql<{ readonly done_override: string | null }>`
+          SELECT done_override FROM fork_tree_chat_nodes WHERE id = 'tc-legacy'
+        `;
+        expect(rows[0]?.done_override).toBeNull();
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })));
+    }).pipe(Effect.provide(makeTestLayer({ enabled: true, sends })));
+  },
+);
+
+it.effect(
+  "forwards changed user reactions through existing FYI forwarder without waking the agent",
+  () => {
+    const sends: Array<RecordedSend> = [];
+    const forwardedPayloads: Array<FyiForwardPayload> = [];
+    let exitCode = 0;
+
+    const codexInstanceId = ProviderInstanceId.make("codex");
+    const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" });
+    const threadManagementLayer = Layer.mock(ThreadManagementService.ThreadManagementService)({
+      getThreadShell: (id) =>
+        Effect.succeed({
+          id,
+          projectId,
+          providerInstanceId: codexInstanceId,
+          deletedAt: null,
+          archivedAt: null,
+          handoff: null,
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
+          creationSource: "web",
+        } as unknown as Effect.Success<
+          ReturnType<ThreadManagementService.ThreadManagementService["Service"]["getThreadShell"]>
+        >),
+      getThreadRecords: () =>
+        Effect.succeed({
+          thread: { id: threadId, projectId },
+          turnItems: [],
+        } as unknown as Effect.Success<
+          ReturnType<ThreadManagementService.ThreadManagementService["Service"]["getThreadRecords"]>
+        >),
+      sendToThread: (input) => {
+        sends.push({ input });
+        return Effect.die("reactions must never wake the agent via sendToThread");
+      },
+    });
+
+    const fyiRuntimeLayer = Layer.mergeAll(
+      threadManagementLayer,
+      NodeCrypto.layer,
+      Layer.succeed(ServerConfig.ServerConfig, { baseDir: "/tmp/t3-tree-fyi-test" } as never),
+      Layer.succeed(ProcessRunner.ProcessRunner, {
+        run: (input) => {
+          forwardedPayloads.push(JSON.parse(input.stdin ?? "{}") as FyiForwardPayload);
+          return Effect.succeed({
+            stdout: "",
+            stderr: "",
+            code: exitCode as ProcessRunner.ProcessRunOutput["code"],
+            timedOut: false,
+            stdoutTruncated: false,
+            stderrTruncated: false,
+            stdoutInvalidUtf8: false,
+            stderrInvalidUtf8: false,
+          });
+        },
+      }),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({
+        getProviders: Effect.succeed([
+          { instanceId: codexInstanceId, driver: ProviderDriverKind.make("codex") } as never,
+        ]),
+      }),
+      Layer.succeed(HostProcess.Environment, { PATH: "/usr/bin" }),
+      Layer.succeed(FyiForwardCommand, "/usr/bin/fyi-forward"),
+    );
+
+    const layer = Layer.provideMerge(
+      TreeChatService.layerWithOptions({ isEnabled: () => true }).pipe(
+        Layer.provide(fyiRuntimeLayer),
+      ),
+      sqliteLayer,
+    );
+
+    return Effect.gen(function* () {
+      const service = yield* TreeChatService.TreeChatService;
+      const card = yield* service.postAssistantNode({
+        threadId,
+        parentIds: [],
+        text: "Should we adopt continuous zoom?",
+      });
+
+      // Adding a user reaction forwards one FYI note without waking the agent.
+      yield* service.setUserReaction({
+        threadId,
+        nodeId: card.node.id,
+        emoji: "👍",
+        active: true,
+      });
+      expect(forwardedPayloads).toHaveLength(1);
+      expect(forwardedPayloads[0]?.version).toBe(1);
+      expect(forwardedPayloads[0]?.threadId).toBe(threadId);
+      expect(forwardedPayloads[0]?.baseDir).toBe("/tmp/t3-tree-fyi-test");
+      expect(forwardedPayloads[0]?.driverKind).toBe(ProviderDriverKind.make("codex"));
+      expect(isSilentTriggerMessageId(forwardedPayloads[0]!.messageId)).toBe(true);
+      expect(forwardedPayloads[0]?.message).toContain("reacted 👍 on");
+      expect(forwardedPayloads[0]?.message).toContain(card.node.id);
+      expect(forwardedPayloads[0]?.message).toContain("Should we adopt continuous zoom?");
+      expect(sends).toHaveLength(0);
+
+      // Idempotent repeat does not forward a duplicate FYI.
+      yield* service.setUserReaction({
+        threadId,
+        nodeId: card.node.id,
+        emoji: "👍",
+        active: true,
+      });
+      expect(forwardedPayloads).toHaveLength(1);
+
+      // Assistant reactions never forward FYI.
+      yield* service.setReaction({
+        threadId,
+        nodeId: card.node.id,
+        actor: "assistant",
+        emoji: "👀",
+        active: true,
+      });
+      expect(forwardedPayloads).toHaveLength(1);
+
+      // Removing a user reaction forwards removal FYI; forwarder failure never wakes or fails RPC.
+      exitCode = 1;
+      const removed = yield* service.setUserReaction({
+        threadId,
+        nodeId: card.node.id,
+        emoji: "👍",
+        active: false,
+      });
+      expect(removed.node.reactions.map((r) => `${r.actor}:${r.emoji}`)).toEqual(["assistant:👀"]);
+      expect(forwardedPayloads).toHaveLength(2);
+      expect(forwardedPayloads[1]?.message).toContain("removed 👍 from");
+      expect(sends).toHaveLength(0);
+    }).pipe(Effect.provide(layer));
+  },
+);
+
 // Keep unused import check satisfied cleanly.
 void MessageId;
-void ProviderInstanceId;
