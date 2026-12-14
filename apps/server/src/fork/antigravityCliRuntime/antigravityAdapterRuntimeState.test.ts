@@ -32,6 +32,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import type * as EffectAcpSchema from "effect-acp/compat";
@@ -591,6 +592,8 @@ describe("AntigravityAdapterV2 bound runtime state and session state", () => {
         > = [];
         let outlivingIds: ReadonlyArray<string> = [];
 
+        const promptReturned = yield* Queue.unbounded<void>();
+        const turnTerminals = yield* Queue.unbounded<void>();
         const makeMockRuntime = (): AcpSessionRuntime.AcpSessionRuntime["Service"] => {
           const mock = {
             start: () =>
@@ -634,6 +637,7 @@ describe("AntigravityAdapterV2 bound runtime state and session state", () => {
                     },
                   });
                 }
+                yield* Queue.offer(promptReturned, undefined);
                 return { stopReason: "end_turn" as const };
               }),
             cancel: Effect.void,
@@ -709,8 +713,15 @@ describe("AntigravityAdapterV2 bound runtime state and session state", () => {
 
         const collected: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
         const collector = yield* session.events.pipe(
-          Stream.runForEach((event) => Effect.sync(() => void collected.push(event))),
-          Effect.forkScoped,
+          Stream.runForEach((event) =>
+            Effect.gen(function* () {
+              collected.push(event);
+              if (event.type === "turn.terminal") {
+                yield* Queue.offer(turnTerminals, undefined);
+              }
+            }),
+          ),
+          Effect.forkScoped({ startImmediately: true }),
         );
 
         // Turn 1 (attempt 1): launches subagent then goes idle so it sits in idleOutlivingSubagents.
@@ -733,7 +744,10 @@ describe("AntigravityAdapterV2 bound runtime state and session state", () => {
           attemptId: RunAttemptId.make("attempt-1"),
           rootNodeId: nodeAttempt1,
         });
+        yield* Queue.take(promptReturned);
+        yield* Effect.yieldNow;
         yield* TestClock.adjust("5 seconds");
+        yield* Queue.take(turnTerminals);
         yield* Effect.yieldNow;
 
         // Turn 2 (steering_restart on SAME runId, NEW rootNodeId): subagent wakes up.
@@ -753,6 +767,7 @@ describe("AntigravityAdapterV2 bound runtime state and session state", () => {
           attemptId: RunAttemptId.make("attempt-2"),
           rootNodeId: nodeAttempt2,
         });
+        yield* Queue.take(promptReturned);
         yield* TestClock.adjust("1 second");
         yield* Effect.yieldNow;
         outlivingIds = [];
