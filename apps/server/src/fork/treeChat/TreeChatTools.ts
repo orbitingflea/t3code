@@ -1,19 +1,26 @@
 import {
+  getTreeNodeConsolidatedById,
   NonNegativeInt,
   OrchestratorMcpClientRequestId,
   OrchestratorMcpFailure,
   ThreadId,
+  TREE_CHAT_CONSOLIDATE_TOOL_NAME,
   TREE_CHAT_DELETE_TOOL_NAME,
   TREE_CHAT_EDIT_TOOL_NAME,
+  TREE_CHAT_EXPAND_TOOL_NAME,
+  TREE_CHAT_EXPORT_TOOL_NAME,
   TREE_CHAT_MAX_QUOTE_LENGTH,
   TREE_CHAT_MAX_TEXT_LENGTH,
+  TREE_CHAT_OUTLINE_TOOL_NAME,
   TREE_CHAT_REACT_TOOL_NAME,
   TREE_CHAT_READ_TOOL_NAME,
   TREE_CHAT_REPLY_TOOL_NAME,
   TreeChatCompactionBoundary,
+  TreeChatDoneOverride,
   TreeChatNode,
   TreeChatReaction,
   TreeChatReactionEmoji,
+  TreeChatViewportState,
   TreeNodeId,
   TreeNodeRole,
   TrimmedNonEmptyString,
@@ -249,12 +256,166 @@ const TreeChatDeleteTool = Tool.make(TREE_CHAT_DELETE_TOOL_NAME, {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, treeChatThreadsOnly);
 
+const TREE_CHAT_DEPS = [
+  McpInvocationContext.McpInvocationContext,
+  ThreadManagementService.ThreadManagementService,
+];
+
+const TreeChatOutlineNodeSchema = Schema.Struct({
+  id: TreeNodeId,
+  parentId: Schema.NullOr(TreeNodeId),
+  extraParentIds: Schema.Array(TreeNodeId),
+  depth: NonNegativeInt,
+  siblingIndex: NonNegativeInt,
+  siblingCount: NonNegativeInt,
+  role: TreeNodeRole,
+  title: Schema.String,
+  done: Schema.Boolean,
+  doneOverride: Schema.NullOr(TreeChatDoneOverride),
+  reactions: Schema.Array(Schema.String),
+  consolidatedCount: NonNegativeInt,
+  focused: Schema.Boolean,
+  inViewport: Schema.Boolean,
+});
+
+const TreeChatOutlineTool = Tool.make(TREE_CHAT_OUTLINE_TOOL_NAME, {
+  description:
+    "On-demand spatial map of this thread's Tree Chat: strict left-to-right visible outline matching screen order (no numeric coordinates), done/consolidation status, plus current viewport visibility and focused card.",
+  parameters: Schema.Struct({
+    branchRootId: Schema.optional(
+      TreeNodeId.annotate({ description: "Optional visible root card id." }),
+    ),
+    viewportOnly: Schema.optional(
+      Schema.Boolean.annotate({
+        description: "Return only viewport visibility, focused card, and counts.",
+      }),
+    ),
+  }),
+  success: Schema.Struct({
+    ok: Schema.Literal(true),
+    threadId: ThreadId,
+    latestSeq: NonNegativeInt,
+    visibleCardCount: NonNegativeInt,
+    totalCardCount: NonNegativeInt,
+    undoneCount: NonNegativeInt,
+    consolidatedCount: NonNegativeInt,
+    viewport: Schema.NullOr(TreeChatViewportState),
+    nodes: Schema.Array(TreeChatOutlineNodeSchema),
+    outlineMarkdown: Schema.String,
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: TREE_CHAT_DEPS,
+})
+  .annotate(Tool.Title, "Read Tree Chat spatial outline and viewport")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, treeChatThreadsOnly);
+
+const TreeChatConsolidateTool = Tool.make(TREE_CHAT_CONSOLIDATE_TOOL_NAME, {
+  description:
+    "Losslessly consolidate a visible subtree rooted at rootNodeId into one clean assistant summary card while keeping every original card intact underneath.",
+  parameters: Schema.Struct({
+    rootNodeId: TreeNodeId.annotate({
+      description: "Visible root card id of the subtree to consolidate.",
+    }),
+    text: TrimmedNonEmptyString.check(Schema.isMaxLength(TREE_CHAT_MAX_TEXT_LENGTH)).annotate({
+      description: "Clean consolidated summary Markdown.",
+    }),
+    clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
+  }),
+  success: Schema.Struct({
+    ok: Schema.Literal(true),
+    id: TreeNodeId,
+    parents: Schema.Array(TreeNodeId),
+    hiddenIds: Schema.Array(TreeNodeId),
+    seq: NonNegativeInt,
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: TREE_CHAT_DEPS,
+})
+  .annotate(Tool.Title, "Consolidate Tree Chat subtree")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, treeChatThreadsOnly);
+
+const TreeChatExpandTool = Tool.make(TREE_CHAT_EXPAND_TOOL_NAME, {
+  description:
+    "Expand a consolidated summary card back into its original underlying subtree, rewiring follow-up replies to the original root.",
+  parameters: Schema.Struct({
+    nodeId: TreeNodeId.annotate({ description: "Visible consolidated summary card id." }),
+  }),
+  success: Schema.Struct({
+    ok: Schema.Literal(true),
+    expandedNodeId: TreeNodeId,
+    restoredIds: Schema.Array(TreeNodeId),
+    latestSeq: NonNegativeInt,
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: TREE_CHAT_DEPS,
+})
+  .annotate(Tool.Title, "Expand consolidated Tree Chat subtree")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, treeChatThreadsOnly);
+
+const TreeChatExportTool = Tool.make(TREE_CHAT_EXPORT_TOOL_NAME, {
+  description:
+    "Mechanically export this thread's Tree Chat to two Markdown files: visible clean tree (<prefix>.md) and verbatim raw original transcript appendix (<prefix>.appendix.md).",
+  parameters: Schema.Struct({
+    outputDir: Schema.optional(
+      TrimmedNonEmptyString.annotate({ description: "Optional absolute output directory." }),
+    ),
+    filePrefix: Schema.optional(
+      TrimmedNonEmptyString.annotate({ description: "Optional filename prefix." }),
+    ),
+    includeContent: Schema.optional(
+      Schema.Boolean.annotate({
+        description: "Also include Markdown bodies in the response (default false).",
+      }),
+    ),
+  }),
+  success: Schema.Struct({
+    ok: Schema.Literal(true),
+    visiblePath: Schema.String,
+    appendixPath: Schema.String,
+    visibleCardCount: NonNegativeInt,
+    rawCardCount: NonNegativeInt,
+    consolidatedCount: NonNegativeInt,
+    visibleBytes: NonNegativeInt,
+    appendixBytes: NonNegativeInt,
+    visibleMarkdown: Schema.optionalKey(Schema.String),
+    appendixMarkdown: Schema.optionalKey(Schema.String),
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: TREE_CHAT_DEPS,
+})
+  .annotate(Tool.Title, "Export Tree Chat to two Markdown files")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, treeChatThreadsOnly);
+
 export const TreeChatToolkit = Toolkit.make(
   TreeChatReplyTool,
   TreeChatReadTool,
+  TreeChatOutlineTool,
   TreeChatReactTool,
   TreeChatEditTool,
   TreeChatDeleteTool,
+  TreeChatConsolidateTool,
+  TreeChatExpandTool,
+  TreeChatExportTool,
 );
 
 function collectUniqueIds(
@@ -296,6 +457,20 @@ function selectNeighborhood(
   for (const node of nodes) {
     if (node.parents.includes(focusId)) {
       included.add(node.id);
+    }
+  }
+  // When focusing a consolidated summary card, include its hidden original source cards
+  // (recursively for nested consolidations) so the agent can always inspect raw source history.
+  const consolidationQueue: Array<TreeNodeId> = [focusId];
+  let head = 0;
+  while (head < consolidationQueue.length) {
+    const currentId = consolidationQueue[head]!;
+    head += 1;
+    for (const node of nodes) {
+      if (!included.has(node.id) && getTreeNodeConsolidatedById(node) === currentId) {
+        included.add(node.id);
+        consolidationQueue.push(node.id);
+      }
     }
   }
   return nodes.filter((node) => included.has(node.id));
@@ -342,6 +517,16 @@ const requireCallingThread = Effect.fn("TreeChatTools.requireCallingThread")(fun
     });
   }
   return scope.thread;
+});
+
+const requireEnabledCaller = Effect.fn("TreeChatTools.requireEnabledCaller")(function* () {
+  if (!isTreeChatPanelEnvEnabled()) {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: "Tree Chat panel is disabled on this server.",
+    });
+  }
+  return yield* requireCallingThread();
 });
 
 export const layerHandlers = McpToolAccess.toLayer(
@@ -505,6 +690,63 @@ export const layerHandlers = McpToolAccess.toLayer(
               parents: node.parents,
             })),
             latestSeq: deleted.latestSeq,
+          };
+        }),
+      ),
+      [TREE_CHAT_OUTLINE_TOOL_NAME]: McpToolAccess.readsAsCaller((params) =>
+        Effect.gen(function* () {
+          const callerThread = yield* requireEnabledCaller();
+          const outline = yield* treeChat
+            .getOutline({ threadId: callerThread.threadId, ...params })
+            .pipe(Effect.mapError(mapTreeChatError));
+          return { ok: true as const, ...outline };
+        }),
+      ),
+      [TREE_CHAT_CONSOLIDATE_TOOL_NAME]: McpToolAccess.actsAsCaller((params) =>
+        Effect.gen(function* () {
+          const callerThread = yield* requireEnabledCaller();
+          const sourceRunId = yield* resolveActiveRunId(callerThread.threadId);
+          const consolidated = yield* treeChat
+            .consolidateSubtree({
+              threadId: callerThread.threadId,
+              rootNodeId: params.rootNodeId,
+              text: params.text,
+              sourceRunId,
+              clientRequestId: params.clientRequestId ?? null,
+            })
+            .pipe(Effect.mapError(mapTreeChatError));
+          return {
+            ok: true as const,
+            id: consolidated.node.id,
+            parents: consolidated.node.parents,
+            hiddenIds: consolidated.hiddenIds,
+            seq: consolidated.node.seq,
+          };
+        }),
+      ),
+      [TREE_CHAT_EXPAND_TOOL_NAME]: McpToolAccess.actsAsCaller((params) =>
+        Effect.gen(function* () {
+          const callerThread = yield* requireEnabledCaller();
+          const expanded = yield* treeChat
+            .expandConsolidated({ threadId: callerThread.threadId, nodeId: params.nodeId })
+            .pipe(Effect.mapError(mapTreeChatError));
+          return { ok: true as const, ...expanded };
+        }),
+      ),
+      [TREE_CHAT_EXPORT_TOOL_NAME]: McpToolAccess.readsAsCaller((params) =>
+        Effect.gen(function* () {
+          const callerThread = yield* requireEnabledCaller();
+          const { visibleMarkdown, appendixMarkdown, ...summary } = yield* treeChat
+            .exportMarkdown({
+              threadId: callerThread.threadId,
+              outputDir: params.outputDir,
+              filePrefix: params.filePrefix,
+            })
+            .pipe(Effect.mapError(mapTreeChatError));
+          return {
+            ok: true as const,
+            ...summary,
+            ...(params.includeContent === true ? { visibleMarkdown, appendixMarkdown } : {}),
           };
         }),
       ),

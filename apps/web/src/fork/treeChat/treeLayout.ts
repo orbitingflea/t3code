@@ -1,4 +1,9 @@
-import type { TreeChatNode, TreeNodeId } from "@t3tools/contracts";
+import {
+  orderTreeChatSiblings,
+  projectVisibleTreeChatNodes,
+  type TreeChatNode,
+  type TreeNodeId,
+} from "@t3tools/contracts";
 
 export const TREE_CARD_WIDTH = 420;
 const TREE_DEFAULT_CARD_HEIGHT = 128;
@@ -53,52 +58,11 @@ export interface TreeLayoutResult {
   readonly bounds: TreeLayoutBounds;
 }
 
-/**
- * Orders siblings by `seq`, placing edit-siblings (`editedFromId`) immediately after the card
- * they edited so alternative edits read side-by-side. Uses an explicit stack to avoid recursion
- * limits on deep edit chains.
- */
-function orderSiblings(siblings: ReadonlyArray<TreeChatNode>): Array<TreeChatNode> {
-  const bySeq = [...siblings].toSorted((left, right) => left.seq - right.seq);
-  const siblingIds = new Set(bySeq.map((node) => node.id));
-  const editsByOrigin = new Map<TreeNodeId, Array<TreeChatNode>>();
-  const baseNodes: Array<TreeChatNode> = [];
-
-  for (const node of bySeq) {
-    if (node.editedFromId !== null && siblingIds.has(node.editedFromId)) {
-      const list = editsByOrigin.get(node.editedFromId) ?? [];
-      list.push(node);
-      editsByOrigin.set(node.editedFromId, list);
-    } else {
-      baseNodes.push(node);
-    }
-  }
-
-  const ordered: Array<TreeChatNode> = [];
-  const emitted = new Set<TreeNodeId>();
-  const appendIterative = (start: TreeChatNode) => {
-    const stack: Array<TreeChatNode> = [start];
-    while (stack.length > 0) {
-      const current = stack.pop()!;
-      if (emitted.has(current.id)) continue;
-      emitted.add(current.id);
-      ordered.push(current);
-      const edits = editsByOrigin.get(current.id);
-      if (edits !== undefined) {
-        for (let index = edits.length - 1; index >= 0; index -= 1) {
-          stack.push(edits[index]!);
-        }
-      }
-    }
-  };
-
-  for (const node of baseNodes) {
-    appendIterative(node);
-  }
-  for (const node of bySeq) {
-    appendIterative(node);
-  }
-  return ordered;
+function orderSiblings(
+  siblings: ReadonlyArray<TreeChatNode>,
+  orderSeqById: ReadonlyMap<TreeNodeId, number>,
+): Array<TreeChatNode> {
+  return orderTreeChatSiblings(siblings, orderSeqById);
 }
 
 function bezierEdgePath(x1: number, y1: number, x2: number, y2: number): string {
@@ -338,6 +302,7 @@ function layoutPureTreeComponent(input: {
   readonly compNodes: ReadonlyArray<TreeChatNode>;
   readonly primaryParent: ReadonlyMap<TreeNodeId, TreeNodeId | null>;
   readonly byId: ReadonlyMap<TreeNodeId, TreeChatNode>;
+  readonly orderSeqById: ReadonlyMap<TreeNodeId, number>;
   readonly heightOf: (id: TreeNodeId) => number;
   readonly cardWidth: number;
   readonly horizontalGap: number;
@@ -354,6 +319,7 @@ function layoutPureTreeComponent(input: {
     compNodes,
     primaryParent,
     byId,
+    orderSeqById,
     heightOf,
     cardWidth,
     horizontalGap,
@@ -375,10 +341,10 @@ function layoutPureTreeComponent(input: {
     }
   }
 
-  const orderedRoots = orderSiblings(roots);
+  const orderedRoots = orderSiblings(roots, orderSeqById);
   const orderedChildren = new Map<TreeNodeId, ReadonlyArray<TreeChatNode>>();
   for (const [parentId, children] of childrenByParent) {
-    orderedChildren.set(parentId, orderSiblings(children));
+    orderedChildren.set(parentId, orderSiblings(children, orderSeqById));
   }
 
   // Iterative post-order bottom-up subtree widths guarantee zero horizontal overlap.
@@ -498,6 +464,7 @@ function layoutPureTreeComponent(input: {
 function layoutDagComponent(input: {
   readonly compNodes: ReadonlyArray<TreeChatNode>;
   readonly validParentsById: ReadonlyMap<TreeNodeId, ReadonlyArray<TreeNodeId>>;
+  readonly orderSeqById: ReadonlyMap<TreeNodeId, number>;
   readonly heightOf: (id: TreeNodeId) => number;
   readonly cardWidth: number;
   readonly horizontalGap: number;
@@ -509,8 +476,16 @@ function layoutDagComponent(input: {
   readonly minX: number;
   readonly maxX: number;
 } {
-  const { compNodes, validParentsById, heightOf, cardWidth, horizontalGap, verticalGap, padding } =
-    input;
+  const {
+    compNodes,
+    validParentsById,
+    orderSeqById,
+    heightOf,
+    cardWidth,
+    horizontalGap,
+    verticalGap,
+    padding,
+  } = input;
   const minStep = cardWidth + horizontalGap;
   const compIds = new Set(compNodes.map((node) => node.id));
   const childrenById = new Map<TreeNodeId, Array<TreeNodeId>>();
@@ -566,7 +541,7 @@ function layoutDagComponent(input: {
   const xById = new Map<TreeNodeId, number>();
 
   // Layer 0 ordering and initial placement.
-  layers[0] = orderSiblings(layers[0]!);
+  layers[0] = orderSiblings(layers[0]!, orderSeqById);
   for (let index = 0; index < layers[0]!.length; index += 1) {
     xById.set(layers[0]![index]!.id, index * minStep);
   }
@@ -586,7 +561,7 @@ function layoutDagComponent(input: {
 
   // Top-down layer ordering by mean parent X (preserving edit-sibling adjacency) + PAV placement.
   for (let depth = 1; depth <= maxDepth; depth += 1) {
-    const ordered = orderSiblings(layers[depth]!);
+    const ordered = orderSiblings(layers[depth]!, orderSeqById);
     const layerIds = new Set(ordered.map((node) => node.id));
     const nodeByLayerId = new Map(ordered.map((node) => [node.id, node] as const));
     const siblingRank = new Map<TreeNodeId, number>();
@@ -729,7 +704,11 @@ export function computeTreeLayout(
   const rootGap = options?.rootGap ?? TREE_ROOT_GAP;
   const padding = options?.padding ?? TREE_CANVAS_PADDING;
 
-  if (nodes.length === 0) {
+  const visibleProjection = projectVisibleTreeChatNodes(nodes);
+  const visibleNodes = visibleProjection.nodes;
+  const orderSeqById = visibleProjection.orderSeqById;
+
+  if (visibleNodes.length === 0) {
     return {
       nodes: [],
       nodeById: new Map(),
@@ -738,7 +717,11 @@ export function computeTreeLayout(
     };
   }
 
-  const sortedNodes = [...nodes].toSorted((left, right) => left.seq - right.seq);
+  const sortedNodes = [...visibleNodes].toSorted((left, right) => {
+    const diff =
+      (orderSeqById.get(left.id) ?? left.seq) - (orderSeqById.get(right.id) ?? right.seq);
+    return diff !== 0 ? diff : left.seq - right.seq;
+  });
   const byId = new Map<TreeNodeId, TreeChatNode>();
   for (const node of sortedNodes) {
     byId.set(node.id, node);
@@ -835,7 +818,7 @@ export function computeTreeLayout(
     componentReps.push(rep);
     repToCompNodes.set(rep.id, compNodes);
   }
-  const orderedReps = orderSiblings(componentReps);
+  const orderedReps = orderSiblings(componentReps, orderSeqById);
 
   const xById = new Map<TreeNodeId, number>();
   const yById = new Map<TreeNodeId, number>();
@@ -851,6 +834,7 @@ export function computeTreeLayout(
       ? layoutDagComponent({
           compNodes,
           validParentsById,
+          orderSeqById,
           heightOf,
           cardWidth,
           horizontalGap,
@@ -861,6 +845,7 @@ export function computeTreeLayout(
           compNodes,
           primaryParent,
           byId,
+          orderSeqById,
           heightOf,
           cardWidth,
           horizontalGap,

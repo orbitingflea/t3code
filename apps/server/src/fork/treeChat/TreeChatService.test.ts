@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   isSilentTriggerMessageId,
@@ -100,7 +101,9 @@ function makeTestLayer(options?: {
   const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" });
   const serviceLayer = TreeChatService.layerWithOptions({
     isEnabled: () => options?.enabled ?? true,
-  }).pipe(Layer.provide(Layer.mergeAll(threadManagementLayer, NodeCrypto.layer)));
+  }).pipe(
+    Layer.provide(Layer.mergeAll(threadManagementLayer, NodeCrypto.layer, NodeServices.layer)),
+  );
   return Layer.provideMerge(serviceLayer, sqliteLayer);
 }
 
@@ -832,6 +835,7 @@ it.effect(
       }),
       Layer.succeed(HostProcess.Environment, { PATH: "/usr/bin" }),
       Layer.succeed(FyiForwardCommand, "/usr/bin/fyi-forward"),
+      NodeServices.layer,
     );
 
     const layer = Layer.provideMerge(
@@ -902,5 +906,123 @@ it.effect(
   },
 );
 
-// Keep unused import check satisfied cleanly.
+it.effect(
+  "dispatches single-agent actions without clutter cards, bumps updatedSeq on agent edits, supports user delete/batch done, and preserves DAG merges + follow-ups across consolidate/expand",
+  () => {
+    const sends: Array<RecordedSend> = [];
+    return Effect.gen(function* () {
+      const s = yield* TreeChatService.TreeChatService;
+      const post = (parents: ReadonlyArray<TreeNodeId>, text: string) =>
+        s.postAssistantNode({ threadId, parentIds: parents, text });
+      const root = yield* post([], "Original architecture proposal");
+      const userChild = yield* s.postUserNode({
+        threadId,
+        parentIds: [root.node.id],
+        text: "User follow-up detail",
+        clientRequestId: "act-user-1",
+      });
+      const leftChild = yield* post([userChild.node.id], "Left detail");
+      const right = yield* post([root.node.id], "Right branch");
+      const sharedMerge = yield* post([leftChild.node.id, right.node.id], "Shared merge card");
+      sends.length = 0;
+
+      // In-place agent edit bumps updatedSeq + latestSeq while keeping seq & doneOverride stable.
+      yield* s.setDoneOverride({ threadId, nodeId: root.node.id, doneOverride: "done" });
+      const edited = yield* s.editNode({ threadId, nodeId: root.node.id, text: "Concise TLDR" });
+      expect([edited.node.seq, edited.node.updatedSeq, edited.node.doneOverride]).toEqual([
+        root.node.seq,
+        edited.latestSeq,
+        "done",
+      ]);
+
+      // All 5 menu actions send silent triggers on current thread, zero user cards added.
+      const beforeCount = (yield* s.getTree(threadId)).nodes.length;
+      const actions = [
+        ["card.tldr", root.node.id, "TLDR"],
+        ["card.refresh", root.node.id, "Refresh"],
+        ["card.consolidate_subtree", root.node.id, "Consolidate Subtree"],
+        ["tree.check_gaps", undefined, "Check Gaps & Conflicts"],
+        ["tree.organize", undefined, "Organize Tree"],
+      ] as const;
+      for (const [action, nodeId] of actions) {
+        yield* s.dispatchAction({
+          threadId,
+          action,
+          ...(nodeId ? { nodeId } : {}),
+          clientRequestId: `req-${action}`,
+        });
+      }
+      expect((yield* s.getTree(threadId)).nodes).toHaveLength(beforeCount);
+      expect(sends).toHaveLength(5);
+      actions.forEach(([, , needle], idx) => {
+        expect(sends[idx]?.input.threadId).toBe(threadId);
+        expect(sends[idx]?.input.mode).toBe("auto");
+        expect(isSilentTriggerMessageId(sends[idx]!.input.messageId)).toBe(true);
+        expect(sends[idx]?.input.text).toContain(needle);
+      });
+      expect(
+        (yield* Effect.flip(
+          s.dispatchAction({
+            threadId,
+            action: "card.consolidate_subtree",
+            nodeId: sharedMerge.node.id,
+            clientRequestId: "req-leaf",
+          }),
+        )).code,
+      ).toBe("invalid_request");
+
+      // Consolidate left exclusive subtree (keeps sharedMerge visible), reply under summary, export, expand.
+      const cons = yield* s.consolidateSubtree({
+        threadId,
+        rootNodeId: userChild.node.id,
+        text: "Consolidated left summary",
+      });
+      expect(cons.hiddenIds).toEqual([userChild.node.id, leftChild.node.id]);
+      const followUp = yield* post([cons.node.id], "Follow-up on consolidated left");
+      const exported = yield* s.exportMarkdown({ threadId });
+      expect(exported.visibleMarkdown).toContain("Consolidated left summary");
+      expect(exported.visibleMarkdown).toContain("Follow-up on consolidated left");
+      expect(exported.appendixMarkdown).toContain("Left detail");
+      expect(exported.appendixMarkdown).toContain("Follow-up on consolidated left");
+      expect(exported.appendixMarkdown).not.toContain("Consolidated left summary");
+
+      yield* s.expandConsolidated({ threadId, nodeId: cons.node.id });
+      const byId = new Map((yield* s.getTree(threadId)).nodes.map((n) => [n.id, n] as const));
+      expect(byId.has(cons.node.id)).toBe(false);
+      expect(byId.get(sharedMerge.node.id)?.parents).toEqual([leftChild.node.id, right.node.id]);
+      expect(byId.get(followUp.node.id)?.parents).toEqual([userChild.node.id]);
+
+      // User-only delete with splice (assistant delete rejected).
+      expect((yield* Effect.flip(s.deleteUserNode({ threadId, nodeId: root.node.id }))).code).toBe(
+        "invalid_request",
+      );
+      const del = yield* s.deleteUserNode({ threadId, nodeId: userChild.node.id });
+      expect(del.deletedIds).toEqual([userChild.node.id]);
+      expect(del.updatedNodes.find((n) => n.id === leftChild.node.id)?.parents).toEqual([
+        root.node.id,
+      ]);
+
+      // Cascade-deleting a consolidated summary deletes hidden sources and rewires shared merges cleanly.
+      const subLeaf = yield* post([leftChild.node.id], "Sub leaf under left");
+      const mergeToSub = yield* post([subLeaf.node.id, right.node.id], "Shared merge after sub");
+      const cons2 = yield* s.consolidateSubtree({
+        threadId,
+        rootNodeId: leftChild.node.id,
+        text: "Second summary",
+      });
+      const cascadeDel = yield* s.deleteNodes({
+        threadId,
+        nodeIds: [cons2.node.id],
+        cascade: true,
+      });
+      expect(cascadeDel.deletedIds).toEqual([leftChild.node.id, subLeaf.node.id, cons2.node.id]);
+      expect(cascadeDel.updatedNodes.find((n) => n.id === mergeToSub.node.id)?.parents).toEqual([
+        right.node.id,
+      ]);
+      const finalNodes = (yield* s.getTree(threadId)).nodes;
+      expect(finalNodes.find((n) => n.id === mergeToSub.node.id)?.parents).toEqual([right.node.id]);
+    }).pipe(Effect.provide(makeTestLayer({ enabled: true, sends })));
+  },
+);
+
 void MessageId;

@@ -1,7 +1,7 @@
 import { Rpc } from "effect/rpc";
 import * as Schema from "effect/Schema";
 
-import { EnvironmentAuthorizationError } from "../auth.ts";
+import { AuthOrchestrationOperateScope, EnvironmentAuthorizationError } from "../auth.ts";
 import {
   NonNegativeInt,
   PositiveInt,
@@ -31,8 +31,6 @@ export const TREE_CHAT_REACTION_EMOJIS = [
   "👎",
 ] as const;
 
-export const TREE_CHAT_CONFIRM_REACTION_EMOJIS = ["👍", "👌", "✅"] as const;
-
 export const TreeChatDoneOverride = Schema.Literals(["done", "undone"]);
 export type TreeChatDoneOverride = typeof TreeChatDoneOverride.Type;
 
@@ -51,6 +49,10 @@ export const TREE_CHAT_READ_TOOL_NAME = "tree_chat_read" as const;
 export const TREE_CHAT_REACT_TOOL_NAME = "tree_chat_react" as const;
 export const TREE_CHAT_EDIT_TOOL_NAME = "tree_chat_edit" as const;
 export const TREE_CHAT_DELETE_TOOL_NAME = "tree_chat_delete" as const;
+export const TREE_CHAT_OUTLINE_TOOL_NAME = "tree_chat_outline" as const;
+export const TREE_CHAT_CONSOLIDATE_TOOL_NAME = "tree_chat_consolidate" as const;
+export const TREE_CHAT_EXPAND_TOOL_NAME = "tree_chat_expand" as const;
+export const TREE_CHAT_EXPORT_TOOL_NAME = "tree_chat_export" as const;
 
 export const TreeChatNode = Schema.Struct({
   id: TreeNodeId,
@@ -63,8 +65,11 @@ export const TreeChatNode = Schema.Struct({
   editedFromId: Schema.NullOr(TreeNodeId),
   createdAt: Schema.String,
   seq: PositiveInt,
+  updatedSeq: Schema.optionalKey(PositiveInt),
   reactions: Schema.Array(TreeChatReaction),
   doneOverride: Schema.NullOr(TreeChatDoneOverride),
+  consolidatedFromIds: Schema.optionalKey(Schema.Array(TreeNodeId)),
+  consolidatedById: Schema.optionalKey(Schema.NullOr(TreeNodeId)),
 });
 export type TreeChatNode = typeof TreeChatNode.Type;
 
@@ -92,8 +97,12 @@ export const TREE_CHAT_WS_METHODS = {
   getTree: "fork.treeChat.getTree",
   postUserNode: "fork.treeChat.postUserNode",
   editUserNode: "fork.treeChat.editUserNode",
+  deleteUserNode: "fork.treeChat.deleteUserNode",
   setReaction: "fork.treeChat.setReaction",
   setDoneOverride: "fork.treeChat.setDoneOverride",
+  expandConsolidated: "fork.treeChat.expandConsolidated",
+  dispatchAction: "fork.treeChat.dispatchAction",
+  reportViewport: "fork.treeChat.reportViewport",
   subscribe: "fork.treeChat.subscribe",
 } as const;
 
@@ -137,6 +146,80 @@ export const TreeChatSetDoneOverrideInput = Schema.Struct({
 });
 export type TreeChatSetDoneOverrideInput = typeof TreeChatSetDoneOverrideInput.Type;
 
+export const TreeChatDeleteUserNodeInput = Schema.Struct({
+  threadId: ThreadId,
+  nodeId: TreeNodeId,
+});
+export type TreeChatDeleteUserNodeInput = typeof TreeChatDeleteUserNodeInput.Type;
+
+export const TreeChatDeleteUserNodeResult = Schema.Struct({
+  deletedIds: Schema.Array(TreeNodeId),
+  updatedNodes: Schema.Array(TreeChatNode),
+  latestSeq: NonNegativeInt,
+});
+export type TreeChatDeleteUserNodeResult = typeof TreeChatDeleteUserNodeResult.Type;
+
+export const TreeChatExpandConsolidatedInput = Schema.Struct({
+  threadId: ThreadId,
+  nodeId: TreeNodeId,
+});
+export type TreeChatExpandConsolidatedInput = typeof TreeChatExpandConsolidatedInput.Type;
+
+export const TreeChatExpandConsolidatedResult = Schema.Struct({
+  expandedNodeId: TreeNodeId,
+  restoredIds: Schema.Array(TreeNodeId),
+  latestSeq: NonNegativeInt,
+});
+export type TreeChatExpandConsolidatedResult = typeof TreeChatExpandConsolidatedResult.Type;
+
+export const TreeChatActionKind = Schema.Literals([
+  "card.tldr",
+  "card.refresh",
+  "card.consolidate_subtree",
+  "tree.check_gaps",
+  "tree.organize",
+]);
+export type TreeChatActionKind = typeof TreeChatActionKind.Type;
+
+export const TreeChatDispatchActionInput = Schema.Struct({
+  threadId: ThreadId,
+  action: TreeChatActionKind,
+  nodeId: Schema.optionalKey(TreeNodeId),
+  clientRequestId: TrimmedNonEmptyString,
+});
+export type TreeChatDispatchActionInput = typeof TreeChatDispatchActionInput.Type;
+
+export const TreeChatDispatchActionResult = Schema.Struct({
+  ok: Schema.Literal(true),
+  action: TreeChatActionKind,
+  nodeId: Schema.NullOr(TreeNodeId),
+});
+export type TreeChatDispatchActionResult = typeof TreeChatDispatchActionResult.Type;
+
+export const TreeChatViewportMode = Schema.Literals(["read", "overview"]);
+export type TreeChatViewportMode = typeof TreeChatViewportMode.Type;
+
+export const TreeChatReportViewportInput = Schema.Struct({
+  threadId: ThreadId,
+  focusedNodeId: Schema.NullOr(TreeNodeId),
+  visibleNodeIds: Schema.Array(TreeNodeId),
+  viewMode: TreeChatViewportMode,
+});
+export type TreeChatReportViewportInput = typeof TreeChatReportViewportInput.Type;
+
+export const TreeChatReportViewportResult = Schema.Struct({
+  ok: Schema.Literal(true),
+});
+export type TreeChatReportViewportResult = typeof TreeChatReportViewportResult.Type;
+
+export const TreeChatViewportState = Schema.Struct({
+  focusedNodeId: Schema.NullOr(TreeNodeId),
+  visibleNodeIds: Schema.Array(TreeNodeId),
+  viewMode: TreeChatViewportMode,
+  updatedAt: Schema.String,
+});
+export type TreeChatViewportState = typeof TreeChatViewportState.Type;
+
 export const TreeChatPostUserNodeResult = Schema.Struct({
   node: TreeChatNode,
   latestSeq: NonNegativeInt,
@@ -175,39 +258,102 @@ export const TreeChatStreamEvent = Schema.Union([
 ]);
 export type TreeChatStreamEvent = typeof TreeChatStreamEvent.Type;
 
-export const WsTreeChatGetTreeRpc = Rpc.make(TREE_CHAT_WS_METHODS.getTree, {
+const WsTreeChatGetTreeRpc = Rpc.make(TREE_CHAT_WS_METHODS.getTree, {
   payload: TreeChatGetTreeInput,
   success: TreeChatSnapshot,
   error: Schema.Union([EnvironmentAuthorizationError, TreeChatError]),
 });
 
-export const WsTreeChatPostUserNodeRpc = Rpc.make(TREE_CHAT_WS_METHODS.postUserNode, {
+const WsTreeChatPostUserNodeRpc = Rpc.make(TREE_CHAT_WS_METHODS.postUserNode, {
   payload: TreeChatPostUserNodeInput,
   success: TreeChatPostUserNodeResult,
   error: Schema.Union([EnvironmentAuthorizationError, TreeChatError]),
 });
 
-export const WsTreeChatEditUserNodeRpc = Rpc.make(TREE_CHAT_WS_METHODS.editUserNode, {
+const WsTreeChatEditUserNodeRpc = Rpc.make(TREE_CHAT_WS_METHODS.editUserNode, {
   payload: TreeChatEditUserNodeInput,
   success: TreeChatPostUserNodeResult,
   error: Schema.Union([EnvironmentAuthorizationError, TreeChatError]),
 });
 
-export const WsTreeChatSetReactionRpc = Rpc.make(TREE_CHAT_WS_METHODS.setReaction, {
+const WsTreeChatSetReactionRpc = Rpc.make(TREE_CHAT_WS_METHODS.setReaction, {
   payload: TreeChatSetReactionInput,
   success: TreeChatPostUserNodeResult,
   error: Schema.Union([EnvironmentAuthorizationError, TreeChatError]),
 });
 
-export const WsTreeChatSetDoneOverrideRpc = Rpc.make(TREE_CHAT_WS_METHODS.setDoneOverride, {
+const WsTreeChatSetDoneOverrideRpc = Rpc.make(TREE_CHAT_WS_METHODS.setDoneOverride, {
   payload: TreeChatSetDoneOverrideInput,
   success: TreeChatPostUserNodeResult,
   error: Schema.Union([EnvironmentAuthorizationError, TreeChatError]),
 });
 
-export const WsTreeChatSubscribeRpc = Rpc.make(TREE_CHAT_WS_METHODS.subscribe, {
+const WsTreeChatDeleteUserNodeRpc = Rpc.make(TREE_CHAT_WS_METHODS.deleteUserNode, {
+  payload: TreeChatDeleteUserNodeInput,
+  success: TreeChatDeleteUserNodeResult,
+  error: Schema.Union([EnvironmentAuthorizationError, TreeChatError]),
+});
+
+const WsTreeChatExpandConsolidatedRpc = Rpc.make(TREE_CHAT_WS_METHODS.expandConsolidated, {
+  payload: TreeChatExpandConsolidatedInput,
+  success: TreeChatExpandConsolidatedResult,
+  error: Schema.Union([EnvironmentAuthorizationError, TreeChatError]),
+});
+
+const WsTreeChatDispatchActionRpc = Rpc.make(TREE_CHAT_WS_METHODS.dispatchAction, {
+  payload: TreeChatDispatchActionInput,
+  success: TreeChatDispatchActionResult,
+  error: Schema.Union([EnvironmentAuthorizationError, TreeChatError]),
+});
+
+const WsTreeChatReportViewportRpc = Rpc.make(TREE_CHAT_WS_METHODS.reportViewport, {
+  payload: TreeChatReportViewportInput,
+  success: TreeChatReportViewportResult,
+  error: Schema.Union([EnvironmentAuthorizationError, TreeChatError]),
+});
+
+const WsTreeChatSubscribeRpc = Rpc.make(TREE_CHAT_WS_METHODS.subscribe, {
   payload: TreeChatSubscribeInput,
   success: TreeChatStreamEvent,
   error: Schema.Union([EnvironmentAuthorizationError, TreeChatError]),
   stream: true,
 });
+
+export const WS_TREE_CHAT_RPCS = [
+  WsTreeChatGetTreeRpc,
+  WsTreeChatPostUserNodeRpc,
+  WsTreeChatEditUserNodeRpc,
+  WsTreeChatDeleteUserNodeRpc,
+  WsTreeChatSetReactionRpc,
+  WsTreeChatSetDoneOverrideRpc,
+  WsTreeChatExpandConsolidatedRpc,
+  WsTreeChatDispatchActionRpc,
+  WsTreeChatReportViewportRpc,
+  WsTreeChatSubscribeRpc,
+] as const;
+
+export const TREE_CHAT_GUARDED_RPC_SCOPES = {
+  [TREE_CHAT_WS_METHODS.postUserNode]: AuthOrchestrationOperateScope,
+  [TREE_CHAT_WS_METHODS.editUserNode]: AuthOrchestrationOperateScope,
+  [TREE_CHAT_WS_METHODS.deleteUserNode]: AuthOrchestrationOperateScope,
+  [TREE_CHAT_WS_METHODS.setReaction]: AuthOrchestrationOperateScope,
+  [TREE_CHAT_WS_METHODS.setDoneOverride]: AuthOrchestrationOperateScope,
+  [TREE_CHAT_WS_METHODS.expandConsolidated]: AuthOrchestrationOperateScope,
+  [TREE_CHAT_WS_METHODS.dispatchAction]: AuthOrchestrationOperateScope,
+  [TREE_CHAT_WS_METHODS.reportViewport]: AuthOrchestrationOperateScope,
+} as const;
+
+export const TREE_CHAT_RPC_AGGREGATES = {
+  [TREE_CHAT_WS_METHODS.getTree]: "treeChat",
+  [TREE_CHAT_WS_METHODS.postUserNode]: "treeChat",
+  [TREE_CHAT_WS_METHODS.editUserNode]: "treeChat",
+  [TREE_CHAT_WS_METHODS.deleteUserNode]: "treeChat",
+  [TREE_CHAT_WS_METHODS.setReaction]: "treeChat",
+  [TREE_CHAT_WS_METHODS.setDoneOverride]: "treeChat",
+  [TREE_CHAT_WS_METHODS.expandConsolidated]: "treeChat",
+  [TREE_CHAT_WS_METHODS.dispatchAction]: "treeChat",
+  [TREE_CHAT_WS_METHODS.reportViewport]: "treeChat",
+  [TREE_CHAT_WS_METHODS.subscribe]: "treeChat",
+} as const;
+
+export * from "./treeChatTopology.ts";

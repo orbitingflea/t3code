@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -6,8 +7,12 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  TREE_CHAT_CONSOLIDATE_TOOL_NAME,
   TREE_CHAT_DELETE_TOOL_NAME,
   TREE_CHAT_EDIT_TOOL_NAME,
+  TREE_CHAT_EXPAND_TOOL_NAME,
+  TREE_CHAT_EXPORT_TOOL_NAME,
+  TREE_CHAT_OUTLINE_TOOL_NAME,
   TREE_CHAT_REACT_TOOL_NAME,
   TREE_CHAT_READ_TOOL_NAME,
   TREE_CHAT_REPLY_TOOL_NAME,
@@ -16,6 +21,7 @@ import {
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import { McpSchema, McpServer } from "effect/ai";
 
@@ -110,12 +116,18 @@ function makeToolkitLayer(enabled: boolean) {
   });
 
   const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" });
-  const baseServices = Layer.mergeAll(sqliteLayer, threadManagementLayer, NodeCrypto.layer);
+  const baseServices = Layer.mergeAll(
+    sqliteLayer,
+    threadManagementLayer,
+    NodeCrypto.layer,
+    NodeServices.layer,
+  );
   const treeChatLayer = TreeChatService.layerWithOptions({ isEnabled: () => enabled }).pipe(
     Layer.provide(baseServices),
   );
 
   return Layer.mergeAll(
+    NodeServices.layer,
     treeChatLayer,
     McpHttpServer.layerTreeChatToolkit.pipe(
       Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
@@ -124,21 +136,19 @@ function makeToolkitLayer(enabled: boolean) {
   );
 }
 
-it.effect("hides all five Tree Chat tools via EnabledWhen when T3CODE_TREE_CHAT_PANEL is off", () =>
+it.effect("hides all nine Tree Chat tools via EnabledWhen when T3CODE_TREE_CHAT_PANEL is off", () =>
   withTreeChatEnv(
     undefined,
     Effect.gen(function* () {
       const mcp = yield* McpServer.McpServer;
-      const treeTools = mcp.tools.filter(
-        ({ tool }) =>
-          tool.name === TREE_CHAT_REPLY_TOOL_NAME ||
-          tool.name === TREE_CHAT_READ_TOOL_NAME ||
-          tool.name === TREE_CHAT_REACT_TOOL_NAME ||
-          tool.name === TREE_CHAT_EDIT_TOOL_NAME ||
-          tool.name === TREE_CHAT_DELETE_TOOL_NAME,
-      );
-      expect(treeTools).toHaveLength(5);
+      const expectedNames = new Set<string>(TREE_CHAT_DIRECT_TOOLS);
+      const treeTools = mcp.tools.filter(({ tool }) => expectedNames.has(tool.name));
+      expect(treeTools).toHaveLength(9);
       expect(TREE_CHAT_DIRECT_TOOLS).toContain(TREE_CHAT_DELETE_TOOL_NAME);
+      expect(TREE_CHAT_DIRECT_TOOLS).toContain(TREE_CHAT_OUTLINE_TOOL_NAME);
+      expect(TREE_CHAT_DIRECT_TOOLS).toContain(TREE_CHAT_CONSOLIDATE_TOOL_NAME);
+      expect(TREE_CHAT_DIRECT_TOOLS).toContain(TREE_CHAT_EXPAND_TOOL_NAME);
+      expect(TREE_CHAT_DIRECT_TOOLS).toContain(TREE_CHAT_EXPORT_TOOL_NAME);
       for (const entry of treeTools) {
         const enabledWhen = Context.getOrUndefined(entry.annotations, McpSchema.EnabledWhen);
         expect(enabledWhen).toBe(treeChatThreadsOnly);
@@ -332,7 +342,8 @@ it.effect(
         expect(deleteSpliceData.updatedNodes).toEqual([
           { id: child2Data.id, parents: [rootData.id] },
         ]);
-        expect(deleteSpliceData.latestSeq).toBe(5);
+        // seq 1..3 (3 assistant replies) + seq 4..5 (2 content edits) + seq 6 (user card) + seq 7 (edit user card) + seq 8 (splice delete)
+        expect(deleteSpliceData.latestSeq).toBe(8);
 
         // Cascade delete `rootData`: removes `rootData` and exclusive child `child2`, leaves root `userCard`.
         const deleteCascadeRes = yield* call(TREE_CHAT_DELETE_TOOL_NAME, {
@@ -346,7 +357,7 @@ it.effect(
           latestSeq: number;
         };
         expect(deleteCascadeData.deletedIds).toEqual([rootData.id, child2Data.id]);
-        expect(deleteCascadeData.latestSeq).toBe(6);
+        expect(deleteCascadeData.latestSeq).toBe(9);
 
         // Reject delete with neither nodeId nor nodeIds.
         const emptyDeleteRes = yield* call(TREE_CHAT_DELETE_TOOL_NAME, {});
@@ -358,8 +369,134 @@ it.effect(
           latestSeq: number;
           nodes: ReadonlyArray<{ id: string }>;
         };
-        expect(afterDeleteData.latestSeq).toBe(6);
+        expect(afterDeleteData.latestSeq).toBe(9);
         expect(afterDeleteData.nodes.map((node) => node.id)).toEqual([userCard.node.id]);
+      }),
+    ).pipe(Effect.provide(makeToolkitLayer(true))),
+);
+
+it.effect(
+  "supports on-demand ordered outline with viewport awareness, lossless consolidate/expand, and two-file mechanical export",
+  () =>
+    withTreeChatEnv(
+      "1",
+      Effect.gen(function* () {
+        const mcp = yield* McpServer.McpServer;
+        const treeChat = yield* TreeChatService.TreeChatService;
+        const callOk = <T>(name: string, args: Record<string, unknown>) =>
+          mcp.callTool({ name, arguments: args }).pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, threadScope),
+            Effect.provideService(McpSchema.McpServerClient, testMcpClient),
+            Effect.map((r) => {
+              expect(r.isError, JSON.stringify(r)).not.toBe(true);
+              return r.structuredContent as T;
+            }),
+          );
+        const post = (text: string, parentId?: string) =>
+          callOk<{ id: string }>(
+            TREE_CHAT_REPLY_TOOL_NAME,
+            parentId ? { parentId, text } : { text },
+          );
+        const root = yield* post("**Design Root**\nMain architecture");
+        const left = yield* post("Left Branch: Auth strategy", root.id);
+        const leftLeaf = yield* post("Left Detail: Keep short-lived tokens", left.id);
+        const right = yield* post("Right Branch: Cache invalidation", root.id);
+        yield* treeChat.reportViewport({
+          threadId,
+          focusedNodeId: TreeNodeId.make(right.id),
+          visibleNodeIds: [TreeNodeId.make(root.id), TreeNodeId.make(right.id)],
+          viewMode: "read",
+        });
+        type Outline = {
+          visibleCardCount: number;
+          totalCardCount: number;
+          consolidatedCount: number;
+          viewport: {
+            focusedNodeId: string | null;
+            visibleNodeIds: ReadonlyArray<string>;
+            viewMode: string;
+          } | null;
+          nodes: ReadonlyArray<{
+            id: string;
+            siblingIndex: number;
+            focused: boolean;
+            consolidatedCount: number;
+          }>;
+        };
+        const out1 = yield* callOk<Outline>(TREE_CHAT_OUTLINE_TOOL_NAME, {});
+        expect(out1.visibleCardCount).toBe(4);
+        expect(out1.nodes.map((n) => n.id)).toEqual([root.id, left.id, leftLeaf.id, right.id]);
+        expect(out1.nodes.find((n) => n.id === left.id)?.siblingIndex).toBe(0);
+        expect(out1.nodes.find((n) => n.id === right.id)).toMatchObject({
+          siblingIndex: 1,
+          focused: true,
+        });
+        expect(out1.viewport).toMatchObject({
+          focusedNodeId: right.id,
+          visibleNodeIds: [root.id, right.id],
+          viewMode: "read",
+        });
+        expect(out1.nodes.some((n) => "x" in n || "y" in n || "zoom" in n)).toBe(false);
+
+        const cons = yield* callOk<{
+          id: string;
+          parents: ReadonlyArray<string>;
+          hiddenIds: ReadonlyArray<string>;
+        }>(TREE_CHAT_CONSOLIDATE_TOOL_NAME, {
+          rootNodeId: left.id,
+          text: "**Auth Settled**: Use short-lived tokens with automatic refresh.",
+        });
+        expect([cons.parents, cons.hiddenIds]).toEqual([[root.id], [left.id, leftLeaf.id]]);
+        const out2 = yield* callOk<Outline>(TREE_CHAT_OUTLINE_TOOL_NAME, {});
+        expect([out2.visibleCardCount, out2.totalCardCount, out2.consolidatedCount]).toEqual([
+          3, 5, 1,
+        ]);
+        expect(out2.nodes.map((n) => n.id)).toEqual([root.id, cons.id, right.id]);
+        expect(out2.nodes.find((n) => n.id === cons.id)).toMatchObject({
+          siblingIndex: 0,
+          consolidatedCount: 2,
+        });
+        const readCons = yield* callOk<{ nodes: ReadonlyArray<{ id: string }> }>(
+          TREE_CHAT_READ_TOOL_NAME,
+          { nodeId: cons.id },
+        );
+        expect(readCons.nodes.map((n) => n.id)).toEqual(
+          expect.arrayContaining([left.id, leftLeaf.id]),
+        );
+
+        const fs = yield* FileSystem.FileSystem;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "tree-chat-export-test-" });
+        const exp = yield* callOk<{
+          visiblePath: string;
+          appendixPath: string;
+          visibleCardCount: number;
+          rawCardCount: number;
+          consolidatedCount: number;
+        }>(TREE_CHAT_EXPORT_TOOL_NAME, { outputDir: dir, filePrefix: "spec-export" });
+        expect([exp.visibleCardCount, exp.rawCardCount, exp.consolidatedCount]).toEqual([3, 4, 1]);
+        const [visibleMd, appendixMd] = yield* Effect.all([
+          fs.readFileString(exp.visiblePath),
+          fs.readFileString(exp.appendixPath),
+        ]);
+        expect(visibleMd).toContain("Auth Settled");
+        expect(visibleMd).toContain("spec-export.appendix.md");
+        expect(visibleMd).not.toContain("Left Detail: Keep short-lived tokens");
+        expect(appendixMd).toContain("Left Branch: Auth strategy");
+        expect(appendixMd).toContain("Left Detail: Keep short-lived tokens");
+        expect(appendixMd).toContain("Right Branch: Cache invalidation");
+        expect(appendixMd).not.toContain("Auth Settled");
+
+        const expanded = yield* callOk<{
+          expandedNodeId: string;
+          restoredIds: ReadonlyArray<string>;
+        }>(TREE_CHAT_EXPAND_TOOL_NAME, { nodeId: cons.id });
+        expect(expanded).toMatchObject({
+          expandedNodeId: cons.id,
+          restoredIds: [left.id, leftLeaf.id],
+        });
+        expect(
+          (yield* callOk<Outline>(TREE_CHAT_OUTLINE_TOOL_NAME, {})).nodes.map((n) => n.id),
+        ).toEqual([root.id, left.id, leftLeaf.id, right.id]);
       }),
     ).pipe(Effect.provide(makeToolkitLayer(true))),
 );
