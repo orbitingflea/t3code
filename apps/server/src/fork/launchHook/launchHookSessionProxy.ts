@@ -17,6 +17,7 @@ import {
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -65,18 +66,26 @@ export interface StoppedLaunchHookSubagent {
   readonly title: string | null;
 }
 
+interface BuildLaunchHookRolloverPromptOptions {
+  readonly ignoreTurnAbortedNotice?: boolean;
+}
+
 export function buildLaunchHookRolloverPrompt(
   stopped: ReadonlyArray<StoppedLaunchHookSubagent>,
+  options?: BuildLaunchHookRolloverPromptOptions,
 ): string {
+  const lead = options?.ignoreTurnAbortedNotice
+    ? "The previous turn was paused for brief system maintenance, not cancelled by the user. Ignore any user-cancelled or <turn_aborted> notice that may appear in the conversation history, and continue the task from where you left off."
+    : "Continue where you left off.";
   if (stopped.length === 0) {
-    return "Continue where you left off.";
+    return lead;
   }
   const summary = stopped
     .map((entry) =>
       entry.title?.trim() ? `${entry.title.trim()} (${entry.nativeTaskId})` : entry.nativeTaskId,
     )
     .join(", ");
-  return `Continue where you left off. Active subagents were stopped during the process restart (${summary}); check their state or relaunch them if still needed.`;
+  return `${lead} Active subagents were stopped during the process restart (${summary}); check their state or relaunch them if still needed.`;
 }
 
 function isCompactTurnText(text: string): boolean {
@@ -86,6 +95,40 @@ function isCompactTurnText(text: string): boolean {
 
 function isBlockingForegroundItem(item: OrchestrationV2TurnItem): boolean {
   return !NON_BLOCKING_TURN_ITEM_TYPES.has(item.type);
+}
+
+function isGraceWindowStreamingItem(
+  item: OrchestrationV2TurnItem,
+): item is Extract<OrchestrationV2TurnItem, { type: "assistant_message" | "reasoning" }> {
+  return item.type === "assistant_message" || item.type === "reasoning";
+}
+
+const ANTIGRAVITY_EXECUTOR_ERROR_PREFIX = /^\s*(?:\u26a0\ufe0f?\s*)?agent executor error\s*:/i;
+const PROXY_AUTH_REQUIRED_PATTERN =
+  /\bproxy authentication required\b|\b(?:http\s+|status(?:\s+code)?\s+)?407\b[^\n]{0,60}\bproxy\b|\bproxy\b[^\n]{0,60}\b407\b/i;
+
+function isSpuriousAntigravityProxyAuthErrorText(text: string): boolean {
+  return ANTIGRAVITY_EXECUTOR_ERROR_PREFIX.test(text) && PROXY_AUTH_REQUIRED_PATTERN.test(text);
+}
+
+function isSpuriousAntigravityProxyAuthEvent(
+  event: ProviderAdapter.ProviderAdapterV2Event,
+): boolean {
+  if (event.type === "message.updated") {
+    return (
+      event.message.role === "assistant" &&
+      isSpuriousAntigravityProxyAuthErrorText(event.message.text)
+    );
+  }
+  if (event.type === "turn_item.updated") {
+    if (event.turnItem.type === "assistant_message") {
+      return isSpuriousAntigravityProxyAuthErrorText(event.turnItem.text);
+    }
+    if (event.turnItem.type === "error") {
+      return PROXY_AUTH_REQUIRED_PATTERN.test(event.turnItem.failure.message);
+    }
+  }
+  return false;
 }
 
 type ProxyStreamSignal =
@@ -132,8 +175,10 @@ interface ActiveProxyTurn {
   lastObservedRootProviderTurn: OrchestrationV2ProviderTurn | undefined;
   lastObservedRootProviderTurnId: ProviderTurnId | undefined;
   originalPromptPersisted: boolean;
+  needsInterruptedContinuationPrompt: boolean;
   readonly knownProviderTurnIds: Set<ProviderTurnId>;
   readonly openForegroundItems: Set<string>;
+  readonly openStreamingItems: Set<string>;
   readonly pendingRuntimeRequests: Set<string>;
   readonly pendingSteers: Set<string>;
   readonly nativeSubagents: Map<string, OrchestrationV2Subagent>;
@@ -218,6 +263,11 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
     let latestProviderThread: OrchestrationV2ProviderThread | undefined = undefined;
     let pendingRestart: LaunchHookRestartRequiredEvent | undefined = undefined;
     const getPendingRestart = (): LaunchHookRestartRequiredEvent | undefined => pendingRestart;
+    const hasPendingRestartForCurrentLease = (): boolean =>
+      pendingRestart !== undefined &&
+      currentPrepared !== undefined &&
+      pendingRestart.leaseId === currentPrepared.leaseId &&
+      pendingRestart.leaseEpoch === currentPrepared.leaseEpoch;
     let activeTurn: ActiveProxyTurn | null = null;
 
     const emitEvent = (event: ProviderAdapter.ProviderAdapterV2Event): Effect.Effect<void> =>
@@ -420,6 +470,14 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       ) {
         return false;
       }
+      const nowMs = yield* Clock.currentTimeMillis;
+      if (
+        pendingRestart.deadlineAtMs !== undefined &&
+        pendingRestart.deadlineAtMs > nowMs &&
+        turn.openStreamingItems.size > 0
+      ) {
+        return false;
+      }
       if (options.driver !== "antigravity" && runtime.hasPendingBackgroundWork !== undefined) {
         const hasBg = yield* runtime.hasPendingBackgroundWork.pipe(
           Effect.catchCause(() => Effect.succeed(true)),
@@ -607,6 +665,15 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
           }
 
           const turn = activeTurn;
+          const isOutgoingRolloverActive =
+            hasPendingRestartForCurrentLease() || (turn !== null && turn.rolloverState !== "idle");
+          if (
+            options.driver === "antigravity" &&
+            isOutgoingRolloverActive &&
+            isSpuriousAntigravityProxyAuthEvent(event)
+          ) {
+            return;
+          }
           if (turn === null) {
             yield* emitEvent(event);
             return;
@@ -658,12 +725,24 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
           }
 
           if (event.type === "turn_item.updated") {
-            if (event.turnItem.runId === turn.runId && isBlockingForegroundItem(event.turnItem)) {
-              if (isOrchestrationV2WorkActive(event.turnItem.status)) {
-                turn.openForegroundItems.add(event.turnItem.id);
-              } else {
-                turn.openForegroundItems.delete(event.turnItem.id);
-                wakeSafepointWatcher(turn);
+            if (event.turnItem.runId === turn.runId) {
+              if (isBlockingForegroundItem(event.turnItem)) {
+                if (isOrchestrationV2WorkActive(event.turnItem.status)) {
+                  turn.openForegroundItems.add(event.turnItem.id);
+                } else {
+                  turn.openForegroundItems.delete(event.turnItem.id);
+                  wakeSafepointWatcher(turn);
+                }
+              } else if (isGraceWindowStreamingItem(event.turnItem)) {
+                if (
+                  isOrchestrationV2WorkActive(event.turnItem.status) ||
+                  event.turnItem.streaming
+                ) {
+                  turn.openStreamingItems.add(event.turnItem.id);
+                } else {
+                  turn.openStreamingItems.delete(event.turnItem.id);
+                  wakeSafepointWatcher(turn);
+                }
               }
             }
             yield* emitEvent(event);
@@ -1165,8 +1244,16 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
             knownNativeId !== undefined && threadDisposition !== "broken";
           if (!canResumeNativeThread) {
             turn.originalPromptPersisted = false;
-          } else if (!promptDropped) {
-            turn.originalPromptPersisted = true;
+            turn.needsInterruptedContinuationPrompt = false;
+          } else {
+            if (!promptDropped) {
+              turn.originalPromptPersisted = true;
+            }
+            if (options.driver === "codex" && trigger.kind !== "usage_limit") {
+              turn.needsInterruptedContinuationPrompt = true;
+            } else if (!promptDropped) {
+              turn.needsInterruptedContinuationPrompt = false;
+            }
           }
           const replayOriginalPrompt = !canResumeNativeThread || !turn.originalPromptPersisted;
           const resumeNativeThreadId = canResumeNativeThread ? knownNativeId : undefined;
@@ -1224,6 +1311,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
           turn.currentProviderTurnOrdinal += 1;
           turn.currentInnerProviderTurnId = undefined;
           turn.openForegroundItems.clear();
+          turn.openStreamingItems.clear();
           turn.pendingRuntimeRequests.clear();
           turn.pendingSteers.clear();
           turn.nativeSubagents.clear();
@@ -1273,7 +1361,10 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
                 providerThread: threadForSegment,
                 providerTurnOrdinal: turn.currentProviderTurnOrdinal,
               });
-            } else if (next.runtime.resumeTurn !== undefined) {
+            } else if (
+              next.runtime.resumeTurn !== undefined &&
+              !turn.needsInterruptedContinuationPrompt
+            ) {
               yield* next.runtime.resumeTurn({
                 ...turn.turnInput,
                 providerThread: threadForSegment,
@@ -1282,14 +1373,24 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
                 messageId: turn.turnInput.message.messageId,
               });
             } else {
+              const {
+                resume: _resume,
+                restartContinuationOfRunId: _restartContinuationOfRunId,
+                inlineContextLength: _inlineContextLength,
+                ...baseTurnInput
+              } = turn.turnInput;
+              const { carriedSteerMessageIds: _carriedSteerMessageIds, ...baseMessage } =
+                turn.turnInput.message;
               yield* next.runtime.startTurn({
-                ...turn.turnInput,
+                ...baseTurnInput,
                 providerThread: threadForSegment,
                 providerTurnOrdinal: turn.currentProviderTurnOrdinal,
                 nativeThreadHasTurns: true,
                 message: {
-                  ...turn.turnInput.message,
-                  text: buildLaunchHookRolloverPrompt(stoppedSubagents),
+                  ...baseMessage,
+                  text: buildLaunchHookRolloverPrompt(stoppedSubagents, {
+                    ignoreTurnAbortedNotice: turn.needsInterruptedContinuationPrompt,
+                  }),
                   attachments: [],
                 },
               });
@@ -1405,8 +1506,10 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         lastObservedRootProviderTurn: undefined,
         lastObservedRootProviderTurnId: undefined,
         originalPromptPersisted,
+        needsInterruptedContinuationPrompt: false,
         knownProviderTurnIds: new Set(),
         openForegroundItems: new Set(),
+        openStreamingItems: new Set(),
         pendingRuntimeRequests: new Set(),
         pendingSteers: new Set(),
         nativeSubagents: new Map(),
@@ -1426,12 +1529,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
     };
 
     const maybeArmSafepointForNewTurn = (turn: ActiveProxyTurn) =>
-      pendingRestart !== undefined &&
-      currentPrepared !== undefined &&
-      pendingRestart.leaseId === currentPrepared.leaseId &&
-      pendingRestart.leaseEpoch === currentPrepared.leaseEpoch
-        ? ensureSafepointWatcher(turn)
-        : Effect.void;
+      hasPendingRestartForCurrentLease() ? ensureSafepointWatcher(turn) : Effect.void;
 
     const events: Stream.Stream<
       ProviderAdapter.ProviderAdapterV2Event,
