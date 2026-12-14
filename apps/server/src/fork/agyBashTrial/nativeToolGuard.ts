@@ -4,13 +4,18 @@ import {
   ProviderSetupError,
 } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import type { AcpAdapterV2RuntimeInput } from "@t3tools/provider-acp/server/adapter";
 import type { AcpSpawnInput } from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import type { AntigravityRuntimeState } from "../antigravityCliRuntime/antigravityCliRuntime.ts";
 import { bashTrialEnabled } from "./BashTrial.ts";
 const NATIVE_RUN_COMMAND_DENY_REASON =
@@ -27,6 +32,10 @@ const NATIVE_TOOL_GUARD_INACTIVE_GUIDANCE =
 
 const encode = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const plugin = "t3-agy-bash-trial";
+const sessionRootDir = "agy-bash-trial";
+const rootSkipNames: ReadonlySet<string> = new Set(["config", "trial-plugins"]);
+const configSkipNames: ReadonlySet<string> = new Set(["plugins.json"]);
+let tempSeq = 0;
 
 export const makeNativeToolGuard = Effect.fn("AgyBashTrial.make")(function* (
   id: ProviderInstanceId,
@@ -34,6 +43,8 @@ export const makeNativeToolGuard = Effect.fn("AgyBashTrial.make")(function* (
   if (!bashTrialEnabled(yield* HostProcess.Environment, id)) return undefined;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const host = yield* ProviderHost.ProviderHost;
+  const digest = yield* Digest.Digest;
   const sessions = new Map<string, { marker: string; hasMcp: boolean }>();
   const forRuntime = (input: AcpAdapterV2RuntimeInput) => {
     const state = sessions.get(input.processEnvironment?.T3CODE_THREAD_ID ?? "");
@@ -52,9 +63,11 @@ export const makeNativeToolGuard = Effect.fn("AgyBashTrial.make")(function* (
         providerSessionId: input.providerSessionId,
         cause,
       });
-    const dir = yield* fs
-      .makeTempDirectoryScoped({ prefix: "t3-agy-mode-" })
-      .pipe(Effect.mapError(error));
+    const sessionKey = Hex.encode(
+      yield* digest.digest(Digest.sha256, new TextEncoder().encode(`${id}\0${input.threadId}`)),
+    ).slice(0, 32);
+    const dir = path.join(host.paths.stateDir, sessionRootDir, sessionKey);
+    yield* fs.makeDirectory(dir, { recursive: true, mode: 0o700 }).pipe(Effect.mapError(error));
     const state = { marker: path.join(dir, "active"), hasMcp: false };
     sessions.set(input.threadId, state);
     yield* Effect.addFinalizer(() =>
@@ -63,7 +76,7 @@ export const makeNativeToolGuard = Effect.fn("AgyBashTrial.make")(function* (
       }),
     );
     const session = yield* openInner(input);
-    let active = false;
+    let active = yield* fs.exists(state.marker).pipe(Effect.orElseSucceed(() => false));
     const prepare = Effect.fn("AgyBashTrial.prepare")(function* <
       T extends
         | ProviderAdapter.ProviderAdapterV2TurnInput
@@ -101,67 +114,140 @@ export const makeNativeToolGuard = Effect.fn("AgyBashTrial.make")(function* (
   return { open, forRuntime };
 });
 
-export const makeGuardedSpawn =
-  (instanceId: ProviderInstanceId, fileSystem: FileSystem.FileSystem, path: Path.Path) =>
-  (spawn: AcpSpawnInput, state: AntigravityRuntimeState, marker: string | undefined) =>
-    marker === undefined
-      ? Effect.succeed(spawn)
-      : withNativeToolGuard(spawn, state, marker).pipe(
-          Effect.provideService(FileSystem.FileSystem, fileSystem),
-          Effect.provideService(Path.Path, path),
-          Effect.mapError(
-            (cause) =>
-              new ProviderSetupError({
-                instanceId,
-                operation: "start",
-                detail: "Could not prepare Antigravity native tool guard plugin.",
-                cause,
-              }),
-          ),
-        );
+export const makeGuardedSpawn = (
+  instanceId: ProviderInstanceId,
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+) => {
+  const locks = new Map<string, { semaphore: Semaphore.Semaphore; users: number }>();
+  const withRootLock = <A, E, R>(root: string, effect: Effect.Effect<A, E, R>) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const existing = locks.get(root);
+        if (existing) {
+          existing.users += 1;
+          return existing;
+        }
+        const entry = { semaphore: Semaphore.makeUnsafe(1), users: 1 };
+        locks.set(root, entry);
+        return entry;
+      }),
+      (entry) => entry.semaphore.withPermit(effect),
+      (entry) =>
+        Effect.sync(() => {
+          entry.users -= 1;
+          if (entry.users === 0 && locks.get(root) === entry) locks.delete(root);
+        }),
+    );
 
-// agy has no per-process hooks flag. Give it a private config view, sharing
+  return (spawn: AcpSpawnInput, state: AntigravityRuntimeState, marker: string | undefined) => {
+    if (marker === undefined) return Effect.succeed(spawn);
+    const root = path.join(path.dirname(marker), "profile");
+    return withRootLock(root, withNativeToolGuard(spawn, state, marker, root)).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+      Effect.mapError(
+        (cause) =>
+          new ProviderSetupError({
+            instanceId,
+            operation: "start",
+            detail: "Could not prepare Antigravity native tool guard plugin.",
+            cause,
+          }),
+      ),
+    );
+  };
+};
+
+// agy has no per-process hooks flag. Give each session a stable config view, sharing
 // the existing account and conversation directories without editing plugins.json.
 const withNativeToolGuard = Effect.fn("AgyBashTrial.profile")(function* (
   spawn: AcpSpawnInput,
   state: AntigravityRuntimeState,
   marker: string,
+  root: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-profile-" });
   const config = path.join(root, "config");
   const plugins = path.join(root, "trial-plugins");
   const dir = path.join(plugins, plugin);
-  yield* fs.makeDirectory(config);
+  yield* fs.makeDirectory(root, { recursive: true, mode: 0o700 });
+  yield* fs.makeDirectory(config, { recursive: true });
   yield* fs.makeDirectory(dir, { recursive: true });
-  const source = path.join(state.root, "config");
-  for (const [from, to, skip] of [
-    [state.root, root, "config"],
-    [source, config, "plugins.json"],
-  ] as const) {
-    if (!(yield* fs.exists(from))) continue;
-    for (const name of yield* fs.readDirectory(from)) {
-      if (name !== skip) yield* fs.symlink(path.join(from, name), path.join(to, name));
+
+  const appTarget = path.join(state.root, state.appFolder);
+  if (!(yield* fs.exists(appTarget))) {
+    yield* fs.makeDirectory(appTarget, { recursive: true });
+  }
+
+  const syncSymlink = Effect.fnUntraced(function* (target: string, link: string) {
+    const current = yield* fs.readLink(link).pipe(Effect.option);
+    if (Option.isSome(current) && current.value === target) return;
+    if (Option.isNone(current)) {
+      const info = yield* fs.stat(link).pipe(Effect.option);
+      if (Option.isSome(info) && info.value.type === "Directory") {
+        yield* fs.remove(link, { recursive: true, force: true });
+      }
     }
-  }
-  if (!(yield* fs.exists(path.join(state.root, state.appFolder)))) {
-    yield* fs.makeDirectory(path.join(state.root, state.appFolder), { recursive: true });
-    yield* fs.symlink(path.join(state.root, state.appFolder), path.join(root, state.appFolder));
-  }
+    const tmp = path.join(path.dirname(link), `.t3-link-${process.pid}-${++tempSeq}`);
+    yield* fs.symlink(target, tmp).pipe(
+      Effect.andThen(fs.rename(tmp, link)),
+      Effect.onError(() => fs.remove(tmp, { force: true }).pipe(Effect.ignore)),
+    );
+  });
+
+  const syncLinks = Effect.fnUntraced(function* (
+    from: string,
+    to: string,
+    skip: ReadonlySet<string>,
+  ) {
+    const desired = new Map<string, string>();
+    if (yield* fs.exists(from)) {
+      for (const name of yield* fs.readDirectory(from)) {
+        if (!skip.has(name)) desired.set(name, path.join(from, name));
+      }
+    }
+    for (const [name, target] of desired) {
+      yield* syncSymlink(target, path.join(to, name));
+    }
+    for (const name of yield* fs.readDirectory(to)) {
+      if (skip.has(name) || desired.has(name)) continue;
+      const entry = path.join(to, name);
+      const isLink = yield* fs.readLink(entry).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      );
+      if (isLink) yield* fs.remove(entry, { force: true });
+    }
+  });
+
+  const syncFile = Effect.fnUntraced(function* (filePath: string, content: string) {
+    const current = yield* fs
+      .readFileString(filePath)
+      .pipe(Effect.orElseSucceed((): string | undefined => undefined));
+    if (current === content) return;
+    const tmp = path.join(path.dirname(filePath), `.t3-tmp-${process.pid}-${++tempSeq}`);
+    yield* fs.writeFileString(tmp, content).pipe(
+      Effect.andThen(fs.rename(tmp, filePath)),
+      Effect.onError(() => fs.remove(tmp, { force: true }).pipe(Effect.ignore)),
+    );
+  });
+
+  const source = path.join(state.root, "config");
+  yield* syncLinks(state.root, root, rootSkipNames);
+  yield* syncLinks(source, config, configSkipNames);
+
   const original = path.join(source, "plugins.json");
-  yield* fs.writeFileString(
+  yield* syncFile(
     path.join(config, "plugins.json"),
     encode({
       ...((yield* fs.exists(original)) ? { inherits: [{ path: original }] } : {}),
       entries: [{ path: plugins, include_only: [plugin] }],
     }),
   );
-  yield* fs.writeFileString(
-    path.join(dir, "plugin.json"),
-    encode({ name: plugin, version: "1.0.0" }),
-  );
-  yield* fs.writeFileString(
+  yield* syncFile(path.join(dir, "plugin.json"), encode({ name: plugin, version: "1.0.0" }));
+  yield* syncFile(
     path.join(dir, "hooks.json"),
     encode({
       [plugin]: {
@@ -184,7 +270,7 @@ const withNativeToolGuard = Effect.fn("AgyBashTrial.profile")(function* (
     run_command: NATIVE_RUN_COMMAND_DENY_REASON,
     schedule: NATIVE_SCHEDULE_DENY_REASON,
   });
-  yield* fs.writeFileString(
+  yield* syncFile(
     path.join(dir, "deny.mjs"),
     [
       'import fs from "node:fs";',
