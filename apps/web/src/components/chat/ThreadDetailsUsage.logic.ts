@@ -22,6 +22,7 @@ import { resolveAntigravityThreadDetailsLimitsFallback } from "../../fork/antigr
 
 export type ThreadDetailsLimits =
   | { readonly kind: "instance"; readonly limits: ServerProviderUsageLimits }
+  | { readonly kind: "stale" }
   | { readonly kind: "pool"; readonly windows: readonly LimitPoolWindow[] };
 
 // collectLimitAccounts keys its input by environment; the card reads one, so any id serves.
@@ -122,10 +123,15 @@ function hubPool(
     ],
   ]);
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
-  return pools.length > 0 ? { kind: "pool", windows: pools.flatMap(displayLimitWindows) } : null;
+  const windows = pools
+    .flatMap(displayLimitWindows)
+    .flatMap((window) =>
+      window.currentMembers.length ? [{ ...window, members: window.currentMembers }] : [],
+    );
+  return windows.length > 0 ? { kind: "pool", windows } : { kind: "stale" };
 }
 
-export function poolSources(window: LimitPoolWindow) {
+export function poolSources(window: Pick<LimitPoolWindow, "members">) {
   const hubs = window.members.flatMap(({ account }) =>
     account.environments.length === 0 && account.sourceLabel ? [account.sourceLabel] : [],
   );

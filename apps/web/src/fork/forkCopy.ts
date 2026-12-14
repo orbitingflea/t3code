@@ -11,7 +11,6 @@ export const COMPACT_WHEN_IDLE_LABEL = "Compact when idle";
 export const COMPACT_IDLE_THREADS_DESCRIPTION =
   "When to compact a large idle Claude thread: after you return, just before its prompt cache expires, when idle, or never. Each Claude provider can override this.";
 
-export const OLD_READING_LABEL = "As of";
 export const SIDEBAR_HIDDEN_COPY = {
   shelfLabel: "Hidden",
   hideAction: "Hide",

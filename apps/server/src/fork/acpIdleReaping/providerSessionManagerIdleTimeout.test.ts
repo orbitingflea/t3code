@@ -36,6 +36,7 @@ import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapter
 import * as ProviderEventIngestor from "../../orchestration-v2/ProviderEventIngestor.ts";
 import * as ProviderSessionManager from "../../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "../../orchestration-v2/ThreadCommandExecutor.ts";
+import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
@@ -185,6 +186,7 @@ function makeTestLayer(options: {
           layerMcpRegistry,
           layerStores,
           ProviderInstallationGate.layer,
+          ThreadViewers.layer,
         ),
       ),
     ),

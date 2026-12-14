@@ -1,6 +1,6 @@
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-export type AcpResumeMode = "auto" | "resume";
+export type AcpResumeMode = "auto" | "load" | "resume";
 
 type AcpResolvedResumeMethod = "load" | "resume";
 

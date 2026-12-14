@@ -65,11 +65,6 @@ vi.mock(
   },
 );
 
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
-
 type Toggle = ReturnType<typeof useClassicThreadToggle>;
 
 function Picker({ draftId, ref }: { draftId: string | null; ref: Ref<Toggle> }) {

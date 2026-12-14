@@ -46,7 +46,7 @@ function setup(role: typeof host.role, saved?: boolean) {
 const renderSidebarAndSetting = () =>
   render(
     <SidebarProvider>
-      <SidebarChromeFooter />
+      <SidebarChromeFooter isElectron={false} />
       <SidebarPullRequestsAndIssuesSetting />
     </SidebarProvider>,
   );
@@ -86,7 +86,7 @@ describe("sidebar Pull requests and Issues", () => {
       using _storage = setup("unknown", saved);
       await using screen = await render(
         <SidebarProvider>
-          <SidebarChromeFooter />
+          <SidebarChromeFooter isElectron={false} />
         </SidebarProvider>,
       );
 

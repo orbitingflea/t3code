@@ -543,11 +543,10 @@ function installInProcessAppServer(
 
 async function dragBetweenElements(source: Element, target: Element) {
   const from = source.getBoundingClientRect();
-  const to = target.getBoundingClientRect();
+  const initialTo = target.getBoundingClientRect();
   const startX = Math.round(from.left + from.width / 2);
   const startY = Math.round(from.top + from.height / 2);
-  const endX = Math.round(to.left + to.width / 2);
-  const endY = Math.round(to.top + to.height / 2);
+  const initialEndY = Math.round(initialTo.top + initialTo.height / 2);
   const common = {
     bubbles: true,
     cancelable: true,
@@ -564,10 +563,13 @@ async function dragBetweenElements(source: Element, target: Element) {
       new PointerEvent("pointermove", {
         ...common,
         clientX: startX,
-        clientY: startY + (endY >= startY ? 12 : -12),
+        clientY: startY + (initialEndY >= startY ? 12 : -12),
       }),
     );
   });
+  const to = target.getBoundingClientRect();
+  const endX = Math.round(to.left + to.width / 2);
+  const endY = Math.round(to.top + to.height / 2);
   await act(() => {
     document.dispatchEvent(
       new PointerEvent("pointermove", { ...common, clientX: endX, clientY: endY }),

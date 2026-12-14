@@ -43,6 +43,7 @@ import { layerNoTaskFolders } from "../../orchestration-v2/ProviderTurnStartServ
 import * as RunExecutionService from "../../orchestration-v2/RunExecutionService.ts";
 import * as RuntimePolicy from "../../orchestration-v2/RuntimePolicy.ts";
 import * as ThreadCommandExecutor from "../../orchestration-v2/ThreadCommandExecutor.ts";
+import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
 import * as TurnItemPositionStore from "../../orchestration-v2/TurnItemPositionStore.ts";
 import * as PreviewAgentActivity from "../../preview/PreviewAgentActivity.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
@@ -317,6 +318,7 @@ it.effect(
             }),
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
             ThreadCommandExecutor.layer,
+            ThreadViewers.layer,
             Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
               ingestNormalized: () => Effect.succeed([]),
             }),
