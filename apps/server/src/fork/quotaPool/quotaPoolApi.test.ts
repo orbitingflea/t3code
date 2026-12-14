@@ -1,0 +1,472 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { describe, expect, it } from "@effect/vitest";
+import { UsageLimitSourceId } from "@t3tools/contracts";
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
+import { HttpClient, HttpClientResponse } from "effect/http";
+
+import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
+import * as ServerSettings from "../../serverSettings.ts";
+import * as UsageLimitSources from "../../usage/UsageLimitSources.ts";
+import { makeQuotaPoolApi, quotaPoolEndpoint } from "./quotaPoolApi.ts";
+import * as QuotaForecastService from "./QuotaForecastService.ts";
+
+const NOW_S = 1_765_728_000;
+
+const SAMPLE_USAGE_PAYLOAD = {
+  now: NOW_S,
+  accounts: [
+    {
+      id: "claude-alpha",
+      provider: "claude",
+      display_label: "Claude Alpha",
+      disabled: false,
+      health: "healthy",
+      read_at: NOW_S - 60,
+      email: "alpha@example.test",
+      org: "org_alpha",
+      plan: "max_20x",
+      reset_credits: {
+        available_count: 2,
+        next_expires_at: NOW_S + 86_400,
+        next_credit_id: "grant-5h",
+        options: [
+          {
+            credit_id: "grant-5h",
+            kind: "session",
+            label: "5-hour reset",
+            description: "Refills your 5-hour limit.",
+            available_count: 1,
+            expires_at: NOW_S + 86_400,
+          },
+          {
+            credit_id: "grant-weekly",
+            kind: "weekly",
+            label: "Weekly reset",
+            description: "Refills your weekly limit.",
+            available_count: 1,
+            expires_at: NOW_S + 172_800,
+          },
+        ],
+      },
+      windows: {
+        five_hour: { used_fraction: 0.42, reset_at: NOW_S + 7_200 },
+        seven_day: { used_fraction: 0.18, reset_at: NOW_S + 432_000 },
+      },
+      families: {},
+    },
+    {
+      id: "codex-beta",
+      provider: "codex",
+      display_label: "Codex Beta",
+      disabled: false,
+      health: "healthy",
+      read_at: NOW_S - 30,
+      email: "beta@example.test",
+      plan: "pro",
+      reset_credits: {
+        available_count: 1,
+        next_expires_at: NOW_S + 172_800,
+        next_credit_id: "cred-codex-1",
+        options: [],
+      },
+      windows: {
+        five_hour: { used_fraction: 0.65, reset_at: NOW_S + 3_600 },
+        seven_day: { used_fraction: 0.5, reset_at: NOW_S + 259_200 },
+      },
+      families: {},
+    },
+    {
+      id: "agy-gamma",
+      provider: "agy",
+      display_label: "AGY Gamma",
+      disabled: false,
+      health: "healthy",
+      read_at: NOW_S - 45,
+      email: "gamma@example.test",
+      plan: "AI Ultra",
+      reset_credits: null,
+      windows: { five_hour: null, seven_day: null },
+      families: {
+        "3p": {
+          five_hour: { used_fraction: 0.2, reset_at: NOW_S + 9_000 },
+          seven_day: { used_fraction: 0.1, reset_at: NOW_S + 300_000 },
+        },
+        gemini: {
+          five_hour: { used_fraction: 0.55, reset_at: NOW_S + 5_400 },
+          seven_day: { used_fraction: 0.35, reset_at: NOW_S + 400_000 },
+        },
+      },
+    },
+    {
+      id: "disabled-acct",
+      provider: "claude",
+      disabled: true,
+      health: "healthy",
+      windows: { five_hour: { used_fraction: 0.1, reset_at: NOW_S + 3_600 }, seven_day: null },
+    },
+    {
+      id: "broken-acct",
+      provider: "codex",
+      display_label: "Broken Codex",
+      disabled: false,
+      health: "needs_login",
+      error_detail: "Session expired",
+      windows: { five_hour: null, seven_day: null },
+    },
+    {
+      id: "limited-acct",
+      provider: "claude",
+      display_label: "Limited Claude",
+      disabled: false,
+      health: "rate_limited",
+      limited_until: NOW_S + 1_800,
+      windows: { five_hour: null, seven_day: null },
+    },
+    {
+      id: "other-acct",
+      provider: "future_provider",
+      disabled: false,
+      health: "healthy",
+      windows: { five_hour: null, seven_day: null },
+    },
+  ],
+};
+
+const SAMPLE_HISTORY_PAYLOAD = {
+  now: NOW_S,
+  since: NOW_S - 3_600,
+  until: NOW_S,
+  interval_s: 60,
+  retention_days: 14,
+  truncated: false,
+  points: [
+    {
+      ts: NOW_S - 1_800,
+      accounts: [
+        {
+          id: "claude-alpha",
+          provider: "claude",
+          health: "healthy",
+          disabled: false,
+          windows: {
+            five_hour: { used_fraction: 0.3, reset_at: NOW_S + 7_200 },
+            seven_day: { used_fraction: 0.15, reset_at: NOW_S + 432_000 },
+          },
+          families: {},
+        },
+      ],
+    },
+    {
+      ts: NOW_S - 60,
+      accounts: [
+        {
+          id: "claude-alpha",
+          provider: "claude",
+          health: "healthy",
+          disabled: false,
+          windows: {
+            five_hour: { used_fraction: 0.42, reset_at: NOW_S + 7_200 },
+            seven_day: { used_fraction: 0.18, reset_at: NOW_S + 432_000 },
+          },
+          families: {},
+        },
+      ],
+    },
+  ],
+};
+
+const emptySecretResolver = Layer.succeed(SecretResolver.SecretResolver, {
+  label: (provider) => Effect.succeed(provider),
+  read: (references) => Effect.succeed(references.map(() => undefined)),
+  invalidate: () => Effect.void,
+});
+
+const alwaysAllowBackground = Layer.succeed(BackgroundPolicy.BackgroundPolicy, {
+  snapshot: Effect.succeed({
+    activeClients: 1,
+    hasVisibleClients: true,
+    latestActivityAt: null,
+  }),
+  shouldRunScopeWork: () => Effect.succeed(true),
+  reportClientActivity: () => Effect.void,
+  onClientConnected: () => Effect.void,
+  onClientDisconnected: () => Effect.void,
+} as unknown as BackgroundPolicy.BackgroundPolicy["Service"]);
+
+describe("quotaPoolApi", () => {
+  it("normalizes pool endpoint URLs", () => {
+    expect(quotaPoolEndpoint("http://127.0.0.1:8731/")).toEqual({
+      origin: "http://127.0.0.1:8731",
+      endpoint: "http://127.0.0.1:8731",
+    });
+    expect(quotaPoolEndpoint("https://pool.example.test/prefix/v1/usage/")).toEqual({
+      origin: "https://pool.example.test",
+      endpoint: "https://pool.example.test/prefix",
+    });
+    expect(quotaPoolEndpoint("http://user:pass@127.0.0.1:8731")).toBeUndefined();
+    expect(quotaPoolEndpoint("not-a-url")).toBeUndefined();
+  });
+
+  it.effect("decodes /v1/usage for Claude, Codex, and Antigravity accounts", () =>
+    Effect.gen(function* () {
+      const seenUrls: string[] = [];
+      const seenAuth: Array<string | undefined> = [];
+      const api = yield* makeQuotaPoolApi.pipe(
+        Effect.provide(
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make((request) => {
+              seenUrls.push(request.url);
+              seenAuth.push(request.headers.authorization);
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(request, Response.json(SAMPLE_USAGE_PAYLOAD)),
+              );
+            }),
+          ),
+        ),
+      );
+
+      const result = yield* api.readAccounts({
+        url: "http://127.0.0.1:8731/v1/usage",
+        bearerKey: "pool-key-123",
+      });
+
+      expect(seenUrls).toEqual(["http://127.0.0.1:8731/v1/usage"]);
+      expect(seenAuth).toEqual(["Bearer pool-key-123"]);
+      expect(result.unreadProviders).toEqual(["future_provider"]);
+      expect(result.accounts.map((a) => a.id)).toEqual([
+        "claude-alpha",
+        "codex-beta",
+        "agy-gamma",
+        "broken-acct",
+        "limited-acct",
+      ]);
+
+      const claude = result.accounts[0]!;
+      expect(claude.driver).toBe("claudeAgent");
+      expect(claude.plan).toBe("Max 20x");
+      expect(claude.workspaceId).toBe("org_alpha");
+      expect(claude.usageLimits.windows.map((w) => [w.id, w.usedPercent])).toEqual([
+        ["five_hour", 42],
+        ["seven_day", 18],
+      ]);
+      expect(claude.usageLimits.resetCredits?.availableCount).toBe(2);
+      expect(claude.usageLimits.resetCredits?.options?.map((o) => o.creditId)).toEqual([
+        "grant-5h",
+        "grant-weekly",
+      ]);
+
+      const codex = result.accounts[1]!;
+      expect(codex.driver).toBe("codex");
+      expect(codex.plan).toBe("ChatGPT Pro 200 Subscription");
+      expect(codex.usageLimits.windows.map((w) => [w.id, w.usedPercent])).toEqual([
+        ["primary", 65],
+        ["secondary", 50],
+      ]);
+      expect(codex.usageLimits.resetCredits?.nextCreditId).toBe("cred-codex-1");
+
+      const agy = result.accounts[2]!;
+      expect(agy.driver).toBe("antigravity");
+      expect(agy.plan).toBe("AI Ultra");
+      expect(agy.usageLimits.windows.map((w) => w.id)).toEqual([
+        "gemini-5h",
+        "gemini-weekly",
+        "3p-5h",
+        "3p-weekly",
+      ]);
+      expect(agy.usageLimits.resetCredits).toBeUndefined();
+
+      const broken = result.accounts[3]!;
+      expect(broken.usageLimits.unavailable?.reason).toBe("probeFailed");
+      expect(broken.usageLimits.unavailable?.message).toBe("Session expired");
+
+      const limited = result.accounts[4]!;
+      expect(limited.usageLimits.unavailable).toBeUndefined();
+      expect(limited.usageLimits.windows[0]?.usedPercent).toBe(100);
+      expect(limited.usageLimits.windows[0]?.resetsAt).toBeDefined();
+    }),
+  );
+
+  it.effect("redeems reset credits and maps outcomes and daemon errors", () =>
+    Effect.gen(function* () {
+      const requests: Array<{ url: string; method: string }> = [];
+      let nextResponse: Response = Response.json({
+        status: "ok",
+        account_id: "codex-beta",
+        provider: "codex",
+        outcome: "reset",
+        credit_id: "cred-codex-1",
+        refreshed: false,
+      });
+
+      const api = yield* makeQuotaPoolApi.pipe(
+        Effect.provide(
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make((request) => {
+              requests.push({ url: request.url, method: request.method });
+              return Effect.succeed(HttpClientResponse.fromWeb(request, nextResponse));
+            }),
+          ),
+        ),
+      );
+
+      const resetUnrefreshed = yield* api.consumeResetCredit(
+        { url: "http://127.0.0.1:8731", bearerKey: "admin-key" },
+        "codex-beta",
+        "cred-codex-1",
+      );
+      expect(requests[0]).toEqual({
+        url: "http://127.0.0.1:8731/v1/accounts/codex-beta/reset-credits/consume",
+        method: "POST",
+      });
+      expect(resetUnrefreshed.outcome).toBe("reset");
+      expect(resetUnrefreshed.warning).toContain("could not refresh");
+
+      nextResponse = Response.json({ error: "claude_reset_credits_disabled" }, { status: 403 });
+      const disabledErr = yield* api
+        .consumeResetCredit(
+          { url: "http://127.0.0.1:8731", bearerKey: "admin-key" },
+          "claude-alpha",
+          "grant-5h",
+        )
+        .pipe(Effect.result);
+      expect(Result.isFailure(disabledErr)).toBe(true);
+      if (Result.isFailure(disabledErr)) {
+        expect(disabledErr.failure.detail).toContain("disabled");
+      }
+
+      nextResponse = Response.json({ error: "forbidden" }, { status: 403 });
+      const forbiddenErr = yield* api
+        .consumeResetCredit(
+          { url: "http://127.0.0.1:8731", bearerKey: "usage-key" },
+          "codex-beta",
+          "cred-codex-1",
+        )
+        .pipe(Effect.result);
+      expect(Result.isFailure(forbiddenErr)).toBe(true);
+      if (Result.isFailure(forbiddenErr)) {
+        expect(forbiddenErr.failure.detail).toContain("permission");
+      }
+    }),
+  );
+
+  it.effect("reads /v1/usage/history and wires UsageLimitSources + QuotaForecastService", () =>
+    Effect.gen(function* () {
+      const seenHistoryUrls: string[] = [];
+      let usageCalls = 0;
+
+      const httpLayer = Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) => {
+          if (request.url.includes("/v1/usage/history")) {
+            seenHistoryUrls.push(request.url);
+            if (request.url.includes("broken.example.test")) {
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(request, new Response("nope", { status: 503 })),
+              );
+            }
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(request, Response.json(SAMPLE_HISTORY_PAYLOAD)),
+            );
+          }
+          if (request.url.includes("/reset-credits/consume")) {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  status: "ok",
+                  account_id: "codex-beta",
+                  provider: "codex",
+                  outcome: "reset",
+                  credit_id: "cred-codex-1",
+                  refreshed: true,
+                }),
+              ),
+            );
+          }
+          if (request.url.includes("/v1/usage")) {
+            usageCalls += 1;
+            if (request.url.includes("broken.example.test")) {
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(request, new Response("down", { status: 502 })),
+              );
+            }
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(request, Response.json(SAMPLE_USAGE_PAYLOAD)),
+            );
+          }
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(request, new Response("", { status: 404 })),
+          );
+        }),
+      );
+
+      const settingsLayer = ServerSettings.layerTest({
+        usageLimitSources: {
+          [UsageLimitSourceId.make("pool-main")]: {
+            kind: "pool",
+            label: "Primary Pool",
+            url: "http://127.0.0.1:8731",
+            managementKey: "secret-key",
+            enabled: true,
+          },
+          [UsageLimitSourceId.make("pool-broken")]: {
+            kind: "pool",
+            label: "Offline Pool",
+            url: "https://broken.example.test:8731",
+            managementKey: "secret-key",
+            enabled: true,
+          },
+        },
+      });
+
+      const testEnv = Layer.mergeAll(
+        httpLayer,
+        settingsLayer,
+        emptySecretResolver,
+        alwaysAllowBackground,
+        NodeCrypto.layer,
+      );
+
+      const sources = yield* UsageLimitSources.make.pipe(Effect.provide(testEnv));
+      yield* sources.refresh;
+      const snapshots = yield* sources.current;
+      const mainSnap = snapshots.find((s) => s.id === "pool-main");
+      expect(mainSnap?.kind).toBe("pool");
+      expect(mainSnap?.accounts.length).toBe(5);
+
+      const beforeRedeemCalls = usageCalls;
+      const redeem = yield* sources.consumeResetCredit({
+        sourceId: UsageLimitSourceId.make("pool-main"),
+        accountId: "codex-beta",
+        creditId: "cred-codex-1",
+      });
+      expect(redeem).toEqual({ outcome: "reset" });
+      expect(usageCalls).toBeGreaterThan(beforeRedeemCalls);
+
+      const forecast = yield* QuotaForecastService.make.pipe(Effect.provide(testEnv));
+      const history = yield* forecast.getHistory({
+        since: NOW_S - 3_600,
+        until: NOW_S,
+        provider: "claude",
+        stepSeconds: 60,
+        limit: 500,
+      });
+
+      expect(seenHistoryUrls[0]).toContain("provider=claude");
+      expect(seenHistoryUrls[0]).toContain("step_s=60");
+      expect(seenHistoryUrls[0]).toContain("limit=500");
+      expect(history.sources).toHaveLength(2);
+      const okSource = history.sources.find((s) => s.sourceId === "pool-main");
+      const errSource = history.sources.find((s) => s.sourceId === "pool-broken");
+      expect(okSource?.points).toHaveLength(2);
+      expect(okSource?.intervalSeconds).toBe(60);
+      expect(okSource?.retentionDays).toBe(14);
+      expect(errSource?.error).toContain("HTTP 503");
+    }),
+  );
+});

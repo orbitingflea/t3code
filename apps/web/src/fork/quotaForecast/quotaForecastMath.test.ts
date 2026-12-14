@@ -1,0 +1,288 @@
+import { describe, expect, it } from "vite-plus/test";
+import type { QuotaForecastHistoryPoint } from "@t3tools/contracts";
+
+import {
+  buildForecastSeries,
+  FIVE_HOUR_DURATION_MS,
+  formatRelativeDuration,
+  SEVEN_DAY_DURATION_MS,
+} from "./quotaForecastMath";
+
+const HOUR_MS = 3_600_000;
+const NOW_MS = Date.parse("2026-12-14T12:00:00.000Z");
+
+describe("quotaForecastMath", () => {
+  it("computes true gross drain rate across mid-history resets and projects sawtooth refills", () => {
+    // 2 Claude accounts over 2 hours:
+    // acct-1 drops from 0.2 -> 0.6 (+0.4 used in 2h).
+    // acct-2 resets halfway through (reset_at advances), then uses 0.2 in the second hour.
+    // Total consumed across 2 accounts over 2h = 0.6 over 4 account-hours = 15% / hr pool drain.
+    const history: QuotaForecastHistoryPoint[] = [
+      {
+        ts: (NOW_MS - 2 * HOUR_MS) / 1000,
+        accounts: [
+          {
+            id: "a1",
+            provider: "claude",
+            health: "healthy",
+            disabled: false,
+            windows: {
+              fiveHour: {
+                usedFraction: 0.2,
+                resetsAt: new Date(NOW_MS + 2 * HOUR_MS).toISOString(),
+              },
+            },
+            families: {},
+          },
+          {
+            id: "a2",
+            provider: "claude",
+            health: "healthy",
+            disabled: false,
+            windows: {
+              fiveHour: {
+                usedFraction: 0.9,
+                resetsAt: new Date(NOW_MS - 1.5 * HOUR_MS).toISOString(),
+              },
+            },
+            families: {},
+          },
+        ],
+      },
+      {
+        ts: (NOW_MS - HOUR_MS) / 1000,
+        accounts: [
+          {
+            id: "a1",
+            provider: "claude",
+            health: "healthy",
+            disabled: false,
+            windows: {
+              fiveHour: {
+                usedFraction: 0.4,
+                resetsAt: new Date(NOW_MS + 2 * HOUR_MS).toISOString(),
+              },
+            },
+            families: {},
+          },
+          {
+            id: "a2",
+            provider: "claude",
+            health: "healthy",
+            disabled: false,
+            windows: {
+              fiveHour: {
+                usedFraction: 0.0,
+                resetsAt: new Date(NOW_MS + 3.5 * HOUR_MS).toISOString(),
+              },
+            },
+            families: {},
+          },
+        ],
+      },
+      {
+        ts: NOW_MS / 1000,
+        accounts: [
+          {
+            id: "a1",
+            provider: "claude",
+            health: "healthy",
+            disabled: false,
+            windows: {
+              fiveHour: {
+                usedFraction: 0.6,
+                resetsAt: new Date(NOW_MS + 2 * HOUR_MS).toISOString(),
+              },
+            },
+            families: {},
+          },
+          {
+            id: "a2",
+            provider: "claude",
+            health: "healthy",
+            disabled: false,
+            windows: {
+              fiveHour: {
+                usedFraction: 0.2,
+                resetsAt: new Date(NOW_MS + 3.5 * HOUR_MS).toISOString(),
+              },
+            },
+            families: {},
+          },
+        ],
+      },
+    ];
+
+    const result = buildForecastSeries({
+      nowMs: NOW_MS,
+      lookbackMs: 6 * HOUR_MS,
+      horizonMs: 6 * HOUR_MS,
+      windowDurationMs: FIVE_HOUR_DURATION_MS,
+      provider: "claude",
+      windowKind: "fiveHour",
+      family: undefined,
+      historyPoints: history,
+      liveAccounts: [
+        {
+          id: "a1",
+          label: "Claude One",
+          plan: "Max 20x",
+          usedFraction: 0.6,
+          resetsAtMs: NOW_MS + 2 * HOUR_MS,
+        },
+        {
+          id: "a2",
+          label: "Claude Two",
+          plan: "Max 20x",
+          usedFraction: 0.2,
+          resetsAtMs: NOW_MS + 3.5 * HOUR_MS,
+        },
+      ],
+    });
+
+    expect(result.currentRemainingPct).toBeCloseTo(60, 1);
+    expect(result.drainRatePctPerHour).toBeCloseTo(15, 1);
+    expect(result.nextRefill).not.toBeNull();
+    expect(result.nextRefill?.atMs).toBe(NOW_MS + 2 * HOUR_MS);
+    expect(result.nextRefill?.accountLabels).toEqual(["Claude One"]);
+    expect(result.nextRefill?.gainPct).toBeGreaterThan(30);
+
+    // Sawtooth jump should appear as two points at NOW_MS + 2h (before and after refill)
+    const jumpPoints = result.forecastPoints.filter((pt) => pt.tsMs === NOW_MS + 2 * HOUR_MS);
+    expect(jumpPoints.length).toBe(2);
+    expect(jumpPoints[1]!.remainingPct).toBeGreaterThan(jumpPoints[0]!.remainingPct);
+    expect(jumpPoints[1]!.resetEvents?.[0]?.accountLabel).toBe("Claude One");
+  });
+
+  it("predicts exact first depletion time when drain outpaces refills", () => {
+    const history: QuotaForecastHistoryPoint[] = [
+      {
+        ts: (NOW_MS - HOUR_MS) / 1000,
+        accounts: [
+          {
+            id: "c1",
+            provider: "codex",
+            health: "healthy",
+            disabled: false,
+            windows: {
+              sevenDay: {
+                usedFraction: 0.5,
+                resetsAt: new Date(NOW_MS + 5 * 24 * HOUR_MS).toISOString(),
+              },
+            },
+            families: {},
+          },
+        ],
+      },
+      {
+        ts: NOW_MS / 1000,
+        accounts: [
+          {
+            id: "c1",
+            provider: "codex",
+            health: "healthy",
+            disabled: false,
+            windows: {
+              sevenDay: {
+                usedFraction: 0.75,
+                resetsAt: new Date(NOW_MS + 5 * 24 * HOUR_MS).toISOString(),
+              },
+            },
+            families: {},
+          },
+        ],
+      },
+    ];
+
+    const result = buildForecastSeries({
+      nowMs: NOW_MS,
+      lookbackMs: 24 * HOUR_MS,
+      horizonMs: 7 * 24 * HOUR_MS,
+      windowDurationMs: SEVEN_DAY_DURATION_MS,
+      provider: "codex",
+      windowKind: "sevenDay",
+      family: undefined,
+      historyPoints: history,
+      liveAccounts: [
+        {
+          id: "c1",
+          label: "Codex Main",
+          plan: "ChatGPT Pro 200 Subscription",
+          usedFraction: 0.75,
+          resetsAtMs: NOW_MS + 5 * 24 * HOUR_MS,
+        },
+      ],
+    });
+
+    // 25% remaining draining at 25%/hr -> empty in 1 hour
+    expect(result.drainRatePctPerHour).toBeCloseTo(25, 1);
+    expect(result.firstDepletionAtMs).toBeCloseTo(NOW_MS + HOUR_MS, -2);
+  });
+
+  it("handles idle pools and Antigravity family separation without history", () => {
+    const history: QuotaForecastHistoryPoint[] = [
+      {
+        ts: (NOW_MS - HOUR_MS) / 1000,
+        accounts: [
+          {
+            id: "g1",
+            provider: "agy",
+            health: "healthy",
+            disabled: false,
+            windows: {},
+            families: {
+              gemini: {
+                fiveHour: {
+                  usedFraction: 0.4,
+                  resetsAt: new Date(NOW_MS + 2 * HOUR_MS).toISOString(),
+                },
+              },
+              "3p": {
+                fiveHour: {
+                  usedFraction: 0.8,
+                  resetsAt: new Date(NOW_MS + 3 * HOUR_MS).toISOString(),
+                },
+              },
+            },
+          },
+        ],
+      },
+    ];
+
+    const gemini = buildForecastSeries({
+      nowMs: NOW_MS,
+      lookbackMs: 6 * HOUR_MS,
+      horizonMs: 6 * HOUR_MS,
+      windowDurationMs: FIVE_HOUR_DURATION_MS,
+      provider: "agy",
+      windowKind: "fiveHour",
+      family: "gemini",
+      historyPoints: history,
+      liveAccounts: [
+        {
+          id: "g1",
+          label: "AGY One",
+          plan: "AI Ultra",
+          usedFraction: 0.4,
+          resetsAtMs: NOW_MS + 2 * HOUR_MS,
+        },
+      ],
+    });
+
+    expect(gemini.drainRatePctPerHour).toBe(0);
+    expect(gemini.firstDepletionAtMs).toBeNull();
+    expect(gemini.historyPoints[0]?.remainingPct).toBeCloseTo(60, 1);
+    expect(gemini.nextRefill?.atMs).toBe(NOW_MS + 2 * HOUR_MS);
+    expect(gemini.forecastPoints[gemini.forecastPoints.length - 1]?.remainingPct).toBeCloseTo(
+      100,
+      1,
+    );
+  });
+
+  it("formats compact relative durations", () => {
+    expect(formatRelativeDuration(20_000)).toBe("<1m");
+    expect(formatRelativeDuration(45 * 60_000)).toBe("45m");
+    expect(formatRelativeDuration(2 * HOUR_MS + 15 * 60_000)).toBe("2h 15m");
+    expect(formatRelativeDuration(28 * HOUR_MS)).toBe("1d 4h");
+  });
+});

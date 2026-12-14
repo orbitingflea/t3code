@@ -55,6 +55,7 @@ import * as AnytaskBoard from "./fork/anytask/AnytaskBoard.ts";
 import * as BackgroundJobReactor from "./fork/backgroundJobs/BackgroundJobReactor.ts";
 import * as BackgroundJobService from "./fork/backgroundJobs/BackgroundJobService.ts";
 import * as HostMonitor from "./fork/hostMonitor/HostMonitorService.ts";
+import * as QuotaForecast from "./fork/quotaPool/QuotaForecastService.ts";
 import * as TreeChatService from "./fork/treeChat/TreeChatService.ts";
 import * as AgentScopeLive from "./process/agentScope.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
@@ -928,6 +929,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(layerPtyAdapter),
   Layer.provideMerge(AnytaskBoard.layer),
   Layer.provideMerge(HostMonitor.layer),
+  Layer.provideMerge(QuotaForecast.layer),
   Layer.provideMerge(AcpRegistrySupport.layerFromHost.pipe(Layer.provide(ProviderHostLive.layer))),
   Layer.provideMerge(
     Layer.mergeAll(

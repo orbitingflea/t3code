@@ -16,6 +16,10 @@ import {
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { AddUsageLimitSourceDialog } from "./AddUsageLimitSourceDialog";
+import {
+  QuotaPoolSettingsAction,
+  quotaPoolKindLabel,
+} from "../../fork/quotaPool/QuotaPoolSettingsAction";
 import { useSearchableSetting } from "./settingsSearch";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
@@ -44,11 +48,16 @@ export function UsageProviderSettings({
         {...searchableSetting("usage-providers")}
         headerAction={
           !readOnly ? (
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <Button size="xs" variant="outline" onClick={() => setAdding("cliproxy")}>
                 <PlusIcon className="size-3" aria-hidden />
                 <T>Add hub</T>
               </Button>
+              <QuotaPoolSettingsAction
+                environmentId={environmentId}
+                environmentLabel={environmentLabel}
+                sources={sources}
+              />
               <Button size="xs" variant="outline" onClick={() => setAdding("http")}>
                 <PlusIcon className="size-3" aria-hidden />
                 <T>Add HTTP source</T>
@@ -61,7 +70,9 @@ export function UsageProviderSettings({
           <SettingsRow title={gt`No usage sources configured.`} />
         ) : (
           entries.map(([id, source]) => {
-            const kindLabel = source.kind === "http" ? gt`HTTP quota source` : CLI_PROXY_NAME;
+            const kindLabel =
+              quotaPoolKindLabel(source.kind) ??
+              (source.kind === "http" ? gt`HTTP quota source` : CLI_PROXY_NAME);
             const label = source.label?.trim() || source.url;
             return (
               <SettingsRow
