@@ -1,5 +1,6 @@
 import type {
   ProviderDriverKind,
+  ScopedThreadRef,
   TreeChatDoneOverride,
   TreeChatNode,
   TreeChatReactionEmoji,
@@ -37,10 +38,18 @@ import {
   formatDoneToggleLabel,
   type TreeChatNodeDoneState,
 } from "./treeChatDone";
+import { partitionTreeChatMarkdown } from "./treeChatRichBlocks";
 
 // Landscape resting card geometry (~1.68:1 at 420px wide, between sqrt(2):1 and golden ratio).
 const TREE_CARD_COLLAPSED_MAX_HEIGHT = 224;
 const TREE_CARD_COLLAPSE_THRESHOLD = 256;
+// Visual (chart/diagram/image) cards compress lead prose to ~2-3 lines while leaving figures uncropped.
+const TREE_CARD_VISUAL_LEAD_MAX_HEIGHT = 70;
+const TREE_CARD_VISUAL_LEAD_THRESHOLD = 86;
+const TREE_CARD_VISUAL_TAIL_MAX_HEIGHT = 52;
+const TREE_CARD_VISUAL_TAIL_THRESHOLD = 66;
+// Long code-diff cards fold diff lines at ~5-6 lines when collapsed and expand fully on focus.
+const TREE_CARD_DIFF_COLLAPSE_THRESHOLD = 128;
 
 // field-sizing: content ignores `rows`, so callers pair this with a min-h-[Nlh] floor;
 // round(up, 6lh, 1px) avoids fractional-pixel 1px scrollbars at exactly 6 lines.
@@ -86,6 +95,8 @@ function hasNonCollapsedSelectionInside(container: HTMLElement | null): boolean 
 
 export interface TreeChatCardProps {
   readonly node: TreeChatNode;
+  readonly threadRef?: ScopedThreadRef | undefined;
+  readonly cwd?: string | undefined;
   readonly x: number;
   readonly y: number;
   readonly width: number;
@@ -436,6 +447,8 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
     }
   }, [contentSignature]);
 
+  const { richKind, segments } = partitionTreeChatMarkdown(node.text);
+
   // Measure unscaled world-space article height via shared observeResize so layout reflows cleanly
   // without shifting child cards when the anchored inline composer opens or closes.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to DOM size changes via observeResize to feed the top-down layout and detect overflow fade
@@ -452,7 +465,42 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
         onHeightChange(node.id, measuredHeight);
       }
       if (bodyEl) {
-        const nextOverflows = bodyEl.scrollHeight > TREE_CARD_COLLAPSE_THRESHOLD;
+        let nextOverflows = false;
+        if (richKind === "visual") {
+          const proseSegments = bodyEl.querySelectorAll<HTMLElement>(
+            '[data-slot="tree-chat-prose-segment"]',
+          );
+          for (const segmentEl of proseSegments) {
+            const threshold =
+              segmentEl.dataset.prosePosition === "lead"
+                ? TREE_CARD_VISUAL_LEAD_THRESHOLD
+                : TREE_CARD_VISUAL_TAIL_THRESHOLD;
+            const segOverflows = segmentEl.scrollHeight > threshold;
+            segmentEl.dataset.overflows = segOverflows ? "true" : "false";
+            if (segOverflows) nextOverflows = true;
+          }
+          const diffWraps = bodyEl.querySelectorAll<HTMLElement>(
+            '[data-slot="tree-chat-diff-wrap"]',
+          );
+          for (const diffWrap of diffWraps) {
+            if (diffWrap.scrollHeight > TREE_CARD_DIFF_COLLAPSE_THRESHOLD) {
+              nextOverflows = true;
+            }
+          }
+        } else if (richKind === "code-diff") {
+          const diffWraps = bodyEl.querySelectorAll<HTMLElement>(
+            '[data-slot="tree-chat-diff-wrap"]',
+          );
+          let diffOverflows = false;
+          for (const diffWrap of diffWraps) {
+            if (diffWrap.scrollHeight > TREE_CARD_DIFF_COLLAPSE_THRESHOLD) {
+              diffOverflows = true;
+            }
+          }
+          nextOverflows = bodyEl.scrollHeight > TREE_CARD_COLLAPSE_THRESHOLD || diffOverflows;
+        } else {
+          nextOverflows = bodyEl.scrollHeight > TREE_CARD_COLLAPSE_THRESHOLD;
+        }
         if (nextOverflows !== lastOverflowsRef.current) {
           lastOverflowsRef.current = nextOverflows;
           setOverflows(nextOverflows);
@@ -476,7 +524,7 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
     // Measure the destination once. On collapse, keep the body painted behind the shrinking clip.
     const timing = { duration: 190, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
     let hold: Animation | undefined;
-    if (before > after) {
+    if (before > after && richKind !== "visual") {
       const expanded = { height: `${bodyEl.offsetHeight + before - after}px`, maxHeight: "none" };
       hold = bodyEl.animate([expanded, expanded], timing);
     }
@@ -500,7 +548,7 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
       clip.cancel();
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- focused toggles collapsed/expanded height so we re-measure synchronously to animate clip-path
-  }, [node.id, focused, onHeightChange]);
+  }, [node.id, focused, richKind, onHeightChange]);
 
   const handleCardMouseUp = (event: ReactMouseEvent) => {
     if (event.button !== 0) return;
@@ -525,6 +573,10 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
     }
   };
 
+  const handleRichQuote = (quoteText: string) => {
+    props.onOpenComposer(node.id, { kind: "reply", quote: quoteText });
+  };
+
   const isUser = node.role === "user";
   const enteringTransform = entering
     ? spawning && props.spawnOrigin
@@ -532,6 +584,7 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
       : "translate3d(0, 0, 0)"
     : undefined;
   const clamped = !focused && overflows;
+  const clampWholeBody = clamped && richKind !== "visual";
   const dimmed =
     props.dimResolved && props.resolved && !focused && composer === null && !pickerOpen;
   const doneLabel = formatDoneToggleLabel(doneState);
@@ -542,6 +595,7 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
       data-slot="tree-chat-card"
       data-node-id={node.id}
       data-node-role={node.role}
+      data-rich-kind={richKind}
       data-focused={focused ? "true" : "false"}
       data-expanded={focused ? "true" : "false"}
       data-clamped={clamped ? "true" : "false"}
@@ -599,21 +653,105 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
             ref={bodyRef}
             data-slot="tree-chat-card-body"
             data-scrollable-y="false"
-            style={clamped ? { maxHeight: `${TREE_CARD_COLLAPSED_MAX_HEIGHT}px` } : undefined}
+            style={
+              clampWholeBody ? { maxHeight: `${TREE_CARD_COLLAPSED_MAX_HEIGHT}px` } : undefined
+            }
             className={cn(
               "relative flow-root min-h-7 min-w-0 pt-0.5 touch-none select-text",
-              clamped ? "cursor-pointer overflow-y-hidden" : "cursor-auto",
+              clampWholeBody ? "cursor-pointer overflow-y-hidden" : "cursor-auto",
             )}
           >
-            <TreeChatSpeakerAvatar
-              role={node.role}
-              unseen={props.unseen}
-              done={doneState.done}
-              assistantAvatar={props.assistantAvatar}
-            />
-            <TreeChatMarkdown text={node.text} role={node.role} />
+            {richKind === "visual" ? (
+              segments.map((segment, index) => {
+                const isFirst = index === 0;
+                if (segment.kind === "prose") {
+                  const isLead = isFirst;
+                  const maxHeight = isLead
+                    ? TREE_CARD_VISUAL_LEAD_MAX_HEIGHT
+                    : TREE_CARD_VISUAL_TAIL_MAX_HEIGHT;
+                  return (
+                    <div key={segment.key} className={cn("relative", !isFirst && "mt-2")}>
+                      <div
+                        data-slot="tree-chat-prose-segment"
+                        data-prose-position={isLead ? "lead" : "tail"}
+                        style={clamped ? { maxHeight: `${maxHeight}px` } : undefined}
+                        className={cn(
+                          "flow-root min-w-0",
+                          clamped && "cursor-pointer overflow-y-hidden",
+                        )}
+                      >
+                        {isFirst ? (
+                          <TreeChatSpeakerAvatar
+                            role={node.role}
+                            unseen={props.unseen}
+                            done={doneState.done}
+                            assistantAvatar={props.assistantAvatar}
+                          />
+                        ) : null}
+                        <TreeChatMarkdown
+                          text={segment.markdown}
+                          role={node.role}
+                          threadRef={props.threadRef}
+                          cwd={props.cwd}
+                          onQuote={handleRichQuote}
+                        />
+                      </div>
+                      <div
+                        data-slot="tree-chat-prose-fade"
+                        aria-hidden="true"
+                        className={cn(
+                          "pointer-events-none absolute inset-x-0 bottom-0 hidden h-8 bg-linear-to-t to-transparent",
+                          isUser ? "from-message via-message/80" : "from-card via-card/80",
+                        )}
+                      />
+                    </div>
+                  );
+                }
+                return (
+                  <div
+                    key={segment.key}
+                    data-slot="tree-chat-visual-segment"
+                    className={cn("min-w-0", !isFirst && "mt-1.5")}
+                  >
+                    {isFirst ? (
+                      <div className="mb-1.5 flow-root">
+                        <TreeChatSpeakerAvatar
+                          role={node.role}
+                          unseen={props.unseen}
+                          done={doneState.done}
+                          assistantAvatar={props.assistantAvatar}
+                        />
+                      </div>
+                    ) : null}
+                    <TreeChatMarkdown
+                      text={segment.markdown}
+                      role={node.role}
+                      threadRef={props.threadRef}
+                      cwd={props.cwd}
+                      onQuote={handleRichQuote}
+                    />
+                  </div>
+                );
+              })
+            ) : (
+              <>
+                <TreeChatSpeakerAvatar
+                  role={node.role}
+                  unseen={props.unseen}
+                  done={doneState.done}
+                  assistantAvatar={props.assistantAvatar}
+                />
+                <TreeChatMarkdown
+                  text={node.text}
+                  role={node.role}
+                  threadRef={props.threadRef}
+                  cwd={props.cwd}
+                  onQuote={handleRichQuote}
+                />
+              </>
+            )}
           </div>
-          {clamped ? (
+          {clampWholeBody ? (
             <div
               data-slot="tree-chat-card-fade"
               aria-hidden="true"

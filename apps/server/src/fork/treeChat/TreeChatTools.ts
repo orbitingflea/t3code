@@ -34,7 +34,8 @@ const TreeChatReplyTool = Tool.make(TREE_CHAT_REPLY_TOOL_NAME, {
     "Add an assistant card to this thread's right-panel Tree Chat canvas (root card when parentId/parentIds are omitted, or child of one or more parent cards). Call multiple times in a turn to create sibling or chained cards.",
   parameters: Schema.Struct({
     text: TrimmedNonEmptyString.check(Schema.isMaxLength(TREE_CHAT_MAX_TEXT_LENGTH)).annotate({
-      description: "Markdown text for the Tree Chat card.",
+      description:
+        "Markdown text for the Tree Chat card. Supports local images (![alt](/abs/path.png)), clickable file links, ```diff fences, ```mermaid diagrams, and interactive ```tree-chart JSON blocks (bar-chart, line-chart, grouped-bar, architecture, code-diff, metric-compare).",
     }),
     parentId: Schema.optional(
       TreeNodeId.annotate({
@@ -154,7 +155,8 @@ const TreeChatEditTool = Tool.make(TREE_CHAT_EDIT_TOOL_NAME, {
     }),
     text: Schema.optional(
       TrimmedNonEmptyString.check(Schema.isMaxLength(TREE_CHAT_MAX_TEXT_LENGTH)).annotate({
-        description: "Replacement Markdown text for the card.",
+        description:
+          "Replacement Markdown text for the card. Supports local images, clickable file links, ```diff fences, ```mermaid diagrams, and interactive ```tree-chart JSON blocks.",
       }),
     ),
     quote: Schema.optional(

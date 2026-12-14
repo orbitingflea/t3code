@@ -1,4 +1,9 @@
-import type { TreeChatDoneOverride, TreeChatReactionEmoji, TreeNodeId } from "@t3tools/contracts";
+import type {
+  ScopedThreadRef,
+  TreeChatDoneOverride,
+  TreeChatReactionEmoji,
+  TreeNodeId,
+} from "@t3tools/contracts";
 import { memo } from "react";
 
 import {
@@ -81,6 +86,8 @@ const TreeChatEdges = memo(function TreeChatEdges(props: {
 });
 
 interface TreeChatStageContentProps {
+  readonly threadRef: ScopedThreadRef;
+  readonly cwd?: string | undefined;
   readonly layout: TreeLayoutResult;
   readonly doneById: ReadonlyMap<TreeNodeId, TreeChatNodeDoneState>;
   readonly latestCompactionMs: number | null;
@@ -123,6 +130,8 @@ export const TreeChatStageContent = memo(function TreeChatStageContent(
   props: TreeChatStageContentProps,
 ) {
   const {
+    threadRef,
+    cwd,
     layout,
     doneById,
     latestCompactionMs,
@@ -170,6 +179,8 @@ export const TreeChatStageContent = memo(function TreeChatStageContent(
           <TreeChatCard
             key={placed.node.id}
             node={placed.node}
+            threadRef={threadRef}
+            cwd={cwd}
             x={placed.x}
             y={placed.y}
             width={placed.width}

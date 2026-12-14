@@ -1,6 +1,7 @@
 import type { TreeChatNode, TreeNodeId } from "@t3tools/contracts";
 
 import { getTreeChatNodeDoneState, type TreeChatNodeDoneState } from "./treeChatDone";
+import { summarizeRichFenceForPreview } from "./treeChatRichBlocks";
 import type { TreeChatCameraState } from "./treeChatViewStore";
 import type { TreeLayoutEdge, TreeLayoutNode, TreeLayoutResult } from "./treeLayout";
 
@@ -41,7 +42,10 @@ export function computeSkeletonMix(zoom: number): number {
 
 function stripMarkdownForPreview(text: string): string {
   return text
-    .replace(/```[\s\S]*?```/g, " [code] ")
+    .replace(/```([^\n`]*)\n([\s\S]*?)```/g, (_match, info: string, body: string) => {
+      const lang = info.trim().split(/\s+/)[0] ?? "";
+      return ` ${summarizeRichFenceForPreview(lang, body)} `;
+    })
     .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
     .replace(/^#{1,6}\s+/gm, "")

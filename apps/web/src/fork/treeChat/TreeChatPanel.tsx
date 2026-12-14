@@ -1,6 +1,7 @@
 import "./treeChat.css";
 
 import { useAtomValue } from "@effect/atom-react";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type {
   ScopedThreadRef,
   TreeChatDoneOverride,
@@ -37,7 +38,7 @@ import {
   brandProviderInstanceEntries,
   deriveProviderInstanceEntries,
 } from "../../providerInstances";
-import { useQuietThreadShell } from "../../state/entities";
+import { useProject, useQuietThreadShell } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import {
   isCoarsePointerDevice,
@@ -46,6 +47,13 @@ import {
   type TreeCardComposerMode,
   type TreeChatAssistantAvatarInfo,
 } from "./TreeChatCard";
+import {
+  TreeChatImageLightbox,
+  TreeChatRichInteractionContext,
+  TreeChatRichTooltip,
+  type TreeChatLightboxImage,
+  type TreeChatRichTooltipHandle,
+} from "./TreeChatImageLightbox";
 import { TreeChatSelectionToolbar, clampTreeChatQuote } from "./TreeChatSelectionToolbar";
 import { TreeChatStageContent } from "./TreeChatStage";
 import {
@@ -747,6 +755,11 @@ export function TreeChatPanel(props: {
   const result = useTreeChatSnapshot(threadRef, enabled);
   const [seenState, setSeenState] = useTreeChatSeenState(threadRef.environmentId);
   const assistantAvatar = useThreadAssistantAvatar(threadRef);
+  const threadShell = useQuietThreadShell(threadRef);
+  const threadProject = useProject(
+    threadShell ? scopeProjectRef(threadRef.environmentId, threadShell.projectId) : null,
+  );
+  const cwd = threadShell?.worktreePath ?? threadProject?.workspaceRoot ?? undefined;
   const resolvedTheme = useRenderedAppearance();
 
   const threadScopeKey = `${threadRef.environmentId}:${threadRef.threadId}`;
@@ -760,6 +773,7 @@ export function TreeChatPanel(props: {
   const panOverlayRef = useRef<HTMLDivElement | null>(null);
   const focusSinkRef = useRef<HTMLDivElement | null>(null);
   const rootTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const richTooltipRef = useRef<TreeChatRichTooltipHandle | null>(null);
   const panRef = useRef<ActivePan | null>(null);
   const pointersRef = useRef<Map<number, { readonly x: number; readonly y: number }>>(new Map());
   const pinchRef = useRef<ActivePinch | null>(null);
@@ -808,6 +822,7 @@ export function TreeChatPanel(props: {
     readonly kind: "card" | "composer";
   } | null>(null);
   const [hoveredZoomPreview, setHoveredZoomPreview] = useState<ZoomHoverPreview | null>(null);
+  const [lightboxImage, setLightboxImage] = useState<TreeChatLightboxImage | null>(null);
   const [sessionUnseenIds, setSessionUnseenIds] = useState<ReadonlySet<TreeNodeId>>(
     () => new Set(),
   );
@@ -836,6 +851,7 @@ export function TreeChatPanel(props: {
     setPendingUserFocusId(null);
     setPendingReveal(null);
     setHoveredZoomPreview(null);
+    setLightboxImage(null);
     setSessionUnseenIds(new Set());
     setOffscreenUnseenIds(new Set());
     setKnownNodes(EMPTY_KNOWN_NODES);
@@ -1122,6 +1138,34 @@ export function TreeChatPanel(props: {
     });
   };
 
+  const handleShowRichTooltip = useStableCallback(
+    (text: string, clientX: number, clientY: number) => {
+      if (
+        !visible ||
+        panRef.current?.moved === true ||
+        pinchRef.current !== null ||
+        wheelCommitTimerRef.current !== null
+      ) {
+        return;
+      }
+      richTooltipRef.current?.show(text, clientX, clientY);
+    },
+  );
+  const handleHideRichTooltip = useStableCallback(() => {
+    richTooltipRef.current?.hide();
+  });
+  const handlePreviewImage = useStableCallback((image: TreeChatLightboxImage) => {
+    richTooltipRef.current?.hide();
+    setLightboxImage(image);
+  });
+  const handleCloseLightbox = useStableCallback(() => {
+    setLightboxImage(null);
+  });
+
+  if (!visible && lightboxImage !== null) {
+    setLightboxImage(null);
+  }
+
   const stableHandleHeightChange = useStableCallback(handleHeightChange);
   const stableHandleFocusNode = useStableCallback(handleFocusNode);
   const stableHandleOpenComposer = useStableCallback(handleOpenComposer);
@@ -1145,6 +1189,7 @@ export function TreeChatPanel(props: {
     anchorAppliedRef.current = false;
     lastEmptyTapRef.current = null;
     hoveredZoomNodeIdRef.current = null;
+    richTooltipRef.current?.hide();
     pointersRef.current.clear();
     resetForThreadSwitch();
     const timerId = wheelCommitTimerRef.current;
@@ -1368,6 +1413,7 @@ export function TreeChatPanel(props: {
   useEffect(() => {
     if (!visible) {
       spaceHeldRef.current = false;
+      richTooltipRef.current?.hide();
       syncPanOverlayDom(
         viewportRef.current,
         panOverlayRef.current,
@@ -1545,6 +1591,7 @@ export function TreeChatPanel(props: {
 
       const wasWheelActive = wheelCommitTimerRef.current !== null;
       clearCardAnchor();
+      richTooltipRef.current?.hide();
       if (hoveredZoomNodeIdRef.current !== null) {
         hoveredZoomNodeIdRef.current = null;
         setHoveredZoomPreview(null);
@@ -2277,6 +2324,7 @@ export function TreeChatPanel(props: {
       lastEmptyTapRef.current = null;
       clearCardAnchor();
       clearZoomHover();
+      richTooltipRef.current?.hide();
       if (wheelCommitTimerRef.current !== null) {
         window.clearTimeout(wheelCommitTimerRef.current);
         wheelCommitTimerRef.current = null;
@@ -2485,30 +2533,40 @@ export function TreeChatPanel(props: {
       : false;
 
   const stageContent = (
-    <TreeChatStageContent
-      layout={layout}
-      doneById={doneById}
-      latestCompactionMs={latestCompactionMs}
-      focusedNodeId={focusedNodeId}
-      hideResolved={hideResolved}
-      spawnOrigins={knownNodes.spawnOrigins}
-      sessionUnseenIds={sessionUnseenIds}
-      persistentUnseenIds={persistentUnseenIds}
-      pinnedUnreadIds={pinnedUnreadIds}
-      composerByNodeId={composerByNodeId}
-      draftByNodeId={draftByNodeId}
-      assistantAvatar={assistantAvatar}
-      onFocus={stableHandleFocusNode}
-      onOpenComposer={stableHandleOpenComposer}
-      onClearQuote={stableHandleClearQuote}
-      onDraftChange={stableHandleDraftChange}
-      onCloseComposer={stableHandleCloseComposer}
-      onSubmitReply={stableHandleSubmitNode}
-      onSubmitEdit={stableHandleSubmitEdit}
-      onToggleReaction={stableHandleToggleReaction}
-      onToggleDone={stableHandleToggleDone}
-      onHeightChange={stableHandleHeightChange}
-    />
+    <TreeChatRichInteractionContext
+      value={{
+        onShowTooltip: handleShowRichTooltip,
+        onHideTooltip: handleHideRichTooltip,
+        onPreviewImage: handlePreviewImage,
+      }}
+    >
+      <TreeChatStageContent
+        threadRef={threadRef}
+        cwd={cwd}
+        layout={layout}
+        doneById={doneById}
+        latestCompactionMs={latestCompactionMs}
+        focusedNodeId={focusedNodeId}
+        hideResolved={hideResolved}
+        spawnOrigins={knownNodes.spawnOrigins}
+        sessionUnseenIds={sessionUnseenIds}
+        persistentUnseenIds={persistentUnseenIds}
+        pinnedUnreadIds={pinnedUnreadIds}
+        composerByNodeId={composerByNodeId}
+        draftByNodeId={draftByNodeId}
+        assistantAvatar={assistantAvatar}
+        onFocus={stableHandleFocusNode}
+        onOpenComposer={stableHandleOpenComposer}
+        onClearQuote={stableHandleClearQuote}
+        onDraftChange={stableHandleDraftChange}
+        onCloseComposer={stableHandleCloseComposer}
+        onSubmitReply={stableHandleSubmitNode}
+        onSubmitEdit={stableHandleSubmitEdit}
+        onToggleReaction={stableHandleToggleReaction}
+        onToggleDone={stableHandleToggleDone}
+        onHeightChange={stableHandleHeightChange}
+      />
+    </TreeChatRichInteractionContext>
   );
 
   return (
@@ -2550,7 +2608,10 @@ export function TreeChatPanel(props: {
       onPointerUp={handleCanvasPointerEnd}
       onPointerCancel={handleCanvasPointerEnd}
       onLostPointerCapture={handleCanvasPointerEnd}
-      onPointerLeave={clearZoomHover}
+      onPointerLeave={() => {
+        clearZoomHover();
+        richTooltipRef.current?.hide();
+      }}
     >
       <div
         ref={focusSinkRef}
@@ -2821,6 +2882,8 @@ export function TreeChatPanel(props: {
           ) : null}
         </>
       )}
+      <TreeChatRichTooltip ref={richTooltipRef} />
+      <TreeChatImageLightbox image={visible ? lightboxImage : null} onClose={handleCloseLightbox} />
     </div>
   );
 }
