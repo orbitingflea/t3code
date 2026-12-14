@@ -15,7 +15,7 @@ import {
 } from "./auth.ts";
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
-import { TREE_CHAT_WS_METHODS } from "./fork/treeChat.ts";
+import { TREE_CHAT_GUARDED_RPC_SCOPES } from "./fork/treeChat.ts";
 import { WS_METHODS } from "./rpc.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
@@ -114,10 +114,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.threadHandoffAdopt]: AuthOrchestrationOperateScope,
   // Send stores and sends a report from a thread's turn: the bar of running that thread.
   [WS_METHODS.agentFeedbackAnswerRequest]: AuthOrchestrationOperateScope,
-  [TREE_CHAT_WS_METHODS.postUserNode]: AuthOrchestrationOperateScope,
-  [TREE_CHAT_WS_METHODS.editUserNode]: AuthOrchestrationOperateScope,
-  [TREE_CHAT_WS_METHODS.setReaction]: AuthOrchestrationOperateScope,
-  [TREE_CHAT_WS_METHODS.setDoneOverride]: AuthOrchestrationOperateScope,
+  ...TREE_CHAT_GUARDED_RPC_SCOPES,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 

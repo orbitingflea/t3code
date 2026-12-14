@@ -103,14 +103,7 @@ import {
 } from "./acpRegistry.ts";
 import { ExternalLauncherError, LaunchEditorInput } from "./editor.ts";
 import { WsAnytaskGetBoardRpc, WsAnytaskReadTaskRpc } from "./fork/anytaskDashboard.ts";
-import {
-  WsTreeChatEditUserNodeRpc,
-  WsTreeChatGetTreeRpc,
-  WsTreeChatPostUserNodeRpc,
-  WsTreeChatSetDoneOverrideRpc,
-  WsTreeChatSetReactionRpc,
-  WsTreeChatSubscribeRpc,
-} from "./fork/treeChat.ts";
+import { WS_TREE_CHAT_RPCS } from "./fork/treeChat.ts";
 import { WsHostMonitorGetSnapshotRpc } from "./fork/hostMonitor.ts";
 import { WsQuotaForecastGetHistoryRpc } from "./fork/quotaForecast.ts";
 import {
@@ -2967,12 +2960,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsSubscribeDeviceStateRpc,
   WsAnytaskGetBoardRpc,
   WsAnytaskReadTaskRpc,
-  WsTreeChatGetTreeRpc,
-  WsTreeChatPostUserNodeRpc,
-  WsTreeChatEditUserNodeRpc,
-  WsTreeChatSetReactionRpc,
-  WsTreeChatSetDoneOverrideRpc,
-  WsTreeChatSubscribeRpc,
+  ...WS_TREE_CHAT_RPCS,
   WsHostMonitorGetSnapshotRpc,
   WsQuotaForecastGetHistoryRpc,
   WsSubscribeServerConfigRpc,

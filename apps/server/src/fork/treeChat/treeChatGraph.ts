@@ -5,6 +5,7 @@ export interface TreeChatGraphNode {
   readonly parents: ReadonlyArray<TreeNodeId>;
   readonly editedFromId: TreeNodeId | null;
   readonly seq: number;
+  readonly consolidatedById?: TreeNodeId | null | undefined;
 }
 
 export interface TreeChatGraphError {
@@ -257,6 +258,7 @@ export function planTreeChatDeletion(input: {
 
   if (input.cascade) {
     const childrenByParent = new Map<TreeNodeId, Array<TreeNodeId>>();
+    const hiddenBySummary = new Map<TreeNodeId, Array<TreeNodeId>>();
     const remainingParents = new Map<TreeNodeId, number>();
     for (const node of sortedNodes) {
       const validParents = parentsById.get(node.id) ?? [];
@@ -266,6 +268,11 @@ export function planTreeChatDeletion(input: {
         children.push(node.id);
         childrenByParent.set(parentId, children);
       }
+      if (node.consolidatedById) {
+        const hidden = hiddenBySummary.get(node.consolidatedById) ?? [];
+        hidden.push(node.id);
+        hiddenBySummary.set(node.consolidatedById, hidden);
+      }
     }
 
     const queue: Array<TreeNodeId> = [...dedupedTargetIds];
@@ -273,6 +280,11 @@ export function planTreeChatDeletion(input: {
     while (head < queue.length) {
       const current = queue[head]!;
       head += 1;
+      for (const hiddenId of hiddenBySummary.get(current) ?? []) {
+        if (deletedSet.has(hiddenId)) continue;
+        deletedSet.add(hiddenId);
+        queue.push(hiddenId);
+      }
       for (const childId of childrenByParent.get(current) ?? []) {
         if (deletedSet.has(childId)) continue;
         const nextCount = (remainingParents.get(childId) ?? 0) - 1;

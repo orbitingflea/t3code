@@ -1,4 +1,10 @@
-import { ThreadId, TreeNodeId, type TreeChatNode } from "@t3tools/contracts";
+import {
+  buildOrderedTreeChatTopology,
+  projectVisibleTreeChatNodes,
+  ThreadId,
+  TreeNodeId,
+  type TreeChatNode,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { computeTreeLayout, TREE_CARD_WIDTH, TREE_VERTICAL_GAP } from "./treeLayout";
@@ -303,5 +309,39 @@ describe("computeTreeLayout", () => {
       merge: 180,
     });
     assertNoOverlaps(layout);
+  });
+
+  it("hides consolidated source cards, preserves original left-to-right slot, and matches ordered topology", () => {
+    const summaryId = TreeNodeId.make("summary-left");
+    const leftId = TreeNodeId.make("left");
+    const leftChildId = TreeNodeId.make("left-child");
+    const nodes: ReadonlyArray<TreeChatNode> = [
+      makeNode("root", 1),
+      { ...makeNode("left", 2, { parents: ["root"] }), consolidatedById: summaryId },
+      { ...makeNode("left-child", 3, { parents: ["left"] }), consolidatedById: summaryId },
+      makeNode("right", 4, { parents: ["root"] }),
+      {
+        ...makeNode("summary-left", 10, { parents: ["root"] }),
+        consolidatedFromIds: [leftId, leftChildId],
+      },
+    ];
+
+    const layout = computeTreeLayout(nodes);
+    assertNoOverlaps(layout);
+    expect(layout.nodeById.has(leftId)).toBe(false);
+    expect(layout.nodeById.has(leftChildId)).toBe(false);
+
+    const summary = layout.nodeById.get(summaryId)!;
+    const right = layout.nodeById.get(TreeNodeId.make("right"))!;
+    // Even though summary has seq=10 > right.seq=4, it stays in left's original slot to the left of right.
+    expect(summary.x).toBeLessThan(right.x);
+
+    const visible = projectVisibleTreeChatNodes(nodes);
+    const topology = buildOrderedTreeChatTopology(visible.nodes, visible.orderSeqById);
+    const rootBranch = topology.roots[0]!;
+    expect(rootBranch.children.map((child) => child.node.id)).toEqual([
+      summaryId,
+      TreeNodeId.make("right"),
+    ]);
   });
 });

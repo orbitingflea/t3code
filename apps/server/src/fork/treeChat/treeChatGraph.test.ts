@@ -15,12 +15,14 @@ function node(
   seq: number,
   parents: ReadonlyArray<string> = [],
   editedFromId: string | null = null,
+  consolidatedById: string | null = null,
 ): TreeChatGraphNode {
   return {
     id: id(nodeId),
     seq,
     parents: parents.map(id),
     editedFromId: editedFromId === null ? null : id(editedFromId),
+    consolidatedById: consolidatedById === null ? null : id(consolidatedById),
   };
 }
 
@@ -267,5 +269,32 @@ describe("planTreeChatDeletion", () => {
         nodes: graph,
       }),
     ).toMatchObject({ ok: false, error: { code: "not_found" } });
+  });
+
+  it("cascades consolidated hidden sources transitively and rewires surviving shared merges", () => {
+    const graph = [
+      node("root", 1),
+      node("left", 2, ["root"], null, "cons"),
+      node("leftLeaf", 3, ["left"], null, "cons"),
+      node("right", 4, ["root"]),
+      node("cons", 5, ["root"]),
+      node("exclusiveAfterHidden", 6, ["leftLeaf"]),
+      node("sharedMerge", 7, ["leftLeaf", "right"], "left"),
+    ];
+
+    expect(
+      planTreeChatDeletion({
+        threadId,
+        targetIds: [id("cons")],
+        cascade: true,
+        nodes: graph,
+      }),
+    ).toEqual({
+      ok: true,
+      value: {
+        deletedIds: [id("left"), id("leftLeaf"), id("cons"), id("exclusiveAfterHidden")],
+        rewiredNodes: [{ id: id("sharedMerge"), parents: [id("right")], editedFromId: null }],
+      },
+    });
   });
 });
