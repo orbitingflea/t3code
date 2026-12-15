@@ -21,12 +21,12 @@ import * as Path from "effect/Path";
 import * as TestConsole from "effect/testing/TestConsole";
 import { vi } from "vite-plus/test";
 
-import * as McpBridge from "../../mcp/AcpMcpStdioBridge.ts";
+import type { McpToolSession } from "../../mcp/AcpMcpStdioBridge.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
 } from "../../serverRuntimeState.ts";
-import { threadCommand } from "../../cli/thread.ts";
+import { threadCommand, ThreadToolSessionConnector } from "../../cli/thread.ts";
 import type { ThreadShowViewJsonOutput } from "./threadShowCli.ts";
 
 vi.mock("../../auth/EnvironmentAuth.ts", async (importOriginal) => {
@@ -103,13 +103,16 @@ const makeItem = (
   itemId: TurnItemId.make(overrides.itemId),
 });
 
-const runShow = (baseDir: string, argv: ReadonlyArray<string>) =>
+const runShow = (baseDir: string, argv: ReadonlyArray<string>, call: McpToolSession["call"]) =>
   Effect.gen(function* () {
     const run = Command.runWith(threadCommand, { version: "0.0.0" });
     yield* run(["show", "--base-dir", baseDir, ...argv]);
     const lines = yield* TestConsole.logLines;
     return lines.map(String);
-  }).pipe(Effect.provide(TestConsole.layer));
+  }).pipe(
+    Effect.provide(TestConsole.layer),
+    Effect.provideService(ThreadToolSessionConnector, () => Effect.succeed({ call })),
+  );
 
 const setupServerDir = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -168,66 +171,61 @@ it.effect(
       ];
 
       const calls: Array<Record<string, unknown>> = [];
-      using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
-        Effect.succeed({
-          call: (_tool, rawArgs) => {
-            const args = rawArgs as Record<string, unknown>;
-            calls.push(args);
-            if (args.itemId === "item-1") {
-              const offset = Number(args.textOffset ?? 0);
-              return Effect.succeed({
-                structuredContent: {
-                  thread: threadDetail(allItems.length),
-                  recentRuns: [],
-                  items: [
-                    makeItem({
-                      position: 1,
-                      itemId: "item-1",
-                      type: "dynamic_tool",
-                      kind: "tool_call",
-                      toolName: "delegate_task",
-                      proxyName: "tool_call",
-                      callId: "call-1",
-                      isError: false,
-                      output: null,
-                      text: fullTraceToolText.slice(offset),
-                      textTruncated: false,
-                      nextTextOffset: null,
-                    }),
-                  ],
-                  nextPosition: 1,
-                  hasMore: false,
-                  earlierPosition: null,
-                },
-              });
-            }
-            const view = args.view ?? "messages";
-            const filtered =
-              view === "messages"
-                ? allItems.filter(
-                    (item) => item.type === "user_message" || item.type === "assistant_message",
-                  )
-                : allItems;
-            const after = typeof args.afterPosition === "number" ? args.afterPosition : -1;
-            const pageSize = view === "trace" ? 2 : Number(args.limit ?? 10);
-            const matching = filtered.filter((item) => item.position > after);
-            const page = matching.slice(0, pageSize);
-            return Effect.succeed({
-              structuredContent: {
-                thread: threadDetail(allItems.length),
-                recentRuns: [],
-                items: page,
-                nextPosition: page.at(-1)?.position ?? null,
-                hasMore: matching.length > page.length,
-                earlierPosition: null,
-              },
-            });
+      const call: McpToolSession["call"] = (_tool, rawArgs) => {
+        const args = rawArgs as Record<string, unknown>;
+        calls.push(args);
+        if (args.itemId === "item-1") {
+          const offset = Number(args.textOffset ?? 0);
+          return Effect.succeed({
+            structuredContent: {
+              thread: threadDetail(allItems.length),
+              recentRuns: [],
+              items: [
+                makeItem({
+                  position: 1,
+                  itemId: "item-1",
+                  type: "dynamic_tool",
+                  kind: "tool_call",
+                  toolName: "delegate_task",
+                  proxyName: "tool_call",
+                  callId: "call-1",
+                  isError: false,
+                  output: null,
+                  text: fullTraceToolText.slice(offset),
+                  textTruncated: false,
+                  nextTextOffset: null,
+                }),
+              ],
+              nextPosition: 1,
+              hasMore: false,
+              earlierPosition: null,
+            },
+          });
+        }
+        const view = args.view ?? "messages";
+        const filtered =
+          view === "messages"
+            ? allItems.filter(
+                (item) => item.type === "user_message" || item.type === "assistant_message",
+              )
+            : allItems;
+        const after = typeof args.afterPosition === "number" ? args.afterPosition : -1;
+        const pageSize = view === "trace" ? 2 : Number(args.limit ?? 10);
+        const matching = filtered.filter((item) => item.position > after);
+        const page = matching.slice(0, pageSize);
+        return Effect.succeed({
+          structuredContent: {
+            thread: threadDetail(allItems.length),
+            recentRuns: [],
+            items: page,
+            nextPosition: page.at(-1)?.position ?? null,
+            hasMore: matching.length > page.length,
+            earlierPosition: null,
           },
-          close: Effect.void,
-        }),
-      );
+        });
+      };
 
-      const defaultLines = yield* runShow(baseDir, ["--json", threadId]);
+      const defaultLines = yield* runShow(baseDir, ["--json", threadId], call);
       const defaultParsed = JSON.parse(defaultLines.at(-1) ?? "{}") as Record<string, unknown>;
       assert.isUndefined(defaultParsed.view);
       assert.isUndefined(defaultParsed.items);
@@ -236,7 +234,11 @@ it.effect(
         { role: "assistant", runId, text: "Final reply" },
       ]);
 
-      const traceLines = yield* runShow(baseDir, ["--view", "trace", "--all", "--json", threadId]);
+      const traceLines = yield* runShow(
+        baseDir,
+        ["--view", "trace", "--all", "--json", threadId],
+        call,
+      );
       const traceParsed = JSON.parse(traceLines.at(-1) ?? "{}") as ThreadShowViewJsonOutput;
       assert.strictEqual(traceParsed.view, "trace");
       assert.lengthOf(traceParsed.items, 3);
@@ -304,44 +306,40 @@ it.effect(
       ];
 
       const seenEnvs: Array<unknown> = [];
-      using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
-        Effect.succeed({
-          call: (_tool, rawArgs) => {
-            const args = rawArgs as Record<string, unknown>;
-            seenEnvs.push(args.environmentId);
-            const before =
-              typeof args.beforePosition === "number"
-                ? args.beforePosition
-                : Number.POSITIVE_INFINITY;
-            const matching = activityItems.filter((item) => item.position < before);
-            const page = matching.slice(-1);
-            const earlierPosition =
-              matching.length > page.length ? (page[0]?.position ?? null) : null;
-            return Effect.succeed({
-              structuredContent: {
-                thread: threadDetail(activityItems.length),
-                recentRuns: [],
-                items: page,
-                nextPosition: page.at(-1)?.position ?? null,
-                hasMore: false,
-                earlierPosition,
-              },
-            });
+      const call: McpToolSession["call"] = (_tool, rawArgs) => {
+        const args = rawArgs as Record<string, unknown>;
+        seenEnvs.push(args.environmentId);
+        const before =
+          typeof args.beforePosition === "number" ? args.beforePosition : Number.POSITIVE_INFINITY;
+        const matching = activityItems.filter((item) => item.position < before);
+        const page = matching.slice(-1);
+        const earlierPosition = matching.length > page.length ? (page[0]?.position ?? null) : null;
+        return Effect.succeed({
+          structuredContent: {
+            thread: threadDetail(activityItems.length),
+            recentRuns: [],
+            items: page,
+            nextPosition: page.at(-1)?.position ?? null,
+            hasMore: false,
+            earlierPosition,
           },
-          close: Effect.void,
-        }),
-      );
+        });
+      };
 
-      const lines = yield* runShow(baseDir, [
-        "--view",
-        "activity",
-        "--environment",
-        "env-remote",
-        "--messages",
-        "2",
-        "--json",
-        threadId,
-      ]);
+      const lines = yield* runShow(
+        baseDir,
+        [
+          "--view",
+          "activity",
+          "--environment",
+          "env-remote",
+          "--messages",
+          "2",
+          "--json",
+          threadId,
+        ],
+        call,
+      );
       const parsed = JSON.parse(lines.at(-1) ?? "{}") as ThreadShowViewJsonOutput;
       assert.strictEqual(parsed.view, "activity");
       assert.deepStrictEqual(seenEnvs, ["env-remote", "env-remote"]);

@@ -569,9 +569,9 @@ describe("HostMonitorPage", () => {
       const firstMenu = document.querySelector('[data-context-menu="true"]');
       expect(firstMenu).not.toBeNull();
 
-      await act(() => vi.advanceTimersByTime(50));
+      await act(() => vi.advanceTimersByTimeAsync(50));
       openRowContextMenu("claude");
-      await act(() => vi.advanceTimersByTime(50));
+      await act(() => vi.advanceTimersByTimeAsync(50));
       const replacementMenu = document.querySelector('[data-context-menu="true"]');
       expect(replacementMenu).not.toBeNull();
       expect(replacementMenu).not.toBe(firstMenu);

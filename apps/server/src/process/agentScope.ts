@@ -1,6 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- unit names and RAM size come from the host.
 import * as NodeCrypto from "node:crypto";
-import * as NodeOS from "node:os";
 
 import {
   type AgentControlGroups,
@@ -319,11 +318,11 @@ export const make = Effect.gen(function* () {
           properties: AGENTS_PARENT_PROPERTIES,
         }),
       );
-      const initialTotal = NodeOS.totalmem();
+      const initialTotal = totalMemoryBytes();
       const initialScopeMemoryMax = memoryPolicy.scopeMemoryMax(initialTotal);
       yield* Effect.logInfo("Agent scopes are on", {
         slice: AGENT_SLICE,
-        ...agentSliceMemoryLimits(initialTotal, yield* readHasSwap),
+        ...sliceLimits(initialTotal, yield* readHasSwap),
         ...(initialScopeMemoryMax === undefined ? {} : { scopeMemoryMax: initialScopeMemoryMax }),
         oomPolicy: supportsOomPolicy,
       });
@@ -333,7 +332,7 @@ export const make = Effect.gen(function* () {
         runtimeDir,
         supportsOomPolicy,
         applyMemoryLimits,
-        scopeMemoryProperties: () => memoryPolicy.scopeProperties(NodeOS.totalmem()),
+        scopeMemoryProperties: () => memoryPolicy.scopeProperties(totalMemoryBytes()),
       };
     }),
   );

@@ -97,7 +97,7 @@ it.layer(NodeServices.layer)("AntigravityChildWork CLI state container", (it) =>
             rootSessionId: ROOT,
             toolCallIds: ["call_cli"],
           }),
-        ).toEqual(["call_cli"]);
+        ).toEqual({ atWork: ["call_cli"], ended: [], parked: [] });
         expect(yield* readAntigravityPendingReply({ state: cliState, sessionId: ROOT })).toBe(true);
         expect(yield* readAntigravityExecutedModel({ state: cliState, sessionId: ROOT })).toBe(
           "gemini-3.5-pro",

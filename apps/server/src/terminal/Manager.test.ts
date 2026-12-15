@@ -550,6 +550,7 @@ it.layer(
         const { manager, ptyAdapter, baseDir } = yield* createManager();
         const cleanupQueued = yield* Deferred.make<Fiber.Fiber<void>>();
         let creations = 0;
+
         const layerGitOnly = Layer.effect(
           GitWorkflowService.GitWorkflowService,
           Effect.map(GitWorkflowService.GitWorkflowService, (gitWorkflow) =>

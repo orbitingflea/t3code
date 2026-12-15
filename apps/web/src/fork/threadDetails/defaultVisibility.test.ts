@@ -34,6 +34,7 @@ describe("fork thread details default visibility", () => {
       tasks: false,
       usage: false,
       context: false,
+      workspace: true,
       machineLoad: true,
     });
     expect(isDefaultThreadDetailsVisibility(defaults)).toBe(true);
