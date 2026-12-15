@@ -227,18 +227,6 @@ function chatReplyDispatchFailure(
   return dispatchFailure(error);
 }
 
-export const refuseSendToUserInChatThread = Effect.fn(
-  "ChatReplyTools.refuseSendToUserInChatThread",
-)(function* () {
-  const scope = yield* McpInvocationContext.McpInvocationContext;
-  if (scope.thread !== undefined && scope.chatThread === true) {
-    return yield* new OrchestratorMcpFailure({
-      code: "invalid_request",
-      message: "Use `chat_reply` in Chat threads instead of `send_to_user`.",
-    });
-  }
-});
-
 const resolveActiveChatRun = Effect.fn("ChatReplyTools.resolveActiveChatRun")(function* (
   operation: string,
 ) {

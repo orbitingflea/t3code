@@ -57,6 +57,7 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
+import { resolveAgentTopLevelThreadChat } from "../../../fork/chatMode/ChatMcpAccess.ts";
 import * as SpawnGroup from "../../spawnGroup.ts";
 import {
   loadCaller,
@@ -635,7 +636,7 @@ const launchesThread = McpToolAccess.startsThreads(
         modelSelection,
         runtimeMode: startedRuntimeMode,
         interactionMode,
-        ...(input.chat === undefined ? {} : { chat: input.chat }),
+        ...resolveAgentTopLevelThreadChat(input),
         ...(input.hidden === undefined ? {} : { hidden: input.hidden }),
         // A worker gets its caller's tools as they are now; later changes stay with the caller.
         ...(caller?.toolOverrides === undefined ? {} : { toolOverrides: caller.toolOverrides }),

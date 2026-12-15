@@ -1,5 +1,6 @@
 import {
   CHAT_THREAD_TAG,
+  EnvironmentId,
   type OrchestrationV2AppThread,
   ProviderInstanceId,
   ProviderSessionId,
@@ -32,6 +33,7 @@ const makeThread = (input: {
   readonly id: ThreadId;
   readonly tags?: ReadonlyArray<string>;
   readonly relationshipToParent?: "subagent" | null;
+  readonly delegatedFrom?: OrchestrationV2AppThread["delegatedFrom"];
 }): OrchestrationV2AppThread =>
   ({
     id: input.id,
@@ -39,6 +41,7 @@ const makeThread = (input: {
     lineage: {
       relationshipToParent: input.relationshipToParent ?? null,
     },
+    ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
   }) as unknown as OrchestrationV2AppThread;
 
 const attachTarget = {
@@ -68,6 +71,17 @@ it.effect("forwards subagent and chatThread attributes from projectionStore.getT
           relationshipToParent: "subagent",
         }),
       ],
+      [
+        ThreadId.make("thread:remote-subagent"),
+        makeThread({
+          id: ThreadId.make("thread:remote-subagent"),
+          delegatedFrom: {
+            environmentId: EnvironmentId.make("env-remote"),
+            threadId: ThreadId.make("thread:remote-parent"),
+            title: "Remote parent",
+          },
+        }),
+      ],
     ]);
     const seen: Array<{ readonly threadId: ThreadId; readonly chatMcp: ChatMcpAttrs | undefined }> =
       [];
@@ -95,6 +109,10 @@ it.effect("forwards subagent and chatThread attributes from projectionStore.getT
       threadId: ThreadId.make("thread:classic"),
     });
     yield* preparer.prepareForOpen({ ...openTarget, threadId: ThreadId.make("thread:subagent") });
+    yield* preparer.prepareForOpen({
+      ...openTarget,
+      threadId: ThreadId.make("thread:remote-subagent"),
+    });
 
     assert.deepEqual(seen, [
       {
@@ -107,6 +125,10 @@ it.effect("forwards subagent and chatThread attributes from projectionStore.getT
       },
       {
         threadId: ThreadId.make("thread:subagent"),
+        chatMcp: { subagent: true, chatThread: false },
+      },
+      {
+        threadId: ThreadId.make("thread:remote-subagent"),
         chatMcp: { subagent: true, chatThread: false },
       },
     ]);

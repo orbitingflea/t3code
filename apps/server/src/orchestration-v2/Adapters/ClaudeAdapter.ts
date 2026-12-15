@@ -2960,6 +2960,7 @@ export function makeClaudeQueryOptions(input: {
   /** The thread's other folders: listed in the system prompt and granted as directories. */
   readonly workspace?: ProviderAdapter.ProviderAdapterRuntimePolicy["workspace"];
   readonly chatMode?: boolean;
+  readonly delegated?: boolean;
   readonly attachmentsDir?: string;
   readonly settings?: ClaudeSettings;
   readonly promptSuggestions?: boolean;
@@ -3157,7 +3158,9 @@ export function makeClaudeQueryOptions(input: {
             ? ""
             : t3OrchestrationInstructions(CLAUDE_PROVIDER) +
               CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
-              (input.chatMode === true ? "" : CLAUDE_SEND_TO_USER_INSTRUCTIONS) +
+              (input.chatMode === true || input.delegated === true
+                ? ""
+                : CLAUDE_SEND_TO_USER_INSTRUCTIONS) +
               (browserInstructions ? `\n${CLAUDE_BROWSER_INSTRUCTIONS}\n` : "") +
               (deviceInstructions
                 ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
@@ -15834,6 +15837,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? {}
               : { workspace: turnInput.runtimePolicy.workspace }),
             ...(turnInput.runtimePolicy.chatMode === true ? { chatMode: true } : {}),
+            ...(isDelegatedAppThread(turnInput.appThread) ? { delegated: true } : {}),
             attachmentsDir,
             settings: adapterOptions.settings,
             // Delegated threads have no one typing, so they never ask for suggestions.
