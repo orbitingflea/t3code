@@ -7,6 +7,7 @@ import {
   AnytaskSnapshot,
   AnytaskTaskId,
   AnytaskTaskReadResult,
+  rollupAnytaskThreadStatuses,
 } from "./anytaskDashboard.ts";
 
 describe("anytaskDashboard contracts", () => {
@@ -40,11 +41,13 @@ describe("anytaskDashboard contracts", () => {
         },
       ],
       totalDoneCount: 12,
+      threadRollup: { "thread-1": "in_progress" },
       message: null,
     });
     expect(snapshot.tasks).toHaveLength(1);
     expect(snapshot.tasks[0]?.overview).toBe("Adds the Taskboard tab so agents see host tasks.");
     expect(snapshot.totalDoneCount).toBe(12);
+    expect(snapshot.threadRollup).toEqual({ "thread-1": "in_progress" });
 
     const legacyServerSnapshot = decodeSnapshot({
       status: "ready",
@@ -66,6 +69,7 @@ describe("anytaskDashboard contracts", () => {
       message: null,
     });
     expect(legacyServerSnapshot.tasks[0]?.overview).toBeNull();
+    expect(legacyServerSnapshot.threadRollup).toBeNull();
 
     const activeOnlyFallback = decodeSnapshot({
       status: "ready",
@@ -94,6 +98,33 @@ describe("anytaskDashboard contracts", () => {
     expect(ANYTASK_WS_METHODS).toEqual({
       getBoard: "fork.anytask.getBoard",
       readTask: "fork.anytask.readTask",
+    });
+  });
+
+  it("rolls up bound thread statuses in blocked > in_progress > todo > done order", () => {
+    const rollup = rollupAnytaskThreadStatuses([
+      { state: "done", threadKey: "thread-blocked" },
+      { state: "in_progress", threadKey: "thread-blocked" },
+      { state: "blocked", threadKey: "thread-blocked" },
+      { state: "todo", threadKey: "thread-blocked" },
+      { state: "done", threadKey: "thread-progress" },
+      { state: "in_progress", threadKey: "thread-progress" },
+      { state: "todo", threadKey: "thread-progress" },
+      { state: "done", threadKey: "thread-todo-and-done" },
+      { state: "todo", threadKey: "thread-todo-and-done" },
+      { state: "done", threadKey: "thread-done" },
+      { state: "done", threadKey: "thread-done" },
+      { state: "blocked", threadKey: null },
+      { state: "in_progress", threadKey: "" },
+      { state: "done", threadKey: "toString" },
+    ]);
+
+    expect(rollup).toEqual({
+      "thread-blocked": "blocked",
+      "thread-done": "done",
+      "thread-progress": "in_progress",
+      "thread-todo-and-done": "todo",
+      toString: "done",
     });
   });
 });

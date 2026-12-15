@@ -7,6 +7,38 @@ import { EnvironmentAuthorizationError } from "../auth.ts";
 export const AnytaskState = Schema.Literals(["todo", "in_progress", "blocked", "done"]);
 export type AnytaskState = typeof AnytaskState.Type;
 
+const ANYTASK_STATUS_PRIORITY: Readonly<Record<AnytaskState, number>> = {
+  blocked: 0,
+  in_progress: 1,
+  todo: 2,
+  done: 3,
+};
+
+const AnytaskThreadRollup = Schema.Record(Schema.String, AnytaskState);
+
+export function rollupAnytaskThreadStatuses(
+  tasks: ReadonlyArray<{
+    readonly state: AnytaskState;
+    readonly threadKey: string | null;
+  }>,
+): Record<string, AnytaskState> {
+  const rolled = new Map<string, AnytaskState>();
+  for (const task of tasks) {
+    const key = task.threadKey;
+    if (key === null || key.length === 0) continue;
+    const current = rolled.get(key);
+    if (
+      current === undefined ||
+      ANYTASK_STATUS_PRIORITY[task.state] < ANYTASK_STATUS_PRIORITY[current]
+    ) {
+      rolled.set(key, task.state);
+    }
+  }
+  return Object.fromEntries(
+    Array.from(rolled.entries()).sort(([left], [right]) => left.localeCompare(right)),
+  );
+}
+
 export const AnytaskTaskId = Schema.String.check(Schema.isPattern(/^t-[1-9][0-9]*$/));
 export type AnytaskTaskId = typeof AnytaskTaskId.Type;
 
@@ -35,6 +67,10 @@ export const AnytaskSnapshot = Schema.Struct({
   tasks: Schema.Array(AnytaskSummary),
   /** Total completed task count across the store, or `null` when done tasks were omitted. */
   totalDoneCount: Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  /** Rolled-up status per bound thread across all listed tasks; omitted by older servers. */
+  threadRollup: Schema.NullOr(AnytaskThreadRollup).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null)),
+  ),
   message: Schema.NullOr(Schema.String),
 });
 export type AnytaskSnapshot = typeof AnytaskSnapshot.Type;
