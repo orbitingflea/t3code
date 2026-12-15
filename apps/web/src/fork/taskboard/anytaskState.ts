@@ -9,7 +9,9 @@ import {
   type AnytaskSummary,
   AnytaskTaskId,
   EnvironmentId,
+  rollupAnytaskThreadStatuses,
 } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import { create } from "zustand";
@@ -122,10 +124,50 @@ export const useTaskboardUiStore = create<TaskboardUiState>((set) => ({
     }),
 }));
 
+const EMPTY_THREAD_ROLLUP: Readonly<Record<string, AnytaskState>> = {};
+
+function threadRollupEqual(
+  left: Readonly<Record<string, AnytaskState>>,
+  right: Readonly<Record<string, AnytaskState>>,
+): boolean {
+  if (left === right) return true;
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  if (leftKeys.length !== rightKeys.length) return false;
+  for (const key of leftKeys) {
+    if (!Object.hasOwn(right, key) || left[key] !== right[key]) return false;
+  }
+  return true;
+}
+
+const retainedThreadRollupFamily = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make<Readonly<Record<string, AnytaskState>>>(EMPTY_THREAD_ROLLUP).pipe(
+    Atom.keepAlive,
+    Atom.withLabel(`environment-data:anytask-thread-rollup:${environmentId}`),
+  ),
+);
+
+export function anytaskThreadRollupAtom(environmentId: EnvironmentId) {
+  return retainedThreadRollupFamily(environmentId);
+}
+
 const baseAnytaskBoardAtom = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "environment-data:anytask-board",
   tag: ANYTASK_WS_METHODS.getBoard,
   staleTimeMs: 0,
+  onAnswer: (target, snapshot, registry) =>
+    Effect.sync(() => {
+      const rollupAtom = retainedThreadRollupFamily(target.environmentId);
+      const current = registry.get(rollupAtom);
+      if (snapshot.status === "ready") {
+        const next = snapshot.threadRollup ?? rollupAnytaskThreadStatuses(snapshot.tasks);
+        if (!threadRollupEqual(current, next)) {
+          registry.set(rollupAtom, next);
+        }
+      } else if (snapshot.status === "unavailable" && current !== EMPTY_THREAD_ROLLUP) {
+        registry.set(rollupAtom, EMPTY_THREAD_ROLLUP);
+      }
+    }),
 });
 
 /**

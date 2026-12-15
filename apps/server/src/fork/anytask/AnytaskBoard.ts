@@ -1,6 +1,7 @@
 import {
   AnytaskState,
   AnytaskTaskId,
+  rollupAnytaskThreadStatuses,
   type AnytaskSnapshot,
   type AnytaskSummary,
   type AnytaskTaskReadResult,
@@ -345,8 +346,10 @@ function buildReadySnapshot(
 ): AnytaskSnapshot {
   const active: Array<AnytaskSummary> = [];
   const done: Array<AnytaskSummary> = [];
+  const allSummaries: Array<AnytaskSummary> = [];
   for (const raw of rawTasks) {
     const summary = toSummary(raw);
+    allSummaries.push(summary);
     if (summary.state === "done") {
       done.push(summary);
     } else {
@@ -359,6 +362,7 @@ function buildReadySnapshot(
     status: "ready",
     tasks: [...sortedActive, ...selectWireDoneTasks(sortedDone)],
     totalDoneCount: options.doneOmitted ? null : sortedDone.length,
+    threadRollup: rollupAnytaskThreadStatuses(allSummaries),
     message: options.notice,
   };
 }
@@ -390,6 +394,7 @@ const makeAnytaskBoard = Effect.fn("AnytaskBoard.make")(function* (runner: Anyta
             status: "unavailable",
             tasks: [],
             totalDoneCount: 0,
+            threadRollup: null,
             message: UNAVAILABLE_MESSAGE,
           } satisfies AnytaskSnapshot;
         }
@@ -398,6 +403,7 @@ const makeAnytaskBoard = Effect.fn("AnytaskBoard.make")(function* (runner: Anyta
             status: "error",
             tasks: [],
             totalDoneCount: 0,
+            threadRollup: null,
             message: result.message,
           } satisfies AnytaskSnapshot;
         }
@@ -407,6 +413,7 @@ const makeAnytaskBoard = Effect.fn("AnytaskBoard.make")(function* (runner: Anyta
             status: "error",
             tasks: [],
             totalDoneCount: 0,
+            threadRollup: null,
             message: "anytask returned invalid JSON.",
           } satisfies AnytaskSnapshot;
         }
@@ -466,6 +473,7 @@ const unavailableSnapshot: AnytaskSnapshot = {
   status: "unavailable",
   tasks: [],
   totalDoneCount: 0,
+  threadRollup: null,
   message: UNAVAILABLE_MESSAGE,
 };
 

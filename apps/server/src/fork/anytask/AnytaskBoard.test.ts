@@ -298,6 +298,81 @@ describe("AnytaskBoard", () => {
   );
 
   it.live(
+    "computes full per-thread rollup before wire done-task capping so older completed threads survive",
+    () => {
+      const rawTasks: Array<RawTaskFixture> = [
+        // Older completed task evicted past the 200-item done cap on a single busy project.
+        makeRawTask({
+          id: "t-1",
+          title: "Old archived thread completion",
+          state: "done",
+          projects: ["busy"],
+          thread_key: "thread-old-done",
+          updated_at: "2026-10-01T00:00:00.000000Z",
+        }),
+        // Multiple tasks on one thread follow blocked > in_progress > todo > done.
+        makeRawTask({
+          id: "t-2",
+          title: "Thread todo",
+          state: "todo",
+          projects: ["busy"],
+          thread_key: "thread-todo-done",
+          updated_at: "2026-11-30T00:00:00.000000Z",
+        }),
+        makeRawTask({
+          id: "t-3",
+          title: "Thread done",
+          state: "done",
+          projects: ["busy"],
+          thread_key: "thread-todo-done",
+          updated_at: "2026-10-02T00:00:00.000000Z",
+        }),
+        makeRawTask({
+          id: "t-4",
+          title: "Thread blocked",
+          state: "blocked",
+          projects: ["busy"],
+          thread_key: "thread-blocked",
+          updated_at: "2026-11-30T00:01:00.000000Z",
+        }),
+        makeRawTask({
+          id: "t-5",
+          title: "Thread in progress under blocked",
+          state: "in_progress",
+          projects: ["busy"],
+          thread_key: "thread-blocked",
+          updated_at: "2026-11-30T00:02:00.000000Z",
+        }),
+        ...Array.from({ length: MAX_WIRE_DONE_TASKS + 25 }, (_, index) =>
+          makeRawTask({
+            id: `t-${100 + index}`,
+            title: `Recent done ${index + 1}`,
+            state: "done",
+            projects: ["busy"],
+            thread_key: null,
+            updated_at: `2026-11-29T${String(Math.floor(index / 60)).padStart(2, "0")}:${String(index % 60).padStart(2, "0")}:00.000000Z`,
+          }),
+        ),
+      ];
+      const fake = makeFakeRunner({
+        listResult: { _tag: "ok", stdout: JSON.stringify(rawTasks) },
+      });
+
+      return Effect.gen(function* () {
+        const board = yield* AnytaskBoard;
+        const snapshot = yield* board.getBoard;
+        expect(snapshot.status).toBe("ready");
+        expect(snapshot.tasks.some((task) => task.id === "t-1")).toBe(false);
+        expect(snapshot.threadRollup).toEqual({
+          "thread-blocked": "blocked",
+          "thread-old-done": "done",
+          "thread-todo-done": "todo",
+        });
+      }).pipe(Effect.provide(layerFromRunner(fake.runner)));
+    },
+  );
+
+  it.live(
     "maps overview from newer anytask output and defaults it to null for older output",
     () => {
       const legacyTask = makeRawTask({ id: "t-1", title: "Legacy task" });
@@ -447,15 +522,18 @@ describe("AnytaskBoard", () => {
         const unavailable = yield* board.getBoard;
         expect(unavailable.status).toBe("unavailable");
         expect(unavailable.tasks).toEqual([]);
+        expect(unavailable.threadRollup).toBeNull();
 
         fake.setListResult({ _tag: "error", message: "anytask: store locked" });
         const failed = yield* board.getBoard;
         expect(failed.status).toBe("error");
+        expect(failed.threadRollup).toBeNull();
         expect(failed.message).toContain("store locked");
 
         fake.setListResult({ _tag: "ok", stdout: "not valid json" });
         const invalid = yield* board.getBoard;
         expect(invalid.status).toBe("error");
+        expect(invalid.threadRollup).toBeNull();
         expect(invalid.message).toContain("invalid JSON");
 
         const found = yield* board.readTask("t-5");

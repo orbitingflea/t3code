@@ -26,6 +26,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 const runtimeMock = vi.hoisted(() => ({
   getBoardCalls: 0,
   readTaskCalls: 0,
+  boardError: null as Error | null,
   boardGate: null as Deferred.Deferred<void> | null,
   readTaskGate: null as Deferred.Deferred<void> | null,
   taskReadResult: {
@@ -55,6 +56,7 @@ const runtimeMock = vi.hoisted(() => ({
       },
     ],
     totalDoneCount: 0,
+    threadRollup: {},
     message: null,
   } as AnytaskSnapshot,
 }));
@@ -84,6 +86,9 @@ vi.mock(import("../../connection/runtime"), () => {
               runtimeMock.getBoardCalls += 1;
               if (runtimeMock.boardGate !== null) {
                 yield* Deferred.await(runtimeMock.boardGate);
+              }
+              if (runtimeMock.boardError !== null) {
+                return yield* Effect.fail(runtimeMock.boardError);
               }
               return runtimeMock.snapshot;
             }),
@@ -131,6 +136,7 @@ vi.mock(import("../../connection/runtime"), () => {
 import {
   anytaskBoardAtom,
   anytaskTaskDetailAtom,
+  anytaskThreadRollupAtom,
   BOARD_POLL_INTERVAL_MS,
   collectAnytaskProjects,
   computeRowEndIndex,
@@ -369,6 +375,7 @@ describe("anytaskState helpers", () => {
       status: "unavailable",
       tasks: [],
       totalDoneCount: 0,
+      threadRollup: null,
       message: "Install anytask",
     };
     vi.useFakeTimers();
@@ -707,6 +714,99 @@ describe("anytaskState helpers", () => {
       runtimeMock.readTaskGate = null;
       runtimeMock.snapshot = originalSnapshot;
       runtimeMock.taskReadResult = originalTaskReadResult;
+      registry.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("retains the last ready thread rollup across transient errors, supports legacy servers, and clears on unavailable", async () => {
+    const testEnvId = EnvironmentId.make("env-anytask-rollup-test");
+    const originalSnapshot = runtimeMock.snapshot;
+    runtimeMock.getBoardCalls = 0;
+    runtimeMock.boardError = null;
+    runtimeMock.boardGate = null;
+    runtimeMock.snapshot = {
+      status: "ready",
+      tasks: [],
+      totalDoneCount: 250,
+      threadRollup: {
+        "thread-old-done": "done",
+        "thread-blocked": "blocked",
+      },
+      message: null,
+    };
+    vi.useFakeTimers();
+    const registry = AtomRegistry.make();
+    const boardAtom = anytaskBoardAtom({ environmentId: testEnvId, input: EMPTY_ANYTASK_INPUT });
+    const rollupAtom = anytaskThreadRollupAtom(testEnvId);
+    try {
+      const unmountBoard = registry.mount(boardAtom);
+      await vi.advanceTimersByTimeAsync(50);
+
+      const firstRollup = registry.get(rollupAtom);
+      expect(firstRollup).toEqual({
+        "thread-old-done": "done",
+        "thread-blocked": "blocked",
+      });
+
+      // Unchanged next poll preserves object identity so subscribers stay quiet.
+      runtimeMock.snapshot = {
+        ...runtimeMock.snapshot,
+        threadRollup: {
+          "thread-old-done": "done",
+          "thread-blocked": "blocked",
+        },
+      };
+      await vi.advanceTimersByTimeAsync(BOARD_POLL_INTERVAL_MS);
+      expect(registry.get(rollupAtom)).toBe(firstRollup);
+
+      // Transient server error snapshot retains last ready rollup.
+      runtimeMock.snapshot = {
+        status: "error",
+        tasks: [],
+        totalDoneCount: 0,
+        threadRollup: null,
+        message: "anytask: store locked",
+      };
+      await vi.advanceTimersByTimeAsync(BOARD_POLL_INTERVAL_MS);
+      expect(registry.get(rollupAtom)).toBe(firstRollup);
+
+      // Transient RPC failure also retains last ready rollup.
+      runtimeMock.boardError = new Error("transient transport failure");
+      await vi.advanceTimersByTimeAsync(BOARD_POLL_INTERVAL_MS);
+      expect(registry.get(rollupAtom)).toBe(firstRollup);
+
+      // Legacy server response omitting threadRollup falls back to snapshot.tasks.
+      runtimeMock.boardError = null;
+      runtimeMock.snapshot = {
+        status: "ready",
+        tasks: [
+          makeSummary({ id: "t-1", state: "done", threadKey: "thread-legacy" }),
+          makeSummary({ id: "t-2", state: "in_progress", threadKey: "thread-legacy" }),
+        ],
+        totalDoneCount: 1,
+        threadRollup: null,
+        message: null,
+      };
+      await vi.advanceTimersByTimeAsync(BOARD_POLL_INTERVAL_MS);
+      expect(registry.get(rollupAtom)).toEqual({ "thread-legacy": "in_progress" });
+
+      // Unavailable status clears retained rollup.
+      runtimeMock.snapshot = {
+        status: "unavailable",
+        tasks: [],
+        totalDoneCount: 0,
+        threadRollup: null,
+        message: "Install anytask",
+      };
+      await vi.advanceTimersByTimeAsync(BOARD_POLL_INTERVAL_MS);
+      expect(registry.get(rollupAtom)).toEqual({});
+
+      unmountBoard();
+    } finally {
+      runtimeMock.boardError = null;
+      runtimeMock.boardGate = null;
+      runtimeMock.snapshot = originalSnapshot;
       registry.dispose();
       vi.useRealTimers();
     }

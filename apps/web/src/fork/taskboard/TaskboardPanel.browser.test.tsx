@@ -167,6 +167,7 @@ function resetMockState() {
       }),
     ],
     totalDoneCount: 15,
+    threadRollup: {},
     message: null,
   };
   mockState.taskReadResults.set("t-1", {
@@ -211,7 +212,7 @@ async function openContextMenu(element: Element) {
 }
 
 function withTasks(tasks: ReadonlyArray<AnytaskSummary>, totalDoneCount = 0): AnytaskSnapshot {
-  return { status: "ready", tasks: [...tasks], totalDoneCount, message: null };
+  return { status: "ready", tasks: [...tasks], totalDoneCount, threadRollup: {}, message: null };
 }
 
 describe("TaskboardPanel", () => {
@@ -576,7 +577,13 @@ describe("TaskboardPanel", () => {
     expect(todoHeader.element().textContent).not.toContain("unread");
 
     // A transient error snapshot does not reset what was seen.
-    mockState.boardSnapshot = { status: "error", tasks: [], totalDoneCount: null, message: "boom" };
+    mockState.boardSnapshot = {
+      status: "error",
+      tasks: [],
+      totalDoneCount: null,
+      threadRollup: null,
+      message: "boom",
+    };
     await screen.rerender(
       <div style={{ width: 360, height: 600 }}>
         <TaskboardPanel threadRef={threadRef} />
@@ -731,6 +738,7 @@ describe("TaskboardPanel", () => {
       status: "ready",
       tasks: [makeTask({ id: "t-1", title: "Active task", state: "in_progress", projects: ["a"] })],
       totalDoneCount: null,
+      threadRollup: {},
       message: "Completed tasks omitted because the archive exceeded the snapshot limit.",
     };
     useTaskboardUiStore.getState().setSelectedProject(threadRef.environmentId, "archived-only");
@@ -791,6 +799,7 @@ describe("TaskboardPanel", () => {
       status: "error",
       tasks: [],
       totalDoneCount: 0,
+      threadRollup: null,
       message: "anytask exited with status 1.",
     };
     await screen.rerender(<TaskboardPanel threadRef={threadRef} />);
@@ -818,6 +827,7 @@ describe("TaskboardPanel", () => {
       status: "unavailable",
       tasks: [],
       totalDoneCount: 0,
+      threadRollup: null,
       message: "Install anytask.",
     };
     await screen.rerender(<TaskboardPanel threadRef={threadRef} />);
