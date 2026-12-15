@@ -8,10 +8,14 @@ import type {
   ProviderInteractionMode,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
+<<<<<<< origin/main
 import { m, type MessageResolver } from "../../i18n/messages";
 import { chatThreadInitialTags } from "../../fork/chatMode/chatFeedPresentation";
+=======
+import type { MessageResolver } from "../../i18n/messages";
+>>>>>>> upstream/main
 
 export function draftThreadShell(
   input: {
@@ -26,7 +30,7 @@ export function draftThreadShell(
     readonly createdAt: string;
     readonly chat?: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const timestamp = DateTime.makeUnsafe(input.createdAt);
   return presentThreadShell(input.environmentId, {

@@ -49,6 +49,7 @@ import {
 } from "../panelAnimations";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
+import { RecentThreadSwitcher } from "./recentThreads/RecentThreadSwitcher";
 import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
 import { isAppModalPage } from "./sidebar/mainAppLocation";
@@ -533,11 +534,16 @@ export function AppSidebarLayout({
         ) : null}
         {children}
         <BackgroundThreadAnnouncer />
+<<<<<<< origin/main
         <SidebarControl
           boardHidden={boardHidden}
           showSidebar={showSidebar}
           sidebarFits={sidebarFits}
         />
+=======
+        <RecentThreadSwitcher />
+        <SidebarControl showSidebar={showSidebar} />
+>>>>>>> upstream/main
         {isElectron ? <HistorySwipeNavigation /> : null}
       </SidebarProvider>
     </PanelAnimationSuppressionProvider>

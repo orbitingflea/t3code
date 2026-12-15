@@ -18,10 +18,15 @@ import * as Stream from "effect/Stream";
 import { omitLocalVisibleTurnItems } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
 import { dedupeSnapshotBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
 
+import { extendsPrefix } from "./assistantStreaming.ts";
 import {
   buildBoundedThreadProjection,
   type BoundedProjectionResult,
+<<<<<<< origin/main
   type SelectTimelinePageResult,
+=======
+  type DetachedPrompt,
+>>>>>>> upstream/main
 } from "./threadHistoryPaging.ts";
 import {
   capProjectionCheckpointFilesForWire,
@@ -77,6 +82,9 @@ export function boundedSnapshotResponseFields(input: {
     historyCursor: bounded.historyCursor,
     hasMoreHistory: bounded.hasMoreHistory,
     latestLocalTurnOrdinal: bounded.latestLocalTurnOrdinal,
+    ...(bounded.historyGapCursor === undefined
+      ? {}
+      : { historyGapCursor: bounded.historyGapCursor }),
     ...(compactProjection === null ? {} : { turnItemsOmitLocalVisible: true as const }),
     ...(input.compactIds ? { idTable: true as const } : {}),
   };
@@ -91,12 +99,14 @@ export function buildBoundedThreadStreamSnapshot(input: {
   readonly compactIds?: boolean;
   readonly compactItemBodies?: boolean;
   readonly pruneOffWindowMessages?: boolean;
+  readonly detachedPrompt?: DetachedPrompt | undefined;
 }): ThreadSnapshotStreamItem {
   const bounded = buildBoundedThreadProjection({
     snapshotSequence: input.snapshotSequence,
     projection: projectThreadProjectionForWire(input.projection),
     window: input.window,
     pruneOffWindowMessages: input.pruneOffWindowMessages === true,
+    detachedPrompt: input.detachedPrompt,
   });
   return {
     kind: "snapshot",
@@ -249,8 +259,7 @@ function matchMessageDelta(
     !previous.streaming ||
     previous.id !== next.id ||
     previous.role !== next.role ||
-    next.text.length < previous.text.length ||
-    !next.text.startsWith(previous.text) ||
+    !extendsPrefix(next.text, previous.text) ||
     Object.keys(previous).length !== Object.keys(next).length ||
     !sameConversationMessage(
       { ...previous, text: "", updatedAt: previous.updatedAt, streaming: next.streaming },
@@ -304,8 +313,7 @@ function matchTurnItemDelta(
   const previousText = turnItemText(previous);
   const nextText = turnItemText(next);
   if (
-    nextText.length < previousText.length ||
-    !nextText.startsWith(previousText) ||
+    !extendsPrefix(nextText, previousText) ||
     !sameTurnItemExceptStreamingFields(previous, next)
   ) {
     return null;
@@ -331,8 +339,7 @@ function matchPlanDelta(
     previous === undefined ||
     !isStreamableProposedPlan(next) ||
     previous.status !== next.status ||
-    next.markdown.length < previous.markdown.length ||
-    !next.markdown.startsWith(previous.markdown) ||
+    !extendsPrefix(next.markdown, previous.markdown) ||
     Object.keys(previous).length !== Object.keys(next).length ||
     !samePlanArtifact({ ...previous, markdown: "" }, { ...next, markdown: "" })
   ) {
