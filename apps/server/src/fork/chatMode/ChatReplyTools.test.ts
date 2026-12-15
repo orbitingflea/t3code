@@ -79,8 +79,8 @@ import {
 } from "../../provider/CodexDeveloperInstructions.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import { refuseSendToUserForThread } from "./ChatMcpAccess.ts";
 import { chatUserMessageReceiptId } from "./ChatReplyReceipt.ts";
-import { refuseSendToUserInChatThread } from "./ChatReplyTools.ts";
 
 const PNG_BYTES = new Uint8Array([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
@@ -140,6 +140,7 @@ it.effect(
       Effect.gen(function* () {
         const classicThreadId = ThreadId.make("thread:mcp-classic");
         const chatThreadId = ThreadId.make("thread:mcp-chat");
+        const subagentThreadId = ThreadId.make("thread:mcp-subagent");
         const scopes = new Map<string, McpInvocationContext.McpThreadInvocationScope>([
           [
             "classicToken",
@@ -173,6 +174,23 @@ it.effect(
               chatThread: true,
             },
           ],
+          [
+            "subagentToken",
+            {
+              environmentId,
+              requestNamespace: "subagent-ns",
+              thread: {
+                threadId: subagentThreadId,
+                providerSessionId: "session-subagent",
+                providerInstanceId: instanceId,
+                subagent: true,
+              },
+              client: undefined,
+              capabilities: new Set(["orchestration"]),
+              issuedAt: 1,
+              chatThread: false,
+            },
+          ],
         ]);
         const clientScope: McpInvocationContext.McpInvocationScope = {
           environmentId,
@@ -189,9 +207,23 @@ it.effect(
           ...McpToolAccessTestkit.liveThreadShell(chatThreadId),
           tags: [CHAT_THREAD_TAG],
         };
+        const subagentShell: OrchestrationV2ThreadShell =
+          McpToolAccessTestkit.liveThreadShell(subagentThreadId);
+        const shellById = (id: ThreadId) =>
+          id === chatThreadId
+            ? chatShell
+            : id === classicThreadId
+              ? classicShell
+              : id === subagentThreadId
+                ? subagentShell
+                : null;
 
         const serverLayer = McpHttpServer.layerMcpTransport(
-          Layer.mergeAll(McpHttpServer.layerMessageToolkit, McpHttpServer.layerChatReplyToolkit),
+          Layer.mergeAll(
+            McpHttpServer.layerMessageToolkit,
+            McpHttpServer.layerChatReplyToolkit,
+            McpHttpServer.layerToolSearch,
+          ),
         ).pipe(
           Layer.provide(
             Layer.mergeAll(
@@ -207,16 +239,10 @@ it.effect(
                   ),
               }),
               Layer.mock(ProjectionStore.ProjectionStoreV2)({
-                getThreadShell: (id) =>
-                  Effect.succeed(
-                    id === chatThreadId ? chatShell : id === classicThreadId ? classicShell : null,
-                  ),
+                getThreadShell: (id) => Effect.succeed(shellById(id)),
               }),
               Layer.mock(ThreadManagement.ThreadManagementService)({
-                getThreadShell: (id) =>
-                  Effect.succeed(
-                    id === chatThreadId ? chatShell : id === classicThreadId ? classicShell : null,
-                  ),
+                getThreadShell: (id) => Effect.succeed(shellById(id)),
               }),
               Layer.mock(ProjectService.ProjectService)({}),
               Layer.mock(DocumentText.DocumentText)({}),
@@ -237,7 +263,12 @@ it.effect(
         }).pipe(Layer.build);
         const httpClient = yield* HttpClient.HttpClient;
 
-        const listTools = (token: string, extraHeaders: Record<string, string> = {}) =>
+        const rpcCall = (
+          token: string,
+          method: string,
+          params: Record<string, unknown>,
+          extraHeaders: Record<string, string> = {},
+        ) =>
           Effect.gen(function* () {
             const headers = {
               accept: "application/json, text/event-stream",
@@ -260,20 +291,25 @@ it.effect(
                 "application/json",
               ),
             });
-            const listed = yield* httpClient.post("/mcp", {
+            const response = yield* httpClient.post("/mcp", {
               headers: {
                 ...headers,
                 "mcp-session-id": init.headers["mcp-session-id"]!,
                 "mcp-protocol-version": "2025-06-18",
               },
               body: HttpBody.text(
-                JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
+                JSON.stringify({ jsonrpc: "2.0", id: 2, method, params }),
                 "application/json",
               ),
             });
-            const decoded = yield* decodeToolsList(yield* listed.json);
-            return decoded.result.tools;
+            return yield* response.json;
           });
+
+        const listTools = (token: string, extraHeaders: Record<string, string> = {}) =>
+          rpcCall(token, "tools/list", {}, extraHeaders).pipe(
+            Effect.flatMap(decodeToolsList),
+            Effect.map((decoded) => decoded.result.tools),
+          );
 
         const listToolNames = (token: string, extraHeaders: Record<string, string> = {}) =>
           listTools(token, extraHeaders).pipe(
@@ -282,6 +318,33 @@ it.effect(
 
         expect(yield* listToolNames("outsideToken")).toEqual([]);
         expect(yield* listToolNames("classicToken")).toEqual(["send_to_user"]);
+        expect(yield* listToolNames("subagentToken")).toEqual([]);
+        const subagentSearch = (yield* rpcCall(
+          "subagentToken",
+          "tools/call",
+          { name: "tool_search", arguments: { query: "send_to_user" } },
+          { "t3-tool-exposure": "deferred-proxy" },
+        )) as {
+          readonly result?: { readonly content?: ReadonlyArray<{ readonly text?: string }> };
+        };
+        expect(subagentSearch.result?.content?.[0]?.text ?? "").not.toContain("send_to_user");
+        const subagentDirect = (yield* rpcCall("subagentToken", "tools/call", {
+          name: "send_to_user",
+          arguments: { message: "blocked" },
+        })) as { readonly error?: unknown; readonly result?: { readonly isError?: boolean } };
+        assert.isTrue(
+          subagentDirect.error !== undefined || subagentDirect.result?.isError === true,
+        );
+        const subagentProxy = (yield* rpcCall(
+          "subagentToken",
+          "tools/call",
+          {
+            name: "tool_call",
+            arguments: { name: "send_to_user", arguments: { message: "blocked" } },
+          },
+          { "t3-tool-exposure": "deferred-proxy" },
+        )) as { readonly error?: unknown; readonly result?: { readonly isError?: boolean } };
+        assert.isTrue(subagentProxy.error !== undefined || subagentProxy.result?.isError === true);
         const chatTools = yield* listTools("chatToken");
         expect(chatTools.map((tool) => tool.name).sort()).toEqual([
           "chat_reply",
@@ -565,7 +628,7 @@ it.effect(
             chatScope,
           ).pipe(Effect.flip);
           expect(hiddenSendError).toMatchObject({ _tag: "InvalidParams" });
-          const refusedSend = yield* refuseSendToUserInChatThread().pipe(
+          const refusedSend = yield* refuseSendToUserForThread().pipe(
             Effect.provideService(McpInvocationContext.McpInvocationContext, chatScope),
             Effect.flip,
           );
@@ -1440,7 +1503,7 @@ it.effect(
 );
 
 it.effect(
-  "refuseSendToUserInChatThread checks session-stamped scope.chatThread with zero DB lookups",
+  "refuseSendToUserForThread checks session-stamped scope.chatThread and scope.thread.subagent with zero DB lookups",
   () =>
     Effect.gen(function* () {
       const threadId = ThreadId.make("thread:fast-path");
@@ -1457,25 +1520,34 @@ it.effect(
         issuedAt: 1,
       };
 
-      yield* refuseSendToUserInChatThread().pipe(
+      yield* refuseSendToUserForThread().pipe(
         Effect.provideService(McpInvocationContext.McpInvocationContext, {
           ...baseScope,
           chatThread: false,
         }),
       );
 
-      yield* refuseSendToUserInChatThread().pipe(
+      yield* refuseSendToUserForThread().pipe(
         Effect.provideService(McpInvocationContext.McpInvocationContext, baseScope),
       );
 
-      const reject = yield* refuseSendToUserInChatThread().pipe(
+      const chatReject = yield* refuseSendToUserForThread().pipe(
         Effect.provideService(McpInvocationContext.McpInvocationContext, {
           ...baseScope,
           chatThread: true,
         }),
         Effect.flip,
       );
-      expect(reject.code).toBe("invalid_request");
+      expect(chatReject.code).toBe("invalid_request");
+
+      const subagentReject = yield* refuseSendToUserForThread().pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, {
+          ...baseScope,
+          thread: { ...baseScope.thread!, subagent: true },
+        }),
+        Effect.flip,
+      );
+      expect(subagentReject.code).toBe("invalid_request");
     }),
 );
 
@@ -1515,6 +1587,25 @@ it("wires <t3_chat_mode> prompt into Claude (suppressing send_to_user instructio
       : "";
   assert.notInclude(claudeClassicAppend, "<t3_chat_mode>");
   assert.include(claudeClassicAppend, "Text the user must read mid-turn");
+
+  const claudeDelegated = makeClaudeQueryOptions({
+    modelSelection: {
+      instanceId: ProviderInstanceId.make(CLAUDE_PROVIDER),
+      model: "claude-opus-5-5",
+    },
+    nativeThreadId: "claude-delegated-prompt",
+    resume: false,
+    cwd: "/repo",
+    delegated: true,
+    mcpServers: { "t3-code": { type: "http", url: "http://127.0.0.1/mcp" } },
+  });
+  const claudeDelegatedAppend =
+    typeof claudeDelegated.systemPrompt === "object" && "append" in claudeDelegated.systemPrompt
+      ? claudeDelegated.systemPrompt.append
+      : "";
+  assert.notInclude(claudeDelegatedAppend, "<t3_chat_mode>");
+  assert.notInclude(claudeDelegatedAppend, "Text the user must read mid-turn");
+  assert.notInclude(claudeDelegatedAppend, "send_to_user");
 
   const codexChat = buildCodexAdditionalContext({ model: "gpt-5.1-codex", chatMode: true });
   const codexRuntimeText = codexChat.t3_code_runtime?.value ?? "";

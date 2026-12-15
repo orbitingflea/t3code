@@ -178,6 +178,25 @@ const childRootContextSuffix = `\n\n${
     { role: "user", text: "Start a worker." },
   ]) ?? ""
 }`;
+const claudeSendToUserSection = `
+### Text the user must read mid-turn
+
+Text you write before a tool call may reach the user only as a one-line summary. When the user must read something in full before your turn ends, such as a draft, a code block, or what a question you're about to ask refers to, send it with \`send_to_user\`. Put everything else in your final reply.
+`;
+const withoutClaudeSendToUserSection = (node: unknown): unknown =>
+  typeof node === "string"
+    ? node.replace(claudeSendToUserSection, "")
+    : Array.isArray(node)
+      ? node.map(withoutClaudeSendToUserSection)
+      : Predicate.isObject(node)
+        ? Object.fromEntries(
+            Object.entries(node).map(([key, value]) => [
+              key,
+              withoutClaudeSendToUserSection(value),
+            ]),
+          )
+        : node;
+
 const withoutChildTaskNote = (node: unknown): unknown =>
   typeof node === "string"
     ? node.replace(childTaskNote, "").replace(childRootContextSuffix, "")
@@ -725,7 +744,15 @@ it.effect.each(
       expect(JSON.stringify(childRequest.withoutNoise)).toContain(
         JSON.stringify(childRootContextSuffix).slice(1, -1),
       );
-      expect(withoutChildTaskNote(childRequest.withoutNoise)).toEqual(sidebarRequest.withoutNoise);
+      if (input.driver === "claudeAgent") {
+        expect(sidebarRequest.t3Instructions).toContain("send_to_user");
+        expect(childRequest.t3Instructions).not.toContain("send_to_user");
+      }
+      expect(withoutChildTaskNote(childRequest.withoutNoise)).toEqual(
+        input.driver === "claudeAgent"
+          ? withoutClaudeSendToUserSection(sidebarRequest.withoutNoise)
+          : sidebarRequest.withoutNoise,
+      );
     }),
 );
 
@@ -812,7 +839,7 @@ const decodeToolsList = Schema.decodeUnknownEffect(
 );
 
 it.effect.each([claude, codex].map((fixture) => ({ fixture, driver: fixture.provider.driver })))(
-  "a $driver general child holds a sidebar thread's MCP capabilities and lists its tools, but the two PR watch tools",
+  "a $driver general child holds a sidebar thread's MCP capabilities and lists its tools, except send_to_user and the two PR watch tools",
   ({ fixture }) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -880,7 +907,7 @@ it.effect.each([claude, codex].map((fixture) => ({ fixture, driver: fixture.prov
           ),
         ).toEqual([]);
         expect([...sidebarTools.keys()].filter((name) => !childTools.has(name)).toSorted()).toEqual(
-          ["unwatch_pull_request", "watch_pull_request"],
+          ["send_to_user", "unwatch_pull_request", "watch_pull_request"],
         );
         expect([...childTools.values()]).toEqual(
           [...sidebarTools.values()].filter((tool) => childTools.has(tool.name)),

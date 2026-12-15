@@ -58,7 +58,11 @@ export function assistantMessageDisplayTime(message: {
 }
 
 export const ChatThreadCreateFields = {
-  chat: Schema.optional(Schema.Boolean),
+  chat: Schema.optional(
+    Schema.Boolean.annotate({
+      description: "Use Chat mode. Defaults to true for agent-created top-level threads.",
+    }),
+  ),
 } as const;
 
 export const ChatReplyEditedAtFields = {

@@ -1,5 +1,6 @@
 import {
   isChatThread,
+  isDelegatedAppThread,
   type ProviderInstanceId,
   type ProviderSessionId,
   type ThreadId,
@@ -54,7 +55,7 @@ export const makeChatMcpSessionPreparer = <TPrepared, TAttachError, TOpenError>(
     input.projectionStore.getThread(threadId).pipe(
       Effect.flatMap((thread) =>
         input.prepareMcpSession(threadId, providerInstanceId, {
-          subagent: thread.lineage.relationshipToParent === "subagent",
+          subagent: isDelegatedAppThread(thread),
           chatThread: isChatThread(thread),
         }),
       ),
