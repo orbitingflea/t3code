@@ -549,22 +549,14 @@ function blockFileLinkSources(
   text: string,
   cwd: string | undefined,
   imageBaseDir: string | undefined,
-<<<<<<< origin/main
-  hostFileOrigins: readonly string[],
-=======
   homeDirectory: string | undefined,
->>>>>>> upstream/main
+  hostFileOrigins: readonly string[],
 ): BlockFileLinkSources {
   const hrefs = extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(text))
     .filter((href) => !parseComposerContextHref(href))
     .map((href) => encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), false))
-<<<<<<< origin/main
     .map((href) => hostFileLinkHref(normalizeMarkdownLinkHrefKey(href), hostFileOrigins))
-    .filter((href) => resolveMarkdownFileLinkMeta(href, cwd, imageBaseDir ?? cwd));
-=======
-    .map(normalizeMarkdownLinkHrefKey)
     .filter((href) => resolveMarkdownFileLinkMeta(href, cwd, imageBaseDir ?? cwd, homeDirectory));
->>>>>>> upstream/main
   const spans = extractInlineCodeSpans(text).filter((span) =>
     resolveInlineCodeFileLinkMeta(span, cwd, imageBaseDir ?? cwd, homeDirectory),
   );
@@ -585,17 +577,16 @@ function fileLinkSourcesKey(
   hostFileOrigins: readonly string[] = [],
 ): string {
   if (!streamingBlocks) {
-<<<<<<< origin/main
-    const { hrefs, spans } = blockFileLinkSources(text, cwd, imageBaseDir, hostFileOrigins);
+    const { hrefs, spans } = blockFileLinkSources(
+      text,
+      cwd,
+      imageBaseDir,
+      homeDirectory,
+      hostFileOrigins,
+    );
     return JSON.stringify([[...new Set(hrefs)], [...new Set(spans)]]);
   }
-  const config = `${cwd ?? ""}\u0000${imageBaseDir ?? ""}\u0000${hostFileOrigins.join("\u0001")}\u0000`;
-=======
-    const { hrefs, spans } = blockFileLinkSources(text, cwd, imageBaseDir, homeDirectory);
-    return JSON.stringify([[...new Set(hrefs)], [...new Set(spans)]]);
-  }
-  const config = `${cwd ?? ""}\u0000${imageBaseDir ?? ""}\u0000${homeDirectory ?? ""}\u0000`;
->>>>>>> upstream/main
+  const config = `${cwd ?? ""}\u0000${imageBaseDir ?? ""}\u0000${homeDirectory ?? ""}\u0000${hostFileOrigins.join("\u0001")}\u0000`;
   const hrefs = new Set<string>();
   const spans = new Set<string>();
   const last = streamingBlocks.length - 1;
@@ -604,11 +595,7 @@ function fileLinkSourcesKey(
     const key = config + block;
     let sources = index === last ? undefined : finishedBlockFileLinkSources.get(key);
     if (!sources) {
-<<<<<<< origin/main
-      sources = blockFileLinkSources(block, cwd, imageBaseDir, hostFileOrigins);
-=======
-      sources = blockFileLinkSources(block, cwd, imageBaseDir, homeDirectory);
->>>>>>> upstream/main
+      sources = blockFileLinkSources(block, cwd, imageBaseDir, homeDirectory, hostFileOrigins);
       if (index !== last) {
         if (cachedBlockChars + key.length > MAX_CACHED_BLOCK_CHARS) {
           finishedBlockFileLinkSources.clear();
@@ -904,16 +891,10 @@ function useChatMarkdownState(
   // A file chip opens in a thread, so only a thread's links to its environment's files become chips.
   const hostFileOrigins = useHostFileOrigins(threadRef?.environmentId ?? null);
   // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- the template literal is what lets the React Compiler treat the key as a primitive string, as the comment above says
-<<<<<<< origin/main
-  const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, isStreaming ? (streamingBlocks ?? splitMarkdownBlocks(text) ?? [text]) : null, hostFileOrigins)}`;
-  const { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath } =
-    resolveFileLinkSources(fileLinksKey, cwd, imageBaseDir);
-  const fileLinkPrefix = useFileLinkPrefix(fileLinkParentSuffixByPath, environmentId);
-=======
-  const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, homeDirectory, streamingBlocks ?? (isStreaming ? (splitMarkdownBlocks(text) ?? [text]) : null))}`;
+  const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, homeDirectory, streamingBlocks ?? (isStreaming ? (splitMarkdownBlocks(text) ?? [text]) : null), hostFileOrigins)}`;
   const { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath } =
     resolveFileLinkSources(fileLinksKey, cwd, imageBaseDir, homeDirectory, windowsDrivePaths);
->>>>>>> upstream/main
+  const fileLinkPrefix = useFileLinkPrefix(fileLinkParentSuffixByPath, environmentId);
   const resolveThreadPullRequest = (
     href: string,
   ): (ThreadPullRequestKey & { readonly url: string }) | null => {
@@ -1288,11 +1269,8 @@ function useChatMarkdownState(
     sourceControlMediaRepository,
     renderContextReference,
     headingLevelOffset,
-<<<<<<< origin/main
-    hostFileOrigins,
-=======
     homeDirectory,
->>>>>>> upstream/main
+    hostFileOrigins,
     imageBaseDir,
     mediaSizes,
     workspaceMutationId,
@@ -1376,11 +1354,12 @@ function MarkdownCode({
 }: ComponentProps<"code"> & { node?: HastElement | undefined }) {
   const {
     cwd,
-<<<<<<< origin/main
     environmentId,
+    homeDirectory,
     imageBaseDir,
     inlineCodeFileLinkMetaByText,
     fileLinkChip,
+    windowsDrivePaths,
     workspaceMutationId,
   } = use(ChatMarkdownRendererContext);
   const inlineCode = (
@@ -1388,21 +1367,17 @@ function MarkdownCode({
       {children}
     </code>
   );
-=======
-    homeDirectory,
-    imageBaseDir,
-    inlineCodeFileLinkMetaByText,
-    fileLinkChip,
-    windowsDrivePaths,
-  } = use(ChatMarkdownRendererContext);
->>>>>>> upstream/main
   if (node?.properties?.dataInlineCode != null) {
     const codeText = nodeToPlainText(children);
     const fileLinkMeta =
       inlineCodeFileLinkMetaByText.get(codeText.trim()) ??
-<<<<<<< origin/main
-      resolveInlineCodeFileLinkMeta(codeText, cwd, imageBaseDir ?? cwd);
-    if (fileLinkMeta) {
+      resolveInlineCodeFileLinkMeta(codeText, cwd, imageBaseDir ?? cwd, homeDirectory);
+    // Code is linked by its shape alone. On a host that cannot open drive paths, `C:\x` names a
+    // file on another machine, so it stays code instead of a chip that opens nothing.
+    if (
+      fileLinkMeta &&
+      (windowsDrivePaths !== false || !isWindowsDrivePath(fileLinkMeta.filePath))
+    ) {
       return (
         <VerifiedFileLink
           environmentId={environmentId}
@@ -1418,20 +1393,6 @@ function MarkdownCode({
             inlineCodeFilePathCandidate(codeText) ?? codeText.trim(),
           )}
         </VerifiedFileLink>
-=======
-      resolveInlineCodeFileLinkMeta(codeText, cwd, imageBaseDir ?? cwd, homeDirectory);
-    // Code is linked by its shape alone. On a host that cannot open drive paths, `C:\x` names a
-    // file on another machine, so it stays code instead of a chip that opens nothing.
-    if (
-      fileLinkMeta &&
-      (windowsDrivePaths !== false || !isWindowsDrivePath(fileLinkMeta.filePath))
-    ) {
-      return fileLinkChip(
-        fileLinkMeta,
-        `\`${codeText}\``,
-        true,
-        inlineCodeFilePathCandidate(codeText) ?? codeText.trim(),
->>>>>>> upstream/main
       );
     }
   }
@@ -1565,11 +1526,8 @@ const CHAT_MARKDOWN_COMPONENTS = {
       canOperatePreview,
       cwd,
       environmentId,
-<<<<<<< origin/main
-      hostFileOrigins,
-=======
       homeDirectory,
->>>>>>> upstream/main
+      hostFileOrigins,
       imageBaseDir,
       markdownFileLinkMetaByHref,
       threadRef,

@@ -201,7 +201,7 @@ type TurnAdapterView<OutcomeCheck = unknown> = TurnView & {
   readonly input: {
     readonly threadId: ThreadId;
     readonly modelSelection: ModelSelection;
-    readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+    readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
   };
   readonly tools: ReadonlyMap<string, unknown>;
   readonly subagents: ReadonlyMap<string, SubagentView>;
@@ -269,8 +269,11 @@ export function createAcpAccountSwitchRolloverAdapterController<
   readonly closeTextStreams: (turn: Turn) => Effect.Effect<void>;
   readonly emitSubagent: (
     turn: Turn,
-    update: OrchestrationV2Subagent & {
+    update: {
       readonly nativeTaskId: string;
+      readonly prompt: string;
+      readonly title: string | null;
+      readonly model: string | null;
       readonly status: "cancelled";
       readonly childSessionId: string | null;
       readonly result: null;
@@ -287,7 +290,7 @@ export function createAcpAccountSwitchRolloverAdapterController<
   readonly configureSession: (
     setup: StartRes,
     selection: ModelSelection,
-    runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+    runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
   ) => Effect.Effect<void, EConfig>;
   readonly watchPromptInactivity: (
     turn: Turn,
@@ -353,8 +356,10 @@ export function createAcpAccountSwitchRolloverAdapterController<
         const id = s.task.nativeTaskRef?.nativeId ?? s.task.id;
         stopped.push({ nativeTaskId: id, title: s.task.title });
         yield* host.emitSubagent(c, {
-          ...s.task,
           nativeTaskId: id,
+          prompt: s.task.prompt,
+          title: s.task.title,
+          model: s.task.model,
           status: "cancelled",
           childSessionId: s.childSessionId,
           result: null,

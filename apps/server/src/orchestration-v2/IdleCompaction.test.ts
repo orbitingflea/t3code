@@ -25,11 +25,8 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 
-<<<<<<< origin/main
 import * as LastUserInput from "../fork/idleCompaction/lastUserInput.ts";
-=======
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
->>>>>>> upstream/main
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -279,6 +276,7 @@ function makeIdleCompactionRuntime(input: {
         ).pipe(Layer.provide(baseRuntime));
   return Layer.mergeAll(
     baseRuntime,
+    LastUserInput.layer.pipe(Layer.provide(databaseLayer)),
     ServerSettings.layerTest(input.settings),
     scheduledTaskLookupLayer(input.tasks ?? new Map()),
     layerProjectionStore,
@@ -388,48 +386,6 @@ describe("IdleCompactionService", () => {
             return span;
           },
         });
-<<<<<<< origin/main
-        const dependencies = Layer.mergeAll(
-          Layer.mock(Orchestrator.OrchestratorV2)({
-            awaitLatestRunCapture: () => Effect.succeed(false),
-            streamDomainEvents: Stream.make({
-              id: EventId.make("idle-completed"),
-              type: "run.updated",
-              threadId,
-              runId,
-              occurredAt: at(),
-              payload: data.runs[0]!,
-            }),
-            dispatch: () =>
-              Effect.sync(() => {
-                dispatches++;
-                return { sequence: 1, storedEvents: [] };
-              }),
-          }),
-          Layer.mock(ProjectionStore.ProjectionStoreV2)({
-            getThread: () => Effect.succeed(data.thread),
-            getThreadRecords: () =>
-              Effect.sync(() => {
-                historyReads++;
-                return data;
-              }),
-            getMessagesById: () => Effect.succeed(new Map()),
-          }),
-          Layer.mock(LastUserInput.LastUserInput)({ atMs: () => Effect.succeed(null) }),
-          Layer.mock(ServerSettings.ServerSettingsService)({
-            getSettings: Effect.succeed({
-              ...DEFAULT_SERVER_SETTINGS,
-              idleCompaction: test.mode,
-              providerInstances:
-                "unconfigured" in test
-                  ? {}
-                  : {
-                      [selectedInstance]: {
-                        driver,
-                        enabled: test.enabled,
-                        config: { idleCompaction: test.override },
-                      },
-=======
         const runtimeLayer = makeIdleCompactionRuntime({
           settings: {
             idleCompaction: test.mode,
@@ -441,7 +397,6 @@ describe("IdleCompactionService", () => {
                       driver,
                       enabled: true,
                       config: { idleCompaction: test.override },
->>>>>>> upstream/main
                     },
                   },
             projectSettingsOverrides: test.projectDisabled
@@ -516,44 +471,6 @@ describe("IdleCompactionService", () => {
         providerThreads: [{ ...base.providerThreads[0]!, lastRunOrdinal: 2 }],
       };
       const dispatched: Array<string> = [];
-<<<<<<< origin/main
-      const streamDone = yield* Deferred.make<void>();
-      const dependencies = Layer.mergeAll(
-        Layer.mock(Orchestrator.OrchestratorV2)({
-          awaitLatestRunCapture: () => Effect.succeed(false),
-          // A delegated completion on the earlier run lands after the later run completed.
-          streamDomainEvents: Stream.make(completed(laterRun), completed(earlierRun)).pipe(
-            Stream.ensuring(Deferred.succeed(streamDone, undefined)),
-          ),
-          dispatch: (command) =>
-            Effect.sync(() => {
-              dispatched.push(command.commandId);
-              return { sequence: 1, storedEvents: [] };
-            }),
-        }),
-        Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          getThread: () => Effect.succeed(data.thread),
-          getThreadRecords: (_threadId, _keys, options) =>
-            Effect.succeed({
-              ...data,
-              messages: data.messages.filter(
-                (message) =>
-                  options?.messageRunIds === undefined ||
-                  (message.runId !== null && options.messageRunIds.includes(message.runId)),
-              ),
-            }),
-          getMessagesById: () => Effect.succeed(new Map()),
-        }),
-        Layer.mock(LastUserInput.LastUserInput)({ atMs: () => Effect.succeed(null) }),
-        Layer.mock(ServerSettings.ServerSettingsService)({
-          getSettings: Effect.succeed({
-            ...DEFAULT_SERVER_SETTINGS,
-            idleCompaction: "beforeCacheExpires",
-          }),
-        }),
-        noScheduledTasks,
-      );
-=======
       const dispatchedSignal = yield* Deferred.make<void>();
       const runtimeLayer = makeIdleCompactionRuntime({
         settings: { idleCompaction: "beforeCacheExpires" },
@@ -562,7 +479,6 @@ describe("IdleCompactionService", () => {
           Deferred.doneUnsafe(dispatchedSignal, Effect.void);
         },
       });
->>>>>>> upstream/main
       yield* Effect.gen(function* () {
         const sink = yield* EventSink.EventSinkV2;
         yield* sink.write({ events: seedEventsFromRecords(data, "retarget") });
@@ -641,65 +557,6 @@ describe("IdleCompactionService", () => {
           return span;
         },
       });
-<<<<<<< origin/main
-      const dependencies = Layer.mergeAll(
-        Layer.mock(Orchestrator.OrchestratorV2)({
-          streamDomainEvents: Stream.make({
-            id: EventId.make("scheduled-completed"),
-            type: "run.updated",
-            threadId,
-            runId,
-            occurredAt: at(),
-            payload: data.runs[0]!,
-          }),
-          dispatch: () =>
-            Effect.sync(() => {
-              dispatches++;
-              return { sequence: 1, storedEvents: [] };
-            }),
-          awaitLatestRunCapture: () => Effect.succeed(false),
-          hasUnsettledCheckpointCapture: () => Effect.succeed("capturing" in test),
-        }),
-        Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          getThread: () => Effect.succeed(data.thread),
-          getThreadRecords: () => Effect.succeed(data),
-          getMessagesById: () =>
-            Effect.succeed(new Map(data.messages.map((message) => [message.id, message]))),
-        }),
-        Layer.mock(LastUserInput.LastUserInput)({
-          atMs: () => Effect.succeed(null),
-        }),
-        Layer.mock(ServerSettings.ServerSettingsService)({
-          getSettings: Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, idleCompaction: "onReturn" }),
-        }),
-        Layer.mock(ScheduledTaskService.ScheduledTaskService)({
-          findSettled: () =>
-            Effect.succeed({
-              id: taskId,
-              title: "Daily check",
-              prompt: "Check the build",
-              enabled: true,
-              schedule: { type: "interval", everyMs: test.nextRunInMs },
-              projectId: data.thread.projectId,
-              threadId,
-              threadMode: "threadMode" in test ? test.threadMode : "continue",
-              workspaceStrategy: { type: "root" },
-              modelSelection,
-              runtimeMode: "full-access",
-              interactionMode: "default",
-              createdBy: "user",
-              creationSource: "web",
-              createdAt: DateTime.formatIso(at(-MINUTE_MS)),
-              updatedAt: DateTime.formatIso(at()),
-              lastRunAt: DateTime.formatIso(at(-MINUTE_MS)),
-              nextRunAt: DateTime.formatIso(at(test.nextRunInMs)),
-              lastRunStatus: "succeeded",
-              lastRunError: null,
-              runCount: 1,
-            }),
-        }),
-      );
-=======
       const task: ScheduledTask = {
         id: taskId,
         title: "Daily check",
@@ -731,7 +588,6 @@ describe("IdleCompactionService", () => {
           dispatches++;
         },
       });
->>>>>>> upstream/main
       yield* Effect.gen(function* () {
         const sink = yield* EventSink.EventSinkV2;
         const outbox = yield* EffectOutbox.EffectOutboxV2;

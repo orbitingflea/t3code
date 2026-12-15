@@ -111,9 +111,7 @@ function isSpuriousAntigravityProxyAuthErrorText(text: string): boolean {
   return ANTIGRAVITY_EXECUTOR_ERROR_PREFIX.test(text) && PROXY_AUTH_REQUIRED_PATTERN.test(text);
 }
 
-function isSpuriousAntigravityProxyAuthEvent(
-  event: ProviderAdapter.ProviderAdapterV2Event,
-): boolean {
+function isSpuriousAntigravityProxyAuthEvent(event: ProviderAdapter.ProviderAdapterEvent): boolean {
   if (event.type === "message.updated") {
     return (
       event.message.role === "assistant" &&
@@ -132,10 +130,10 @@ function isSpuriousAntigravityProxyAuthEvent(
 }
 
 type ProxyStreamSignal =
-  | { readonly type: "event"; readonly event: ProviderAdapter.ProviderAdapterV2Event }
+  | { readonly type: "event"; readonly event: ProviderAdapter.ProviderAdapterEvent }
   | {
       readonly type: "fail";
-      readonly cause: Cause.Cause<ProviderAdapter.ProviderAdapterV2Error>;
+      readonly cause: Cause.Cause<ProviderAdapter.ProviderAdapterError>;
     };
 
 type RolloverInterruptOutcome =
@@ -144,7 +142,7 @@ type RolloverInterruptOutcome =
   | { readonly _tag: "stream_closed" }
   | {
       readonly _tag: "settled";
-      readonly event: Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }>;
+      readonly event: Extract<ProviderAdapter.ProviderAdapterEvent, { type: "turn.terminal" }>;
     };
 
 type RotationTrigger =
@@ -167,7 +165,7 @@ interface ActiveProxyTurn {
   readonly runId: RunId;
   readonly attemptId: RunAttemptId;
   readonly isCompact: boolean;
-  readonly turnInput: ProviderAdapter.ProviderAdapterV2TurnInput;
+  readonly turnInput: ProviderAdapter.ProviderAdapterTurnInput;
   currentProviderTurnOrdinal: number;
   currentInnerProviderTurnId: ProviderTurnId | undefined;
   lastForwardedRootProviderTurnId: ProviderTurnId | undefined;
@@ -183,7 +181,7 @@ interface ActiveProxyTurn {
   readonly pendingSteers: Set<string>;
   readonly nativeSubagents: Map<string, OrchestrationV2Subagent>;
   heldTerminalProviderTurnEvent:
-    | Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "provider_turn.updated" }>
+    | Extract<ProviderAdapter.ProviderAdapterEvent, { type: "provider_turn.updated" }>
     | undefined;
   rolloverCount: number;
   rolloverState: "idle" | "interrupting" | "swapping";
@@ -210,7 +208,7 @@ export interface OpenSessionWithLaunchHookRolloverOptions<EOpen> {
     readonly launchHookSession: LaunchHookPreparedSession | undefined;
     readonly resumeNativeThreadId: string | undefined;
     readonly resumeItemIdentityVersion: 2 | undefined;
-  }) => Effect.Effect<ProviderAdapter.ProviderAdapterV2SessionRuntime, EOpen>;
+  }) => Effect.Effect<ProviderAdapter.ProviderAdapterSessionRuntime, EOpen>;
   readonly closeInnerScope?: (
     innerScope: Scope.Closeable,
     reason: string,
@@ -224,7 +222,7 @@ const ABORTED = Symbol("launch-hook-rollover-aborted");
 export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessionWithRollover")(
   function* <EOpen>(
     options: OpenSessionWithLaunchHookRolloverOptions<EOpen>,
-  ): Effect.fn.Return<ProviderAdapter.ProviderAdapterV2SessionRuntime, LaunchHookError | EOpen> {
+  ): Effect.fn.Return<ProviderAdapter.ProviderAdapterSessionRuntime, LaunchHookError | EOpen> {
     const provider = mapDriverToLaunchHookProvider(options.driver);
     if (!options.launchHook.enabled || provider === undefined) {
       return yield* options.openInnerSession({
@@ -257,8 +255,8 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
     let generation = 0;
     let currentInnerScope: Scope.Closeable | null = null;
     let currentPrepared: LaunchHookPreparedSession | undefined = undefined;
-    let currentRuntime: ProviderAdapter.ProviderAdapterV2SessionRuntime | null = null;
-    let lastProviderSessionSnapshot: ProviderAdapter.ProviderAdapterV2SessionRuntime["providerSession"];
+    let currentRuntime: ProviderAdapter.ProviderAdapterSessionRuntime | null = null;
+    let lastProviderSessionSnapshot: ProviderAdapter.ProviderAdapterSessionRuntime["providerSession"];
     let currentForwarderFiber: Fiber.Fiber<void, never> | null = null;
     let latestProviderThread: OrchestrationV2ProviderThread | undefined = undefined;
     let pendingRestart: LaunchHookRestartRequiredEvent | undefined = undefined;
@@ -270,7 +268,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       pendingRestart.leaseEpoch === currentPrepared.leaseEpoch;
     let activeTurn: ActiveProxyTurn | null = null;
 
-    const emitEvent = (event: ProviderAdapter.ProviderAdapterV2Event): Effect.Effect<void> =>
+    const emitEvent = (event: ProviderAdapter.ProviderAdapterEvent): Effect.Effect<void> =>
       Effect.sync(() => {
         if (closed) return;
         Queue.offerUnsafe(proxyEvents, { type: "event", event });
@@ -633,7 +631,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
 
     const startForwarder = Effect.fnUntraced(function* (
       gen: number,
-      runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+      runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
     ) {
       const forwarder = Stream.runForEach(runtime.events, (event) =>
         Effect.gen(function* () {
@@ -926,7 +924,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         readonly gen: number;
         readonly innerScope: Scope.Closeable;
         readonly prepared: LaunchHookPreparedSession | undefined;
-        readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+        readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
         readonly consumeBufferedRestart: () => LaunchHookRestartRequiredEvent | undefined;
       },
       LaunchHookError | EOpen
@@ -1470,7 +1468,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
     );
 
     const requireRuntime = (): Effect.Effect<
-      ProviderAdapter.ProviderAdapterV2SessionRuntime,
+      ProviderAdapter.ProviderAdapterSessionRuntime,
       ProviderAdapter.ProviderAdapterSessionStoppedError
     > =>
       Effect.suspend(() =>
@@ -1489,7 +1487,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         : providerThread;
 
     const beginTurnTracking = (
-      turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+      turnInput: ProviderAdapter.ProviderAdapterTurnInput,
       isCompact: boolean,
       originalPromptPersisted: boolean,
     ): ActiveProxyTurn => {
@@ -1532,8 +1530,8 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       hasPendingRestartForCurrentLease() ? ensureSafepointWatcher(turn) : Effect.void;
 
     const events: Stream.Stream<
-      ProviderAdapter.ProviderAdapterV2Event,
-      ProviderAdapter.ProviderAdapterV2Error
+      ProviderAdapter.ProviderAdapterEvent,
+      ProviderAdapter.ProviderAdapterError
     > = Stream.fromQueue(proxyEvents).pipe(
       Stream.mapEffect((signal) =>
         signal.type === "event" ? Effect.succeed(signal.event) : Effect.failCause(signal.cause),
@@ -1751,7 +1749,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
               ),
           }),
       steerTurn: Effect.fn("launchHook.steerTurn")(function* (
-        input: ProviderAdapter.ProviderAdapterV2SteerInput,
+        input: ProviderAdapter.ProviderAdapterSteerInput,
       ) {
         const turn = activeTurn;
         if (turn !== null && turn.rolloverState !== "idle") {
@@ -1782,7 +1780,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         });
       }),
       interruptTurn: Effect.fn("launchHook.interruptTurn")(function* (
-        input: ProviderAdapter.ProviderAdapterV2InterruptInput,
+        input: ProviderAdapter.ProviderAdapterInterruptInput,
       ) {
         const turn = activeTurn;
         const targetsActiveTurn =
@@ -2050,6 +2048,6 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
             ),
           ),
         ),
-    } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
+    } satisfies ProviderAdapter.ProviderAdapterSessionRuntime;
   },
 );

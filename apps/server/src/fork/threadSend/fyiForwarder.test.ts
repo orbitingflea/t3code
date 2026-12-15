@@ -34,13 +34,13 @@ import type { McpInvocationScope } from "../../mcp/McpInvocationContext.ts";
 import * as McpSessionRegistryTestkit from "../../mcp/McpSessionRegistry.testkit.ts";
 import * as OrchestratorMcpService from "../../mcp/OrchestratorMcpService.ts";
 import { OrchestratorToolkit } from "../../mcp/toolkits/orchestrator/tools.ts";
-import { CodexProviderCapabilitiesV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { threadShellFromProjection } from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ProviderTurnStartServiceTestkit from "../../orchestration-v2/ProviderTurnStartService.testkit.ts";
+import * as ProviderTurnStartServiceTestkit from "../../../testkit/ProviderTurnStartFixtures.ts";
 import * as RuntimeLayer from "../../orchestration-v2/runtimeLayer.ts";
 import * as ThreadCommandExecutor from "../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadLaunchService from "../../orchestration-v2/ThreadLaunchService.ts";
@@ -109,10 +109,10 @@ const providerInstance: ProviderInstance = {
   orchestrationAdapter: {
     instanceId: codex,
     driver: ProviderDriverKind.make("codex"),
-    getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+    getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: () => Effect.die("runs here never reach a provider"),
-  } as ProviderAdapter.ProviderAdapterV2["Service"],
+  } as ProviderAdapter.ProviderAdapter["Service"],
   textGeneration: {} as ProviderInstance["textGeneration"],
 };
 

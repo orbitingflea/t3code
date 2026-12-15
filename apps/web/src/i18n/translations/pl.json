@@ -25165,11 +25165,6 @@
     ["version"],
     " na tym komputerze."
   ],
-<<<<<<< origin/main
-  "4f2eea92d1368cf3": "Edytowano",
-  "558519899337eba9": "Klasyczny wątek",
-  "83cbb60cf92de992": "Klasyczny"
-=======
   "280f5129804c69ed": [["label"], " (opcjonalnie)"],
   "025dcc42eb22e58a": "Otwieraj wątki od ostatniej wiadomości",
   "3b2d9ef9d4799c03": "Otwieranie wątków",
@@ -25268,6 +25263,8 @@
         "stopped": "Zatrzymano przeszukiwanie narzędzi T3"
       }
     ]
-  ]
->>>>>>> upstream/main
+  ],
+  "4f2eea92d1368cf3": "Edytowano",
+  "558519899337eba9": "Klasyczny wątek",
+  "83cbb60cf92de992": "Klasyczny"
 }

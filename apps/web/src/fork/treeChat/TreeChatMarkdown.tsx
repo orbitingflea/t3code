@@ -753,7 +753,7 @@ export const TreeChatMarkdown = memo(function TreeChatMarkdown(props: {
   const homeDirectory = useHostHomeDirectory(environmentId);
   const renderer = getTreeChatMarkdownRenderer(role, mathEnabled);
   const entry = renderer.parse(props.text);
-  renderer.remember(props.text, entry);
+  renderer.remember(entry);
 
   const handleCopy = (event: ReactClipboardEvent<HTMLDivElement>) => {
     const selection = window.getSelection();

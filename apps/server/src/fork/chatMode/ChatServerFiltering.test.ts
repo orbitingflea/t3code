@@ -50,7 +50,7 @@ import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import { CloudManagedEndpointRuntime } from "../../cloud/ManagedEndpointRuntime.ts";
 import * as ServerConfig from "../../config.ts";
 import * as GuestShareService from "../../guest/GuestShareService.ts";
-import { CodexProviderCapabilitiesV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as CommandOutputHub from "../../orchestration-v2/CommandOutputHub.ts";
 import { readForkHistoryItems } from "../../orchestration-v2/ContextHandoffService.ts";
 import * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
@@ -73,7 +73,7 @@ import {
   buildBoundedThreadStreamSnapshot,
   THREAD_RESUME_MAX_REPLAY_EVENTS,
 } from "../../orchestration-v2/ThreadStream.ts";
-import * as ProviderReplayHarness from "../../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as OrchestrationEventStore from "../../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
@@ -92,10 +92,10 @@ const modelSelection = { instanceId, model: "gpt-5.1-codex" };
 const adapter = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("No provider process needed for Chat server filtering tests"),
-} as ProviderAdapter.ProviderAdapterV2["Service"];
+} as ProviderAdapter.ProviderAdapter["Service"];
 
 const at = (seconds: number) => DateTime.makeUnsafe(Date.UTC(2026, 11, 3, 0, 0, seconds));
 

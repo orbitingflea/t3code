@@ -10,12 +10,8 @@ import type {
 import * as DateTime from "effect/DateTime";
 import { mSource, msg } from "gt-react-native";
 
-<<<<<<< origin/main
-import { m, type MessageResolver } from "../../i18n/messages";
-import { chatThreadInitialTags } from "../../fork/chatMode/chatFeedPresentation";
-=======
 import type { MessageResolver } from "../../i18n/messages";
->>>>>>> upstream/main
+import { chatThreadInitialTags } from "../../fork/chatMode/chatFeedPresentation";
 
 export function draftThreadShell(
   input: {

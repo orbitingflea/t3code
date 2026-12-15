@@ -8,11 +8,8 @@ import {
   OrchestratorMcpFailure,
   type OrchestrationV2Command,
 } from "@t3tools/contracts";
-<<<<<<< origin/main
-import { makeHiddenOrganizeCommand } from "../../../fork/sidebarHidden/SidebarHidden.ts";
-=======
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
->>>>>>> upstream/main
+import { makeHiddenOrganizeCommand } from "../../../fork/sidebarHidden/SidebarHidden.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

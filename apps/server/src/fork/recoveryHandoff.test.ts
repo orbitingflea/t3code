@@ -4,7 +4,7 @@ import * as Adapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as CodexErrors from "effect-codex-app-server/errors";
 import * as Effect from "effect/Effect";
 
-import { Provider, Story, Thread } from "../orchestration-v2/story/Story.ts";
+import { Provider, Story, Thread } from "../../testkit/story/Story.ts";
 import {
   projectDomainEventForWire,
   projectThreadProjectionForWire,
@@ -13,7 +13,7 @@ import {
 const thread = Thread.ref("recovery");
 const previousNativeThreadId = `native:codex:${thread}`;
 const nativeThreadId = "replacement";
-const replacement = ({ forceNewNativeThread }: Adapter.ProviderAdapterV2EnsureThreadInput) =>
+const replacement = ({ forceNewNativeThread }: Adapter.ProviderAdapterEnsureThreadInput) =>
   forceNewNativeThread ? nativeThreadId : undefined;
 
 const resumeFailure = (cause: Error) =>

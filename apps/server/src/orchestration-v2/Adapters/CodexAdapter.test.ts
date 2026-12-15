@@ -929,8 +929,7 @@ describe("CodexAdapter session lifecycle & initialize", () => {
   );
 });
 
-<<<<<<< origin/main:apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts
-describe("CodexAdapterV2 account probe", () => {
+describe("CodexAdapter account probe", () => {
   const authJson = (input: { accountId: string; userId: string; accessToken: string }) => {
     const claims = { "https://api.openai.com/auth": { user_id: input.userId } };
     const idToken = `e30.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.sig`;
@@ -954,14 +953,15 @@ describe("CodexAdapterV2 account probe", () => {
       );
       const scenario = "account-probe";
       const fake = yield* makeFakeCodexClient();
-      const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
-        instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+      const adapter = yield* CodexAdapter.makeCodexAdapter({
+        instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
         settings: { ...DEFAULT_CODEX_SETTINGS, homePath },
         environment: {},
         clientFactory: { open: () => Effect.succeed(fake.client) },
         digest: yield* Digest.Digest,
         fileSystem: fs,
         idAllocator: yield* IdAllocator.IdAllocatorV2,
+        sampleUsage: { record: () => Effect.void },
         serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig(scenario).pipe(
           Effect.orDie,
         ),
@@ -1005,10 +1005,7 @@ describe("CodexAdapterV2 account probe", () => {
   );
 });
 
-describe("CodexAdapterV2 model, approvals, MCP & steering", () => {
-=======
 describe("CodexAdapter model, approvals, MCP & steering", () => {
->>>>>>> upstream/main:apps/server/src/orchestration-v2/Adapters/CodexAdapter.test.ts
   // regression: #53556 a resume that moves a thread to another model sends no thread/settings/updated
   it.effect("records the model Codex resumed the thread on over an older settings update", () =>
     Effect.gen(function* () {

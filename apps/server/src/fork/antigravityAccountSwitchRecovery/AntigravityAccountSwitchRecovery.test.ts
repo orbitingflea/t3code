@@ -33,7 +33,7 @@ import {
   type OrchestrationV2TurnItem,
   type ServerSettings as ServerSettingsValue,
 } from "@t3tools/contracts";
-import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter";
+import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -57,7 +57,7 @@ import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../../orchestration-v2/ProviderSessionManager.ts";
-import * as ProviderTurnStartServiceTestkit from "../../orchestration-v2/ProviderTurnStartService.testkit.ts";
+import * as ProviderTurnStartServiceTestkit from "../../../testkit/ProviderTurnStartFixtures.ts";
 import * as RuntimeLayer from "../../orchestration-v2/runtimeLayer.ts";
 import * as ThreadCommandExecutor from "../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
@@ -630,7 +630,7 @@ const withWorker = <A>(
     readonly stateDir: string;
     readonly tokenPath: string;
     readonly liveSessionRef: Ref.Ref<
-      Option.Option<Pick<ProviderAdapter.ProviderAdapterV2SessionRuntime, "accountChanged">>
+      Option.Option<Pick<ProviderAdapter.ProviderAdapterSessionRuntime, "accountChanged">>
     >;
     readonly sessionGetCount: Ref.Ref<number>;
     readonly setSettings: (next: ServerSettingsValue) => Effect.Effect<void>;
@@ -659,7 +659,7 @@ const withWorker = <A>(
     const settingsRef = yield* Ref.make(options?.initialSettings ?? agyEnabledSettings);
     const sessionGetCount = yield* Ref.make(0);
     const liveSessionRef = yield* Ref.make<
-      Option.Option<Pick<ProviderAdapter.ProviderAdapterV2SessionRuntime, "accountChanged">>
+      Option.Option<Pick<ProviderAdapter.ProviderAdapterSessionRuntime, "accountChanged">>
     >(
       options?.initialLiveAccountChanged === undefined ||
         options.initialLiveAccountChanged === "none"
@@ -835,7 +835,7 @@ const withWorker = <A>(
                     Ref.update(sessionGetCount, (n) => n + 1).pipe(
                       Effect.andThen(
                         Ref.get(liveSessionRef) as Effect.Effect<
-                          Option.Option<ProviderAdapter.ProviderAdapterV2SessionRuntime>
+                          Option.Option<ProviderAdapter.ProviderAdapterSessionRuntime>
                         >,
                       ),
                     ),
@@ -1080,10 +1080,10 @@ const agyProviderInstance: ProviderInstance = {
   orchestrationAdapter: {
     instanceId: agyInstance,
     driver: agyDriver,
-    getCapabilities: () => Effect.succeed(AcpProviderCapabilitiesV2),
+    getCapabilities: () => Effect.succeed(AcpProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: () => Effect.die("unused"),
-  } as ProviderAdapter.ProviderAdapterV2["Service"],
+  } as ProviderAdapter.ProviderAdapter["Service"],
   textGeneration: {} as ProviderInstance["textGeneration"],
 };
 

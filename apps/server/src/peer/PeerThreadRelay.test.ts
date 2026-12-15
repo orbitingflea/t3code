@@ -25,7 +25,6 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
@@ -163,20 +162,6 @@ const serveBox = <E = never, R = never>(options?: {
       eventSink.write({ events: [event] }).pipe(Effect.map((stored) => stored[0]!));
     return { ...peer, publish, endStream, closed, snapshotSequence };
   });
-<<<<<<< origin/main
-  const peer = yield* servePeer(box, Layer.empty, LinkThreadHttp.layer).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        threads,
-        Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({}),
-        Layer.succeed(SqlClient.SqlClient, {} as SqlClient.SqlClient),
-      ),
-    ),
-  );
-  return { ...peer, live, closed };
-});
-=======
->>>>>>> upstream/main
 
 /** A, holding the link and relaying B's threads to its own clients. */
 const makeLaptop = Effect.gen(function* () {
@@ -422,22 +407,6 @@ it.effect(
           turnItems: [turnItem],
           routes: Layer.merge(ServerHttp.layerHttpCompression, recordUrls),
         });
-<<<<<<< origin/main
-        const b = yield* servePeer(
-          box,
-          Layer.empty,
-          Layer.mergeAll(LinkThreadHttp.layer, ServerHttp.layerHttpCompression, recordUrls),
-        ).pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              threads,
-              Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({}),
-              Layer.succeed(SqlClient.SqlClient, {} as SqlClient.SqlClient),
-            ),
-          ),
-        );
-=======
->>>>>>> upstream/main
         const a = yield* makeLaptop;
         yield* linkTo(a.links, b, "read-only");
 

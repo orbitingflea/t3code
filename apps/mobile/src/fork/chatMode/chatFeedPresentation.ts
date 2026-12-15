@@ -5,10 +5,10 @@ import {
   type OrchestrationV2ProjectedTurnItem,
 } from "@t3tools/contracts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
 import type { ComposerSendPresentation } from "../../features/threads/composerSendPresentation";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 interface ChatFilterableFeedEntry {
   readonly type: string;
@@ -87,7 +87,7 @@ export function resolveChatComposerSendPresentation(
   chatPresentation: boolean | undefined,
   presentation: ComposerSendPresentation,
   editingQueuedMessage: boolean,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ComposerSendPresentation {
   if (chatPresentation !== true || editingQueuedMessage) return presentation;
   return {

@@ -512,7 +512,7 @@ describe("acpAccountSwitchRollover", () => {
               instanceId: ProviderInstanceId.make("inst-1"),
               model: "test-model",
             },
-            runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
               runtimeMode: "full-access",
               interactionMode: "default",
               cwd: "/tmp",

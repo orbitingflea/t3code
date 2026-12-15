@@ -744,14 +744,9 @@ export interface RunExecutionServiceV2StartRootRunInput {
    * returning that session's thread, or undefined to let the start fail.
    */
   readonly recoverLostNativeSession?: (
-<<<<<<< origin/main
-    turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
-    error: ProviderAdapter.ProviderAdapterV2Error,
-    onRecovered?: (recovered: OrchestrationV2ProviderThread) => Effect.Effect<void>,
-=======
     turnInput: ProviderAdapter.ProviderAdapterTurnInput,
     error: ProviderAdapter.ProviderAdapterError,
->>>>>>> upstream/main
+    onRecovered?: (recovered: OrchestrationV2ProviderThread) => Effect.Effect<void>,
   ) => Effect.Effect<
     OrchestrationV2ProviderThread | undefined,
     ProviderAdapter.ProviderAdapterError

@@ -201,7 +201,7 @@ export interface AcpForegroundIdleHost<Turn extends AcpForegroundIdleTurnView> {
   readonly runtimeCallbackGeneration: Ref.Ref<number>;
   readonly activeSessionSetup: Ref.Ref<AcpSessionRuntime.AcpSessionRuntimeStartResult | null>;
   readonly activeTurn: Ref.Ref<Turn | null>;
-  readonly continuationRequested: Ref.Ref<boolean>;
+  readonly continuationRequested: Ref.Ref<"provider" | "worker" | false>;
   readonly continuationGeneration: Ref.Ref<number>;
   readonly stoppedRunQuarantine: Ref.Ref<boolean>;
   readonly wakeBuffer: Ref.Ref<Array<EffectAcpSchema.SessionNotification>>;
@@ -349,7 +349,7 @@ export interface AcpForegroundIdleController<Turn extends AcpForegroundIdleTurnV
   ) => Effect.Effect<AcpForegroundIdleEarlyFailure | null>;
   readonly finalizeSyntheticEarlyFailure: (input: {
     readonly sessionId: string;
-    readonly turnInput: ProviderAdapter.ProviderAdapterV2TurnInput;
+    readonly turnInput: ProviderAdapter.ProviderAdapterTurnInput;
     readonly earlyFailure: AcpForegroundIdleEarlyFailure;
     readonly providerSessionId: ProviderSessionId;
     readonly driver: ProviderDriverKind;

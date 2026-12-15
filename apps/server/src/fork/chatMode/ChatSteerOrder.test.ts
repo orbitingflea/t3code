@@ -29,7 +29,7 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../config.ts";
-import { CodexProviderCapabilitiesV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
 import * as EffectWorker from "../../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
@@ -40,7 +40,7 @@ import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapter
 import * as ProviderEventIngestor from "../../orchestration-v2/ProviderEventIngestor.ts";
 import * as ProviderSessionManager from "../../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "../../orchestration-v2/ThreadCommandExecutor.ts";
-import * as ProviderReplayHarness from "../../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
@@ -51,12 +51,12 @@ const driver = ProviderDriverKind.make("codex");
 const modelSelection = { instanceId, model: "gpt-5.1-codex" };
 
 const makeAdapter = (options?: {
-  readonly steerTurn?: () => Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error>;
+  readonly steerTurn?: () => Effect.Effect<void, ProviderAdapter.ProviderAdapterError>;
 }) =>
   ({
     instanceId,
     driver,
-    getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+    getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
     openSession: (input: { readonly providerSessionId: ProviderSessionId }) =>
       Effect.succeed({
@@ -70,7 +70,7 @@ const makeAdapter = (options?: {
           status: "ready",
           cwd: process.cwd(),
           model: modelSelection.model,
-          capabilities: CodexProviderCapabilitiesV2,
+          capabilities: CodexProviderCapabilities,
           createdAt: baseNow,
           updatedAt: baseNow,
           lastError: null,
@@ -84,14 +84,14 @@ const makeAdapter = (options?: {
         interruptTurn: () => Effect.void,
         respondRuntimeRequest: () => Effect.void,
         close: () => Effect.void,
-      } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime),
-  }) as ProviderAdapter.ProviderAdapterV2["Service"];
+      } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime),
+  }) as ProviderAdapter.ProviderAdapter["Service"];
 
 const makeLayer = (
   name: string,
   options?: {
     readonly runEffectWorker?: boolean;
-    readonly steerTurn?: () => Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error>;
+    readonly steerTurn?: () => Effect.Effect<void, ProviderAdapter.ProviderAdapterError>;
   },
 ) => {
   const layerDatabase = SqlitePersistence.layerMemory;
@@ -174,7 +174,7 @@ const createThreadWithActiveRun = Effect.fn("chatSteerOrderTest.createThreadWith
             status: "ready",
             cwd: process.cwd(),
             model: modelSelection.model,
-            capabilities: CodexProviderCapabilitiesV2,
+            capabilities: CodexProviderCapabilities,
             createdAt: baseNow,
             updatedAt: baseNow,
             lastError: null,
@@ -340,7 +340,7 @@ const openLiveSession = (threadId: ThreadId, providerSessionId: ProviderSessionI
         runtimeMode: "full-access",
         interactionMode: "default",
         ...(chat ? { chatMode: true } : {}),
-      } as ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+      } as ProviderAdapter.ProviderAdapterRuntimePolicy,
     }),
   );
 

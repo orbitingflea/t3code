@@ -17,7 +17,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter";
+import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -40,8 +40,8 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
-import { makeTurnInput } from "../../orchestration-v2/Adapters/AcpAdapterV2.testkit.ts";
-import { makeAntigravityAdapterV2 } from "../../orchestration-v2/Adapters/AntigravityAdapterV2.ts";
+import { makeTurnInput } from "../../orchestration-v2/Adapters/AcpAdapter.testkit.ts";
+import { makeAntigravityAdapter } from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
 import * as CommandOutputHub from "../../orchestration-v2/CommandOutputHub.ts";
 import * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
@@ -64,7 +64,7 @@ const MODEL_SELECTION: ModelSelection = {
   instanceId: INSTANCE_ID,
   model: "gemini-2.5-pro",
 };
-const RUNTIME_POLICY: ProviderAdapter.ProviderAdapterV2RuntimePolicy = {
+const RUNTIME_POLICY: ProviderAdapter.ProviderAdapterRuntimePolicy = {
   runtimeMode: "full-access",
   interactionMode: "default",
   cwd: process.cwd(),
@@ -186,24 +186,24 @@ function makeManagerTestLayer(options: {
     Layer.provide(Layer.succeed(ServerEnvironment.ServerEnvironment, fakeEnvironment)),
   );
   const layerAdapter = ProviderAdapterRegistry.layerSingle(
-    ProviderAdapter.ProviderAdapterV2.of({
+    ProviderAdapter.ProviderAdapter.of({
       instanceId: INSTANCE_ID,
       driver: DRIVER,
-      getCapabilities: () => Effect.succeed(AcpProviderCapabilitiesV2),
+      getCapabilities: () => Effect.succeed(AcpProviderCapabilities),
       planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
       openSession: (openInput) =>
         Effect.gen(function* () {
           const index = yield* Ref.updateAndGet(openCount, (n) => n + 1);
           yield* options.onOpenSession(index);
           const now = yield* DateTime.now;
-          const eventQueue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const eventQueue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           const gate = options.closeGateForOpen(index);
           yield* Effect.addFinalizer(() =>
             (gate === undefined ? Effect.void : Deferred.await(gate)).pipe(
               Effect.andThen(Queue.shutdown(eventQueue)),
             ),
           );
-          const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
+          const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
             instanceId: INSTANCE_ID,
             driver: DRIVER,
             providerSessionId: openInput.providerSessionId,
@@ -214,7 +214,7 @@ function makeManagerTestLayer(options: {
               status: "ready",
               cwd: openInput.runtimePolicy.cwd ?? process.cwd(),
               model: MODEL_SELECTION.model,
-              capabilities: AcpProviderCapabilitiesV2,
+              capabilities: AcpProviderCapabilities,
               lastError: null,
               createdAt: now,
               updatedAt: now,
@@ -337,7 +337,7 @@ describe("Antigravity graceful stdin-EOF exit & exit-confirmed reopen", () => {
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
         const crypto = yield* SecureRandom.SecureRandom;
         const selfInvocation = yield* resolveSelfInvocation();
-        const adapter = yield* makeAntigravityAdapterV2({
+        const adapter = yield* makeAntigravityAdapter({
           instanceId: INSTANCE_ID,
           profileDirectory: tempDir,
           selfInvocation,
@@ -393,7 +393,7 @@ describe("Antigravity graceful stdin-EOF exit & exit-confirmed reopen", () => {
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
         const crypto = yield* SecureRandom.SecureRandom;
         const selfInvocation = yield* resolveSelfInvocation();
-        const adapter = yield* makeAntigravityAdapterV2({
+        const adapter = yield* makeAntigravityAdapter({
           instanceId: INSTANCE_ID,
           profileDirectory: tempDir,
           selfInvocation,
@@ -471,7 +471,7 @@ describe("Antigravity graceful stdin-EOF exit & exit-confirmed reopen", () => {
 
           // Mid-turn Antigravity session skips gracefulShutdown (does not wait for graceful EOF).
           let gracefulShutdownCalls = 0;
-          const adapter = yield* makeAntigravityAdapterV2({
+          const adapter = yield* makeAntigravityAdapter({
             instanceId: INSTANCE_ID,
             profileDirectory: tempDir,
             selfInvocation,

@@ -11,7 +11,7 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
-import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter";
+import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -48,7 +48,7 @@ const MODEL_SELECTION: ModelSelection = {
   instanceId: INSTANCE_ID,
   model: "gemini-2.5-pro",
 };
-const RUNTIME_POLICY: ProviderAdapter.ProviderAdapterV2RuntimePolicy = {
+const RUNTIME_POLICY: ProviderAdapter.ProviderAdapterRuntimePolicy = {
   runtimeMode: "full-access",
   interactionMode: "default",
   cwd: process.cwd(),
@@ -72,9 +72,9 @@ function makeTestLayer(options: {
   readonly counters: Ref.Ref<{ readonly opens: number; readonly closes: number }>;
 }) {
   const capabilities = {
-    ...AcpProviderCapabilitiesV2,
+    ...AcpProviderCapabilities,
     turns: {
-      ...AcpProviderCapabilitiesV2.turns,
+      ...AcpProviderCapabilities.turns,
       supportsNativeResume: options.supportsNativeResume ?? false,
     },
   };
@@ -93,7 +93,7 @@ function makeTestLayer(options: {
     Layer.provide(Layer.succeed(ServerEnvironment.ServerEnvironment, fakeEnvironment)),
   );
   const layerAdapter = ProviderAdapterRegistry.layerSingle(
-    ProviderAdapter.ProviderAdapterV2.of({
+    ProviderAdapter.ProviderAdapter.of({
       instanceId: INSTANCE_ID,
       driver: DRIVER,
       getCapabilities: () => Effect.succeed(capabilities),
@@ -102,13 +102,13 @@ function makeTestLayer(options: {
         Effect.gen(function* () {
           yield* Ref.update(options.counters, (c) => ({ ...c, opens: c.opens + 1 }));
           const now = yield* DateTime.now;
-          const eventQueue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const eventQueue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           yield* Effect.addFinalizer(() =>
             Ref.update(options.counters, (c) => ({ ...c, closes: c.closes + 1 })).pipe(
               Effect.andThen(Queue.shutdown(eventQueue)),
             ),
           );
-          const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
+          const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
             instanceId: INSTANCE_ID,
             driver: DRIVER,
             providerSessionId: openInput.providerSessionId,

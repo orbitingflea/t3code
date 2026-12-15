@@ -13,9 +13,9 @@ import {
 } from "@t3tools/contracts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
-  AcpProviderCapabilitiesV2,
-  makeAcpAdapterV2,
-  type AcpAdapterV2Flavor,
+  AcpProviderCapabilities,
+  makeAcpAdapter,
+  type AcpAdapterFlavor,
 } from "@t3tools/provider-acp/server/adapter";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -39,9 +39,9 @@ import * as TestClock from "effect/testing/TestClock";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 
-import { makeTurnInput as makeBaseTurnInput } from "../../orchestration-v2/Adapters/AcpAdapterV2.testkit.ts";
+import { makeTurnInput as makeBaseTurnInput } from "../../orchestration-v2/Adapters/AcpAdapter.testkit.ts";
 
-type ForegroundIdleFlavor = NonNullable<AcpAdapterV2Flavor["foregroundIdleEarlyRelease"]>;
+type ForegroundIdleFlavor = NonNullable<AcpAdapterFlavor["foregroundIdleEarlyRelease"]>;
 type AcpForegroundIdleDiskProbeResult = Effect.Success<
   ReturnType<ForegroundIdleFlavor["probeDiskSandwich"]>
 >;
@@ -68,7 +68,7 @@ const layerSession = Layer.mergeAll(
 
 const DRIVER = ProviderDriverKind.make("antigravity");
 
-const defaultPolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy = {
+const defaultPolicy: ProviderAdapter.ProviderAdapterRuntimePolicy = {
   runtimeMode: "full-access",
   interactionMode: "default",
   cwd: "/workspace",
@@ -127,7 +127,7 @@ function makeHarness(options?: {
   const prompts: Array<PromptHandle> = [];
   const promptWaiters: Array<Deferred.Deferred<PromptHandle>> = [];
   const continuations: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
-  const eventsLog: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+  const eventsLog: Array<ProviderAdapter.ProviderAdapterEvent> = [];
   let updateHandler:
     | Parameters<AcpSessionRuntime.AcpSessionRuntime["Service"]["handleSessionUpdate"]>[0]
     | undefined;
@@ -259,13 +259,13 @@ function makeHarness(options?: {
     };
   };
 
-  const flavor: AcpAdapterV2Flavor = {
+  const flavor: AcpAdapterFlavor = {
     driver: DRIVER,
     runtimeHarness: "Antigravity",
     capabilities: {
-      ...AcpProviderCapabilitiesV2,
-      tools: { ...AcpProviderCapabilitiesV2.tools, supportsBackgroundWait: true },
-      subagents: { ...AcpProviderCapabilitiesV2.subagents, supportsSubagents: true },
+      ...AcpProviderCapabilities,
+      tools: { ...AcpProviderCapabilities.tools, supportsBackgroundWait: true },
+      subagents: { ...AcpProviderCapabilities.subagents, supportsSubagents: true },
     },
     makeRuntime: () => Effect.succeed(makeRuntime()),
     resumeMethod: "resume",
@@ -331,7 +331,7 @@ function makeHarness(options?: {
   const open = (initialNativeThreadId?: string) =>
     Effect.gen(function* () {
       const selfInvocation = yield* resolveSelfInvocation();
-      const adapter = yield* makeAcpAdapterV2({
+      const adapter = yield* makeAcpAdapter({
         instanceId: ProviderInstanceId.make("agy-test"),
         flavor,
         selfInvocation,
@@ -349,7 +349,7 @@ function makeHarness(options?: {
         runtimePolicy: defaultPolicy,
         ...(initialNativeThreadId === undefined ? {} : { initialNativeThreadId }),
       });
-      const eventQueue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      const eventQueue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
       yield* session.events.pipe(
         Stream.runForEach((event) =>
           Effect.sync(() => {
@@ -383,7 +383,7 @@ function makeHarness(options?: {
     ordinal: number,
     text: string,
     opts?: { readonly continuation?: boolean },
-  ): ProviderAdapter.ProviderAdapterV2TurnInput =>
+  ): ProviderAdapter.ProviderAdapterTurnInput =>
     makeBaseTurnInput({
       threadId: ThreadId.make("thread-1"),
       providerThread: thread,
@@ -398,7 +398,7 @@ function makeHarness(options?: {
         : { messageCreatedBy: "user" as const, messageCreationSource: "web" as const }),
     });
 
-  const takeTerminal = (eventQueue: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>) =>
+  const takeTerminal = (eventQueue: Queue.Queue<ProviderAdapter.ProviderAdapterEvent>) =>
     Effect.gen(function* () {
       while (true) {
         const event = yield* Queue.take(eventQueue);
@@ -407,17 +407,14 @@ function makeHarness(options?: {
     });
 
   const takeTurnStarted = (
-    eventQueue: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>,
+    eventQueue: Queue.Queue<ProviderAdapter.ProviderAdapterEvent>,
     ordinal: number,
   ) =>
     Effect.gen(function* () {
       const existing = eventsLog.findLast(
         (
           e,
-        ): e is Extract<
-          ProviderAdapter.ProviderAdapterV2Event,
-          { type: "provider_turn.updated" }
-        > =>
+        ): e is Extract<ProviderAdapter.ProviderAdapterEvent, { type: "provider_turn.updated" }> =>
           e.type === "provider_turn.updated" &&
           e.providerTurn.ordinal === ordinal &&
           e.providerTurn.status === "running",
@@ -511,7 +508,7 @@ describe("ACP foreground-idle early release (PR 2)", () => {
           (
             e,
           ): e is Extract<
-            ProviderAdapter.ProviderAdapterV2Event,
+            ProviderAdapter.ProviderAdapterEvent,
             { type: "provider_thread.updated" }
           > => e.type === "provider_thread.updated",
         );
@@ -570,7 +567,7 @@ describe("ACP foreground-idle early release (PR 2)", () => {
           (
             e,
           ): e is Extract<
-            ProviderAdapter.ProviderAdapterV2Event,
+            ProviderAdapter.ProviderAdapterEvent,
             { type: "provider_thread.updated" }
           > => e.type === "provider_thread.updated",
         );
@@ -641,7 +638,7 @@ describe("ACP foreground-idle early release (PR 2)", () => {
           (
             e,
           ): e is Extract<
-            ProviderAdapter.ProviderAdapterV2Event,
+            ProviderAdapter.ProviderAdapterEvent,
             { type: "provider_thread.updated" }
           > =>
             e.type === "provider_thread.updated" &&
@@ -705,7 +702,7 @@ describe("ACP foreground-idle early release (PR 2)", () => {
 
         // Subagent must NOT have been idled on foreground-idle release (F02)!
         const subUpdatesAfterRelease = h.eventsLog.filter(
-          (e): e is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "subagent.updated" }> =>
+          (e): e is Extract<ProviderAdapter.ProviderAdapterEvent, { type: "subagent.updated" }> =>
             e.type === "subagent.updated",
         );
         assert.strictEqual(subUpdatesAfterRelease.at(-1)?.subagent.status, "running");
@@ -719,7 +716,7 @@ describe("ACP foreground-idle early release (PR 2)", () => {
         yield* Deferred.succeed(h.prompts[0]!.response, { stopReason: "end_turn" });
         yield* TestClock.adjust("50 millis");
         const finalSub = h.eventsLog.findLast(
-          (e): e is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "subagent.updated" }> =>
+          (e): e is Extract<ProviderAdapter.ProviderAdapterEvent, { type: "subagent.updated" }> =>
             e.type === "subagent.updated",
         );
         assert.strictEqual(finalSub?.subagent.status, "idle");
@@ -1105,7 +1102,7 @@ describe("ACP foreground-idle early release (PR 2)", () => {
           fgToolLast?.type === "turn_item.updated" && fgToolLast.turnItem.status === "interrupted",
         );
         const subWakeLast = h.eventsLog.findLast(
-          (e): e is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "subagent.updated" }> =>
+          (e): e is Extract<ProviderAdapter.ProviderAdapterEvent, { type: "subagent.updated" }> =>
             e.type === "subagent.updated" && e.subagent.nativeTaskRef?.nativeId === "sub-wake-1",
         );
         assert.strictEqual(subWakeLast?.subagent.status, "interrupted");

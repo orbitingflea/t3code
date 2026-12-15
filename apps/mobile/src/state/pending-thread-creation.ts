@@ -5,13 +5,9 @@ import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { pendingThreadCreationShell as sharedPendingThreadCreationShell } from "@t3tools/client-runtime/state/thread-outbox";
 import { Atom } from "effect/reactivity";
 
-<<<<<<< origin/main
-import { chatThreadInitialTags } from "../fork/chatMode/chatFeedPresentation";
-import { m, type MessageResolver } from "../i18n/messages";
-=======
 import { mSource } from "gt-react-native";
+import { chatThreadInitialTags } from "../fork/chatMode/chatFeedPresentation";
 import type { MessageResolver } from "../i18n/messages";
->>>>>>> upstream/main
 import { deriveUnsentThreadTitle } from "../lib/projectThreadStartTurn";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { appAtomRegistry } from "./atom-registry";

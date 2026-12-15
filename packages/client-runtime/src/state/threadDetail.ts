@@ -547,25 +547,21 @@ export function createEnvironmentThreadDetailAtoms<E>(
         previous = null;
         count = 0;
       } else if (
-<<<<<<< origin/main
-        isChatThread(projection.thread) !== isChatThread(previous?.thread) ||
-        projection.runs !== previous?.runs ||
-        projection.messages !== previous?.messages
-      ) {
-        const { thread, runs, messages } = projection;
-        previous = { thread, runs, messages };
-=======
         previous === null ||
+        isChatThread(projection.thread) !== isChatThread(previous.thread) ||
         projection.runs !== previous.runs ||
         (projection.messages !== previous.messages &&
           !isNonWorkflowMessageReplacement(previous.messages, projection.messages, null))
       ) {
-        const { runs, messages } = projection;
-        previous = { runs, messages };
->>>>>>> upstream/main
+        const { thread, runs, messages } = projection;
+        previous = { thread, runs, messages };
         count = getUserQueuedThreadRuns(previous).length;
       } else if (projection.messages !== previous.messages) {
-        previous = { runs: projection.runs, messages: projection.messages };
+        previous = {
+          thread: projection.thread,
+          runs: projection.runs,
+          messages: projection.messages,
+        };
       }
       return count;
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-queue-count:${key}`));

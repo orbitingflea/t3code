@@ -23180,11 +23180,6 @@
   "c38ec1ad5100c82e": "Manual update required",
   "bfd4ecb7c3b3287e": "Open downloads",
   "f463760dbdf1e4fa": ["Update T3 Code to ", ["version"], " manually on this machine."],
-<<<<<<< origin/main
-  "4f2eea92d1368cf3": "Edited",
-  "558519899337eba9": "Classic thread",
-  "83cbb60cf92de992": "Classic"
-=======
   "280f5129804c69ed": [["label"], " (optional)"],
   "025dcc42eb22e58a": "Open threads at your last message",
   "3b2d9ef9d4799c03": "Opening threads",
@@ -23275,6 +23270,8 @@
         "stopped": "Stopped searching T3 tools"
       }
     ]
-  ]
->>>>>>> upstream/main
+  ],
+  "4f2eea92d1368cf3": "Edited",
+  "558519899337eba9": "Classic thread",
+  "83cbb60cf92de992": "Classic"
 }

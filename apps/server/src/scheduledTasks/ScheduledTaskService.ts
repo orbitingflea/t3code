@@ -1378,13 +1378,8 @@ export const layer = Layer.effect(
       const startedAtIso = iso(startedAt);
       const run = Effect.gen(function* () {
         // Re-read stale poll snapshots so deleted, paused or postponed tasks cannot fire.
-<<<<<<< origin/main
-        const loadedTask = yield* findTask(task.id);
-        if (loadedTask === null) {
-=======
         const found = yield* findTaskWithOutcome(task.id);
         if (found === null) {
->>>>>>> upstream/main
           if (webhook !== undefined) {
             return yield* new WebhookDeliverySkipped({
               reason: "The task was deleted before this delivery ran.",
@@ -1395,11 +1390,8 @@ export const layer = Layer.effect(
           }
           return { task, threadId: null, dispatchFailed: false };
         }
-<<<<<<< origin/main
-        let active = loadedTask;
-=======
-        const { task: active, pendingMessageId } = found;
->>>>>>> upstream/main
+        let { task: active } = found;
+        const { pendingMessageId } = found;
         if (
           webhook !== undefined &&
           (yield* sql`SELECT 1 FROM scheduled_task_webhook_pending WHERE delivery_id = ${webhook.deliveryId} AND state = 'completed'`.pipe(

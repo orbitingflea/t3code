@@ -25,11 +25,8 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { JAVASCRIPT_TRIM_WHITESPACE } from "./deferredCommandMessage.ts";
-<<<<<<< origin/main
 import * as ChatFind from "../fork/chatMode/ChatFind.ts";
-=======
 import { opensWindowsDrivePaths } from "../workspace/hostDrivePath.ts";
->>>>>>> upstream/main
 import {
   ProjectionStoreReadError,
   ProjectionStoreThreadNotFoundError,

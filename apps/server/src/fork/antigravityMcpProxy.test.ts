@@ -49,7 +49,8 @@ import { ThreadIssueService } from "../orchestration-v2/ThreadIssueService.ts";
 import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
 import { ThreadSearch } from "../orchestration-v2/ThreadSearch.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
-import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
+import * as HandoffImport from "../peer/handoff/HandoffImport.ts";
+import * as ThreadHandoff from "../peer/handoff/ThreadHandoff.ts";
 import { PeerForwarding } from "../peer/PeerForwarding.ts";
 import { PeerLinkRequests } from "../peer/PeerLinkRequests.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
@@ -221,7 +222,8 @@ it.effect(
               Layer.mock(ThreadIssueService)({}),
               Layer.mock(ThreadLaunchService)({}),
               Layer.mock(ThreadImportService)({}),
-              HandoffTestkit.layerUnused,
+              Layer.mock(ThreadHandoff.ThreadHandoff)({}),
+              Layer.mock(HandoffImport.HandoffImport)({}),
               ThreadViewers.layer,
               McpToolAccessTestkit.liveThreadsLayer,
               Layer.mock(ThreadSearch)({}),
@@ -425,7 +427,8 @@ it.effect(
               Layer.mock(ThreadIssueService)({}),
               Layer.mock(ThreadLaunchService)({}),
               Layer.mock(ThreadImportService)({}),
-              HandoffTestkit.layerUnused,
+              Layer.mock(ThreadHandoff.ThreadHandoff)({}),
+              Layer.mock(HandoffImport.HandoffImport)({}),
               ThreadViewers.layer,
               McpToolAccessTestkit.liveThreadsLayer,
               Layer.mock(ThreadSearch)({}),

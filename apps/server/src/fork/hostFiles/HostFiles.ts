@@ -12,7 +12,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as AssetSigner from "../../assets/AssetSigner.ts";
-import { openMediaFile, readMediaFileHeader, type OpenMediaFile } from "../../assets/MediaFile.ts";
+import { openMediaFile, type OpenMediaFile } from "../../assets/MediaFile.ts";
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../../auth/utils.ts";
 import * as ServerConfig from "../../config.ts";
 import { isWithinRoot } from "../../workspace/KnownWorkspaces.ts";
@@ -299,6 +299,18 @@ const typedMimeType = (rules: Rules, extension: string): string | undefined => {
 };
 
 // The helpers below run inside the openPath/openGrantPath spans, some once per listed entry.
+const readFileHeader = (file: OpenMediaFile, byteCount: number) =>
+  Effect.promise(() =>
+    (async () => {
+      const buffer = new Uint8Array(byteCount);
+      const { bytesRead } = await file.handle.read(buffer, 0, byteCount, 0);
+      return buffer.subarray(0, bytesRead);
+    })().then(
+      (bytes) => Option.some(bytes),
+      () => Option.none<Uint8Array>(),
+    ),
+  );
+
 const fileKind = Effect.fnUntraced(function* (
   rules: Rules,
   canonical: string,
@@ -306,17 +318,20 @@ const fileKind = Effect.fnUntraced(function* (
 ) {
   const path = yield* Path.Path;
   const extension = path.extname(canonical).toLowerCase();
-  if (HTML_EXTENSIONS.has(extension)) return { _tag: "Html" } satisfies FileKind;
+  if (HTML_EXTENSIONS.has(extension)) return Option.some({ _tag: "Html" } satisfies FileKind);
   const mimeType = typedMimeType(rules, extension);
-  if (mimeType !== undefined) return { _tag: "Typed", mimeType } satisfies FileKind;
-  const header = yield* readMediaFileHeader(canonical, file, SNIFF_BYTES);
-  return (header.includes(0) ? { _tag: "Download" } : { _tag: "Text" }) satisfies FileKind;
+  if (mimeType !== undefined) return Option.some({ _tag: "Typed", mimeType } satisfies FileKind);
+  const header = yield* readFileHeader(file, SNIFF_BYTES);
+  if (Option.isNone(header)) return Option.none<FileKind>();
+  return Option.some(
+    (header.value.includes(0) ? { _tag: "Download" } : { _tag: "Text" }) satisfies FileKind,
+  );
 });
 
 const openFile = Effect.fnUntraced(function* (rules: Rules, canonical: string) {
   const file = yield* openMediaFile(canonical).pipe(Effect.orElseSucceed(() => null));
   if (file === null) return NOT_FOUND;
-  const kind = yield* fileKind(rules, canonical, file).pipe(Effect.option);
+  const kind = yield* fileKind(rules, canonical, file);
   return Option.isSome(kind)
     ? ({ _tag: "File", path: canonical, file, kind: kind.value } satisfies FileTarget)
     : NOT_FOUND;

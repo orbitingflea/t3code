@@ -534,16 +534,12 @@ export function AppSidebarLayout({
         ) : null}
         {children}
         <BackgroundThreadAnnouncer />
-<<<<<<< origin/main
+        <RecentThreadSwitcher />
         <SidebarControl
           boardHidden={boardHidden}
           showSidebar={showSidebar}
           sidebarFits={sidebarFits}
         />
-=======
-        <RecentThreadSwitcher />
-        <SidebarControl showSidebar={showSidebar} />
->>>>>>> upstream/main
         {isElectron ? <HistorySwipeNavigation /> : null}
       </SidebarProvider>
     </PanelAnimationSuppressionProvider>

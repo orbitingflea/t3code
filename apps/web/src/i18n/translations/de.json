@@ -23555,11 +23555,6 @@
   "c38ec1ad5100c82e": "Manuelles Update erforderlich",
   "bfd4ecb7c3b3287e": "Downloads öffnen",
   "f463760dbdf1e4fa": ["Aktualisiere T3 Code auf diesem Computer manuell auf ", ["version"], "."],
-<<<<<<< origin/main
-  "4f2eea92d1368cf3": "Bearbeitet",
-  "558519899337eba9": "Klassischer Thread",
-  "83cbb60cf92de992": "Klassisch"
-=======
   "280f5129804c69ed": [["label"], " (optional)"],
   "025dcc42eb22e58a": "Threads bei deiner letzten Nachricht öffnen",
   "3b2d9ef9d4799c03": "Threads öffnen",
@@ -23650,6 +23645,8 @@
         "stopped": "Durchsuchen von T3-Tools abgebrochen"
       }
     ]
-  ]
->>>>>>> upstream/main
+  ],
+  "4f2eea92d1368cf3": "Bearbeitet",
+  "558519899337eba9": "Klassischer Thread",
+  "83cbb60cf92de992": "Klassisch"
 }

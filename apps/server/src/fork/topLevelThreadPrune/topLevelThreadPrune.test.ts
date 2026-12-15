@@ -41,7 +41,7 @@ import { HttpRouter } from "effect/http";
 
 import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../../config.ts";
-import { CodexProviderCapabilitiesV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
 import * as ProjectionMaintenance from "../../orchestration-v2/ProjectionMaintenance.ts";
@@ -820,7 +820,7 @@ describe("topLevelThreadPrune", () => {
                 cwd: "/tmp",
                 status: "stopped",
                 model: "gpt-6.1",
-                capabilities: CodexProviderCapabilitiesV2,
+                capabilities: CodexProviderCapabilities,
                 createdAt: at(OLD),
                 updatedAt: at(OLD),
                 lastError: null,

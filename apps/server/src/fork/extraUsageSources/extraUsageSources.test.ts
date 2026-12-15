@@ -757,9 +757,9 @@ describe("extra usage sources", () => {
           });
           const afterUnchangedMove = yield* service.readSummary(WINDOW);
           assert.strictEqual(outputTokens(afterUnchangedMove, "codex", sessionsRoot), 12);
-          assert.strictEqual(outputTokens(afterUnchangedMove, "codex", archived), 0);
           assert.strictEqual(sourcesAt(afterUnchangedMove, sessionsRoot)[0]?.distinctSessions, 2);
-          assert.strictEqual(sourcesAt(afterUnchangedMove, archived)[0]?.distinctSessions, 0);
+          // `active` is deduplicated from the ledger; only unarchived `pre-archived` remains there.
+          assert.strictEqual(outputTokens(afterUnchangedMove, "codex", ledger), 1000);
 
           // Archive growing with an extra turn plus a rollout that was archived before any scan.
           yield* Effect.promise(async () => {

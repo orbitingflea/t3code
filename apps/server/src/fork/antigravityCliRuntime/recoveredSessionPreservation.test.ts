@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   CheckpointScopeId,
@@ -30,7 +31,7 @@ import * as Stream from "effect/Stream";
 import * as ServerConfig from "../../config.ts";
 import * as GitWorkflow from "../../git/GitWorkflowService.ts";
 import * as McpAppModelContext from "../../mcpApps/McpAppModelContext.ts";
-import { CodexProviderCapabilitiesV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as BackgroundCompactionService from "../../orchestration-v2/BackgroundCompactionService.ts";
 import * as CheckpointService from "../../orchestration-v2/CheckpointService.ts";
 import * as ContextHandoffService from "../../orchestration-v2/ContextHandoffService.ts";
@@ -39,7 +40,7 @@ import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderEventIngestor from "../../orchestration-v2/ProviderEventIngestor.ts";
 import * as ProviderSessionManager from "../../orchestration-v2/ProviderSessionManager.ts";
 import * as ProviderTurnStart from "../../orchestration-v2/ProviderTurnStartService.ts";
-import { layerNoTaskFolders } from "../../orchestration-v2/ProviderTurnStartService.testkit.ts";
+import { layerNoTaskFolders } from "../../../testkit/ProviderTurnStartFixtures.ts";
 import * as RunExecutionService from "../../orchestration-v2/RunExecutionService.ts";
 import * as RuntimePolicy from "../../orchestration-v2/RuntimePolicy.ts";
 import * as ThreadCommandExecutor from "../../orchestration-v2/ThreadCommandExecutor.ts";
@@ -290,7 +291,7 @@ it.effect(
         status: "ready",
         cwd: "/tmp/recovered-session",
         model: null,
-        capabilities: CodexProviderCapabilitiesV2,
+        capabilities: CodexProviderCapabilities,
         createdAt: now,
         updatedAt: now,
         lastError: null,
@@ -322,6 +323,7 @@ it.effect(
             Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
               ingestNormalized: () => Effect.succeed([]),
             }),
+            NodeServices.layer,
             ServerSettings.layerTest(),
           ),
         ),
@@ -413,7 +415,7 @@ it.effect(
                       threadInput.forceNewNativeThread ? replacementThread : activeProviderThread,
                     ),
                   resumeThread: () => Effect.succeed(activeProviderThread),
-                  startTurn: (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+                  startTurn: (turnInput: ProviderAdapter.ProviderAdapterTurnInput) =>
                     Effect.gen(function* () {
                       startCalls += 1;
                       if (startCalls === 1) {
@@ -440,7 +442,7 @@ it.effect(
                   driver: activeProviderThread.driver,
                   providerSessionId,
                   interruptTurn: () => Effect.void,
-                } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime),
+                } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime),
               holdForTurnStart: (_input, effect) => effect,
             }),
             Layer.mock(ProviderAuthService.ProviderAuthService)({

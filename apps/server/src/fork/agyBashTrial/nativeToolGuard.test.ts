@@ -11,8 +11,8 @@ import {
   type OrchestrationV2ProviderThread,
 } from "@t3tools/contracts";
 import {
-  AcpProviderCapabilitiesV2,
-  type AcpAdapterV2RuntimeInput,
+  AcpProviderCapabilities,
+  type AcpAdapterRuntimeInput,
 } from "@t3tools/provider-acp/server/adapter";
 import type { AcpSpawnInput } from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -30,7 +30,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
-import { makeTurnInput } from "../../orchestration-v2/Adapters/AcpAdapterV2.testkit.ts";
+import { makeTurnInput } from "../../orchestration-v2/Adapters/AcpAdapter.testkit.ts";
 import type { AntigravityRuntimeState } from "../antigravityCliRuntime/antigravityCliRuntime.ts";
 import { makeGuardedSpawn, makeNativeToolGuard } from "./nativeToolGuard.ts";
 
@@ -60,14 +60,14 @@ const makeOpenInput = (
   instanceId: ProviderInstanceId,
   threadId: ThreadId,
   cwd: string,
-): ProviderAdapter.ProviderAdapterV2OpenSessionInput => ({
+): ProviderAdapter.ProviderAdapterOpenSessionInput => ({
   threadId,
   providerSessionId: ProviderSessionId.make(`provider-session:${instanceId}:${threadId}`),
   modelSelection: { instanceId, model: "gemini-4-neon" },
   runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd },
 });
 
-const makeRuntimeInput = (threadId: ThreadId, cwd: string): AcpAdapterV2RuntimeInput => ({
+const makeRuntimeInput = (threadId: ThreadId, cwd: string): AcpAdapterRuntimeInput => ({
   cwd,
   runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd },
   mcpServers: [{ name: "t3-code", command: "node", args: [], env: [] }],
@@ -101,9 +101,9 @@ const makeProviderThread = (
 });
 
 const makeStubSession = (
-  input: ProviderAdapter.ProviderAdapterV2OpenSessionInput,
-  capturedTurns: Array<ProviderAdapter.ProviderAdapterV2TurnInput>,
-): ProviderAdapter.ProviderAdapterV2SessionRuntime => {
+  input: ProviderAdapter.ProviderAdapterOpenSessionInput,
+  capturedTurns: Array<ProviderAdapter.ProviderAdapterTurnInput>,
+): ProviderAdapter.ProviderAdapterSessionRuntime => {
   const providerSession: OrchestrationV2ProviderSession = {
     id: input.providerSessionId,
     driver: DRIVER,
@@ -111,7 +111,7 @@ const makeStubSession = (
     status: "ready",
     cwd: input.runtimePolicy.cwd ?? "/tmp",
     model: input.modelSelection.model,
-    capabilities: AcpProviderCapabilitiesV2,
+    capabilities: AcpProviderCapabilities,
     createdAt: NOW,
     updatedAt: NOW,
     lastError: null,
@@ -376,7 +376,7 @@ it.effect(
       );
 
       // Session 1: Turn 1 runs in full-access + default -> marker active, deny.mjs blocks run_command/schedule.
-      const turns1: Array<ProviderAdapter.ProviderAdapterV2TurnInput> = [];
+      const turns1: Array<ProviderAdapter.ProviderAdapterTurnInput> = [];
       const guard1 = yield* makeNativeToolGuard(INSTANCE_PRIMARY);
       const guardSpawn1 = makeGuardedSpawn(INSTANCE_PRIMARY, fs, path);
       const scope1 = yield* Scope.make();
@@ -407,7 +407,7 @@ it.effect(
       yield* Scope.close(scope1, Exit.void);
 
       // Session 2 (simulated server restart): Turn 2 runs in plan mode -> stale marker removed, tools allowed.
-      const turns2: Array<ProviderAdapter.ProviderAdapterV2TurnInput> = [];
+      const turns2: Array<ProviderAdapter.ProviderAdapterTurnInput> = [];
       const guard2 = yield* makeNativeToolGuard(INSTANCE_PRIMARY);
       const guardSpawn2 = makeGuardedSpawn(INSTANCE_PRIMARY, fs, path);
       const scope2 = yield* Scope.make();

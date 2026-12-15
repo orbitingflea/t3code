@@ -102,7 +102,7 @@ export const shouldIgnoreSteerUpdate = Effect.fn("chatMode.shouldIgnoreSteerUpda
 export const shouldMoveSteerToEnd = Effect.fn("chatMode.shouldMoveSteerToEnd")(function* (
   projections: ProjectionStore.ProjectionStoreV2["Service"],
   threadId: ThreadId,
-  event: ProviderAdapter.ProviderAdapterV2Event,
+  event: ProviderAdapter.ProviderAdapterEvent,
   update: OrchestrationV2DomainEvent | undefined,
 ) {
   if (

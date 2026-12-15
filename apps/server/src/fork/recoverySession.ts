@@ -13,8 +13,8 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { AcpRequestError } from "effect-acp/errors";
 
-import { CLAUDE_PROVIDER } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
-import { isCodexThreadNotFoundError } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CLAUDE_PROVIDER } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
+import { isCodexThreadNotFoundError } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 
 type Recovery = NonNullable<Handoff["recovery"]>;
 const isAcpRequestError = Schema.is(AcpRequestError);

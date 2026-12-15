@@ -14214,11 +14214,6 @@
   "2e7e31ce49484ffa": ["Abre el hilo. Desliza a la izquierda para ver ", ["actions"], "."],
   "21b356f469c39669": "No leído",
   "32f0cde520fa2f89": "Abrir automatización",
-<<<<<<< origin/main
-  "4f2eea92d1368cf3": "Editado",
-  "558519899337eba9": "Hilo clásico",
-  "83cbb60cf92de992": "Clásico"
-=======
   "280f5129804c69ed": [["label"], " (opcional)"],
   "025dcc42eb22e58a": "Abrir los hilos en tu último mensaje",
   "3b2d9ef9d4799c03": "Abrir hilos",
@@ -14290,6 +14285,8 @@
         "stopped": "Se dejó de buscar herramientas de T3"
       }
     ]
-  ]
->>>>>>> upstream/main
+  ],
+  "4f2eea92d1368cf3": "Editado",
+  "558519899337eba9": "Hilo clásico",
+  "83cbb60cf92de992": "Clásico"
 }

@@ -73,12 +73,8 @@ export const ProviderAdapterRuntimePolicy = Schema.Struct({
    * it; adapters use it to refuse native mode choices a user makes beside T3 Code's own.
    */
   maxRuntimeMode: Schema.optional(RuntimeMode),
-<<<<<<< origin/main
-  workspace: Schema.optional(ProviderAdapterV2RuntimeWorkspace),
-  chatMode: Schema.optional(Schema.Boolean),
-=======
   workspace: Schema.optional(ProviderAdapterRuntimeWorkspace),
->>>>>>> upstream/main
+  chatMode: Schema.optional(Schema.Boolean),
 });
 export type ProviderAdapterRuntimePolicy = typeof ProviderAdapterRuntimePolicy.Type;
 
@@ -812,16 +808,12 @@ export type ProviderAdapterSubagentOutcome = {
   readonly result: OrchestrationV2Subagent["result"];
 };
 
-<<<<<<< origin/main
 export interface ProviderAdapterV2IdlePinState {
   readonly active: boolean;
   readonly lastActivityAtMs?: number;
 }
 
-export interface ProviderAdapterV2SessionRuntime {
-=======
 export interface ProviderAdapterSessionRuntime {
->>>>>>> upstream/main
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
   readonly providerSessionId: ProviderSessionId;

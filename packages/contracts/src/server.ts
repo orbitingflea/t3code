@@ -1109,11 +1109,7 @@ export const ServerConfig = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   /** The machine's own name, which file URIs from its shells may carry. Older servers omit it. */
   hostname: Schema.optionalKey(Schema.String),
-<<<<<<< origin/main
-  /** The server machine's home folder, which chat file links shorten to `~/`. Older servers omit it. */
-=======
   /** The server user's home folder, which `~/` file links name. Older servers omit it. */
->>>>>>> upstream/main
   homeDirectory: Schema.optionalKey(Schema.String),
   keybindingsConfigPath: TrimmedNonEmptyString,
   keybindings: ResolvedKeybindingsConfig,

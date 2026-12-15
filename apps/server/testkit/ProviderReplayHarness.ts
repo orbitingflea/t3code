@@ -22,37 +22,9 @@ import type { SqlError } from "effect/sql/SqlError";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-<<<<<<< origin/main:apps/server/src/orchestration-v2/testkit/ProviderReplayHarness.ts
-import * as CheckpointStore from "../../checkpointing/CheckpointStore.ts";
-import * as ServerConfig from "../../config.ts";
-import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
-import * as McpSessionRegistryTestkit from "../../mcp/McpSessionRegistry.testkit.ts";
-import * as SqlitePersistence from "../../persistence/Sqlite.ts";
-import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
-import * as PreviewAgentActivity from "../../preview/PreviewAgentActivity.ts";
-import * as ProjectSetupScriptRunner from "../../project/ProjectSetupScriptRunner.ts";
-import * as WorktreeSetupTracker from "../../project/WorktreeSetupTracker.ts";
-import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
-import * as ServerSettings from "../../serverSettings.ts";
-import * as TextGeneration from "../../textGeneration/TextGeneration.ts";
-import * as VcsDriverRegistry from "../../vcs/VcsDriverRegistry.ts";
-import * as VcsProcess from "../../vcs/VcsProcess.ts";
-import { ThreadWorktreeRestore } from "../../workspace/restoreMissingWorktree.ts";
-import * as EffectOutbox from "../EffectOutbox.ts";
-import * as EffectWorker from "../EffectWorker.ts";
-import type * as EventSink from "../EventSink.ts";
-import * as Orchestrator from "../Orchestrator.ts";
-import * as ProjectionStore from "../ProjectionStore.ts";
-import type * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
-import * as ProviderRuntimeRecoveryService from "../ProviderRuntimeRecoveryService.ts";
-import type * as ProviderSessionManager from "../ProviderSessionManager.ts";
-import * as ProviderTurnStartServiceTestkit from "../ProviderTurnStartService.testkit.ts";
-import * as RuntimeLayer from "../runtimeLayer.ts";
-import * as RuntimePolicy from "../RuntimePolicy.ts";
-import * as ThreadCommandExecutor from "../ThreadCommandExecutor.ts";
-=======
 import * as CheckpointStore from "../src/checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../src/config.ts";
+import * as McpSessionRegistry from "../src/mcp/McpSessionRegistry.ts";
 import * as McpSessionRegistryTestkit from "../src/mcp/McpSessionRegistry.testkit.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as ManagedPolicy from "../src/policy/ManagedPolicy.ts";
@@ -77,7 +49,6 @@ import * as ProviderTurnStartServiceTestkit from "./ProviderTurnStartFixtures.ts
 import * as RuntimeLayer from "../src/orchestration-v2/runtimeLayer.ts";
 import * as RuntimePolicy from "../src/orchestration-v2/RuntimePolicy.ts";
 import * as ThreadCommandExecutor from "../src/orchestration-v2/ThreadCommandExecutor.ts";
->>>>>>> upstream/main:apps/server/testkit/ProviderReplayHarness.ts
 import * as CommandOutputRecorder from "./CommandOutputRecorder.ts";
 import {
   runOrchestratorV2Scenario,

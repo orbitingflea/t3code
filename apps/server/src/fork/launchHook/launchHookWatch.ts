@@ -442,7 +442,7 @@ export interface LaunchHookCoordinator {
   ) => Effect.Effect<void>;
   readonly observeEvent: (
     providerSessionId: ProviderSessionId,
-    event: ProviderAdapter.ProviderAdapterV2Event,
+    event: ProviderAdapter.ProviderAdapterEvent,
   ) => Effect.Effect<void>;
   readonly onSessionMaybeIdle: (providerSessionId: ProviderSessionId) => Effect.Effect<void>;
   readonly shutdown: Effect.Effect<void>;

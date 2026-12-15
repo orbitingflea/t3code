@@ -14,7 +14,7 @@ import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import { makeAntigravityAcpAdapterFlavor } from "../../orchestration-v2/Adapters/AntigravityAdapterV2.ts";
+import { makeAntigravityAcpAdapterFlavor } from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
 import { antigravitySessionMeta } from "../../provider/acp/AntigravityAcpSupport.ts";
 import {
   ANTIGRAVITY_CLI_TOKEN_FILE,

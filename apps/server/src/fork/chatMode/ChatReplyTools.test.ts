@@ -52,8 +52,8 @@ import * as McpToolAccessTestkit from "../../mcp/McpToolAccess.testkit.ts";
 import {
   CLAUDE_PROVIDER,
   makeClaudeQueryOptions,
-} from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
-import { CodexProviderCapabilitiesV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+} from "../../orchestration-v2/Adapters/ClaudeAdapter.ts";
+import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
@@ -65,10 +65,11 @@ import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as ThreadImportService from "../../orchestration-v2/ThreadImportService.ts";
-import * as HandoffTestkit from "../../peer/handoff/ThreadHandoff.testkit.ts";
+import * as HandoffImport from "../../peer/handoff/HandoffImport.ts";
+import * as ThreadHandoff from "../../peer/handoff/ThreadHandoff.ts";
 import * as ProjectCloneTracker from "../../project/ProjectCloneTracker.ts";
 import * as SourceControlRepositoryService from "../../sourceControl/SourceControlRepositoryService.ts";
-import * as ProviderReplayHarness from "../../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import {
@@ -95,10 +96,10 @@ const now = DateTime.makeUnsafe("2026-12-02T10:00:00.000Z");
 const adapter = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("No provider process needed for chat tools tests"),
-} as ProviderAdapter.ProviderAdapterV2["Service"];
+} as ProviderAdapter.ProviderAdapter["Service"];
 
 const mcpClient = McpSchema.McpServerClient.of({
   clientId: 1,
@@ -480,7 +481,7 @@ it.effect(
                   status: "ready",
                   cwd: workspace,
                   model: modelSelection.model,
-                  capabilities: CodexProviderCapabilitiesV2,
+                  capabilities: CodexProviderCapabilities,
                   createdAt: now,
                   updatedAt: now,
                   lastError: null,
@@ -1570,7 +1571,8 @@ it.effect("t3_thread_launch forwards chat: true and returns a launched Chat thre
             }),
             Layer.mock(DocumentText.DocumentText)({}),
             Layer.mock(ThreadImportService.ThreadImportService)({}),
-            HandoffTestkit.layerUnused,
+            Layer.mock(ThreadHandoff.ThreadHandoff)({}),
+            Layer.mock(HandoffImport.HandoffImport)({}),
             ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-chat-launch-mcp-" }),
             ServerSettings.layerTest(),
             Layer.mock(ThreadManagement.ThreadManagementService)({

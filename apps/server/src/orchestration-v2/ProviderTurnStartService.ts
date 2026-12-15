@@ -1799,7 +1799,6 @@ export const layer: Layer.Layer<
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
           ? promptText
           : `${promptText}\n\n${outputInstructions(run.outputSchema)}`;
-<<<<<<< origin/main
       const chatThread = isChatThread(projection.thread);
       const chatUserText = annotateChatUserMessageForProvider({
         chatThread,
@@ -1814,7 +1813,6 @@ export const layer: Layer.Layer<
         text: chatUserText,
         skipAnnotation: goalCommand,
       });
-=======
       // A scheduled side session can leave the last visible answer outside the conversation we resume.
       const followUp = resumeSource ?? run;
       // An undelivered send stays in the retry handoff until a prompt reaches the provider.
@@ -1879,7 +1877,6 @@ export const layer: Layer.Layer<
           }
         }
       }
->>>>>>> upstream/main
       // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.
       const noteContinuation = isRestartNoteContinuation(
         run,
@@ -3283,14 +3280,9 @@ export const layer: Layer.Layer<
         "ProviderTurnStartService.recoverLostNativeSession",
       )(
         function* (
-<<<<<<< origin/main
-          turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
-          error: ProviderAdapter.ProviderAdapterV2Error,
-          onRecovered?: (recovered: OrchestrationV2ProviderThread) => Effect.Effect<void>,
-=======
           turnInput: ProviderAdapter.ProviderAdapterTurnInput,
           error: ProviderAdapter.ProviderAdapterError,
->>>>>>> upstream/main
+          onRecovered?: (recovered: OrchestrationV2ProviderThread) => Effect.Effect<void>,
         ) {
           if (
             resumeFellBack ||

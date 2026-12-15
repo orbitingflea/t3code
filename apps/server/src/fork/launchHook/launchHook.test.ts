@@ -31,7 +31,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
-import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter";
+import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
@@ -74,11 +74,11 @@ import * as ServerSettings from "../../serverSettings.ts";
 import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
 import {
   CODEX_DEFAULT_INSTANCE_ID,
-  CodexProviderCapabilitiesV2,
-  makeCodexAdapterV2,
+  CodexProviderCapabilities,
+  makeCodexAdapter,
   makeCodexAppServerSpawnCommand,
-} from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
-import { makeAntigravityAcpAdapterFlavor } from "../../orchestration-v2/Adapters/AntigravityAdapterV2.ts";
+} from "../../orchestration-v2/Adapters/CodexAdapter.ts";
+import { makeAntigravityAcpAdapterFlavor } from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
 import * as CommandOutputHub from "../../orchestration-v2/CommandOutputHub.ts";
 import * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
@@ -164,7 +164,7 @@ const CODEX_MODEL: ModelSelection = {
   instanceId: CODEX_INSTANCE_ID,
   model: "gpt-5-codex",
 };
-const RUNTIME_POLICY: ProviderAdapter.ProviderAdapterV2RuntimePolicy = {
+const RUNTIME_POLICY: ProviderAdapter.ProviderAdapterRuntimePolicy = {
   runtimeMode: "full-access",
   interactionMode: "default",
   cwd: process.cwd(),
@@ -363,7 +363,7 @@ function makeSessionManagerTestLayer(options: {
   readonly onOpen?: (input: {
     readonly providerSessionId: ProviderSessionId;
     readonly prepared: LaunchHookPreparedSession | undefined;
-    readonly eventQueue: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>;
+    readonly eventQueue: Queue.Queue<ProviderAdapter.ProviderAdapterEvent>;
   }) => Effect.Effect<void>;
   readonly onClose?: (input: {
     readonly providerSessionId: ProviderSessionId;
@@ -374,10 +374,10 @@ function makeSessionManagerTestLayer(options: {
     readonly providerTurnId: ProviderTurnId;
   }) => Effect.Effect<void>;
   readonly onEnsureThread?: (
-    input: ProviderAdapter.ProviderAdapterV2EnsureThreadInput,
+    input: ProviderAdapter.ProviderAdapterEnsureThreadInput,
   ) => Effect.Effect<OrchestrationV2ProviderThread>;
   readonly onForkThread?: (
-    input: ProviderAdapter.ProviderAdapterV2ForkThreadInput,
+    input: ProviderAdapter.ProviderAdapterForkThreadInput,
   ) => Effect.Effect<OrchestrationV2ProviderThread>;
   readonly onEventWritten?: (
     events: ReadonlyArray<OrchestrationV2DomainEvent>,
@@ -387,8 +387,8 @@ function makeSessionManagerTestLayer(options: {
   const instanceId = options.instanceId ?? CODEX_INSTANCE_ID;
   const capabilities =
     driver === CODEX_DRIVER
-      ? codexCapabilitiesWithLaunchHook(CodexProviderCapabilitiesV2, options.env)
-      : AcpProviderCapabilitiesV2;
+      ? codexCapabilitiesWithLaunchHook(CodexProviderCapabilities, options.env)
+      : AcpProviderCapabilities;
 
   const layerDatabase = SqlitePersistence.layerMemory;
   const layerStores = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(
@@ -450,7 +450,7 @@ function makeSessionManagerTestLayer(options: {
   );
 
   const layerAdapter = ProviderAdapterRegistry.layerSingle(
-    ProviderAdapter.ProviderAdapterV2.of({
+    ProviderAdapter.ProviderAdapter.of({
       instanceId,
       driver,
       getCapabilities: () => Effect.succeed(capabilities),
@@ -459,7 +459,7 @@ function makeSessionManagerTestLayer(options: {
         Effect.gen(function* () {
           const prepared = yield* LaunchHookSessionContext;
           const now = yield* DateTime.now;
-          const eventQueue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const eventQueue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           yield* Effect.addFinalizer(() =>
             (
               options.onClose?.({
@@ -475,7 +475,7 @@ function makeSessionManagerTestLayer(options: {
               eventQueue,
             });
           }
-          const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
+          const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
             instanceId,
             driver,
             providerSessionId: openInput.providerSessionId,
@@ -1126,10 +1126,10 @@ describe("launchHook core protocol and command shaping", () => {
   );
 
   it("forces per-thread Codex capabilities when hook is enabled and migrates legacy shared Codex session IDs", () => {
-    const offCaps = codexCapabilitiesWithLaunchHook(CodexProviderCapabilitiesV2, {});
+    const offCaps = codexCapabilitiesWithLaunchHook(CodexProviderCapabilities, {});
     assert.strictEqual(offCaps.sessions.supportsMultipleProviderThreadsPerSession, true);
 
-    const onCaps = codexCapabilitiesWithLaunchHook(CodexProviderCapabilitiesV2, {
+    const onCaps = codexCapabilitiesWithLaunchHook(CodexProviderCapabilities, {
       [LAUNCH_HOOK_ENV]: "/usr/local/bin/hook",
     });
     assert.strictEqual(onCaps.sessions.supportsMultipleProviderThreadsPerSession, false);
@@ -1295,7 +1295,7 @@ describe("launchHook core protocol and command shaping", () => {
         const mock = writeMockHookScript(tempDir);
         const queuesBySession = new Map<
           string,
-          Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>
+          Queue.Queue<ProviderAdapter.ProviderAdapterEvent>
         >();
         try {
           const layer = makeSessionManagerTestLayer({
@@ -1567,7 +1567,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
         const mock = writeMockHookScript(tempDir);
         const queuesBySession = new Map<
           string,
-          Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>
+          Queue.Queue<ProviderAdapter.ProviderAdapterEvent>
         >();
         try {
           const layer = makeSessionManagerTestLayer({
@@ -1928,7 +1928,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
         const mock = writeMockHookScript(tempDir);
         const queuesBySession = new Map<
           string,
-          Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>
+          Queue.Queue<ProviderAdapter.ProviderAdapterEvent>
         >();
         const interrupts: Array<string> = [];
         const deadlineStoppedRecorded = yield* Deferred.make<void>();
@@ -2548,7 +2548,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
       };
       try {
         // Host unset, per-instance sets hook -> must stay shared (matching ProviderSessionManager).
-        const hostOffAdapter = yield* makeCodexAdapterV2({
+        const hostOffAdapter = yield* makeCodexAdapter({
           instanceId: CODEX_DEFAULT_INSTANCE_ID,
           settings: defaultCodexSettings,
           environment: { [LAUNCH_HOOK_ENV]: "/usr/local/bin/hook" },
@@ -2556,6 +2556,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
           digest: yield* Digest.Digest,
           fileSystem: yield* FileSystem.FileSystem,
           idAllocator: yield* IdAllocator.IdAllocatorV2,
+          sampleUsage: { record: () => Effect.void },
           serverConfig: fakeServerConfig,
         }).pipe(Effect.provideService(HostProcess.Environment, {}));
         assert.strictEqual(
@@ -2565,7 +2566,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
         );
 
         // Host set, per-instance blanks hook -> must stay per-thread (matching ProviderSessionManager).
-        const hostOnAdapter = yield* makeCodexAdapterV2({
+        const hostOnAdapter = yield* makeCodexAdapter({
           instanceId: CODEX_DEFAULT_INSTANCE_ID,
           settings: defaultCodexSettings,
           environment: { [LAUNCH_HOOK_ENV]: "" },
@@ -2573,6 +2574,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
           digest: yield* Digest.Digest,
           fileSystem: yield* FileSystem.FileSystem,
           idAllocator: yield* IdAllocator.IdAllocatorV2,
+          sampleUsage: { record: () => Effect.void },
           serverConfig: fakeServerConfig,
         }).pipe(
           Effect.provideService(HostProcess.Environment, {
@@ -2747,7 +2749,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
         const probedPendingBgWork = yield* Deferred.make<void>();
         const queuesBySession = new Map<
           string,
-          Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>
+          Queue.Queue<ProviderAdapter.ProviderAdapterEvent>
         >();
         try {
           const layer = makeSessionManagerTestLayer({
@@ -2842,10 +2844,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
     Effect.gen(function* () {
       const tempDir = createTempDir("t3-launch-hook-tighten-");
       const mock = writeMockHookScript(tempDir);
-      const queuesBySession = new Map<
-        string,
-        Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>
-      >();
+      const queuesBySession = new Map<string, Queue.Queue<ProviderAdapter.ProviderAdapterEvent>>();
       const interrupts: Array<string> = [];
       try {
         const layer = makeSessionManagerTestLayer({
@@ -3684,7 +3683,7 @@ describe("provider startup status probes with external launch hook", () => {
             threadId: ThreadId.make("thread-launch-hook-agy-no-token-probe"),
             providerSessionId: ProviderSessionId.make("psess-launch-hook-agy-no-token-probe"),
             modelSelection: { instanceId, model: "gemini-test-low" },
-            runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
               runtimeMode: "approval-required",
               interactionMode: "default",
               cwd: workspace,

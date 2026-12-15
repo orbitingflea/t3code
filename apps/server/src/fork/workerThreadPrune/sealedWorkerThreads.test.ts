@@ -27,7 +27,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
-import { CodexProviderCapabilitiesV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
@@ -35,7 +35,7 @@ import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadMessageIntake from "../../orchestration-v2/ThreadMessageIntake.ts";
-import * as ProviderReplayHarness from "../../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as McpThreadAccess from "../../mcp/threadAccess.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -64,10 +64,10 @@ const makeAdapter = (instanceId: ProviderInstanceId, driver: "codex" | "claudeAg
   ({
     instanceId,
     driver: ProviderDriverKind.make(driver),
-    getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+    getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
     openSession: () => Effect.die("No provider process needed for sealed-worker tests"),
-  }) as ProviderAdapter.ProviderAdapterV2["Service"];
+  }) as ProviderAdapter.ProviderAdapter["Service"];
 
 const makeOrchestratorTestLayer = () => {
   const databaseLayer = SqlitePersistence.layerMemory;
@@ -484,7 +484,7 @@ describe("fork/workerThreadPrune/sealedWorkerThreads", () => {
             cwd: "/tmp",
             status: "running",
             model: "gpt-5.1-codex",
-            capabilities: CodexProviderCapabilitiesV2,
+            capabilities: CodexProviderCapabilities,
             createdAt: at(NOW),
             updatedAt: at(NOW),
             lastError: null,

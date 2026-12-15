@@ -32,8 +32,8 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { makeTurnInput } from "../../orchestration-v2/Adapters/AcpAdapterV2.testkit.ts";
-import { makeAntigravityAdapterV2 } from "../../orchestration-v2/Adapters/AntigravityAdapterV2.ts";
+import { makeTurnInput } from "../../orchestration-v2/Adapters/AcpAdapter.testkit.ts";
+import { makeAntigravityAdapter } from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
 import { makeAntigravityAcpRuntime } from "../../provider/acp/AntigravityAcpSupport.ts";
 import {
   ANTIGRAVITY_CLI_TOKEN_FILE,
@@ -46,7 +46,7 @@ const MODEL_SELECTION: ModelSelection = {
   instanceId: INSTANCE_ID,
   model: "gemini-2.5-pro",
 };
-const RUNTIME_POLICY: ProviderAdapter.ProviderAdapterV2RuntimePolicy = {
+const RUNTIME_POLICY: ProviderAdapter.ProviderAdapterRuntimePolicy = {
   runtimeMode: "full-access",
   interactionMode: "default",
   cwd: process.cwd(),
@@ -306,7 +306,7 @@ function setupRolloverFixture(options: {
     let spawnCount = 0;
     let changedPollCount = 0;
 
-    const adapter = yield* makeAntigravityAdapterV2({
+    const adapter = yield* makeAntigravityAdapter({
       instanceId: INSTANCE_ID,
       profileDirectory: tempDir,
       selfInvocation,
@@ -373,7 +373,7 @@ function setupRolloverFixture(options: {
       })
       .pipe(Effect.provideService(Scope.Scope, sessionScope));
 
-    const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+    const events: Array<ProviderAdapter.ProviderAdapterEvent> = [];
     const collector = yield* Stream.runForEach(session.events, (event) =>
       Effect.sync(() => {
         events.push(event);

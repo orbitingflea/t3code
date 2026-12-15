@@ -23321,11 +23321,6 @@
   "c38ec1ad5100c82e": "Manuell uppdatering krävs",
   "bfd4ecb7c3b3287e": "Öppna nedladdningssidan",
   "f463760dbdf1e4fa": ["Uppdatera T3 Code till ", ["version"], " manuellt på den här datorn."],
-<<<<<<< origin/main
-  "4f2eea92d1368cf3": "Redigerad",
-  "558519899337eba9": "Klassisk tråd",
-  "83cbb60cf92de992": "Klassisk"
-=======
   "280f5129804c69ed": [["label"], " (valfritt)"],
   "025dcc42eb22e58a": "Öppna trådar vid ditt senaste meddelande",
   "3b2d9ef9d4799c03": "Öppna trådar",
@@ -23416,6 +23411,8 @@
         "stopped": "Slutade söka bland T3-verktyg"
       }
     ]
-  ]
->>>>>>> upstream/main
+  ],
+  "4f2eea92d1368cf3": "Redigerad",
+  "558519899337eba9": "Klassisk tråd",
+  "83cbb60cf92de992": "Klassisk"
 }

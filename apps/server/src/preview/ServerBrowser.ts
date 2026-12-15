@@ -107,7 +107,7 @@ import { installPdfDocumentNavigation, isPdfAssetUrl } from "./PdfDocumentNaviga
 
 type ServerBrowserContextsLike = Pick<
   ServerBrowserContexts,
-  "contextFor" | "scratchPage" | "connectDesktopPage" | "clearProfile" | "close"
+  "contextFor" | "scratchPage" | "connectDesktopPage" | "clearProfile" | "close" | "restart"
 >;
 
 interface ServerBrowserContextsFactory {
@@ -815,17 +815,13 @@ const make = Effect.gen(function* () {
   let hostConnectionId: string | null = null;
   let viewerResizeOrder = 0;
 
-<<<<<<< origin/main
   const display = yield* PreviewDisplay.make(
     NodePath.join(config.stateDir, "server-browser", "display"),
     { enabled: yield* PreviewBrowserMode.displayEnabled },
   );
   const loopbackRouter = yield* PreviewLoopbackRouting.make();
-  const contexts = new ServerBrowserContexts({
-=======
   const contextsProvider = yield* ServerBrowserContextsProvider;
   const contexts = contextsProvider.create({
->>>>>>> upstream/main
     profilesDir: NodePath.join(config.stateDir, "server-browser", "profiles"),
     display: (env) => display.env(env),
     idleBrowserMs: 5 * 60_000,

@@ -1,13 +1,10 @@
-<<<<<<< origin/main
+import { useAtomValue } from "@effect/atom-react";
 import { ChatEditedMark } from "../../fork/chatMode/ChatEditedMark";
 import {
   chatFeedDisplay,
   EMPTY_CHAT_MESSAGE_IDS,
   resolveChatFeedRowPolicy,
 } from "../../fork/chatMode/chatFeedPresentation";
-=======
-import { useAtomValue } from "@effect/atom-react";
->>>>>>> upstream/main
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
 import { msg, part, plural, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";

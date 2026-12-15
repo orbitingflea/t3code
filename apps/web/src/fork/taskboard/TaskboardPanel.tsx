@@ -542,6 +542,7 @@ export function TaskboardPanel(props: {
           <AssistantSelectionToolbar
             key={`${threadRef.environmentId}:${threadRef.threadId}`}
             viewport={viewportState.element}
+            isWorking={false}
             threadRef={threadRef}
             onCite={onCiteAssistantText}
           />

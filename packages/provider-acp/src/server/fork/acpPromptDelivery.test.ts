@@ -362,7 +362,7 @@ describe("acpPromptDelivery", () => {
         });
 
         // 1. Non-opted-in controller does not intercept publish or strip acpPromptDelivery.
-        const nonOptedEvents = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const nonOptedEvents = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         const nonOpted = createAcpPromptDeliveryController<
           AcpPromptDeliveryTurnView<undefined>,
           undefined
@@ -406,7 +406,7 @@ describe("acpPromptDelivery", () => {
           new Map<string, OrchestrationV2ProviderThread>([[sessionId, baseThread]]),
         );
         const compactionMarkers = yield* Ref.make(new Map<string, symbol>());
-        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         const controller = createAcpPromptDeliveryController<
           AcpPromptDeliveryTurnView<undefined>,
           undefined
@@ -521,7 +521,7 @@ describe("acpPromptDelivery", () => {
         assert.equal(finalEvents[0]?.type, "provider_thread.updated");
         assert.equal(finalEvents[1]?.type, "turn.terminal");
         const finalThreadEvent = finalEvents[0] as Extract<
-          ProviderAdapter.ProviderAdapterV2Event,
+          ProviderAdapter.ProviderAdapterEvent,
           { type: "provider_thread.updated" }
         >;
         assert.equal(

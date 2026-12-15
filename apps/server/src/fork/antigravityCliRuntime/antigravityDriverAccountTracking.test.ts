@@ -249,7 +249,7 @@ it.layer(layerTest)("AntigravityDriver CLI account tracking", (it) => {
             };
             activeLaunches = h.launches;
             const workspace = yield* baseFs.makeTempDirectoryScoped({ prefix: "t3-ag-cli-ws-" });
-            const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
               runtimeMode: "approval-required",
               interactionMode: "default",
               cwd: workspace,
@@ -328,7 +328,7 @@ it.layer(layerTest)("AntigravityDriver CLI account tracking", (it) => {
             };
             activeLaunches = h.launches;
             const workspace = yield* baseFs.makeTempDirectoryScoped({ prefix: "t3-ag-biz-ws-" });
-            const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
               runtimeMode: "approval-required",
               interactionMode: "default",
               cwd: workspace,
@@ -368,7 +368,7 @@ it.layer(layerTest)("AntigravityDriver CLI account tracking", (it) => {
               JSON.stringify({ refresh_token: "managed-a" }),
             );
             const workspace = yield* baseFs.makeTempDirectoryScoped({ prefix: "t3-ag-mgr-ws-" });
-            const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
               runtimeMode: "approval-required",
               interactionMode: "default",
               cwd: workspace,
@@ -406,7 +406,7 @@ it.layer(layerTest)("AntigravityDriver CLI account tracking", (it) => {
             };
             activeLaunches = h.launches;
             const workspace = yield* baseFs.makeTempDirectoryScoped({ prefix: "t3-ag-apikey-ws-" });
-            const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
               runtimeMode: "approval-required",
               interactionMode: "default",
               cwd: workspace,
@@ -430,7 +430,7 @@ it.layer(layerTest)("AntigravityDriver CLI account tracking", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const h = yield* makeHarness();
       const workspace = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ag-user-agy-" });
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+      const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
         runtimeMode: "approval-required",
         interactionMode: "default",
         cwd: workspace,

@@ -1296,16 +1296,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             ? page.nextCursor !== null
             : page.detached !== true &&
               page.hasMoreHistory &&
-<<<<<<< origin/main
-              (jumping
-                ? !page.items.some(({ item }) => reachesTarget(item))
-                : !chatThread && nextBudget !== null);
-=======
               (throughStart ||
                 (jumping
                   ? !page.items.some(({ item }) => reachesTarget(item))
-                  : nextBudget !== null));
->>>>>>> upstream/main
+                  : !chatThread && nextBudget !== null));
         if (keepPaging && (page.nextCursor === null || page.nextCursor === fetchCursor))
           return yield* failLoad(
             workAnchorId === undefined

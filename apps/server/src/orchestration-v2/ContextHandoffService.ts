@@ -595,15 +595,11 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
       const selected = selectHistory({
         messages: input.items.flatMap((item) => {
           if ("skipped" in item) return [];
-<<<<<<< origin/main
           const message = chatHistoricalMessage(
-            limitCommandOutput(item),
+            limitCommandOutput(withReplySources(item)),
             input.threadId,
             input.chatMode,
           );
-=======
-          const message = historicalMessage(limitCommandOutput(withReplySources(item)));
->>>>>>> upstream/main
           return message === null
             ? []
             : [

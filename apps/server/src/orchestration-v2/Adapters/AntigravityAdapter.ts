@@ -189,15 +189,10 @@ interface AntigravityFlavorServices {
 }
 
 export function makeAntigravityAcpAdapterFlavor(
-<<<<<<< origin/main:apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.ts
-  options: AntigravityAdapterV2Options & AntigravityFlavorServices,
-): AcpAdapterV2Flavor {
-  const resolveLiveState = makeAntigravityLiveStateResolver(options);
-  const persistedSessionStates = new Set<string>();
-=======
   options: AntigravityAdapterOptions & AntigravityFlavorServices,
 ): AcpAdapterFlavor {
->>>>>>> upstream/main:apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.ts
+  const resolveLiveState = makeAntigravityLiveStateResolver(options);
+  const persistedSessionStates = new Set<string>();
   const { profileDirectory } = options;
   const antigravityClientFileRoots = (cwd: string | null, extraRoots: ReadonlyArray<string>) => [
     ...(cwd === null ? [] : [cwd]),
@@ -225,7 +220,6 @@ export function makeAntigravityAcpAdapterFlavor(
       const runtime = yield* options
         .withProcess(
           Scope.close(scope, Exit.void),
-<<<<<<< origin/main:apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.ts
           options
             .makeRuntime({
               ...input,
@@ -233,17 +227,9 @@ export function makeAntigravityAcpAdapterFlavor(
               ...(profileMcpLogFile === undefined ? {} : { profileMcpLogFile }),
               clientFileReads: true,
               sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
+              eagerMcpServers: ["t3-code"],
             })
             .pipe(Effect.provideService(LaunchHookSessionContext, launchHookSession)),
-=======
-          options.makeRuntime({
-            ...input,
-            ...(profileMcpLogFile === undefined ? {} : { profileMcpLogFile }),
-            clientFileReads: true,
-            sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
-            eagerMcpServers: ["t3-code"],
-          }),
->>>>>>> upstream/main:apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.ts
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
       // Repair keeps state across updates, so each runtime must have one session-update handler.
@@ -457,7 +443,6 @@ export function makeAntigravityAcpAdapterFlavor(
       : {
           // Verify silent prompts shortly after usage_update closes a reply instead of waiting 15m.
           unsettledReplyVerifyGrace: "10 seconds",
-<<<<<<< origin/main:apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.ts
           onTurnRuntimeReady: ({ sessionId, runtime }) =>
             options.digest === undefined
               ? Effect.void
@@ -493,7 +478,14 @@ export function makeAntigravityAcpAdapterFlavor(
             resolveLiveState(runtime).pipe(
               Effect.flatMap((state) => readAntigravityPromptHistoryEpoch(state, sessionId, mode)),
             ),
-          subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds, childSessionIds, runtime }) =>
+          subagentsOutlivingPrompt: ({
+            sessionId,
+            nativeTaskIds,
+            childSessionIds,
+            parkedChildrenOnly,
+            parkedTaskIds,
+            runtime,
+          }) =>
             resolveLiveState(runtime).pipe(
               Effect.flatMap((state) =>
                 readAntigravityChildrenAtWork({
@@ -501,28 +493,11 @@ export function makeAntigravityAcpAdapterFlavor(
                   rootSessionId: sessionId,
                   toolCallIds: nativeTaskIds,
                   ...(childSessionIds === undefined ? {} : { childSessionIds }),
+                  ...(parkedChildrenOnly === undefined ? {} : { parkedChildrenOnly }),
+                  ...(parkedTaskIds === undefined ? {} : { parkedTaskIds }),
                 }),
               ),
             ),
-=======
-          watchPromptOutcome: (sessionId, turnStart) =>
-            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
-          subagentsOutlivingPrompt: ({
-            sessionId,
-            nativeTaskIds,
-            childSessionIds,
-            parkedChildrenOnly,
-            parkedTaskIds,
-          }) =>
-            readAntigravityChildrenAtWork({
-              profileDirectory,
-              rootSessionId: sessionId,
-              toolCallIds: nativeTaskIds,
-              ...(childSessionIds === undefined ? {} : { childSessionIds }),
-              ...(parkedChildrenOnly === undefined ? {} : { parkedChildrenOnly }),
-              ...(parkedTaskIds === undefined ? {} : { parkedTaskIds }),
-            }),
->>>>>>> upstream/main:apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.ts
           toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
           outlivingSubagentsAtWork: ({ sessionId }) =>
             profileDirectory === undefined
@@ -596,11 +571,7 @@ export const makeAntigravityAdapter = Effect.fn("makeAntigravityAdapter")(functi
     host: yield* ProviderHost.ProviderHost,
     activeLaunchHookByThreadId,
   };
-<<<<<<< origin/main:apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.ts
-  const adapter = yield* makeAcpAdapterV2({
-=======
-  return yield* makeAcpAdapter({
->>>>>>> upstream/main:apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.ts
+  const adapter = yield* makeAcpAdapter({
     instanceId: options.instanceId,
     flavor: makeAntigravityAcpAdapterFlavor({ ...options, ...services }),
     selfInvocation: options.selfInvocation,
@@ -612,7 +583,7 @@ export const makeAntigravityAdapter = Effect.fn("makeAntigravityAdapter")(functi
   return {
     ...adapter,
     openSession: Effect.fn("AntigravityAdapterV2.openSession")(function* (
-      input: ProviderAdapter.ProviderAdapterV2OpenSessionInput,
+      input: ProviderAdapter.ProviderAdapterOpenSessionInput,
     ) {
       const launchHookSession = yield* LaunchHookSessionContext;
       if (launchHookSession !== undefined) {

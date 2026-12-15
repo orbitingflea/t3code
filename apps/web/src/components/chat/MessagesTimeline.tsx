@@ -666,18 +666,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const revealedMessageId = citationRequest?.citation.messageId ?? null;
   // Imported turns and post-steer work fold under synthetic keys, not the entries' run ids.
   const findFoldRunIds = findActive
-<<<<<<< origin/main
-    ? timelineTurnFoldRunIdsByEntryId({
-        timelineEntries,
-        latestRun,
-        runningRunId,
-        isWorking,
-        runlessWorkActive,
-        toolCallVisibility,
-        revealedMessageId,
-        chatPresentation,
-      })
-=======
     ? timelineTurnFoldRunIdsByEntryId(
         {
           timelineEntries,
@@ -687,10 +675,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
           runlessWorkActive,
           toolCallVisibility,
           revealedMessageId,
+          chatPresentation,
         },
         m,
       )
->>>>>>> upstream/main
     : null;
   const activeFindRunId =
     findActive && activeFindMatch ? findFoldRunIds?.get(activeFindMatch.entryId) : undefined;
@@ -727,18 +715,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
   if (citationRequest && citedEntry) {
     const citedRunId = (
       findFoldRunIds ??
-<<<<<<< origin/main
-      timelineTurnFoldRunIdsByEntryId({
-        timelineEntries,
-        latestRun,
-        runningRunId,
-        isWorking,
-        runlessWorkActive,
-        toolCallVisibility,
-        revealedMessageId,
-        chatPresentation,
-      })
-=======
       timelineTurnFoldRunIdsByEntryId(
         {
           timelineEntries,
@@ -748,10 +724,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
           runlessWorkActive,
           toolCallVisibility,
           revealedMessageId,
+          chatPresentation,
         },
         m,
       )
->>>>>>> upstream/main
     ).get(citedEntry.id);
     setCitationExpandedFor(citationRequest.key);
     if (citedRunId) {
@@ -1678,14 +1654,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
         })
       : null;
     viewportRef.current = viewport;
-<<<<<<< origin/main
     const detachReaderLine = viewport ? attachReaderLine(viewport) : undefined;
-=======
     setAttachedViewport(viewport);
-    const stopPreservingReadingPosition = scrollNode
-      ? preserveReadingPosition(scrollNode, shouldPreserveReadingPosition)
-      : undefined;
->>>>>>> upstream/main
     const stopListeningToViewportNavigation = viewport?.subscribe((navigation) => {
       if (
         (navigation.source === "wheel" || navigation.source === "key") &&

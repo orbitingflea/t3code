@@ -1129,15 +1129,12 @@ export interface ProjectionStoreV2Shape {
       readonly schemaVersion: number;
       readonly snapshotSequence: number;
       readonly projection: OrchestrationV2ThreadProjection;
-<<<<<<< origin/main
       readonly chatHistory?: { readonly next: ChatProjection.ChatHistoryKey | null };
-=======
       /**
        * The newest user turn's prompt when the window holds only rows after it. Set only
        * with `detachPrompt`, on a thread of its own rows.
        */
       readonly detachedPrompt?: DetachedPrompt | undefined;
->>>>>>> upstream/main
     },
     ProjectionStoreV2Error
   >;
@@ -11218,11 +11215,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
               snapshotSequence: rows[0]?.snapshot_sequence ?? 0,
               projection: windowProjection,
-<<<<<<< origin/main
               ...(chatWalk === null ? {} : { chatHistory: { next: chatWalk.next } }),
-=======
               ...(detachedPrompt === undefined ? {} : { detachedPrompt }),
->>>>>>> upstream/main
             };
           }),
         )
@@ -11611,14 +11605,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ) AND blocked.status = 'failed'
             WHERE t.deleted_at IS NULL${
               listedOnly
-<<<<<<< origin/main
-                ? sql` AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
-                    AND json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
-                    AND json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1`
-=======
                 ? sql` AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'
-                    AND ${indexedField("$.lineage.sideChat")} IS NOT 1`
->>>>>>> upstream/main
+                    AND ${indexedField("$.lineage.sideChat")} IS NOT 1
+                    AND ${indexedField("$.lineage.workflowStep")} IS NOT 1`
                 : sql``
             }${threadId === undefined ? sql`` : sql` AND t.thread_id = ${threadId}`}${
               projectId === undefined ? sql`` : sql` AND t.project_id = ${projectId}`

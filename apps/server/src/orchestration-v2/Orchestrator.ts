@@ -601,10 +601,7 @@ export interface OrchestratorV2Shape {
   readonly hasUnsettledCheckpointCapture: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, OrchestratorProjectionError>;
-<<<<<<< origin/main
   readonly awaitLatestRunCapture: (threadId: ThreadId) => Effect.Effect<boolean>;
-  readonly awaitActiveSteerDelivery: (threadId: ThreadId) => Effect.Effect<void>;
-=======
   readonly hasUnreadSteer: (
     threadId: ThreadId,
     messageId: MessageId,
@@ -614,7 +611,6 @@ export interface OrchestratorV2Shape {
     threadId: ThreadId,
     delivery?: { readonly messageId: MessageId; readonly runId: RunId },
   ) => Effect.Effect<void>;
->>>>>>> upstream/main
   readonly listAppOwnedChildThreadIds: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ThreadId>, OrchestratorV2Error>;
@@ -20168,9 +20164,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ),
     getWorkspaceMoveBlocker,
     hasUnsettledCheckpointCapture,
-<<<<<<< origin/main
     awaitLatestRunCapture,
-=======
     hasUnreadSteer: Effect.fn("Orchestrator.hasUnreadSteer")(
       function* (threadId: ThreadId, messageId: MessageId) {
         // The item starts completed. A provider that buffers the steer marks it pending during delivery.
@@ -20188,7 +20182,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
         ),
     ),
->>>>>>> upstream/main
     awaitActiveSteerDelivery,
     listAppOwnedChildThreadIds: Effect.fn("OrchestratorV2.listAppOwnedChildThreadIds")(
       function (threadId) {

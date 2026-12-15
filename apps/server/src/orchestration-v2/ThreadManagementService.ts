@@ -926,14 +926,9 @@ const make = Effect.gen(function* () {
     }
   };
 
-<<<<<<< origin/main
-  const dispatch: ThreadManagementServiceShape["dispatch"] = (command) =>
-    ensureCommandTranscripts(command).pipe(
-      Effect.andThen(assertDispatchTargetNotSealed(sql, command)),
-=======
   const dispatch: ThreadManagementServiceShape["dispatch"] = (command) => {
     const result = ensureCommandTranscripts(command).pipe(
->>>>>>> upstream/main
+      Effect.andThen(assertDispatchTargetNotSealed(sql, command)),
       Effect.andThen(assertDispatchTargetEnabled(command)),
       Effect.andThen(orchestrator.dispatch(command)),
     );
@@ -1003,19 +998,8 @@ const make = Effect.gen(function* () {
     const startsNewTurn = input.freshContext === true || input.outputSchema !== undefined;
     const mode =
       startsNewTurn && (input.mode === "steer" || input.mode === "restart") ? "queue" : input.mode;
-<<<<<<< origin/main
     const { target, idleOnlyTarget } = yield* loadThreadSendTarget(input, getProjectThreadRecords);
     if (input.idleOnly !== true && target.thread.archivedAt !== null) {
-=======
-    const target =
-      mode === "queue"
-        ? { ...(yield* getProjectThreadRecords(input, [])), runs: [], providerTurns: [] }
-        : yield* getProjectThreadRecords(input, ["runs", "providerTurns"], {
-            runStatuses: ["running"],
-            runningProviderTurnsOnly: true,
-          });
-    if (target.thread.archivedAt !== null) {
->>>>>>> upstream/main
       return yield* new ThreadManagementThreadArchivedError({
         threadId: input.threadId,
       });

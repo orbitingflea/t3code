@@ -22,6 +22,7 @@ type TranscriptLister = typeof listTranscriptFiles;
 
 interface TranscriptDirectory {
   readonly dir: string;
+  readonly transcriptDirs?: readonly string[];
   readonly fileName?: string;
   readonly refreshing?: true;
   readonly listFiles?: TranscriptLister;
@@ -106,48 +107,21 @@ const existingRoots = Effect.gen(function* () {
   return roots.filter((_, index) => existing[index]);
 });
 
-const withCodexArchivedSessions = (
-  directories: ReadonlyArray<TranscriptDirectory>,
-): ReadonlyArray<TranscriptDirectory> => {
-  if (directories.length === 0) return directories;
-  const seen = new Set(directories.map((entry) => entry.dir));
-  return directories.flatMap((entry) => {
-    if (
-      entry.refreshing ||
-      entry.listFiles !== undefined ||
-      NodePath.basename(entry.dir) !== "sessions"
-    ) {
-      return [entry];
-    }
-    const archivedDir = NodePath.resolve(NodePath.dirname(entry.dir), "archived_sessions");
-    if (seen.has(archivedDir)) return [entry];
-    seen.add(archivedDir);
-    return [entry, { ...entry, dir: archivedDir }];
-  });
-};
-
 export const withSessionHomeSources = Effect.fn("sessionHomes.withSessionHomeSources")(function* (
   sources: ReadonlyArray<TranscriptDirectories>,
   settings: ServerSettings,
 ) {
   const roots = yield* existingRoots;
-  const allowed = roots.length > 0 ? allowedUsageProviders(settings) : null;
+  if (roots.length === 0) return sources;
+  const allowed = allowedUsageProviders(settings);
   return sources.map((source): TranscriptDirectories => {
-    const directories =
-      source.provider === "codex"
-        ? withCodexArchivedSessions(source.directories)
-        : source.directories;
-    const listFiles =
-      allowed !== null && allowed.has(source.provider)
-        ? TRANSCRIPT_LISTERS.get(source.provider)
-        : undefined;
-    if (directories === source.directories && listFiles === undefined) return source;
+    const listFiles = allowed.has(source.provider)
+      ? TRANSCRIPT_LISTERS.get(source.provider)
+      : undefined;
+    if (listFiles === undefined) return source;
     return {
       ...source,
-      directories:
-        listFiles === undefined
-          ? directories
-          : [...directories, ...roots.map((dir) => ({ dir, listFiles }))],
+      directories: [...source.directories, ...roots.map((dir) => ({ dir, listFiles }))],
     };
   });
 });

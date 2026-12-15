@@ -1,10 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-<<<<<<< origin/main
-import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-=======
 import {
   EventId,
   NodeId,
@@ -16,8 +12,8 @@ import {
   ThreadId,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
->>>>>>> upstream/main
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -67,84 +63,6 @@ const launch = describeAntigravitySubagentLaunches([LAUNCH]);
 
 // A permission-prompt batch in session ROOT, plus an older batch with no launch text in `olderRun`.
 // `rootThreadSession` is where the root provider thread points now; a rollback moves it.
-<<<<<<< origin/main
-const records = (olderRun: string, rootThreadSession: string) => ({
-  thread: {
-    id: childThreadId,
-    creationSource: "provider",
-    lineage: { parentThreadId: "thread-parent", relationshipToParent: "subagent" },
-    forkedFrom: { type: "node", nodeId: "subagent-new" },
-  },
-  subagents: [
-    {
-      id: "subagent-new",
-      childThreadId,
-      driver: "antigravity",
-      origin: "provider_native",
-      providerInstanceId: instanceId,
-      runId: "run-root",
-      nativeTaskRef: { nativeId: "35bea692fa95447fbdae6333fec5515f" },
-      ...launch,
-    },
-    {
-      id: "subagent-old",
-      childThreadId: "thread-old",
-      driver: "antigravity",
-      origin: "provider_native",
-      providerInstanceId: instanceId,
-      runId: olderRun,
-      nativeTaskRef: { nativeId: "0ld" },
-      title: ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
-      prompt: "Running",
-    },
-  ],
-  runs: [
-    { id: "run-root", providerThreadId: "provider-root", activeAttemptId: "attempt-root" },
-    {
-      id: "run-root-earlier",
-      providerThreadId: "provider-root",
-      activeAttemptId: "attempt-root-earlier",
-    },
-    { id: "run-other", providerThreadId: "provider-other", activeAttemptId: null },
-  ],
-  attempts: [
-    { id: "attempt-root", nativeThreadId: ROOT },
-    { id: "attempt-root-earlier", nativeThreadId: ROOT },
-  ],
-  providerThreads: [
-    {
-      id: "provider-root",
-      providerInstanceId: instanceId,
-      nativeThreadRef: { nativeId: rootThreadSession },
-    },
-    {
-      id: "provider-other",
-      providerInstanceId: instanceId,
-      nativeThreadRef: { nativeId: "00000000-0000-4000-8000-000000000000" },
-    },
-  ],
-});
-
-const readChildren = (olderRun: string, rootThreadSession = ROOT) =>
-  Effect.gen(function* () {
-    const { stateDir } = yield* ServerConfig.ServerConfig;
-    const query = yield* NativeChildWorkQuery.NativeChildWorkQuery;
-    return (yield* query
-      .getNativeChildWork({ threadId: childThreadId })
-      .pipe(
-        Effect.provideService(HostProcess.Environment, { HOME: stateDir }),
-        Effect.provideService(HostProcess.HomeDirectory, stateDir),
-      )).children;
-  }).pipe(
-    Effect.provide(
-      NativeChildWorkQuery.layer.pipe(
-        Layer.provide(
-          Layer.mock(ThreadManagement.ThreadManagementService)({
-            getThreadRecords: () => Effect.succeed(records(olderRun, rootThreadSession) as never),
-          }),
-        ),
-      ),
-=======
 function seedEvents(
   now: DateTime.Utc,
   olderRun: RunId,
@@ -160,7 +78,6 @@ function seedEvents(
         activeProviderThreadId: providerRootId,
       }),
       now,
->>>>>>> upstream/main
     ),
     threadCreatedEvent(
       "native-child:child",
@@ -355,7 +272,12 @@ const readChildren = (olderRun: RunId, rootThreadSession = ROOT) =>
       const sink = yield* EventSink.EventSinkV2;
       yield* sink.write({ events: seedEvents(now, olderRun, rootThreadSession) });
       const query = yield* NativeChildWorkQuery.NativeChildWorkQuery;
-      return (yield* query.getNativeChildWork({ threadId: childThreadId })).children;
+      return (yield* query
+        .getNativeChildWork({ threadId: childThreadId })
+        .pipe(
+          Effect.provideService(HostProcess.Environment, { HOME: config.stateDir }),
+          Effect.provideService(HostProcess.HomeDirectory, config.stateDir),
+        )).children;
     }).pipe(Effect.provide(layer));
   });
 

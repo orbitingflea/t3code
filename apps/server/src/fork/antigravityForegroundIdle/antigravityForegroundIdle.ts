@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import type { AcpAdapterV2Flavor } from "@t3tools/provider-acp/server/adapter";
+import type { AcpAdapterFlavor } from "@t3tools/provider-acp/server/adapter";
 
 import type { AntigravityRuntimeState } from "../antigravityCliRuntime/antigravityCliRuntime.ts";
 import { antigravitySteersWithPrompt } from "../../provider/acp/AntigravityAcpSupport.ts";
@@ -17,7 +17,7 @@ export function makeAntigravityForegroundIdleEarlyRelease(input: {
   readonly resolveLiveState: (
     runtime?: AcpSessionRuntime.AcpSessionRuntime["Service"],
   ) => Effect.Effect<AntigravityRuntimeState>;
-}): NonNullable<AcpAdapterV2Flavor["foregroundIdleEarlyRelease"]> {
+}): NonNullable<AcpAdapterFlavor["foregroundIdleEarlyRelease"]> {
   return {
     supported: antigravitySteersWithPrompt,
     countUserInputs: (sessionId, runtime) =>

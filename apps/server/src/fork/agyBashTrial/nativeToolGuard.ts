@@ -5,7 +5,7 @@ import {
 } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import type { AcpAdapterV2RuntimeInput } from "@t3tools/provider-acp/server/adapter";
+import type { AcpAdapterRuntimeInput } from "@t3tools/provider-acp/server/adapter";
 import type { AcpSpawnInput } from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Digest from "effect/crypto/Digest";
@@ -46,7 +46,7 @@ export const makeNativeToolGuard = Effect.fn("AgyBashTrial.make")(function* (
   const host = yield* ProviderHost.ProviderHost;
   const digest = yield* Digest.Digest;
   const sessions = new Map<string, { marker: string; hasMcp: boolean }>();
-  const forRuntime = (input: AcpAdapterV2RuntimeInput) => {
+  const forRuntime = (input: AcpAdapterRuntimeInput) => {
     const state = sessions.get(input.processEnvironment?.T3CODE_THREAD_ID ?? "");
     if (!state) return undefined;
     state.hasMcp = input.mcpServers.some((server) => "name" in server && server.name === "t3-code");
@@ -54,8 +54,8 @@ export const makeNativeToolGuard = Effect.fn("AgyBashTrial.make")(function* (
   };
 
   const open = Effect.fn("AgyBashTrial.open")(function* (
-    input: ProviderAdapter.ProviderAdapterV2OpenSessionInput,
-    openInner: ProviderAdapter.ProviderAdapterV2["Service"]["openSession"],
+    input: ProviderAdapter.ProviderAdapterOpenSessionInput,
+    openInner: ProviderAdapter.ProviderAdapter["Service"]["openSession"],
   ) {
     const error = (cause: unknown) =>
       new ProviderAdapter.ProviderAdapterOpenSessionError({
@@ -79,8 +79,8 @@ export const makeNativeToolGuard = Effect.fn("AgyBashTrial.make")(function* (
     let active = yield* fs.exists(state.marker).pipe(Effect.orElseSucceed(() => false));
     const prepare = Effect.fn("AgyBashTrial.prepare")(function* <
       T extends
-        | ProviderAdapter.ProviderAdapterV2TurnInput
-        | ProviderAdapter.ProviderAdapterV2ResumeTurnInput,
+        | ProviderAdapter.ProviderAdapterTurnInput
+        | ProviderAdapter.ProviderAdapterResumeTurnInput,
     >(turn: T) {
       const policy = turn.runtimePolicy;
       const enabled =
@@ -109,7 +109,7 @@ export const makeNativeToolGuard = Effect.fn("AgyBashTrial.make")(function* (
       ...(session.resumeTurn
         ? { resumeTurn: (turn) => prepare(turn).pipe(Effect.flatMap(session.resumeTurn!)) }
         : {}),
-    } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
+    } satisfies ProviderAdapter.ProviderAdapterSessionRuntime;
   });
   return { open, forRuntime };
 });

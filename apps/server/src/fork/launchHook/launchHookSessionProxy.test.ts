@@ -177,7 +177,7 @@ function makeTurnInput(input: {
   readonly attemptId?: RunAttemptId;
   readonly text?: string;
   readonly providerTurnOrdinal?: number;
-}): ProviderAdapter.ProviderAdapterV2TurnInput {
+}): ProviderAdapter.ProviderAdapterTurnInput {
   const runId = input.runId ?? RunId.make("run-1");
   const attemptId = input.attemptId ?? RunAttemptId.make("attempt-1");
   return {
@@ -197,7 +197,7 @@ function makeTurnInput(input: {
       creationSource: "web",
     },
     modelSelection: { instanceId: input.instanceId, model: "test-model" },
-    runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+    runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
       runtimeMode: "full-access",
       interactionMode: "default",
       cwd: "/tmp/workspace",
@@ -233,27 +233,27 @@ interface FakeInnerRuntimeHandle {
   readonly gen: number;
   readonly leaseId: string;
   readonly leaseEpoch: number;
-  readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event, Cause.Done>;
-  readonly startedTurns: Array<ProviderAdapter.ProviderAdapterV2TurnInput>;
-  readonly resumedTurns: Array<ProviderAdapter.ProviderAdapterV2ResumeTurnInput>;
+  readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterEvent, Cause.Done>;
+  readonly startedTurns: Array<ProviderAdapter.ProviderAdapterTurnInput>;
+  readonly resumedTurns: Array<ProviderAdapter.ProviderAdapterResumeTurnInput>;
   readonly resumedThreads: Array<OrchestrationV2ProviderThread>;
-  readonly ensuredThreads: Array<ProviderAdapter.ProviderAdapterV2EnsureThreadInput>;
-  readonly steeredTurns: Array<ProviderAdapter.ProviderAdapterV2SteerInput>;
-  readonly interruptedTurns: Array<ProviderAdapter.ProviderAdapterV2InterruptInput>;
+  readonly ensuredThreads: Array<ProviderAdapter.ProviderAdapterEnsureThreadInput>;
+  readonly steeredTurns: Array<ProviderAdapter.ProviderAdapterSteerInput>;
+  readonly interruptedTurns: Array<ProviderAdapter.ProviderAdapterInterruptInput>;
   readonly receivedResumeNativeId: string | undefined;
   readonly receivedItemIdentityVersion: 2 | undefined;
   safe: boolean;
   pendingBg: boolean;
   onInterrupt?: (
-    input: ProviderAdapter.ProviderAdapterV2InterruptInput,
+    input: ProviderAdapter.ProviderAdapterInterruptInput,
     handle: FakeInnerRuntimeHandle,
   ) => Effect.Effect<void>;
   onStartTurn?: (
-    input: ProviderAdapter.ProviderAdapterV2TurnInput,
+    input: ProviderAdapter.ProviderAdapterTurnInput,
     handle: FakeInnerRuntimeHandle,
   ) => Effect.Effect<void>;
   onResumeTurn?: (
-    input: ProviderAdapter.ProviderAdapterV2ResumeTurnInput,
+    input: ProviderAdapter.ProviderAdapterResumeTurnInput,
     handle: FakeInnerRuntimeHandle,
   ) => Effect.Effect<void>;
 }
@@ -425,12 +425,12 @@ function makeFakeInnerFactory(input: {
     readonly launchHookSession: LaunchHookPreparedSession | undefined;
     readonly resumeNativeThreadId: string | undefined;
     readonly resumeItemIdentityVersion: 2 | undefined;
-  }): Effect.Effect<ProviderAdapter.ProviderAdapterV2SessionRuntime> =>
+  }): Effect.Effect<ProviderAdapter.ProviderAdapterSessionRuntime> =>
     Effect.gen(function* () {
       const gen = handles.length + 1;
       const leaseId = args.launchHookSession?.leaseId ?? `unhooked-${gen}`;
       const leaseEpoch = args.launchHookSession?.leaseEpoch ?? gen;
-      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event, Cause.Done>();
+      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent, Cause.Done>();
       const handle: FakeInnerRuntimeHandle = {
         gen,
         leaseId,
@@ -465,7 +465,7 @@ function makeFakeInnerFactory(input: {
         input.providerSessionId,
       );
 
-      const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
+      const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
         instanceId: input.instanceId,
         driver: input.driver,
         providerSessionId: input.providerSessionId,
@@ -506,7 +506,7 @@ function makeFakeInnerFactory(input: {
           }),
         ...(input.supportsResumeTurn
           ? {
-              resumeTurn: (resumeTurnInput: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) =>
+              resumeTurn: (resumeTurnInput: ProviderAdapter.ProviderAdapterResumeTurnInput) =>
                 Effect.suspend(() => {
                   handle.resumedTurns.push(resumeTurnInput);
                   input.timeline.push(
@@ -706,7 +706,7 @@ describe("LaunchHookSessionProxy", () => {
             openInnerSession: factory.openInnerSession,
           });
 
-          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
             Effect.forkIn(sessionScope),
           );
@@ -862,7 +862,7 @@ describe("LaunchHookSessionProxy", () => {
             openInnerSession: factory.openInnerSession,
           });
 
-          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
             Effect.forkIn(sessionScope),
           );
@@ -988,7 +988,7 @@ describe("LaunchHookSessionProxy", () => {
             openInnerSession: factory.openInnerSession,
           });
 
-          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
             Effect.forkIn(sessionScope),
           );
@@ -1098,7 +1098,7 @@ describe("LaunchHookSessionProxy", () => {
             openInnerSession: factory.openInnerSession,
           });
 
-          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
             Effect.forkIn(sessionScope),
           );
@@ -1181,7 +1181,7 @@ describe("LaunchHookSessionProxy", () => {
             cwd: "/tmp/workspace",
             openInnerSession: capFactory.openInnerSession,
           });
-          const capObserved = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const capObserved = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           yield* Stream.runForEach(capProxy.events, (event) =>
             Queue.offer(capObserved, event),
           ).pipe(Effect.forkIn(sessionScope));
@@ -1318,7 +1318,7 @@ describe("LaunchHookSessionProxy", () => {
             safepointPollMs: 25,
           });
 
-          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
             Effect.forkIn(sessionScope),
           );
@@ -1548,7 +1548,7 @@ describe("LaunchHookSessionProxy", () => {
             openInnerSession: factory.openInnerSession,
           });
 
-          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
             Effect.forkIn(sessionScope),
           );
@@ -1656,7 +1656,7 @@ describe("LaunchHookSessionProxy", () => {
             interruptTimeoutMs: 5_000,
           });
 
-          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
             Effect.forkIn(sessionScope),
           );
@@ -1777,7 +1777,7 @@ describe("LaunchHookSessionProxy", () => {
             openInnerSession: natFactory.openInnerSession,
             safepointPollMs: 20,
           });
-          const natObserved = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const natObserved = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           yield* Stream.runForEach(natProxy.events, (event) =>
             Queue.offer(natObserved, event),
           ).pipe(Effect.forkIn(sessionScope));
@@ -1874,7 +1874,7 @@ describe("LaunchHookSessionProxy", () => {
             cwd: "/tmp/workspace",
             openInnerSession: factory.openInnerSession,
           });
-          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           const fiber = yield* Stream.runForEach(proxy.events, (event) =>
             Queue.offer(observed, event),
           ).pipe(Effect.forkIn(sessionScope));
@@ -2011,7 +2011,7 @@ describe("LaunchHookSessionProxy", () => {
             openInnerSession: factory.openInnerSession,
             safepointPollMs: 25,
           });
-          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
             Effect.forkIn(sessionScope),
           );
@@ -2193,7 +2193,7 @@ describe("LaunchHookSessionProxy", () => {
             openInnerSession: factory.openInnerSession,
           });
 
-          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
             Effect.forkIn(sessionScope),
           );
@@ -2302,7 +2302,7 @@ describe("LaunchHookSessionProxy", () => {
             openInnerSession: factory.openInnerSession,
           });
 
-          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
             Effect.forkIn(sessionScope),
           );
@@ -2488,7 +2488,7 @@ describe("LaunchHookSessionProxy", () => {
             openInnerSession: factory.openInnerSession,
           });
 
-          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
             Effect.forkIn(sessionScope),
           );
@@ -2572,7 +2572,7 @@ describe("LaunchHookSessionProxy", () => {
           const childTurnId = ProviderTurnId.make("pturn-i08-child");
 
           const innerEvents = yield* Queue.unbounded<
-            ProviderAdapter.ProviderAdapterV2Event,
+            ProviderAdapter.ProviderAdapterEvent,
             Cause.Done
           >();
           const recorded: Array<{
@@ -2594,7 +2594,7 @@ describe("LaunchHookSessionProxy", () => {
             });
           };
 
-          const innerRuntime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
+          const innerRuntime: ProviderAdapter.ProviderAdapterSessionRuntime = {
             instanceId,
             driver,
             providerSessionId,
@@ -2737,7 +2737,7 @@ describe("LaunchHookSessionProxy", () => {
             openInnerSession: () => Effect.succeed(innerRuntime),
           });
 
-          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
             Effect.forkIn(sessionScope),
           );
@@ -2965,7 +2965,7 @@ describe("LaunchHookSessionProxy", () => {
             interruptTimeoutMs: 500,
           });
 
-          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
             Effect.forkIn(sessionScope),
           );
@@ -3183,7 +3183,7 @@ describe("LaunchHookSessionProxy", () => {
           yield* Deferred.succeed(gen1OpenRelease, undefined);
           const proxy = yield* Fiber.join(openProxyFiber);
 
-          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
             Effect.forkIn(sessionScope),
           );
@@ -3652,7 +3652,7 @@ rl.on("close", () => process.exit(0));
               openInnerSession: factory.openInnerSession,
               safepointPollMs: 60_000,
             });
-            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
             yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
               Effect.forkIn(sessionScope),
             );
@@ -3828,7 +3828,7 @@ rl.on("close", () => process.exit(0));
               openInnerSession: factory.openInnerSession,
               safepointPollMs: 50,
             });
-            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
             yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
               Effect.forkIn(sessionScope),
             );
@@ -3988,7 +3988,7 @@ rl.on("close", () => process.exit(0));
             cwd: "/tmp/workspace",
             openInnerSession: factory.openInnerSession,
           });
-          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
             Effect.forkIn(sessionScope),
           );
@@ -4173,7 +4173,7 @@ rl.on("close", () => process.exit(0));
               openInnerSession: factory.openInnerSession,
               safepointPollMs: 25,
             });
-            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
             yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
               Effect.forkIn(sessionScope),
             );
@@ -4365,7 +4365,7 @@ rl.on("close", () => process.exit(0));
               openInnerSession: factory.openInnerSession,
               safepointPollMs: 25,
             });
-            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
             yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
               Effect.forkIn(sessionScope),
             );
@@ -4558,7 +4558,7 @@ rl.on("close", () => process.exit(0));
               openInnerSession: factory.openInnerSession,
               safepointPollMs: 50,
             });
-            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
             yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
               Effect.forkIn(sessionScope),
             );
@@ -4868,7 +4868,7 @@ rl.on("close", () => process.exit(0));
               cwd: "/tmp/workspace",
               openInnerSession: factory.openInnerSession,
             });
-            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
             yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
               Effect.forkIn(sessionScope),
             );
@@ -5000,7 +5000,7 @@ rl.on("close", () => process.exit(0));
               cwd: "/tmp/workspace",
               openInnerSession: factory.openInnerSession,
             });
-            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
             yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
               Effect.forkIn(sessionScope),
             );
@@ -5157,7 +5157,7 @@ rl.on("close", () => process.exit(0));
               openInnerSession: factory.openInnerSession,
               safepointPollMs: 60_000,
             });
-            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
             yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
               Effect.forkIn(sessionScope),
             );
@@ -5353,7 +5353,7 @@ rl.on("close", () => process.exit(0));
               openInnerSession: factory.openInnerSession,
               safepointPollMs: 50,
             });
-            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
             yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
               Effect.forkIn(sessionScope),
             );
@@ -5534,7 +5534,7 @@ rl.on("close", () => process.exit(0));
               openInnerSession: factory.openInnerSession,
               safepointPollMs: 50,
             });
-            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
             yield* Stream.runForEach(proxy.events, (event) => Queue.offer(observed, event)).pipe(
               Effect.forkIn(sessionScope),
             );

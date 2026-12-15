@@ -34,9 +34,9 @@ export interface StoryProviderConfig {
   readonly scriptEnsureThread?: boolean;
   readonly scriptResumeThread?: boolean;
   readonly nativeThreadId?: (
-    input: ProviderAdapter.ProviderAdapterV2EnsureThreadInput,
+    input: ProviderAdapter.ProviderAdapterEnsureThreadInput,
   ) => string | undefined;
-  readonly injectHistory?: ProviderAdapter.ProviderAdapterV2SessionRuntime["injectHistory"];
+  readonly injectHistory?: ProviderAdapter.ProviderAdapterSessionRuntime["injectHistory"];
   readonly supportsResumeTurn?: boolean;
   readonly backgroundTasksEndWithProcess?: true;
   readonly continuationKey?: string;
@@ -194,20 +194,18 @@ export const make = (input: {
           ? { backgroundTasksEndWithProcess: true as const }
           : {}),
         events: Stream.fromQueue(events),
-<<<<<<< origin/main:apps/server/src/orchestration-v2/story/StubAdapter.ts
-        ensureThread: (request) =>
-          Effect.succeed(
-            newProviderThread(request.threadId, now, null, input.config.nativeThreadId?.(request)),
-          ),
-        ...(input.config.injectHistory && { injectHistory: input.config.injectHistory }),
-=======
-        ensureThread: Effect.fn("Story.StubAdapter.ensureThread")(function* ({ threadId }) {
+        ensureThread: Effect.fn("Story.StubAdapter.ensureThread")(function* (request) {
           if (input.config.scriptEnsureThread) {
-            yield* calls.suspend("ensureThread", { ...base, threadId });
+            yield* calls.suspend("ensureThread", { ...base, threadId: request.threadId });
           }
-          return newProviderThread(threadId, now, null);
+          return newProviderThread(
+            request.threadId,
+            now,
+            null,
+            input.config.nativeThreadId?.(request),
+          );
         }),
->>>>>>> upstream/main:apps/server/testkit/story/StubAdapter.ts
+        ...(input.config.injectHistory ? { injectHistory: input.config.injectHistory } : {}),
         resumeThread: Effect.fn("Story.StubAdapter.resumeThread")(function* ({ providerThread }) {
           if (input.config.scriptResumeThread) {
             yield* calls.suspend("resumeThread", {

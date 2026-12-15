@@ -550,38 +550,6 @@ it.layer(
         const { manager, ptyAdapter, baseDir } = yield* createManager();
         const cleanupQueued = yield* Deferred.make<Fiber.Fiber<void>>();
         let creations = 0;
-<<<<<<< origin/main
-        const { prepareLaunch, pendingSetup } = yield* Effect.all({
-          prepareLaunch: makePrepareTerminalLaunch(() =>
-            Effect.succeed({
-              id: ThreadId.make("thread-1"),
-              projectId: ProjectId.make("project-1"),
-              worktreePath: location === "no-worktree" ? null : worktreePath,
-              branch: "feature",
-            }),
-          ),
-          pendingSetup: Effect.map(ThreadWorktreeRestore, (restore) => restore.pendingSetup),
-        }).pipe(
-          Effect.provide(
-            Layer.provide(
-              layerThreadWorktreeRestore,
-              Layer.mergeAll(
-                Layer.mock(ServerConfig.ServerConfig)({
-                  worktreesDir,
-                  worktreeCheckoutCacheDir: "/synthetic-caches/worktree-checkouts",
-                  stateDir: path.join(baseDir, "state"),
-                } as ServerConfig.ServerConfig["Service"]),
-                ServerSettings.layerTest(),
-                Layer.mock(ProjectService.ProjectService)({
-                  getById: () => Effect.succeedSome({ workspaceRoot: baseDir } as never),
-                }),
-                layerNoTaskFolders,
-                Layer.mock(GitWorkflowService.GitWorkflowService)({
-                  pruneWorktrees: () => Effect.void,
-                  listLocalBranchNames: () => Effect.succeed(["feature"]),
-                  createWorktree: () =>
-=======
-
         const layerGitOnly = Layer.effect(
           GitWorkflowService.GitWorkflowService,
           Effect.map(GitWorkflowService.GitWorkflowService, (gitWorkflow) =>
@@ -590,7 +558,6 @@ it.layer(
               createWorktree: (input, options) =>
                 gitWorkflow.createWorktree(input, options).pipe(
                   Effect.tap(({ worktree }) =>
->>>>>>> upstream/main
                     Effect.gen(function* () {
                       creations++;
                       const cleanup = yield* withWorkspaceLease(

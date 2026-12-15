@@ -15,10 +15,10 @@ import {
 } from "@t3tools/contracts";
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
-  AcpProviderCapabilitiesV2,
-  makeAcpAdapterV2,
-  type AcpAdapterV2Flavor,
-  type AcpAdapterV2RuntimeInput,
+  AcpProviderCapabilities,
+  makeAcpAdapter,
+  type AcpAdapterFlavor,
+  type AcpAdapterRuntimeInput,
 } from "@t3tools/provider-acp/server/adapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -41,7 +41,7 @@ import * as Stream from "effect/Stream";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 
-import { makeAntigravityAcpAdapterFlavor } from "../../orchestration-v2/Adapters/AntigravityAdapterV2.ts";
+import { makeAntigravityAcpAdapterFlavor } from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
 
 const layerSession = Layer.mergeAll(
   NodeServices.layer,
@@ -56,7 +56,7 @@ const layerSession = Layer.mergeAll(
 const DRIVER = ProviderDriverKind.make("acp-test");
 const INSTANCE_ID = ProviderInstanceId.make("acp-resume-hygiene-test");
 const MODEL_SELECTION = { instanceId: INSTANCE_ID, model: "gemini-test" };
-const RUNTIME_POLICY = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+const RUNTIME_POLICY = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
   runtimeMode: "full-access",
   interactionMode: "default",
   cwd: process.cwd(),
@@ -72,7 +72,7 @@ const withoutProfileHooks = ({
   hasPendingReply: _hasPendingReply,
   executedModel: _executedModel,
   ...profileless
-}: AcpAdapterV2Flavor): AcpAdapterV2Flavor => profileless;
+}: AcpAdapterFlavor): AcpAdapterFlavor => profileless;
 
 function makeInit(options: {
   readonly name?: string;
@@ -105,7 +105,7 @@ function makeInit(options: {
 function makeFakeAcpRuntime(options: {
   readonly sessionId: string;
   readonly initializeResult: EffectAcpSchema.InitializeResponse;
-  readonly onInitialized?: AcpAdapterV2RuntimeInput["onInitialized"];
+  readonly onInitialized?: AcpAdapterRuntimeInput["onInitialized"];
   readonly onStart?: () => Effect.Effect<
     AcpSessionRuntime.AcpSessionRuntimeStartResult,
     EffectAcpErrors.AcpError
@@ -272,7 +272,7 @@ function makeTurnInput(input: {
   readonly now: DateTime.Utc;
   readonly ordinal: number;
   readonly text: string;
-}): ProviderAdapter.ProviderAdapterV2TurnInput {
+}): ProviderAdapter.ProviderAdapterTurnInput {
   return {
     appThread: {
       createdBy: "user",
@@ -439,7 +439,7 @@ describe("AcpSessionRuntime resume dispatch and fail-closed closeSession", () =>
   );
 });
 
-describe("AcpAdapterV2 dynamic canResumeAfterRestart & capability hygiene", () => {
+describe("AcpAdapter dynamic canResumeAfterRestart & capability hygiene", () => {
   it.effect(
     "Antigravity flavor sets resumeMethod=resume so load-only agents report canResumeAfterRestart=false",
     () =>
@@ -451,7 +451,7 @@ describe("AcpAdapterV2 dynamic canResumeAfterRestart & capability hygiene", () =
         const random = yield* SecureRandom.SecureRandom;
         const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ag-resume-mode-" });
         const observedInputs: Array<
-          Pick<AcpAdapterV2RuntimeInput, "resumeMethod" | "onInitialized">
+          Pick<AcpAdapterRuntimeInput, "resumeMethod" | "onInitialized">
         > = [];
 
         const baseFlavor = withoutProfileHooks(
@@ -484,7 +484,7 @@ describe("AcpAdapterV2 dynamic canResumeAfterRestart & capability hygiene", () =
         );
         assert.equal(baseFlavor.resumeMethod, "resume");
 
-        const adapter = yield* makeAcpAdapterV2({
+        const adapter = yield* makeAcpAdapter({
           instanceId: INSTANCE_ID,
           selfInvocation: yield* resolveSelfInvocation(),
           flavor: baseFlavor,
@@ -519,13 +519,13 @@ describe("AcpAdapterV2 dynamic canResumeAfterRestart & capability hygiene", () =
 
         // Case 1: initial -32601 on same fingerprint -> fallback succeeds and canResumeAfterRestart is false.
         let spawnCount = 0;
-        const adapterSameFp = yield* makeAcpAdapterV2({
+        const adapterSameFp = yield* makeAcpAdapter({
           instanceId: INSTANCE_ID,
           selfInvocation: yield* resolveSelfInvocation(),
           flavor: {
             driver: DRIVER,
             resumeMethod: "resume",
-            capabilities: AcpProviderCapabilitiesV2,
+            capabilities: AcpProviderCapabilities,
             makeRuntime: (runtimeInput) =>
               Effect.sync(() => {
                 spawnCount += 1;
@@ -561,13 +561,13 @@ describe("AcpAdapterV2 dynamic canResumeAfterRestart & capability hygiene", () =
 
         // Case 2: initial -32002 (not found) -> fallback succeeds and canResumeAfterRestart stays true.
         let notFoundSpawns = 0;
-        const adapterNotFound = yield* makeAcpAdapterV2({
+        const adapterNotFound = yield* makeAcpAdapter({
           instanceId: INSTANCE_ID,
           selfInvocation: yield* resolveSelfInvocation(),
           flavor: {
             driver: DRIVER,
             resumeMethod: "resume",
-            capabilities: AcpProviderCapabilitiesV2,
+            capabilities: AcpProviderCapabilities,
             makeRuntime: (runtimeInput) =>
               Effect.sync(() => {
                 notFoundSpawns += 1;
@@ -603,13 +603,13 @@ describe("AcpAdapterV2 dynamic canResumeAfterRestart & capability hygiene", () =
 
         // Case 3: initial -32601 on v1.5.23, fallback boots v1.5.24 -> new fingerprint prunes old rejection.
         let upgradeSpawns = 0;
-        const adapterUpgraded = yield* makeAcpAdapterV2({
+        const adapterUpgraded = yield* makeAcpAdapter({
           instanceId: INSTANCE_ID,
           selfInvocation: yield* resolveSelfInvocation(),
           flavor: {
             driver: DRIVER,
             resumeMethod: "resume",
-            capabilities: AcpProviderCapabilitiesV2,
+            capabilities: AcpProviderCapabilities,
             makeRuntime: (runtimeInput) =>
               Effect.sync(() => {
                 upgradeSpawns += 1;
@@ -657,13 +657,13 @@ describe("AcpAdapterV2 dynamic canResumeAfterRestart & capability hygiene", () =
         });
         let resumeErrorMethod: "authenticate" | "session/resume" = "authenticate";
 
-        const adapter = yield* makeAcpAdapterV2({
+        const adapter = yield* makeAcpAdapter({
           instanceId: INSTANCE_ID,
           selfInvocation: yield* resolveSelfInvocation(),
           flavor: {
             driver: DRIVER,
             resumeMethod: "resume",
-            capabilities: AcpProviderCapabilitiesV2,
+            capabilities: AcpProviderCapabilities,
             makeRuntime: (runtimeInput) =>
               Effect.sync(() =>
                 makeFakeAcpRuntime({
@@ -758,7 +758,7 @@ describe("AcpAdapterV2 dynamic canResumeAfterRestart & capability hygiene", () =
         const promptStarted = yield* Queue.unbounded<void>();
 
         const scope = yield* Scope.make();
-        const adapter = yield* makeAcpAdapterV2({
+        const adapter = yield* makeAcpAdapter({
           instanceId: INSTANCE_ID,
           selfInvocation: yield* resolveSelfInvocation(),
           continuationRequests: { offer: () => Effect.void },
@@ -766,7 +766,7 @@ describe("AcpAdapterV2 dynamic canResumeAfterRestart & capability hygiene", () =
             driver: DRIVER,
             resumeMethod: "resume",
             followAgentWorkState: true,
-            capabilities: AcpProviderCapabilitiesV2,
+            capabilities: AcpProviderCapabilities,
             makeRuntime: (runtimeInput) =>
               Effect.sync(() => {
                 spawns += 1;
@@ -831,7 +831,7 @@ describe("AcpAdapterV2 dynamic canResumeAfterRestart & capability hygiene", () =
             (
               event,
             ): event is Extract<
-              ProviderAdapter.ProviderAdapterV2Event,
+              ProviderAdapter.ProviderAdapterEvent,
               { readonly type: "provider_turn.updated" }
             > => event.type === "provider_turn.updated",
           ),
@@ -882,7 +882,7 @@ describe("AcpAdapterV2 dynamic canResumeAfterRestart & capability hygiene", () =
       });
       const promptStarted = yield* Queue.unbounded<void>();
 
-      const adapter = yield* makeAcpAdapterV2({
+      const adapter = yield* makeAcpAdapter({
         instanceId: INSTANCE_ID,
         selfInvocation: yield* resolveSelfInvocation(),
         continuationRequests: { offer: () => Effect.void },
@@ -890,7 +890,7 @@ describe("AcpAdapterV2 dynamic canResumeAfterRestart & capability hygiene", () =
           driver: DRIVER,
           resumeMethod: "resume",
           followAgentWorkState: true,
-          capabilities: AcpProviderCapabilitiesV2,
+          capabilities: AcpProviderCapabilities,
           makeRuntime: (runtimeInput) =>
             Effect.sync(() =>
               makeFakeAcpRuntime({
@@ -933,7 +933,7 @@ describe("AcpAdapterV2 dynamic canResumeAfterRestart & capability hygiene", () =
           (
             event,
           ): event is Extract<
-            ProviderAdapter.ProviderAdapterV2Event,
+            ProviderAdapter.ProviderAdapterEvent,
             { readonly type: "provider_turn.updated" }
           > => event.type === "provider_turn.updated",
         ),
@@ -979,13 +979,13 @@ describe("AcpAdapterV2 dynamic canResumeAfterRestart & capability hygiene", () =
         });
         let spawns = 0;
 
-        const adapter = yield* makeAcpAdapterV2({
+        const adapter = yield* makeAcpAdapter({
           instanceId: INSTANCE_ID,
           selfInvocation: yield* resolveSelfInvocation(),
           flavor: {
             driver: DRIVER,
             resumeMethod: "resume",
-            capabilities: AcpProviderCapabilitiesV2,
+            capabilities: AcpProviderCapabilities,
             makeRuntime: (runtimeInput) =>
               Effect.sync(() => {
                 spawns += 1;

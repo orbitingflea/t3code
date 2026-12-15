@@ -15,21 +15,6 @@ import * as Stream from "effect/Stream";
 import { McpSchema, McpServer } from "effect/ai";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
-<<<<<<< origin/main
-import { AssetSigner } from "../assets/AssetSigner.ts";
-import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
-import { ServerConfig } from "../config.ts";
-import { stringifyLargestToolList } from "../fork/agyBashTrial/toolBudget.testkit.ts";
-import { BackgroundJobService } from "../fork/backgroundJobs/BackgroundJobService.ts";
-import { DeviceService } from "../device/DeviceService.ts";
-import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
-import { GitManager } from "../git/GitManager.ts";
-import { GitWorkflowService } from "../git/GitWorkflowService.ts";
-import { HostResources } from "../resourceTelemetry/HostResources.ts";
-import { McpSignIn } from "../mcpApps/McpSignIn.ts";
-import { TaskFolders } from "../workspace/TaskFolders.ts";
-import { WorkspaceFolders } from "../workspace/WorkspaceFolders.ts";
-=======
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
@@ -37,6 +22,8 @@ import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as CloudManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
 import * as ServerConfig from "../config.ts";
+import { stringifyLargestToolList } from "../fork/agyBashTrial/toolBudget.testkit.ts";
+import * as BackgroundJobService from "../fork/backgroundJobs/BackgroundJobService.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as EnvironmentThemeService from "../environmentTheme.ts";
@@ -45,7 +32,6 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as IssueService from "../issue/IssueService.ts";
 import * as IssueTrackerConnections from "../issue/IssueTrackerConnections.ts";
 import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
->>>>>>> upstream/main
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
@@ -121,25 +107,6 @@ import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 import budget from "./agentContextBudget.json" with { type: "json" };
 
-<<<<<<< origin/main
-// Registration only stores tool definitions, so the handlers' services are never called.
-const toolHandlerServices = Layer.mergeAll(
-  Layer.mock(AnalyticsService)({}),
-  Layer.mock(AssetSigner)({}),
-  Layer.mock(BackgroundJobService)({}),
-  Layer.mock(DeviceService)({}),
-  Layer.mock(DocumentText)({}),
-  Layer.mock(EnvironmentThemeService)({}),
-  Layer.mock(GitVcsDriver)({}),
-  Layer.mock(GitWorkflowService)({}),
-  Layer.mock(HostResources)({}),
-  Layer.mock(McpSignIn)({}),
-  Layer.mock(TaskFolders)({}),
-  Layer.mock(WorkspaceFolders)({}),
-  Layer.mock(IssueService)({}),
-  Layer.mock(ManagedProjectFolders)({ namedProjectsRoot: "" }),
-  Layer.mock(McpProviderSessions)({}),
-=======
 const layerOfflineHttpClient = Layer.succeed(
   HttpClient.HttpClient,
   HttpClient.make((request) =>
@@ -203,7 +170,6 @@ const layerRoot = Layer.mergeAll(
   ProviderRegistry.layerEmpty,
   layerEmptyProviderInstanceRegistry,
   ProviderInstallationGate.layer,
->>>>>>> upstream/main
   ThreadViewers.layer,
   MilestoneHub.layer,
   WorktreeSetupTracker.layer,
@@ -335,6 +301,7 @@ const layerPeersAndHandoff = Layer.mergeAll(
   ThreadHandoff.layer,
   HandoffImport.layer,
   ThreadIssueService.layer,
+  BackgroundJobService.layer,
 ).pipe(Layer.provideMerge(layerPeerForwarding));
 
 const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
@@ -371,7 +338,7 @@ const codexAdditionalContext = () =>
 it.layer(layerAdvertisedTools)("AgentContextBudget", (it) => {
   // Claude Code loads these tools up front instead of behind ToolSearch, outside this budget.
   it.effect(
-    "only t3_background_wait, request_secret, and send_to_user ask Claude Code to load them up front",
+    "only t3_background_wait, request_secret, send_to_user, chat_reply, and chat_reply_edit ask Claude Code to load them up front",
     () =>
       Effect.gen(function* () {
         const mcp = yield* McpServer.McpServer;
@@ -382,56 +349,12 @@ it.layer(layerAdvertisedTools)("AgentContextBudget", (it) => {
           ["t3_background_wait", { "anthropic/alwaysLoad": true }],
           ["request_secret", { "anthropic/alwaysLoad": true }],
           ["send_to_user", { "anthropic/alwaysLoad": true }],
+          ["chat_reply", { "anthropic/alwaysLoad": true }],
+          ["chat_reply_edit", { "anthropic/alwaysLoad": true }],
         ]);
       }),
   );
 
-<<<<<<< origin/main
-// Claude Code loads these tools up front instead of behind ToolSearch, outside this budget.
-it.effect(
-  "only t3_background_wait, request_secret, send_to_user, chat_reply, and chat_reply_edit ask Claude Code to load them up front",
-  () =>
-    Effect.gen(function* () {
-      const mcp = yield* McpServer.McpServer;
-      const alwaysLoad = mcp.tools
-        .filter(({ tool }) => tool._meta?.["anthropic/alwaysLoad"] !== undefined)
-        .map(({ tool }) => [tool.name, tool._meta]);
-      expect(alwaysLoad).toEqual([
-        ["t3_background_wait", { "anthropic/alwaysLoad": true }],
-        ["request_secret", { "anthropic/alwaysLoad": true }],
-        ["send_to_user", { "anthropic/alwaysLoad": true }],
-        ["chat_reply", { "anthropic/alwaysLoad": true }],
-        ["chat_reply_edit", { "anthropic/alwaysLoad": true }],
-      ]);
-    }).pipe(Effect.provide(layerAdvertisedTools)),
-);
-
-// CI rejects a PR that raises any value above main's agentContextBudget.json, so growth
-// needs the agent-context-increase label. Lower the values when the text shrinks.
-it.effect("agent context matches the committed budget", () =>
-  Effect.gen(function* () {
-    const mcp = yield* McpServer.McpServer;
-    const measured = {
-      claudeSystemAppendBytes: utf8Bytes(claudeSystemAppend()),
-      codexAdditionalContextBytes: utf8Bytes(codexAdditionalContext()),
-      // The model sees these fields. outputSchema and annotations are protocol metadata.
-      mcpToolListJsonBytes: utf8Bytes(
-        stringifyLargestToolList(
-          mcp.tools
-            // No agent in a thread is offered these, so they cost no agent any context.
-            .filter(({ annotations }) => {
-              const enabledWhen = Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
-              return (
-                enabledWhen !== McpInvocationContext.hiddenFromThreads &&
-                enabledWhen !== McpInvocationContext.linkedCallersOnly
-              );
-            })
-            .map(({ tool }) => ({
-              name: tool.name,
-              description: tool.description,
-              inputSchema: tool.inputSchema,
-            })),
-=======
   // CI rejects a PR that raises any value above main's agentContextBudget.json, so growth
   // needs the agent-context-increase label. Lower the values when the text shrinks.
   it.effect("agent context matches the committed budget", () =>
@@ -442,7 +365,7 @@ it.effect("agent context matches the committed budget", () =>
         codexAdditionalContextBytes: utf8Bytes(codexAdditionalContext()),
         // The model sees these fields. outputSchema and annotations are protocol metadata.
         mcpToolListJsonBytes: utf8Bytes(
-          JSON.stringify(
+          stringifyLargestToolList(
             mcp.tools
               // No agent in a thread is offered these, so they cost no agent any context.
               .filter(({ annotations }) => {
@@ -458,7 +381,6 @@ it.effect("agent context matches the committed budget", () =>
                 inputSchema: tool.inputSchema,
               })),
           ),
->>>>>>> upstream/main
         ),
       };
 

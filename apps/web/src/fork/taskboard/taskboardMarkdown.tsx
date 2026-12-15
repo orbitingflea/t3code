@@ -255,7 +255,7 @@ export function TaskboardMarkdown(props: {
   const hostFileOrigins = useHostFileOrigins(props.threadRef.environmentId);
   const homeDirectory = useHostHomeDirectory(props.threadRef.environmentId);
   const entry = renderMarkdown.parse(props.text);
-  renderMarkdown.remember(props.text, entry);
+  renderMarkdown.remember(entry);
   return (
     <div className="chat-markdown min-w-0 text-foreground text-xs leading-relaxed [overflow-wrap:anywhere]">
       <TaskboardMarkdownContext

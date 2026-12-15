@@ -772,12 +772,8 @@ export const AntigravityDriver: ProviderDriver<
       | undefined;
 
     const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
-<<<<<<< origin/main
-      { bashTrialMarker, ...input }: AntigravityAdapterV2RuntimeInput,
+      { bashTrialMarker, ...input }: AntigravityAdapterRuntimeInput,
       trackAccount = false,
-=======
-      input: AntigravityAdapterRuntimeInput,
->>>>>>> upstream/main
     ): Effect.fn.Return<
       AcpSessionRuntime.AcpSessionRuntime["Service"],
       AcpErrors.AcpError | ProviderSetupError,

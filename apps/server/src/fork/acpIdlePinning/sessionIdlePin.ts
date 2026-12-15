@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 export const probeSessionIdlePinState = (
-  runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+  runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
 ): Effect.Effect<ProviderAdapter.ProviderAdapterV2IdlePinState> =>
   runtime.idlePinState === undefined
     ? Effect.succeed({ active: false })

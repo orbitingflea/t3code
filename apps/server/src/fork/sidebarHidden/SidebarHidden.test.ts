@@ -30,9 +30,9 @@ import {
   loadShellUnlessResumable,
   toShellApplicationEvent,
 } from "../../orchestration-v2/ShellStream.ts";
-import { Provider, Story, Thread } from "../../orchestration-v2/story/Story.ts";
-import type { CommandBuilder } from "../../orchestration-v2/story/ThreadCommands.ts";
-import * as ProviderReplayHarness from "../../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import { Provider, Story, Thread } from "../../../testkit/story/Story.ts";
+import type { CommandBuilder } from "../../../testkit/story/ThreadCommands.ts";
+import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as OrchestrationEventStore from "../../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ProjectEnrichmentService from "../../project/ProjectEnrichmentService.ts";

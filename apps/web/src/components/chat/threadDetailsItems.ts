@@ -8,14 +8,9 @@ import {
 } from "../../fork/threadDetails/quickOpen.logic";
 
 // Ids are stored in client settings, so never rename one.
-<<<<<<< origin/main
 export const THREAD_DETAILS_ITEMS = applyForkThreadDetailsDefaults([
-  { id: "environment", label: msg("Environment and worktree"), defaultVisible: true },
-=======
-export const THREAD_DETAILS_ITEMS = [
   { id: "environment", label: msg("Environment"), defaultVisible: true },
   { id: "workspace", label: msg("Local checkout or worktree"), defaultVisible: true },
->>>>>>> upstream/main
   { id: "openIn", label: msg("Open in editor"), defaultVisible: true },
   { id: "scripts", label: msg("Project scripts"), defaultVisible: true },
   ...FORK_THREAD_DETAILS_ITEMS,

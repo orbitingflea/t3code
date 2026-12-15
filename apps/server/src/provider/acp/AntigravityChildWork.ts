@@ -1915,39 +1915,25 @@ interface AntigravityChildrenAtWork {
  * worker was killed or stopped. All are empty when the records prove nothing.
  */
 export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenAtWork")(
-<<<<<<< origin/main
   function* readChildrenAtWork(
     input: AntigravityStateOf<{
       readonly rootSessionId: string;
       readonly toolCallIds: ReadonlyArray<string>;
-      readonly childSessionIds?: ReadonlyMap<string, string>;
+      readonly childSessionIds?: ReadonlyMap<string, ReadonlyArray<string>>;
+      readonly parkedChildrenOnly?: boolean;
+      readonly parkedTaskIds?: ReadonlyArray<string>;
     }>,
   ) {
-    if (!NATIVE_ID.test(input.rootSessionId) || input.toolCallIds.length === 0) return [];
-    const state = resolveAntigravityStateLocation(input);
-    const read = async (): Promise<ReadonlyArray<string>> => {
-      const brainRoot = await antigravityStateContainer(state, "brain");
-      if (brainRoot === undefined) return [];
-      const detachedChildIds = await listDetachedChildIds(brainRoot, input.rootSessionId);
-=======
-  function* (input: {
-    readonly profileDirectory: string;
-    readonly rootSessionId: string;
-    readonly toolCallIds: ReadonlyArray<string>;
-    readonly childSessionIds?: ReadonlyMap<string, ReadonlyArray<string>>;
-    readonly parkedChildrenOnly?: boolean;
-    readonly parkedTaskIds?: ReadonlyArray<string>;
-  }) {
     const nothing: AntigravityChildrenAtWork = { atWork: [], parked: [], ended: [] };
     if (!NATIVE_ID.test(input.rootSessionId) || input.toolCallIds.length === 0) return nothing;
+    const state = resolveAntigravityStateLocation(input);
     const read = async (): Promise<AntigravityChildrenAtWork> => {
-      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
-      if (profileRoot === undefined) return nothing;
+      const brainRoot = await antigravityStateContainer(state, "brain");
+      if (brainRoot === undefined) return nothing;
       const detachedChildIds =
         input.parkedChildrenOnly === true
           ? undefined
-          : await listDetachedChildIds(profileRoot, input.rootSessionId);
->>>>>>> upstream/main
+          : await listDetachedChildIds(brainRoot, input.rootSessionId);
       const swarmMembers = await readDiskSwarmMembersByConversationId(
         brainRoot,
         input.rootSessionId,
@@ -1996,7 +1982,7 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
         const direct = directTaskIds(childId);
         if (!input.parkedChildrenOnly && direct.length === 0 && launchLookups > 0) {
           launchLookups -= 1;
-          direct.push(...launchTaskIds(await readInbox(profileRoot, childId).catch(() => [])));
+          direct.push(...launchTaskIds(await readInbox(brainRoot, childId).catch(() => [])));
         }
         for (const taskId of direct) ended.add(taskId);
       };
@@ -2037,11 +2023,7 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
         if (swarmMember !== undefined && !swarmMember.parked && !swarmMember.working) continue;
         const matched = swarmMember?.parked === true ? parked : atWork;
         // `manage_subagents` kill only marks the record; a killed child never reports.
-<<<<<<< origin/main
         const subagent = await readDetachedSubagent(brainRoot, input.rootSessionId, childId);
-        if (subagent?.state === "SUBAGENT_STATE_KILLED") continue;
-=======
-        const subagent = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
         if (subagent?.state === "SUBAGENT_STATE_KILLED") {
           await markEnded(childId);
           continue;
@@ -2051,7 +2033,6 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
         if (swarmMember === undefined && direct.some((taskId) => parkedTaskIds.has(taskId))) {
           continue;
         }
->>>>>>> upstream/main
         let childMessages: ReadonlyArray<ChildMessage> | undefined;
         // Swarm workers report board notices into the coordinator inbox while still active;
         // live roster state in members.json takes precedence over historical inbox entries.
@@ -2149,44 +2130,28 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
     if (brainRoot === undefined) return children;
     const childIds = await listDetachedChildIds(brainRoot, input.rootSessionId);
     if (childIds === undefined || childIds.length === 0) return children;
-    const swarmMembers = await readDiskSwarmMembersByConversationId(
-      profileRoot,
-      input.rootSessionId,
-    );
+    const swarmMembers = await readDiskSwarmMembersByConversationId(brainRoot, input.rootSessionId);
     const launchIds = new Map<string, (typeof children)[number]>();
     let parent: ParentInbox | undefined;
     for (const childId of childIds) {
       const record = await readDetachedSubagent(brainRoot, input.rootSessionId, childId);
       if (record === undefined || record.state === "SUBAGENT_STATE_KILLED") continue;
-<<<<<<< origin/main
-      parent ??= await readParentInbox(brainRoot, input.rootSessionId);
-      const childInbox = await readInbox(brainRoot, childId).catch(() => undefined);
-      if (childInbox === undefined) continue;
-      if (
-        !instructedSinceReport(parent.reported, childId, childInbox, input.rootSessionId) &&
-        !(await hasDescendantAtWork(brainRoot, childId).catch(() => false))
-      ) {
-        continue;
-      }
-      if (await stoppedByNotice(brainRoot, childId, childInbox, parent.stoppedAt)) continue;
-=======
       const swarmMember = swarmMembers.get(childId);
       if (swarmMember?.killed || swarmMember?.stopped) continue;
       if (swarmMember !== undefined && !swarmMember.parked && !swarmMember.working) continue;
-      const childInbox = await readInbox(profileRoot, childId).catch(() => undefined);
+      const childInbox = await readInbox(brainRoot, childId).catch(() => undefined);
       if (childInbox === undefined) continue;
       // Board posts are not completion notices. The roster decides for swarm workers.
       if (swarmMember === undefined) {
-        parent ??= await readParentInbox(profileRoot, input.rootSessionId);
+        parent ??= await readParentInbox(brainRoot, input.rootSessionId);
         if (
           !instructedSinceReport(parent.reported, childId, childInbox, input.rootSessionId) &&
-          !(await hasDescendantAtWork(profileRoot, childId).catch(() => false))
+          !(await hasDescendantAtWork(brainRoot, childId).catch(() => false))
         )
           continue;
-        if (await stoppedByNotice(profileRoot, childId, childInbox, parent.stoppedAt)) continue;
+        if (await stoppedByNotice(brainRoot, childId, childInbox, parent.stoppedAt)) continue;
       }
       const launchName = swarmMember === undefined ? "invoke_subagent" : "swarm";
->>>>>>> upstream/main
       const launchMessage = childInbox.find(
         (message) => detachedLaunchCall(message, input.rootSessionId)?.name === launchName,
       );

@@ -25,8 +25,8 @@ import * as Stream from "effect/Stream";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import type * as EffectAcpErrors from "effect-acp/errors";
 
-import { makeTurnInput } from "../../orchestration-v2/Adapters/AcpAdapterV2.testkit.ts";
-import { makeAntigravityAdapterV2 } from "../../orchestration-v2/Adapters/AntigravityAdapterV2.ts";
+import { makeTurnInput } from "../../orchestration-v2/Adapters/AcpAdapter.testkit.ts";
+import { makeAntigravityAdapter } from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
 
 const layerSession = Layer.mergeAll(
   NodeServices.layer,
@@ -38,7 +38,7 @@ const layerSession = Layer.mergeAll(
   ),
 );
 
-describe("AntigravityAdapterV2 foreground-idle early release integration", () => {
+describe("AntigravityAdapter foreground-idle early release integration", () => {
   it.live(
     "early-releases P1 via real Antigravity disk sandwich (SQLite + transcript + inbox) so queued P2 runs while bg work is active",
     () =>
@@ -199,7 +199,7 @@ describe("AntigravityAdapterV2 foreground-idle early release integration", () =>
           };
 
           const selfInvocation = yield* resolveSelfInvocation();
-          const adapter = yield* makeAntigravityAdapterV2({
+          const adapter = yield* makeAntigravityAdapter({
             instanceId: ProviderInstanceId.make("agy-int"),
             selfInvocation,
             makeRuntime: () => Effect.succeed(runtime),
@@ -223,7 +223,7 @@ describe("AntigravityAdapterV2 foreground-idle early release integration", () =>
             },
           });
 
-          const eventQueue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const eventQueue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           yield* session.events.pipe(
             Stream.runForEach((e) => Queue.offer(eventQueue, e).pipe(Effect.asVoid)),
             Effect.forkScoped,
@@ -516,7 +516,7 @@ describe("AntigravityAdapterV2 foreground-idle early release integration", () =>
           };
 
           const selfInvocation = yield* resolveSelfInvocation();
-          const adapter = yield* makeAntigravityAdapterV2({
+          const adapter = yield* makeAntigravityAdapter({
             instanceId: ProviderInstanceId.make("agy-int-compact"),
             selfInvocation,
             makeRuntime: () => Effect.succeed(runtime),
@@ -543,7 +543,7 @@ describe("AntigravityAdapterV2 foreground-idle early release integration", () =>
             runtimePolicy,
           });
 
-          const eventQueue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const eventQueue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           yield* session.events.pipe(
             Stream.runForEach((e) => Queue.offer(eventQueue, e).pipe(Effect.asVoid)),
             Effect.forkScoped,
@@ -690,16 +690,16 @@ describe("AntigravityAdapterV2 foreground-idle early release integration", () =>
         readonly cwd: string;
       };
       readonly session: Effect.Success<
-        ReturnType<Effect.Success<ReturnType<typeof makeAntigravityAdapterV2>>["openSession"]>
+        ReturnType<Effect.Success<ReturnType<typeof makeAntigravityAdapter>>["openSession"]>
       >;
       readonly thread: Effect.Success<
         ReturnType<
           Effect.Success<
-            ReturnType<Effect.Success<ReturnType<typeof makeAntigravityAdapterV2>>["openSession"]>
+            ReturnType<Effect.Success<ReturnType<typeof makeAntigravityAdapter>>["openSession"]>
           >["ensureThread"]
         >
       >;
-      readonly eventsLog: Array<ProviderAdapter.ProviderAdapterV2Event>;
+      readonly eventsLog: Array<ProviderAdapter.ProviderAdapterEvent>;
       readonly promptResponses: Array<
         Deferred.Deferred<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>
       >;
@@ -711,7 +711,7 @@ describe("AntigravityAdapterV2 foreground-idle early release integration", () =>
         Parameters<AcpSessionRuntime.AcpSessionRuntime["Service"]["handleSessionUpdate"]>[0]
       >;
       readonly takeTerminal: Effect.Effect<
-        Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }>
+        Extract<ProviderAdapter.ProviderAdapterEvent, { type: "turn.terminal" }>
       >;
       readonly awaitToolCompleted: (nativeToolId: string) => Effect.Effect<void>;
       readonly writeDisk: (
@@ -898,7 +898,7 @@ describe("AntigravityAdapterV2 foreground-idle early release integration", () =>
 
         const instanceId = ProviderInstanceId.make(`agy-int-${name}`);
         const selfInvocation = yield* resolveSelfInvocation();
-        const adapter = yield* makeAntigravityAdapterV2({
+        const adapter = yield* makeAntigravityAdapter({
           instanceId,
           selfInvocation,
           makeRuntime: () => Effect.succeed(runtime),
@@ -927,8 +927,8 @@ describe("AntigravityAdapterV2 foreground-idle early release integration", () =>
           runtimePolicy,
         });
 
-        const eventsLog: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
-        const eventQueue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const eventsLog: Array<ProviderAdapter.ProviderAdapterEvent> = [];
+        const eventQueue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         yield* session.events.pipe(
           Stream.runForEach((e) =>
             Effect.sync(() => {

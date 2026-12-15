@@ -3463,18 +3463,6 @@ export function buildThreadFeed(
     localMessageEntriesCache.set(message, entry);
     return entry;
   };
-<<<<<<< origin/main
-  for (const message of anchoredMessages) {
-    if (retainedMessageIds.has(message.id)) continue;
-    if (isHiddenSilentUserMessage(message)) continue;
-    retainedMessageIds.add(message.id);
-    const entry = appendLocalMessage(message);
-    const insertionIndex = entries.findIndex(
-      (candidate) => candidate.createdAt > message.createdAt,
-    );
-    if (insertionIndex === -1) entries.push(entry);
-    else entries.splice(insertionIndex, 0, entry);
-=======
   if (anchoredMessages.length > 0) {
     const retainedMessageIds = new Set(foldedAnswerRunIdByMessageId.keys());
     for (const entry of entries) {
@@ -3482,6 +3470,7 @@ export function buildThreadFeed(
     }
     for (const message of anchoredMessages) {
       if (retainedMessageIds.has(message.id)) continue;
+      if (isHiddenSilentUserMessage(message)) continue;
       retainedMessageIds.add(message.id);
       const entry = appendLocalMessage(message);
       const insertionIndex = entries.findIndex(
@@ -3490,7 +3479,6 @@ export function buildThreadFeed(
       if (insertionIndex === -1) entries.push(entry);
       else entries.splice(insertionIndex, 0, entry);
     }
->>>>>>> upstream/main
   }
   const grouped = groupAdjacentActivities(
     entries,

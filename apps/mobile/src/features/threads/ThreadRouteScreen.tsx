@@ -1378,25 +1378,6 @@ function ThreadRouteContent(
     const metadata = makeTurnCommandMetadata();
     const launched = await startLocalThread({
       environmentId: selectedThread.environmentId,
-<<<<<<< origin/main
-      input: buildProjectThreadStartTurnInput({
-        ...metadata,
-        projectId: selectedThread.projectId,
-        projectCwd: selectedThreadProject.workspaceRoot,
-        text: setupMessage.text,
-        titleText: selectedThread.title,
-        ...(setupMessage.context ? { context: setupMessage.context } : {}),
-        uploadedAttachments: setupMessage.attachments,
-        modelSelection: selectedThread.modelSelection,
-        runtimeMode: selectedThread.runtimeMode,
-        interactionMode: selectedThread.interactionMode,
-        workspaceMode: "local",
-        branch: null,
-        worktreePath: null,
-        startFromOrigin: false,
-        chat: isChatThread(selectedThread.source),
-      }),
-=======
       input: buildProjectThreadStartTurnInput(
         {
           ...metadata,
@@ -1413,10 +1394,10 @@ function ThreadRouteContent(
           branch: null,
           worktreePath: null,
           startFromOrigin: false,
+          chat: isChatThread(selectedThread.source),
         },
         m,
       ),
->>>>>>> upstream/main
     });
     localResendBusy.current = false;
     if (launched._tag !== "Success") return;

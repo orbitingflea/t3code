@@ -14251,11 +14251,6 @@
   "2e7e31ce49484ffa": ["Öffnet den Thread. Nach links wischen für ", ["actions"], "."],
   "21b356f469c39669": "Ungelesen",
   "32f0cde520fa2f89": "Automatisierung öffnen",
-<<<<<<< origin/main
-  "4f2eea92d1368cf3": "Bearbeitet",
-  "558519899337eba9": "Klassischer Thread",
-  "83cbb60cf92de992": "Klassisch"
-=======
   "280f5129804c69ed": [["label"], " (optional)"],
   "025dcc42eb22e58a": "Threads bei deiner letzten Nachricht öffnen",
   "3b2d9ef9d4799c03": "Threads öffnen",
@@ -14327,6 +14322,8 @@
         "stopped": "Durchsuchen von T3-Tools abgebrochen"
       }
     ]
-  ]
->>>>>>> upstream/main
+  ],
+  "4f2eea92d1368cf3": "Bearbeitet",
+  "558519899337eba9": "Klassischer Thread",
+  "83cbb60cf92de992": "Klassisch"
 }

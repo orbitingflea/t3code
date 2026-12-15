@@ -72,7 +72,7 @@ export interface AcpPromptDeliveryBaseline {
 }
 
 type AcpPromptDeliveryAppContextEntry = NonNullable<
-  ProviderAdapter.ProviderAdapterV2TurnInput["appContext"]
+  ProviderAdapter.ProviderAdapterTurnInput["appContext"]
 >[number];
 
 const sha256Base64Url = (text: string): string =>
@@ -152,7 +152,7 @@ export const resolveOptedInPromptDeliveryParts = Effect.fn(
   readonly attachmentBlocks: ReadonlyArray<EffectAcpSchema.ContentBlock>;
   readonly instructionState: T3AcpInstructionState;
   readonly runtimeInstructions: string;
-  readonly appContext: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
+  readonly appContext: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
   readonly trimPromptText: boolean;
   readonly formatAppContextEntry: (entry: AcpPromptDeliveryAppContextEntry) => string;
   readonly readPromptHistoryEpoch: (
@@ -468,6 +468,7 @@ export interface AcpPromptDeliveryControllerInput<
       ) => Effect.Effect<AcpPromptHistorySnapshot>)
     | undefined;
   readonly activeTurn: Ref.Ref<Turn | null>;
+  readonly lastPromptedTurn?: Ref.Ref<Turn | null>;
   readonly stoppedRunQuarantine: Ref.Ref<boolean>;
   readonly runtimeRestartRequired: Ref.Ref<boolean>;
   readonly contextUsageBySessionId: Ref.Ref<Map<string, ThreadTokenUsageSnapshot>>;
@@ -476,7 +477,7 @@ export interface AcpPromptDeliveryControllerInput<
   >;
   readonly providerThreadByNativeSessionId: Ref.Ref<Map<string, OrchestrationV2ProviderThread>>;
   readonly compactionMarkers: Ref.Ref<Map<string, symbol>>;
-  readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>;
+  readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterEvent>;
   readonly getForegroundIdleOverlay: () =>
     | ((
         sessionId: string,
@@ -688,6 +689,7 @@ export function createAcpPromptDeliveryController<
       readonly startedAt: OrchestrationV2ProviderThread["updatedAt"];
       readonly goalCommand: OrchestrationV2GoalCommand | null;
       readonly deliveryBaseline: AcpPromptDeliveryBaseline | undefined;
+      readonly runningAwaitedTaskIds?: ReadonlySet<string>;
       readonly runningTurnPayload: () => OrchestrationV2ProviderTurn;
     }) =>
       Effect.sync(() => {
@@ -707,6 +709,9 @@ export function createAcpPromptDeliveryController<
         startingTurnSessionId = null;
         deferredPublishWhileStarting = false;
         input.activeTurn.ref.current = args.context;
+        if (input.lastPromptedTurn !== undefined) {
+          input.lastPromptedTurn.ref.current = args.context;
+        }
         input.stoppedRunQuarantine.ref.current = false;
         Queue.offerUnsafe(input.events, {
           type: "provider_turn.updated",
@@ -714,19 +719,25 @@ export function createAcpPromptDeliveryController<
           threadId: args.context.input.threadId,
           providerTurn: args.runningTurnPayload(),
         });
-        const knownPendingBackgroundTasks =
+        const rawPendingBackgroundTasks =
           args.context.input.providerThread.pendingBackgroundTasks ??
           Ref.getUnsafe(input.providerThreadByNativeSessionId).get(args.sessionId)
             ?.pendingBackgroundTasks;
+        const knownPendingBackgroundTasks =
+          args.runningAwaitedTaskIds === undefined
+            ? rawPendingBackgroundTasks
+            : rawPendingBackgroundTasks?.filter(
+                (task) => task.awaited !== true || args.runningAwaitedTaskIds!.has(task.taskId),
+              );
         const activeProviderThread: OrchestrationV2ProviderThread = {
           ...args.context.input.providerThread,
           providerSessionId: args.providerSessionId,
           status: "active",
           contextUsage: latestContextUsage,
           nativeMetadata: initialNativeMetadata,
-          ...(knownPendingBackgroundTasks !== undefined && knownPendingBackgroundTasks.length > 0
-            ? { pendingBackgroundTasks: knownPendingBackgroundTasks }
-            : {}),
+          ...(knownPendingBackgroundTasks === undefined
+            ? {}
+            : { pendingBackgroundTasks: knownPendingBackgroundTasks }),
           ...(args.goalCommand?.type === "set"
             ? { goal: { objective: args.goalCommand.objective, status: "active" as const } }
             : args.context.input.providerThread.goal == null
@@ -801,7 +812,7 @@ export function createAcpPromptDeliveryController<
       >;
       readonly providerSessionId: ProviderSessionId;
       readonly threadUpdatedAt: OrchestrationV2ProviderThread["updatedAt"];
-      readonly terminalEvent: ProviderAdapter.ProviderAdapterV2Event;
+      readonly terminalEvent: ProviderAdapter.ProviderAdapterEvent;
     }) =>
       Effect.sync(() => {
         const { context } = args;

@@ -294,12 +294,8 @@ export const CodexDriver: ProviderDriver<
         Effect.map((capabilities) => withCodexNativeLatestVersion(capabilities, httpClient)),
       );
 
-<<<<<<< origin/main
     const launchHookEnabled = isLaunchHookEnabled(processEnv);
-    const orchestrationAdapter = yield* createCodexAdapterV2(
-=======
     const orchestrationAdapter = yield* createCodexAdapter(
->>>>>>> upstream/main
       {
         instanceId,
         displayName,

@@ -210,7 +210,7 @@ export function makeAcpIdlePinStateProbe(input: {
   readonly stoppedRunQuarantine: Ref.Ref<boolean>;
   readonly runtimeRestartRequired: Ref.Ref<boolean>;
   readonly activeSessionId: Ref.Ref<string | null>;
-}): Pick<ProviderAdapter.ProviderAdapterV2SessionRuntime, "idlePinState"> {
+}): Pick<ProviderAdapter.ProviderAdapterSessionRuntime, "idlePinState"> {
   if (input.toolKeepsSessionAlive === undefined) {
     return {};
   }

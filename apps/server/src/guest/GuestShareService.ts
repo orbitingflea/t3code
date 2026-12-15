@@ -736,19 +736,14 @@ const make = Effect.gen(function* () {
   });
 
   const item = Effect.fn("GuestShareService.item")(function* (session: string, itemId: string) {
-<<<<<<< origin/main
     const { thread, item } = yield* threadItem(session, itemId);
     const projected = ChatGuestShare.projectItem(thread, item, {
       withoutFileText,
       projectTurnItemForDetail,
     });
-    return projected === null ? yield* unavailable : { item: projected };
-=======
-    const { item } = yield* threadItem(session, itemId);
-    const detail = projectTurnItemForDetail(withoutFileText(item));
-    observe?.("guestDetail", [detail]);
-    return { item: detail };
->>>>>>> upstream/main
+    if (projected === null) return yield* unavailable;
+    observe?.("guestDetail", [projected]);
+    return { item: projected };
   });
 
   const history = Effect.fn("GuestShareService.history")(function* (
@@ -764,12 +759,8 @@ const make = Effect.gen(function* () {
       share.id,
       items.map((row) => row.item),
     );
-<<<<<<< origin/main
+    observe?.("guestHistory", items);
     return { ...page, items: items.map(rowWithoutFileText) };
-=======
-    observe?.("guestHistory", page.items);
-    return { ...page, items: page.items.map(rowWithoutFileText) };
->>>>>>> upstream/main
   });
 
   const commandOutput = Effect.fn("GuestShareService.commandOutput")(function* (

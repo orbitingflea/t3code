@@ -85,16 +85,12 @@ import {
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog";
-<<<<<<< origin/main
-import { UsageLimitsSection } from "./UsageLimitsPooled";
+import { UsageLimitsSection } from "./UsageLimits";
 import {
   QuotaForecastNavButton,
   QuotaForecastTab,
   useQuotaForecastTab,
 } from "../../fork/quotaForecast/QuotaForecastTab";
-=======
-import { UsageLimitsSection } from "./UsageLimits";
->>>>>>> upstream/main
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
 import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
@@ -461,7 +457,7 @@ export function UsagePage() {
         <ToggleGroup
           aria-label={gt`Usage metric`}
           variant="segmented"
-          value={[metric]}
+          value={metric ? [metric] : []}
           onValueChange={(next) => {
             const value = next[0];
             if (isUsageMetric(value)) selectMetric(value);
@@ -470,18 +466,10 @@ export function UsagePage() {
           {METRIC_OPTIONS.map((option) => (
             <Toggle key={option.value} value={option.value} title={shortcutTitle(option)}>
               {m(option.label)}
-<<<<<<< origin/main
-            </span>
-          </InlineButton>
-        ))}
-        <QuotaForecastNavButton tab={forecast} />
-      </nav>
-      <div className="flex shrink-0 items-center gap-1">
-=======
             </Toggle>
           ))}
         </ToggleGroup>
->>>>>>> upstream/main
+        <QuotaForecastNavButton tab={forecast} />
         <Button
           onClick={refreshWindow}
           aria-label={showingLimits ? gt`Refresh limits` : gt`Refresh usage`}
@@ -518,7 +506,7 @@ export function UsagePage() {
           </Select>
         )}
         <Select
-          value={metric}
+          value={metric ?? ""}
           onValueChange={(value) => {
             if (isUsageMetric(value)) selectMetric(value);
           }}
@@ -539,6 +527,7 @@ export function UsagePage() {
             ))}
           </SelectPopup>
         </Select>
+        <QuotaForecastNavButton tab={forecast} />
         <Button
           onClick={refreshWindow}
           aria-label={showingLimits ? gt`Refresh limits` : gt`Refresh usage`}

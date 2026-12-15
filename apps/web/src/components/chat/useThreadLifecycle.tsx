@@ -278,8 +278,8 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         environmentId: ref.environmentId,
         input: { threadId: ref.threadId, reason: "user" },
       }),
-    failedToSettleTitle: m(msg("Failed to settle thread")),
-    failedToUnsettleTitle: m(msg("Failed to un-settle thread")),
+    failedToSettleTitle: messages(msg("Failed to settle thread")),
+    failedToUnsettleTitle: messages(msg("Failed to un-settle thread")),
   });
   const [unsettlingThreadKey, setUnsettlingThreadKey] = useState<string | null>(null);
   const isUnsettling = unsettlingThreadKey !== null && unsettlingThreadKey === activeThreadKey;
@@ -294,13 +294,8 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-<<<<<<< origin/main
           title: hiddenTriage.failedToUnparkTitle,
-          description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
-=======
-          title: messages(msg("Failed to un-settle thread")),
           description: thrownErrorMessage(error, messages) ?? messages(msg("An error occurred.")),
->>>>>>> upstream/main
         }),
       );
     }
@@ -765,15 +760,9 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         return;
       }
       if (settleAndAdvance(activeThreadRef)) return;
-<<<<<<< origin/main
       void hiddenTriage
         .parkThread(activeThreadRef)
         .then(toastThreadActionFailure(hiddenTriage.failedToParkTitle));
-=======
-      void settleThread(activeThreadRef).then(
-        toastThreadActionFailure(messages(msg("Failed to settle thread"))),
-      );
->>>>>>> upstream/main
     },
     "thread.pin": ({ event }) => {
       if (eventDocument(event).querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)

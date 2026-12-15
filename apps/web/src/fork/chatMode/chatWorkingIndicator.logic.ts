@@ -2,9 +2,9 @@ import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { ThreadRunSummary, ThreadRuntimeSummary } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { isLatestRunSettled } from "../../session-logic";
 
 export const WORKING_INDICATOR_RESERVE_PX = 28;
@@ -35,7 +35,7 @@ export function workingDurationText(
   startIso: string,
   environmentId: EnvironmentId,
   nowMs: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const startedAtMs = Date.parse(startIso);
   const seconds = Number.isFinite(startedAtMs)

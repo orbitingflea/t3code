@@ -272,10 +272,22 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadReadInput,
   ) => Effect.Effect<OrchestratorMcpThreadReadResult, OrchestratorMcpFailure>;
-  readonly sendToThread: (
-    scope: McpInvocationScope,
-    input: OrchestratorMcpThreadSendInput,
-  ) => Effect.Effect<OrchestratorMcpThreadSendResult, OrchestratorMcpFailure>;
+  readonly sendToThread: {
+    (
+      scope: McpInvocationScope,
+      input: OrchestratorMcpThreadSendInput & {
+        readonly mode?: Exclude<OrchestratorMcpThreadSendInput["mode"], "fyi">;
+        readonly idleOnly?: false | undefined;
+      },
+    ): Effect.Effect<
+      Extract<OrchestratorMcpThreadSendResult, { readonly status: string }>,
+      OrchestratorMcpFailure
+    >;
+    (
+      scope: McpInvocationScope,
+      input: OrchestratorMcpThreadSendInput,
+    ): Effect.Effect<OrchestratorMcpThreadSendResult, OrchestratorMcpFailure>;
+  };
   readonly waitForThread: (
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadWaitInput,
@@ -4178,7 +4190,10 @@ const make = Effect.gen(function* () {
         ...(items.some((item) => item.textTruncated) ? { note: THREAD_READ_TRUNCATED_NOTE } : {}),
       } satisfies OrchestratorMcpThreadReadResult;
     }),
-    sendToThread: Effect.fn("OrchestratorMcpService.sendToThread")(function* (scope, input) {
+    sendToThread: Effect.fn("OrchestratorMcpService.sendToThread")(function* (
+      scope: McpInvocationScope,
+      input: OrchestratorMcpThreadSendInput,
+    ) {
       const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
       yield* assertLiveCallerForOtherThread(scope, parent, target);
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);
@@ -4256,7 +4271,7 @@ const make = Effect.gen(function* () {
         delivery: result.delivery,
         ...(result.read === undefined ? {} : { read: result.read }),
       } satisfies OrchestratorMcpThreadSendResult;
-    }),
+    }) as OrchestratorMcpServiceShape["sendToThread"],
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {
       const { parent, target } = yield* loadScopedThread(scope, input.threadId, []);
       // Older linked peers send 50 s wait slices and treat invalid_request as terminal.

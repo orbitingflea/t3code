@@ -29,13 +29,10 @@ import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { isSpeechPlatformSupported } from "../speech/platform.ts";
-<<<<<<< origin/main
 import { fastCheckoutCapabilities } from "../fork/reflinkWorktrees/fastCheckoutSetting.ts";
 import { treeChatPanelCapabilities } from "../fork/treeChat/treeChatCapability.ts";
 import { whiteboardPanelCapabilities } from "../fork/whiteboardPanel.ts";
-=======
 import { opensWindowsDrivePaths } from "../workspace/hostDrivePath.ts";
->>>>>>> upstream/main
 import { resolveServerEnvironmentLabel } from "./ServerEnvironmentLabel.ts";
 import { detectServerEnvironmentMachineKind } from "./ServerEnvironmentMachine.ts";
 

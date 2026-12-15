@@ -16,10 +16,10 @@ import {
 } from "@t3tools/contracts";
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
-  AcpProviderCapabilitiesV2,
-  makeAcpAdapterV2,
-  type AcpAdapterV2Flavor,
-  type AcpAdapterV2RuntimeInput,
+  AcpProviderCapabilities,
+  makeAcpAdapter,
+  type AcpAdapterFlavor,
+  type AcpAdapterRuntimeInput,
 } from "@t3tools/provider-acp/server/adapter";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -42,7 +42,7 @@ import * as TestClock from "effect/testing/TestClock";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 
-import { makeAntigravityAcpAdapterFlavor } from "../../orchestration-v2/Adapters/AntigravityAdapterV2.ts";
+import { makeAntigravityAcpAdapterFlavor } from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
 import { antigravityToolOutlivesPrompt } from "../../provider/acp/AntigravityProtocol.ts";
 import { antigravityToolKeepsSessionAlive } from "./antigravityDaemonPin.ts";
 
@@ -66,7 +66,7 @@ const withoutProfileHooks = ({
   hasPendingReply: _hasPendingReply,
   executedModel: _executedModel,
   ...profileless
-}: AcpAdapterV2Flavor): AcpAdapterV2Flavor => profileless;
+}: AcpAdapterFlavor): AcpAdapterFlavor => profileless;
 
 function makeInMemoryAcpRuntime(options: {
   readonly sessionId: string;
@@ -199,7 +199,7 @@ const openAntigravitySession = Effect.fnUntraced(function* (options: {
   let sendUpdate:
     | ((notification: EffectAcpSchema.SessionNotification) => Effect.Effect<void>)
     | undefined;
-  let terminate: AcpAdapterV2RuntimeInput["onTermination"] | undefined;
+  let terminate: AcpAdapterRuntimeInput["onTermination"] | undefined;
 
   const fullFlavor = makeAntigravityAcpAdapterFlavor({
     instanceId,
@@ -231,7 +231,7 @@ const openAntigravitySession = Effect.fnUntraced(function* (options: {
       }),
   });
 
-  const adapter = yield* makeAcpAdapterV2({
+  const adapter = yield* makeAcpAdapter({
     instanceId,
     flavor: withoutProfileHooks(fullFlavor),
     selfInvocation,
@@ -243,7 +243,7 @@ const openAntigravitySession = Effect.fnUntraced(function* (options: {
     },
   });
 
-  const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+  const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
     runtimeMode: "full-access",
     interactionMode: "default",
     cwd: process.cwd(),
@@ -255,13 +255,13 @@ const openAntigravitySession = Effect.fnUntraced(function* (options: {
     modelSelection,
     runtimePolicy,
   });
-  const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+  const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
   yield* session.events.pipe(
     Stream.runForEach((event) => Queue.offer(events, event)),
     Effect.forkScoped,
   );
   const throughTerminal = Effect.gen(function* () {
-    const seen: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+    const seen: Array<ProviderAdapter.ProviderAdapterEvent> = [];
     while (true) {
       const event = yield* Queue.take(events);
       seen.push(event);
@@ -385,17 +385,17 @@ describe("antigravityToolKeepsSessionAlive", () => {
   });
 });
 
-describe("AntigravityAdapterV2 idle daemon pinning", () => {
+describe("AntigravityAdapter idle daemon pinning", () => {
   it.effect("omits idlePinState on ACP flavors that do not opt in via toolKeepsSessionAlive", () =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("generic-acp-test");
       const selfInvocation = yield* resolveSelfInvocation();
-      const adapter = yield* makeAcpAdapterV2({
+      const adapter = yield* makeAcpAdapter({
         instanceId,
         flavor: {
           driver: ProviderDriverKind.make("opencode"),
           runtimeHarness: "GenericAcp",
-          capabilities: AcpProviderCapabilitiesV2,
+          capabilities: AcpProviderCapabilities,
           makeRuntime: () => Effect.succeed(makeInMemoryAcpRuntime({ sessionId: "generic-1" })),
         },
         selfInvocation,
@@ -404,7 +404,7 @@ describe("AntigravityAdapterV2 idle daemon pinning", () => {
         threadId: ThreadId.make("thread-generic-acp"),
         providerSessionId: ProviderSessionId.make("provider-session-generic"),
         modelSelection: { instanceId, model: "default" },
-        runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
           cwd: process.cwd(),
@@ -419,7 +419,7 @@ describe("AntigravityAdapterV2 idle daemon pinning", () => {
     () =>
       Effect.gen(function* () {
         yield* TestClock.adjust("1000 millis");
-        let sessionRef: ProviderAdapter.ProviderAdapterV2SessionRuntime | undefined;
+        let sessionRef: ProviderAdapter.ProviderAdapterSessionRuntime | undefined;
         let providerThreadRef: OrchestrationV2ProviderThread | undefined;
         const {
           session,
@@ -525,7 +525,7 @@ describe("AntigravityAdapterV2 idle daemon pinning", () => {
           readonly idlePinActive: boolean;
           readonly pendingBgWork: boolean;
         } | null = null;
-        let sessionRef: ProviderAdapter.ProviderAdapterV2SessionRuntime | undefined;
+        let sessionRef: ProviderAdapter.ProviderAdapterSessionRuntime | undefined;
 
         const opened = yield* openAntigravitySession({
           onPrompt: (emit) =>

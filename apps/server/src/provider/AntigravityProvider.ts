@@ -396,8 +396,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   // fails before then would keep the previous account's windows, so reads wait for it.
   let pendingAccountClears = 0;
   const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* (throttled = false) {
-<<<<<<< origin/main
-    if (!options.probeUsage || (yield* PublishingUsage)) return false;
+    if (!options.probeUsage) return false;
     if (options.shouldProbeUsage && !(yield* options.shouldProbeUsage)) {
       lastUsageReadAt = undefined;
       yield* FiberHandle.clear(usageRead);
@@ -412,11 +411,6 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       return false;
     }
     if (pendingAccountClears > 0) return false;
-=======
-    if (!options.probeUsage) return;
-    if (!(yield* usageAccess)) return yield* denyUsage;
-    if (pendingAccountClears > 0) return;
->>>>>>> upstream/main
     const now = yield* Clock.currentTimeMillis;
     if (
       throttled &&
@@ -589,10 +583,6 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const stored = deferFailure && state.draft.status === "ready" ? state : checked;
       return [checked, stored === state ? Option.none() : Option.some(stored)];
     });
-<<<<<<< origin/main
-    if (initialized !== undefined && (yield* refreshUsage(!accountChanged))) {
-      return yield* getSnapshot;
-=======
     // A republish normally ends the read. If the account switched during the health
     // check, the discarded windows belong to the old account and we need a new read.
     const discarded =
@@ -600,8 +590,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       before.draft.usageLimits?.windows.length &&
       next.draft.auth.status !== "unauthenticated";
     if (initialized && (discarded || !(yield* PublishingUsage))) {
-      yield* refreshUsage(!accountChanged);
->>>>>>> upstream/main
+      if (yield* refreshUsage(!accountChanged)) {
+        return yield* getSnapshot;
+      }
     }
     return yield* options.stampIdentity(next.draft);
   });
@@ -680,18 +671,15 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const workspaces = draft.workspaceSnapshots ?? [];
       const workspace = cwd ? workspaces.find((entry) => entry.cwd === cwd) : undefined;
       const skills = cwd ? discoveredSkills.get(cwd) : undefined;
-<<<<<<< origin/main
       const models = buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {
         defaultModel: defaultModelSlug,
         authoritative,
         supportsAudioInput,
       });
       const startedVersion = started.initializeResult.agentInfo?.version;
-=======
       const commands =
         (cwd ? (workspace?.slashCommands ?? workspaceCommands.get(cwd)) : undefined) ??
         draft.slashCommands;
->>>>>>> upstream/main
       const next = {
         authRevision: state.authRevision + 1,
         supportsAudioInput,

@@ -1864,13 +1864,8 @@ export default function Sidebar({
           toastManager.add(
             stackedThreadToast({
               type: "error",
-<<<<<<< origin/main
               title: hiddenTriage.failedToParkTitle,
-              description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
-=======
-              title: gt`Failed to settle thread`,
               description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
->>>>>>> upstream/main
             }),
           );
         }
@@ -1924,13 +1919,8 @@ export default function Sidebar({
         toastManager.add(
           stackedThreadToast({
             type: "error",
-<<<<<<< origin/main
             title: hiddenTriage.failedToUnparkTitle,
-            description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
-=======
-            title: gt`Failed to un-settle thread`,
             description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
->>>>>>> upstream/main
           }),
         );
       }
@@ -2301,7 +2291,7 @@ export default function Sidebar({
     fallbackThreadTitle: gt`Thread`,
     sectionByThreadKey,
     threadByKey,
-    checkThreadOperations,
+    checkThreadOperations: (threads, triage) => checkThreadOperations(threads, triage, messages),
     attemptSettle,
     attemptUnsettle,
     attemptPin,
@@ -3385,55 +3375,12 @@ export default function Sidebar({
         const wasPoppedOut = isThreadPoppedOut(threadRef);
         const showContextMenu = (items: ReturnType<typeof buildSidebarThreadMenuItems>) =>
           api.contextMenu.show(
-<<<<<<< origin/main
             adaptThreadActionMenuForHidden(items, hiddenShelfEnabled, "sidebar"),
             position,
             source,
           );
         const clicked = await settlePromise(() =>
           showContextMenu(
-            buildSidebarThreadMenuItems({
-              canOperate: readEnvironmentScope(
-                threadRef.environmentId,
-                AuthOrchestrationOperateScope,
-              ),
-              canTriage: threadTriagePermitted(threadRef.environmentId),
-              ...(readEnvironmentThreadGroupsEnabled(thread.environmentId)
-                ? { grouped: !!thread.group }
-                : {}),
-              branch: thread.branch ?? null,
-              isPinned,
-              isSettled,
-              isSnoozed,
-              canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
-              isRegeneratingTitle,
-              isRunning: !threadRuntimeCanArchive(thread.runtime),
-              hasCompletedRun: canMarkLatestRunUnread(thread.latestRun),
-              canShareWithGuest: appAtomRegistry.get(
-                canShareWithGuestAtom(threadRef.environmentId),
-              ),
-              canMoveWorkspace: canMoveThreadWorkspace(thread),
-              canContinueElsewhere:
-                threadCanStartHandoff(thread.handoff) &&
-                readCanMoveThreads(threadRef.environmentId),
-              canTurnIntoProject: canTurnThreadIntoProject(threadRef),
-              canRename: !fromSearch,
-              // With Labs off, an open window still offers its way back.
-              canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
-              isPoppedOut: wasPoppedOut,
-              ...(threadKey === routeThreadKey
-                ? { shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command) }
-                : {}),
-              supports: {
-                settlement: configLoaded,
-                snooze: configLoaded,
-                pinning: configLoaded,
-                titleRegeneration: configLoaded,
-              },
-              snoozePresets,
-              confirmsDelete: confirmThreadDelete,
-            }),
-=======
             buildSidebarThreadMenuItems(
               {
                 canOperate: readEnvironmentScope(
@@ -3478,9 +3425,6 @@ export default function Sidebar({
               },
               messages,
             ),
-            position,
-            source,
->>>>>>> upstream/main
           ),
         );
         if (clicked._tag === "Failure" || clicked.value === null) return;

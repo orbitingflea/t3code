@@ -13,7 +13,7 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
-import { AcpProviderCapabilitiesV2, makeAcpAdapterV2 } from "@t3tools/provider-acp/server/adapter";
+import { AcpProviderCapabilities, makeAcpAdapter } from "@t3tools/provider-acp/server/adapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -29,8 +29,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../config.ts";
-import * as ClaudeAdapterV2 from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
-import * as CodexAdapterV2 from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import * as ClaudeAdapter from "../../orchestration-v2/Adapters/ClaudeAdapter.ts";
+import * as CodexAdapter from "../../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
 
 const layerNoopEventLoggers = Layer.succeed(
@@ -40,7 +40,7 @@ const layerNoopEventLoggers = Layer.succeed(
 const defaultClaudeSettings = Schema.decodeSync(ClaudeSettings)({});
 const defaultCodexSettings = Schema.decodeSync(CodexSettings)({});
 
-const runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy = {
+const runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy = {
   cwd: process.cwd(),
   runtimeMode: "full-access",
   interactionMode: "default",
@@ -52,9 +52,9 @@ describe("uniform agent environment hygiene", () => {
       Effect.gen(function* () {
         const serverConfig = yield* ServerConfig.ServerConfig;
         const capturedEnvs: Array<NodeJS.ProcessEnv | undefined> = [];
-        const adapter = yield* ClaudeAdapterV2.createClaudeAdapterV2(
+        const adapter = yield* ClaudeAdapter.createClaudeAdapter(
           {
-            instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+            instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
             displayName: undefined,
             environment: [],
             enabled: true,
@@ -62,7 +62,7 @@ describe("uniform agent environment hygiene", () => {
           },
           {},
         ).pipe(
-          Effect.provideService(ClaudeAdapterV2.ClaudeAgentSdkQueryRunner, {
+          Effect.provideService(ClaudeAdapter.ClaudeAgentSdkQueryRunner, {
             allocateSessionId: Effect.succeed("native-thread-claude-base-dir"),
             open: (input) =>
               Effect.sync(() => {
@@ -95,7 +95,7 @@ describe("uniform agent environment hygiene", () => {
         );
         const threadId = ThreadId.make("thread-claude-base-dir");
         const modelSelection = {
-          instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+          instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
           model: "claude-sonnet-4-6",
         };
         const runtime = yield* adapter.openSession({
@@ -158,7 +158,7 @@ describe("uniform agent environment hygiene", () => {
       Effect.scoped(
         Effect.gen(function* () {
           assert.isTrue(
-            CodexAdapterV2.CodexProviderCapabilitiesV2.sessions
+            CodexAdapter.CodexProviderCapabilities.sessions
               .supportsMultipleProviderThreadsPerSession,
           );
           const serverConfig = yield* ServerConfig.ServerConfig;
@@ -176,26 +176,25 @@ describe("uniform agent environment hygiene", () => {
             awaitTermination: Effect.never,
             close: Effect.void,
           } as unknown as Parameters<
-            typeof CodexAdapterV2.makeCodexAdapterV2
+            typeof CodexAdapter.makeCodexAdapter
           >[0]["clientFactory"] extends {
             open: (...args: ReadonlyArray<never>) => Effect.Effect<infer C, infer _E, infer _R>;
           }
             ? C
             : never;
 
-          const resolveRuntimes: ReadonlyArray<
-            CodexAdapterV2.CodexAdapterV2Options["resolveRuntime"]
-          > = [
-            undefined,
-            Effect.succeed({
-              config: defaultCodexSettings,
-              environment: { CUSTOM_CODEX_VAR: "1" },
-              revision: "rev-1",
-            }),
-          ];
+          const resolveRuntimes: ReadonlyArray<CodexAdapter.CodexAdapterOptions["resolveRuntime"]> =
+            [
+              undefined,
+              Effect.succeed({
+                config: defaultCodexSettings,
+                environment: { CUSTOM_CODEX_VAR: "1" },
+                revision: "rev-1",
+              }),
+            ];
           for (const resolveRuntime of resolveRuntimes) {
-            const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
-              instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+            const adapter = yield* CodexAdapter.makeCodexAdapter({
+              instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
               settings: defaultCodexSettings,
               environment: { BASE_CODEX_VAR: "1" },
               ...(resolveRuntime === undefined ? {} : { resolveRuntime }),
@@ -208,6 +207,7 @@ describe("uniform agent environment hygiene", () => {
               },
               digest: yield* Digest.Digest,
               fileSystem: yield* FileSystem.FileSystem,
+              sampleUsage: { record: () => Effect.void },
               idAllocator: yield* IdAllocator.IdAllocatorV2,
               serverConfig,
             });
@@ -215,7 +215,7 @@ describe("uniform agent environment hygiene", () => {
               threadId: ThreadId.make("thread-codex-base-dir"),
               providerSessionId: ProviderSessionId.make("session-codex-base-dir"),
               modelSelection: {
-                instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+                instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
                 model: "gpt-5.4",
               },
               runtimePolicy,
@@ -245,11 +245,11 @@ describe("uniform agent environment hygiene", () => {
       Effect.gen(function* () {
         const observedProcessEnvs: Array<NodeJS.ProcessEnv | undefined> = [];
         const instanceId = ProviderInstanceId.make("antigravity");
-        const adapter = yield* makeAcpAdapterV2({
+        const adapter = yield* makeAcpAdapter({
           instanceId,
           flavor: {
             driver: ProviderDriverKind.make("antigravity"),
-            capabilities: AcpProviderCapabilitiesV2,
+            capabilities: AcpProviderCapabilities,
             makeRuntime: (runtimeInput) =>
               Effect.sync(() => {
                 observedProcessEnvs.push(runtimeInput.processEnvironment);

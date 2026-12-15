@@ -1161,11 +1161,9 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
-<<<<<<< origin/main
     case "dashboard":
       label = forkToolSummaryLabel(selected.length, done);
       break;
-=======
     // In on-request mode the user still decides whether to send, so this says "wrote", not "sent".
     case "feedback": {
       const count = selected.length;
@@ -1213,7 +1211,6 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
->>>>>>> upstream/main
     case "thread-list": {
       const count = selected.length;
       label = done

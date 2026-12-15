@@ -33,10 +33,10 @@ import * as EffectAcpErrors from "effect-acp/errors";
 
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
-  makeAcpAdapterV2,
-  type AcpAdapterV2ExtensionContext,
-  type AcpAdapterV2Flavor,
-  type AcpAdapterV2RuntimeInput,
+  makeAcpAdapter,
+  type AcpAdapterExtensionContext,
+  type AcpAdapterFlavor,
+  type AcpAdapterRuntimeInput,
 } from "@t3tools/provider-acp/server/adapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -45,8 +45,8 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 
 import * as DocumentText from "../../provider/DocumentText.ts";
-import { makeTurnInput } from "./AcpAdapterV2.testkit.ts";
-import { makeAntigravityAcpAdapterFlavor } from "./AntigravityAdapterV2.ts";
+import { makeTurnInput } from "./AcpAdapter.testkit.ts";
+import { makeAntigravityAcpAdapterFlavor } from "./AntigravityAdapter.ts";
 
 const USER_INPUT = 14;
 const PLANNER_RESPONSE = 15;
@@ -77,7 +77,7 @@ const DEFAULT_RUNTIME_POLICY = {
   runtimeMode: "full-access" as const,
   interactionMode: "default" as const,
   cwd: process.cwd(),
-} satisfies ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+} satisfies ProviderAdapter.ProviderAdapterRuntimePolicy;
 
 const promptTextBlocks = (prompt: ReadonlyArray<EffectAcpSchema.ContentBlock>): string =>
   prompt
@@ -118,7 +118,7 @@ interface FakeRuntimeHooks {
 function makeFakeAcpRuntime(
   runtimeInput: {
     readonly resumeSessionId?: string | undefined;
-    readonly onTermination?: AcpAdapterV2RuntimeInput["onTermination"] | undefined;
+    readonly onTermination?: AcpAdapterRuntimeInput["onTermination"] | undefined;
   },
   hooks: FakeRuntimeHooks,
   shared: {
@@ -350,9 +350,9 @@ function makeHarness(options?: {
   readonly profileDirectory?: string;
   readonly optedIn?: boolean;
   readonly runtimeHooks?: FakeRuntimeHooks;
-  readonly flavorPatch?: Partial<AcpAdapterV2Flavor>;
-  readonly wrapFlavor?: (flavor: AcpAdapterV2Flavor) => AcpAdapterV2Flavor;
-  readonly testHooks?: Parameters<typeof makeAcpAdapterV2>[0]["testHooks"];
+  readonly flavorPatch?: Partial<AcpAdapterFlavor>;
+  readonly wrapFlavor?: (flavor: AcpAdapterFlavor) => AcpAdapterFlavor;
+  readonly testHooks?: Parameters<typeof makeAcpAdapter>[0]["testHooks"];
 }) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -370,7 +370,7 @@ function makeHarness(options?: {
       nextSessionNumber: 1,
     };
     const controllers: Array<FakeRuntimeController> = [];
-    let extensionContext: AcpAdapterV2ExtensionContext | undefined;
+    let extensionContext: AcpAdapterExtensionContext | undefined;
 
     const fullFlavor = makeAntigravityAcpAdapterFlavor({
       instanceId: DEFAULT_MODEL_SELECTION.instanceId,
@@ -395,7 +395,7 @@ function makeHarness(options?: {
     });
 
     const { readPromptHistoryEpoch: _omitted, ...nonOptedInFlavor } = fullFlavor;
-    const baseFlavor: AcpAdapterV2Flavor = {
+    const baseFlavor: AcpAdapterFlavor = {
       ...(options?.optedIn === false ? nonOptedInFlavor : fullFlavor),
       // Disable background hold timers unless a test explicitly patches them.
       deferFinalizeForBackgroundWork: false,
@@ -408,7 +408,7 @@ function makeHarness(options?: {
     };
     const flavor = options?.wrapFlavor === undefined ? baseFlavor : options.wrapFlavor(baseFlavor);
 
-    const adapter = yield* makeAcpAdapterV2({
+    const adapter = yield* makeAcpAdapter({
       instanceId: DEFAULT_MODEL_SELECTION.instanceId,
       flavor,
       selfInvocation: yield* resolveSelfInvocation(),
@@ -427,14 +427,14 @@ function makeHarness(options?: {
             runtimePolicy: DEFAULT_RUNTIME_POLICY,
           })
           .pipe(Effect.provideService(Scope.Scope, sessionScope));
-        const eventQueue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const eventQueue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         yield* session.events.pipe(
           Stream.runForEach((event) => Queue.offer(eventQueue, event)),
           Effect.forkIn(sessionScope),
         );
         const drainEvents = () =>
           Effect.gen(function* () {
-            const drained: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+            const drained: Array<ProviderAdapter.ProviderAdapterEvent> = [];
             while (true) {
               const maybe = yield* Queue.poll(eventQueue);
               if (maybe._tag === "None") break;
@@ -442,9 +442,9 @@ function makeHarness(options?: {
             }
             return drained;
           });
-        const until = (predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean) =>
+        const until = (predicate: (event: ProviderAdapter.ProviderAdapterEvent) => boolean) =>
           Effect.gen(function* () {
-            const collected: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+            const collected: Array<ProviderAdapter.ProviderAdapterEvent> = [];
             while (true) {
               const event = yield* Queue.take(eventQueue);
               collected.push(event);
@@ -467,8 +467,8 @@ function makeHarness(options?: {
     const makeTurn = (
       thread: OrchestrationV2ProviderThread,
       text: string,
-      overrides?: Partial<ProviderAdapter.ProviderAdapterV2TurnInput>,
-    ): ProviderAdapter.ProviderAdapterV2TurnInput => {
+      overrides?: Partial<ProviderAdapter.ProviderAdapterTurnInput>,
+    ): ProviderAdapter.ProviderAdapterTurnInput => {
       turnCounter += 1;
       const base = makeTurnInput({
         threadId: thread.appThreadId ?? ThreadId.make("thread-delivery"),
@@ -502,13 +502,13 @@ function makeHarness(options?: {
 }
 
 function lastUpdatedThread(
-  events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+  events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>,
 ): OrchestrationV2ProviderThread {
   const found = events.findLast(
     (
       event,
     ): event is Extract<
-      ProviderAdapter.ProviderAdapterV2Event,
+      ProviderAdapter.ProviderAdapterEvent,
       { type: "provider_thread.updated" }
     > => event.type === "provider_thread.updated",
   );
@@ -1112,7 +1112,7 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
         const t2StartEvents = yield* s1.until((e) => e.type === "provider_turn.updated");
         const t2TurnId = (
           t2StartEvents.find((e) => e.type === "provider_turn.updated") as Extract<
-            ProviderAdapter.ProviderAdapterV2Event,
+            ProviderAdapter.ProviderAdapterEvent,
             { type: "provider_turn.updated" }
           >
         ).providerTurn.id;
@@ -1149,7 +1149,7 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
         const t3StartEvents = yield* s1.until((e) => e.type === "provider_turn.updated");
         const t3TurnId = (
           t3StartEvents.find((e) => e.type === "provider_turn.updated") as Extract<
-            ProviderAdapter.ProviderAdapterV2Event,
+            ProviderAdapter.ProviderAdapterEvent,
             { type: "provider_turn.updated" }
           >
         ).providerTurn.id;
@@ -1183,7 +1183,7 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
         const t4Start = yield* s1.until((e) => e.type === "provider_turn.updated");
         const t4TurnId = (
           t4Start.find((e) => e.type === "provider_turn.updated") as Extract<
-            ProviderAdapter.ProviderAdapterV2Event,
+            ProviderAdapter.ProviderAdapterEvent,
             { type: "provider_turn.updated" }
           >
         ).providerTurn.id;
@@ -1208,7 +1208,7 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
         const t5Start = yield* s1.until((e) => e.type === "provider_turn.updated");
         const t5TurnId = (
           t5Start.find((e) => e.type === "provider_turn.updated") as Extract<
-            ProviderAdapter.ProviderAdapterV2Event,
+            ProviderAdapter.ProviderAdapterEvent,
             { type: "provider_turn.updated" }
           >
         ).providerTurn.id;
@@ -1274,7 +1274,7 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
         const nsStart = yield* sn.until((e) => e.type === "provider_turn.updated");
         const nsTurnId = (
           nsStart.find((e) => e.type === "provider_turn.updated") as Extract<
-            ProviderAdapter.ProviderAdapterV2Event,
+            ProviderAdapter.ProviderAdapterEvent,
             { type: "provider_turn.updated" }
           >
         ).providerTurn.id;
@@ -1449,7 +1449,7 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
                 pendingReplyOnce = false;
                 return true;
               }),
-            subagentsOutlivingPrompt: () => Effect.succeed([]),
+            subagentsOutlivingPrompt: () => Effect.succeed({ atWork: [], parked: [], ended: [] }),
             readPromptHistoryEpoch: (sessionId, mode) =>
               Effect.gen(function* () {
                 if (mode?.kind === "verifyCursor" && verifyCursorGate !== undefined) {
@@ -1517,7 +1517,7 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
           (
             e,
           ): e is Extract<
-            ProviderAdapter.ProviderAdapterV2Event,
+            ProviderAdapter.ProviderAdapterEvent,
             { type: "provider_thread.updated" }
           > =>
             e.type === "provider_thread.updated" &&
@@ -1537,7 +1537,7 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
           (
             e,
           ): e is Extract<
-            ProviderAdapter.ProviderAdapterV2Event,
+            ProviderAdapter.ProviderAdapterEvent,
             { type: "provider_thread.updated" }
           > =>
             e.type === "provider_thread.updated" &&
@@ -1556,7 +1556,7 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
         });
         const lateEvents = yield* s1.until((e) => e.type === "provider_thread.updated");
         const lateUpdate = lateEvents.at(-1) as Extract<
-          ProviderAdapter.ProviderAdapterV2Event,
+          ProviderAdapter.ProviderAdapterEvent,
           { type: "provider_thread.updated" }
         >;
         assert.equal(lateUpdate.sessionScoped, true);
@@ -1594,7 +1594,7 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
           (
             e,
           ): e is Extract<
-            ProviderAdapter.ProviderAdapterV2Event,
+            ProviderAdapter.ProviderAdapterEvent,
             { type: "provider_thread.updated" }
           > =>
             e.type === "provider_thread.updated" &&
@@ -1622,7 +1622,7 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
         yield* Fiber.interrupt(tFailFiber);
         const flushedEvents = yield* s1.until((e) => e.type === "provider_thread.updated");
         const flushed = flushedEvents.at(-1) as Extract<
-          ProviderAdapter.ProviderAdapterV2Event,
+          ProviderAdapter.ProviderAdapterEvent,
           { type: "provider_thread.updated" }
         >;
         assert.equal(flushed.providerThread.contextUsage?.usedTokens, 5353);
@@ -1642,7 +1642,7 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
         });
         const lateBrokenEvents = yield* s1.until((e) => e.type === "provider_thread.updated");
         const lateBroken = lateBrokenEvents.at(-1) as Extract<
-          ProviderAdapter.ProviderAdapterV2Event,
+          ProviderAdapter.ProviderAdapterEvent,
           { type: "provider_thread.updated" }
         >;
         assert.equal(lateBroken.providerThread.status, "error");
@@ -1687,7 +1687,7 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
         const steerTurnStart = yield* sSteer.until((e) => e.type === "provider_turn.updated");
         const steerTurnId = (
           steerTurnStart.at(-1) as Extract<
-            ProviderAdapter.ProviderAdapterV2Event,
+            ProviderAdapter.ProviderAdapterEvent,
             { type: "provider_turn.updated" }
           >
         ).providerTurn.id;
@@ -1709,7 +1709,7 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
         yield* TestClock.adjust("3 minutes");
         const steerEndEvents = yield* sSteer.until((e) => e.type === "turn.terminal");
         const steerTerminal = steerEndEvents.at(-1) as Extract<
-          ProviderAdapter.ProviderAdapterV2Event,
+          ProviderAdapter.ProviderAdapterEvent,
           { type: "turn.terminal" }
         >;
         assert.equal(steerTerminal.status, "completed");
@@ -1758,7 +1758,7 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
         const intTurnStart = yield* sInt.until((e) => e.type === "provider_turn.updated");
         const intTurnId = (
           intTurnStart.at(-1) as Extract<
-            ProviderAdapter.ProviderAdapterV2Event,
+            ProviderAdapter.ProviderAdapterEvent,
             { type: "provider_turn.updated" }
           >
         ).providerTurn.id;
@@ -1782,7 +1782,7 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
         yield* TestClock.adjust("3 minutes");
         const intEndEvents = yield* sInt.until((e) => e.type === "turn.terminal");
         const intTerminal = intEndEvents.at(-1) as Extract<
-          ProviderAdapter.ProviderAdapterV2Event,
+          ProviderAdapter.ProviderAdapterEvent,
           { type: "turn.terminal" }
         >;
         assert.equal(intTerminal.status, "completed");

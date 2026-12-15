@@ -8,7 +8,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import { AcpProviderCapabilitiesV2, makeAcpAdapterV2 } from "@t3tools/provider-acp/server/adapter";
+import { AcpProviderCapabilities, makeAcpAdapter } from "@t3tools/provider-acp/server/adapter";
 import {
   acpTransportError,
   defaultAcpInitializeResult,
@@ -47,7 +47,7 @@ const layerTest = Layer.mergeAll(
 
 const ACP_TEST_DRIVER = ProviderDriverKind.make("acp-test");
 
-describe("AcpAdapterV2 fork accountChanged swap re-probe", () => {
+describe("AcpAdapter fork accountChanged swap re-probe", () => {
   it.live(
     "re-probes the replacement runtime when a swap commits during an in-flight accountChanged read",
     () =>
@@ -65,11 +65,11 @@ describe("AcpAdapterV2 fork accountChanged swap re-probe", () => {
         let runtimeOrdinal = 0;
 
         const instanceId = ProviderInstanceId.make("acp-test-account-swap-reprobe");
-        const adapter = yield* makeAcpAdapterV2({
+        const adapter = yield* makeAcpAdapter({
           instanceId,
           flavor: {
             driver: ACP_TEST_DRIVER,
-            capabilities: AcpProviderCapabilitiesV2,
+            capabilities: AcpProviderCapabilities,
             makeRuntime: (runtimeInput) =>
               Effect.gen(function* () {
                 const ordinal = ++runtimeOrdinal;
@@ -114,7 +114,7 @@ describe("AcpAdapterV2 fork accountChanged swap re-probe", () => {
           selfInvocation,
         });
         const threadId = ThreadId.make("thread-acp-account-swap-reprobe");
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
           cwd: process.cwd(),
@@ -158,12 +158,12 @@ describe("AcpAdapterV2 fork accountChanged swap re-probe", () => {
       const selfInvocation = yield* resolveSelfInvocation();
       let account = Option.some("account-a");
       const controllers: Array<FakeAcpRuntimeController> = [];
-      const adapter = yield* makeAcpAdapterV2({
+      const adapter = yield* makeAcpAdapter({
         instanceId: ProviderInstanceId.make("acp-test-account-changed"),
         selfInvocation,
         flavor: {
           driver: ACP_TEST_DRIVER,
-          capabilities: AcpProviderCapabilitiesV2,
+          capabilities: AcpProviderCapabilities,
           makeRuntime: (runtimeInput) =>
             Effect.gen(function* () {
               const baseline = account;
@@ -188,7 +188,7 @@ describe("AcpAdapterV2 fork accountChanged swap re-probe", () => {
         },
       });
       const threadId = ThreadId.make("thread-acp-account-changed");
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+      const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
         cwd: "/workspace",

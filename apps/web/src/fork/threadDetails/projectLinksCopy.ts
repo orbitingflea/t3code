@@ -1,6 +1,5 @@
-import { useLocale } from "gt-react";
+import { getLocale, useLocale } from "gt-react";
 
-import { getActiveLocale } from "~/i18n/messages";
 import type { ProjectQuickOpenLinkValidationError } from "./projectLinks.logic";
 
 type ProjectLinksUiLocale = "en" | "zh";
@@ -80,11 +79,11 @@ const ZH_COPY: ProjectLinksCopy = {
   },
 };
 
-export function getProjectLinksCopy(locale: string = getActiveLocale()): ProjectLinksCopy {
+export function getProjectLinksCopy(locale: string = getLocale()): ProjectLinksCopy {
   return resolveProjectLinksLocale(locale) === "zh" ? ZH_COPY : EN_COPY;
 }
 
 export function useProjectLinksCopy(): ProjectLinksCopy {
   const locale = useLocale();
-  return getProjectLinksCopy(locale || getActiveLocale());
+  return getProjectLinksCopy(locale || getLocale());
 }

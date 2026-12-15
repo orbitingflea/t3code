@@ -33,12 +33,12 @@ import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as TestClock from "effect/testing/TestClock";
 
-import * as ClaudeAdapterV2 from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import * as ClaudeAdapter from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
 
 const NATIVE_SESSION_ID = "00000000-0000-4000-8000-000000000235";
 const DEFAULT_SETTINGS = Schema.decodeSync(ClaudeSettings)({});
 const MODEL_SELECTION = {
-  instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+  instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
   model: "claude-sonnet-4-6",
   options: [],
 } satisfies ModelSelection;
@@ -108,7 +108,7 @@ const makeHarness = Effect.gen(function* () {
   const workDir = yield* fileSystem.makeTempDirectoryScoped({
     prefix: "t3-claude-aborted-steer-drop-",
   });
-  const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+  const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
     runtimeMode: "full-access",
     interactionMode: "default",
     cwd: workDir,
@@ -116,10 +116,10 @@ const makeHarness = Effect.gen(function* () {
   const sdkMessages = yield* Queue.unbounded<SDKMessage>();
   const processedMessages = new WeakMap<SDKMessage, Deferred.Deferred<void>>();
   const offeredMessages: Array<SDKUserMessage> = [];
-  const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+  const events: Array<ProviderAdapter.ProviderAdapterEvent> = [];
   const terminalReceipts =
     yield* Queue.unbounded<
-      Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }>
+      Extract<ProviderAdapter.ProviderAdapterEvent, { type: "turn.terminal" }>
     >();
 
   const offerAndWait = Effect.fnUntraced(function* (message: SDKMessage) {
@@ -129,8 +129,8 @@ const makeHarness = Effect.gen(function* () {
     yield* Deferred.await(processed);
   });
 
-  const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
-    instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+  const adapter = yield* ClaudeAdapter.makeClaudeAdapter({
+    instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
     settings: DEFAULT_SETTINGS,
     environment: {},
     attachmentsDir: workDir,
@@ -221,7 +221,7 @@ const makeHarness = Effect.gen(function* () {
         id: threadId,
         projectId: ProjectId.make("project-aborted-steer-drop"),
         title: "Aborted steer drop test",
-        providerInstanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
+        providerInstanceId: ProviderInstanceId.make(ClaudeAdapter.CLAUDE_PROVIDER),
         modelSelection: MODEL_SELECTION,
         runtimeMode: "full-access",
         interactionMode: "default",
@@ -242,7 +242,7 @@ const makeHarness = Effect.gen(function* () {
         lastVisitedAt: null,
         deletedAt: null,
       };
-      const turnInput: ProviderAdapter.ProviderAdapterV2TurnInput = {
+      const turnInput: ProviderAdapter.ProviderAdapterTurnInput = {
         appThread,
         threadId,
         runId: RunId.make(`run-${attemptTag}`),
@@ -263,15 +263,15 @@ const makeHarness = Effect.gen(function* () {
       };
       yield* runtime.startTurn(turnInput);
       const providerTurnId = idAllocator.derive.providerTurn({
-        driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+        driver: ClaudeAdapter.CLAUDE_PROVIDER,
         nativeTurnId: `turn:${attemptId}`,
       });
       return { turnInput, providerTurnId };
     });
 
   const steer = (
-    turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
-    providerTurnId: ProviderAdapter.ProviderAdapterV2SteerInput["providerTurnId"],
+    turnInput: ProviderAdapter.ProviderAdapterTurnInput,
+    providerTurnId: ProviderAdapter.ProviderAdapterSteerInput["providerTurnId"],
     messageId: string,
     text: string,
   ) =>
@@ -336,13 +336,13 @@ const makeHarness = Effect.gen(function* () {
       events.filter(
         (
           event,
-        ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
+        ): event is Extract<ProviderAdapter.ProviderAdapterEvent, { type: "turn.terminal" }> =>
           event.type === "turn.terminal",
       ),
   };
 });
 
-describe("ClaudeAdapterV2 aborted result with dropped steer", () => {
+describe("ClaudeAdapter aborted result with dropped steer", () => {
   it.effect.each(
     (["aborted_streaming", "aborted_tools"] as const).flatMap((terminalReason) =>
       (["cancelled", "discarded", "refused"] as const).map((dropState) => ({

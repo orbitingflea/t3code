@@ -1153,11 +1153,7 @@ function providerSession(input: {
     status: "ready",
     cwd: input.cwd ?? process.cwd(),
     model: input.model,
-<<<<<<< origin/main:apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
-    capabilities: input.capabilities ?? CodexProviderCapabilitiesV2,
-=======
-    capabilities: CodexProviderCapabilities,
->>>>>>> upstream/main:apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts
+    capabilities: input.capabilities ?? CodexProviderCapabilities,
     createdAt: input.now,
     updatedAt: input.now,
     lastError: null,
@@ -2472,30 +2468,21 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
   const continuationRequests = adapterOptions.continuationRequests;
-<<<<<<< origin/main:apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
   const pathService = yield* Path.Path;
   const homeDirectory = yield* HostProcess.HomeDirectory;
   const hostEnvironment = yield* HostProcess.Environment;
   const effectiveCapabilities = codexCapabilitiesWithLaunchHook(
-    CodexProviderCapabilitiesV2,
+    CodexProviderCapabilities,
     hostEnvironment,
   );
-  return ProviderAdapter.ProviderAdapterV2.of({
-=======
   return ProviderAdapter.ProviderAdapter.of({
->>>>>>> upstream/main:apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts
     instanceId: adapterOptions.instanceId,
     driver: CODEX_PROVIDER,
     checksVersionAtHandshake: adapterOptions.compatibility !== undefined,
     requiresInstallationWhileRunning: true,
     viewedIdlePolicy: adapterOptions.viewedIdlePolicy ?? codexViewedIdlePolicy,
-<<<<<<< origin/main:apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
-    getCapabilities: Effect.fn("CodexAdapterV2.getCapabilities")(function () {
-      return Effect.succeed(effectiveCapabilities);
-=======
     getCapabilities: Effect.fn("CodexAdapter.getCapabilities")(function () {
-      return Effect.succeed(CodexProviderCapabilities);
->>>>>>> upstream/main:apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts
+      return Effect.succeed(effectiveCapabilities);
     }),
     planSelectionTransition: Effect.fn("CodexAdapter.planSelectionTransition")(function () {
       return Effect.succeed(turnScopedSelectionTransition());

@@ -57,8 +57,8 @@ import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as McpToolAccessTestkit from "../mcp/McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
 import { PreviewAutomationBroker } from "../mcp/PreviewAutomationBroker.ts";
-import * as ClaudeAdapterV2 from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
-import * as CodexAdapterV2 from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import * as ClaudeAdapter from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
+import * as CodexAdapter from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -67,11 +67,12 @@ import { ThreadIssueService } from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import { ThreadImportService } from "../orchestration-v2/ThreadImportService.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
-import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
+import * as HandoffImport from "../peer/handoff/HandoffImport.ts";
+import * as ThreadHandoff from "../peer/handoff/ThreadHandoff.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { ThreadSearch } from "../orchestration-v2/ThreadSearch.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { PeerForwarding } from "../peer/PeerForwarding.ts";
 import { PeerLinkRequests } from "../peer/PeerLinkRequests.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
@@ -134,7 +135,7 @@ interface ProviderFixture {
   readonly recordFirstRequests: Effect.Effect<
     {
       readonly adapter: Effect.Effect<
-        ProviderAdapter.ProviderAdapterV2["Service"],
+        ProviderAdapter.ProviderAdapter["Service"],
         never,
         McpProviderSessions.McpProviderSessions | Scope.Scope
       >;
@@ -189,7 +190,7 @@ const withoutChildTaskNote = (node: unknown): unknown =>
         : node;
 
 interface ClaudeFirstRequest {
-  readonly options: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions;
+  readonly options: ClaudeAdapter.ClaudeAgentSdkQueryOptions;
   readonly message: SDKUserMessage;
 }
 
@@ -236,8 +237,8 @@ const claudeWithoutNoise = ({ options, message }: ClaudeFirstRequest) => {
 const claude: ProviderFixture = {
   provider: {
     ...providerSnapshot,
-    instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
-    driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+    instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
+    driver: ClaudeAdapter.CLAUDE_PROVIDER,
     models: BUNDLED_CLAUDE_MODEL_CATALOG.models.map((entry) => entry.model),
   },
   model: "claude-opus-5-5",
@@ -245,7 +246,7 @@ const claude: ProviderFixture = {
   efforts: ["medium", "high"],
   childPromptCacheTtl: claudeChildPromptCacheTtl,
   recordFirstRequests: Effect.gen(function* () {
-    const opened = yield* Queue.unbounded<ClaudeAdapterV2.ClaudeAgentSdkQueryOpenInput>();
+    const opened = yield* Queue.unbounded<ClaudeAdapter.ClaudeAgentSdkQueryOpenInput>();
     const offered = yield* Queue.unbounded<SDKUserMessage>();
     const fileSystem = yield* FileSystem.FileSystem;
     const attachmentsDir = yield* fileSystem
@@ -254,8 +255,8 @@ const claude: ProviderFixture = {
     let sessions = 0;
     return {
       adapter: Effect.gen(function* () {
-        return yield* ClaudeAdapterV2.makeClaudeAdapterV2({
-          instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        return yield* ClaudeAdapter.makeClaudeAdapter({
+          instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
           settings: claudeSettings,
           // Fixes the child's TTL, so the developer's own Claude settings do not reach the test.
           environment: { CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL: claudeChildPromptCacheTtl },
@@ -431,8 +432,8 @@ const codexReplyFor = (method: string, serial: string) => {
 const codex: ProviderFixture = {
   provider: {
     ...providerSnapshot,
-    instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
-    driver: CodexAdapterV2.CODEX_DRIVER_KIND,
+    instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
+    driver: CodexAdapter.CODEX_DRIVER_KIND,
     models: [
       {
         slug: codexModel,
@@ -462,7 +463,7 @@ const codex: ProviderFixture = {
     const sent = yield* Queue.unbounded<typeof CodexFrame.Type>();
     let replies = 0;
     // A real client over in-memory stdio, so the frames are what the Codex app-server reads.
-    const clientFactory: CodexAdapterV2.CodexAppServerClientFactoryShape = {
+    const clientFactory: CodexAdapter.CodexAppServerClientFactoryShape = {
       open: () =>
         Effect.gen(function* () {
           const stdin = yield* Queue.unbounded<Uint8Array, Cause.Done>();
@@ -499,14 +500,15 @@ const codex: ProviderFixture = {
     const fileSystem = yield* FileSystem.FileSystem;
     return {
       adapter: Effect.gen(function* () {
-        return yield* CodexAdapterV2.makeCodexAdapterV2({
-          instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+        return yield* CodexAdapter.makeCodexAdapter({
+          instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
           settings: codexSettings,
           environment: {},
           clientFactory,
           digest: yield* Digest.Digest,
           fileSystem,
           idAllocator: yield* IdAllocator.IdAllocatorV2,
+          sampleUsage: { record: () => Effect.void },
           serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig(
             "general-role-parity",
           ).pipe(Effect.orDie),
@@ -784,7 +786,8 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ThreadIssueService)({}),
   Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
   Layer.mock(ThreadImportService)({}),
-  HandoffTestkit.layerUnused,
+  Layer.mock(ThreadHandoff.ThreadHandoff)({}),
+  Layer.mock(HandoffImport.HandoffImport)({}),
   ThreadViewers.layer,
   McpToolAccessTestkit.liveThreadsLayer,
   Layer.mock(TaskFolders)({}),

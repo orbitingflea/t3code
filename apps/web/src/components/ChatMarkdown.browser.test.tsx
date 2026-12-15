@@ -826,7 +826,6 @@ describe("ChatMarkdown workspace file opens", () => {
   });
 });
 
-<<<<<<< origin/main
 describe("ChatMarkdown emphasis", () => {
   it.each([false, true])(
     "renders bold text ending in CJK punctuation with lineBreaks=%s",
@@ -838,7 +837,8 @@ describe("ChatMarkdown emphasis", () => {
       expect(container.textContent).not.toContain("**");
     },
   );
-=======
+});
+
 describe("ChatMarkdown media previews", () => {
   it("previews a media link from the agent's working directory it names", async () => {
     setup();
@@ -867,7 +867,6 @@ describe("ChatMarkdown media previews", () => {
       }),
     );
   });
->>>>>>> upstream/main
 });
 
 describe("ChatMarkdown model mentions", () => {
@@ -1540,7 +1539,7 @@ describe("ChatMarkdown inline code paths of another OS", () => {
 
   it.each([
     // Unlinked `C:\…` code does not make a chip with the same name show its folder.
-    { host: "host-linux", labels: ["app.ts"] },
+    { host: "host-linux", labels: ["src/app.ts"] },
     { host: "host-windows", labels: ["app.ts · ci/src", "app.ts · project/src"] },
     { host: "host-older", labels: ["app.ts · ci/src", "app.ts · project/src"] },
   ])("names chips on $host: $labels", async ({ host, labels }) => {

@@ -32,7 +32,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
 import * as McpAppModelContext from "../../mcpApps/McpAppModelContext.ts";
-import { CodexProviderCapabilitiesV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as ContextHandoffService from "../../orchestration-v2/ContextHandoffService.ts";
 import * as EffectWorker from "../../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
@@ -41,7 +41,7 @@ import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "../../orchestration-v2/ProviderSessionManager.ts";
 import * as ProviderTurnControlService from "../../orchestration-v2/ProviderTurnControlService.ts";
-import * as ProviderReplayHarness from "../../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import { filterChatThreadProjection } from "./ChatFilter.ts";
 import {
   CHAT_REPLY_CONFLICT_MAX_BYTES,
@@ -669,20 +669,20 @@ describe("ChatReplyReceipt", () => {
       const driver = ProviderDriverKind.make("codex");
       const selection = { instanceId, model: "gpt-5.1-codex" };
       const capabilities = {
-        ...CodexProviderCapabilitiesV2,
-        turns: { ...CodexProviderCapabilitiesV2.turns, supportsActiveSteering: true },
+        ...CodexProviderCapabilities,
+        turns: { ...CodexProviderCapabilities.turns, supportsActiveSteering: true },
       };
       const startedTexts: Array<{ readonly threadId: ThreadId; readonly text: string }> = [];
       const steeredTexts: Array<{ readonly threadId: ThreadId; readonly text: string }> = [];
-      const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+      const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
         instanceId,
         driver,
         getCapabilities: () => Effect.succeed(capabilities),
         planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
         openSession: (input) =>
           Effect.gen(function* () {
-            const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
-            const startTurn = (turn: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+            const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
+            const startTurn = (turn: ProviderAdapter.ProviderAdapterTurnInput) =>
               Effect.gen(function* () {
                 startedTexts.push({ threadId: turn.threadId, text: turn.message.text });
                 yield* Queue.offer(events, {
@@ -752,7 +752,7 @@ describe("ChatReplyReceipt", () => {
               readThreadSnapshot: () => Effect.die("unused"),
               rollbackThread: () => Effect.die("unused"),
               forkThread: () => Effect.die("unused"),
-            } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
+            } satisfies ProviderAdapter.ProviderAdapterSessionRuntime;
           }),
       };
 

@@ -10,7 +10,7 @@ import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEve
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import * as ClaudeAdapterV2 from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import * as ClaudeAdapter from "../../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 
 // Answers each control request with success and exits when its stdin ends.
@@ -61,14 +61,14 @@ const fakeClaudeCli = () => {
 it.effect("starts the Claude CLI with send_to_user as a terminal tool", () =>
   Effect.gen(function* () {
     const cli = fakeClaudeCli();
-    const runner = yield* ClaudeAdapterV2.ClaudeAgentSdkQueryRunner;
+    const runner = yield* ClaudeAdapter.ClaudeAgentSdkQueryRunner;
     const session = yield* runner.open({
       threadId: ThreadId.make("thread-claude-terminal-tool"),
       providerSessionId: ProviderSessionId.make("provider-session-claude-terminal-tool"),
       options: {
-        ...ClaudeAdapterV2.makeClaudeQueryOptions({
+        ...ClaudeAdapter.makeClaudeQueryOptions({
           modelSelection: {
-            instanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
+            instanceId: ProviderInstanceId.make(ClaudeAdapter.CLAUDE_PROVIDER),
             model: "claude-sonnet-4-6",
           },
           nativeThreadId: "native-thread-claude-terminal-tool",
@@ -87,7 +87,7 @@ it.effect("starts the Claude CLI with send_to_user as a terminal tool", () =>
       "mcp__t3-code__send_to_user,mcp__t3-code__chat_reply,mcp__t3-code__chat_reply_edit",
     );
   }).pipe(
-    Effect.provide(ClaudeAdapterV2.layerQueryRunner.pipe(Layer.provide(PortScanner.layerTest))),
+    Effect.provide(ClaudeAdapter.layerQueryRunner.pipe(Layer.provide(PortScanner.layerTest))),
     Effect.provideService(
       ProviderEventLoggers.ProviderEventLoggers,
       ProviderEventLoggers.NoOpProviderEventLoggers,

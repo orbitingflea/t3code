@@ -39,7 +39,7 @@ const openAiUserId = (idToken: string) => {
 };
 
 // A Team shares `account_id`; the id_token's user id tells its seats apart.
-export const readCodexAccount = Effect.fn("CodexAdapterV2.readAccount")(function* (
+export const readCodexAccount = Effect.fn("CodexAdapter.readAccount")(function* (
   fileSystem: FileSystem.FileSystem,
   authPath: string,
 ) {

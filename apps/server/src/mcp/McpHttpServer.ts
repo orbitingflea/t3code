@@ -1587,8 +1587,7 @@ export const layerOrchestratorToolkit = servedToolkitRegistration(
 export const layerThreadToolkit = servedToolkitRegistration(ThreadToolkit, ThreadHandlers.layer);
 const layerWorkflowToolkit = servedToolkitRegistration(WorkflowToolkit, WorkflowHandlers.layer);
 
-<<<<<<< origin/main
-export const layerMessageToolkit = toolkitRegistration(MessageToolkit, MessageHandlers.layer);
+export const layerMessageToolkit = servedToolkitRegistration(MessageToolkit, MessageHandlers.layer);
 export const layerChatReplyToolkit = toolkitRegistration(
   ChatReplyTools.ChatReplyToolkit,
   ChatReplyTools.layerHandlers,
@@ -1601,9 +1600,6 @@ export const layerTreeChatToolkit = toolkitRegistration(
   TreeChatTools.TreeChatToolkit,
   TreeChatTools.layerHandlers,
 );
-=======
-export const layerMessageToolkit = servedToolkitRegistration(MessageToolkit, MessageHandlers.layer);
->>>>>>> upstream/main
 
 const layerWorktreeToolkitRegistration = servedToolkitRegistration(
   WorktreeToolkit,

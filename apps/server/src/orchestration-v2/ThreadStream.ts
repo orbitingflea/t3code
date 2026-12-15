@@ -22,11 +22,8 @@ import { extendsPrefix } from "./assistantStreaming.ts";
 import {
   buildBoundedThreadProjection,
   type BoundedProjectionResult,
-<<<<<<< origin/main
-  type SelectTimelinePageResult,
-=======
   type DetachedPrompt,
->>>>>>> upstream/main
+  type SelectTimelinePageResult,
 } from "./threadHistoryPaging.ts";
 import {
   capProjectionCheckpointFilesForWire,

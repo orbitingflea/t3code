@@ -6,15 +6,12 @@ import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
-<<<<<<< origin/main
+import { projectIconTintClassName } from "../../projectIconColors";
 import { isHiddenShelfEnabled } from "../../fork/sidebarHidden/sidebarHidden";
 import {
   resolveSidebarDropVerbBadge,
   resolveSidebarHiddenRowAction,
 } from "../../fork/sidebarHidden/sidebarHiddenUi";
-=======
-import { projectIconTintClassName } from "../../projectIconColors";
->>>>>>> upstream/main
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";

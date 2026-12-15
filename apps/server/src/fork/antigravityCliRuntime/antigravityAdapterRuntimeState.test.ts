@@ -13,7 +13,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import { type AcpAdapterV2Flavor, makeAcpAdapterV2 } from "@t3tools/provider-acp/server/adapter";
+import { type AcpAdapterFlavor, makeAcpAdapter } from "@t3tools/provider-acp/server/adapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -37,8 +37,8 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import { makeTurnInput } from "../../orchestration-v2/Adapters/AcpAdapterV2.testkit.ts";
-import { makeAntigravityAcpAdapterFlavor } from "../../orchestration-v2/Adapters/AntigravityAdapterV2.ts";
+import { makeTurnInput } from "../../orchestration-v2/Adapters/AcpAdapter.testkit.ts";
+import { makeAntigravityAcpAdapterFlavor } from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
 import {
   bindAntigravityRuntimeState,
   readAntigravityRuntimeState,
@@ -57,7 +57,7 @@ const withoutProfileHooks = ({
   executedModel: _executedModel,
   foregroundIdleEarlyRelease: _foregroundIdleEarlyRelease,
   ...profileless
-}: AcpAdapterV2Flavor): AcpAdapterV2Flavor => profileless;
+}: AcpAdapterFlavor): AcpAdapterFlavor => profileless;
 
 const layerSession = Layer.mergeAll(
   NodeServices.layer,
@@ -69,7 +69,7 @@ const layerSession = Layer.mergeAll(
   ),
 );
 
-describe("AntigravityAdapterV2 bound runtime state and session state", () => {
+describe("AntigravityAdapter bound runtime state and session state", () => {
   it.effect(
     "routes all 6 live hooks through bound runtime state and memoizes session state writes",
     () =>
@@ -226,7 +226,7 @@ describe("AntigravityAdapterV2 bound runtime state and session state", () => {
         const wrappedRuntime = yield* wrappedFlavor.makeRuntime({
           cwd: tmp,
           mcpServers: [],
-          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
             runtimeMode: "approval-required",
             interactionMode: "default",
             cwd: tmp,
@@ -257,7 +257,7 @@ describe("AntigravityAdapterV2 bound runtime state and session state", () => {
             nativeTaskIds: ["call_bound"],
             runtime: wrappedRuntime,
           }),
-          ["call_bound"],
+          { atWork: ["call_bound"], parked: [], ended: [] },
         );
         const transcript = yield* wrappedFlavor.readSubagentTranscript!({
           sessionId,
@@ -411,7 +411,7 @@ describe("AntigravityAdapterV2 bound runtime state and session state", () => {
           }),
         );
 
-        const adapter = yield* makeAcpAdapterV2({
+        const adapter = yield* makeAcpAdapter({
           instanceId,
           selfInvocation: yield* resolveSelfInvocation(),
           continuationRequests: {
@@ -431,7 +431,7 @@ describe("AntigravityAdapterV2 bound runtime state and session state", () => {
           },
         });
 
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           runtimeMode: "approval-required",
           interactionMode: "default",
           cwd: tmp,
@@ -679,12 +679,13 @@ describe("AntigravityAdapterV2 bound runtime state and session state", () => {
           }),
         );
 
-        const adapter = yield* makeAcpAdapterV2({
+        const adapter = yield* makeAcpAdapter({
           instanceId,
           selfInvocation: yield* resolveSelfInvocation(),
           flavor: {
             ...baseFlavor,
-            subagentsOutlivingPrompt: () => Effect.succeed(outlivingIds),
+            subagentsOutlivingPrompt: () =>
+              Effect.succeed({ atWork: outlivingIds, parked: [], ended: [] }),
             readSubagentTranscript: (input) =>
               Effect.sync(() => {
                 transcriptRuntimes.push(input.runtime);
@@ -693,7 +694,7 @@ describe("AntigravityAdapterV2 bound runtime state and session state", () => {
           },
         });
 
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
           cwd: tmp,
@@ -711,7 +712,7 @@ describe("AntigravityAdapterV2 bound runtime state and session state", () => {
           runtimePolicy,
         });
 
-        const collected: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+        const collected: Array<ProviderAdapter.ProviderAdapterEvent> = [];
         const collector = yield* session.events.pipe(
           Stream.runForEach((event) =>
             Effect.gen(function* () {

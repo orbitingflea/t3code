@@ -27,7 +27,7 @@ import { TestClock } from "effect/testing";
 
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
-import { CodexProviderCapabilitiesV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as CommandOutputHub from "../../orchestration-v2/CommandOutputHub.ts";
 import * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
@@ -49,7 +49,7 @@ const MODEL_SELECTION: ModelSelection = {
   instanceId: INSTANCE_ID,
   model: "gemini-2.5-pro",
 };
-const RUNTIME_POLICY: ProviderAdapter.ProviderAdapterV2RuntimePolicy = {
+const RUNTIME_POLICY: ProviderAdapter.ProviderAdapterRuntimePolicy = {
   runtimeMode: "full-access",
   interactionMode: "default",
   cwd: process.cwd(),
@@ -88,22 +88,22 @@ function makeTestLayer(options: {
     Layer.provide(Layer.succeed(ServerEnvironment.ServerEnvironment, fakeEnvironment)),
   );
   const layerAdapter = ProviderAdapterRegistry.layerSingle(
-    ProviderAdapter.ProviderAdapterV2.of({
+    ProviderAdapter.ProviderAdapter.of({
       instanceId: INSTANCE_ID,
       driver: DRIVER,
-      getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+      getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
       planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
       openSession: (openInput) =>
         Effect.gen(function* () {
           yield* Ref.update(options.counters, (c) => ({ ...c, opens: c.opens + 1 }));
           const now = yield* DateTime.now;
-          const eventQueue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const eventQueue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           yield* Effect.addFinalizer(() =>
             Ref.update(options.counters, (c) => ({ ...c, closes: c.closes + 1 })).pipe(
               Effect.andThen(Queue.shutdown(eventQueue)),
             ),
           );
-          const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
+          const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
             instanceId: INSTANCE_ID,
             driver: DRIVER,
             providerSessionId: openInput.providerSessionId,
@@ -114,7 +114,7 @@ function makeTestLayer(options: {
               status: "ready",
               cwd: openInput.runtimePolicy.cwd ?? process.cwd(),
               model: MODEL_SELECTION.model,
-              capabilities: CodexProviderCapabilitiesV2,
+              capabilities: CodexProviderCapabilities,
               lastError: null,
               createdAt: now,
               updatedAt: now,

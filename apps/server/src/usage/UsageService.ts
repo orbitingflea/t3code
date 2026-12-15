@@ -820,14 +820,15 @@ export const make = Effect.gen(function* () {
         }),
     );
     sources.push({ provider: "grok", format: grokUsageFormat, directories: grokDirectories });
-<<<<<<< origin/main
     const allSources = yield* withSessionHomeSources(sources, settings);
     for (const { provider, format, directories } of allSources) {
-      for (const { dir: directory, fileName, refreshing, listFiles } of directories) {
-=======
-    for (const { provider, format, directories } of sources) {
-      for (const { dir: directory, transcriptDirs, fileName, refreshing } of directories) {
->>>>>>> upstream/main
+      for (const {
+        dir: directory,
+        transcriptDirs,
+        fileName,
+        refreshing,
+        listFiles,
+      } of directories) {
         if (refreshing) {
           const key = `${provider}\0${directory}`;
           if (seen.has(key)) continue;
@@ -1457,12 +1458,8 @@ export const make = Effect.gen(function* () {
     windowStartMs: number,
     fromMemory: boolean,
   ) {
-<<<<<<< origin/main
-    const { provider, format, dir, volumeId, physicalSourceId, fileName } = source;
-    const listFiles = source.listFiles ?? listTranscriptFiles;
-=======
     const { provider, format, dir, volumeId, transcriptDirs, physicalSourceId, fileName } = source;
->>>>>>> upstream/main
+    const listFiles = source.listFiles ?? listTranscriptFiles;
     const identity = {
       provider,
       dir,
@@ -1488,15 +1485,10 @@ export const make = Effect.gen(function* () {
     }
     // scanSummary aggregates the saved files, as it does for a deleted directory.
     if (fromMemory) return { ...identity, files: [] } satisfies ScannedDir;
-<<<<<<< origin/main
-    const { files, walked, failedPaths } = yield* Effect.promise(() =>
-      listFiles(dir, windowStartMs, fileName === undefined ? undefined : { fileName }),
-=======
     const listings = yield* Effect.forEach(presentRoots, ({ root }) =>
       Effect.promise(() =>
-        listTranscriptFiles(root, windowStartMs, fileName === undefined ? undefined : { fileName }),
+        listFiles(root, windowStartMs, fileName === undefined ? undefined : { fileName }),
       ),
->>>>>>> upstream/main
     );
     const files = listings.flatMap((listing) => listing.files);
     const walked = listings.flatMap((listing) => listing.walked);
@@ -1865,18 +1857,14 @@ export const make = Effect.gen(function* () {
       );
       // A window no complete scan has read would show partial totals, so every directory must cover it.
       // Saved files are keyed by path, so two providers reading one directory keep only one parse.
-      const allTranscriptDirs = resolved.dirs.flatMap((source) => source.transcriptDirs);
+      // A source with its own file listing reads only its provider's files below its directory.
+      const allTranscriptDirs = resolved.dirs.flatMap((source) =>
+        source.listFiles ? [coverageKey(source)] : source.transcriptDirs,
+      );
       const fromMemory =
         provisional &&
         resolved.dirs.length > 0 &&
-<<<<<<< origin/main
-        // A source with its own file listing reads only its provider's files below its directory.
-        new Set(
-          resolved.dirs.map((source) => (source.listFiles ? coverageKey(source) : source.dir)),
-        ).size === resolved.dirs.length &&
-=======
         new Set(allTranscriptDirs).size === allTranscriptDirs.length &&
->>>>>>> upstream/main
         resolved.dirs.every(
           (source) => (coveredSince.get(coverageKey(source)) ?? Infinity) <= windowStartMs,
         );

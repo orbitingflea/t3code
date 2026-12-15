@@ -1230,7 +1230,9 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             .filter((key) => parseScopedThreadKey(key)?.environmentId === environmentId)
             .reduce<RightPanelStoreData>(
               (next, key) =>
-                updateThread(next, key, (current) => withoutSurfaces(current, closing)),
+                updateThread(next, key, "automatic", (current) =>
+                  withoutSurfaces(current, closing),
+                ),
               state,
             ),
         );

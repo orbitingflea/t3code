@@ -1,8 +1,7 @@
 import type { EditorId } from "@t3tools/contracts";
-import { useLocale } from "gt-react";
+import { getLocale, useLocale } from "gt-react";
 
 import { editorLabelForPlatform } from "~/editorLabels";
-import { getActiveLocale } from "~/i18n/messages";
 
 export type SshUiLocale = "en" | "zh";
 
@@ -314,11 +313,11 @@ const ZH_COPY: SshOnboardingCopy = {
   dismissLaunchHint: "关闭",
 };
 
-export function getSshOnboardingCopy(locale: string = getActiveLocale()): SshOnboardingCopy {
+export function getSshOnboardingCopy(locale: string = getLocale()): SshOnboardingCopy {
   return resolveSshUiLocale(locale) === "zh" ? ZH_COPY : EN_COPY;
 }
 
 export function useSshOnboardingCopy(): SshOnboardingCopy {
   const locale = useLocale();
-  return getSshOnboardingCopy(locale || getActiveLocale());
+  return getSshOnboardingCopy(locale || getLocale());
 }

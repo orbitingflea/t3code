@@ -753,18 +753,13 @@ export const layerWithOptions = (
         );
         const startedAt =
           override === undefined && canResume ? yield* Clock.currentTimeMillis : undefined;
-<<<<<<< origin/main
-        do {
+        const wait = Effect.gen(function* () {
           yield* sleepDynamicIdleTimeout(
             runtime,
             options.idleTimeoutMs,
             DEFAULT_IDLE_TIMEOUT_MS,
             NO_RESUME_IDLE_TIMEOUT_MS,
           );
-=======
-        const wait = Effect.gen(function* () {
-          yield* Effect.sleep(Duration.millis(timeout));
->>>>>>> upstream/main
           while (true) {
             const entry = (yield* Ref.get(sessions)).get(sessionKey(runtime.providerSessionId));
             if (entry?.runtime !== runtime) return false;
@@ -2201,7 +2196,10 @@ export const layerWithOptions = (
           yield* releaseEntry({
             providerSessionId: runtime.providerSessionId,
             reason: "credentials_changed",
-            onlyIfIdleGeneration: entry.idleGeneration,
+            keepIf: Effect.map(Ref.get(sessions), (current) => {
+              const latest = current.get(sessionKey(runtime.providerSessionId));
+              return latest !== entry || latest.busyTurns.size > 0;
+            }),
           }).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("orchestration-v2.driver-session.credentials-release-failed", {
@@ -3060,7 +3058,7 @@ export const layerWithOptions = (
               ),
             ),
           );
-        const decorated: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
+        const decorated: ProviderAdapter.ProviderAdapterSessionRuntime = {
           ...runtime,
           // Pi replaces its session snapshot as metadata changes.
           get providerSession() {
@@ -3563,24 +3561,8 @@ export const layerWithOptions = (
               lastSessionStatus = event.providerSession.status;
               if (lastSessionStatus === "stopped") stoppedByProvider = true;
             }
-<<<<<<< origin/main
-            return observeActivity(
-              entry.runtime.providerSessionId,
-              event.type === "turn.terminal"
-                ? markIdle(
-                    entry.runtime.providerSessionId,
-                    event.providerThreadId,
-                    event.runOrdinal,
-                  )
-                : metadataOnly
-                  ? Effect.void
-                  : touchActivity(entry.runtime.providerSessionId, { providerActivity: true }),
-            ).pipe(
-              Effect.andThen(launchHook.observeEvent(entry.runtime.providerSessionId, event)),
+            return launchHook.observeEvent(entry.runtime.providerSessionId, event).pipe(
               Effect.andThen(armRetryStall),
-=======
-            return armRetryStall.pipe(
->>>>>>> upstream/main
               Effect.andThen(
                 event.type === "provider_session.updated"
                   ? persistProviderSessionUpdate(entry, event)
@@ -3650,9 +3632,6 @@ export const layerWithOptions = (
                   }
                 }),
               ),
-<<<<<<< origin/main
-              Effect.andThen(launchHook.onSessionMaybeIdle(entry.runtime.providerSessionId)),
-=======
               // A waiting update can release the session immediately when activity reschedules it.
               Effect.andThen(
                 observeActivity(
@@ -3668,7 +3647,7 @@ export const layerWithOptions = (
                       : touchActivity(entry.runtime.providerSessionId, { providerActivity: true }),
                 ),
               ),
->>>>>>> upstream/main
+              Effect.andThen(launchHook.onSessionMaybeIdle(entry.runtime.providerSessionId)),
             );
           }),
           Effect.exit,
@@ -3885,7 +3864,9 @@ export const layerWithOptions = (
               yield* Scope.addFinalizer(sessionScope, Deferred.done(sessionClosed, Exit.void));
               yield* agentScope.clear(input.threadId);
               const viewedIdlePolicy = adapter.viewedIdlePolicy?.();
-<<<<<<< origin/main
+              const requestIdleRelease = adapter.requiresInstallationWhileRunning
+                ? yield* Deferred.make<void>()
+                : undefined;
               const runtime = yield* openSessionWithLaunchHookRollover({
                 launchHook,
                 sessionScope,
@@ -3928,6 +3909,11 @@ export const layerWithOptions = (
                                   input.initialProviderItemIdentityVersion,
                               }),
                       }),
+                      requestIdleRelease && {
+                        scope: innerScope,
+                        requestIdleRelease,
+                        closed: sessionClosed,
+                      },
                     )
                     .pipe(
                       Effect.provideService(LaunchHookSessionContext, launchHookSession),
@@ -3935,20 +3921,9 @@ export const layerWithOptions = (
                     ),
                 closeInnerScope: (innerScope, reason) =>
                   closeScopeWithin(innerScope, {
-=======
-              const requestIdleRelease = adapter.requiresInstallationWhileRunning
-                ? yield* Deferred.make<void>()
-                : undefined;
-              const runtime = yield* installationGate
-                .execute(
-                  input.modelSelection.instanceId,
-                  adapter.openSession({
-                    threadId: input.threadId,
->>>>>>> upstream/main
                     providerSessionId: input.providerSessionId,
                     reason,
                   }),
-<<<<<<< origin/main
               }).pipe(
                 // Bound scope close after cleanup; a wedged finalizer must not hold the open lock or interrupter.
                 Effect.onError(() =>
@@ -3963,30 +3938,6 @@ export const layerWithOptions = (
                         providerSessionId: input.providerSessionId,
                         reason: "open_failed",
                       }),
-=======
-                  requestIdleRelease && {
-                    scope: sessionScope,
-                    requestIdleRelease,
-                    closed: sessionClosed,
-                  },
-                )
-                .pipe(
-                  Effect.provideService(Scope.Scope, sessionScope),
-                  // Bound scope close after cleanup; a wedged finalizer must not hold the open lock or interrupter.
-                  Effect.onError(() =>
-                    dropReservation.pipe(
-                      Effect.andThen(
-                        prepared.issued
-                          ? clearMcpSession(input.threadId, mcpCredentialId)
-                          : Effect.void,
-                      ),
-                      Effect.ensuring(
-                        closeScopeWithin(sessionScope, {
-                          providerSessionId: input.providerSessionId,
-                          reason: "open_failed",
-                        }),
-                      ),
->>>>>>> upstream/main
                     ),
                   ),
                 ),

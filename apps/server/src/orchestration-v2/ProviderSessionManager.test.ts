@@ -2095,7 +2095,7 @@ it.effect.each([
           const runId = idAllocator.derive.run({ threadId: threadA, ordinal: 1 });
           const start =
             running === "resume"
-              ? (input: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+              ? (input: ProviderAdapter.ProviderAdapterTurnInput) =>
                   first.resumeTurn!({ ...input, messageId: input.message.messageId })
               : running === "turn"
                 ? first.startTurn

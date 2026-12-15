@@ -465,56 +465,9 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         // A resolved account already has an identity; its public key must stay distinct from others'.
         const hub = resolved ? `${environmentId}:${source.id}` : hubIdentity(environmentId, source);
         const key = `${hub}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
-<<<<<<< origin/main
         const identity = hubRowKey(resolveKey, environmentId, source, account);
         hubLabels.record(identity, account.label);
-        merge(
-          identity,
-          {
-            key,
-            driver: account.driver,
-            displayName: account.email ? null : hubAccountName(account),
-            email: account.email,
-            plan: account.plan,
-            accentColor: undefined,
-            environments: [],
-            sourceLabel,
-            redeem: account.usageLimits.resetCredits?.nextCreditId
-              ? {
-                  environmentId,
-                  label: sourceLabel,
-                  identity,
-                  input: {
-                    sourceId: source.id,
-                    accountId: account.id,
-                    creditId: account.usageLimits.resetCredits.nextCreditId,
-                  },
-                }
-              : null,
-            limits: account.usageLimits,
-          },
-          environmentId,
-        );
-      }
-    }
-  }
-  for (const [key, machines] of readings) {
-    if (machines.size < 2) continue;
-    const account = accounts.get(key)!;
-    accounts.set(key, {
-      ...account,
-      // The merge keeps its first reading on a tie, even if a hub later updates another machine.
-      readings: [...machines.values()].sort(
-        (a, b) =>
-          Date.parse(b.checkedAt) - Date.parse(a.checkedAt) ||
-          Number(b.windows === account.limits.windows) -
-            Number(a.windows === account.limits.windows),
-      ),
-    });
-  }
-  return hubLabels.apply(accounts);
-=======
-        merge(hubRowKey(resolveKey, environmentId, source, account), {
+        merge(identity, {
           key,
           driver: account.driver,
           displayName: account.email ? null : hubAccountName(account),
@@ -538,8 +491,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       }
     }
   }
-  return [...accounts.values()];
->>>>>>> upstream/main
+  return hubLabels.apply(accounts);
 }
 
 /** Hub accounts whose read failed and that no other report shows as a row, with their names. */
@@ -645,7 +597,7 @@ const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
   other: 3,
 };
 
-function antigravityWindowGroup(window: Pick<ServerProviderUsageWindow, "id" | "label">): {
+export function antigravityWindowGroup(window: Pick<ServerProviderUsageWindow, "id" | "label">): {
   readonly rank: number;
   readonly key: string;
 } {

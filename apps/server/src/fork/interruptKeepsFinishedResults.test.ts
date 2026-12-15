@@ -32,14 +32,14 @@ import * as Stream from "effect/Stream";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
-import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ProviderTurnStartServiceTestkit from "../orchestration-v2/ProviderTurnStartService.testkit.ts";
+import * as ProviderTurnStartServiceTestkit from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
@@ -79,10 +79,10 @@ const providerInstance = {
   orchestrationAdapter: {
     instanceId: modelSelection.instanceId,
     driver,
-    getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+    getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: () => Effect.die("runs here never reach a provider"),
-  } as ProviderAdapter.ProviderAdapterV2["Service"],
+  } as ProviderAdapter.ProviderAdapter["Service"],
   textGeneration: {} as ProviderInstance["textGeneration"],
 } satisfies ProviderInstance;
 
@@ -472,17 +472,17 @@ it.effect.each(["pending", "in-flight-fail", "in-flight-ok"] as const)(
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace(`interrupt-keeps-steered-${steerTiming}`);
       const threadId = ThreadId.make(`thread:interrupt-keeps-steered:${steerTiming}`);
-      const started: Array<ProviderAdapter.ProviderAdapterV2TurnInput> = [];
+      const started: Array<ProviderAdapter.ProviderAdapterTurnInput> = [];
       const activeTurns = new Map<
         ProviderTurnId,
         {
-          readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>;
-          readonly turn: ProviderAdapter.ProviderAdapterV2TurnInput;
+          readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterEvent>;
+          readonly turn: ProviderAdapter.ProviderAdapterTurnInput;
           readonly providerTurn: {
             readonly id: ProviderTurnId;
             readonly providerThreadId: ProviderThreadId;
-            readonly nodeId: ProviderAdapter.ProviderAdapterV2TurnInput["rootNodeId"];
-            readonly runAttemptId: ProviderAdapter.ProviderAdapterV2TurnInput["attemptId"];
+            readonly nodeId: ProviderAdapter.ProviderAdapterTurnInput["rootNodeId"];
+            readonly runAttemptId: ProviderAdapter.ProviderAdapterTurnInput["attemptId"];
             readonly nativeTurnRef: {
               readonly driver: ProviderDriverKind;
               readonly nativeId: string;
@@ -500,14 +500,14 @@ it.effect.each(["pending", "in-flight-fail", "in-flight-ok"] as const)(
       let steerCalls = 0;
       let interruptCalls = 0;
       const capabilities = {
-        ...CodexProviderCapabilitiesV2,
+        ...CodexProviderCapabilities,
         turns: {
-          ...CodexProviderCapabilitiesV2.turns,
+          ...CodexProviderCapabilities.turns,
           supportsActiveSteering: true,
           activeSteeringInterruptsTools: false,
         },
       };
-      const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+      const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
         instanceId: modelSelection.instanceId,
         driver,
         getCapabilities: () => Effect.succeed(capabilities),
@@ -515,7 +515,7 @@ it.effect.each(["pending", "in-flight-fail", "in-flight-ok"] as const)(
         openSession: (input) =>
           Effect.gen(function* () {
             const now = yield* DateTime.now;
-            const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
             return {
               instanceId: modelSelection.instanceId,
               driver,
