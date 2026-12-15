@@ -11,6 +11,7 @@ import {
   resolveSidebarDropVerbBadge,
   resolveSidebarHiddenRowAction,
 } from "../../fork/sidebarHidden/sidebarHiddenUi";
+import { SidebarThreadTaskStatusPrefix } from "../../fork/taskboard/SidebarThreadTaskStatus";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
@@ -1338,9 +1339,20 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       )}
       dir={textDirection(thread.title)}
     >
+      {props.preview ? null : (
+        <SidebarThreadTaskStatusPrefix environmentId={thread.environmentId} threadId={thread.id} />
+      )}
       {thread.title}
       {isRegeneratingTitle ? (
-        <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
+        <ActivityShimmerOverlay className="truncate">
+          {props.preview ? null : (
+            <SidebarThreadTaskStatusPrefix
+              environmentId={thread.environmentId}
+              threadId={thread.id}
+            />
+          )}
+          {thread.title}
+        </ActivityShimmerOverlay>
       ) : null}
     </span>
   );
@@ -2492,9 +2504,19 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                     : "text-foreground",
               )}
             >
+              <SidebarThreadTaskStatusPrefix
+                environmentId={thread.environmentId}
+                threadId={thread.id}
+              />
               {thread.title}
               {isRegeneratingTitle ? (
-                <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
+                <ActivityShimmerOverlay className="truncate">
+                  <SidebarThreadTaskStatusPrefix
+                    environmentId={thread.environmentId}
+                    threadId={thread.id}
+                  />
+                  {thread.title}
+                </ActivityShimmerOverlay>
               ) : null}
             </span>
             <span id={`${props.resultId}-pr`} className="contents">

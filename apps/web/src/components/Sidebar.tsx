@@ -319,6 +319,7 @@ import {
   useSyncBoringHiddenDrag,
 } from "../fork/sidebarHidden/useBoringHiddenDrag";
 import { useSidebarHiddenTriage } from "../fork/sidebarHidden/useSidebarHiddenActions";
+import { SidebarAnytaskRollupSync } from "../fork/taskboard/SidebarThreadTaskStatus";
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
@@ -4391,6 +4392,7 @@ export default function Sidebar({
           ) : null}
         </SidebarGroup>
       </SidebarContent>
+      <SidebarAnytaskRollupSync />
       <SidebarChromeFooter isElectron={isElectron} />
     </SidebarFolderDrop>
   );
