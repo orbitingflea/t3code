@@ -49,6 +49,14 @@ export function chatReplyTurnItemIdForMessageId(messageId: MessageId): TurnItemI
   return TurnItemId.make(`turn-item:${messageId}`);
 }
 
+export function assistantMessageDisplayTime(message: {
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly editedAt?: string | undefined;
+}): string {
+  return message.editedAt === undefined ? message.updatedAt : message.createdAt;
+}
+
 export const ChatThreadCreateFields = {
   chat: Schema.optional(Schema.Boolean),
 } as const;

@@ -6,6 +6,7 @@ import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2HistoricalMessage,
   OrchestrationV2Run,
+  OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
   RunId,
   ThreadId,
@@ -121,6 +122,48 @@ export function visibleChatUserMessagesForReceipt(
   );
 }
 
+export const chatReplyEditRecords = [
+  ["messages", "turnItems", "runs"],
+  {
+    messageRoles: ["user"],
+    turnItemTypes: ["user_message"],
+    runStatuses: ["rolled_back", "cancelled"],
+  },
+] as const;
+
+export function chatReplyEditWindow(
+  projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems" | "runs">,
+) {
+  const messages = visibleChatUserMessagesForReceipt(
+    projection.messages,
+    excludedChatReceiptRunIds(projection.runs),
+  );
+  // Requeued messages keep their first position. Queued input has no position yet.
+  const positions = new Map<MessageId, number>();
+  for (const item of projection.turnItems) {
+    if (item.type === "user_message" && !positions.has(item.messageId)) {
+      positions.set(item.messageId, item.ordinal);
+    }
+  }
+  const position = (message: OrchestrationV2ConversationMessage) =>
+    positions.get(message.id) ?? Number.POSITIVE_INFINITY;
+  const latest = messages.at(-1);
+  const canEdit = (ordinal: number) => latest === undefined || ordinal > position(latest);
+  return {
+    canEdit,
+    conflict(ordinal: number) {
+      const newer = messages.filter((message) => position(message) >= ordinal);
+      return formatChatReplyConflict(
+        newer.map((message) => ({
+          message,
+          receiptId: chatUserMessageReceiptId(message.threadId, message.id),
+        })),
+        { edit: true },
+      );
+    },
+  };
+}
+
 function truncateUtf8(text: string, maxBytes: number): string {
   if (maxBytes <= 0) return "";
   if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
@@ -165,6 +208,7 @@ function formatUnreadEntry(entry: ChatUserReceiptEntry): string {
 export function formatChatReplyConflict(
   unread: ReadonlyArray<ChatUserReceiptEntry>,
   options?: {
+    readonly edit?: boolean;
     readonly maxMessages?: number;
     readonly maxBytes?: number;
   },
@@ -174,9 +218,13 @@ export function formatChatReplyConflict(
   const totalUnread = unread.length;
   const latest = unread.at(-1)!;
 
-  const header = `Reply rejected: ${totalUnread} unread user message(s) arrived after your last seen message:`;
+  const header = options?.edit
+    ? "Edit rejected. These user messages came after that reply:"
+    : `Reply rejected: ${totalUnread} unread user message(s) arrived after your last seen message:`;
   const footer = [
-    "Your previous draft is now stale and was NOT sent. Do NOT blindly resend it. Read the unread user message(s) above and write a new reply that addresses them (or skip replying if no longer needed).",
+    options?.edit
+      ? "The original reply is unchanged. Answer below the newer messages."
+      : "Your previous draft is now stale and was NOT sent. Do NOT blindly resend it. Read the unread user message(s) above and write a new reply that addresses them (or skip replying if no longer needed).",
     "",
     `Latest user msg_id: ${latest.receiptId}`,
     `When ready, call \`chat_reply\` with \`after: "${latest.receiptId}"\`.`,

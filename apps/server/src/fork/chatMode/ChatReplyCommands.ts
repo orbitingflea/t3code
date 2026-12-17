@@ -23,6 +23,8 @@ import * as Option from "effect/Option";
 
 import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import {
+  chatReplyEditWindow,
+  chatReplyEditRecords,
   excludedChatReceiptRunIds,
   validateChatReplyAfter,
   visibleChatUserMessagesForReceipt,
@@ -231,6 +233,7 @@ function planChatReplyEdit(input: {
   readonly owningRun: OrchestrationV2Run | undefined;
   readonly existingMessage: OrchestrationV2ConversationMessage | undefined;
   readonly existingTurnItem: OrchestrationV2TurnItem | undefined;
+  readonly userInput: ProjectionStore.ProjectionRecords<"messages" | "turnItems" | "runs">;
   readonly now: DateTime.Utc;
 }): ChatReplyPlanResult {
   const { command, thread, run, owningRun, existingMessage, existingTurnItem, now } = input;
@@ -274,6 +277,11 @@ function planChatReplyEdit(input: {
     !isChatReplyTurnItemId(existingTurnItem.id)
   ) {
     return { ok: false, reason: `Chat reply ${command.messageId} turn item was not found.` };
+  }
+
+  const edits = chatReplyEditWindow(input.userInput);
+  if (!edits.canEdit(existingTurnItem.ordinal)) {
+    return { ok: false, reason: edits.conflict(existingTurnItem.ordinal) };
   }
 
   const editedAt = DateTime.formatIso(now);
@@ -383,7 +391,7 @@ const planChatReplyCommand = Effect.fn("chatMode.planChatReplyCommand")(function
   }
 
   const turnItemId = chatReplyTurnItemIdForMessageId(command.messageId);
-  const [projection, existingTurnItem] = yield* Effect.all([
+  const [projection, existingTurnItem, userInput] = yield* Effect.all([
     projectionStore.getThreadRecords(command.threadId, ["runs", "messages"], {
       runIds: [command.runId],
       messageIds: [command.messageId],
@@ -392,6 +400,7 @@ const planChatReplyCommand = Effect.fn("chatMode.planChatReplyCommand")(function
       threadId: command.threadId,
       itemId: turnItemId,
     }),
+    projectionStore.getThreadRecords(command.threadId, ...chatReplyEditRecords),
   ]);
   const run = projection.runs.find((candidate) => candidate.id === command.runId);
   const existingMessage = projection.messages.find(
@@ -413,6 +422,7 @@ const planChatReplyCommand = Effect.fn("chatMode.planChatReplyCommand")(function
     thread: projection.thread,
     run,
     owningRun,
+    userInput,
     existingMessage,
     existingTurnItem: existingTurnItem ?? undefined,
     now,

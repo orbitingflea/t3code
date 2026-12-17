@@ -43,7 +43,11 @@ import {
   ingestChatReplyAttachments,
   releaseUnusedChatReplyAttachments,
 } from "./ChatReplyAttachments.ts";
-import { CHAT_REPLY_DISPATCH_ERROR_MAX_CHARS } from "./ChatReplyReceipt.ts";
+import {
+  CHAT_REPLY_DISPATCH_ERROR_MAX_CHARS,
+  chatReplyEditWindow,
+  chatReplyEditRecords,
+} from "./ChatReplyReceipt.ts";
 import { findRepostedReply, mayBeRepost } from "./ChatReplyRepost.ts";
 
 const RECENT_VISIBLE_MESSAGES = 12;
@@ -304,13 +308,14 @@ function extractLocalOwnReply(
     readonly sourceThreadId: ThreadId;
     readonly item: {
       readonly type: string;
+      readonly ordinal: number;
       readonly id: string;
       readonly messageId?: MessageId;
       readonly text?: string;
     };
   },
   threadId: ThreadId,
-): { readonly id: MessageId; readonly text: string } | undefined {
+) {
   if (
     row.sourceThreadId !== threadId ||
     row.item.type !== "assistant_message" ||
@@ -320,27 +325,28 @@ function extractLocalOwnReply(
   ) {
     return undefined;
   }
-  return { id: row.item.messageId, text: row.item.text ?? "" };
+  return { id: row.item.messageId, text: row.item.text ?? "", ordinal: row.item.ordinal };
 }
 
 /** Return the caller's own local replies among the newest visible messages, newest first. */
 const recentOwnReplies = Effect.fn("ChatReplyTools.recentOwnReplies")(function* (
-  threads: TimelinePageReader,
+  threads: ThreadManagementService.ThreadManagementService["Service"],
   threadId: ThreadId,
 ) {
-  const page = yield* threads
-    .getTimelinePage(threadId, {
-      view: "messages",
-      beforePosition: Number.POSITIVE_INFINITY,
-      limit: RECENT_VISIBLE_MESSAGES,
-    })
-    .pipe(Effect.mapError(unavailable));
-  const replies: Array<{ readonly id: MessageId; readonly text: string }> = [];
+  const page = yield* threads.getTimelinePage(threadId, {
+    view: "messages",
+    beforePosition: Number.POSITIVE_INFINITY,
+    limit: RECENT_VISIBLE_MESSAGES,
+  });
+  const replies = [];
   for (let i = page.items.length - 1; i >= 0; i -= 1) {
     const reply = extractLocalOwnReply(page.items[i]!, threadId);
     if (reply !== undefined) replies.push(reply);
   }
-  return replies;
+  if (replies.length === 0) return replies;
+  const userInput = yield* threads.getThreadRecords(threadId, ...chatReplyEditRecords);
+  const edits = chatReplyEditWindow(userInput);
+  return replies.filter((reply) => edits.canEdit(reply.ordinal));
 });
 
 /** Page backward through visible messages to find the thread's newest local editable Chat reply. */
@@ -401,10 +407,13 @@ const handlers = {
 
       // Editing cannot add files, so a reply with files always goes out as sent.
       if (input.forceNoEdit !== true && paths.length === 0 && mayBeRepost(text)) {
-        const recent = (yield* recentOwnReplies(threads, thread.id)).filter(
-          (reply) => reply.id !== messageId,
+        const recent = yield* recentOwnReplies(threads, thread.id).pipe(
+          Effect.mapError(unavailable),
         );
-        const reposted = findRepostedReply(text, recent);
+        const reposted = findRepostedReply(
+          text,
+          recent.filter((reply) => reply.id !== messageId),
+        );
         if (reposted !== undefined) {
           const isLatest = reposted.id === recent[0]?.id;
           const editHint = isLatest
