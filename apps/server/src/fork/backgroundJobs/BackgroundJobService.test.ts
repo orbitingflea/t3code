@@ -15,6 +15,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../config.ts";
 import { BackgroundJobPendingWork } from "./BackgroundJobPendingWork.ts";
@@ -304,9 +305,12 @@ it.effect("deletes job folders delivered more than seven days ago", () =>
         const service = yield* BackgroundJobService;
         const listed = yield* service.list(threadId);
         expect(listed.map((job) => job.id)).toEqual(["job_recent"]);
+        expect(yield* fileSystem.exists(store.jobPaths("job_old")!.dir)).toBe(false);
+        expect(yield* fileSystem.exists(store.jobPaths("job_recent")!.dir)).toBe(true);
+        yield* TestClock.adjust("6 days");
+        yield* service.inspectPending();
+        expect(yield* fileSystem.exists(store.jobPaths("job_recent")!.dir)).toBe(false);
       }).pipe(Effect.provide(makeTestLayer(dir)));
-      expect(yield* fileSystem.exists(path.join(stateDir, JOBS_DIR_NAME, "job_old"))).toBe(false);
-      expect(yield* fileSystem.exists(path.join(stateDir, JOBS_DIR_NAME, "job_recent"))).toBe(true);
     }).pipe(Effect.provide(ServerConfig.layerTest(dir, dir))),
   ),
 );
@@ -332,14 +336,14 @@ it.live("returns Bash output once and retains only truncated foreground logs", (
       });
       expect(result).toContain("one\nerror");
       expect(result).toContain("Exit code: 7");
-      expect(yield* jobs.inspectAll()).toEqual([]);
+      expect(yield* jobs.inspectPending()).toEqual([]);
       const long = yield* jobs.bash({ ...input, command: 'printf "first%10000slast" ""' });
       expect(long).toContain("first");
       expect(long).toContain("last");
       const log = long.match(/full output at ([^\]]+)/)?.[1];
       expect(log).toBeDefined();
       expect((yield* fs.readFileString(log!)).length).toBe(10009);
-      expect(yield* jobs.inspectAll()).toEqual([]);
+      expect(yield* jobs.inspectPending()).toEqual([]);
     }).pipe(Effect.provide(makeTestLayer(dir, bashTestScope))),
   ),
 );
@@ -378,7 +382,7 @@ it.live("Stop interrupts the waiting command but leaves a handed-off job owned b
       );
       expect(done!.status).toBe("completed");
       expect(done!.delivered).toBe(false);
-      expect(yield* jobs.inspectAll()).toHaveLength(1);
+      expect(yield* jobs.inspectPending()).toHaveLength(1);
     }).pipe(Effect.provide(makeTestLayer(dir, bashTestScope))),
   ),
 );
