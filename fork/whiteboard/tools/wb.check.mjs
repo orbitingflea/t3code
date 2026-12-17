@@ -137,6 +137,30 @@ const frame = (w, h) => ({ w, h, name: "Frame", color: "black" });
 
 let checked = 0;
 try {
+  {
+    const snapshot = `${home}/.whiteboard/data/room-main.json`;
+    NodeFS.mkdirSync(snapshot);
+    const record = shape("retry", "note", "page:page", 0, 0, note);
+    const failed = wb(["write-raw"], JSON.stringify({ puts: [record] }));
+    NodeAssert.notEqual(failed.status, 0, "a failed save is reported to the caller");
+    NodeFS.rmdirSync(snapshot);
+    ok(["write-raw"], "{}");
+    const saved = JSON.parse(NodeFS.readFileSync(snapshot, "utf8"));
+    NodeAssert.ok(
+      saved.documents.some(({ state }) => state.id === record.id),
+      "retry saves the edit",
+    );
+    const before = NodeFS.statSync(snapshot);
+    ok(["write-raw"], "{}");
+    NodeAssert.equal(
+      NodeFS.statSync(snapshot).ino,
+      before.ino,
+      "an idle save leaves the file alone",
+    );
+    ok(["delete", record.id]);
+    checked++;
+  }
+
   // Deleting a group or frame takes its children and the arrow bindings to them along.
   {
     ok(
