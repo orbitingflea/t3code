@@ -43,8 +43,21 @@ import {
 // Grace window after start before declaring a job dead when neither pid nor exit file is present.
 const STARTUP_GRACE_MS = 2_000;
 const LIST_MAX_JOBS = 100;
-// Delivered jobs keep their folder (and log) this long, then the sweep deletes it.
+const HISTORY_SCAN_INTERVAL_MS = 60 * 60 * 1000;
 const DELIVERED_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+
+function expired(record: BackgroundJobRecord, nowMs: number): boolean {
+  return (
+    record.deliveredAt !== undefined &&
+    nowMs - Date.parse(record.deliveredAt) >= DELIVERED_RETENTION_MS
+  );
+}
+
+function needsInspection(record: BackgroundJobRecord): boolean {
+  return (
+    !record.foregroundLog && record.deliveredAt === undefined && record.stoppedAt === undefined
+  );
+}
 
 const EXCLUDED_ENV_KEYS = new Set([
   "ELECTRON_RUN_AS_NODE",
@@ -141,7 +154,7 @@ export interface BackgroundJobServiceShape {
     readonly threadId: ThreadId;
     readonly id: string;
   }) => Effect.Effect<StoppedBackgroundJob, BackgroundJobNotFoundError | BackgroundJobStartError>;
-  readonly inspectAll: () => Effect.Effect<ReadonlyArray<InspectedBackgroundJob>>;
+  readonly inspectPending: () => Effect.Effect<ReadonlyArray<InspectedBackgroundJob>>;
   readonly markDelivered: (input: {
     readonly record: BackgroundJobRecord;
     readonly exitCode: number | null;
@@ -237,55 +250,14 @@ const makeWithPendingWork = Effect.gen(function* () {
         Effect.provideService(HostProcess.Platform, platform),
       );
 
-  // Read-through snapshot of running jobs per thread for synchronous ProjectionStore reads.
-  // Disk (`stateDir/jobs/<id>/`) remains the sole source of truth.
-  let activeTasksByThread = new Map<
-    ThreadId,
-    ReadonlyArray<OrchestrationV2PendingBackgroundTask>
+  // Only running commands block a thread. Keep the id until notification succeeds.
+  const pending = new Map<
+    string,
+    { readonly threadId: ThreadId; readonly task: OrchestrationV2PendingBackgroundTask } | null
   >();
-  let activeThreads = new Set<ThreadId>();
-
-  const replaceActiveSnapshot = (inspected: ReadonlyArray<InspectedBackgroundJob>) => {
-    const nextMap = new Map<ThreadId, Array<OrchestrationV2PendingBackgroundTask>>();
-    const nextThreads = new Set<ThreadId>();
-    for (const item of inspected) {
-      if (item.state.kind !== "running") continue;
-      nextThreads.add(item.record.threadId);
-      const list = nextMap.get(item.record.threadId) ?? [];
-      list.push(toPendingBackgroundTask(item.record));
-      nextMap.set(item.record.threadId, list);
-    }
-    activeTasksByThread = nextMap;
-    activeThreads = nextThreads;
-  };
 
   const addActiveRecord = (record: BackgroundJobRecord) => {
-    const task = toPendingBackgroundTask(record);
-    const existing = activeTasksByThread.get(record.threadId) ?? [];
-    if (existing.some((candidate) => candidate.taskId === task.taskId)) return;
-    const nextMap = new Map(activeTasksByThread);
-    nextMap.set(record.threadId, [...existing, task]);
-    const nextThreads = new Set(activeThreads);
-    nextThreads.add(record.threadId);
-    activeTasksByThread = nextMap;
-    activeThreads = nextThreads;
-  };
-
-  const removeActiveRecord = (record: Pick<BackgroundJobRecord, "id" | "threadId">) => {
-    const existing = activeTasksByThread.get(record.threadId);
-    if (existing === undefined) return;
-    const targetId = toPendingBackgroundTask({ ...record, command: "" }).taskId;
-    const remaining = existing.filter((candidate) => candidate.taskId !== targetId);
-    const nextMap = new Map(activeTasksByThread);
-    const nextThreads = new Set(activeThreads);
-    if (remaining.length === 0) {
-      nextMap.delete(record.threadId);
-      nextThreads.delete(record.threadId);
-    } else {
-      nextMap.set(record.threadId, remaining);
-    }
-    activeTasksByThread = nextMap;
-    activeThreads = nextThreads;
+    pending.set(record.id, { threadId: record.threadId, task: toPendingBackgroundTask(record) });
   };
 
   const resolvePosixShell = Effect.fn("BackgroundJobService.resolvePosixShell")(function* (
@@ -360,23 +332,45 @@ const makeWithPendingWork = Effect.gen(function* () {
     return failure ? { ...item, record: { ...record, limitFailure: failure } } : item;
   });
 
-  // Called on the periodic 2s reactor sweep; untraced to avoid flooding rotating trace logs.
-  const inspectAll: BackgroundJobServiceShape["inspectAll"] = Effect.fnUntraced(function* () {
+  let nextHistoryScan = 0;
+
+  // Periodic sweeps are untraced to avoid flooding rotating trace logs.
+  const inspectPending = Effect.fnUntraced(function* () {
     const nowMs = yield* Clock.currentTimeMillis;
-    const records: Array<BackgroundJobRecord> = [];
-    for (const record of yield* store.listRecords()) {
-      const deliveredMs =
-        record.deliveredAt === undefined ? Number.NaN : Date.parse(record.deliveredAt);
-      if (nowMs - deliveredMs >= DELIVERED_RETENTION_MS) {
-        yield* fileSystem
-          .remove(store.jobPaths(record.id)!.dir, { recursive: true })
-          .pipe(Effect.ignore({ log: true }));
-      } else if (!record.foregroundLog) {
-        records.push(record);
+    const candidates = new Set(pending.keys());
+    if (nowMs >= nextHistoryScan) {
+      const ids = yield* store.listIds().pipe(Effect.option);
+      if (Option.isSome(ids)) {
+        for (const id of ids.value) candidates.add(id);
+        nextHistoryScan = nowMs + HISTORY_SCAN_INTERVAL_MS;
       }
     }
-    const inspected = yield* Effect.forEach(records, (record) => inspectRecord(record, nowMs));
-    replaceActiveSnapshot(inspected);
+
+    const inspected: Array<InspectedBackgroundJob> = [];
+    for (const id of candidates) {
+      const prior = pending.get(id);
+      const loaded = yield* store.readRecord(id).pipe(Effect.option);
+      if (pending.get(id) !== prior) continue;
+      if (Option.isNone(loaded)) {
+        if (prior === undefined) pending.set(id, null);
+        continue;
+      }
+      const record = loaded.value;
+      if (!record || !needsInspection(record)) {
+        pending.delete(id);
+        if (record && expired(record, nowMs)) {
+          yield* fileSystem
+            .remove(store.jobPaths(id)!.dir, { recursive: true })
+            .pipe(Effect.ignore({ log: true }));
+        }
+        continue;
+      }
+      const item = yield* inspectRecord(record, nowMs);
+      if (pending.get(id) !== prior) continue;
+      if (item.state.kind === "running") addActiveRecord(record);
+      else pending.set(id, null);
+      inspected.push(item);
+    }
     return inspected;
   });
 
@@ -633,27 +627,34 @@ const makeWithPendingWork = Effect.gen(function* () {
 
   const list: BackgroundJobServiceShape["list"] = Effect.fn("BackgroundJobService.list")(
     function* (threadId) {
-      const inspected = yield* inspectAll();
-      return inspected
-        .filter((item) => item.record.threadId === threadId)
-        .toSorted((left, right) => right.record.startedAt.localeCompare(left.record.startedAt))
-        .slice(0, LIST_MAX_JOBS)
-        .map((item) => ({
-          id: item.record.id,
-          ...(item.record.name === undefined ? {} : { name: item.record.name }),
-          command: item.record.command,
-          cwd: item.record.cwd,
-          status: statusFromInspection(item),
-          startedAt: item.record.startedAt,
-          ...(item.record.finishedAt === undefined ? {} : { finishedAt: item.record.finishedAt }),
-          ...(item.state.kind === "exited"
-            ? { exitCode: item.state.exitCode }
-            : item.record.exitCode === undefined
-              ? {}
-              : { exitCode: item.record.exitCode }),
-          logPath: item.logPath,
-          delivered: item.record.deliveredAt !== undefined,
-        }));
+      const nowMs = yield* Clock.currentTimeMillis;
+      const records: Array<BackgroundJobRecord> = [];
+      for (const id of yield* store.listIds().pipe(Effect.orElseSucceed(() => []))) {
+        const record = yield* store.readRecord(id).pipe(Effect.orElseSucceed(() => undefined));
+        if (record?.threadId === threadId && !record.foregroundLog && !expired(record, nowMs)) {
+          records.push(record);
+        }
+      }
+      const recent = records
+        .toSorted((left, right) => right.startedAt.localeCompare(left.startedAt))
+        .slice(0, LIST_MAX_JOBS);
+      const inspected = yield* Effect.forEach(recent, (record) => inspectRecord(record, nowMs));
+      return inspected.map((item) => ({
+        id: item.record.id,
+        ...(item.record.name === undefined ? {} : { name: item.record.name }),
+        command: item.record.command,
+        cwd: item.record.cwd,
+        status: statusFromInspection(item),
+        startedAt: item.record.startedAt,
+        ...(item.record.finishedAt === undefined ? {} : { finishedAt: item.record.finishedAt }),
+        ...(item.state.kind === "exited"
+          ? { exitCode: item.state.exitCode }
+          : item.record.exitCode === undefined
+            ? {}
+            : { exitCode: item.record.exitCode }),
+        logPath: item.logPath,
+        delivered: item.record.deliveredAt !== undefined,
+      }));
     },
   );
 
@@ -666,7 +667,15 @@ const makeWithPendingWork = Effect.gen(function* () {
         message: `Background job "${input.id}" was not found for this thread.`,
       });
     }
-    const record = yield* store.readRecord(input.id);
+    const record = yield* store.readRecord(input.id).pipe(
+      Effect.mapError(
+        (cause) =>
+          new BackgroundJobStartError({
+            message: "Could not read background job metadata.",
+            cause,
+          }),
+      ),
+    );
     if (record === undefined || record.threadId !== input.threadId) {
       return yield* new BackgroundJobNotFoundError({
         id: input.id,
@@ -676,7 +685,7 @@ const makeWithPendingWork = Effect.gen(function* () {
     const nowMs = yield* Clock.currentTimeMillis;
     const inspected = yield* inspectRecord(record, nowMs);
     if (inspected.state.kind === "stopped") {
-      removeActiveRecord(record);
+      pending.delete(record.id);
       return {
         id: record.id,
         status: "already_stopped",
@@ -685,7 +694,7 @@ const makeWithPendingWork = Effect.gen(function* () {
       } satisfies StoppedBackgroundJob;
     }
     if (inspected.state.kind === "exited") {
-      removeActiveRecord(record);
+      if (needsInspection(record)) pending.set(record.id, null);
       return {
         id: record.id,
         status: "already_exited",
@@ -712,7 +721,7 @@ const makeWithPendingWork = Effect.gen(function* () {
           }),
       ),
     );
-    removeActiveRecord(updated);
+    pending.delete(updated.id);
 
     if (record.unit !== undefined) {
       if (record.limits && agentScope.reapScope) {
@@ -746,18 +755,27 @@ const makeWithPendingWork = Effect.gen(function* () {
     };
     const saved = yield* writeRecord(updated).pipe(Effect.isSuccess);
     if (!saved) return;
-    removeActiveRecord(updated);
+    pending.delete(updated.id);
     if (updated.limitFailure && updated.unit && agentScope.exitReason)
       yield* agentScope.exitReason(updated.unit, true);
   });
 
   const pendingWork: BackgroundJobPendingWorkShape = {
-    forThread: (threadId) => activeTasksByThread.get(threadId) ?? [],
-    activeThreadIds: () => activeThreads,
+    forThread: (threadId) => {
+      const tasks: Array<OrchestrationV2PendingBackgroundTask> = [];
+      for (const job of pending.values()) {
+        if (job?.threadId === threadId) tasks.push(job.task);
+      }
+      return tasks;
+    },
+    activeThreadIds: () => {
+      const threads = new Set<ThreadId>();
+      for (const job of pending.values()) {
+        if (job) threads.add(job.threadId);
+      }
+      return threads;
+    },
   };
-
-  // Hydrate the active-job snapshot from disk before serving requests after a restart.
-  yield* inspectAll().pipe(Effect.ignore({ log: true }));
 
   return {
     service: {
@@ -765,7 +783,7 @@ const makeWithPendingWork = Effect.gen(function* () {
       bash,
       list,
       stop,
-      inspectAll,
+      inspectPending,
       markDelivered,
       readLogTail: (id, options) => store.readLogTail(id, options),
     } satisfies BackgroundJobServiceShape,
@@ -780,10 +798,12 @@ export const layer = Layer.effect(
 );
 
 export const layerWithPendingWork = Layer.effectContext(
-  Effect.map(makeWithPendingWork, ({ service, pendingWork, foreground }) =>
-    Context.make(BackgroundJobService, service).pipe(
+  Effect.gen(function* () {
+    const { service, pendingWork, foreground } = yield* makeWithPendingWork;
+    yield* service.inspectPending();
+    return Context.make(BackgroundJobService, service).pipe(
       Context.add(BackgroundJobPendingWork, pendingWork),
       Context.add(ForegroundCommands, foreground),
-    ),
-  ),
+    );
+  }),
 );

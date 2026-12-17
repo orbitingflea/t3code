@@ -95,9 +95,14 @@ export function makeBackgroundJobStore(input: {
   const readRecord = Effect.fnUntraced(function* (id: string) {
     const paths = jobPaths(id);
     if (paths === undefined) return undefined;
-    const raw = yield* fileSystem.readFileString(paths.recordPath).pipe(Effect.option);
-    if (Option.isNone(raw)) return undefined;
-    const decoded = yield* decodeRecordJson(raw.value).pipe(
+    const raw = yield* fileSystem.readFileString(paths.recordPath).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.undefined,
+      ),
+    );
+    if (raw === undefined) return undefined;
+    const decoded = yield* decodeRecordJson(raw).pipe(
       Effect.tapError((cause) =>
         Effect.logWarning("background-jobs.corrupt-record", { id, cause }),
       ),
@@ -108,18 +113,14 @@ export function makeBackgroundJobStore(input: {
     return decoded.value;
   });
 
-  // Called on the periodic 2s reactor sweep; untraced to avoid flooding rotating trace logs.
-  const listRecords = Effect.fnUntraced(function* () {
-    const entries = yield* fileSystem
-      .readDirectory(jobsRoot)
-      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-    const records: Array<BackgroundJobRecord> = [];
-    for (const entry of entries) {
-      if (!isValidBackgroundJobId(entry)) continue;
-      const record = yield* readRecord(entry);
-      if (record !== undefined) records.push(record);
-    }
-    return records;
+  const listIds = Effect.fnUntraced(function* () {
+    return yield* fileSystem.readDirectory(jobsRoot).pipe(
+      Effect.map((entries) => entries.filter(isValidBackgroundJobId)),
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed([]),
+      ),
+    );
   });
 
   // Called on the periodic 2s reactor sweep; untraced to avoid flooding rotating trace logs.
@@ -178,7 +179,7 @@ export function makeBackgroundJobStore(input: {
     jobPaths,
     writeRecord,
     readRecord,
-    listRecords,
+    listIds,
     readExitCode,
     readLogTail,
   };

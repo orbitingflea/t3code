@@ -165,16 +165,13 @@ const make = Effect.gen(function* () {
 
   // Periodic 2s reactor sweep; untraced to avoid flooding rotating trace logs when idle.
   const runSweep = Effect.fnUntraced(function* () {
-    const inspected = yield* jobs.inspectAll();
+    const inspected = yield* jobs.inspectPending();
     const pending = inspected.filter(
       (
         item,
       ): item is InspectedBackgroundJob & {
         readonly state: { readonly kind: "exited"; readonly exitCode: number | null };
-      } =>
-        item.state.kind === "exited" &&
-        item.record.deliveredAt === undefined &&
-        item.record.stoppedAt === undefined,
+      } => item.state.kind === "exited",
     );
     yield* Effect.forEach(pending, deliverWake, { discard: true });
   });
