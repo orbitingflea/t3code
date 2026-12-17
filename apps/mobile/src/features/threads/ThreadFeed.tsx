@@ -25,7 +25,11 @@ import { ListSection } from "../../components/ui/ListSection";
 import { collectMobileAssistantTextSelectors } from "../../lib/assistantCitationSelection";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
-import { ASSISTANT_CITATION_MAX_TEXT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
+import {
+  ASSISTANT_CITATION_MAX_TEXT_LENGTH,
+  assistantMessageDisplayTime,
+  type AssistantCitation,
+} from "@t3tools/contracts";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
@@ -3003,7 +3007,7 @@ function renderFeedEntry(
               iconSize={props.replyActionSize.icon}
             />
             <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
-              {props.formatMessageTime(message.editedAt ?? message.updatedAt)}
+              {props.formatMessageTime(assistantMessageDisplayTime(message))}
             </Text>
             <ChatEditedMark editedAt={message.editedAt} />
           </View>
