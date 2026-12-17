@@ -23,6 +23,7 @@ try {
 const storage = new InMemorySyncStorage<TLRecord>({ snapshot: initial });
 const room = new TLSocketRoom<TLRecord, undefined>({ storage, schema });
 let save = Promise.resolve();
+let savedClock: number | undefined;
 
 const legacySnapshots = (await NodeFSP.readdir(config.dataDir).catch(() => [])).filter(
   (name) => name.startsWith("room-") && name.endsWith(".json") && name !== "room-main.json",
@@ -37,9 +38,12 @@ function persist() {
   save = save
     .catch(() => undefined)
     .then(async () => {
+      const clock = storage.getClock();
+      if (clock === savedClock) return;
       const temp = `${snapshotPath}.tmp`;
       await NodeFSP.writeFile(temp, JSON.stringify(storage.getSnapshot()));
       await NodeFSP.rename(temp, snapshotPath);
+      savedClock = clock;
     });
   return save;
 }
