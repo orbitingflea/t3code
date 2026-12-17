@@ -59,6 +59,7 @@ import * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as TurnItemPositionStore from "../../orchestration-v2/TurnItemPositionStore.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadLaunch from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
@@ -322,6 +323,7 @@ it.effect(
         const layerDatabase = SqlitePersistence.layerMemory;
         const layerOrchestrator = Layer.mergeAll(
           layerDatabase,
+          TurnItemPositionStore.layer.pipe(Layer.provide(layerDatabase)),
           ProjectionStore.layer.pipe(
             Layer.provide(NodeCrypto.layerDigest),
             Layer.provide(layerDatabase),
@@ -874,52 +876,8 @@ it.effect(
           expect(repostWithFile.isError).not.toBe(true);
           const fileReplyId = (repostWithFile.structuredContent as { id: MessageId }).id;
 
-          // Omitted-id edit pages backward past more than 20 intervening user messages.
-          const fillerTime = DateTime.makeUnsafe("2026-12-03T00:05:00.000Z");
-          for (let i = 1; i <= 22; i += 1) {
-            yield* projections.apply({
-              id: EventId.make(`evt:chat-tools-user-filler:${i}`),
-              type: "turn-item.updated",
-              threadId: chatThreadId,
-              runId: chatRunId,
-              nodeId: NodeId.make("node:chat-1"),
-              occurredAt: fillerTime,
-              payload: {
-                id: TurnItemId.make(`turn-item:chat-tools-user-filler:${i}`),
-                threadId: chatThreadId,
-                runId: chatRunId,
-                nodeId: NodeId.make("node:chat-1"),
-                providerThreadId: ProviderThreadId.make(`pthread:${chatThreadId}`),
-                providerTurnId: ProviderTurnId.make(`pturn:${chatRunId}`),
-                nativeItemRef: null,
-                parentItemId: null,
-                ordinal: 500 + i,
-                status: "completed",
-                title: null,
-                startedAt: fillerTime,
-                completedAt: fillerTime,
-                updatedAt: fillerTime,
-                type: "user_message",
-                messageId: MessageId.make(`user:chat-tools-filler:${i}`),
-                text: `User follow-up ${i}`,
-                attachments: [],
-                inputIntent: "turn_start",
-                createdBy: "user",
-                creationSource: "web",
-              },
-            });
-          }
-          const editedAcrossPages = yield* callTool(
-            "chat_reply_edit",
-            { text: "Updated across user message pages" },
-            chatScope,
-          );
-          expect(editedAcrossPages.structuredContent).toMatchObject({ ok: true, id: fileReplyId });
-
-          // Unread follow-up interception via MCP tool: conflict rejects without leaking attachments,
-          // preserves full >1000 char conflict body + bottom msg_id, allows retry with same
-          // clientRequestId and updated after, and keeps chat_reply_edit exempt.
           const filesBeforeConflict = NodeFS.readdirSync(config.attachmentsDir).sort();
+          const longFollowUpTime = DateTime.makeUnsafe("2026-12-02T10:02:00.000Z");
           const longFollowUpId = MessageId.make("user:chat-tools-long-followup");
           const longFollowUpReceipt = chatUserMessageReceiptId(chatThreadId, longFollowUpId);
           const longFollowUpBody = `Please update the plan: ${"detail ".repeat(220)}FINAL_MARKER`;
@@ -929,7 +887,7 @@ it.effect(
             threadId: chatThreadId,
             runId: RunId.make("run:chat-2"),
             nodeId: NodeId.make("node:chat-2"),
-            occurredAt: DateTime.makeUnsafe("2026-12-02T10:02:00.000Z"),
+            occurredAt: longFollowUpTime,
             payload: {
               id: longFollowUpId,
               threadId: chatThreadId,
@@ -941,11 +899,48 @@ it.effect(
               streaming: false,
               createdBy: "user",
               creationSource: "web",
-              createdAt: DateTime.makeUnsafe("2026-12-02T10:02:00.000Z"),
-              updatedAt: DateTime.makeUnsafe("2026-12-02T10:02:00.000Z"),
+              createdAt: longFollowUpTime,
+              updatedAt: longFollowUpTime,
             },
           });
 
+          const positions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
+          const turnItemId = TurnItemId.make("turn-item:long-followup");
+          yield* projections.apply({
+            id: EventId.make("evt:item:long-followup"),
+            type: "turn-item.updated",
+            threadId: chatThreadId,
+            runId: RunId.make("run:chat-2"),
+            nodeId: NodeId.make("node:chat-2"),
+            occurredAt: longFollowUpTime,
+            payload: {
+              id: turnItemId,
+              threadId: chatThreadId,
+              runId: RunId.make("run:chat-2"),
+              nodeId: NodeId.make("node:chat-2"),
+              providerThreadId: ProviderThreadId.make("pthread:run:chat-2"),
+              providerTurnId: ProviderTurnId.make("pturn:run:chat-2"),
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: yield* positions.allocate({
+                threadId: chatThreadId,
+                runId: RunId.make("run:chat-2"),
+                turnItemId,
+              }),
+              status: "completed",
+              title: null,
+              startedAt: longFollowUpTime,
+              completedAt: longFollowUpTime,
+              updatedAt: longFollowUpTime,
+              type: "user_message",
+              messageId: longFollowUpId,
+              text: longFollowUpBody,
+              attachments: [],
+              inputIntent: "steer",
+              createdBy: "user",
+              creationSource: "web",
+            },
+          });
           const conflictRes = yield* callTool(
             "chat_reply",
             {
@@ -967,25 +962,39 @@ it.effect(
           // Attachment ingested before conflict rejection must be cleaned up on disk.
           expect(NodeFS.readdirSync(config.attachmentsDir).sort()).toEqual(filesBeforeConflict);
 
-          // chat_reply_edit remains exempt even while an unread user follow-up exists.
-          const exemptEdit = yield* callTool(
-            "chat_reply_edit",
-            { id: firstResult.id, text: "Edit still allowed with unread follow-up" },
-            chatScope,
-          );
-          expect(exemptEdit.isError).not.toBe(true);
+          for (const target of [{ id: fileReplyId }, {}]) {
+            const edit = yield* callTool(
+              "chat_reply_edit",
+              { ...target, text: "Answer to the follow-up" },
+              chatScope,
+            );
+            const failure = declaredFailure(edit);
+            expect(failure).toMatchObject({ code: "invalid_request" });
+            expect(failure.message).toContain(longFollowUpReceipt);
+            expect(failure.message).toContain("chat_reply");
+          }
+          expect((yield* storedReplies()).find((m) => m.id === fileReplyId)?.text).toBe(status);
 
-          // Reusing the same clientRequestId with the updated `after` succeeds.
           const revisedReply = yield* callTool(
             "chat_reply",
             {
               after: longFollowUpReceipt,
-              text: "Rewritten reply addressing FINAL_MARKER",
+              text: status.replace("20 minutes", "30 minutes"),
               clientRequestId: "reply-after-conflict",
             },
             chatScope,
           );
           expect(revisedReply.isError).not.toBe(true);
+
+          const corrected = yield* callTool(
+            "chat_reply_edit",
+            { text: "Rewritten reply addressing FINAL_MARKER" },
+            chatScope,
+          );
+          expect(corrected.structuredContent).toMatchObject({
+            ok: true,
+            id: (revisedReply.structuredContent as { id: MessageId }).id,
+          });
 
           // Receipt id is never persisted into stored messages or turn items.
           const finalRecords = yield* projections.getThreadRecords(chatThreadId, [
@@ -1012,12 +1021,13 @@ it.effect(
           assert.isBelow(chatToolsSchemaBytes, 8_000);
 
           // Forked child thread does not edit inherited parent replies or block reposting parent text.
+          const completedAt = DateTime.makeUnsafe("2026-12-03T00:05:00.000Z");
           yield* projections.apply({
             id: EventId.make("evt:chat-1-completed-for-fork"),
             type: "run.updated",
             threadId: chatThreadId,
             runId: chatRunId,
-            occurredAt: fillerTime,
+            occurredAt: completedAt,
             payload: {
               id: chatRunId,
               threadId: chatThreadId,
@@ -1031,7 +1041,7 @@ it.effect(
               status: "completed",
               requestedAt: now,
               startedAt: now,
-              completedAt: fillerTime,
+              completedAt,
               checkpointId: null,
               contextHandoffId: null,
             },
