@@ -116,9 +116,24 @@ function makeFakeThreads(
   };
 }
 
-const makeReactorTestLayer = (baseDir: string, threadsLayer: FakeThreadsHarness["layer"]) => {
+const makeReactorTestLayer = (
+  baseDir: string,
+  threadsLayer: FakeThreadsHarness["layer"],
+  reads: Array<string> = [],
+) => {
   const configLayer = ServerConfig.layerTest(baseDir, baseDir);
   const serviceLayer = backgroundJobServiceLayer.pipe(
+    Layer.updateService(FileSystem.FileSystem, (fs) => ({
+      ...fs,
+      readDirectory: (path, options) => {
+        reads.push(path);
+        return fs.readDirectory(path, options);
+      },
+      readFileString: (path, options) => {
+        reads.push(path);
+        return fs.readFileString(path, options);
+      },
+    })),
     Layer.provideMerge(configLayer),
     Layer.provide(Layer.succeed(AgentScope, AgentScope.defaultValue())),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -163,6 +178,7 @@ it.effect("wakes the thread with exit code, log path, and tail once, then marks 
   withTempDir((dir) =>
     Effect.gen(function* () {
       const threadId = ThreadId.make("thread-wake-1");
+      const reads: Array<string> = [];
       const threads = makeFakeThreads(new Map([[threadId, makeThreadShell(threadId)]]));
 
       yield* Effect.gen(function* () {
@@ -182,8 +198,10 @@ it.effect("wakes the thread with exit code, log path, and tail once, then marks 
         const reactor = yield* BackgroundJobReactor;
         const service = yield* BackgroundJobService;
         yield* reactor.sweep;
-        // Second sweep must be idempotent.
+        expect(reads).toContain(paths.recordPath);
+        reads.length = 0;
         yield* reactor.sweep;
+        expect(reads).toEqual([]);
 
         expect(threads.dispatched).toHaveLength(1);
         const wake = threads.dispatched[0]!;
@@ -206,7 +224,7 @@ it.effect("wakes the thread with exit code, log path, and tail once, then marks 
         const jobs = yield* service.list(threadId);
         expect(jobs[0]!.delivered).toBe(true);
         expect(jobs[0]!.exitCode).toBe(0);
-      }).pipe(Effect.provide(makeReactorTestLayer(dir, threads.layer)));
+      }).pipe(Effect.provide(makeReactorTestLayer(dir, threads.layer, reads)));
 
       // A restarted reactor reading the same stateDir must not re-deliver.
       yield* Effect.gen(function* () {
