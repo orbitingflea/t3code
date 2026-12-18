@@ -1241,7 +1241,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       };
       const runner = yield* ClaudeAdapter.ClaudeAgentSdkQueryRunner;
       const session = yield* runner.open({
-        unifiedBash: true,
+        shellPolicy: "t3",
         threadId: ThreadId.make("thread-claude-mcp-channel"),
         providerSessionId: ProviderSessionId.make("provider-session-claude-mcp-channel"),
         options: {
