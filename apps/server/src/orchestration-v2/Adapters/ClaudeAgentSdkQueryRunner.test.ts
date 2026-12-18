@@ -187,12 +187,17 @@ it.effect("resumes a session whose history exceeds the status-probe output limit
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+const connectedT3Bash = async () => [
+  { name: "t3-code", status: "connected", tools: [{ name: "bash" }] },
+];
+
 it.effect(
   "reopens a stalled MCP registration with every server before delivering the resumed prompt",
   () =>
     Effect.gen(function* () {
       const input = {
         ...resumedMcpQueryInput,
+        shellPolicy: "t3",
         options: {
           ...resumedMcpQueryInput.options,
           mcpServers: {
@@ -233,6 +238,7 @@ it.effect(
               prompts.push(prompt);
               return {
                 initializationResult: async () => ({}),
+                mcpServerStatus: connectedT3Bash,
                 setMcpServers: prompts.length === 1 ? firstRegistration : secondRegistration,
                 close: () => {
                   if (prompts.length === 1) firstCloseCalls += 1;
@@ -263,6 +269,7 @@ it.effect(
       for (const call of queryCalls) {
         assert.equal(call.options?.resume, FORK_SESSION_ID);
         assert.isUndefined(call.options?.mcpServers);
+        assert.include(call.options?.disallowedTools ?? [], "Bash");
       }
       assert.deepEqual(secondRegistrationCalls, [input.options.mcpServers]);
       assert.isUndefined(session.unavailableMcpServers);
@@ -280,10 +287,11 @@ it.effect(
     }),
 );
 
-it.effect("drops the user's MCP servers when registration stalls on the retry too", () =>
+it.effect("keeps T3 Bash when registration stalls twice with user servers", () =>
   Effect.gen(function* () {
     const input = {
       ...resumedMcpQueryInput,
+      shellPolicy: "t3",
       options: {
         ...resumedMcpQueryInput.options,
         mcpServers: {
@@ -292,7 +300,6 @@ it.effect("drops the user's MCP servers when registration stalls on the retry to
         },
       },
     } satisfies ClaudeAgentSdkQueryOpenInput;
-    const stalled = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
     const registrations: Array<Record<string, ClaudeSdk.McpServerConfig>> = [];
     const runner = yield* ClaudeAgentSdkQueryRunner.pipe(
       Effect.provide(
@@ -301,12 +308,12 @@ it.effect("drops the user's MCP servers when registration stalls on the retry to
             const attempt = registrations.length;
             return {
               initializationResult: async () => ({}),
+              mcpServerStatus: connectedT3Bash,
               setMcpServers: (servers: Record<string, ClaudeSdk.McpServerConfig>) => {
                 registrations.push(servers);
                 if (attempt === 2) {
                   return Promise.resolve({ added: ["t3-code"], removed: [], errors: {} });
                 }
-                stalled[attempt]!.resolve();
                 return new Promise<ClaudeSdk.McpSetServersResult>(() => {});
               },
               close: () => {},
@@ -317,10 +324,7 @@ it.effect("drops the user's MCP servers when registration stalls on the retry to
       ),
     );
     const opening = yield* runner.open(input).pipe(Effect.forkChild);
-    for (const attempt of stalled) {
-      yield* Effect.promise(() => attempt.promise);
-      yield* TestClock.adjust("90 seconds");
-    }
+    yield* TestClock.adjust("180 seconds");
     const session = yield* Fiber.join(opening);
     yield* Effect.addFinalizer(() => session.close.pipe(Effect.orDie));
 

@@ -1182,7 +1182,20 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect.each([false, true])("restores native tools if T3 fails (%s)", (offline) =>
+  it.effect("omits native background registration instructions for T3 Bash", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* (yield* McpProviderSessions.McpProviderSessions).set(
+        makeMcpSession(h.threadId, { capabilities: new Set(["bash"]) }),
+      );
+      yield* h.startTurn("run a command");
+      const prompt = encodeJsonString(h.claude.latestOptions()?.systemPrompt);
+      assert.include(prompt, "with `delegate_task`");
+      assert.notInclude(prompt, "t3_background_wait");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each(["up", "down", "empty"])("requires T3 Bash (%s)", (state) =>
     Effect.gen(function* () {
       const spawns: Array<SpawnOptions> = [];
       const controlRequests: Array<object> = [];
@@ -1209,20 +1222,27 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
             pending = pending.slice(end + 1);
             if (frame.type !== "control_request") continue;
             controlRequests.push(frame.request);
-            const setServers = frame.request.subtype === "mcp_set_servers";
+            const tools = state === "empty" ? [] : [{ name: "bash" }];
+            const replies: Record<string, object> = {
+              mcp_set_servers: {
+                added: ["t3-code"],
+                removed: [],
+                errors: state === "down" ? { "t3-code": "offline" } : {},
+              },
+              mcp_status: {
+                mcpServers: [
+                  { name: "t3-code", status: "connected", tools },
+                  { name: "other", status: "connected", tools: [{ name: "bash" }] },
+                ],
+              },
+            };
             stdout.write(
               `${JSON.stringify({
                 type: "control_response",
                 response: {
                   subtype: "success",
                   request_id: frame.request_id,
-                  response: setServers
-                    ? {
-                        added: [],
-                        removed: [],
-                        errors: offline ? { "t3-code": "offline" } : {},
-                      }
-                    : {},
+                  response: replies[frame.request.subtype] ?? {},
                 },
               })}\n`,
             );
@@ -1240,12 +1260,13 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
         headers: { Authorization: "Bearer dummy-mcp-credential" },
       };
       const runner = yield* ClaudeAdapter.ClaudeAgentSdkQueryRunner;
-      const session = yield* runner.open({
+      const open = runner.open({
         shellPolicy: "t3",
         threadId: ThreadId.make("thread-claude-mcp-channel"),
         providerSessionId: ProviderSessionId.make("provider-session-claude-mcp-channel"),
         options: {
           ...ClaudeAdapter.makeClaudeQueryOptions({
+            shellPolicy: "t3",
             modelSelection: CLAUDE_TEST_MODEL_SELECTION,
             nativeThreadId: "native-thread-claude-mcp-channel",
             title: "Existing T3 title",
@@ -1258,7 +1279,16 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
           spawnClaudeCodeProcess: spawn,
         },
       });
-      yield* session.close;
+      if (state !== "up") {
+        const error = yield* Effect.flip(open);
+        assert.equal(
+          makeProviderFailure({ cause: error, class: "provider_error" }).message,
+          "T3 Bash is unavailable. No command started.",
+        );
+      } else {
+        const session = yield* open;
+        yield* session.close;
+      }
       assert.deepInclude(controlRequests, {
         subtype: "mcp_set_servers",
         servers: { "t3-code": t3McpServer },
@@ -1267,12 +1297,11 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
         controlRequests.find((r) => Reflect.get(r, "subtype") === "initialize"),
         { title: "Existing T3 title" },
       );
-      assert.lengthOf(spawns, offline ? 2 : 1);
+      assert.lengthOf(spawns, 1);
       assert.notInclude(encodeJsonString(spawns[0]?.args), "mcp__t3-code__bash");
-      if (offline) assert.include(encodeJsonString(spawns[1]?.args), "mcp__t3-code__bash");
+      assert.include(encodeJsonString(spawns[0]?.args), "mcp__t3-code__t3_background_wait");
       for (const name of ["Bash", "Monitor", "PowerShell"]) {
         assert.include(encodeJsonString(spawns[0]?.args), name);
-        if (offline) assert.notInclude(encodeJsonString(spawns[1]?.args), name);
       }
       const spawned = encodeJsonString(spawns);
       assert.notInclude(spawned, "--title");

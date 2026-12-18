@@ -1,3 +1,4 @@
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as Path from "effect/Path";
 import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
 import { ServerConfig } from "../../config.ts";
@@ -1595,9 +1596,9 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect.each([true, false])(
-    "switches Codex shells with the turn mode and direct Bash availability (%s)",
-    (available) =>
+  it.effect.each(["online", "offline", "disconnected"] as const)(
+    "requires T3 Bash at start and after switching out of plan mode (%s)",
+    (state) =>
       Effect.gen(function* () {
         const scenario = "codex-bash";
         yield* (yield* McpProviderSessions.McpProviderSessions).set({
@@ -1610,7 +1611,9 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           browserToolsAvailable: false,
           capabilities: new Set(["bash"]),
         });
-        const { controller, thread } = yield* openCodexHarness({
+        let available = state !== "offline";
+        const { controller, harness } = yield* openCodexHarness({
+          ensureThread: false,
           scenario,
           client: {
             onRequest: (method, _params, _ctrl, fallback) =>
@@ -1630,13 +1633,40 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
                 : fallback(),
           },
         });
-        assert.equal(
-          controller.requests().filter(({ method }) => method === "thread/start").length,
-          available ? 1 : 2,
-        );
-        assert.isFalse(controller.requests().some(({ method }) => method === "thread/resume"));
+        const ensure = harness.ensureThread({
+          threadId: harness.defaultThreadId,
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        });
+        const assertUnavailable = (cause: unknown) => {
+          assert.equal(
+            makeProviderFailure({ cause, class: "provider_error" }).message,
+            "T3 Bash is unavailable. No command started.",
+          );
+        };
+        if (state === "offline") {
+          assertUnavailable(yield* Effect.flip(ensure));
+          assert.deepEqual(
+            controller
+              .requests()
+              .map(({ method }) => method)
+              .filter((name) => name.startsWith("thread/") || name === "turn/start"),
+            ["thread/start", "thread/unsubscribe"],
+          );
+          return;
+        }
+        const thread = yield* ensure;
         yield* thread.turn("command");
         yield* thread.turn("plan", { runtimePolicy: { interactionMode: "plan" } });
+        if (state === "disconnected") {
+          available = false;
+          assertUnavailable(yield* Effect.flip(thread.startTurn("unavailable")));
+          assert.lengthOf(
+            controller.requests().filter(({ method }) => method === "turn/start"),
+            2,
+          );
+          available = true;
+        }
         yield* thread.turn("command again");
         const launches = controller
           .requests()
@@ -1650,10 +1680,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
             );
             return config["features.shell_tool"];
           });
-        assert.deepEqual(
-          launches,
-          available ? [false, undefined, false] : [false, undefined, false, undefined],
-        );
+        assert.deepEqual(launches, [false, undefined, false]);
         assert.equal(
           controller.requests().filter(({ method }) => method === "thread/unsubscribe").length,
           launches.length - 1,
