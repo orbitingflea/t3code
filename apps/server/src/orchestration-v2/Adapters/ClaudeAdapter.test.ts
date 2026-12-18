@@ -1195,7 +1195,8 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect.each(["up", "down", "empty"])("requires T3 Bash (%s)", (state) =>
+  const bashStates = ["up", "down", "empty", "mcp_set_servers", "mcp_status"];
+  it.effect.each(bashStates)("requires T3 Bash (%s)", (state) =>
     Effect.gen(function* () {
       const spawns: Array<SpawnOptions> = [];
       const controlRequests: Array<object> = [];
@@ -1222,6 +1223,12 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
             pending = pending.slice(end + 1);
             if (frame.type !== "control_request") continue;
             controlRequests.push(frame.request);
+            if (frame.request.subtype === state) {
+              child.exitCode = 1;
+              child.emit("exit", 1, null);
+              stdout.end();
+              return;
+            }
             const tools = state === "empty" ? [] : [{ name: "bash" }];
             const replies: Record<string, object> = {
               mcp_set_servers: {
@@ -1279,7 +1286,14 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
           spawnClaudeCodeProcess: spawn,
         },
       });
-      if (state !== "up") {
+      if (state === "mcp_set_servers" || state === "mcp_status") {
+        const session = yield* open;
+        const error = yield* Effect.flip(Stream.runDrain(session.messages));
+        assert.include(
+          makeProviderFailure({ cause: error, class: "transport_error" }).message,
+          "Claude Code process exited with code 1",
+        );
+      } else if (state !== "up") {
         const error = yield* Effect.flip(open);
         assert.equal(
           makeProviderFailure({ cause: error, class: "provider_error" }).message,

@@ -8957,8 +8957,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 while: (server) => server?.runtimeStatus === "starting",
                 schedule: Schedule.spaced("100 millis"),
               }),
-              Effect.map((server) =>
-                Object.values(server?.tools ?? {}).some((tool) => tool.name === "bash"),
+              Effect.map(
+                (server) =>
+                  server?.runtimeStatus === "connected" &&
+                  Object.values(server.tools).some((tool) => tool.name === "bash"),
               ),
               Effect.timeout(CODEX_THREAD_CONFIG.mcp_optional_startup_grace_ms),
               Effect.orElseSucceed(() => false),

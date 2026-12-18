@@ -715,7 +715,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
   );
 
   // What Claude Code writes when the session store behind --resume is gone.
-  it.effect("names a resumed conversation Claude Code cannot find", () =>
+  it.effect.each([false, true])("reports a missing conversation (T3 Bash: %s)", (t3) =>
     Effect.gen(function* () {
       const missing = "No conversation found with session ID: native-session-fake-cli";
       const result = JSON.stringify({
@@ -739,7 +739,12 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => NodeFS.rmSync(NodePath.dirname(cli), { recursive: true, force: true })),
       );
-      const session = yield* openFakeCli(cli);
+      const runner = yield* ClaudeAgentSdkQueryRunner;
+      const session = yield* runner.open({
+        ...resumedMcpQueryInput,
+        shellPolicy: t3 ? "t3" : "native",
+        options: { ...resumedMcpQueryInput.options, pathToClaudeCodeExecutable: cli },
+      });
       const exit = yield* Stream.runDrain(session.messages).pipe(Effect.exit);
       assert.isTrue(Exit.isFailure(exit));
       if (Exit.isFailure(exit)) {
