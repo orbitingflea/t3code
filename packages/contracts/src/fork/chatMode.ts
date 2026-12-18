@@ -50,11 +50,10 @@ export function chatReplyTurnItemIdForMessageId(messageId: MessageId): TurnItemI
 }
 
 export function assistantMessageDisplayTime(message: {
-  readonly createdAt: string;
   readonly updatedAt: string;
   readonly editedAt?: string | undefined;
 }): string {
-  return message.editedAt === undefined ? message.updatedAt : message.createdAt;
+  return message.editedAt ?? message.updatedAt;
 }
 
 export const ChatThreadCreateFields = {
