@@ -8,9 +8,19 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
+
+export class T3BashUnavailableError extends Schema.TaggedError<T3BashUnavailableError>()(
+  "T3BashUnavailableError",
+  {},
+) {
+  override get message(): string {
+    return "T3 Bash is unavailable. No command started.";
+  }
+}
 
 export const BASH_PROVIDERS = {
   claudeAgent: { disallowedTools: ["Bash", "PowerShell", "Monitor"] },

@@ -272,7 +272,11 @@ import {
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   t3OrchestrationInstructions,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
-import { BASH_PROVIDERS, usesBash } from "../../fork/backgroundJobs/BashAccess.ts";
+import {
+  BASH_PROVIDERS,
+  T3BashUnavailableError,
+  usesBash,
+} from "../../fork/backgroundJobs/BashAccess.ts";
 import { DELEGATE_ONLY_PROVIDERS } from "@t3tools/provider-core/server/fork/nativeSubagents";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import {
@@ -1091,7 +1095,7 @@ class ClaudeMcpRegistrationTimeoutError extends Schema.TaggedError<ClaudeMcpRegi
   override get message(): string {
     return this.phase === "initialize"
       ? "Claude timed out while starting up. Retry the turn; if it keeps failing, check Claude and the server logs."
-      : "Claude timed out while registering its MCP tools. Retry the turn; if it keeps failing, check Claude and the server logs.";
+      : "Claude timed out while registering its MCP tools. No command started. Retry the turn.";
   }
 }
 
@@ -1326,6 +1330,39 @@ function findClaudeMcpTool(
     ? undefined
     : match;
 }
+
+const registerClaudeMcpServers = Effect.fnUntraced(function* (
+  query: ClaudeQuery,
+  servers: NonNullable<ClaudeQueryOptions["mcpServers"]>,
+  input: ClaudeAgentSdkQueryOpenInput,
+) {
+  // Errors and mcp_status can echo headers. Log only server names.
+  const failed = yield* Effect.tryPromise({
+    try: () => query.setMcpServers(servers),
+    catch: (cause) => queryRunnerError(cause, "setMcpServers"),
+  }).pipe(
+    Effect.map(({ errors }) => Object.keys(errors)),
+    Effect.orElseSucceed(() => Object.keys(servers)),
+  );
+  if (failed.length > 0) {
+    yield* Effect.logWarning("orchestration-v2.claude-mcp-servers-unavailable", {
+      threadId: input.threadId,
+      servers: failed,
+    });
+  }
+  if (input.shellPolicy !== "t3") return;
+  if (failed.includes(CLAUDE_T3_MCP_SERVER)) {
+    return yield* queryRunnerError(new T3BashUnavailableError(), "setMcpServers");
+  }
+  const unavailable = () => queryRunnerError(new T3BashUnavailableError(), "mcpServerStatus");
+  const statuses = yield* Effect.tryPromise({
+    try: () => query.mcpServerStatus(),
+    catch: unavailable,
+  });
+  if (findClaudeMcpTool(statuses, CLAUDE_T3_BASH_TOOL)?.server !== CLAUDE_T3_MCP_SERVER) {
+    return yield* unavailable();
+  }
+});
 
 // Only this adapter writes app references. Claude's normalised tool names cannot tie one in raw MCP output to its server.
 function withoutForgedMcpApp(output: ClaudeNativeToolOutput): ClaudeNativeToolOutput {
@@ -2231,13 +2268,7 @@ export const makeLayerQueryRunner = (
                     );
                     const onStartupPhase = input.onStartupPhase ?? (() => Effect.void);
                     yield* onStartupPhase("mcp");
-                    // Errors and mcp_status can echo headers; log only server names.
-                    const failed = yield* Effect.tryPromise({
-                      try: () => queryRuntime.setMcpServers(mcpServers),
-                      catch: (cause) => queryRunnerError(cause, "setMcpServers"),
-                    }).pipe(
-                      Effect.map((result) => Object.keys(result.errors)),
-                      Effect.orElseSucceed(() => Object.keys(mcpServers)),
+                    yield* registerClaudeMcpServers(queryRuntime, mcpServers, input).pipe(
                       Effect.timeoutOrElse({
                         duration: CLAUDE_MCP_REGISTRATION_TIMEOUT,
                         orElse: timedOut("setMcpServers"),
@@ -2245,18 +2276,6 @@ export const makeLayerQueryRunner = (
                       // A timed-out registration reopens the CLI, which boots before it registers again.
                       Effect.ensuring(Effect.suspend(() => onStartupPhase(undefined))),
                     );
-                    if (failed.length > 0) {
-                      yield* Effect.logWarning("orchestration-v2.claude-mcp-servers-unavailable", {
-                        threadId: input.threadId,
-                        servers: failed,
-                      });
-                      if (input.shellPolicy === "t3" && failed.includes(CLAUDE_T3_MCP_SERVER)) {
-                        return yield* queryRunnerError(
-                          new Error("T3 Bash unavailable"),
-                          "setMcpServers",
-                        );
-                      }
-                    }
                   }
                   yield* logProtocolEvent({
                     direction: "outgoing",
@@ -2658,20 +2677,6 @@ export const makeLayerQueryRunner = (
                   ),
                 ),
             ),
-            // Tool exclusions are fixed at spawn. Restore the native shell before sending a prompt.
-            Effect.catchIf(
-              (error) => input.shellPolicy === "t3" && error.method === "setMcpServers",
-              (error) => {
-                const { mcpServers: _servers, ...options } = input.options;
-                return reopen({
-                  ...input,
-                  shellPolicy: "native",
-                  options: isClaudeMcpRegistrationTimeoutError(error.cause)
-                    ? options
-                    : input.options,
-                });
-              },
-            ),
           );
         }),
         forkSession: Effect.fn("ClaudeAgentSdkQueryRunner.forkSession")(function* (
@@ -2975,6 +2980,7 @@ const subagentInstructions =
     });
 
 export function makeClaudeQueryOptions(input: {
+  readonly shellPolicy?: ClaudeShellPolicy;
   readonly modelSelection: ModelSelection;
   readonly modelCatalog?: ClaudeModelCatalog;
   readonly nativeThreadId: string;
@@ -3182,7 +3188,7 @@ export function makeClaudeQueryOptions(input: {
           (input.mcpServers?.[CLAUDE_T3_MCP_SERVER] === undefined
             ? ""
             : t3OrchestrationInstructions(CLAUDE_PROVIDER) +
-              CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
+              (input.shellPolicy === "t3" ? "" : CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS) +
               (input.chatMode === true || input.delegated === true
                 ? ""
                 : CLAUDE_SEND_TO_USER_INSTRUCTIONS) +
@@ -3345,10 +3351,14 @@ export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
 
 // The name this adapter registers T3's MCP server under, and so the one Claude gives for it.
 const CLAUDE_T3_MCP_SERVER = "t3-code";
+const CLAUDE_T3_BASH_TOOL = `mcp__${CLAUDE_T3_MCP_SERVER}__bash`;
 const CLAUDE_SHELL_EXCLUSIONS = {
   unchanged: [],
-  native: [`mcp__${CLAUDE_T3_MCP_SERVER}__bash`],
-  t3: BASH_PROVIDERS.claudeAgent.disallowedTools,
+  native: [CLAUDE_T3_BASH_TOOL],
+  t3: [
+    ...BASH_PROVIDERS.claudeAgent.disallowedTools,
+    `mcp__${CLAUDE_T3_MCP_SERVER}__t3_background_wait`,
+  ],
 } as const;
 
 // request_secret can wait an hour; exceed Claude's default 60 s timeout.
@@ -15865,6 +15875,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             mcpOverrides.sdkSettings,
           );
           const queryOptions = makeClaudeQueryOptions({
+            shellPolicy,
             agentFeedback: turnInput.agentFeedback ?? "off",
             modelSelection: turnInput.modelSelection,
             modelCatalog: catalog,

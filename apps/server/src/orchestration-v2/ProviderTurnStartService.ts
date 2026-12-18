@@ -301,12 +301,13 @@ const isProviderAdapterOpenSessionError = Schema.is(
 );
 
 /**
- * Claude refuses these before it reads the prompt: replacing a process running background work,
+ * Providers refuse these before reading the prompt: replacing a process running background work,
  * launch arguments whose appended system prompt or settings cannot be read, or MCP registration
  * that never answers while the query opens. A query that ends before the turn attaches (such as a
  * rejected resume point) never received the prompt either.
  */
 const PROMPT_REFUSAL_TAGS = [
+  "T3BashUnavailableError",
   "ClaudeBackgroundWorkBlocksQueryReplacementError",
   "ClaudeAppendSystemPromptFileError",
   "ClaudeAppendSystemPromptMissingValueError",
