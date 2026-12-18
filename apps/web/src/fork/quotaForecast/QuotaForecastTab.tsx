@@ -1,10 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { QuotaForecastProvider } from "@t3tools/contracts";
 import { collectLimitAccounts } from "@t3tools/shared/usageLimits";
+import { ArrowRightLeftIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState } from "react";
 
 import { ProviderInstanceIcon } from "../../components/chat/ProviderInstanceIcon";
-import { InlineButton } from "../../components/ui/button";
+import { Button } from "../../components/ui/button";
 import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
@@ -15,14 +16,17 @@ import {
   discoverAntigravityFamilies,
   extractLiveForecastAccounts,
   FIVE_HOUR_DURATION_MS,
+  FIVE_HOUR_HORIZON,
   FORECAST_PROVIDERS,
   formatRelativeDuration,
   HORIZON_OPTIONS,
   mergeHistoryPoints,
   SEVEN_DAY_DURATION_MS,
-  type ForecastWindowKind,
+  SEVEN_DAY_HORIZON,
 } from "./quotaForecastMath";
 import { useQuotaForecastHistory } from "./quotaForecastState";
+
+export const FORECAST_TAB = { value: "forecast", label: "Forecast" } as const;
 
 export interface QuotaForecastTabHandle {
   readonly active: boolean;
@@ -58,20 +62,6 @@ export function useQuotaForecastTab(): QuotaForecastTabHandle {
   };
 }
 
-export function QuotaForecastNavButton({ tab }: { readonly tab: QuotaForecastTabHandle }) {
-  return (
-    <InlineButton
-      tone={tab.active ? "picker" : "muted"}
-      aria-current={tab.active ? "page" : undefined}
-      title="Forecast"
-      onClick={tab.open}
-      touchTarget="padded"
-    >
-      <span className={cn(tab.active && "underline underline-offset-4")}>Forecast</span>
-    </InlineButton>
-  );
-}
-
 export function QuotaForecastTab({
   now: refreshedAt,
   tab,
@@ -83,8 +73,7 @@ export function QuotaForecastTab({
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
 
   const [selectedProvider, setSelectedProvider] = useState<QuotaForecastProvider | null>(null);
-  const [windowKind, setWindowKind] = useState<ForecastWindowKind>("fiveHour");
-  const [horizonId, setHorizonId] = useState<"6h" | "24h" | "1d" | "3d" | "7d">("6h");
+  const [activeHorizon, setActiveHorizon] = useState(SEVEN_DAY_HORIZON);
   const [selectedFamily, setSelectedFamily] = useState<string | null>(null);
 
   const allLimitAccounts = collectLimitAccounts(presentations);
@@ -96,8 +85,10 @@ export function QuotaForecastTab({
   const providerMeta =
     FORECAST_PROVIDERS.find((item) => item.id === provider) ?? FORECAST_PROVIDERS[0]!;
 
-  const windowHorizons = HORIZON_OPTIONS[windowKind];
-  const activeHorizon = windowHorizons.find((item) => item.id === horizonId) ?? windowHorizons[0]!;
+  const { windowKind } = activeHorizon;
+  const weekly = windowKind === "sevenDay";
+  const windowDurationMs = weekly ? SEVEN_DAY_DURATION_MS : FIVE_HOUR_DURATION_MS;
+  const windowHorizons = HORIZON_OPTIONS.filter((item) => item.windowKind === windowKind);
 
   // Pick the first connected environment that has a pool source, else the first connected environment.
   let queryEnvId = null;
@@ -150,7 +141,7 @@ export function QuotaForecastTab({
     nowMs,
     lookbackMs: activeHorizon.lookbackMs,
     horizonMs: activeHorizon.horizonMs,
-    windowDurationMs: windowKind === "fiveHour" ? FIVE_HOUR_DURATION_MS : SEVEN_DAY_DURATION_MS,
+    windowDurationMs,
     liveAccounts,
     historyPoints: mergedHistory,
     provider,
@@ -195,20 +186,15 @@ export function QuotaForecastTab({
           ))}
         </ToggleGroup>
 
-        <ToggleGroup
-          aria-label="Quota window"
-          variant="segmented"
-          value={[windowKind]}
-          onValueChange={(next) => {
-            const val = next[0] as ForecastWindowKind | undefined;
-            if (!val) return;
-            setWindowKind(val);
-            setHorizonId(HORIZON_OPTIONS[val][0]!.id);
-          }}
+        <Button
+          size="compact"
+          variant="outline"
+          title={weekly ? "Switch to 5 hours" : "Switch to weekly"}
+          onClick={() => setActiveHorizon(weekly ? FIVE_HOUR_HORIZON : SEVEN_DAY_HORIZON)}
         >
-          <Toggle value="fiveHour">5-hour</Toggle>
-          <Toggle value="sevenDay">7-day</Toggle>
-        </ToggleGroup>
+          {weekly ? "weekly" : "5 hours"}
+          <ArrowRightLeftIcon aria-hidden="true" />
+        </Button>
 
         {provider === "agy" && agyFamilies.length > 1 && activeFamily ? (
           <ToggleGroup
@@ -232,14 +218,14 @@ export function QuotaForecastTab({
           <ToggleGroup
             aria-label="Forecast horizon"
             variant="segmented"
-            value={[activeHorizon.id]}
+            value={[activeHorizon.label]}
             onValueChange={(next) => {
-              const val = next[0] as "6h" | "24h" | "1d" | "3d" | "7d" | undefined;
-              if (val) setHorizonId(val);
+              const selected = windowHorizons.find((item) => item.label === next[0]);
+              if (selected) setActiveHorizon(selected);
             }}
           >
             {windowHorizons.map((opt) => (
-              <Toggle key={opt.id} value={opt.id}>
+              <Toggle key={opt.label} value={opt.label}>
                 {opt.label}
               </Toggle>
             ))}
@@ -249,7 +235,7 @@ export function QuotaForecastTab({
 
       {series.accountCount === 0 ? (
         <p className="py-8 text-sm text-muted-foreground">
-          No {providerMeta.label} {windowKind === "fiveHour" ? "5-hour" : "7-day"} quota accounts
+          No {providerMeta.label} {windowKind === "fiveHour" ? "5-hour" : "weekly"} quota accounts
           reported yet.
         </p>
       ) : (

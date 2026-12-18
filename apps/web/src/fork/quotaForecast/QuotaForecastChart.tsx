@@ -89,6 +89,8 @@ function computeXTicks(
     12 * 3_600_000,
     24 * 3_600_000,
     48 * 3_600_000,
+    4 * 24 * 3_600_000,
+    7 * 24 * 3_600_000,
   ];
   let step = candidates[candidates.length - 1]!;
   for (const candidate of candidates) {
@@ -97,17 +99,16 @@ function computeXTicks(
       break;
     }
   }
+  const edgeGapMs = (64 / plotWidth) * spanMs;
   const ticks: number[] = [];
+  if (nowMs - startMs >= edgeGapMs) ticks.push(startMs);
   const firstOffset = Math.ceil((startMs - nowMs) / step);
   const lastOffset = Math.floor((endMs - nowMs) / step);
   for (let k = firstOffset; k <= lastOffset; k += 1) {
     const ts = nowMs + k * step;
-    if (ts >= startMs && ts <= endMs) ticks.push(ts);
+    if (k === 0 || (ts - startMs >= edgeGapMs && endMs - ts >= edgeGapMs)) ticks.push(ts);
   }
-  if (!ticks.some((ts) => Math.abs(ts - nowMs) < step * 0.25)) {
-    ticks.push(nowMs);
-    ticks.sort((a, b) => a - b);
-  }
+  ticks.push(endMs);
   return ticks;
 }
 
