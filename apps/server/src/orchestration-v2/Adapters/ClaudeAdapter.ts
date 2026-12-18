@@ -2269,6 +2269,10 @@ export const makeLayerQueryRunner = (
                     const onStartupPhase = input.onStartupPhase ?? (() => Effect.void);
                     yield* onStartupPhase("mcp");
                     yield* registerClaudeMcpServers(queryRuntime, mcpServers, input).pipe(
+                      Effect.catchIf(
+                        () => processExited,
+                        () => Effect.void,
+                      ),
                       Effect.timeoutOrElse({
                         duration: CLAUDE_MCP_REGISTRATION_TIMEOUT,
                         orElse: timedOut("setMcpServers"),

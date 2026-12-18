@@ -1596,7 +1596,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect.each(["online", "offline", "disconnected"] as const)(
+  it.effect.each(["online", "offline", "missing", "disconnected"] as const)(
     "requires T3 Bash at start and after switching out of plan mode (%s)",
     (state) =>
       Effect.gen(function* () {
@@ -1624,7 +1624,8 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
                         name: "t3-code-direct",
                         authStatus: "unsupported",
                         runtimeStatus: available ? "connected" : "failed",
-                        tools: available ? { bash: { name: "bash", inputSchema: {} } } : {},
+                        tools:
+                          state === "missing" ? {} : { bash: { name: "bash", inputSchema: {} } },
                         resources: [],
                         resourceTemplates: [],
                       },
@@ -1644,7 +1645,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
             "T3 Bash is unavailable. No command started.",
           );
         };
-        if (state === "offline") {
+        if (state === "offline" || state === "missing") {
           assertUnavailable(yield* Effect.flip(ensure));
           assert.deepEqual(
             controller
