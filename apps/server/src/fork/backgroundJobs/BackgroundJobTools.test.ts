@@ -384,18 +384,21 @@ it.live("checks the resolved job and caller before launch and requires an explic
           interactionMode: "default",
           subagent: false,
         });
-        const trial = { ...scope, bashTrial: true };
+        const unified = {
+          ...scope,
+          capabilities: new Set([...scope.capabilities, "bash" as const]),
+        };
         expect(Result.isFailure(yield* Effect.result(callTool(scope, "bash", { command })))).toBe(
           true,
         );
         expect(
           Result.isFailure(
-            yield* Effect.result(callTool(trial, "t3_background_job_start", { command })),
+            yield* Effect.result(callTool(unified, "t3_background_job_start", { command })),
           ),
         ).toBe(true);
-        yield* writeHook(`echo '{"decision":"deny","reason":"trial refusal"}'`);
-        const denied = yield* callTool(trial, "bash", { command, wait: 0 });
-        expect(denied.raw).toContain("trial refusal");
+        yield* writeHook(`echo '{"decision":"deny","reason":"unified refusal"}'`);
+        const denied = yield* callTool(unified, "bash", { command, wait: 0 });
+        expect(denied.raw).toContain("unified refusal");
         expect(
           yield* decodeUnknownJson(yield* fs.readFileString(path.join(dir, "request.json"))),
         ).toMatchObject({

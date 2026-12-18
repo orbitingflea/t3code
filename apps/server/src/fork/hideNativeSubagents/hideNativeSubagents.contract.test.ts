@@ -1,3 +1,4 @@
+import { BASH_PROVIDERS } from "../backgroundJobs/BashAccess.ts";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -131,7 +132,7 @@ const modelRequests = (
     Effect.provide(Layer.mergeAll(NodeHttpServer.layerTest, NodeServices.layer)),
   );
 
-const claudeToolNames = (hidden: boolean) =>
+const claudeToolNames = (hidden: boolean, bash = false) =>
   modelRequests(CLAUDE_REPLY, ({ folder, apiUrl }) =>
     Effect.succeed(
       ChildProcess.make(
@@ -143,7 +144,7 @@ const claudeToolNames = (hidden: boolean) =>
           "claude-haiku-4-5-20251001",
           ...(hidden
             ? [
-                `--disallowedTools=${DELEGATE_ONLY_PROVIDERS.claudeAgent.hide.disallowedTools.join(",")}`,
+                `--disallowedTools=${[...DELEGATE_ONLY_PROVIDERS.claudeAgent.hide.disallowedTools, ...(bash ? BASH_PROVIDERS.claudeAgent.disallowedTools : [])].join(",")}`,
               ]
             : []),
         ],
@@ -180,6 +181,11 @@ it.live("the Claude CLI offers its subagent tools until T3 Code hides them", (ct
     expect(yield* claudeToolNames(false)).toContain("Agent");
     const hidden = yield* claudeToolNames(true);
     expect(hidden).toContain("Bash");
+    const withT3Bash = yield* claudeToolNames(true, true);
+    expect(withT3Bash).toContain("Read");
+    for (const tool of BASH_PROVIDERS.claudeAgent.disallowedTools) {
+      expect(withT3Bash).not.toContain(tool);
+    }
     for (const tool of DELEGATE_ONLY_PROVIDERS.claudeAgent.hide.disallowedTools) {
       expect(hidden).not.toContain(tool);
     }
@@ -187,7 +193,10 @@ it.live("the Claude CLI offers its subagent tools until T3 Code hides them", (ct
 );
 
 const CODEX_SUBAGENT_TOOLS = /spawn_agent|multi_agent_v1/;
-const codexRequests = (hidden: boolean) =>
+// Code Mode still mentions exec_command in an example after removing its declaration.
+const CODEX_SHELL_TOOLS =
+  /(?:"name":"|declare const tools: \{ )(?:exec_command|write_stdin|shell_command)\b/;
+const codexRequests = (hidden: boolean, bash = false) =>
   modelRequests(CODEX_REPLY, ({ folder, apiUrl }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -201,6 +210,7 @@ const codexRequests = (hidden: boolean) =>
       const config = {
         openai_base_url: `${apiUrl}/v1`,
         ...(hidden ? DELEGATE_ONLY_PROVIDERS.codex.hide.threadConfig : {}),
+        ...(bash ? BASH_PROVIDERS.codex.threadConfig : {}),
       };
       return ChildProcess.make(
         CODEX_BINARY,
@@ -231,5 +241,9 @@ it.live("the Codex CLI offers its subagent tools until T3 Code hides them", (ctx
     const hidden = yield* codexRequests(true);
     expect(hidden).toContain("Say hello.");
     expect(hidden).not.toMatch(CODEX_SUBAGENT_TOOLS);
+    expect(hidden).toMatch(CODEX_SHELL_TOOLS);
+    const withT3Bash = yield* codexRequests(true, true);
+    expect(withT3Bash).toContain("Say hello.");
+    expect(withT3Bash).not.toMatch(CODEX_SHELL_TOOLS);
   }),
 );

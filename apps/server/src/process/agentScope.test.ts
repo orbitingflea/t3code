@@ -50,7 +50,7 @@ const withFakeSystemd = <A, E>(
 ) =>
   Effect.gen(function* () {
     const bin = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-agent-scope-"));
-    for (const name of ["systemd-run", "systemctl", "agent"]) {
+    for (const name of ["systemd-run", "systemctl", "agent", "bash"]) {
       NodeFS.writeFileSync(NodePath.join(bin, name), "", { mode: 0o755 });
     }
     const cgroupRoot = NodePath.join(bin, "cgroup");
@@ -242,6 +242,7 @@ describe("AgentScope service", () => {
       withFakeSystemd(
         ({ scope, units, calls, cgroupRoot }) =>
           Effect.gen(function* () {
+            expect(yield* scope.supportsBashLimits!).toBe(oomPolicy);
             const agent = yield* scope.wrap({
               command: "agent",
               args: [],

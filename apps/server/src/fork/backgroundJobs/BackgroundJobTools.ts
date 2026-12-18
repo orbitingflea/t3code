@@ -12,7 +12,7 @@ import { assertFullAccess, loadCaller } from "../../mcp/threadAccess.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
-import { bashTrialOnly, legacyBackgroundStartOnly } from "../agyBashTrial/BashTrial.ts";
+import { unifiedBashOnly, legacyBackgroundStartOnly } from "./BashAccess.ts";
 import { BackgroundJobService } from "./BackgroundJobService.ts";
 import type { CommandCheckCallerContext } from "./CommandCheckHook.ts";
 
@@ -42,7 +42,8 @@ const BashTool = Tool.make("bash", {
   .annotate(Tool.Title, "Run shell command")
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, bashTrialOnly);
+  .annotate(Tool.Meta, { "anthropic/alwaysLoad": true })
+  .annotate(McpSchema.EnabledWhen, unifiedBashOnly);
 
 const BackgroundJobStartTool = Tool.make("t3_background_job_start", {
   description:
@@ -111,7 +112,7 @@ const BackgroundJobStopTool = Tool.make("t3_background_job_stop", {
   description: "Stop a running server-owned background job started by this thread.",
   parameters: Schema.Struct({
     id: TrimmedNonEmptyString.annotate({
-      description: "Job id returned by t3_background_job_start.",
+      description: "Job id from bash or t3_background_job_start.",
     }),
   }),
   success: Schema.Struct({
@@ -242,7 +243,7 @@ const handlers = {
         action: "run shell commands",
         cwd: input.cwd,
       });
-      if (launch.scope.bashTrial !== true) {
+      if (!launch.scope.capabilities.has("bash")) {
         return yield* new OrchestratorMcpFailure({
           code: "capability_denied",
           message: "The bash tool is not enabled for this session.",
@@ -269,7 +270,7 @@ const handlers = {
         action: "start server background jobs",
         cwd: input.cwd,
       });
-      if (launch.scope.bashTrial)
+      if (launch.scope.capabilities.has("bash"))
         return yield* new OrchestratorMcpFailure({
           code: "capability_denied",
           message: "Use the T3 `bash` tool for shell commands.",

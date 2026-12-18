@@ -1091,6 +1091,40 @@ describe("AntigravityAdapter workspace changes", () => {
   );
 });
 
+it.effect("switches the host Bash hook with turn permissions and removes its marker on close", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const marker = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const instanceId = ProviderInstanceId.make("antigravity-bash");
+        const threadId = ThreadId.make("thread-antigravity-bash");
+        yield* sessions.set({
+          environmentId: EnvironmentId.make("env-bash"),
+          threadId,
+          providerSessionId: "session-bash",
+          providerInstanceId: instanceId,
+          endpoint: "http://127.0.0.1:3773/mcp",
+          authorizationHeader: "Bearer test",
+          browserToolsAvailable: false,
+          capabilities: new Set(["bash"]),
+        });
+        const agy = yield* openAgyHarness({ instanceId, threadId, enableContinuation: false });
+        yield* agy.thread.turn("command");
+        const marker = agy.controller().attachedInput().processEnvironment?.T3CODE_BASH_MARKER;
+        assert.isDefined(marker);
+        assert.isTrue(yield* fs.exists(marker));
+        yield* agy.thread.turn("plan", { runtimePolicy: { interactionMode: "plan" } });
+        assert.isFalse(yield* fs.exists(marker));
+        yield* agy.thread.turn("command");
+        assert.isTrue(yield* fs.exists(marker));
+        return marker;
+      }),
+    );
+    assert.isFalse(yield* fs.exists(marker));
+  }).pipe(Effect.provide(layerSession)),
+);
+
 describe("AntigravityAdapter silent prompts", () => {
   // regression: #44286 agy finished the reply but never answered session/prompt
   it.effect("completes a silent prompt whose session log already records the finished reply", () =>

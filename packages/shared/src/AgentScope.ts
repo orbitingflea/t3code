@@ -11,6 +11,7 @@ export interface AgentProcess {
 export type AgentScopeExitReason = "oom-kill" | "timeout";
 
 export interface AgentScopeShape {
+  readonly supportsBashLimits?: Effect.Effect<boolean>;
   /** On macOS the native monitor can only identify an agent tree by its live root PID. */
   readonly processes?: {
     readonly roots: ReadonlyMap<number, AgentProcess>;

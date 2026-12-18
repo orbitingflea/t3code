@@ -22,7 +22,7 @@ import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as CloudManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
 import * as ServerConfig from "../config.ts";
-import { stringifyLargestToolList } from "../fork/agyBashTrial/toolBudget.testkit.ts";
+import { stringifyLargestToolList } from "../fork/backgroundJobs/toolBudget.testkit.ts";
 import * as BackgroundJobService from "../fork/backgroundJobs/BackgroundJobService.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -338,7 +338,7 @@ const codexAdditionalContext = () =>
 it.layer(layerAdvertisedTools)("AgentContextBudget", (it) => {
   // Claude Code loads these tools up front instead of behind ToolSearch, outside this budget.
   it.effect(
-    "only t3_background_wait, request_secret, send_to_user, chat_reply, and chat_reply_edit ask Claude Code to load them up front",
+    "only bash, t3_background_wait, request_secret, send_to_user, chat_reply, and chat_reply_edit ask Claude Code to load them up front",
     () =>
       Effect.gen(function* () {
         const mcp = yield* McpServer.McpServer;
@@ -351,6 +351,7 @@ it.layer(layerAdvertisedTools)("AgentContextBudget", (it) => {
           ["send_to_user", { "anthropic/alwaysLoad": true }],
           ["chat_reply", { "anthropic/alwaysLoad": true }],
           ["chat_reply_edit", { "anthropic/alwaysLoad": true }],
+          ["bash", { "anthropic/alwaysLoad": true }],
         ]);
       }),
   );

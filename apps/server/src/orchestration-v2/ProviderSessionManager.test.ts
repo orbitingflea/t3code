@@ -1,3 +1,5 @@
+import { AgentScope } from "@t3tools/shared/AgentScope";
+import { makeLimitBashAccess } from "../fork/backgroundJobs/BashAccess.ts";
 import * as NetAddress from "effect/net/NetAddress";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -1884,9 +1886,9 @@ it.effect(
     }),
 );
 
-it.effect(
-  "ProviderSessionManagerV2 issues MCP credentials before opening and revokes them on close",
-  () =>
+it.effect.each([false, true])(
+  "ProviderSessionManagerV2 issues MCP credentials before opening and revokes them on close (Bash limits %s)",
+  (supportsLimits) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const mcpConfigs = yield* Ref.make<
@@ -1926,9 +1928,19 @@ it.effect(
         assert.equal(resolved?.thread.threadId, threadId);
         assert.deepEqual(
           resolved?.capabilities,
-          new Set(["preview", "orchestration", "worktree", "pull-requests", "issues"]),
+          new Set([
+            "preview",
+            "orchestration",
+            "worktree",
+            "pull-requests",
+            "issues",
+            ...(supportsLimits ? (["bash"] as const) : []),
+          ]),
         );
 
+        const access = yield* makeLimitBashAccess;
+        assert.equal((yield* access(resolved!)).has("bash"), supportsLimits);
+        assert.isFalse((yield* access({ ...resolved!, runtimeModeCeiling: "auto" })).has("bash"));
         assert.isFalse(yield* captured!.hasPendingWake!);
 
         yield* manager.close(providerSessionId);
@@ -1942,8 +1954,16 @@ it.effect(
             state,
             idleTimeoutMs: 1_000,
             mcpConfigs,
+            serverSettingsLayer: ServerSettings.layerTest({
+              enableAgentBrowserAccess: true,
+              enableAgentDeviceAccess: false,
+            }).pipe(Layer.orDie),
           }),
         ),
+        Effect.provideService(AgentScope, {
+          ...AgentScope.defaultValue(),
+          supportsBashLimits: Effect.succeed(supportsLimits),
+        }),
       );
     }),
 );
