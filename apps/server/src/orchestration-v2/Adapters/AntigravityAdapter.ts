@@ -1,4 +1,4 @@
-import { makeNativeToolGuard } from "../../fork/agyBashTrial/nativeToolGuard.ts";
+import { makeAntigravityBash } from "../../fork/backgroundJobs/AntigravityBash.ts";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   ProviderDriverKind,
@@ -118,7 +118,6 @@ export type AntigravityAdapterRuntimeInput = Omit<
 > & {
   readonly processEnvironment?: NodeJS.ProcessEnv;
   readonly profileMcpLogFile?: string;
-  readonly bashTrialMarker?: string | undefined;
 };
 
 export interface AntigravityAdapterOptions {
@@ -179,7 +178,7 @@ const extractAntigravitySubagentUpdate: NonNullable<AcpAdapterFlavor["extractSub
 };
 
 interface AntigravityFlavorServices {
-  readonly bashTrial?: Effect.Success<ReturnType<typeof makeNativeToolGuard>>;
+  readonly bash?: Effect.Success<typeof makeAntigravityBash>;
   readonly digest?: Digest.Digest["Service"];
   readonly random: SecureRandom.SecureRandom["Service"];
   readonly fileSystem: FileSystem.FileSystem;
@@ -223,7 +222,7 @@ export function makeAntigravityAcpAdapterFlavor(
           options
             .makeRuntime({
               ...input,
-              bashTrialMarker: options.bashTrial?.forRuntime(input),
+              ...options.bash?.environment(input),
               ...(profileMcpLogFile === undefined ? {} : { profileMcpLogFile }),
               clientFileReads: true,
               sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
@@ -562,8 +561,8 @@ export const makeAntigravityAdapter = Effect.fn("makeAntigravityAdapter")(functi
   options: AntigravityAdapterOptions,
 ) {
   const activeLaunchHookByThreadId = new Map<string, LaunchHookPreparedSession>();
-  const services: AntigravityFlavorServices = {
-    bashTrial: yield* makeNativeToolGuard(options.instanceId),
+  const services = {
+    bash: yield* makeAntigravityBash,
     digest: yield* Digest.Digest,
     random: yield* SecureRandom.SecureRandom,
     fileSystem: yield* FileSystem.FileSystem,
@@ -598,9 +597,7 @@ export const makeAntigravityAdapter = Effect.fn("makeAntigravityAdapter")(functi
           }),
         );
       }
-      return yield* (
-        services.bashTrial?.open(input, adapter.openSession) ?? adapter.openSession(input)
-      );
+      return yield* services.bash.open(input, adapter.openSession);
     }),
   };
 });

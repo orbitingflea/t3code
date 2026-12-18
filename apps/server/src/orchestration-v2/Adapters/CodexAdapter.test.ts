@@ -1554,6 +1554,72 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each([true, false])(
+    "switches Codex shells with the turn mode and direct Bash availability (%s)",
+    (available) =>
+      Effect.gen(function* () {
+        const scenario = "codex-bash";
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("environment-codex-bash"),
+          threadId: ThreadId.make(`thread-${scenario}`),
+          providerSessionId: "provider-session-bash",
+          providerInstanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer test",
+          browserToolsAvailable: false,
+          capabilities: new Set(["bash"]),
+        });
+        const { controller, thread } = yield* openCodexHarness({
+          scenario,
+          client: {
+            onRequest: (method, _params, _ctrl, fallback) =>
+              method === "mcpServerStatus/list"
+                ? Effect.succeed({
+                    data: [
+                      {
+                        name: "t3-code-direct",
+                        authStatus: "unsupported",
+                        runtimeStatus: available ? "connected" : "failed",
+                        tools: available ? { bash: { name: "bash", inputSchema: {} } } : {},
+                        resources: [],
+                        resourceTemplates: [],
+                      },
+                    ],
+                  })
+                : fallback(),
+          },
+        });
+        assert.equal(
+          controller.requests().filter(({ method }) => method === "thread/start").length,
+          available ? 1 : 2,
+        );
+        assert.isFalse(controller.requests().some(({ method }) => method === "thread/resume"));
+        yield* thread.turn("command");
+        yield* thread.turn("plan", { runtimePolicy: { interactionMode: "plan" } });
+        yield* thread.turn("command again");
+        const launches = controller
+          .requests()
+          .filter(({ method }) => method === "thread/start" || method === "thread/resume")
+          .map(({ params }) => {
+            const { config } = params as { config: Record<string, unknown> };
+            const direct = config["mcp_servers.t3-code-direct"] as { enabled_tools: string[] };
+            assert.equal(
+              direct.enabled_tools.includes("bash"),
+              config["features.shell_tool"] === false,
+            );
+            return config["features.shell_tool"];
+          });
+        assert.deepEqual(
+          launches,
+          available ? [false, undefined, false] : [false, undefined, false, undefined],
+        );
+        assert.equal(
+          controller.requests().filter(({ method }) => method === "thread/unsubscribe").length,
+          launches.length - 1,
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("adds session MCP servers, stdio thread ids, user MCP servers and skill switches", () =>
     Effect.gen(function* () {
       const scenario = "launch-mcp-servers";
@@ -1668,7 +1734,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         url: "http://127.0.0.1:43123/mcp",
         tool_timeout_sec: 3_900,
         http_headers: { Authorization: "Bearer secret-codex-token" },
-        disabled_tools: ["t3_thread_wait", "delegate_task"],
+        disabled_tools: ["t3_thread_wait", "delegate_task", "bash"],
       });
       assert.deepEqual(config["mcp_servers.t3-code-direct"], {
         url: "http://127.0.0.1:43123/mcp",

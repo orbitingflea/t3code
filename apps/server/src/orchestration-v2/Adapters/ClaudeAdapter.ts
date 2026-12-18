@@ -272,6 +272,7 @@ import {
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   t3OrchestrationInstructions,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
+import { BASH_PROVIDERS, usesBash } from "../../fork/backgroundJobs/BashAccess.ts";
 import { DELEGATE_ONLY_PROVIDERS } from "@t3tools/provider-core/server/fork/nativeSubagents";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import {
@@ -960,6 +961,7 @@ export type ClaudeAgentSdkQueryOptions = Omit<
 } & ClaudeAgentSdkThreadIdentity;
 
 export interface ClaudeAgentSdkQueryOpenInput {
+  readonly unifiedBash?: boolean;
   readonly resume?: true;
   /** A helper process beside the thread's agent: Force stop and OOM reports keep the agent's. */
   readonly untracked?: true;
@@ -2029,6 +2031,9 @@ export const makeLayerQueryRunner = (
           ...sdkOptions,
           disallowedTools: [
             ...DELEGATE_ONLY_PROVIDERS.claudeAgent.hide.disallowedTools,
+            ...(input.unifiedBash
+              ? BASH_PROVIDERS.claudeAgent.disallowedTools
+              : [`mcp__${CLAUDE_T3_MCP_SERVER}__bash`]),
             ...(sdkOptions.disallowedTools ?? []),
           ],
           ...(resumeSessionAt === undefined ? {} : { resumeSessionAt }),
@@ -2245,6 +2250,12 @@ export const makeLayerQueryRunner = (
                         threadId: input.threadId,
                         servers: failed,
                       });
+                      if (input.unifiedBash && failed.includes(CLAUDE_T3_MCP_SERVER)) {
+                        return yield* queryRunnerError(
+                          new Error("T3 Bash unavailable"),
+                          "setMcpServers",
+                        );
+                      }
                     }
                   }
                   yield* logProtocolEvent({
@@ -2646,6 +2657,20 @@ export const makeLayerQueryRunner = (
                     () => withoutUserServers,
                   ),
                 ),
+            ),
+            // Tool exclusions are fixed at spawn. Restore the native shell before sending a prompt.
+            Effect.catchIf(
+              (error) => input.unifiedBash === true && error.method === "setMcpServers",
+              (error) => {
+                const { mcpServers: _servers, ...options } = input.options;
+                return reopen({
+                  ...input,
+                  unifiedBash: false,
+                  options: isClaudeMcpRegistrationTimeoutError(error.cause)
+                    ? options
+                    : input.options,
+                });
+              },
             ),
           );
         }),
@@ -4703,6 +4728,7 @@ export function claudeEffectiveQueryPolicyKey(
   mcpOverrides: {
     readonly allowedTools?: ReadonlyArray<string>;
     readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
+    readonly unifiedBash?: boolean;
     readonly sdkSettings?: ClaudeSdkSettings;
   },
   // Folders are fixed when a query starts, so a changed list needs a new one.
@@ -4717,6 +4743,7 @@ export function claudeEffectiveQueryPolicyKey(
         : { allowedTools: mcpOverrides.allowedTools }),
     }),
     mcpServers: mcpOverrides.mcpServers,
+    unifiedBash: mcpOverrides.unifiedBash,
     // Skill switches load at process start, so a change reopens the query.
     sdkSettings: mcpOverrides.sdkSettings,
   });
@@ -15580,14 +15607,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 return pendingWake !== undefined && (yield* pendingWake) ? { continue: false } : {};
               }),
             );
-          const mcpOverrides = claudeMcpQueryOverrides({
-            mcpSession,
-            readOnlySandbox:
-              sandboxPolicyKindForClaudeRuntimePolicy(turnInput.runtimePolicy) === "readOnly",
-            ...(queryPolicy.allowedTools === undefined
-              ? {}
-              : { allowedTools: queryPolicy.allowedTools }),
-          });
+          const mcpOverrides = {
+            unifiedBash:
+              usesBash(mcpSession, turnInput.runtimePolicy) &&
+              queryPolicy.permissionMode === "bypassPermissions",
+            ...claudeMcpQueryOverrides({
+              mcpSession,
+              readOnlySandbox:
+                sandboxPolicyKindForClaudeRuntimePolicy(turnInput.runtimePolicy) === "readOnly",
+              ...(queryPolicy.allowedTools === undefined
+                ? {}
+                : { allowedTools: queryPolicy.allowedTools }),
+            }),
+          };
           const openedQueryPolicyKey = claudeEffectiveQueryPolicyKey(
             queryPolicy,
             mcpOverrides,
@@ -15901,6 +15933,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   threadId: turnInput.threadId,
                   providerSessionId: input.providerSessionId,
                   options: queryOptions,
+                  unifiedBash: mcpOverrides.unifiedBash,
                   ...(turnInput.resume ? { resume: true } : {}),
                   onStartupPhase: (phase) => reportStartupPhase(phase ?? openPhase),
                 })

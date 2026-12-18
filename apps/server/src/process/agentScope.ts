@@ -579,6 +579,14 @@ export const make = Effect.gen(function* () {
   });
 
   return {
+    supportsBashLimits: yield* Effect.cached(
+      Effect.gen(function* () {
+        return (
+          (yield* systemd)?.supportsOomPolicy === true &&
+          (yield* resolve("bash", hostEnvironment)) !== null
+        );
+      }),
+    ),
     wrap: Effect.fn("AgentScope.wrap")(function* ({
       command,
       args,

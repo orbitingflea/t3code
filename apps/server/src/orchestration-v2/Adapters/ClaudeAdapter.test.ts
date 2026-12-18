@@ -1182,7 +1182,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("sends MCP servers over stdin and title via initialize, not argv or env", () =>
+  it.effect.each([false, true])("restores native tools if T3 fails (%s)", (offline) =>
     Effect.gen(function* () {
       const spawns: Array<SpawnOptions> = [];
       const controlRequests: Array<object> = [];
@@ -1216,7 +1216,13 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
                 response: {
                   subtype: "success",
                   request_id: frame.request_id,
-                  response: setServers ? { added: [], removed: [], errors: {} } : {},
+                  response: setServers
+                    ? {
+                        added: [],
+                        removed: [],
+                        errors: offline ? { "t3-code": "offline" } : {},
+                      }
+                    : {},
                 },
               })}\n`,
             );
@@ -1235,6 +1241,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       };
       const runner = yield* ClaudeAdapter.ClaudeAgentSdkQueryRunner;
       const session = yield* runner.open({
+        unifiedBash: true,
         threadId: ThreadId.make("thread-claude-mcp-channel"),
         providerSessionId: ProviderSessionId.make("provider-session-claude-mcp-channel"),
         options: {
@@ -1260,6 +1267,13 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
         controlRequests.find((r) => Reflect.get(r, "subtype") === "initialize"),
         { title: "Existing T3 title" },
       );
+      assert.lengthOf(spawns, offline ? 2 : 1);
+      assert.notInclude(encodeJsonString(spawns[0]?.args), "mcp__t3-code__bash");
+      if (offline) assert.include(encodeJsonString(spawns[1]?.args), "mcp__t3-code__bash");
+      for (const name of ["Bash", "Monitor", "PowerShell"]) {
+        assert.include(encodeJsonString(spawns[0]?.args), name);
+        if (offline) assert.notInclude(encodeJsonString(spawns[1]?.args), name);
+      }
       const spawned = encodeJsonString(spawns);
       assert.notInclude(spawned, "--title");
       assert.notInclude(spawned, "--mcp-config");

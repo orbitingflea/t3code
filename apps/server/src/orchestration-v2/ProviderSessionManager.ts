@@ -1,3 +1,4 @@
+import { canOfferBash } from "../fork/backgroundJobs/BashAccess.ts";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -572,6 +573,7 @@ export const layerWithOptions = (
       const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const agentScope = yield* AgentScope;
+      const hostEnvironment = yield* HostProcess.Environment;
       const portDiscovery = yield* Effect.serviceOption(PortScanner.PortDiscovery);
       const hasListeningAgentServerFor = (threadIds: ReadonlySet<ThreadId>) =>
         Option.isNone(portDiscovery) || threadIds.size === 0
@@ -603,9 +605,10 @@ export const layerWithOptions = (
             Effect.orElseSucceed(() => "off" as const),
           );
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
-        function* (threadId: ThreadId) {
+        function* (threadId: ThreadId, instanceId: ProviderInstanceId, driver: string | undefined) {
           if (Option.isNone(serverSettings))
             return {
+              bash: false,
               mcpProject: undefined,
               browser: true,
               device: false,
@@ -616,6 +619,10 @@ export const layerWithOptions = (
             const settings = yield* serverSettings.value.getSettings;
             settingsRead = settings;
             const thread = yield* projectionStore.getThread(threadId);
+            const bash =
+              driver !== undefined &&
+              canOfferBash(driver, instanceId, thread, hostEnvironment) &&
+              (yield* agentScope.supportsBashLimits ?? Effect.succeed(false));
             const mcpProject = {
               id: thread.projectId,
               servers: new Set(
@@ -637,6 +644,7 @@ export const layerWithOptions = (
                 : Option.none();
               if (Option.isNone(project))
                 return {
+                  bash,
                   mcpProject,
                   browser: browserOverridden ? false : settings.enableAgentBrowserAccess,
                   device:
@@ -652,6 +660,7 @@ export const layerWithOptions = (
             }
             const effective = resolveProjectSettings(settings, thread.projectId).settings;
             return {
+              bash,
               mcpProject,
               browser: effective.enableAgentBrowserAccess,
               device: settings.enableDeviceSupport && effective.enableAgentDeviceAccess,
@@ -687,6 +696,7 @@ export const layerWithOptions = (
                 return {
                   browser: false,
                   device: false,
+                  bash: false,
                   mcpProject: undefined,
                   tools: agentTools([], [...lastKnown, ...threadOff], serversOff),
                 };
@@ -863,12 +873,18 @@ export const layerWithOptions = (
           threadId,
           Effect.gen(function* () {
             // Live providers build MCP clients once; reuse credentials across workspace handoffs.
+            const adapter = yield* registry.get(providerInstanceId).pipe(Effect.option);
             const {
               mcpProject,
+              bash,
               browser: browserToolsAvailable,
               device: deviceToolsAvailable,
               tools,
-            } = yield* agentAccessSettings(threadId);
+            } = yield* agentAccessSettings(
+              threadId,
+              providerInstanceId,
+              Option.getOrUndefined(adapter)?.driver,
+            );
             const capabilities = new Set<import("../mcp/McpInvocationContext.ts").McpCapability>([
               "orchestration",
               "worktree",
@@ -877,11 +893,13 @@ export const layerWithOptions = (
             ]);
             if (browserToolsAvailable) capabilities.add("preview");
             if (deviceToolsAvailable) capabilities.add("device");
-            const backgroundWait = yield* registry.get(providerInstanceId).pipe(
-              Effect.flatMap((adapter) => adapter.getCapabilities()),
-              Effect.map((adapter) => adapter.tools.supportsBackgroundWait === true),
-              Effect.option,
-            );
+            if (bash) capabilities.add("bash");
+            const backgroundWait = Option.isNone(adapter)
+              ? Option.none<boolean>()
+              : yield* adapter.value.getCapabilities().pipe(
+                  Effect.map((adapter) => adapter.tools.supportsBackgroundWait === true),
+                  Effect.option,
+                );
             if (Option.getOrElse(backgroundWait, () => false)) {
               capabilities.add("background-wait");
             }
@@ -907,6 +925,7 @@ export const layerWithOptions = (
                 resolved.thread.providerInstanceId === providerInstanceId &&
                 resolved.capabilities.has("preview") === browserToolsAvailable &&
                 resolved.capabilities.has("device") === deviceToolsAvailable &&
+                resolved.capabilities.has("bash") === capabilities.has("bash") &&
                 // A failed capability read cannot tell that the live credential is wrong.
                 (Option.isNone(backgroundWait) ||
                   resolved.capabilities.has("background-wait") === backgroundWait.value) &&
