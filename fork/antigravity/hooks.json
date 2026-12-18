@@ -1,0 +1,26 @@
+{
+  "t3_shell": {
+    "PreToolUse": [
+      {
+        "matcher": "^run_command$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -n \"$T3CODE_BASH_MARKER\" ] && [ -f \"$T3CODE_BASH_MARKER\" ]; then printf '%s\\n' '{\"decision\": \"deny\", \"reason\": \"Use the T3 bash tool in this session.\"}'; else printf '{}\\n'; fi",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "^schedule$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -n \"$T3CODE_BASH_MARKER\" ] && [ -f \"$T3CODE_BASH_MARKER\" ]; then printf '%s\\n' '{\"decision\": \"deny\", \"reason\": \"Use the T3 schedule_task tool in this session.\"}'; else printf '{}\\n'; fi",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

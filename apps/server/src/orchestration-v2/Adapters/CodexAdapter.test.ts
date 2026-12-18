@@ -1554,6 +1554,47 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("keeps disabled MCP servers off when shell switching cannot read config", () =>
+    Effect.gen(function* () {
+      const scenario = "codex-bash-config-error";
+      let failRead = false;
+      const { controller, thread } = yield* openCodexHarness({
+        scenario,
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) =>
+            failRead && method === "config/read"
+              ? Effect.fail(new CodexError.CodexAppServerProcessExitedError({ code: 17, pid: 52 }))
+              : fallback(),
+        },
+      });
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("environment-codex-bash"),
+        threadId: ThreadId.make(`thread-${scenario}`),
+        providerSessionId: "provider-session-bash",
+        providerInstanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer test",
+        browserToolsAvailable: false,
+        capabilities: new Set(["bash"]),
+      });
+      failRead = true;
+      const before = controller.requests().length;
+      const result = yield* Effect.exit(thread.startTurn("reload"));
+      assert.isTrue(Exit.isFailure(result));
+      assert.isFalse(
+        controller
+          .requests()
+          .slice(before)
+          .some(
+            ({ method }) =>
+              method === "thread/unsubscribe" ||
+              method === "thread/resume" ||
+              method === "turn/start",
+          ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([true, false])(
     "switches Codex shells with the turn mode and direct Bash availability (%s)",
     (available) =>

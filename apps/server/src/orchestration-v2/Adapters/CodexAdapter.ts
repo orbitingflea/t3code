@@ -8990,17 +8990,19 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const asyncCompaction = yield* backgroundCompactionEnabled;
             const wantsBash = usesBash(mcpSession, turnInput.runtimePolicy);
             const reload = Effect.fnUntraced(function* (bash: boolean) {
-              const names =
-                mcpServerNames ?? (yield* readMcpServerNames(turnInput.runtimePolicy.cwd));
+              if (mcpServerNames === undefined)
+                return yield* toProtocolError(
+                  "Cannot switch shells without the Codex MCP configuration. Retry the turn.",
+                );
               yield* unsubscribeNativeThread(threadId);
               loadedConfig.delete(threadId);
-              yield* resumeNativeThread(threadId, names, {
+              yield* resumeNativeThread(threadId, mcpServerNames, {
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
                   backgroundCompaction: asyncCompaction,
                   threadId: turnInput.threadId,
                   mcpSession,
-                  mcpServerNames: names,
+                  mcpServerNames,
                   runtimePolicy: turnInput.runtimePolicy,
                   bash,
                   reasoningEffort: codexReasoningEffort(models, turnInput.modelSelection),
