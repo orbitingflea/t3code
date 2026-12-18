@@ -87,7 +87,7 @@ import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog";
 import { UsageLimitsSection } from "./UsageLimits";
 import {
-  QuotaForecastNavButton,
+  FORECAST_TAB,
   QuotaForecastTab,
   useQuotaForecastTab,
 } from "../../fork/quotaForecast/QuotaForecastTab";
@@ -212,7 +212,7 @@ export function UsagePage() {
     ),
   }));
   const forecast = useQuotaForecastTab();
-  const metric = forecast.active ? null : preferences.metric;
+  const metric = forecast.active ? FORECAST_TAB.value : preferences.metric;
   const showingLimits = metric === "limits" || forecast.active;
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [limitsNow, setLimitsNow] = useState(() => Date.now());
@@ -271,7 +271,9 @@ export function UsagePage() {
       window: makeWindow(days, undefined, days === 1 ? "hour" : "day"),
     });
   };
-  const selectMetric = (nextMetric: UsageMetric) => {
+  const selectMetric = (nextMetric: string | null | undefined) => {
+    if (nextMetric === FORECAST_TAB.value) return forecast.open();
+    if (!isUsageMetric(nextMetric)) return;
     forecast.close();
     if (nextMetric === "limits") setLimitsNow(Date.now());
     updatePreferences({ metric: nextMetric });
@@ -457,19 +459,16 @@ export function UsagePage() {
         <ToggleGroup
           aria-label={gt`Usage metric`}
           variant="segmented"
-          value={metric ? [metric] : []}
-          onValueChange={(next) => {
-            const value = next[0];
-            if (isUsageMetric(value)) selectMetric(value);
-          }}
+          value={[metric]}
+          onValueChange={(next) => selectMetric(next[0])}
         >
           {METRIC_OPTIONS.map((option) => (
             <Toggle key={option.value} value={option.value} title={shortcutTitle(option)}>
               {m(option.label)}
             </Toggle>
           ))}
+          <Toggle value={FORECAST_TAB.value}>{FORECAST_TAB.label}</Toggle>
         </ToggleGroup>
-        <QuotaForecastNavButton tab={forecast} />
         <Button
           onClick={refreshWindow}
           aria-label={showingLimits ? gt`Refresh limits` : gt`Refresh usage`}
@@ -505,19 +504,16 @@ export function UsagePage() {
             </SelectPopup>
           </Select>
         )}
-        <Select
-          value={metric ?? ""}
-          onValueChange={(value) => {
-            if (isUsageMetric(value)) selectMetric(value);
-          }}
-        >
+        <Select value={metric} onValueChange={selectMetric}>
           <SelectTrigger
             aria-label={gt`Usage metric`}
             size="compact"
             variant="ghost"
             className="w-auto min-w-0"
           >
-            <SelectValue>{metricOptionLabel && m(metricOptionLabel)}</SelectValue>
+            <SelectValue>
+              {metricOptionLabel ? m(metricOptionLabel) : FORECAST_TAB.label}
+            </SelectValue>
           </SelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>
             {METRIC_OPTIONS.map((option) => (
@@ -525,9 +521,9 @@ export function UsagePage() {
                 {m(option.label)}
               </SelectItem>
             ))}
+            <SelectItem value={FORECAST_TAB.value}>{FORECAST_TAB.label}</SelectItem>
           </SelectPopup>
         </Select>
-        <QuotaForecastNavButton tab={forecast} />
         <Button
           onClick={refreshWindow}
           aria-label={showingLimits ? gt`Refresh limits` : gt`Refresh usage`}

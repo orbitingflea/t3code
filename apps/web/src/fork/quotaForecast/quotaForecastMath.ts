@@ -17,7 +17,7 @@ import {
 export type ForecastWindowKind = "fiveHour" | "sevenDay";
 
 export type ForecastHorizonOption = {
-  readonly id: "6h" | "24h" | "1d" | "3d" | "7d";
+  readonly windowKind: ForecastWindowKind;
   readonly label: string;
   readonly lookbackMs: number;
   readonly horizonMs: number;
@@ -30,25 +30,40 @@ const DAY_MS = 24 * HOUR_MS;
 export const FIVE_HOUR_DURATION_MS = 5 * HOUR_MS;
 export const SEVEN_DAY_DURATION_MS = 7 * DAY_MS;
 
-export const HORIZON_OPTIONS: Readonly<
-  Record<ForecastWindowKind, ReadonlyArray<ForecastHorizonOption>>
-> = {
-  fiveHour: [
-    { id: "6h", label: "6h", lookbackMs: 6 * HOUR_MS, horizonMs: 6 * HOUR_MS, stepSeconds: 60 },
-    {
-      id: "24h",
-      label: "24h",
-      lookbackMs: 12 * HOUR_MS,
-      horizonMs: 24 * HOUR_MS,
-      stepSeconds: 300,
-    },
-  ],
-  sevenDay: [
-    { id: "1d", label: "1d", lookbackMs: DAY_MS, horizonMs: DAY_MS, stepSeconds: 300 },
-    { id: "3d", label: "3d", lookbackMs: DAY_MS, horizonMs: 3 * DAY_MS, stepSeconds: 900 },
-    { id: "7d", label: "7d", lookbackMs: 2 * DAY_MS, horizonMs: 7 * DAY_MS, stepSeconds: 1_800 },
-  ],
+export const FIVE_HOUR_HORIZON: ForecastHorizonOption = {
+  windowKind: "fiveHour",
+  label: "5h",
+  lookbackMs: FIVE_HOUR_DURATION_MS,
+  horizonMs: FIVE_HOUR_DURATION_MS,
+  stepSeconds: 60,
 };
+export const SEVEN_DAY_HORIZON: ForecastHorizonOption = {
+  windowKind: "sevenDay",
+  label: "7d",
+  lookbackMs: 2 * DAY_MS,
+  horizonMs: SEVEN_DAY_DURATION_MS,
+  stepSeconds: 1_800,
+};
+
+export const HORIZON_OPTIONS: ReadonlyArray<ForecastHorizonOption> = [
+  FIVE_HOUR_HORIZON,
+  {
+    windowKind: "fiveHour",
+    label: "24h",
+    lookbackMs: 12 * HOUR_MS,
+    horizonMs: DAY_MS,
+    stepSeconds: 300,
+  },
+  {
+    windowKind: "sevenDay",
+    label: "3d",
+    lookbackMs: DAY_MS,
+    horizonMs: 3 * DAY_MS,
+    stepSeconds: 900,
+  },
+  SEVEN_DAY_HORIZON,
+  { ...SEVEN_DAY_HORIZON, label: "14d", horizonMs: 14 * DAY_MS },
+];
 
 export const FORECAST_PROVIDERS: ReadonlyArray<{
   readonly id: QuotaForecastProvider;
@@ -530,7 +545,9 @@ export function buildForecastSeries(input: {
   let t = nowMs;
   let firstDepletionAtMs: number | null = currentRemainingPct <= 0.05 ? nowMs : null;
   let nextRefill: NextRefillInfo | null = null;
-  const maxIterations = 240;
+  const maxResets = sim.length * Math.ceil(horizonMs / windowDurationMs);
+  // Each interval between resets can include one depletion, including the final interval.
+  const maxIterations = 2 * (maxResets + 1);
 
   for (let step = 0; step < maxIterations && t < endMs; step += 1) {
     // If idle accounts start draining right now, assign them a cycle reset windowDurationMs ahead.
