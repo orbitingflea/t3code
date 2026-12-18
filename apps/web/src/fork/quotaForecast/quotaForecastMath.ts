@@ -545,7 +545,9 @@ export function buildForecastSeries(input: {
   let t = nowMs;
   let firstDepletionAtMs: number | null = currentRemainingPct <= 0.05 ? nowMs : null;
   let nextRefill: NextRefillInfo | null = null;
-  const maxIterations = 240;
+  const maxResets = sim.length * Math.ceil(horizonMs / windowDurationMs);
+  // Each interval between resets can include one depletion, including the final interval.
+  const maxIterations = 2 * (maxResets + 1);
 
   for (let step = 0; step < maxIterations && t < endMs; step += 1) {
     // If idle accounts start draining right now, assign them a cycle reset windowDurationMs ahead.
