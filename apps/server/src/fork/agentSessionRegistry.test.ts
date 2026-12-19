@@ -46,7 +46,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
         const threadId = ThreadId.make("thread-1");
         const runId = RunId.make("run-1");
         const messageId = MessageId.make("msg-1");
-        let projectionReads = 0;
 
         const baseSink = {
           write: (input: Parameters<EventSink.EventSinkV2Shape["write"]>[0]) =>
@@ -76,11 +75,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
           } as OrchestrationV2TurnItem,
         ];
         const projections = {
-          getThreadRecords: () =>
-            Effect.sync(() => {
-              projectionReads += 1;
-              return { runs: [run], turnItems };
-            }),
+          getThreadRecords: () => Effect.succeed({ runs: [run], turnItems }),
         } as unknown as ProjectionStore.ProjectionStoreV2Shape;
 
         const wrappedSinkLayer = wrapEventSinkLayer(
@@ -139,9 +134,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
           );
 
         yield* Effect.gen(function* () {
-          const claudeInitial = makeProviderThread("pt-claude", "claudeAgent", "claude-sid-1", 1);
-          yield* emit(claudeInitial);
-          yield* emit(claudeInitial);
+          yield* emit(makeProviderThread("pt-claude", "claudeAgent", "claude-sid-1", 1));
           yield* emit(makeProviderThread("pt-claude", "claudeAgent", "claude-sid-2", 1));
           yield* emit(makeProviderThread("pt-codex", "codex", "codex-sid-1", 1));
           yield* emit(makeProviderThread("pt-agy", "antigravity", "agy-sid-1", null));
@@ -151,7 +144,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
           );
         }).pipe(Effect.provide(wrappedSinkLayer));
 
-        assert.strictEqual(projectionReads, 3);
         const sessionsDir = path.join(baseDir, "public", "sessions");
         const files = yield* fs.readDirectory(sessionsDir);
         assert.strictEqual(files.length, 4);

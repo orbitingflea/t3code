@@ -19,8 +19,6 @@ const DRIVER_TO_AGENT: Readonly<Record<string, string>> = {
   antigravity: "agy",
 };
 
-const MAX_REMEMBERED_THREADS = 4096;
-
 const encodePublicAgentSessionRecord = Schema.encodeEffect(
   Schema.fromJsonString(
     Schema.Struct({
@@ -53,7 +51,6 @@ export const wrapEventSinkLayer = <E, R>(
       const digest = yield* Digest.Digest;
       const { baseDir } = yield* ServerConfig.ServerConfig;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const lastPublishedByProviderThread = new Map<string, string>();
 
       const publishStoredEvents = Effect.fn("AgentSessionRegistry.publishStoredEvents")(function* (
         storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>,
@@ -67,10 +64,6 @@ export const wrapEventSinkLayer = <E, R>(
             continue;
           }
           const threadId = providerThread.appThreadId ?? event.threadId;
-          const signature = `${agent}:${sessionId}:${threadId}:${providerThread.lastRunOrdinal ?? ""}`;
-          if (lastPublishedByProviderThread.get(providerThread.id) === signature) {
-            continue;
-          }
           const scheduledFresh =
             providerThread.lastRunOrdinal === null
               ? false
@@ -94,7 +87,7 @@ export const wrapEventSinkLayer = <E, R>(
               .pipe(Effect.orDie),
           );
           const filePath = path.join(baseDir, "public", "sessions", `${agent}-${hash}.json`);
-          const wrote = yield* encodePublicAgentSessionRecord({
+          yield* encodePublicAgentSessionRecord({
             v: 1,
             sessionId,
             threadId,
@@ -108,64 +101,38 @@ export const wrapEventSinkLayer = <E, R>(
             ),
             Effect.provideService(FileSystem.FileSystem, fileSystem),
             Effect.provideService(Path.Path, path),
-            Effect.as(true),
             Effect.catch((error) =>
               Effect.logWarning("Failed to publish public agent session file", {
                 filePath,
                 driver: providerThread.driver,
                 error: String(error),
-              }).pipe(Effect.as(false)),
+              }),
             ),
           );
-          if (wrote) {
-            if (lastPublishedByProviderThread.size >= MAX_REMEMBERED_THREADS) {
-              lastPublishedByProviderThread.clear();
-            }
-            lastPublishedByProviderThread.set(providerThread.id, signature);
-          }
         }
       });
 
-      return EventSink.EventSinkV2.of({
+      const wrapped: EventSink.EventSinkV2Shape = {
         ...sink,
-        write: Effect.fn("AgentSessionRegistry.EventSink.write")(function* (input) {
-          const events = yield* sink.write(input);
-          yield* publishStoredEvents(events);
-          return events;
-        }),
-        writeWithEffects: Effect.fn("AgentSessionRegistry.EventSink.writeWithEffects")(
-          function* (input) {
-            const events = yield* sink.writeWithEffects(input);
-            yield* publishStoredEvents(events);
-            return events;
-          },
-        ),
-        writeIfRunCurrent: Effect.fn("AgentSessionRegistry.EventSink.writeIfRunCurrent")(
-          function* (input) {
-            const result = yield* sink.writeIfRunCurrent(input);
-            yield* publishStoredEvents(result.storedEvents);
-            return result;
-          },
-        ),
-        writeIfProviderThreadOwner: Effect.fn(
-          "AgentSessionRegistry.EventSink.writeIfProviderThreadOwner",
-        )(function* (input) {
-          const result = yield* sink.writeIfProviderThreadOwner(input);
-          yield* publishStoredEvents(result.storedEvents);
-          return result;
-        }),
-        writeIfProviderThreadUnchanged: Effect.fn(
-          "AgentSessionRegistry.EventSink.writeIfProviderThreadUnchanged",
-        )(function* (input) {
-          const result = yield* sink.writeIfProviderThreadUnchanged(input);
-          yield* publishStoredEvents(result.storedEvents);
-          return result;
-        }),
-        commitCommand: Effect.fn("AgentSessionRegistry.EventSink.commitCommand")(function* (input) {
-          const result = yield* sink.commitCommand(input);
-          yield* publishStoredEvents(result.storedEvents);
-          return result;
-        }),
-      });
+        write: (input) => Effect.tap(sink.write(input), publishStoredEvents),
+        writeWithEffects: (input) => Effect.tap(sink.writeWithEffects(input), publishStoredEvents),
+        writeIfRunCurrent: (input) =>
+          Effect.tap(sink.writeIfRunCurrent(input), ({ storedEvents }) =>
+            publishStoredEvents(storedEvents),
+          ),
+        writeIfProviderThreadOwner: (input) =>
+          Effect.tap(sink.writeIfProviderThreadOwner(input), ({ storedEvents }) =>
+            publishStoredEvents(storedEvents),
+          ),
+        writeIfProviderThreadUnchanged: (input) =>
+          Effect.tap(sink.writeIfProviderThreadUnchanged(input), ({ storedEvents }) =>
+            publishStoredEvents(storedEvents),
+          ),
+        commitCommand: (input) =>
+          Effect.tap(sink.commitCommand(input), ({ storedEvents }) =>
+            publishStoredEvents(storedEvents),
+          ),
+      };
+      return wrapped;
     }),
   ).pipe(Layer.provide(base));

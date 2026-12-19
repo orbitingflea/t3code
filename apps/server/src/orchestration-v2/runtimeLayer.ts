@@ -108,9 +108,7 @@ const layerStores = Layer.mergeAll(
 
 // The server provides this same layer to thread subscriptions; memoized, they share one registry.
 export const layerEventSink = AgentSessionRegistry.wrapEventSinkLayer(
-  EventSink.layerFromStores.pipe(
-    Layer.provide(Layer.mergeAll(layerStores, ProjectionStore.layer, ThreadViewers.layer)),
-  ),
+  EventSink.layerFromStores.pipe(Layer.provide(Layer.mergeAll(layerStores, ThreadViewers.layer))),
 ).pipe(Layer.provide(ProjectionStore.layer));
 const layerProjectionMaintenanceProvided = ProjectionMaintenance.layer.pipe(
   Layer.provide(layerStores),
