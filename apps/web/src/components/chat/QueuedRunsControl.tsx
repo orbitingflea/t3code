@@ -17,6 +17,7 @@ import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
+import { restorePendingVoiceContextTokens } from "@t3tools/shared/fork/voiceMessageSpans";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import {
   parseGoalCommand,
@@ -335,11 +336,19 @@ export function QueuedRunsControl({
       </span>
       <ol className="flex flex-col items-end gap-3" id={queueListId}>
         {visibleItems.map(({ item, position }) => {
-          const previewText = isAttachmentOnlyBootstrapPrompt(item.text)
+          const restoredPreviewSource = restorePendingVoiceContextTokens({
+            text: item.text,
+            context: item.message?.context,
+            voiceTranscripts: item.message?.voiceTranscripts,
+          });
+          const previewText = isAttachmentOnlyBootstrapPrompt(restoredPreviewSource)
             ? ""
             : trimMessageText(
                 composerFileLinksToPlainText(
-                  replaceComposerContextReferences(item.text, (reference) => reference.label),
+                  replaceComposerContextReferences(
+                    restoredPreviewSource,
+                    (reference) => reference.label,
+                  ),
                 ),
               );
           const lastCollapsedRow = collapsible && !showAll && position === visibleItems.length - 1;

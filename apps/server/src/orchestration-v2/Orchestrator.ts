@@ -21,6 +21,11 @@ import { isListedThreadLineage, sameThreadGroup, threadIssueKeysEqual } from "@t
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { ForegroundCommands } from "../fork/backgroundJobs/ForegroundCommands.ts";
 import * as ChatReplyCommands from "../fork/chatMode/ChatReplyCommands.ts";
+import {
+  prepareQueuedEditVoiceState,
+  prepareUserMessageVoiceState,
+} from "../fork/voiceMessage/voiceMessageText.ts";
+import * as VoiceTranscriptCommands from "../fork/voiceMessage/voiceTranscriptCommands.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
   normalizeThreadPullRequestKey,
@@ -940,6 +945,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "handoff_request.record":
     case "chat.reply.publish":
     case "chat.reply.edit":
+    case "voice.transcript.update":
       return command.threadId;
     case "thread.fork":
     case "thread.merge_back":
@@ -3646,6 +3652,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           text: queuedMessage.text,
           attachments: queuedMessage.attachments,
           ...(queuedMessage.context ? { context: queuedMessage.context } : {}),
+          ...(queuedMessage.voiceTranscripts !== undefined
+            ? { voiceTranscripts: queuedMessage.voiceTranscripts }
+            : {}),
           createdBy: queuedMessage.createdBy,
           creationSource: queuedMessage.creationSource,
           ...(queuedMessage.scheduledTaskId === undefined
@@ -7617,6 +7626,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly text: string;
     readonly attachments: ReadonlyArray<ChatAttachment>;
     readonly context?: import("@t3tools/contracts").OrchestrationMessageContext | undefined;
+    readonly voiceTranscripts?: OrchestrationV2ConversationMessage["voiceTranscripts"];
     readonly createdBy: OrchestrationV2ConversationMessage["createdBy"];
     readonly creationSource: OrchestrationV2ConversationMessage["creationSource"];
     readonly scheduledTaskId?: OrchestrationV2ConversationMessage["scheduledTaskId"];
@@ -7765,6 +7775,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly modelSwitch?: OrchestrationV2ModelSwitch | undefined;
         readonly ordinal?: number;
       }) {
+        const voiceState =
+          input.voiceTranscripts !== undefined
+            ? { text: input.text, voiceTranscripts: input.voiceTranscripts }
+            : prepareUserMessageVoiceState({
+                messageId: input.messageId,
+                text: input.text,
+                attachments: input.attachments,
+                context: input.context,
+                now,
+              });
         const message: OrchestrationV2ConversationMessage = {
           createdBy: input.createdBy,
           creationSource: input.creationSource,
@@ -7783,9 +7803,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           runId: messageInput.runId,
           nodeId: messageInput.nodeId,
           role: "user",
-          text: input.text,
           attachments: input.attachments,
           ...(input.context ? { context: input.context } : {}),
+          ...voiceState,
           streaming: false,
           createdAt: now,
           updatedAt: now,
@@ -7819,9 +7839,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             input.command.type === "queued-message.promote-to-steer"
               ? "promoted_queued_to_steer"
               : "steer",
-          text: input.text,
           attachments: input.attachments,
           ...(input.context ? { context: input.context } : {}),
+          ...voiceState,
           ...(messageInput.modelSwitch === undefined
             ? {}
             : { modelSwitch: messageInput.modelSwitch }),
@@ -9653,9 +9673,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId,
         nodeId: rootNodeId,
         role: "user",
-        text: dispatchText,
         ...(command.context ? { context: command.context } : {}),
         attachments: command.attachments,
+        ...prepareUserMessageVoiceState({
+          messageId: command.messageId,
+          text: dispatchText,
+          attachments: command.attachments,
+          context: command.context,
+          now,
+        }),
         streaming: false,
         createdAt: now,
         updatedAt: now,
@@ -10076,9 +10102,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId,
         nodeId: rootNodeId,
         role: "user",
-        text: dispatchText,
         ...(command.context ? { context: command.context } : {}),
         attachments: command.attachments,
+        ...prepareUserMessageVoiceState({
+          messageId: command.messageId,
+          text: dispatchText,
+          attachments: command.attachments,
+          context: command.context,
+          now,
+        }),
         streaming: false,
         createdAt: now,
         updatedAt: now,
@@ -10112,9 +10144,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         type: "user_message",
         messageId: command.messageId,
         inputIntent: "turn_start",
-        text: dispatchText,
+        text: message.text,
         ...(command.context ? { context: command.context } : {}),
         attachments: command.attachments,
+        ...(message.voiceTranscripts !== undefined
+          ? { voiceTranscripts: message.voiceTranscripts }
+          : {}),
         ...(freshContext ? { freshContext: true } : {}),
         ...(run.contextHandoffId === null ? modelSwitchSince(projection, modelSelection) : {}),
       };
@@ -10948,9 +10983,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       runId,
       nodeId: rootNodeId,
       role: "user",
-      text: dispatchText,
       ...(command.context ? { context: command.context } : {}),
       attachments: command.attachments,
+      ...prepareUserMessageVoiceState({
+        messageId: command.messageId,
+        text: dispatchText,
+        attachments: command.attachments,
+        context: command.context,
+        now,
+      }),
       streaming: false,
       createdAt: now,
       updatedAt: now,
@@ -10984,9 +11025,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       type: "user_message",
       messageId: command.messageId,
       inputIntent: "turn_start",
-      text: dispatchText,
+      text: message.text,
       ...(command.context ? { context: command.context } : {}),
       attachments: command.attachments,
+      ...(message.voiceTranscripts !== undefined
+        ? { voiceTranscripts: message.voiceTranscripts }
+        : {}),
       ...(run.contextHandoffId === null
         ? modelSwitchSince(
             projection,
@@ -14195,6 +14239,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       text: queuedMessage.text,
       attachments: queuedMessage.attachments,
       ...(queuedMessage.context ? { context: queuedMessage.context } : {}),
+      ...(queuedMessage.voiceTranscripts !== undefined
+        ? { voiceTranscripts: queuedMessage.voiceTranscripts }
+        : {}),
       createdBy: queuedMessage.createdBy,
       creationSource: queuedMessage.creationSource,
       ...(queuedMessage.scheduledTaskId === undefined
@@ -14526,7 +14573,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const editedAttachments =
       command.attachments === undefined ? {} : { attachments: command.attachments };
-    const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = queuedMessage;
+    const nextAttachments = command.attachments ?? queuedMessage.attachments;
+    const nextContext = command.context ?? queuedMessage.context;
+    const editedVoiceState = prepareQueuedEditVoiceState({
+      messageId: queuedMessage.id,
+      previousVoiceTranscripts: queuedMessage.voiceTranscripts,
+      text: command.text,
+      attachments: nextAttachments,
+      context: nextContext,
+      now,
+    });
+    const { voiceTranscripts: _previousVoiceTranscripts, ...editableMessage } = queuedMessage;
+    const baseMessage =
+      command.modelSelection === undefined
+        ? editableMessage
+        : (({ followsThreadSelection: _followsThreadSelection, ...rest }) => rest)(editableMessage);
     yield* emitEvent({
       type: "message.updated",
       threadId: command.threadId,
@@ -14535,14 +14596,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       providerInstanceId: queuedRun.providerInstanceId,
       occurredAt: now,
       payload: withoutGuestAttribution({
-        ...(command.modelSelection === undefined ? queuedMessage : pinnedMessage),
-        text: command.text,
+        ...baseMessage,
+        ...editedVoiceState,
         ...editedAttachments,
         ...(command.context ? { context: command.context } : {}),
         updatedAt: now,
       }),
     });
     if (queuedTurnItem !== undefined && queuedTurnItem.type === "user_message") {
+      const { voiceTranscripts: _itemVoiceTranscripts, ...baseQueuedTurnItem } = queuedTurnItem;
       yield* emitEvent({
         type: "turn-item.updated",
         threadId: command.threadId,
@@ -14551,8 +14613,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerInstanceId: queuedRun.providerInstanceId,
         occurredAt: now,
         payload: withoutGuestAttribution({
-          ...queuedTurnItem,
-          text: command.text,
+          ...baseQueuedTurnItem,
+          ...editedVoiceState,
           ...editedAttachments,
           ...(command.context ? { context: command.context } : {}),
           updatedAt: now,
@@ -19098,6 +19160,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command,
           projectionStore,
           providerTurnForRun,
+          emit: emit(events, command),
+          onProjectionError: (cause) =>
+            new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+          onRejected: (cause) =>
+            new OrchestratorCommandRejectedError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause,
+            }),
+        });
+        break;
+      case "voice.transcript.update":
+        yield* VoiceTranscriptCommands.dispatchVoiceTranscriptUpdate({
+          command,
+          projectionStore,
           emit: emit(events, command),
           onProjectionError: (cause) =>
             new OrchestratorProjectionError({ threadId: command.threadId, cause }),

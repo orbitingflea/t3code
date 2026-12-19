@@ -1,4 +1,5 @@
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import { voiceMessageTextForProvider } from "@t3tools/shared/fork/voiceMessageSpans";
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import {
   isChatThread,
@@ -461,7 +462,7 @@ export const layer: Layer.Layer<
                   text: withMessageSenderNote(
                     message,
                     projectComposerContextForProvider({
-                      text: message.text,
+                      text: voiceMessageTextForProvider(message),
                       records: message.context?.records ?? [],
                     }),
                   ),

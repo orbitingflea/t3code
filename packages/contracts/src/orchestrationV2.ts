@@ -64,6 +64,7 @@ import {
   ChatThreadCreateFields,
 } from "./fork/chatMode.ts";
 import { HiddenThreadCreateFields } from "./fork/sidebarHidden.ts";
+import { VoiceTranscriptFields, VoiceTranscriptUpdateCommand } from "./fork/voiceMessage.ts";
 import { SessionRecovery } from "./fork/recoveryHandoff.ts";
 import { ThreadSendCommandFields } from "./fork/threadSendOptions.ts";
 import { DelegateTaskRootContextCommandFields } from "./fork/sessionViews.ts";
@@ -1780,6 +1781,7 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   createdAt: Schema.DateTimeUtc,
   updatedAt: Schema.DateTimeUtc,
   ...ChatReplyEditedAtFields,
+  ...VoiceTranscriptFields,
   ...DelegateTaskRootContextCommandFields,
   delegatedCompletion: Schema.optional(
     Schema.Struct({
@@ -2256,6 +2258,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       context: Schema.optional(OrchestrationMessageContext),
       attachments: Schema.Array(ChatAttachment),
       modelSwitch: Schema.optional(OrchestrationV2ModelSwitch),
+      ...VoiceTranscriptFields,
     }),
     Schema.Struct({
       ...base,
@@ -4477,6 +4480,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
   }),
   ChatReplyPublishCommand,
   ChatReplyEditCommand,
+  VoiceTranscriptUpdateCommand,
 ]);
 export type OrchestrationV2InternalCommand = typeof OrchestrationV2InternalCommand.Type;
 

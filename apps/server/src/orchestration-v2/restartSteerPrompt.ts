@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts";
 import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import { voiceMessageTextForProvider } from "@t3tools/shared/fork/voiceMessageSpans";
 import * as Effect from "effect/Effect";
 
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
@@ -59,7 +60,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
         const text = withMessageSenderNote(
           part,
           projectComposerContextForProvider({
-            text: part.text,
+            text: voiceMessageTextForProvider(part),
             records: part.context?.records ?? [],
           }),
         );

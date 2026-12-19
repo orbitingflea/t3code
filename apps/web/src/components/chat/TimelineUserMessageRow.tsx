@@ -1,8 +1,13 @@
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
-import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
+import { stripPendingVoiceSpans } from "@t3tools/shared/fork/voiceMessageSpans";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
+import {
+  partitionUserVoiceAudio,
+  VoiceMessageAudioList,
+  VoiceMessageTranscribedIndicator,
+} from "../../fork/voiceMessage/VoiceMessagePresentation";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { findRevealRef } from "./markdownFindContext";
@@ -678,6 +683,13 @@ function UserTimelineRow({
       voiceMessageDuration(file) !== null ||
       (file.downloadable !== false && filePreviewKind(file) === "audio"),
   );
+  const {
+    visibleAudio,
+    transcribedAudio,
+    voiceTranscripts,
+    transcriptByAttachmentId,
+    isAudioOnlyCandidate,
+  } = partitionUserVoiceAudio(userAudio, row.projectedItem?.item);
   const otherUserFiles = userFiles.filter(
     (file) => !isVideoAttachment(file) && !userAudio.includes(file),
   );
@@ -701,7 +713,10 @@ function UserTimelineRow({
   const canOpenSender =
     senderRef !== null &&
     (row.message.linkedSender === undefined || linkedSenderEnvironment !== null);
-  const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
+  const resolvedContext = resolveUserMessageContext({
+    ...row.message,
+    text: stripPendingVoiceSpans(userMessage.text, voiceTranscripts),
+  });
   const body = splitUserMessageFileQuotes(resolvedContext.text, resolvedContext.records);
   const annotationImages = new Map(
     resolvedContext.records.flatMap((candidate) => {
@@ -788,7 +803,7 @@ function UserTimelineRow({
   const audioOnly =
     !folded &&
     userMessage.attribution !== "guest" &&
-    userAudio.length > 0 &&
+    isAudioOnlyCandidate &&
     regularImages.length + userVideos.length + otherUserFiles.length + unknownAttachments.length ===
       0 &&
     replaceComposerContextReferences(resolvedContext.text, (reference) =>
@@ -1231,31 +1246,15 @@ function UserTimelineRow({
               )}
             >
               {!mediaAboveText && mediaBlock}
-              {userAudio.length > 0 ? (
-                <div className={cn("flex max-w-full flex-col gap-1", !audioOnly && "mb-2")}>
-                  {userAudio.map((file) => (
-                    <InlineAudioPreview
-                      key={file.id}
-                      name={file.name}
-                      voiceDuration={voiceMessageDuration(file)}
-                      variant={audioOnly ? "bubble" : "chip"}
-                      environmentId={ctx.activeThreadEnvironmentId}
-                      resource={
-                        file.downloadable === false
-                          ? undefined
-                          : {
-                              _tag: "attachment",
-                              attachmentId: file.id,
-                              fileName: file.name,
-                              mimeType: file.mimeType,
-                              disposition: "inline",
-                            }
-                      }
-                      onOpen={file.downloadable === false ? undefined : () => ctx.onFileOpen(file)}
-                    />
-                  ))}
-                </div>
-              ) : null}
+              <VoiceMessageAudioList
+                files={visibleAudio}
+                transcriptByAttachmentId={transcriptByAttachmentId}
+                audioOnly={audioOnly}
+                environmentId={ctx.activeThreadEnvironmentId}
+                threadId={row.projectedItem?.sourceThreadId ?? ctx.threadRef?.threadId ?? null}
+                messageId={row.message.id}
+                onFileOpen={ctx.onFileOpen}
+              />
               {fileCardsOnly ? (
                 <div className="flex flex-col items-end gap-1" onCopyCapture={onBodyCopyCapture}>
                   <UserFileCards files={otherUserFiles} copyMarkdownFor={fileCopyMarkdown} />
@@ -1360,6 +1359,11 @@ function UserTimelineRow({
                     skills={ctx.skills}
                     markdownCwd={ctx.markdownCwd}
                     collapsible={!folded}
+                  />
+                  <VoiceMessageTranscribedIndicator
+                    files={transcribedAudio}
+                    environmentId={ctx.activeThreadEnvironmentId}
+                    onFileOpen={ctx.onFileOpen}
                   />
                 </div>
               )}
