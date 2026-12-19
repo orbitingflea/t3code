@@ -53,10 +53,16 @@ vi.mock(import("../../state/presentation"), async (importOriginal) => {
 
 vi.mock(import("../../state/server"), async (importOriginal) => {
   const actual = await importOriginal();
+  const configAtom = Atom.make({
+    scratchWorkspaceRoot: "/home/user/.t3/scratch",
+    environment: { capabilities: { pullRequests: true } },
+    settings: {},
+  });
   return {
     ...actual,
     serverEnvironment: {
       ...actual.serverEnvironment,
+      configValueAtom: (() => configAtom) as never,
       liveHostResources: (() => state.resourcesAtom) as never,
     },
   };
