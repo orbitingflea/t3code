@@ -28,7 +28,7 @@ const OUTCOMES: ReadonlySet<OrchestrationV2Run["status"]> = new Set([
   "interrupted",
 ]);
 
-export interface RunOutcome {
+interface RunOutcome {
   readonly runId: RunId;
   readonly attributes: ReturnType<typeof metricAttributes>;
   readonly queueWait: Duration.Duration | undefined;
