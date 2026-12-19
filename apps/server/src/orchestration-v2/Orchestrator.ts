@@ -21,10 +21,7 @@ import { isListedThreadLineage, sameThreadGroup, threadIssueKeysEqual } from "@t
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { ForegroundCommands } from "../fork/backgroundJobs/ForegroundCommands.ts";
 import * as ChatReplyCommands from "../fork/chatMode/ChatReplyCommands.ts";
-import {
-  prepareQueuedEditVoiceState,
-  prepareUserMessageVoiceState,
-} from "../fork/voiceMessage/voiceMessageText.ts";
+import { prepareUserMessageVoiceState } from "../fork/voiceMessage/voiceMessageText.ts";
 import * as VoiceTranscriptCommands from "../fork/voiceMessage/voiceTranscriptCommands.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
@@ -7775,16 +7772,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly modelSwitch?: OrchestrationV2ModelSwitch | undefined;
         readonly ordinal?: number;
       }) {
-        const voiceState =
-          input.voiceTranscripts !== undefined
-            ? { text: input.text, voiceTranscripts: input.voiceTranscripts }
-            : prepareUserMessageVoiceState({
-                messageId: input.messageId,
-                text: input.text,
-                attachments: input.attachments,
-                context: input.context,
-                now,
-              });
         const message: OrchestrationV2ConversationMessage = {
           createdBy: input.createdBy,
           creationSource: input.creationSource,
@@ -7803,9 +7790,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           runId: messageInput.runId,
           nodeId: messageInput.nodeId,
           role: "user",
+          text: input.text,
           attachments: input.attachments,
           ...(input.context ? { context: input.context } : {}),
-          ...voiceState,
+          ...(input.voiceTranscripts !== undefined
+            ? { voiceTranscripts: input.voiceTranscripts }
+            : {}),
           streaming: false,
           createdAt: now,
           updatedAt: now,
@@ -7839,9 +7829,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             input.command.type === "queued-message.promote-to-steer"
               ? "promoted_queued_to_steer"
               : "steer",
+          text: input.text,
           attachments: input.attachments,
           ...(input.context ? { context: input.context } : {}),
-          ...voiceState,
+          ...(input.voiceTranscripts !== undefined
+            ? { voiceTranscripts: input.voiceTranscripts }
+            : {}),
           ...(messageInput.modelSwitch === undefined
             ? {}
             : { modelSwitch: messageInput.modelSwitch }),
@@ -9307,6 +9300,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
       yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
+      const steerVoiceState = prepareUserMessageVoiceState({
+        messageId: command.messageId,
+        text: dispatchText,
+        attachments: command.attachments,
+        context: command.context,
+        now: yield* DateTime.now,
+      });
       yield* dispatchSteerIntoRun({
         command,
         events,
@@ -9321,7 +9321,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(notification === undefined ? {} : { notification }),
         targetRunId: dispatchMode.targetRunId,
         messageId: command.messageId,
-        text: dispatchText,
+        ...steerVoiceState,
         ...(command.context ? { context: command.context } : {}),
         attachments: command.attachments,
         createdBy: command.createdBy,
@@ -14571,16 +14571,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: updatedRun,
       });
     }
-    const editedAttachments =
-      command.attachments === undefined ? {} : { attachments: command.attachments };
-    const nextAttachments = command.attachments ?? queuedMessage.attachments;
-    const nextContext = command.context ?? queuedMessage.context;
-    const editedVoiceState = prepareQueuedEditVoiceState({
+    const completedVoiceIds = new Set(
+      (queuedMessage.voiceTranscripts ?? [])
+        .filter((entry) => entry.status === "completed")
+        .map((entry) => entry.attachmentId),
+    );
+    const nextAttachments = (command.attachments ?? queuedMessage.attachments).filter(
+      (attachment) => !completedVoiceIds.has(attachment.id),
+    );
+    const editedVoiceState = prepareUserMessageVoiceState({
       messageId: queuedMessage.id,
-      previousVoiceTranscripts: queuedMessage.voiceTranscripts,
       text: command.text,
       attachments: nextAttachments,
-      context: nextContext,
+      context: command.context ?? queuedMessage.context,
       now,
     });
     const { voiceTranscripts: _previousVoiceTranscripts, ...editableMessage } = queuedMessage;
@@ -14598,7 +14601,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       payload: withoutGuestAttribution({
         ...baseMessage,
         ...editedVoiceState,
-        ...editedAttachments,
+        attachments: nextAttachments,
         ...(command.context ? { context: command.context } : {}),
         updatedAt: now,
       }),
@@ -14615,16 +14618,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: withoutGuestAttribution({
           ...baseQueuedTurnItem,
           ...editedVoiceState,
-          ...editedAttachments,
+          attachments: nextAttachments,
           ...(command.context ? { context: command.context } : {}),
           updatedAt: now,
         }),
       });
     }
     // Thread deletion only cleans files the thread still references.
-    const keptAttachmentIds = new Set(
-      (command.attachments ?? queuedMessage.attachments).map((attachment) => attachment.id),
-    );
+    const keptAttachmentIds = new Set(nextAttachments.map((attachment) => attachment.id));
     const droppedAttachmentIds = queuedMessage.attachments
       .map((attachment) => attachment.id)
       .filter((id) => !keptAttachmentIds.has(id));

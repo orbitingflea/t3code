@@ -146,44 +146,6 @@ export function prepareUserMessageVoiceState(input: {
   };
 }
 
-/**
- * Re-prepares voice slots when a queued user message is edited. Already-completed voice
- * attachments whose inline reference was replaced by editable transcript text are skipped
- * so saving edited text does not re-append a pending marker.
- */
-export function prepareQueuedEditVoiceState(input: {
-  readonly messageId: MessageId;
-  readonly previousVoiceTranscripts?: ReadonlyArray<VoiceTranscriptEntry> | undefined;
-  readonly text: string;
-  readonly attachments: ReadonlyArray<ChatAttachment>;
-  readonly context?: OrchestrationMessageContext | undefined;
-  readonly now: DateTime.Utc;
-}): PreparedUserMessageVoiceState {
-  const completedIds = new Set(
-    (input.previousVoiceTranscripts ?? [])
-      .filter((entry) => entry.status === "completed")
-      .map((entry) => entry.attachmentId),
-  );
-  if (completedIds.size === 0) {
-    return prepareUserMessageVoiceState(input);
-  }
-  const contextRecords = voiceContextRecordsByAttachmentId(input.context);
-  const inlineContextIds = new Set(
-    collectComposerContextReferences(input.text)
-      .filter((occurrence) => occurrence.kind === "file")
-      .map((occurrence) => occurrence.contextId),
-  );
-  const candidateAttachments = input.attachments.filter((attachment) => {
-    if (!completedIds.has(attachment.id)) return true;
-    const contextId = contextRecords.get(attachment.id)?.contextId;
-    return contextId !== undefined && inlineContextIds.has(contextId);
-  });
-  return prepareUserMessageVoiceState({
-    ...input,
-    attachments: candidateAttachments,
-  });
-}
-
 export type VoiceSlotUpdateResult =
   | {
       readonly ok: true;

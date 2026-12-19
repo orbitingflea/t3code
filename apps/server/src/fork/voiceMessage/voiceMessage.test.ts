@@ -2,11 +2,14 @@ import {
   ChatAttachmentId,
   CommandId,
   ComposerContextId,
+  EventId,
   MessageId,
   NodeId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
+  ProviderTurnId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -18,8 +21,10 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it as effectIt } from "@effect/vitest";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import {
   restorePendingVoiceContextTokens,
@@ -29,9 +34,18 @@ import { encodeSpeechWav } from "@t3tools/shared/speech";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vite-plus/test";
+
+import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
+import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProviderSessionManager from "../../orchestration-v2/ProviderSessionManager.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 
 import {
   DEFAULT_VOICE_TRANSCRIPTION_MODEL,
@@ -49,7 +63,6 @@ import {
 } from "./voiceContextBuilder.ts";
 import {
   applyVoiceTranscriptSlotUpdate,
-  prepareQueuedEditVoiceState,
   prepareUserMessageVoiceState,
 } from "./voiceMessageText.ts";
 import { planVoiceTranscriptUpdate } from "./voiceTranscriptCommands.ts";
@@ -343,16 +356,6 @@ describe("voiceMessageText", () => {
     expect(done.ok).toBe(true);
     if (!done.ok) return;
     expect(done.text).toBe("transcribed audio");
-
-    // Editing an already-completed queued message as plain text does not append a new pending marker.
-    const edited = prepareQueuedEditVoiceState({
-      messageId: MessageId.make("msg-only"),
-      previousVoiceTranscripts: done.voiceTranscripts,
-      text: "edited transcribed audio",
-      attachments: [voice],
-      now: NOW,
-    });
-    expect(edited).toEqual({ text: "edited transcribed audio" });
   });
 });
 
@@ -662,6 +665,227 @@ effectIt.layer(NodeServices.layer)("transcribeAudioWithAntigravity", (itLayer) =
           data: Buffer.from(wav).toString("base64"),
           mimeType: "audio/wav",
         });
+      }),
+  );
+});
+
+const queuedVoiceInstanceId = ProviderInstanceId.make("codex");
+const queuedVoiceModelSelection = { instanceId: queuedVoiceInstanceId, model: "gpt-5.1-codex" };
+const queuedVoiceAdapter = {
+  instanceId: queuedVoiceInstanceId,
+  driver: ProviderDriverKind.make("codex"),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+  openSession: (input) =>
+    Effect.succeed({
+      instanceId: queuedVoiceInstanceId,
+      driver: ProviderDriverKind.make("codex"),
+      providerSessionId: input.providerSessionId,
+      providerSession: {
+        id: input.providerSessionId,
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: queuedVoiceInstanceId,
+        status: "ready",
+        cwd: input.runtimePolicy.cwd,
+        model: queuedVoiceModelSelection.model,
+        capabilities: CodexProviderCapabilities,
+        createdAt: NOW,
+        updatedAt: NOW,
+        lastError: null,
+      },
+      events: Stream.never,
+    } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime),
+} as ProviderAdapter.ProviderAdapter["Service"];
+const queuedVoiceDatabase = SqlitePersistence.layerMemory;
+const queuedVoiceTestLayer = Layer.mergeAll(
+  queuedVoiceDatabase,
+  ProjectionStore.layer.pipe(
+    Layer.provide(NodeCrypto.layerDigest),
+    Layer.provide(queuedVoiceDatabase),
+  ),
+  ProviderReplayHarness.layerWithRegistry(
+    { name: "queued-voice-edit" },
+    ProviderAdapterRegistry.layerFromAdapters([queuedVoiceAdapter]),
+    { databaseLayer: queuedVoiceDatabase, runEffectWorker: false },
+  ),
+);
+
+effectIt.layer(queuedVoiceTestLayer)("queued voice edit and promote-to-steer", (itLayer) => {
+  itLayer.effect(
+    "editing a completed queued voice message and promoting it to steer never re-appends a pending marker",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread:queued-voice-edit");
+        const driver = ProviderDriverKind.make("codex");
+
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("cmd:queued-voice-create"),
+          threadId,
+          projectId: ProjectId.make("project:queued-voice-edit"),
+          title: "Queued voice edit",
+          modelSelection: queuedVoiceModelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:queued-voice-active"),
+          threadId,
+          messageId: MessageId.make("msg:queued-voice-active"),
+          text: "Start active run",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        const activeProjection = yield* projections.getThreadProjection(threadId);
+        const activeRun = activeProjection.runs[0]!;
+        const activeSessionId = activeProjection.providerThreads[0]!.providerSessionId!;
+        yield* providerSessions.open({
+          threadId,
+          providerSessionId: activeSessionId,
+          modelSelection: queuedVoiceModelSelection,
+          runtimePolicy: {
+            cwd: process.cwd(),
+            runtimeMode: "full-access",
+            interactionMode: "default",
+          },
+        });
+        yield* projections.apply({
+          id: EventId.make("event:queued-voice-active-session"),
+          type: "provider-session.attached",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: activeSessionId,
+            driver,
+            providerInstanceId: queuedVoiceInstanceId,
+            status: "ready",
+            cwd: process.cwd(),
+            model: queuedVoiceModelSelection.model,
+            capabilities: CodexProviderCapabilities,
+            createdAt: now,
+            updatedAt: now,
+            lastError: null,
+          },
+        });
+        yield* projections.apply({
+          id: EventId.make("event:queued-voice-active-run"),
+          type: "run.updated",
+          threadId,
+          runId: activeRun.id,
+          occurredAt: now,
+          payload: { ...activeRun, status: "running", startedAt: now },
+        });
+        yield* projections.apply({
+          id: EventId.make("event:queued-voice-active-turn"),
+          type: "provider-turn.updated",
+          threadId,
+          runId: activeRun.id,
+          occurredAt: now,
+          payload: {
+            id: ProviderTurnId.make("pturn:queued-voice-active"),
+            providerThreadId: activeRun.providerThreadId!,
+            nodeId: activeRun.rootNodeId!,
+            runAttemptId: activeRun.activeAttemptId!,
+            nativeTurnRef: { driver, nativeId: "native:queued-voice-active", strength: "strong" },
+            ordinal: 1,
+            status: "running",
+            startedAt: now,
+            completedAt: null,
+          },
+        });
+
+        const voice = makeVoiceAttachment("att-queued-voice-1");
+        const queuedMessageId = MessageId.make("msg:queued-voice-1");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:queued-voice-send"),
+          threadId,
+          messageId: queuedMessageId,
+          text: "[Voice](t3-context://v1/file/ctx_queued_1)",
+          attachments: [voice],
+          context: {
+            version: 1,
+            records: [
+              {
+                version: 1,
+                kind: "file",
+                label: "Voice",
+                contextId: ComposerContextId.make("ctx_queued_1"),
+                attachmentId: voice.id,
+                name: voice.name,
+                mimeType: voice.mimeType,
+                sizeBytes: voice.sizeBytes,
+              },
+            ],
+          },
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        const queuedRun = (yield* projections.getThreadProjection(threadId)).runs.find(
+          (run) => run.userMessageId === queuedMessageId,
+        )!;
+        expect(queuedRun.status).toBe("queued");
+
+        yield* orchestrator.dispatch({
+          type: "voice.transcript.update",
+          commandId: CommandId.make("cmd:queued-voice-complete"),
+          threadId,
+          messageId: queuedMessageId,
+          attachmentId: voice.id,
+          status: "completed",
+          text: "Fix foo",
+        });
+
+        yield* orchestrator.dispatch({
+          type: "queued-run.edit",
+          commandId: CommandId.make("cmd:queued-voice-edit"),
+          threadId,
+          runId: queuedRun.id,
+          text: "Fix bar",
+          attachments: [voice],
+        });
+
+        const afterEdit = (yield* projections.getThreadProjection(threadId)).messages.find(
+          (message) => message.id === queuedMessageId,
+        )!;
+        expect(afterEdit.text).toBe("Fix bar");
+        expect(afterEdit.voiceTranscripts).toBeUndefined();
+        expect(afterEdit.attachments).toEqual([]);
+
+        yield* orchestrator.dispatch({
+          type: "queued-message.promote-to-steer",
+          commandId: CommandId.make("cmd:queued-voice-promote"),
+          threadId,
+          queuedRunId: queuedRun.id,
+          targetRunId: activeRun.id,
+        });
+
+        const afterPromote = yield* projections.getThreadProjection(threadId);
+        const promotedMessage = afterPromote.messages.find(
+          (message) => message.id === queuedMessageId,
+        )!;
+        const promotedItem = afterPromote.turnItems.find(
+          (item) => item.type === "user_message" && item.messageId === queuedMessageId,
+        )!;
+        expect(promotedMessage.text).toBe("Fix bar");
+        expect(promotedMessage.voiceTranscripts).toBeUndefined();
+        expect(promotedItem.type === "user_message" ? promotedItem.text : "").toBe("Fix bar");
+        expect(promotedMessage.text).not.toContain(VOICE_TRANSCRIPTION_PENDING_MARKER);
       }),
   );
 });
