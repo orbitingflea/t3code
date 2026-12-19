@@ -21,6 +21,11 @@ import { isListedThreadLineage, sameThreadGroup, threadIssueKeysEqual } from "@t
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { ForegroundCommands } from "../fork/backgroundJobs/ForegroundCommands.ts";
 import * as ChatReplyCommands from "../fork/chatMode/ChatReplyCommands.ts";
+import {
+  initialVoiceTranscriptsFields,
+  voiceTranscriptFieldsOf,
+} from "../fork/voiceMessage/voiceMessageText.ts";
+import * as VoiceTranscriptCommands from "../fork/voiceMessage/voiceTranscriptCommands.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
   normalizeThreadPullRequestKey,
@@ -940,6 +945,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "handoff_request.record":
     case "chat.reply.publish":
     case "chat.reply.edit":
+    case "voice.transcript.update":
       return command.threadId;
     case "thread.fork":
     case "thread.merge_back":
@@ -3646,6 +3652,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           text: queuedMessage.text,
           attachments: queuedMessage.attachments,
           ...(queuedMessage.context ? { context: queuedMessage.context } : {}),
+          ...voiceTranscriptFieldsOf(queuedMessage),
           createdBy: queuedMessage.createdBy,
           creationSource: queuedMessage.creationSource,
           ...(queuedMessage.scheduledTaskId === undefined
@@ -7765,6 +7772,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly modelSwitch?: OrchestrationV2ModelSwitch | undefined;
         readonly ordinal?: number;
       }) {
+        const voiceFields = initialVoiceTranscriptsFields({
+          messageId: input.messageId,
+          attachments: input.attachments,
+          context: input.context,
+          now,
+          existing: input.projection.messages.find((candidate) => candidate.id === input.messageId)
+            ?.voiceTranscripts,
+        });
         const message: OrchestrationV2ConversationMessage = {
           createdBy: input.createdBy,
           creationSource: input.creationSource,
@@ -7786,6 +7801,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           text: input.text,
           attachments: input.attachments,
           ...(input.context ? { context: input.context } : {}),
+          ...voiceFields,
           streaming: false,
           createdAt: now,
           updatedAt: now,
@@ -7822,6 +7838,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           text: input.text,
           attachments: input.attachments,
           ...(input.context ? { context: input.context } : {}),
+          ...voiceFields,
           ...(messageInput.modelSwitch === undefined
             ? {}
             : { modelSwitch: messageInput.modelSwitch }),
@@ -9656,6 +9673,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         text: dispatchText,
         ...(command.context ? { context: command.context } : {}),
         attachments: command.attachments,
+        ...initialVoiceTranscriptsFields({
+          messageId: command.messageId,
+          attachments: command.attachments,
+          context: command.context,
+          now,
+        }),
         streaming: false,
         createdAt: now,
         updatedAt: now,
@@ -10079,6 +10102,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         text: dispatchText,
         ...(command.context ? { context: command.context } : {}),
         attachments: command.attachments,
+        ...initialVoiceTranscriptsFields({
+          messageId: command.messageId,
+          attachments: command.attachments,
+          context: command.context,
+          now,
+        }),
         streaming: false,
         createdAt: now,
         updatedAt: now,
@@ -10115,6 +10144,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         text: dispatchText,
         ...(command.context ? { context: command.context } : {}),
         attachments: command.attachments,
+        ...voiceTranscriptFieldsOf(message),
         ...(freshContext ? { freshContext: true } : {}),
         ...(run.contextHandoffId === null ? modelSwitchSince(projection, modelSelection) : {}),
       };
@@ -10951,6 +10981,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       text: dispatchText,
       ...(command.context ? { context: command.context } : {}),
       attachments: command.attachments,
+      ...initialVoiceTranscriptsFields({
+        messageId: command.messageId,
+        attachments: command.attachments,
+        context: command.context,
+        now,
+      }),
       streaming: false,
       createdAt: now,
       updatedAt: now,
@@ -10987,6 +11023,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       text: dispatchText,
       ...(command.context ? { context: command.context } : {}),
       attachments: command.attachments,
+      ...voiceTranscriptFieldsOf(message),
       ...(run.contextHandoffId === null
         ? modelSwitchSince(
             projection,
@@ -19098,6 +19135,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command,
           projectionStore,
           providerTurnForRun,
+          emit: emit(events, command),
+          onProjectionError: (cause) =>
+            new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+          onRejected: (cause) =>
+            new OrchestratorCommandRejectedError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause,
+            }),
+        });
+        break;
+      case "voice.transcript.update":
+        yield* VoiceTranscriptCommands.dispatchVoiceTranscriptUpdate({
+          command,
+          projectionStore,
           emit: emit(events, command),
           onProjectionError: (cause) =>
             new OrchestratorProjectionError({ threadId: command.threadId, cause }),

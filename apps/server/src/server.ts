@@ -59,6 +59,7 @@ import * as BackgroundJobService from "./fork/backgroundJobs/BackgroundJobServic
 import * as HostMonitor from "./fork/hostMonitor/HostMonitorService.ts";
 import * as QuotaForecast from "./fork/quotaPool/QuotaForecastService.ts";
 import * as TreeChatService from "./fork/treeChat/TreeChatService.ts";
+import * as VoiceMessageTranscriptionService from "./fork/voiceMessage/VoiceMessageTranscriptionService.ts";
 import * as AgentScopeLive from "./process/agentScope.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as AsarSafeFileSystem from "./AsarSafeFileSystem.ts";
@@ -1088,6 +1089,11 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.effectDiscard(
     ThreadHandoff.ThreadHandoff.pipe(Effect.flatMap((handoff) => handoff.start_())),
   ),
+  Layer.effectDiscard(
+    VoiceMessageTranscriptionService.VoiceMessageTranscriptionService.pipe(
+      Effect.flatMap((service) => service.start()),
+    ),
+  ),
   // Shares the WebSocket's ProviderMaintenanceRunner, so its updates queue behind manual ones.
   ProviderAutoUpdate.layer,
 ).pipe(
@@ -1110,7 +1116,12 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(layerPullRequestService),
   Layer.provide(layerThreadIssueService),
   Layer.provide(layerIssueService),
-  Layer.provide(TreeChatService.layer),
+  Layer.provide(
+    Layer.merge(
+      TreeChatService.layer,
+      VoiceMessageTranscriptionService.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
+    ),
+  ),
   // The same activity instance RunExecutionService reports to, by layer memoization.
   Layer.provide(
     ServerBrowser.layer.pipe(

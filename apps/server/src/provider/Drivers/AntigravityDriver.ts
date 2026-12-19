@@ -73,6 +73,7 @@ import {
   type AntigravityRuntimeState,
 } from "../../fork/antigravityCliRuntime/antigravityCliRuntime.ts";
 import { makeAntigravityUsageHubGate } from "../../fork/antigravityUsageSource/antigravityHub.ts";
+import { registerAntigravityAudioRunner } from "../../fork/voiceMessage/audioTranscriberRegistry.ts";
 import {
   EXTERNAL_LAUNCH_HOOK_AUTH,
   LaunchHookSessionContext,
@@ -1372,6 +1373,20 @@ export const AntigravityDriver: ProviderDriver<
         ),
       ),
     });
+    yield* Scope.provide(driverScope)(
+      registerAntigravityAudioRunner({
+        profileDirectory,
+        runtimeState,
+        defaultModel,
+        environment: processEnvironment,
+        withProcess: authFlow.withProcess,
+        makeRuntime: (cwd) =>
+          makeRuntime({
+            cwd,
+            mcpServers: [],
+          }),
+      }),
+    );
 
     const refreshModels = Effect.fn("AntigravityDriver.refreshModels")(
       function* () {

@@ -177,6 +177,7 @@ import {
   formatTraceTurnItemText,
   sessionViewItemMetadata,
 } from "../fork/sessionViews/itemProjection.ts";
+import { formatUserMessageTextWithVoiceTranscripts } from "../fork/voiceMessage/voiceMessageText.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
@@ -1328,7 +1329,7 @@ function turnItemText(item: OrchestrationV2TurnItem): string | null {
     case "notification":
       return [item.summary, item.detail].filter((part) => part !== undefined).join("\n");
     case "user_message":
-      return expandAssistantCitationsForProvider(item.text);
+      return expandAssistantCitationsForProvider(formatUserMessageTextWithVoiceTranscripts(item));
     case "assistant_message":
     case "reasoning":
       return item.text;
