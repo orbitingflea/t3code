@@ -50,7 +50,7 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
   const { inlineSize, surfaceHidden } = useRightPanelEdgeCollapse({
     inlineSize: usePreviewPanelInlineSize({ container: workspaceLayoutElement, widthStorageKey }),
     container: workspaceLayoutElement,
-    widthStorageKey: `t3code:preview-panel-width:${scopedThreadKey(threadRef)}`,
+    widthStorageKey: scopedThreadKey(threadRef),
     enabled: !sheet && tabs.open === true && !maximized,
     onClosePanel: onCloseSheet,
     onMaximizePanel,

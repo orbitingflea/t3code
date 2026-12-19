@@ -449,12 +449,15 @@ it.layer(layerTest)("AntigravityDriver CLI account tracking", (it) => {
         modelSelection,
         runtimePolicy,
       });
+      const acpLogFilePattern = /[/\\]antigravity-acp[/\\]log[/\\]acp-server-t3-[^/\\]+\.log$/;
       expect(h.launches.at(-1)?.args).toEqual([
         "acp",
         "--gemini-dir",
         h.profileDirectory,
         "--app-data-dir",
         "antigravity-acp",
+        "--log-file",
+        expect.stringMatching(acpLogFilePattern),
       ]);
 
       // A user's own agy keeps its own state, so it gets no profile flags.
@@ -471,7 +474,11 @@ it.layer(layerTest)("AntigravityDriver CLI account tracking", (it) => {
         modelSelection,
         runtimePolicy,
       });
-      expect(h.launches.at(-1)?.args).toEqual(["acp"]);
+      expect(h.launches.at(-1)?.args).toEqual([
+        "acp",
+        "--log-file",
+        expect.stringMatching(acpLogFilePattern),
+      ]);
     }).pipe(Effect.scoped),
   );
 });

@@ -19,32 +19,21 @@ function unsettledCheckpointCapture(
     return Effect.succeed(Option.none<string>());
   }
   const runScopedId = `effect:checkpoint.capture:${run.id}`;
+  const isUnsettled = (effect: { readonly status: string }) =>
+    effect.status === "pending" || effect.status === "running";
   const directLookup =
     effectOutbox.get !== undefined
-      ? effectOutbox.get(runScopedId)
-      : Effect.succeed(Option.none<never>());
-  return directLookup.pipe(
-    Effect.flatMap((direct) => {
-      if (
-        Option.exists(
-          direct,
-          (effect) => effect.status === "pending" || effect.status === "running",
-        )
-      ) {
-        return Effect.succeedSome(runScopedId);
-      }
-      return effectOutbox
-        .listByCommandId(CommandId.make(`command:effect:checkpoint.capture:${run.id}`))
-        .pipe(
-          Effect.map((effects) =>
-            Option.fromNullishOr(
-              effects.find((effect) => effect.status === "pending" || effect.status === "running")
-                ?.id,
-            ),
-          ),
-        );
-    }),
-    Effect.orElseSucceed(() => Option.none<string>()),
+      ? effectOutbox.get(runScopedId).pipe(Effect.orElseSucceed(() => Option.none()))
+      : Effect.succeedNone;
+  const byCommand = effectOutbox
+    .listByCommandId(CommandId.make(`command:effect:checkpoint.capture:${run.id}`))
+    .pipe(Effect.orElseSucceed((): ReadonlyArray<EffectOutbox.OrchestrationEffectV2> => []));
+  return Effect.all([directLookup, byCommand], { concurrency: "unbounded" }).pipe(
+    Effect.map(([direct, effects]) =>
+      Option.exists(direct, isUnsettled)
+        ? Option.some(runScopedId)
+        : Option.fromNullishOr(effects.find(isUnsettled)?.id),
+    ),
   );
 }
 
