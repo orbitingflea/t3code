@@ -52,6 +52,7 @@ import {
 import { trackDelivery } from "../fork/recoveryHandoff.ts";
 import * as Recovery from "../fork/recoverySession.ts";
 import * as ServerConfig from "../config.ts";
+import { publishAgentSession } from "../fork/agentSessionRegistry.ts";
 import {
   CLAUDE_PROVIDER,
   CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
@@ -493,6 +494,7 @@ export const layer: Layer.Layer<
     );
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
+    const serverConfig = yield* ServerConfig.ServerConfig;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
@@ -3186,6 +3188,18 @@ export const layer: Layer.Layer<
           const requestText =
             turnInput.resume && prompted && userText === "" ? RESUME_PROMPT : userText;
           const text = slashCommand ? userText : withInlineContext(context, requestText);
+          if (targetThread.nativeThreadRef?.nativeId != null) {
+            yield* publishAgentSession({
+              baseDir: serverConfig.baseDir,
+              driver: session.driver,
+              sessionId: targetThread.nativeThreadRef.nativeId,
+              threadId: projection.thread.id,
+              scheduledFresh: isScheduledFreshRun(run, projection.turnItems),
+            }).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+            );
+          }
           const operation =
             turnInput.resume && !prompted
               ? (session.resumeTurn?.({ ...resumeInput, messageId: resumeMessage.messageId }) ??
