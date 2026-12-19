@@ -23,6 +23,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import {
+  antigravityRuntimeSessionBelongsToOtherWorkspace,
   bindAntigravityRuntimeState,
   makeAntigravityLiveStateResolver,
   readAntigravityRuntimeState,
@@ -65,7 +66,6 @@ import {
   readAntigravitySubagentTranscript,
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
-import { antigravitySessionBelongsToOtherWorkspace } from "../../provider/acp/AntigravitySessionFiles.ts";
 import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
   antigravityApprovalOptions,
@@ -377,8 +377,8 @@ export function makeAntigravityAcpAdapterFlavor(
             const { resumeSessionId } = input;
             if (
               resumeSessionId !== undefined &&
-              profileDirectory !== undefined &&
-              (yield* antigravitySessionBelongsToOtherWorkspace({
+              (yield* antigravityRuntimeSessionBelongsToOtherWorkspace({
+                state: readAntigravityRuntimeState(runtime),
                 profileDirectory,
                 sessionId: resumeSessionId,
                 cwd: input.cwd,

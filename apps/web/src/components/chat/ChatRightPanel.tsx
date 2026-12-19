@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { previewRuntimeTabId } from "../../browser/previewRuntimeTabId";
 import { usePreviewPanelInlineSize } from "../../hooks/usePreviewPanelInlineSize";
 import {
@@ -49,7 +50,7 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
   const { inlineSize, surfaceHidden } = useRightPanelEdgeCollapse({
     inlineSize: usePreviewPanelInlineSize({ container: workspaceLayoutElement, widthStorageKey }),
     container: workspaceLayoutElement,
-    widthStorageKey,
+    widthStorageKey: `t3code:preview-panel-width:${scopedThreadKey(threadRef)}`,
     enabled: !sheet && tabs.open === true && !maximized,
     onClosePanel: onCloseSheet,
     onMaximizePanel,

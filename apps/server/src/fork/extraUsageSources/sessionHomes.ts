@@ -82,25 +82,14 @@ async function forEachSessionHome<A>(
 const sessionHomeLister =
   (...subdirectories: ReadonlyArray<ReadonlyArray<string>>): TranscriptLister =>
   async (roots, sinceMs, options) => {
-    const dirs: Array<string> = [];
+    const existing: Array<string> = [];
     let failed = 0;
     for (const root of roots) {
       const listed = await listSessionHomes(root);
       if (listed.failed) failed += 1;
-      for (const home of listed.homes) {
-        for (const subdirectory of subdirectories) {
-          dirs.push(NodePath.join(root, home, ...subdirectory));
-        }
-      }
-    }
-    const existing: Array<string> = [];
-    for (let start = 0; start < dirs.length; start += HOME_CONCURRENCY) {
-      const batch = await Promise.all(
-        dirs
-          .slice(start, start + HOME_CONCURRENCY)
-          .map(async (dir) => ((await isDirectory(dir)) ? [dir] : [])),
+      existing.push(
+        ...(await forEachSessionHome(root, listed.homes, subdirectories, async (dir) => dir)),
       );
-      existing.push(...batch.flat());
     }
     if (existing.length === 0) {
       return { files: [], walked: [], failedPaths: failed };

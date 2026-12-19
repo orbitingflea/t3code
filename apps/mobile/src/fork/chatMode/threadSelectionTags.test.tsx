@@ -8,7 +8,6 @@ import {
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import * as Option from "effect/Option";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -25,11 +24,15 @@ vi.mock("../../state/entities", () => ({
   useProject: () => null,
   useQuietThreadShell: () => null,
 }));
-vi.mock("../../state/threads", () => ({
-  useEnvironmentThread: () => ({
-    data: mocks.projection === null ? Option.none() : Option.some(mocks.projection),
-  }),
-}));
+vi.mock("../../state/threads", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    environmentThreadDetails: {
+      quietThreadAtom: () =>
+        Atom.readable(() => (mocks.projection === null ? null : { projection: mocks.projection })),
+    },
+  };
+});
 vi.mock("../../state/use-remote-environment-registry", () => ({
   useRemoteEnvironmentRuntime: () => null,
   useSavedRemoteConnection: () => null,

@@ -109,8 +109,9 @@ export function applyUsageLimitsUpdate(input: {
   let strippedReadAt = false;
   for (const window of update.windows) {
     const existing = merged.get(window.id);
+    const { readAt: _incomingReadAt, ...windowWithoutReadAt } = window;
     const next: ServerProviderUsageWindow = {
-      ...window,
+      ...windowWithoutReadAt,
       usedPercent: clampPercent(window.usedPercent),
       ...(window.resetsAt === undefined && existing?.resetsAt !== undefined
         ? { resetsAt: existing.resetsAt }

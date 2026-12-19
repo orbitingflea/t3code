@@ -161,6 +161,7 @@ export const make = Effect.gen(function* () {
         // Dispatch treats the run as busy until its turn-end capture commits, and that commit
         // reports the run again, with its checkpoint, before the capture effect settles.
         if (
+          policy.driver === "claudeAgent" &&
           !latestRun?.checkpointId &&
           (yield* orchestrator.hasUnsettledCheckpointCapture(threadId))
         )
@@ -169,9 +170,10 @@ export const make = Effect.gen(function* () {
         // would discard it. If it is dropped instead, the next pass sends a plain /compact.
         // Past the cache expiry the window closes, so a copy that never settles sends nothing.
         if (records.thread.activeProviderThreadId !== null) {
-          const waited = yield* backgroundCompactions
-            .settled(records.thread.activeProviderThreadId)
-            .pipe(Effect.timeoutOption(Duration.millis(window.endMs - nowMs)));
+          const settle = backgroundCompactions.settled(records.thread.activeProviderThreadId);
+          const waited = Number.isFinite(window.endMs)
+            ? yield* settle.pipe(Effect.timeoutOption(Duration.millis(window.endMs - nowMs)))
+            : Option.some(yield* settle);
           if (Option.isNone(waited) || waited.value) continue;
         }
         // Turn-end checkpoint capture holds the latest run as waiting in dispatchMessage; wait

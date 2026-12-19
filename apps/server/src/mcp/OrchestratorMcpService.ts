@@ -1519,7 +1519,7 @@ function timelineItem(input: {
       ? { commandDescriptionTruncated: true }
       : {}),
     text: text === null ? null : text.slice(offset, end),
-    ...(item.type === "command_execution" && text !== null
+    ...(view !== "trace" && item.type === "command_execution" && text !== null
       ? commandPage(item, text, offset, end)
       : {}),
     textTruncated,

@@ -175,6 +175,11 @@ import {
 import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptStore.ts";
 import { idleCompactionWindow } from "./IdleCompaction.ts";
 import {
+  DEFAULT_IDLE_COMPACTION_POLICY,
+  resolveIdleCompactionPolicy,
+} from "../fork/idleCompaction/idleCompactionLevels.ts";
+import { lastUserInputAtMsFromProjection } from "../fork/idleCompaction/lastUserInput.ts";
+import {
   ContextHandoffServiceV2,
   readForkHistoryItems,
   readInheritedHandoffItems,
@@ -8647,9 +8652,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // The service checked eligibility on an earlier snapshot. Recheck it here so a Snooze, Settle,
     // selection change or cache expiry that committed since drops the /compact instead of being
     // undone; a run or a delegated result that landed since makes the thread busy.
-    if (
-      command.idleCompaction === "beforeCacheExpires" &&
-      (idleCompactionWindow(projection, DateTime.toEpochMillis(yield* DateTime.now)) === null ||
+    if (command.idleCompaction === "beforeCacheExpires") {
+      const idlePolicy =
+        resolveIdleCompactionPolicy(
+          yield* serverSettings.getSettings.pipe(Effect.orDie),
+          projection.thread.providerInstanceId,
+        ) ?? DEFAULT_IDLE_COMPACTION_POLICY;
+      if (
+        idleCompactionWindow(
+          projection,
+          DateTime.toEpochMillis(yield* DateTime.now),
+          idlePolicy,
+          lastUserInputAtMsFromProjection(projection),
+        ) === null ||
         projection.runs.some(
           (run) =>
             run.status === "queued" ||
@@ -8659,18 +8674,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               !projection.messages.some(
                 (message) => message.id === run.delegatedCompletion?.delivery?.messageId,
               )),
-        ))
-    ) {
-      yield* emit(
-        events,
-        command,
-      )({
-        type: "thread.metadata-updated",
-        threadId: command.threadId,
-        occurredAt: yield* DateTime.now,
-        payload: projection.thread,
-      });
-      return;
+        )
+      ) {
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "thread.metadata-updated",
+          threadId: command.threadId,
+          occurredAt: yield* DateTime.now,
+          payload: projection.thread,
+        });
+        return;
+      }
     }
 
     if (projection.thread.deletedAt !== null || projection.thread.archivedAt !== null) {

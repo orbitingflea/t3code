@@ -1435,11 +1435,7 @@ export default function ChatView(props: ChatViewProps) {
   const rightPanelMaximized =
     !embedded && canMaximizeRightPanel && rightPanelState.maximized === true;
   const rightPanelClosePreview = useRightPanelClosePreview(
-    activeThreadKey !== null
-      ? settings.sharedPanelWidth
-        ? undefined
-        : `t3code:preview-panel-width:${activeThreadKey}`
-      : null,
+    activeThreadKey !== null ? `t3code:preview-panel-width:${activeThreadKey}` : null,
   );
   const rightPanelTitleBarOpen = rightPanelOpen && !rightPanelClosePreview;
   const inlineRightPanelOwnsTitleBar = rightPanelTitleBarOpen && !shouldUsePlanSidebarSheet;

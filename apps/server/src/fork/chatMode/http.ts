@@ -979,7 +979,7 @@ const sendMessageRoute = Layer.unwrap(
           return HttpServerResponse.jsonUnsafe(
             {
               threadId: shell.id,
-              messageId: "message" in result ? result.message.id : messageId,
+              messageId,
               runId: result.run.id,
             },
             { status: 200, headers: NO_STORE },

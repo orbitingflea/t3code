@@ -53,6 +53,7 @@ import { makeManagedServerProvider } from "@t3tools/provider-core/server/managed
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import { applyCodexModelCatalog } from "../codexModelCatalog.ts";
 import {
+  codexCapabilitiesWithLaunchHook,
   isLaunchHookEnabled,
   launchHookCodexFallbackModels,
 } from "../../fork/launchHook/launchHook.ts";
@@ -304,7 +305,8 @@ export const CodexDriver: ProviderDriver<
       checksVersionAtHandshake: true,
       requiresInstallationWhileRunning: true,
       viewedIdlePolicy: () => codexViewedIdlePolicy(Deferred.await(login.changed)),
-      getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+      getCapabilities: () =>
+        Effect.succeed(codexCapabilitiesWithLaunchHook(CodexProviderCapabilities, processEnv)),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
       loadModule: () => import("../../orchestration-v2/Adapters/CodexAdapter.ts"),
       create: ({ createCodexAdapter }) =>

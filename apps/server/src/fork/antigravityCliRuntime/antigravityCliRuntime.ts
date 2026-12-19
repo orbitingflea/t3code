@@ -14,7 +14,10 @@ import type {
   AntigravityAppFolder,
   AntigravityStateLocation,
 } from "./antigravityStateContainer.ts";
-import { removeAntigravitySessionFiles } from "../../provider/acp/AntigravitySessionFiles.ts";
+import {
+  antigravitySessionBelongsToOtherWorkspace,
+  removeAntigravitySessionFiles,
+} from "../../provider/acp/AntigravitySessionFiles.ts";
 import { antigravityAuthUsesBrowser } from "../../provider/antigravityAuthSupport.ts";
 import type { AntigravityExecutable } from "../../provider/AntigravityInstallation.ts";
 
@@ -304,35 +307,120 @@ function protobufFields(message: Uint8Array) {
   return offset === message.length ? fields : [];
 }
 
+const MAX_METADATA_BLOB_BYTES = 1024 * 1024;
+
 /**
- * The CLI's session log names its workspace as a `file://` URI in field 1 of field 1 of its
- * metadata. The log is read only as a regular file that no link stands in for.
+ * The CLI's session log names its workspaces as `file://` URIs in field 1 -> field 1 and field 7
+ * of its metadata. The log is read only as a regular file that no link stands in for.
  */
-const cliSessionOpenedIn = Effect.fn("cliSessionOpenedIn")(function* (
+const readCliSessionWorkspaceUris = Effect.fn("readCliSessionWorkspaceUris")(function* (
   database: string,
-  cwd: string,
+  expectedSessionId: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const folder = yield* fs.realPath(path.dirname(database));
-  if ((yield* fs.realPath(database)) !== path.join(folder, path.basename(database))) return false;
-  if ((yield* fs.stat(database)).type !== "File") return false;
-  const uri = (yield* path.toFileUrl(cwd)).href;
+  if ((yield* fs.realPath(database)) !== path.join(folder, path.basename(database))) {
+    return undefined;
+  }
+  if ((yield* fs.stat(database)).type !== "File") return undefined;
   const rows = yield* Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     return yield* sql<{
       readonly data: unknown;
-    }>`SELECT data FROM trajectory_metadata_blob WHERE id = 'main'`;
+    }>`SELECT data FROM trajectory_metadata_blob WHERE length(data) <= ${MAX_METADATA_BLOB_BYTES} LIMIT 2`;
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: database, readonly: true })));
+  if (rows.length !== 1) return undefined;
   const metadata = rows[0]?.data;
-  if (!(metadata instanceof Uint8Array)) return false;
-  const workspaces = protobufFields(metadata)
-    .filter((field) => field.number === 1)
-    .flatMap((workspace) => protobufFields(workspace.bytes))
-    .filter((field) => field.number === 1)
-    .map((field) => new TextDecoder().decode(field.bytes));
+  if (!(metadata instanceof Uint8Array)) return undefined;
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let sessionId: string | undefined;
+  const workspaces: Array<string> = [];
+  for (const field of protobufFields(metadata)) {
+    if (field.number === 6 && sessionId === undefined) {
+      const decoded = decoder.decode(field.bytes).trim();
+      if (decoded.length > 0) sessionId = decoded;
+    } else if (field.number === 1) {
+      for (const workspace of protobufFields(field.bytes)) {
+        if (workspace.number !== 1) continue;
+        const uri = decoder.decode(workspace.bytes).trim();
+        if (uri.length > 0) workspaces.push(uri);
+      }
+    } else if (field.number === 7) {
+      const uri = decoder.decode(field.bytes).trim();
+      if (uri.length > 0) workspaces.push(uri);
+    }
+  }
+  if (sessionId !== undefined && sessionId !== expectedSessionId) {
+    return undefined;
+  }
+  return workspaces;
+});
+
+const pathKey = Effect.fnUntraced(function* (
+  fs: FileSystem.FileSystem,
+  path: Path.Path,
+  target: string,
+) {
+  const resolved = yield* fs
+    .realPath(target)
+    .pipe(Effect.orElseSucceed(() => path.resolve(target)));
+  return path.sep === "\\" ? resolved.toLowerCase() : resolved;
+});
+
+const cliSessionOpenedIn = Effect.fn("cliSessionOpenedIn")(function* (
+  database: string,
+  sessionId: string,
+  cwd: string,
+) {
+  const path = yield* Path.Path;
+  const workspaces = yield* readCliSessionWorkspaceUris(database, sessionId);
+  if (workspaces === undefined) return false;
+  const uri = (yield* path.toFileUrl(cwd)).href;
   return workspaces.length === 1 && workspaces[0] === uri;
 });
+
+/** Workspace check covering managed profiles, user-installed `agy`, and launch-hook runtimes. */
+export const antigravityRuntimeSessionBelongsToOtherWorkspace = Effect.fn(
+  "antigravityRuntimeSessionBelongsToOtherWorkspace",
+)(
+  function* (input: {
+    readonly state: AntigravityRuntimeState | undefined;
+    readonly profileDirectory: string | undefined;
+    readonly sessionId: string;
+    readonly cwd: string;
+  }) {
+    if (input.state?.runtime !== "cli") {
+      const profileDirectory = input.state?.root ?? input.profileDirectory;
+      if (profileDirectory === undefined) return false;
+      return yield* antigravitySessionBelongsToOtherWorkspace({
+        profileDirectory,
+        sessionId: input.sessionId,
+        cwd: input.cwd,
+      });
+    }
+    if (!isNativeSessionId(input.sessionId)) return false;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const database = path.join(
+      input.state.root,
+      input.state.appFolder,
+      "conversations",
+      `${input.sessionId}.db`,
+    );
+    const workspaces = yield* readCliSessionWorkspaceUris(database, input.sessionId);
+    if (workspaces === undefined || workspaces.length === 0) return false;
+    const cwdKey = yield* pathKey(fs, path, input.cwd);
+    for (const uri of workspaces) {
+      const url = URL.parse(uri);
+      if (url === null) return false;
+      const workspacePath = yield* path.fromFileUrl(url);
+      if ((yield* pathKey(fs, path, workspacePath)) === cwdKey) return false;
+    }
+    return true;
+  },
+  Effect.orElseSucceed(() => false),
+);
 
 /**
  * Call after the process closes. The CLI keeps its sessions among the user's own, so only a
@@ -356,7 +444,7 @@ export const removeAntigravityRuntimeSessionFiles = Effect.fn(
     const path = yield* Path.Path;
     const appDirectory = path.join(state.root, state.appFolder);
     const base = path.join(appDirectory, "conversations", sessionId);
-    if (!(yield* cliSessionOpenedIn(`${base}.db`, cwd))) return;
+    if (!(yield* cliSessionOpenedIn(`${base}.db`, sessionId, cwd))) return;
     for (const suffix of [".db", ".db-wal", ".db-shm", ".db-journal"]) {
       yield* fs.remove(`${base}${suffix}`, { force: true });
     }

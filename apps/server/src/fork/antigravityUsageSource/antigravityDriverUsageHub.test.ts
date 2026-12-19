@@ -407,6 +407,7 @@ it.layer(layerTest)("AntigravityDriver usage hub gating", (it) => {
       const harness = yield* makeDriverHarness({
         hostHubUrlsEnv: "http://snapshot.test:8317",
         usageLimitSources,
+        withOAuthToken: true,
       });
       const nextWithLimits = yield* Stream.toPull(
         harness.instance.snapshot.streamChanges.pipe(
@@ -429,6 +430,7 @@ it.layer(layerTest)("AntigravityDriver usage hub gating", (it) => {
         const harness = yield* makeDriverHarness({
           hostHubUrlsEnv: "http://snapshot.test:8317",
           usageLimitSources: {},
+          withOAuthToken: true,
         });
         const nextWithLimits = yield* Stream.toPull(
           harness.instance.snapshot.streamChanges.pipe(
@@ -467,6 +469,7 @@ it.layer(layerTest)("AntigravityDriver usage hub gating", (it) => {
         const harness = yield* makeDriverHarness({
           instanceHubUrlsEnv: "http://snapshot.test:8317",
           usageLimitSources: MATCHING_CLIPROXY_SOURCES,
+          withOAuthToken: true,
         });
         const nextWithLimits = yield* Stream.toPull(
           harness.instance.snapshot.streamChanges.pipe(
@@ -489,7 +492,7 @@ it.layer(layerTest)("AntigravityDriver usage hub gating", (it) => {
     "runs the upstream local usage probe when T3CODE_HUB_ANTIGRAVITY_USAGE_URLS is $name",
     ({ hostHubUrlsEnv }) =>
       Effect.gen(function* () {
-        const harness = yield* makeDriverHarness({ hostHubUrlsEnv });
+        const harness = yield* makeDriverHarness({ hostHubUrlsEnv, withOAuthToken: true });
         const nextWithLimits = yield* Stream.toPull(
           harness.instance.snapshot.streamChanges.pipe(
             Stream.filter((snapshot) => snapshot.usageLimits !== undefined),
