@@ -8841,6 +8841,7 @@
   "95f022c48452dc26": "Unbekannter IndexedDB-Fehler beim Entfernen",
   "209af684ae725118": "Unbekannter IndexedDB-Cursorfehler",
   "3d972ff4e82a7a4a": "Der sichere Desktop-Speicher ist in diesem Systemkontext nicht verfügbar.",
+  "6127c5f251cf2f79": "Aufnahme abgebrochen",
   "fc37d0dc21caa8aa": [
     [
       "count",
@@ -9828,6 +9829,7 @@
   "21755d6e9eaa5f1c": "Spracheingabe starten",
   "6d1165b931746846": "Überspringen",
   "af3f008d527296eb": "Spracheingabe stoppen",
+  "b1a6c535a5be1e9e": "Esc bricht die Aufnahme ab",
   "6756ae8537340415": "Esc verwirft die Aufnahme",
   "44efb3045fac788d": "Download abbrechen",
   "f0b5887a12663c84": "Drücke das Mikrofon, um das Diktat zu starten.",

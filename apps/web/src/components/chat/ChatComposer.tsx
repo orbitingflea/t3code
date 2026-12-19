@@ -1,6 +1,7 @@
 import { copySnapshot } from "./copySnapshot";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { offerRecordingUndo } from "../../fork/cancelledVoice";
 import { recordingFile } from "../files/voiceWaveform";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
@@ -141,6 +142,7 @@ import {
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
+  type ComposerThreadTarget,
   type DraftId,
   composerFileNeedsReattach,
   composerDraftHasNonPromptContent,
@@ -1673,7 +1675,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     // Hydrated uploads use persisted attachment ids, not queue keys.
     const file = composerFilesRef.current.find((candidate) => candidate.id === fileId);
     if (file) {
-      releaseDraftAttachment(file);
+      if (voiceMessageDuration(file) === null) releaseDraftAttachment(file);
+      else undoRemovedRecording(file, () => releaseDraftAttachment(file));
     } else {
       releaseAttachmentUpload(fileId);
     }
@@ -1813,6 +1816,60 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     removedQueuedAttachments: activeRemovedEditingQueuedAttachments,
     onRestoreQueuedAttachment: onRestoreEditingQueuedAttachment,
   });
+
+  const restoreRecording = useStableCallback(
+    async (target: ComposerThreadTarget, file: ComposerFileAttachment | ChatFileAttachment) => {
+      const live = resolveLiveComposerDraftTarget(target) ?? target;
+      if (!composerMountedRef.current || composerTargetKey(live) !== attachmentTargetKey) {
+        throw new Error(gt`This draft is no longer available.`);
+      }
+      const queued = activeEditingQueuedAttachments ?? [];
+      if (
+        composerFiles.some((entry) => entry.id === file.id) ||
+        queued.some((entry) => entry.attachment.id === file.id)
+      )
+        return;
+      if (countReservedAttachments() + queued.length >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+        throw new Error(
+          m(
+            msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`,
+          ),
+        );
+      }
+      if ("file" in file) {
+        const { committedIds } = addComposerFilesToDraft([file], { allowDuplicates: true });
+        if (!committedIds.includes(file.id)) throw new Error(gt`Could not finish voice recording.`);
+        return;
+      }
+      const removed = activeRemovedEditingQueuedAttachments?.find(
+        (entry) => entry.attachment.id === file.id,
+      );
+      if (!removed || !onRestoreEditingQueuedAttachment)
+        throw new Error(gt`This draft is no longer available.`);
+      onRestoreEditingQueuedAttachment(file);
+      const contextId = removed.contextIds[0];
+      if (contextId) {
+        const reference = attachmentContextRecord({
+          attachment: file,
+          attachmentId: file.id,
+          contextId,
+        });
+        setPrompt(ensureInlineContextReferences(getComposerDraft(live)?.prompt ?? "", [reference]));
+      }
+    },
+  );
+  const undoRemovedRecording = (
+    file: ComposerFileAttachment | ChatFileAttachment,
+    discard?: () => void,
+  ) => offerRecordingUndo(() => restoreRecording(attachmentDraftTarget, file), discard);
+  const removeQueuedAttachment = (id: string) => {
+    const file = activeEditingQueuedAttachments?.find(
+      (entry) => entry.attachment.id === id,
+    )?.attachment;
+    if (file && isQueuedFileAttachment(file) && voiceMessageDuration(file) !== null)
+      undoRemovedRecording(file);
+    onRemoveEditingQueuedAttachment(id);
+  };
 
   const answeringPendingQuestion = activePendingProgress !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the shared prompt ref in step with the committed draft prompt for imperative handlers
@@ -2171,13 +2228,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       });
     }
     for (const fileId of attachmentChanges.filesToRemove) {
+      const file = composerFiles.find((candidate) => candidate.id === fileId);
+      if (!fromHistory && file && voiceMessageDuration(file) !== null) undoRemovedRecording(file);
       removeComposerDraftFile(attachmentDraftTarget, fileId);
     }
     if (attachmentChanges.filesToRestore.length > 0) {
       addComposerDraftFiles(attachmentDraftTarget, attachmentChanges.filesToRestore);
     }
     for (const attachmentId of attachmentChanges.queuedAttachmentIdsToRemove) {
-      onRemoveEditingQueuedAttachment(attachmentId);
+      if (fromHistory) onRemoveEditingQueuedAttachment(attachmentId);
+      else removeQueuedAttachment(attachmentId);
     }
     for (const attachment of attachmentChanges.queuedAttachmentsToRestore) {
       onRestoreEditingQueuedAttachment?.(attachment);
@@ -2374,6 +2434,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           commitStoredText: (text) => {
             const live = resolveLiveComposerDraftTarget(composerDraftTarget);
             if (live !== null) setComposerDraftPrompt(live, text);
+          },
+          resolveOwnerKey: () => {
+            const live = resolveLiveComposerDraftTarget(composerDraftTarget);
+            return live === null ? null : composerTargetKey(live);
           },
           // The route, not the draft target: a queued-message edit has a draft id but no route.
           open: openDraftRoute,
@@ -5125,7 +5189,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     attachments={queuedTiles}
                     environmentId={environmentId}
                     onOpen={onFileOpen}
-                    onRemove={onRemoveEditingQueuedAttachment}
+                    onRemove={removeQueuedAttachment}
                   />
                 )}
                 {composerAttachmentMediaRow}

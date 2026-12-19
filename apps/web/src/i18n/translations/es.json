@@ -8768,6 +8768,7 @@
   "95f022c48452dc26": "Error de eliminación desconocido de IndexedDB",
   "209af684ae725118": "Error de cursor desconocido de IndexedDB",
   "3d972ff4e82a7a4a": "El almacenamiento seguro del escritorio no está disponible en este contexto del sistema.",
+  "6127c5f251cf2f79": "Grabación cancelada",
   "fc37d0dc21caa8aa": [
     [
       "count",
@@ -9734,6 +9735,7 @@
   "21755d6e9eaa5f1c": "Iniciar entrada de voz",
   "6d1165b931746846": "Omitir",
   "af3f008d527296eb": "Detener entrada de voz",
+  "b1a6c535a5be1e9e": "Esc cancela la grabación",
   "6756ae8537340415": "Esc descarta la grabación",
   "44efb3045fac788d": "Cancelar descarga",
   "f0b5887a12663c84": "Pulsa el micrófono para empezar a dictar.",
