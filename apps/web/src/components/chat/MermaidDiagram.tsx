@@ -3,8 +3,12 @@ import type { DiagramType, MathResolver } from "pele/lazy";
 import { T, useGT, Var } from "gt-react";
 import { use, useState } from "react";
 
+<<<<<<< origin/main
 import { mathMacros } from "../../fork/mathMacros";
 import { serializeCodeBlockToMarkdown } from "../../markdown-clipboard";
+=======
+import { serializeCodeBlockToMarkdown } from "@t3tools/shared/markdownClipboard";
+>>>>>>> upstream/main
 import { Button } from "../ui/button";
 
 type Pele = typeof import("pele/lazy");

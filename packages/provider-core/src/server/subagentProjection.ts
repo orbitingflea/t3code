@@ -1,3 +1,5 @@
+import { graphemeSegmenter } from "./graphemes.ts";
+
 import type {
   EventId,
   MessageId,
@@ -28,8 +30,6 @@ import { isOrchestrationV2WorkActive, latestProviderTurnForAttempt } from "@t3to
 import { withoutChatThreadTag } from "@t3tools/contracts";
 import { chatReplyResultOfRun } from "./fork/chatSubagentResult.ts";
 
-const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
 function trimmed(value: string | null | undefined): string | undefined {
   const result = value?.trim();
   return result && result.length > 0 ? result : undefined;
@@ -47,7 +47,7 @@ export function subagentThreadTitle(input: {
   }
   if (detail.length <= 72) return detail;
   let prefix = "";
-  for (const { segment } of titleGraphemes.segment(detail)) {
+  for (const { segment } of graphemeSegmenter().segment(detail)) {
     if (prefix.length + segment.length > 69) break;
     prefix += segment;
   }
@@ -67,11 +67,19 @@ export function makeSubagentChildThread(input: {
   readonly creationSource: OrchestrationV2CreationSource;
 }): OrchestrationV2AppThread {
   // The remote parent delegated the parent thread, not its subagents.
+<<<<<<< origin/main
   // Nor does a subagent take part in its parent's move.
   const {
     delegatedFrom: _delegatedFrom,
     handoff: _handoff,
     tags: parentTags,
+=======
+  // Nor does a subagent take part in its parent's move, or join its group.
+  const {
+    delegatedFrom: _delegatedFrom,
+    handoff: _handoff,
+    group: _group,
+>>>>>>> upstream/main
     ...inherited
   } = input.parentThread;
   return {
@@ -85,6 +93,7 @@ export function makeSubagentChildThread(input: {
     titleRenamed: false,
     linkedPullRequest: null,
     pullRequests: [],
+    issues: [],
     historyOrigin: undefined,
     providerInstanceId: input.providerInstanceId,
     modelSelection: input.modelSelection,

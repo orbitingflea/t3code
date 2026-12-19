@@ -15,7 +15,7 @@ export const THREAD_DETAILS_ITEMS = applyForkThreadDetailsDefaults([
   { id: "scripts", label: msg("Project scripts"), defaultVisible: true },
   ...FORK_THREAD_DETAILS_ITEMS,
   { id: "branch", label: msg("Branch and pull request"), defaultVisible: true },
-  { id: "gitActions", label: msg("Git actions"), defaultVisible: true },
+  { id: "gitActions", label: msg("Git actions"), defaultVisible: false },
   { id: "repositories", label: msg("Repositories"), defaultVisible: true },
   {
     id: "changes",

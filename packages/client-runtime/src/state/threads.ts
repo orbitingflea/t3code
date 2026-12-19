@@ -1,3 +1,4 @@
+<<<<<<< origin/main
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
@@ -12,44 +13,18 @@ import {
   type OrchestrationV2ThreadTextDelta,
   type OrchestrationV2TurnItem,
   type ThreadId as ThreadIdType,
+=======
+import type {
+  EnvironmentId as EnvironmentIdType,
+  ThreadId as ThreadIdType,
+>>>>>>> upstream/main
 } from "@t3tools/contracts";
-import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
-import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import * as Cause from "effect/Cause";
-import * as Clock from "effect/Clock";
-import * as DateTime from "effect/DateTime";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
-import * as Scope from "effect/Scope";
-import * as Option from "effect/Option";
-import * as Queue from "effect/Queue";
-import * as Ref from "effect/Ref";
-import * as Result from "effect/Result";
-import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
-import { HttpClient } from "effect/http";
 import { Atom } from "effect/reactivity";
 
-import { observeServerTime } from "../clock.ts";
-import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
-import * as EnvironmentRegistry from "../connection/registry.ts";
-import { connectionProjectionPhase } from "../connection/model.ts";
-import * as EnvironmentSupervisor from "../connection/supervisor.ts";
-import * as ConnectionWakeups from "../connection/wakeups.ts";
-import * as ClientCapabilities from "../platform/capabilities.ts";
-import * as Persistence from "../platform/persistence.ts";
-import { runCachePersistence } from "./cachePersistence.ts";
-import * as ManagedRelay from "../relay/managedRelay.ts";
-import {
-  isAuthorizationFailure,
-  request,
-  subscribeDynamicWithInput,
-  subscriptionRetryDelay,
-} from "../rpc/client.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
+<<<<<<< origin/main
 import {
   applyOrchestrationV2ProjectionEvent,
   applyOrchestrationV2ThreadTextDelta,
@@ -1785,43 +1760,22 @@ function threadStateChanges(
     ),
   );
 }
+=======
+import * as EnvironmentThreads from "./environmentThreads.ts";
+import { EMPTY_ENVIRONMENT_THREAD_STATE } from "./threadState.ts";
+>>>>>>> upstream/main
 
 export function createEnvironmentThreadStateAtoms<R, E>(
-  runtime: Atom.AtomRuntime<
-    | EnvironmentRegistry.EnvironmentRegistry
-    | Persistence.EnvironmentCacheStore
-    | ThreadSnapshotLoader.ThreadSnapshotLoader
-    | R,
-    E
-  >,
+  runtime: Atom.AtomRuntime<EnvironmentThreads.EnvironmentThreads | R, E>,
 ) {
-  // Cache definitions must outlive collectible live-atom definitions. The
-  // registry retains these nodes without retaining environment or RPC scopes.
-  const resumeFamily = Atom.family((key: string) =>
-    Atom.make((): ThreadResumeCache => ({
-      snapshot: undefined,
-      owner: undefined,
-    })).pipe(
-      Atom.setIdleTTL(THREAD_SNAPSHOT_IDLE_TTL_MS),
-      Atom.withLabel(`environment-thread-resume:${key}`),
-    ),
-  );
   const family = Atom.family((key: string) => {
-    const { environmentId, threadId } = parseThreadKey(key);
-    const resumeAtom = resumeFamily(key);
+    const ref = parseThreadKey(key);
     return runtime
       .atom(
-        (get) => {
-          get.mount(resumeAtom);
-          const resume = get.once(resumeAtom);
-          const live = threadStateChanges(environmentId, threadId, resume);
-          return resume.snapshot === undefined
-            ? live
-            : Stream.concat(Stream.succeed(cachedThreadState(resume.snapshot.state)), live);
-        },
-        {
-          initialValue: EMPTY_ENVIRONMENT_THREAD_STATE,
-        },
+        Stream.unwrap(
+          Effect.map(EnvironmentThreads.EnvironmentThreads, (threads) => threads.changes(ref)),
+        ),
+        { initialValue: EMPTY_ENVIRONMENT_THREAD_STATE },
       )
       .pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-state:${key}`));
   });
@@ -1832,6 +1786,10 @@ export function createEnvironmentThreadStateAtoms<R, E>(
   };
 }
 
+export { threadErrorText } from "./environmentThreads.ts";
+export * as EnvironmentThreads from "./environmentThreads.ts";
+export * as ThreadCommandQueue from "./threadCommandQueue.ts";
+export * as ThreadShellUpdates from "./threadShellUpdates.ts";
 export * from "./archivedThreads.ts";
 export * from "./checkpointDiff.ts";
 export * as BoundedThreadSnapshotLoader from "./boundedThreadSnapshotHttp.ts";
