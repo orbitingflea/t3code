@@ -1,7 +1,7 @@
 import { copySnapshot } from "./copySnapshot";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
-import { offerRecordingUndo } from "../../fork/cancelledVoice";
+import { useRecordingUndo } from "../../fork/cancelledVoice";
 import { recordingFile } from "../files/voiceWaveform";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
@@ -142,7 +142,6 @@ import {
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
-  type ComposerThreadTarget,
   type DraftId,
   composerFileNeedsReattach,
   composerDraftHasNonPromptContent,
@@ -1817,16 +1816,27 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onRestoreQueuedAttachment: onRestoreEditingQueuedAttachment,
   });
 
-  const restoreRecording = useStableCallback(
-    async (target: ComposerThreadTarget, file: ComposerFileAttachment | ChatFileAttachment) => {
-      const live = resolveLiveComposerDraftTarget(target) ?? target;
-      if (!composerMountedRef.current || composerTargetKey(live) !== attachmentTargetKey) {
-        throw new Error(gt`This draft is no longer available.`);
+  const attachAudio = async (wav: Uint8Array<ArrayBuffer>) => {
+    const { staged } = await stageComposerAttachments([recordingFile(wav)]);
+    if (!staged) throw new Error(gt`Could not finish voice recording.`);
+  };
+  const undoRemovedRecording = useRecordingUndo({
+    key: attachmentTargetKey,
+    environmentId,
+    resolveKey: () =>
+      composerTargetKey(
+        resolveLiveComposerDraftTarget(attachmentDraftTarget) ?? attachmentDraftTarget,
+      ),
+    restore: async (file) => {
+      if (dictationDisabled) throw new Error(gt`This draft is no longer available.`);
+      if (isSendBusy || composerSendHeld || speechInput.freezesEditor) {
+        throw new Error(m(msg("Still sending your previous message.")));
       }
       const queued = activeEditingQueuedAttachments ?? [];
       if (
-        composerFiles.some((entry) => entry.id === file.id) ||
-        queued.some((entry) => entry.attachment.id === file.id)
+        !(file instanceof Uint8Array) &&
+        (composerFiles.some((entry) => entry.id === file.id) ||
+          queued.some((entry) => entry.attachment.id === file.id))
       )
         return;
       if (countReservedAttachments() + queued.length >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
@@ -1836,6 +1846,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           ),
         );
       }
+      if (file instanceof Uint8Array) return attachAudio(file);
       if ("file" in file) {
         const { committedIds } = addComposerFilesToDraft([file], { allowDuplicates: true });
         if (!committedIds.includes(file.id)) throw new Error(gt`Could not finish voice recording.`);
@@ -1854,14 +1865,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           attachmentId: file.id,
           contextId,
         });
-        setPrompt(ensureInlineContextReferences(getComposerDraft(live)?.prompt ?? "", [reference]));
+        setPrompt(
+          ensureInlineContextReferences(getComposerDraft(attachmentDraftTarget)?.prompt ?? "", [
+            reference,
+          ]),
+        );
       }
     },
-  );
-  const undoRemovedRecording = (
-    file: ComposerFileAttachment | ChatFileAttachment,
-    discard?: () => void,
-  ) => offerRecordingUndo(() => restoreRecording(attachmentDraftTarget, file), discard);
+  });
   const removeQueuedAttachment = (id: string) => {
     const file = activeEditingQueuedAttachments?.find(
       (entry) => entry.attachment.id === id,
@@ -2412,10 +2423,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     );
   const speechInput = useEnvironmentSpeechInput({
     acceptsAudio,
-    attachAudio: async (wav) => {
-      const { staged } = await stageComposerAttachments([recordingFile(wav)]);
-      if (!staged) throw new Error(gt`Could not finish voice recording.`);
-    },
+    attachAudio,
+    cancelAudio: undoRemovedRecording,
     environmentId,
     projectId: activeProjectId,
     projectName,
@@ -2434,10 +2443,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           commitStoredText: (text) => {
             const live = resolveLiveComposerDraftTarget(composerDraftTarget);
             if (live !== null) setComposerDraftPrompt(live, text);
-          },
-          resolveOwnerKey: () => {
-            const live = resolveLiveComposerDraftTarget(composerDraftTarget);
-            return live === null ? null : composerTargetKey(live);
           },
           // The route, not the draft target: a queued-message edit has a draft id but no route.
           open: openDraftRoute,

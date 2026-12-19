@@ -103,13 +103,13 @@ type DraftInput = {
 export type VoiceInputPersistentDraft = {
   readonly readStoredText: () => string | null;
   readonly commitStoredText: (text: string) => void;
-  readonly resolveOwnerKey?: () => string | null;
   readonly open: () => void;
 };
 
 type HookInput = {
   /** Model support gates starting a recording. The same draft can still finish it after a switch. */
   readonly acceptsAudio?: boolean;
+  readonly cancelAudio?: VoiceInputTarget["cancelRecording"];
   readonly attachAudio?: ((wav: Uint8Array<ArrayBuffer>) => Promise<void>) | undefined;
   /** The draft's own environment. Optional transcript cleanup runs there, never on the audio destination. */
   readonly environmentId: EnvironmentId;
@@ -422,14 +422,11 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     // Once this editor shows another draft, its environment and cleanup must not see this one.
     const startContext = readContext();
     const persistent = latestRef.current.input.persistentDraft ?? null;
-    // While this editor shows the owner (or its promoted thread), the live editor is the draft; otherwise the stored one.
-    const live = () => {
-      if (!mountedRef.current) return false;
-      const currentOwner = latestRef.current.input.ownerKey;
-      return currentOwner === owner || (persistent?.resolveOwnerKey?.() ?? null) === currentOwner;
-    };
+    // While this editor shows the owner, the live editor is the draft; otherwise the stored one.
+    const live = () => mountedRef.current && latestRef.current.input.ownerKey === owner;
     return {
       ownerKey: owner,
+      cancelRecording: rawAudio ? latestRef.current.input.cancelAudio : undefined,
       attachRecording: rawAudio
         ? async (wav) => {
             const current = latestRef.current.input;
