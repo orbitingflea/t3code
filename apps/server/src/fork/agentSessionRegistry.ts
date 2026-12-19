@@ -54,9 +54,7 @@ export const makeCommitHook = Effect.gen(function* () {
       for (const { agent, sessionId, threadId, scheduledFresh } of records) {
         yield* Effect.gen(function* () {
           const hash = Hex.encode(
-            yield* digest
-              .digest(Digest.sha256, new TextEncoder().encode(sessionId))
-              .pipe(Effect.orDie),
+            yield* digest.digest(Digest.sha256, new TextEncoder().encode(sessionId)),
           );
           const filePath = path.join(baseDir, "public", "sessions", `${agent}-${hash}.json`);
           const encoded = yield* encodePublicAgentSessionRecord({
