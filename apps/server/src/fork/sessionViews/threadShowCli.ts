@@ -9,6 +9,7 @@ import {
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { Flag } from "effect/cli";
 
 import type { ThreadTools } from "../../cli/thread.ts";
@@ -26,6 +27,15 @@ export const threadShowForkFlags = {
     Flag.withDescription("Read the entire thread instead of only the latest items."),
     Flag.withDefault(false),
   ),
+  afterPosition: Flag.Int("after-position").pipe(
+    Flag.withSchema(Schema.Int.check(Schema.isGreaterThanOrEqualTo(-1))),
+    Flag.withDescription("Read items strictly after this timeline position (-1 reads from start)."),
+    Flag.optional,
+  ),
+  itemId: Flag.String("item-id").pipe(
+    Flag.withDescription("Read a single timeline item by itemId."),
+    Flag.optional,
+  ),
   environment: Flag.String("environment").pipe(
     Flag.withDescription("Linked environment id to read the thread from."),
     Flag.optional,
@@ -33,6 +43,7 @@ export const threadShowForkFlags = {
 };
 
 export interface ThreadShowNormalizedItem {
+  readonly position: number;
   readonly itemId: string;
   readonly runId: string | null;
   readonly kind: SessionViewItemKind;
@@ -220,6 +231,7 @@ function normalizeTimelineItem(
   }
 
   return {
+    position: item.position,
     itemId: item.itemId,
     runId: item.runId,
     kind,
@@ -273,9 +285,10 @@ const readAllViewItems = Effect.fn("cli.threadShow.readAllViewItems")(function* 
   threadId: ThreadId,
   view: SessionViewMode,
   environmentId?: string,
+  startAfterPosition = -1,
 ) {
   const items: Array<OrchestratorMcpThreadTimelineItem> = [];
-  let afterPosition: number | null = -1;
+  let afterPosition: number | null = startAfterPosition;
   let thread: OrchestratorMcpThreadDetail | undefined;
   let page: OrchestratorMcpThreadReadResult;
   do {
@@ -297,6 +310,28 @@ const readAllViewItems = Effect.fn("cli.threadShow.readAllViewItems")(function* 
     afterPosition = page.nextPosition;
   } while (page.hasMore && afterPosition !== null);
   return { thread: thread!, items };
+});
+
+const readSingleViewItem = Effect.fn("cli.threadShow.readSingleViewItem")(function* (
+  tools: ThreadTools,
+  threadId: ThreadId,
+  view: SessionViewMode,
+  itemId: string,
+  environmentId?: string,
+) {
+  const page = yield* tools.call(
+    "t3_thread_read",
+    {
+      ...(environmentId === undefined ? {} : { environmentId }),
+      threadId,
+      view,
+      itemId,
+      runLimit: 1,
+      maxCharsPerItem: READ_ITEM_MAX_CHARS,
+    },
+    OrchestratorMcpThreadReadResult,
+  );
+  return { thread: page.thread, items: page.items };
 });
 
 const readLatestViewItems = Effect.fn("cli.threadShow.readLatestViewItems")(function* (
@@ -353,9 +388,17 @@ const readLatestViewItems = Effect.fn("cli.threadShow.readLatestViewItems")(func
 export function usesSessionViewMode(flags: {
   readonly view: Option.Option<SessionViewMode>;
   readonly all: boolean;
+  readonly afterPosition: Option.Option<number>;
+  readonly itemId: Option.Option<string>;
   readonly environment: Option.Option<string>;
 }): boolean {
-  return Option.isSome(flags.view) || flags.all || Option.isSome(flags.environment);
+  return (
+    Option.isSome(flags.view) ||
+    flags.all ||
+    Option.isSome(flags.afterPosition) ||
+    Option.isSome(flags.itemId) ||
+    Option.isSome(flags.environment)
+  );
 }
 
 export const buildThreadShowViewOutput = Effect.fn("cli.threadShow.buildViewOutput")(function* (
@@ -364,7 +407,9 @@ export const buildThreadShowViewOutput = Effect.fn("cli.threadShow.buildViewOutp
     readonly threadId: ThreadId;
     readonly view: Option.Option<SessionViewMode>;
     readonly all: boolean;
-    readonly environment?: Option.Option<string>;
+    readonly afterPosition: Option.Option<number>;
+    readonly itemId: string | undefined;
+    readonly environment: Option.Option<string>;
     readonly messagesLimit: number;
     readonly resolveError: (
       thread: OrchestratorMcpThreadDetail,
@@ -372,13 +417,20 @@ export const buildThreadShowViewOutput = Effect.fn("cli.threadShow.buildViewOutp
   },
 ) {
   const view: SessionViewMode = Option.getOrElse(input.view, () => "messages" as const);
-  const environmentId =
-    input.environment !== undefined && Option.isSome(input.environment)
-      ? input.environment.value.trim() || undefined
-      : undefined;
-  const { thread, items: rawItems } = input.all
-    ? yield* readAllViewItems(tools, input.threadId, view, environmentId)
-    : yield* readLatestViewItems(tools, input.threadId, view, input.messagesLimit, environmentId);
+  const environmentId = Option.getOrUndefined(input.environment)?.trim() || undefined;
+  const afterPosition = Option.getOrUndefined(input.afterPosition);
+  const { thread, items: rawItems } =
+    input.itemId !== undefined
+      ? yield* readSingleViewItem(tools, input.threadId, view, input.itemId, environmentId)
+      : input.all || afterPosition !== undefined
+        ? yield* readAllViewItems(tools, input.threadId, view, environmentId, afterPosition ?? -1)
+        : yield* readLatestViewItems(
+            tools,
+            input.threadId,
+            view,
+            input.messagesLimit,
+            environmentId,
+          );
 
   const items: Array<ThreadShowNormalizedItem> = [];
   const messages: Array<{

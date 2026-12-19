@@ -243,7 +243,9 @@ it.effect(
       assert.strictEqual(traceParsed.view, "trace");
       assert.lengthOf(traceParsed.items, 3);
       assert.strictEqual(traceParsed.items[0]?.kind, "user");
+      assert.strictEqual(traceParsed.items[0]?.position, 0);
       assert.strictEqual(traceParsed.items[1]?.kind, "tool_call");
+      assert.strictEqual(traceParsed.items[1]?.position, 1);
       assert.strictEqual(traceParsed.items[1]?.toolName, "delegate_task");
       assert.strictEqual(traceParsed.items[1]?.proxyName, "tool_call");
       assert.strictEqual(traceParsed.items[1]?.callId, "call-1");
@@ -416,4 +418,147 @@ it.effect(
       Effect.scoped,
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer)),
     ),
+);
+
+it.effect("t3 thread show supports --after-position incremental reads and --item-id lookup", () =>
+  Effect.gen(function* () {
+    const baseDir = yield* setupServerDir;
+    const longBody = `Voice transcript part A. ${"v".repeat(30)}`;
+    const splitAt = 16;
+    const timeline: ReadonlyArray<OrchestratorMcpThreadTimelineItem> = [
+      makeItem({
+        position: 0,
+        itemId: "inc-0",
+        type: "user_message",
+        kind: "user",
+        text: "Initial prompt",
+      }),
+      makeItem({
+        position: 1,
+        itemId: "inc-1",
+        type: "assistant_message",
+        kind: "assistant",
+        createdBy: "agent",
+        creationSource: "provider",
+        text: longBody.slice(0, splitAt),
+        textTruncated: true,
+        nextTextOffset: splitAt,
+      }),
+      makeItem({
+        position: 2,
+        itemId: "inc-2",
+        type: "user_message",
+        kind: "user",
+        status: "pending",
+        text: "[Voice message: transcription pending]",
+      }),
+    ];
+
+    const call: McpToolSession["call"] = (_tool, rawArgs) => {
+      const args = rawArgs as Record<string, unknown>;
+      if (typeof args.itemId === "string") {
+        const offset = Number(args.textOffset ?? 0);
+        if (args.itemId === "inc-1") {
+          return Effect.succeed({
+            structuredContent: {
+              thread: threadDetail(timeline.length),
+              recentRuns: [],
+              items: [
+                makeItem({
+                  position: 1,
+                  itemId: "inc-1",
+                  type: "assistant_message",
+                  kind: "assistant",
+                  createdBy: "agent",
+                  creationSource: "provider",
+                  text: longBody.slice(offset),
+                  textTruncated: false,
+                  nextTextOffset: null,
+                }),
+              ],
+              nextPosition: 1,
+              hasMore: false,
+              earlierPosition: null,
+            },
+          });
+        }
+        return Effect.succeed({
+          structuredContent: {
+            thread: threadDetail(timeline.length),
+            recentRuns: [],
+            items: [],
+            nextPosition: null,
+            hasMore: false,
+            earlierPosition: null,
+          },
+        });
+      }
+      const after = typeof args.afterPosition === "number" ? args.afterPosition : -1;
+      const matching = timeline.filter((item) => item.position > after);
+      return Effect.succeed({
+        structuredContent: {
+          thread: threadDetail(timeline.length),
+          recentRuns: [],
+          items: matching,
+          nextPosition: matching.at(-1)?.position ?? null,
+          hasMore: false,
+          earlierPosition: null,
+        },
+      });
+    };
+
+    const incLines = yield* runShow(
+      baseDir,
+      ["--view", "trace", "--after-position", "0", "--json", threadId],
+      call,
+    );
+    const incParsed = JSON.parse(incLines.at(-1) ?? "{}") as ThreadShowViewJsonOutput;
+    assert.deepStrictEqual(
+      incParsed.items.map((item) => ({
+        position: item.position,
+        itemId: item.itemId,
+        status: item.status,
+      })),
+      [
+        { position: 1, itemId: "inc-1", status: "completed" },
+        { position: 2, itemId: "inc-2", status: "pending" },
+      ],
+    );
+    assert.strictEqual(incParsed.items[0]?.text, longBody);
+
+    const emptyLines = yield* runShow(
+      baseDir,
+      ["--view", "trace", "--after-position", "2", "--json", threadId],
+      call,
+    );
+    const emptyParsed = JSON.parse(emptyLines.at(-1) ?? "{}") as ThreadShowViewJsonOutput;
+    assert.deepStrictEqual(emptyParsed.items, []);
+
+    const singleLines = yield* runShow(
+      baseDir,
+      ["--view", "trace", "--item-id", "inc-1", "--json", threadId],
+      call,
+    );
+    const singleParsed = JSON.parse(singleLines.at(-1) ?? "{}") as ThreadShowViewJsonOutput;
+    assert.lengthOf(singleParsed.items, 1);
+    assert.strictEqual(singleParsed.items[0]?.position, 1);
+    assert.strictEqual(singleParsed.items[0]?.itemId, "inc-1");
+    assert.strictEqual(singleParsed.items[0]?.text, longBody);
+
+    const missingLines = yield* runShow(
+      baseDir,
+      ["--view", "trace", "--item-id", "missing-id", "--json", threadId],
+      call,
+    );
+    const missingParsed = JSON.parse(missingLines.at(-1) ?? "{}") as ThreadShowViewJsonOutput;
+    assert.deepStrictEqual(missingParsed.items, []);
+
+    const conflictExit = yield* Effect.exit(
+      runShow(baseDir, ["--view", "trace", "--item-id", "inc-1", "--all", threadId], call),
+    );
+    assert.isTrue(conflictExit._tag === "Failure");
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer)),
+  ),
 );

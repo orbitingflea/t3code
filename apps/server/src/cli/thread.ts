@@ -1374,6 +1374,16 @@ const threadShowCommand = Command.make("show", {
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       const threadId = yield* decodeThreadId(flags.thread);
+      const rawItemId = Option.getOrUndefined(flags.itemId);
+      const itemId = rawItemId === undefined ? undefined : rawItemId.trim();
+      if (itemId === "") {
+        return yield* new ThreadUsageError({ detail: "--item-id must be non-empty." });
+      }
+      if (itemId !== undefined && (flags.all || Option.isSome(flags.afterPosition))) {
+        return yield* new ThreadUsageError({
+          detail: "--item-id cannot be combined with --all or --after-position.",
+        });
+      }
       yield* withThreadTools(
         flags,
         Effect.fn("cli.thread.show")(function* (tools) {
@@ -1382,6 +1392,8 @@ const threadShowCommand = Command.make("show", {
               threadId,
               view: flags.view,
               all: flags.all,
+              afterPosition: flags.afterPosition,
+              itemId,
               environment: flags.environment,
               messagesLimit: flags.messages,
               resolveError: (thread) =>
