@@ -66,46 +66,44 @@ export const wrapEventSinkLayer = <E, R>(
               continue;
             }
             const threadId = providerThread.appThreadId ?? event.threadId;
-            const scheduledFresh =
-              providerThread.lastRunOrdinal === null
-                ? false
-                : yield* projections.getThreadRecords(threadId, ["runs", "turnItems"]).pipe(
-                    Effect.map(({ runs, turnItems }) => {
-                      const run = runs.find(
-                        (candidate) => candidate.ordinal === providerThread.lastRunOrdinal,
-                      );
-                      return run !== undefined && isScheduledFreshRun(run, turnItems);
-                    }),
-                    Effect.catch((error) =>
-                      Effect.logWarning("Failed to read run context for public agent session", {
-                        threadId,
-                        error: String(error),
-                      }).pipe(Effect.as(false)),
-                    ),
-                  );
-            const hash = Hex.encode(
-              yield* digest
-                .digest(Digest.sha256, new TextEncoder().encode(sessionId))
-                .pipe(Effect.orDie),
-            );
-            const filePath = path.join(baseDir, "public", "sessions", `${agent}-${hash}.json`);
-            yield* encodePublicAgentSessionRecord({
-              v: 1,
-              sessionId,
-              threadId,
-              scheduledFresh,
+            yield* Effect.gen(function* () {
+              const scheduledFresh =
+                providerThread.lastRunOrdinal === null
+                  ? false
+                  : yield* projections.getThreadRecords(threadId, ["runs", "turnItems"]).pipe(
+                      Effect.map(({ runs, turnItems }) => {
+                        const run = runs.find(
+                          (candidate) => candidate.ordinal === providerThread.lastRunOrdinal,
+                        );
+                        return run === undefined ? undefined : isScheduledFreshRun(run, turnItems);
+                      }),
+                    );
+              if (scheduledFresh === undefined) {
+                return;
+              }
+              const hash = Hex.encode(
+                yield* digest
+                  .digest(Digest.sha256, new TextEncoder().encode(sessionId))
+                  .pipe(Effect.orDie),
+              );
+              const filePath = path.join(baseDir, "public", "sessions", `${agent}-${hash}.json`);
+              const encoded = yield* encodePublicAgentSessionRecord({
+                v: 1,
+                sessionId,
+                threadId,
+                scheduledFresh,
+              });
+              yield* writeFileStringAtomically({
+                filePath,
+                contents: `${encoded}\n`,
+              }).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+              );
             }).pipe(
-              Effect.flatMap((encoded) =>
-                writeFileStringAtomically({
-                  filePath,
-                  contents: `${encoded}\n`,
-                }),
-              ),
-              Effect.provideService(FileSystem.FileSystem, fileSystem),
-              Effect.provideService(Path.Path, path),
               Effect.catch((error) =>
                 Effect.logWarning("Failed to publish public agent session file", {
-                  filePath,
+                  threadId,
                   driver: providerThread.driver,
                   error: String(error),
                 }),

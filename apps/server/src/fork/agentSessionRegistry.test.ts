@@ -169,4 +169,85 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
         }
       }),
   );
+
+  it.effect("skips publishing when run lookup fails or the referenced run is missing", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const now = yield* DateTime.now;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agent-sessions-err-" });
+      const threadId = ThreadId.make("thread-2");
+
+      const baseSink = {
+        write: (input: Parameters<EventSink.EventSinkV2Shape["write"]>[0]) =>
+          Effect.succeed(
+            input.events.map((event, index): OrchestrationV2StoredEvent => ({
+              sequence: index + 1,
+              commandId: null,
+              event,
+            })),
+          ),
+      } as unknown as EventSink.EventSinkV2Shape;
+
+      let failRead = true;
+      const projections = {
+        getThreadRecords: () =>
+          failRead
+            ? Effect.fail("transient read failure")
+            : Effect.succeed({ runs: [], turnItems: [] }),
+      } as unknown as ProjectionStore.ProjectionStoreV2Shape;
+
+      const wrappedSinkLayer = wrapEventSinkLayer(
+        Layer.succeed(EventSink.EventSinkV2, baseSink),
+      ).pipe(
+        Layer.provide(ServerConfig.layerTest(baseDir, baseDir)),
+        Layer.provide(Layer.succeed(ProjectionStore.ProjectionStoreV2, projections)),
+      );
+
+      const driver = ProviderDriverKind.make("codex");
+      const emit = (sessionId: string) =>
+        Effect.flatMap(EventSink.EventSinkV2, (sink) =>
+          sink.write({
+            events: [
+              {
+                id: EventId.make(`evt-${sessionId}`),
+                type: "provider-thread.updated",
+                threadId,
+                driver,
+                providerInstanceId: ProviderInstanceId.make("codex"),
+                occurredAt: now,
+                payload: {
+                  id: ProviderThreadId.make("pt-codex"),
+                  driver,
+                  providerInstanceId: ProviderInstanceId.make("codex"),
+                  providerSessionId: null,
+                  appThreadId: threadId,
+                  ownerNodeId: null,
+                  nativeThreadRef: { driver, nativeId: sessionId, strength: "strong" },
+                  nativeConversationHeadRef: null,
+                  status: "active",
+                  firstRunOrdinal: 1,
+                  lastRunOrdinal: 1,
+                  handoffIds: [],
+                  forkedFrom: null,
+                  pendingBackgroundTasks: [],
+                  contextUsage: null,
+                  createdAt: now,
+                  updatedAt: now,
+                },
+              },
+            ],
+          }),
+        );
+
+      yield* Effect.gen(function* () {
+        yield* emit("codex-fail-1");
+        failRead = false;
+        yield* emit("codex-missing-run-1");
+      }).pipe(Effect.provide(wrappedSinkLayer));
+
+      const exists = yield* fs.exists(path.join(baseDir, "public", "sessions"));
+      assert.strictEqual(exists, false);
+    }),
+  );
 });
