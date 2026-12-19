@@ -13933,6 +13933,34 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           })).turnItems.map((item) => item.id),
           [firstMsg2ItemId],
         );
+        const ordinalStatements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+        const ordinalRecords = yield* store
+          .getThreadRecords(threadId, ["runs"], { runOrdinal: 2 })
+          .pipe(
+            Effect.provideService(Statement.CurrentTransformer, (statement) => {
+              ordinalStatements.push(statement.compile());
+              return Effect.succeed(statement);
+            }),
+          );
+        assert.deepEqual(
+          ordinalRecords.runs.map((run) => run.id),
+          [run2],
+        );
+        const [ordinalQuery, ordinalParams] = ordinalStatements.find(([statement]) =>
+          statement.includes("orchestration_v2_projection_runs"),
+        )!;
+        const ordinalPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+          `EXPLAIN QUERY PLAN ${ordinalQuery}`,
+          ordinalParams,
+        )).map((row) => row.detail);
+        assert.isTrue(
+          ordinalPlan.some((detail) =>
+            /USING INDEX orchestration_v2_projection_runs_thread_ordinal_idx \(thread_id=\? AND ordinal=\?\)/.test(
+              detail,
+            ),
+          ),
+          `Expected runOrdinal index seek on (thread_id, ordinal), got: ${ordinalPlan.join(" | ")}`,
+        );
         const [itemQuery, itemParams] = recordStatements.find(([statement]) =>
           statement.includes("orchestration_v2_projection_turn_items_message_ordinal_idx"),
         )!;
