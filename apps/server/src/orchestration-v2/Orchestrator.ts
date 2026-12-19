@@ -21,7 +21,11 @@ import { isListedThreadLineage, sameThreadGroup, threadIssueKeysEqual } from "@t
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { ForegroundCommands } from "../fork/backgroundJobs/ForegroundCommands.ts";
 import * as ChatReplyCommands from "../fork/chatMode/ChatReplyCommands.ts";
-import { prepareUserMessageVoiceState } from "../fork/voiceMessage/voiceMessageText.ts";
+import {
+  dropCompletedVoiceAttachments,
+  prepareUserMessageVoiceState,
+} from "../fork/voiceMessage/voiceMessageText.ts";
+import { stripVoiceTranscriptSpans } from "@t3tools/shared/fork/voiceMessageSpans";
 import * as VoiceTranscriptCommands from "../fork/voiceMessage/voiceTranscriptCommands.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
@@ -4112,18 +4116,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       !message.attachments.every((attachment) => voiceMessageDuration(attachment) !== null)
     )
       return;
-    // The composer puts an inline chip for each recording in the text; only those count as empty.
-    const voiceIds = new Set(message.attachments.map((attachment) => attachment.id));
-    const voiceChips = new Set(
-      (message.context?.records ?? []).flatMap((record) =>
-        record.kind === "file" && "attachmentId" in record && voiceIds.has(record.attachmentId)
-          ? [record.contextId]
-          : [],
-      ),
-    );
-    const prose = replaceComposerContextReferences(message.text, (reference) =>
-      reference.kind === "file" && voiceChips.has(reference.contextId) ? "" : reference.source,
-    ).trim();
+    let prose: string;
+    if (message.voiceTranscripts?.length) {
+      prose = stripVoiceTranscriptSpans(message.text, message.voiceTranscripts).trim();
+    } else {
+      // Legacy voice messages without transcript spans keep inline chips in message.text.
+      const voiceIds = new Set(message.attachments.map((attachment) => attachment.id));
+      const voiceChips = new Set(
+        (message.context?.records ?? []).flatMap((record) =>
+          record.kind === "file" && "attachmentId" in record && voiceIds.has(record.attachmentId)
+            ? [record.contextId]
+            : [],
+        ),
+      );
+      prose = replaceComposerContextReferences(message.text, (reference) =>
+        reference.kind === "file" && voiceChips.has(reference.contextId) ? "" : reference.source,
+      ).trim();
+    }
     if (
       (prose.length > 0 && !isAttachmentOnlyBootstrapPrompt(prose)) ||
       // false: title generation settled the seed; a pending request: one is on its way.
@@ -14571,13 +14580,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: updatedRun,
       });
     }
-    const completedVoiceIds = new Set(
-      (queuedMessage.voiceTranscripts ?? [])
-        .filter((entry) => entry.status === "completed")
-        .map((entry) => entry.attachmentId),
-    );
-    const nextAttachments = (command.attachments ?? queuedMessage.attachments).filter(
-      (attachment) => !completedVoiceIds.has(attachment.id),
+    const nextAttachments = dropCompletedVoiceAttachments(
+      command.attachments ?? queuedMessage.attachments,
+      queuedMessage.voiceTranscripts,
     );
     const editedVoiceState = prepareUserMessageVoiceState({
       messageId: queuedMessage.id,

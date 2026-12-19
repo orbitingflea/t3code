@@ -146,6 +146,19 @@ export function prepareUserMessageVoiceState(input: {
   };
 }
 
+export function dropCompletedVoiceAttachments(
+  attachments: ReadonlyArray<ChatAttachment>,
+  existingVoiceTranscripts: ReadonlyArray<VoiceTranscriptEntry> | undefined,
+): ReadonlyArray<ChatAttachment> {
+  const completedIds = new Set(
+    (existingVoiceTranscripts ?? [])
+      .filter((entry) => entry.status === "completed")
+      .map((entry) => entry.attachmentId),
+  );
+  if (completedIds.size === 0) return attachments;
+  return attachments.filter((attachment) => !completedIds.has(attachment.id));
+}
+
 export type VoiceSlotUpdateResult =
   | {
       readonly ok: true;

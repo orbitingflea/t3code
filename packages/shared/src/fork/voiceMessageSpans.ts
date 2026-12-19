@@ -35,10 +35,10 @@ export function voiceContextRecordsByAttachmentId(
   return byAttachmentId;
 }
 
-function rewriteNonCompletedVoiceSpans(
+function rewriteVoiceSpans(
   text: string,
   voiceTranscripts: ReadonlyArray<VoiceTranscriptEntry> | undefined,
-  replacementFor: (entry: VoiceTranscriptEntry) => string,
+  replacementFor: (entry: VoiceTranscriptEntry) => string | undefined,
 ): string {
   if (!voiceTranscripts || voiceTranscripts.length === 0) return text;
   const codePoints = Array.from(text);
@@ -48,13 +48,13 @@ function rewriteNonCompletedVoiceSpans(
   for (const entry of voiceTranscripts) {
     const start = Math.max(cursor, Math.min(entry.start, codePoints.length));
     const end = Math.max(start, Math.min(entry.end, codePoints.length));
-    if (entry.status === "completed") {
+    const replacement = replacementFor(entry);
+    if (replacement === undefined) {
       out += codePoints.slice(cursor, end).join("");
       cursor = end;
       continue;
     }
     const gap = codePoints.slice(cursor, start).join("");
-    const replacement = replacementFor(entry);
     if (replacement.length > 0) {
       out += gap + replacement;
       cursor = end;
@@ -84,7 +84,17 @@ export function stripPendingVoiceSpans(
   text: string,
   voiceTranscripts: ReadonlyArray<VoiceTranscriptEntry> | undefined,
 ): string {
-  return rewriteNonCompletedVoiceSpans(text, voiceTranscripts, () => "");
+  return rewriteVoiceSpans(text, voiceTranscripts, (entry) =>
+    entry.status === "completed" ? undefined : "",
+  );
+}
+
+/** Strips all voice spans (pending, failed, and completed) to recover typed prose only. */
+export function stripVoiceTranscriptSpans(
+  text: string,
+  voiceTranscripts: ReadonlyArray<VoiceTranscriptEntry> | undefined,
+): string {
+  return rewriteVoiceSpans(text, voiceTranscripts, () => "");
 }
 
 /**
@@ -98,7 +108,8 @@ export function restorePendingVoiceContextTokens(input: {
 }): string {
   if (!input.voiceTranscripts || input.voiceTranscripts.length === 0) return input.text;
   const recordByAttachmentId = voiceContextRecordsByAttachmentId(input.context);
-  return rewriteNonCompletedVoiceSpans(input.text, input.voiceTranscripts, (entry) => {
+  return rewriteVoiceSpans(input.text, input.voiceTranscripts, (entry) => {
+    if (entry.status === "completed") return undefined;
     const record = recordByAttachmentId.get(entry.attachmentId);
     return record === undefined
       ? ""
