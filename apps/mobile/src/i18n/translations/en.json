@@ -14200,11 +14200,6 @@
       }
     ]
   ],
-<<<<<<< origin/main
-  "4f2eea92d1368cf3": "Edited",
-  "558519899337eba9": "Classic thread",
-  "83cbb60cf92de992": "Classic"
-=======
   "5743338afcf5b9ca": "Ask an agent in T3 Code to make a widget",
   "16c8e9fab922a117": "This widget was deleted",
   "78ec8705c8d14b46": "Updated {time}",
@@ -14314,6 +14309,8 @@
   "1200e62a6d540c14": [["hop"], " · Not checked"],
   "35191466396e93e0": ["+", ["percent"], "% now"],
   "eb1790e015a8b351": ["+", ["percent"], "% Resets momentarily"],
-  "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]]
->>>>>>> upstream/main
+  "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]],
+  "4f2eea92d1368cf3": "Edited",
+  "558519899337eba9": "Classic thread",
+  "83cbb60cf92de992": "Classic"
 }

@@ -31,11 +31,13 @@ import * as Stream from "effect/Stream";
 import * as ServerConfig from "../../config.ts";
 import * as GitWorkflow from "../../git/GitWorkflowService.ts";
 import * as McpAppModelContext from "../../mcpApps/McpAppModelContext.ts";
-import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as BackgroundCompactionService from "../../orchestration-v2/BackgroundCompactionService.ts";
 import * as CheckpointService from "../../orchestration-v2/CheckpointService.ts";
 import * as ContextHandoffService from "../../orchestration-v2/ContextHandoffService.ts";
+import * as DelegateLaunches from "../../orchestration-v2/DelegateLaunches.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
+import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderEventIngestor from "../../orchestration-v2/ProviderEventIngestor.ts";
 import * as ProviderSessionManager from "../../orchestration-v2/ProviderSessionManager.ts";
@@ -50,6 +52,7 @@ import * as PreviewAgentActivity from "../../preview/PreviewAgentActivity.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../../provider/ProviderAuthService.ts";
+import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as ProviderUsageAnalytics from "../../telemetry/ProviderUsageAnalytics.ts";
 import { ThreadWorktreeRestore } from "../../workspace/restoreMissingWorktree.ts";
@@ -297,9 +300,18 @@ it.effect(
         lastError: null,
       };
 
+      const delegateLaunchesLayer = DelegateLaunches.layer.pipe(
+        Layer.provide(
+          Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+            getInstance: () => Effect.undefined,
+          }),
+        ),
+      );
+
       const executionLayer = RunExecutionService.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
+            delegateLaunchesLayer,
             McpAppModelContext.layerEmpty,
             PreviewAgentActivity.layer,
             Layer.mock(CheckpointService.CheckpointServiceV2)({
@@ -357,6 +369,7 @@ it.effect(
             }),
             Layer.mock(EventSink.EventSinkV2)({ writeIfRunCurrent, write }),
             BackgroundCompactionService.layer,
+            delegateLaunchesLayer,
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
             Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({
               allocate: () => Effect.succeed(1),
@@ -383,6 +396,9 @@ it.effect(
               getById: () =>
                 Effect.succeedSome({ workspaceRoot: "/tmp/recovered-project" } as never),
             }),
+            Layer.mock(ProjectStore.ProjectStoreV2)({
+              get: () => Effect.succeedSome({ workspaceRoot: "/tmp/recovered-project" } as never),
+            }),
             Layer.mock(ProjectionStore.ProjectionStoreV2)({
               getForkSourceRunIds: () => Effect.succeed([]),
               getInheritedBackgroundTurnItems: () => Effect.succeed([]),
@@ -403,6 +419,7 @@ it.effect(
               getRun: (_threadId, id) =>
                 Effect.succeed(projection.runs.find((candidate) => candidate.id === id)),
               getTurnStartHistory: () => Effect.succeed([]),
+              sumTurnStartHistory: () => Effect.succeed(0),
             }),
             Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
               open: () =>

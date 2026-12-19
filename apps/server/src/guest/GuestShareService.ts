@@ -639,17 +639,12 @@ const make = Effect.gen(function* () {
 
     const ended: GuestStreamEvent = { type: "ended" };
     const endsShare = endsShareFor(share.id);
-<<<<<<< origin/main
-    const live = orchestrator
+    const liveThreadItems: Stream.Stream<OrchestrationV2ThreadStreamItem> = orchestrator
       .streamStoredEventsFrom({
         threadId: thread.id,
         afterSequence: snapshot.snapshotSequence,
         ...ChatGuestShare.liveStreamOptions(snapshot.projection.thread),
       })
-=======
-    const liveThreadItems: Stream.Stream<OrchestrationV2ThreadStreamItem> = orchestrator
-      .streamStoredEventsFrom({ threadId: thread.id, afterSequence: snapshot.snapshotSequence })
->>>>>>> upstream/main
       .pipe(
         Stream.map(threadStreamEventItem),
         ChatGuestShare.redactLiveStream(snapshot.projection.thread),
@@ -684,14 +679,9 @@ const make = Effect.gen(function* () {
       }),
       pruneOffWindowMessages,
     });
-<<<<<<< origin/main
     bounded = ChatGuestShare.filterOpeningSnapshot(bounded);
-    const openingSnapshot = {
-      kind: "snapshot" as const,
-=======
     const openingSnapshot: OrchestrationV2ThreadStreamItem = {
       kind: "snapshot",
->>>>>>> upstream/main
       snapshotSequence: snapshot.snapshotSequence,
       ...boundedSnapshotResponseFields({
         bounded,
@@ -839,14 +829,9 @@ const make = Effect.gen(function* () {
       share.id,
       items.map((row) => row.item),
     );
-<<<<<<< origin/main
     observe?.("guestHistory", items);
-    return { ...page, items: items.map(rowWithoutFileText) };
-=======
-    observe?.("guestHistory", page.items);
-    const stripped = { ...page, items: page.items.map(rowWithoutFileText) };
+    const stripped = { ...page, items: items.map(rowWithoutFileText) };
     return options?.compactItemBodies === true ? compactHistoryPageForWire(stripped) : stripped;
->>>>>>> upstream/main
   });
 
   const commandOutput = Effect.fn("GuestShareService.commandOutput")(function* (

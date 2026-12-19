@@ -50,17 +50,13 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { useUiStateStore } from "../../uiStateStore";
 import { type ChatMessage, DEFAULT_INTERACTION_MODE } from "../../types";
-<<<<<<< origin/main
-import { AlarmClockIcon, CheckCircle2Icon } from "lucide-react";
+import { AlarmClockIcon } from "lucide-react";
 import {
   isHiddenShelfEnabled,
   isSidebarThreadHidden,
 } from "../../fork/sidebarHidden/sidebarHidden";
 import { resolveHiddenStatusLineProps } from "../../fork/sidebarHidden/sidebarHiddenUi";
 import { useSidebarHiddenTriage } from "../../fork/sidebarHidden/useSidebarHiddenActions";
-=======
-import { AlarmClockIcon } from "lucide-react";
->>>>>>> upstream/main
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { titleRegenerationToast } from "../threadTitleRegenerationToast";
 import { newMessageId } from "~/lib/utils";
@@ -692,18 +688,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     : null;
   const snoozedUntil = activeThreadShell?.snoozedUntil ?? null;
   const settledAt = activeThreadShell?.settledAt ?? null;
-<<<<<<< origin/main
-  // Same rounding as the sidebar's snoozed shelf, so both read the same hour.
-  const snoozeNow = `${nowMinute}:00.000Z`;
-  const snoozeWake =
-    snoozedUntil &&
-    !isIndefiniteSnooze(snoozedUntil) &&
-    Date.parse(snoozedUntil) > Date.parse(snoozeNow)
-      ? snoozeWakeLabel(snoozedUntil, { now: snoozeNow }, messages)
-      : null;
   const hiddenStatus = hiddenShelfEnabled ? resolveHiddenStatusLineProps(isUnsettling) : null;
-=======
->>>>>>> upstream/main
   const threadStatusLine = activeThreadSnoozed ? (
     limitRecoveryHoldsSnooze ? null : (
       <SnoozedThreadStatusLine
@@ -714,25 +699,22 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       />
     )
   ) : activeThreadSettled ? (
-<<<<<<< origin/main
-    <ThreadStatusLine
-      icon={hiddenStatus?.icon ?? <CheckCircle2Icon />}
-      label={
-        hiddenStatus?.label ??
-        (settledAt
-          ? gt`Settled ${{ time: formatRelativeTimeLabel(settledAt, undefined, messages) }}`
-          : gt({ context: "thread status" })`Settled`)
-      }
-      clockMinute={nowMinute}
-      actionLabel={hiddenStatus?.actionLabel ?? (isUnsettling ? gt`Un-settling...` : gt`Un-settle`)}
-=======
-    <SettledThreadStatusLine
-      settledAt={settledAt}
-      isUnsettling={isUnsettling}
->>>>>>> upstream/main
-      actionDisabled={!canTriageThread || isUnsettling}
-      onAction={() => void handleUnsettleActiveThreadStable()}
-    />
+    hiddenStatus ? (
+      <ThreadStatusLine
+        icon={hiddenStatus.icon}
+        label={hiddenStatus.label}
+        actionLabel={hiddenStatus.actionLabel}
+        actionDisabled={!canTriageThread || isUnsettling}
+        onAction={() => void handleUnsettleActiveThreadStable()}
+      />
+    ) : (
+      <SettledThreadStatusLine
+        settledAt={settledAt}
+        isUnsettling={isUnsettling}
+        actionDisabled={!canTriageThread || isUnsettling}
+        onAction={() => void handleUnsettleActiveThreadStable()}
+      />
+    )
   ) : activeThreadWokeVisible ? (
     <ThreadStatusLine
       icon={<AlarmClockIcon />}

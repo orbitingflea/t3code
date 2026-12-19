@@ -215,11 +215,15 @@ export const makeWorktreeCheckoutSites = Effect.fn("WorktreeCheckoutSites.make")
       context,
     );
     if (cache === undefined) return yield* Effect.die("the checkout cache needs a cloner");
-    const schedule: CheckoutCache["schedule"] = (worktreePath, generationAtStart) =>
+    const schedule: CheckoutCache["schedule"] = (
+      worktreePath,
+      generationAtStart,
+      checkoutWorkers,
+    ) =>
       Ref.get(state).pipe(
         Effect.flatMap((current) =>
           current._tag !== "Unusable" && kept(current).has(folder)
-            ? cache.schedule(worktreePath, generationAtStart)
+            ? cache.schedule(worktreePath, generationAtStart, checkoutWorkers)
             : Effect.void,
         ),
       );

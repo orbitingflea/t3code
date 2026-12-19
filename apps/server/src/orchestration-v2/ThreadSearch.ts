@@ -495,19 +495,8 @@ export const messageHitsQuery = (
           CROSS JOIN orchestration_v2_projection_messages AS messages
             ON messages.rowid = fts_hits.rowid
           INNER JOIN eligible ON eligible.thread_id = messages.thread_id
-<<<<<<< origin/main
-          WHERE orchestration_v2_message_search MATCH ${match}
-            AND orchestration_v2_message_search.rowid >= coalesce((
-              SELECT orchestration_v2_message_search.rowid FROM orchestration_v2_message_search
-              WHERE orchestration_v2_message_search MATCH ${match}
-              ORDER BY orchestration_v2_message_search.rowid DESC
-              LIMIT 1 OFFSET ${MESSAGE_CANDIDATE_LIMIT - 1}
-            ), 0)
-            AND ${nonPlaceholderMessageCondition(sql)}
-            AND ${chatIndexedMessageGuardSql(sql)}
-=======
           WHERE ${nonPlaceholderMessageCondition(sql)}
->>>>>>> upstream/main
+            AND ${chatIndexedMessageGuardSql(sql)}
         `
     }
       -- Answers to an agent's question show inside its question card, where

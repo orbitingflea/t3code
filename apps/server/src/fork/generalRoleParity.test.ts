@@ -59,6 +59,7 @@ import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
 import { PreviewAutomationBroker } from "../mcp/PreviewAutomationBroker.ts";
 import * as ClaudeAdapter from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as CodexAdapter from "../orchestration-v2/Adapters/CodexAdapter.ts";
+import * as CodexAdapterSupport from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -89,6 +90,8 @@ import { mapCodexModelCapabilities } from "../provider/CodexProvider.ts";
 import { DocumentText } from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { PullRequestReviewGuideService } from "../pullRequest/PullRequestReviewGuideService.ts";
+import { HomeWidgetService } from "../homeWidgets.ts";
+import { PullRequestSyncReactor } from "../orchestration-v2/PullRequestSyncReactor.ts";
 import { PullRequestService } from "../pullRequest/PullRequestService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -318,6 +321,7 @@ const claude: ProviderFixture = {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
+            ServerSettings.layerTest().pipe(Layer.orDie),
             NodeServices.layer,
             NodeCrypto.layer,
           ),
@@ -366,7 +370,7 @@ const codexNoisePaths: Readonly<Record<string, ReadonlyArray<ReadonlyArray<strin
     codexAuthorizationPath,
     ["config", "mcp_servers.t3-code-direct", "http_headers", "Authorization"],
   ],
-  "turn/start": [["threadId"]],
+  "turn/start": [["threadId"], ["turnTrigger"]],
   "thread/name/set": [["threadId"]],
 };
 
@@ -451,8 +455,8 @@ const codexReplyFor = (method: string, serial: string) => {
 const codex: ProviderFixture = {
   provider: {
     ...providerSnapshot,
-    instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
-    driver: CodexAdapter.CODEX_DRIVER_KIND,
+    instanceId: CodexAdapterSupport.CODEX_DEFAULT_INSTANCE_ID,
+    driver: CodexAdapterSupport.CODEX_DRIVER_KIND,
     models: [
       {
         slug: codexModel,
@@ -482,7 +486,7 @@ const codex: ProviderFixture = {
     const sent = yield* Queue.unbounded<typeof CodexFrame.Type>();
     let replies = 0;
     // A real client over in-memory stdio, so the frames are what the Codex app-server reads.
-    const clientFactory: CodexAdapter.CodexAppServerClientFactoryShape = {
+    const clientFactory: CodexAdapterSupport.CodexAppServerClientFactoryShape = {
       open: () =>
         Effect.gen(function* () {
           const stdin = yield* Queue.unbounded<Uint8Array, Cause.Done>();
@@ -520,7 +524,7 @@ const codex: ProviderFixture = {
     return {
       adapter: Effect.gen(function* () {
         return yield* CodexAdapter.makeCodexAdapter({
-          instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
+          instanceId: CodexAdapterSupport.CODEX_DEFAULT_INSTANCE_ID,
           settings: codexSettings,
           environment: {},
           clientFactory,
@@ -536,6 +540,7 @@ const codex: ProviderFixture = {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
+            ServerSettings.layerTest().pipe(Layer.orDie),
             NodeServices.layer,
             NodeCrypto.layer,
           ),
@@ -801,7 +806,9 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({}),
   Layer.mock(ProviderRegistry.ProviderRegistry)({}),
   Layer.mock(PullRequestReviewGuideService)({}),
-  Layer.mock(PullRequestService)({}),
+  Layer.mock(HomeWidgetService)({}),
+  Layer.mock(PullRequestService)({ pollsChecks: () => false }),
+  Layer.mock(PullRequestSyncReactor)({}),
   Layer.mock(RemoteDelegation.RemoteDelegation)({}),
   Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
   Layer.mock(SecretRequests.SecretRequests)({}),

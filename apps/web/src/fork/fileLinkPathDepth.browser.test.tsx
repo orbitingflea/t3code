@@ -18,7 +18,7 @@ import {
   captureAssistantTextSelection,
   resolveAssistantCitationRange,
 } from "../lib/assistantTextSelection";
-import { chatMarkdownClipboardPayload } from "../markdown-clipboard";
+import { chatMarkdownClipboardPayload } from "@t3tools/shared/markdownClipboard";
 import { FileLinkPathLabel } from "./FileLinkPathPrefix";
 
 const SERVER_HOME_ENVIRONMENT = vi.hoisted(() => "server-home");

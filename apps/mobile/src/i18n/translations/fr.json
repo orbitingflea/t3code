@@ -14482,11 +14482,6 @@
       }
     ]
   ],
-<<<<<<< origin/main
-  "4f2eea92d1368cf3": "Modifié",
-  "558519899337eba9": "Fil classique",
-  "83cbb60cf92de992": "Classique"
-=======
   "5743338afcf5b9ca": "Demandez à un agent dans T3 Code de créer un widget",
   "16c8e9fab922a117": "Ce widget a été supprimé",
   "78ec8705c8d14b46": "Mis à jour {time}",
@@ -14596,6 +14591,8 @@
   "1200e62a6d540c14": [["hop"], " · Non vérifié"],
   "35191466396e93e0": ["+", ["percent"], " % maintenant"],
   "eb1790e015a8b351": ["+", ["percent"], " % Réinitialisation imminente"],
-  "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]]
->>>>>>> upstream/main
+  "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]],
+  "4f2eea92d1368cf3": "Modifié",
+  "558519899337eba9": "Fil classique",
+  "83cbb60cf92de992": "Classique"
 }

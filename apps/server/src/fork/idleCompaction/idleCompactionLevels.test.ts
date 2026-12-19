@@ -33,6 +33,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 
+import * as BackgroundCompactionService from "../../orchestration-v2/BackgroundCompactionService.ts";
 import * as IdleCompactionService from "../../orchestration-v2/IdleCompactionService.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
@@ -285,6 +286,7 @@ const idleCompactions = (options: {
       const dependencies = Layer.mergeAll(
         Layer.mock(Orchestrator.OrchestratorV2)({
           awaitLatestRunCapture: () => Effect.succeed(false),
+          hasUnsettledCheckpointCapture: () => Effect.succeed(false),
           streamDomainEvents: Stream.fromQueue(events),
           dispatch: (command) =>
             Effect.sync(() => {
@@ -328,6 +330,7 @@ const idleCompactions = (options: {
           }),
         }),
         noScheduledTasks,
+        BackgroundCompactionService.layer,
       );
       yield* Effect.gen(function* () {
         const service = yield* IdleCompactionService.make;
@@ -971,6 +974,7 @@ describe("Antigravity auto-compact window", () => {
         const dependencies = Layer.mergeAll(
           Layer.mock(Orchestrator.OrchestratorV2)({
             awaitLatestRunCapture: () => Effect.succeed(false),
+            hasUnsettledCheckpointCapture: () => Effect.succeed(false),
             streamDomainEvents: Stream.make({ ...event, payload: data.runs[0]! }),
             dispatch: (command) =>
               Effect.sync(() => {
@@ -1028,6 +1032,7 @@ describe("Antigravity auto-compact window", () => {
             }),
           }),
           noScheduledTasks,
+          BackgroundCompactionService.layer,
         );
         yield* Effect.gen(function* () {
           const service = yield* IdleCompactionService.make;

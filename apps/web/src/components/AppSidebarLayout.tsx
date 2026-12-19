@@ -500,14 +500,10 @@ export function AppSidebarLayout({
       <SidebarProvider
         className="h-dvh! min-h-0!"
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
-<<<<<<< origin/main
+        data-window-fullscreen={isWindowFullscreen ? "" : undefined}
         {...(isWhiteboardBuild
           ? whiteboardSidebarProviderProps(sidebarFits)
           : { storageKey: "chat_thread_sidebar_open" })}
-=======
-        data-window-fullscreen={isWindowFullscreen ? "" : undefined}
-        storageKey="chat_thread_sidebar_open"
->>>>>>> upstream/main
         style={sidebarProviderStyle}
       >
         {showSidebar ? (

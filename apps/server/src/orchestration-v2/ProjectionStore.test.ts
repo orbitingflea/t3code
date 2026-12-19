@@ -10216,12 +10216,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             lastErrorClass: sqlShell.lastErrorClass,
             usageLimitResetAt: sqlShell.usageLimitResetAt,
             latestRunId: sqlShell.latestRunId,
-<<<<<<< origin/main
             latestRunMessageId: projection.runs.find((run) => run.id === sqlShell.latestRunId)!
               .userMessageId,
-=======
             latestRunModel: original.modelSelection.model,
->>>>>>> upstream/main
             latestRunCompletedAt: sqlShell.latestRunCompletedAt,
             updatedAt: sqlShell.updatedAt,
             archivedAt: sqlShell.archivedAt,

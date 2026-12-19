@@ -151,18 +151,13 @@ export const make = Effect.gen(function* () {
         const window = idleCompactionWindow(records, nowMs, policy, lastUserInputMs);
         if (window?.runId !== run.id) return;
         // The next scheduled run would miss the cache, so compact while it is warm.
-<<<<<<< origin/main
         const compactNow =
           nextRunMs !== null && policy.driver === "claudeAgent" && nextRunMs > window.endMs;
         if (!compactNow && recordsPolicy === null) return;
-=======
-        const compactNow = nextRunMs !== null && nextRunMs > window.endMs;
-        if (!compactNow && recordsMode !== "beforeCacheExpires") return;
         if (!compactNow && nowMs < window.startMs) {
           yield* Effect.sleep(Duration.millis(window.startMs - nowMs));
           continue;
         }
->>>>>>> upstream/main
         // Dispatch treats the run as busy until its turn-end capture commits, and that commit
         // reports the run again, with its checkpoint, before the capture effect settles.
         if (

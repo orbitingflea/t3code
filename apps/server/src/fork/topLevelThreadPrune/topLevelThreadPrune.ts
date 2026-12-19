@@ -890,7 +890,15 @@ const buildDeletionPlanForGroup = Effect.fnUntraced(function* (input: {
   const planOne = Effect.fnUntraced(function* (targetId: ThreadId, cmdId: CommandId) {
     const projection = yield* input.projectionStore.getThreadRecords(
       targetId,
-      ["runs", "attempts", "nodes", "runtimeRequests", "subagents", "providerSessions"],
+      [
+        "runs",
+        "attempts",
+        "nodes",
+        "runtimeRequests",
+        "subagents",
+        "providerSessions",
+        "providerTurns",
+      ],
       { recentCommandRuns: { keepRunIds: [] }, runtimeRequestStatuses: ["pending"] },
     );
     const attachmentIds = yield* input.projectionStore.getThreadAttachmentIds(targetId);

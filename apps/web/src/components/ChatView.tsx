@@ -470,16 +470,13 @@ import { ChatTerminalDrawers } from "./chat/ChatTerminalDrawers";
 import { RightPanelTerminalReconciler } from "./PersistentThreadTerminals";
 import { ChatRightPanel } from "./chat/ChatRightPanel";
 import type { RightPanelTabsHandle } from "./RightPanelTabs";
-<<<<<<< origin/main
+import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { useRightPanelClosePreview } from "../fork/rightPanelEdgeCollapse/closePreview";
 import { useSplitRendered } from "../fork/rightPanelSplit/renderedSplit";
 import { unfocusedPaneSurface } from "../fork/rightPanelSplit/splitLayout.logic";
 import { useModeSurfaceActions } from "../fork/dashboard/dashboardSurface";
 import { timelineCitation } from "../fork/dashboard/dashboardCitation";
 import { useChatSurface } from "../fork/chatMode/ChatWorkingIndicator";
-=======
-import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
->>>>>>> upstream/main
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow, ThreadSyncStatus } from "./chat/ThreadNow";
@@ -1438,7 +1435,11 @@ export default function ChatView(props: ChatViewProps) {
   const rightPanelMaximized =
     !embedded && canMaximizeRightPanel && rightPanelState.maximized === true;
   const rightPanelClosePreview = useRightPanelClosePreview(
-    activeThreadKey !== null ? `t3code:preview-panel-width:${activeThreadKey}` : null,
+    activeThreadKey !== null
+      ? settings.sharedPanelWidth
+        ? undefined
+        : `t3code:preview-panel-width:${activeThreadKey}`
+      : null,
   );
   const rightPanelTitleBarOpen = rightPanelOpen && !rightPanelClosePreview;
   const inlineRightPanelOwnsTitleBar = rightPanelTitleBarOpen && !shouldUsePlanSidebarSheet;
@@ -4909,7 +4910,6 @@ export default function ChatView(props: ChatViewProps) {
       {rightPanelPresent && activeThreadRef && !embedded ? (
         <ChatRightPanel
           ref={rightPanelTabsRef}
-          threadRef={activeThreadRef}
           sheet={shouldUsePlanSidebarSheet}
           workspaceLayoutElement={workspaceLayoutElement}
           // `undefined` selects the hook's single app-wide key.

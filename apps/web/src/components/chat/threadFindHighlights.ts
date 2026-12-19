@@ -82,18 +82,6 @@ export function collectFindRuns(scope: Element, collapseSpaces = false): FindRun
     nodes = [];
   };
   const visit = (node: Node, inPre = false) => {
-<<<<<<< origin/main
-    const element = node.nodeType === 1 ? (node as Element) : null;
-    if (element?.matches("svg, [data-file-link-prefix]")) return;
-    if (element?.matches(`${THREAD_FIND_IGNORE_SELECTOR}, [role="toolbar"], .sr-only`)) {
-      flush();
-      return;
-    }
-    const tag = element?.tagName.toLowerCase() ?? "";
-    const block = THREAD_FIND_BLOCK_TAGS.has(tag);
-    if (block) flush();
-=======
->>>>>>> upstream/main
     if (node.nodeType === 3) {
       const value = node.nodeValue ?? "";
       const start = text.length;
@@ -113,7 +101,7 @@ export function collectFindRuns(scope: Element, collapseSpaces = false): FindRun
       return;
     }
     const element = node.nodeType === 1 ? (node as Element) : null;
-    if (element?.matches("svg")) return;
+    if (element?.matches("svg, [data-file-link-prefix]")) return;
     if (element?.matches(`${THREAD_FIND_IGNORE_SELECTOR}, [role="toolbar"], .sr-only`)) {
       flush();
       return;

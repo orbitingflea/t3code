@@ -1611,17 +1611,11 @@ export const make = Effect.gen(function* () {
     }
     // scanSummary aggregates the saved files, as it does for a deleted directory.
     if (fromMemory) return { ...identity, files: [] } satisfies ScannedDir;
-<<<<<<< origin/main
-    const listings = yield* Effect.forEach(presentRoots, ({ root }) =>
-      Effect.promise(() =>
-        listFiles(root, windowStartMs, fileName === undefined ? undefined : { fileName }),
-=======
     const { files, walked, failedPaths } = yield* Effect.promise(() =>
-      listTranscriptFiles(
+      listFiles(
         presentRoots.map(({ root }) => root),
         windowStartMs,
         fileName === undefined ? undefined : { fileName },
->>>>>>> upstream/main
       ),
     );
     const coldReadOwner = { token: {}, paths: [] as string[] };

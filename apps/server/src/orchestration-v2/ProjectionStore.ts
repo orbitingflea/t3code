@@ -6729,11 +6729,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly last_error: string | null;
         }>`
           SELECT t.payload_json, r.run_id, r.completed_at,
-<<<<<<< origin/main
             json_extract(r.payload_json, '$.userMessageId') AS user_message_id,
-=======
             json_extract(r.payload_json, '$.modelSelection.model') AS run_model,
->>>>>>> upstream/main
             item.payload_json AS failure_payload_json,
             (
               SELECT json_extract(session.payload_json, '$.lastError')
@@ -6853,11 +6850,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             lastErrorClass: summary.lastErrorClass,
             usageLimitResetAt: summary.usageLimitResetAt,
             latestRunId: RunId.make(row.run_id),
-<<<<<<< origin/main
             latestRunMessageId: MessageId.make(row.user_message_id),
-=======
             latestRunModel: row.run_model,
->>>>>>> upstream/main
             latestRunCompletedAt:
               row.completed_at === null ? null : DateTime.makeUnsafe(row.completed_at),
             updatedAt: thread.updatedAt,

@@ -9,6 +9,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { describe, expect } from "vite-plus/test";
 
 import * as RemoteOpenTargets from "../environment/RemoteOpenTargets.ts";
+import * as ProcessRunner from "../processRunner.ts";
 
 const layerEmptySpawner = Layer.succeed(
   ChildProcessSpawner.ChildProcessSpawner,
@@ -66,7 +67,8 @@ const resolveTargetsWithEnv = (input: {
     ),
     Effect.provide(
       RemoteOpenTargets.layer.pipe(
-        Layer.provide(Layer.mergeAll(layerNet(input.sshdListening), layerEmptySpawner)),
+        Layer.provide(Layer.mergeAll(layerNet(input.sshdListening), ProcessRunner.layer)),
+        Layer.provide(layerEmptySpawner),
       ),
     ),
   );

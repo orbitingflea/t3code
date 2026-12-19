@@ -1,11 +1,7 @@
 import {
   type ChatAttachment,
   isCompactionCommandMessage,
-<<<<<<< origin/main
   isSilentTriggerMessageId,
-  type OrchestrationV2ProjectedTurnItem,
-=======
->>>>>>> upstream/main
   type OrchestrationV2ProviderCapabilities,
 } from "@t3tools/contracts";
 import { copySorted } from "@t3tools/shared/Array";

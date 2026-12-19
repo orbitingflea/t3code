@@ -13,7 +13,7 @@ import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import type { UseEditorOptions } from "@tiptap/react";
 import { useState, useSyncExternalStore } from "react";
 
-import { MARKDOWN_SOURCE_MARK } from "~/composer-rich-text";
+import { MARKDOWN_SOURCE_MARK } from "@t3tools/client-runtime/composer-editor/rich-text";
 
 export type ComposerImePhase =
   | { readonly kind: "idle" }

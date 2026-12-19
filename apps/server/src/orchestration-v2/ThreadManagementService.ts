@@ -1051,8 +1051,7 @@ const make = Effect.gen(function* () {
     const sendMode = resolveThreadSendDispatchMode(input, mode, dispatchMode);
 
     // Turn start would fail on its own after the send reported success; a replay keeps its answer.
-<<<<<<< origin/main
-    // A live steer and a receipt replay without a target turn need no workspace.
+    // A live steer, a receipt replay without a target turn and a compaction need no workspace.
     const skipWorktreeRestore = yield* shouldSkipIdleOnlyWorktreeRestoreEffect(
       input,
       idleOnlyTarget,
@@ -1061,18 +1060,12 @@ const make = Effect.gen(function* () {
     if (
       !missingSteeringTarget &&
       sendMode.dispatchMode.type !== "steer_active" &&
-      !skipWorktreeRestore
-=======
-    // A live steer, a receipt replay without a target turn and a compaction need no workspace.
-    if (
-      !missingSteeringTarget &&
-      dispatchMode.type !== "steer_active" &&
+      !skipWorktreeRestore &&
       !isCompactionCommandMessage({
         role: "user",
         text: input.text,
         attachments: input.attachments,
       })
->>>>>>> upstream/main
     ) {
       yield* worktreeRestore
         .restore(target.thread)

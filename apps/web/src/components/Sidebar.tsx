@@ -3500,6 +3500,7 @@ export default function Sidebar({
             adaptThreadActionMenuForHidden(items, hiddenShelfEnabled, "sidebar"),
             position,
             source,
+            { minWidth: 176 },
           );
         const clicked = await settlePromise(() =>
           showContextMenu(
@@ -3547,12 +3548,6 @@ export default function Sidebar({
               },
               messages,
             ),
-<<<<<<< origin/main
-=======
-            position,
-            source,
-            { minWidth: 176 },
->>>>>>> upstream/main
           ),
         );
         if (clicked._tag === "Failure" || clicked.value === null) return;

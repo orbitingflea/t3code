@@ -315,27 +315,17 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
         {/* A new question starts at the top, not at the previous question's scroll offset. */}
         <ComposerBanner.Scroll key={activeQuestion.id}>
           <ComposerBanner.Body className="ps-6 pe-4 pb-1 wrap-anywhere sm:ps-5.5">
-<<<<<<< origin/main
-            <ChatMarkdown
-              text={activeQuestion.question}
-              cwd={cwd}
-              threadRef={threadRef}
-              // Fork: agent text, so a question's "1~2" keeps its tilde.
-              assistantReply
-              lineBreaks
-              className={cn("pt-0.5 text-foreground/85", questionTextAlign)}
-            />
-=======
             <div id={questionTextId}>
               <ChatMarkdown
                 text={activeQuestion.question}
                 cwd={cwd}
                 threadRef={threadRef}
+                // Fork: agent text, so a question's "1~2" keeps its tilde.
+                assistantReply
                 lineBreaks
                 className={cn("pt-0.5 text-foreground/85", questionTextAlign)}
               />
             </div>
->>>>>>> upstream/main
             {/* Rows span the header row's width so the radios align with the question text and the shortcut column sits under the dismiss button. */}
             <div
               ref={optionsRef}

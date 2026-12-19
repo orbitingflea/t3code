@@ -1,14 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-<<<<<<< origin/main
+import { Atom } from "effect/reactivity";
 import { ChatEditedMark } from "../../fork/chatMode/ChatEditedMark";
 import {
   chatFeedDisplay,
   EMPTY_CHAT_MESSAGE_IDS,
   resolveChatFeedRowPolicy,
 } from "../../fork/chatMode/chatFeedPresentation";
-=======
-import { Atom } from "effect/reactivity";
->>>>>>> upstream/main
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
 import { msg, part, plural, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -2144,6 +2141,7 @@ type AssistantMessageRowProps = {
   readonly threadTitle: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly showAssistantMeta: boolean;
+  readonly showAssistantFork: boolean;
   readonly failedRun: boolean;
   readonly markdownContentWidth: number;
   readonly markdownStyles: MarkdownStyleSet;
@@ -2231,7 +2229,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
             buttonSize={props.replyActionSize.button}
             iconSize={props.replyActionSize.icon}
           />
-          {message.projectedItem ? (
+          {message.projectedItem && props.showAssistantFork ? (
             <AssistantForkButton
               environmentId={props.environmentId}
               iconColor={iconSubtleColor}
@@ -2248,8 +2246,9 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
             iconSize={props.replyActionSize.icon}
           />
           <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
-            {props.formatMessageTime(message.updatedAt)}
+            {props.formatMessageTime(assistantMessageDisplayTime(message))}
           </Text>
+          <ChatEditedMark editedAt={message.editedAt} />
         </View>
       ) : null}
     </Animated.View>
@@ -3084,80 +3083,6 @@ function renderFeedEntry(
     }
 
     return (
-<<<<<<< origin/main
-      <Animated.View
-        className={cn(
-          showAssistantMeta && !(message.runId && props.failedRunIds.has(message.runId))
-            ? "mb-5 px-1"
-            : "mb-1 px-1",
-          hasWideBlock && "w-full",
-        )}
-        {...(enterAnimated ? { entering: FadeIn.duration(220) } : {})}
-      >
-        {renderedText.trim().length > 0 ? (
-          <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
-            <AssistantMarkdownContent
-              markdown={renderedText}
-              environmentId={props.environmentId}
-              citationSource={{ threadId: props.threadId, messageId: message.id }}
-              onCiteAssistantText={props.onCiteAssistantText}
-              markdownStyles={styles}
-              linkHandlers={props.markdownLinkHandlers}
-              reply={message.projectedItem}
-              onUseArtifactTemplate={props.onUseArtifactTemplate}
-              renderImage={props.renderMarkdownImage}
-              skills={props.skills}
-              readAloudId={readAloudId}
-              readAloudReadable={showAssistantMeta}
-            />
-          </MarkdownImageAvailableWidthContext>
-        ) : null}
-        <MessageAttachmentList
-          attachments={attachments}
-          environmentId={props.environmentId}
-          onPressPreview={props.onPressPreview}
-          onPlaybackStart={props.onPlaybackStart}
-        />
-        {showAssistantMeta ? (
-          <View className="mt-1 flex-row items-center gap-1">
-            <CopyTextButton
-              accessibilityLabel={m(msg("Copy message"))}
-              text={renderedText}
-              onBeforeCopy={props.onCancelPendingWorkRowCopy}
-              tintColor={iconSubtleColor}
-              buttonSize={props.replyActionSize.button}
-              iconSize={props.replyActionSize.icon}
-            />
-            <AssistantShareButton
-              text={renderedText}
-              iconColor={iconSubtleColor}
-              buttonSize={props.replyActionSize.button}
-              iconSize={props.replyActionSize.icon}
-            />
-            {message.projectedItem && rowPolicy.showAssistantFork ? (
-              <AssistantForkButton
-                environmentId={props.environmentId}
-                iconColor={iconSubtleColor}
-                buttonSize={props.replyActionSize.button}
-                iconSize={props.replyActionSize.icon}
-                projectedItem={message.projectedItem}
-                sourceTitle={props.threadTitle}
-              />
-            ) : null}
-            <ReadAloudButton
-              id={readAloudId}
-              text={renderedText}
-              buttonSize={props.replyActionSize.button}
-              iconSize={props.replyActionSize.icon}
-            />
-            <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
-              {props.formatMessageTime(assistantMessageDisplayTime(message))}
-            </Text>
-            <ChatEditedMark editedAt={message.editedAt} />
-          </View>
-        ) : null}
-      </Animated.View>
-=======
       <AssistantMessageRow
         message={message}
         detailRef={props.detailRef}
@@ -3167,6 +3092,7 @@ function renderFeedEntry(
         threadTitle={props.threadTitle}
         attachments={attachments}
         showAssistantMeta={showAssistantMeta}
+        showAssistantFork={rowPolicy.showAssistantFork}
         failedRun={Boolean(message.runId && props.failedRunIds.has(message.runId))}
         markdownContentWidth={props.markdownContentWidth}
         markdownStyles={styles}
@@ -3182,7 +3108,6 @@ function renderFeedEntry(
         iconSubtleColor={iconSubtleColor}
         replyActionSize={props.replyActionSize}
       />
->>>>>>> upstream/main
     );
   }
 
@@ -4580,15 +4505,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     revealedMessageId,
   );
   const presentedFeed = appendGuestPendingMessages(
-<<<<<<< origin/main
     appendPendingTurn(
-      useThreadFeedPresentation(props, expandedTurnIds, expandedWorkGroups, revealedMessageId),
+      basePresentedFeed,
       { zen: props.toolCallVisibility === "zen" || props.chatPresentation === true },
       m,
     ),
-=======
-    appendPendingTurn(basePresentedFeed, { zen: props.toolCallVisibility === "zen" }, m),
->>>>>>> upstream/main
     guestShare,
     m,
   );

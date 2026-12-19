@@ -667,7 +667,7 @@ export const ClientSettingsSchema = Schema.Struct({
   snapShotFlash: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   snapShotAnimations: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   wordWrap: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-<<<<<<< origin/main
+  broadcastMode: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   // TeX typesetting in rendered Markdown. Off keeps math parsing and KaTeX out
   // of the render path entirely. The fork defaults it on while upstream defaults
   // off; keep `true` when merging upstream.
@@ -678,12 +678,6 @@ export const ClientSettingsSchema = Schema.Struct({
   ),
   // Fork: how many path segments chat file links show in this browser.
   fileLinkPathDepth: StoredFileLinkPathDepth,
-=======
-  broadcastMode: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  // Opt-in TeX typesetting in rendered Markdown. Off keeps math parsing and
-  // KaTeX out of the render path entirely.
-  mathRenderingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
->>>>>>> upstream/main
 });
 export type ClientSettings = typeof ClientSettingsSchema.Type;
 export type ClientSettingsPatch = Partial<ClientSettings>;

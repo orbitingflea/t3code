@@ -14172,10 +14172,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         );
 
         const sessionHasPendingBackgroundWork = Effect.gen(function* () {
-<<<<<<< origin/main
           if (foregroundIdleController?.isWireOpenOrStopping() === true) return true;
-          if (pendingWirePrompts.size > 0) return true;
-=======
           const active = yield* Ref.get(activeTurn);
           const activeForegroundTurn = active !== null && !active.finalized;
           // An active non-finalized turn's own prompt is foreground work, not background work;
@@ -14192,7 +14189,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           ) {
             return true;
           }
->>>>>>> upstream/main
           if (!postSettleContinuationEnabled && !followsAgentWorkState) return false;
           const rootSessionId = yield* Ref.get(activeSessionId);
           if (
@@ -14229,17 +14225,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           get providerSession() {
             return providerSession;
           },
-<<<<<<< origin/main
           get canResumeAfterRestart() {
             return resumeCapabilityTracker.canResumeAfterRestart(
               Ref.getUnsafe(activeSessionSetup)?.initializeResult ?? null,
               flavor.resumeMethod,
             );
           },
-=======
-          canResumeAfterRestart: canLoadSession || canResumeSession,
           ...(flavor.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: flavor.idleTimeoutMs }),
->>>>>>> upstream/main
           events: Stream.fromEffectRepeat(Queue.take(events)),
           ...(flavor.getModelContextWindow === undefined
             ? {}

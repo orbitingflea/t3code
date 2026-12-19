@@ -14474,11 +14474,6 @@
       }
     ]
   ],
-<<<<<<< origin/main
-  "4f2eea92d1368cf3": "Bearbeitet",
-  "558519899337eba9": "Klassischer Thread",
-  "83cbb60cf92de992": "Klassisch"
-=======
   "5743338afcf5b9ca": "Bitte einen Agenten in T3 Code, ein Widget zu erstellen",
   "16c8e9fab922a117": "Dieses Widget wurde gelöscht",
   "78ec8705c8d14b46": "Aktualisiert {time}",
@@ -14588,6 +14583,8 @@
   "1200e62a6d540c14": [["hop"], " · Nicht geprüft"],
   "35191466396e93e0": ["+", ["percent"], " % jetzt"],
   "eb1790e015a8b351": ["+", ["percent"], " % Wird gleich zurückgesetzt"],
-  "8e371011c030c973": ["+", ["percent"], " % in ", ["duration"]]
->>>>>>> upstream/main
+  "8e371011c030c973": ["+", ["percent"], " % in ", ["duration"]],
+  "4f2eea92d1368cf3": "Bearbeitet",
+  "558519899337eba9": "Klassischer Thread",
+  "83cbb60cf92de992": "Klassisch"
 }

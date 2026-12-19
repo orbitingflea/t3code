@@ -13,11 +13,6 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import * as ServerConfig from "../config.ts";
-<<<<<<< origin/main
-import { readAntigravityChildWorkForSession } from "../fork/antigravityCliRuntime/nativeChildWorkLookup.ts";
-=======
-import { resolveAntigravityInstanceDirectories } from "../provider/antigravityAuthSupport.ts";
->>>>>>> upstream/main
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
 /** Reads what a provider-native subagent's children did, on demand. Other providers stream real child sessions. */
@@ -107,19 +102,12 @@ const make = Effect.gen(function* () {
       if (!rootSessionId || providerInstanceId !== subagent.providerInstanceId) {
         return NO_CHILDREN;
       }
+      const { readAntigravityChildWorkForSession } = yield* loadProviderModule(
+        () => import("../fork/antigravityCliRuntime/nativeChildWorkLookup.ts"),
+      );
       const children = yield* readAntigravityChildWorkForSession({
         stateDir,
-<<<<<<< origin/main
         providerInstanceId: subagent.providerInstanceId,
-=======
-        subagent.providerInstanceId,
-      ).pipe(Effect.provideService(Digest.Digest, digest), Effect.provideService(Path.Path, path));
-      const { readAntigravityChildWork } = yield* loadProviderModule(
-        () => import("../provider/acp/AntigravityChildWork.ts"),
-      );
-      const children = yield* readAntigravityChildWork({
-        profileDirectory: directories.profile,
->>>>>>> upstream/main
         rootSessionId,
         nativeTaskId,
         launch: { title: subagent.title, prompt: subagent.prompt },

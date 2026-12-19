@@ -8,12 +8,8 @@ import {
   composerMathRanges,
   type ComposerInlineToken,
 } from "@t3tools/shared/composerInlineTokens";
-<<<<<<< origin/main:apps/web/src/composer-editor-mentions.ts
-import { markdownMathRanges } from "~/markdown/wordsHast";
-import { withWhiteboardComposerTokens } from "./fork/whiteboard/composerBoardTokens";
-=======
+import { withWhiteboardComposerTokens } from "../fork/composerBoardTokens.ts";
 import { markdownMathRanges } from "./markdownMath.ts";
->>>>>>> upstream/main:packages/client-runtime/src/composerEditor/mentions.ts
 
 export type ComposerPromptSegment =
   | {
@@ -130,16 +126,13 @@ function withPastedSecretFiles(text: string, tokens: ReadonlyArray<ComposerInlin
 }
 
 export function collectComposerPromptInlineTokens(text: string) {
-<<<<<<< origin/main:apps/web/src/composer-editor-mentions.ts
-  const inlineTokens = withWhiteboardComposerTokens(
-    text,
-    collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
-    markdownMathRanges,
-=======
   const inlineTokens = withPastedSecretFiles(
     text,
-    collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
->>>>>>> upstream/main:packages/client-runtime/src/composerEditor/mentions.ts
+    withWhiteboardComposerTokens(
+      text,
+      collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
+      markdownMathRanges,
+    ),
   );
   const models = collectModelTokens(text, inlineTokens);
   const tokens =

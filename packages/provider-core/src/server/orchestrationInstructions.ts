@@ -34,17 +34,11 @@ Ordinary coding tasks need no T3 tools.
       : `Use \`delegate_task\` for subagents, including when the child uses your provider and model. Set \`isolation:"worktree"\` for a separate checkout.`
   } Workflow only when asked.
 - Call \`orchestrator_capabilities\` once per thread, before the first \`delegate_task\`. Again only after an error or a user-named provider change. Settings go in \`target.options\`. Provider or model unavailable: say so. Never switch unasked or fall back to native tools, Workflow or CLIs. Never make a child's checkout in the shell or in \`task\`.
-<<<<<<< origin/main
-- Every new delegate review or re-check is a new \`delegate_task\` (brief, findings, objections), never a \`t3_thread_send\`. Fix small review findings yourself; start no delegate for them. When told to proceed without a delegate, or to run fewer, \`task_cancel\` the extras. Start no replacement.
-- Follow a running delegate's \`next\`. Don't poll it (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). Stop a delegate run you replace or no longer need with \`task_cancel\`, never \`t3_thread_interrupt\` on a \`childThreadId\`.`,
-=======
 - Start a new \`delegate_task\` by default for reviews and re-checks. Include the original brief, prior findings and objections.
 - If the user wants to keep working with a reviewer, continue the delegate's thread with \`t3_thread_send\` even after the review ends. For native reviewers, use the provider's follow-up tool if available.
 - Give reviewers in separate worktrees a commit they can access or a patch. Before asking a remote reviewer to check unpushed work, run \`git diff --binary\` locally against their base. Include relevant new files and uncommitted edits, then paste the complete patch into the initial task or follow-up.
 - Fix small findings yourself. If the user asks for fewer delegates or none, use \`task_cancel\` to stop the extras without replacing them.
-- Follow a running delegate's \`next\`. Don't poll it (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). Stop a delegate run you replace or no longer need with \`task_cancel\`, never \`t3_thread_interrupt\` on a \`childThreadId\`.
-- As a subagent or child, do the work yourself. Start no subagents unless your task says to.`,
->>>>>>> upstream/main
+- Follow a running delegate's \`next\`. Don't poll it (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). Stop a delegate run you replace or no longer need with \`task_cancel\`, never \`t3_thread_interrupt\` on a \`childThreadId\`.`,
   `- \`t3_thread_launch\` and \`create_threads\` make new top-level threads, only when the user asks for a new thread. "Subagent", "delegate", and "parallel" never mean one. Worktree thread: set \`workspaceStrategy\`. Honor a requested base. Otherwise independent work uses the default branch as \`remote/branch\` with \`startFromOrigin:true\`; with no remote, use the local default. Required unpublished commits and dependent work use their local base. Shell worktrees don't bind it, and no checkout setup in its prompt. No \`workspaceStrategy\`: project root, not your worktree.
 - Given a thread id, \`t3_thread_read\` it before you answer about it. Asked to settle a thread, this one too: \`t3_thread_organize\`.
 - Another machine: \`t3_environment_links\` lists linked ones. Pass its \`environmentId\` and that machine's \`threadId\` to T3 tools. Continuing this thread there: \`t3_thread_handoff\`, not a delegate.
@@ -65,35 +59,31 @@ ${widgetRouting ? WIDGET_ROUTING : ""}${themeRouting ? THEME_ROUTING : ""}- ${
 - Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.`,
 ];
 
-<<<<<<< origin/main
 export const t3CodeOrchestrationSections = (
   nativeSubagents = true,
-  options?: { readonly themeRouting?: boolean },
+  options?: T3CodeOrchestrationOptions,
 ): ReadonlyArray<string> =>
   withPlaywrightVerify(upstreamOrchestrationSections(nativeSubagents, options));
 
-export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = `
-=======
-export const t3CodeOrchestrationInstructions = (options: T3CodeOrchestrationOptions = {}) => `
->>>>>>> upstream/main
+const t3CodeOrchestrationInstructions = (options: T3CodeOrchestrationOptions = {}) => `
 
 ${t3CodeOrchestrationSections(true, options).join("\n\n")}
 `;
 
-<<<<<<< origin/main
+export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = t3CodeOrchestrationInstructions();
+
 /** The sections for one provider: a delegate-only provider is sent to `delegate_task` for every child. */
 export const t3OrchestrationSections = (
   provider: string | undefined,
   nativeSubagents = true,
-  options?: { readonly themeRouting?: boolean },
+  options?: T3CodeOrchestrationOptions,
 ): ReadonlyArray<string> =>
   orchestrationSectionsFor(t3CodeOrchestrationSections(nativeSubagents, options), provider);
 
-export const t3OrchestrationInstructions = (provider: string | undefined): string =>
-  `\n\n${t3OrchestrationSections(provider).join("\n\n")}\n`;
-=======
-export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = t3CodeOrchestrationInstructions();
->>>>>>> upstream/main
+export const t3OrchestrationInstructions = (
+  provider: string | undefined,
+  options?: T3CodeOrchestrationOptions,
+): string => `\n\n${t3OrchestrationSections(provider, true, options).join("\n\n")}\n`;
 
 export const T3_CODE_BROWSER_TOOL_INSTRUCTIONS = `
 

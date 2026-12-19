@@ -323,23 +323,13 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
               });
             }
             return (yield* Ref.get(output)).trim();
-<<<<<<< origin/main
-          }).pipe(
-            Effect.onInterrupt(() =>
-              runtime.cancel.pipe(Effect.timeoutOption(2_000), Effect.ignore),
-            ),
-            Effect.raceFirst(Deferred.await(rejected)),
-          );
+          }).pipe(Effect.raceFirst(Deferred.await(rejected)));
         }).pipe(
           launchHookSession === undefined
             ? (effect) => effect
             : Effect.provideService(LaunchHookSessionContext, launchHookSession),
           Effect.scoped,
         );
-=======
-          }).pipe(Effect.raceFirst(Deferred.await(rejected)));
-        }).pipe(Effect.scoped);
->>>>>>> upstream/main
 
         if (!(yield* hasOnlyRuntimeDirectories(cwd))) {
           return yield* new TextGenerationError({

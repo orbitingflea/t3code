@@ -157,11 +157,8 @@ import { primaryServerKeybindingsAtom } from "~/state/server";
 import { hasCommandForKeyDown } from "~/shortcuts/dispatcher";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { WorkspaceEntryTooltip } from "./chat/WorkspaceEntryIcon";
-<<<<<<< origin/main
 import { postWhiteboardHover } from "../fork/whiteboard/boardChannel";
-=======
 import { SavedSecretChip } from "./chat/SavedSecretChip";
->>>>>>> upstream/main
 import { FileTagChipContent } from "./chat/FileTagChip";
 import { SkillChipPopover, skillPopoverDescription } from "./chat/SkillInlineText";
 import { AssistantCitationChip } from "./chat/AssistantCitationChip";
@@ -1288,11 +1285,8 @@ function createComposerExtensions(richText: boolean) {
     ComposerCitationExtension,
     ComposerContextReferenceExtension,
     ComposerChipSelectionExtension,
-<<<<<<< origin/main
     ComposerImeCompositionExtension,
-=======
     ComposerImeSelectAll,
->>>>>>> upstream/main
     ...(richText
       ? [
           ComposerMarkdownSourceExtension,
@@ -2299,7 +2293,6 @@ function ComposerPromptEditorTiptapInner(
     ) {
       return;
     }
-<<<<<<< origin/main
     if (
       shouldDeferComposerImeControlledSync(editor.view, imeIdleTick, {
         valueChanged: draftChanged || previousSnapshot.value !== value,
@@ -2307,10 +2300,6 @@ function ComposerPromptEditorTiptapInner(
     ) {
       return;
     }
-    const normalizedExpandedCursor = initialSelection
-      ? initialExpandedCursor
-      : expandEditorCursor(value, cursor);
-=======
     const requested = requestedRangeRef.current;
     requestedRangeRef.current = null;
     const range = !draftChanged && requested?.value === value ? requested : null;
@@ -2318,7 +2307,6 @@ function ComposerPromptEditorTiptapInner(
       range?.start ??
       (initialSelection ? initialExpandedCursor : expandEditorCursor(value, cursor));
     const end = range?.end ?? start;
->>>>>>> upstream/main
     snapshotRef.current = {
       value,
       cursor,

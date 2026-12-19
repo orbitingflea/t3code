@@ -1,4 +1,4 @@
-import type { EditorId, EnvironmentId, ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import type { EditorId, EnvironmentId } from "@t3tools/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { use, useRef, useState } from "react";
 import { ChevronDownIcon, SquareArrowOutUpRightIcon } from "lucide-react";
@@ -30,7 +30,6 @@ import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { editorLabelForPlatform } from "~/editorLabels";
 import { usePreferredEditor } from "~/editorPreferences";
 import type { MessageResolver } from "~/i18n/messages";
-import { shortcutLabelForCommand } from "~/keybindings";
 import { announce } from "~/lib/announce";
 import { cn } from "~/lib/utils";
 import { type RemoteOpenState, useRemoteCapableEditors, useRemoteOpenHint } from "~/remoteOpen";
@@ -66,7 +65,7 @@ function getOpenInIconClass(kind: OpenInOption["kind"]) {
 interface RemoteOpenInPickerProps {
   readonly environmentId: EnvironmentId;
   readonly remote: Exclude<RemoteOpenState, { readonly mode: "local-exec" }>;
-  readonly keybindings: ResolvedKeybindingsConfig;
+  readonly openFavoriteEditorShortcutLabel: string | null;
   readonly openInCwd: string | null;
   readonly openInCwdIsFile?: boolean;
   readonly presentation?: "toolbar" | "menu";
@@ -78,7 +77,7 @@ interface RemoteOpenInPickerProps {
 export function RemoteOpenInPicker({
   environmentId,
   remote,
-  keybindings,
+  openFavoriteEditorShortcutLabel,
   openInCwd,
   openInCwdIsFile = false,
   presentation = "toolbar",
@@ -106,11 +105,6 @@ export function RemoteOpenInPicker({
     setPreferredEditor,
     markRemoteHintSeen,
   });
-
-  const openFavoriteEditorShortcutLabel = shortcutLabelForCommand(
-    keybindings,
-    "editor.openFavorite",
-  );
 
   const backgroundThread = use(BackgroundThreadContext);
   if (remoteSsh.isTouchWebOnly) {

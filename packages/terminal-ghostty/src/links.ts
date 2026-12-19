@@ -1,3 +1,4 @@
+import { blankCjkPunctuation, nonCjkScriptPunctuationStop } from "@t3tools/shared/fork/cjkLinkEnd";
 import { scriptPunctuationAfterAscii } from "@t3tools/shared/markdownLinks";
 import { parseFileUrlHref, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
@@ -307,7 +308,7 @@ const OPENERS = new Set(OPENER_BY_CLOSER.values());
 
 function trimClosingDelimiters(rawValue: string, emphasis: string): string {
   // A URL or path that is ASCII up to a full-width mark ends there, as the chat renderer ends it.
-  const stop = scriptPunctuationAfterAscii(rawValue);
+  const stop = nonCjkScriptPunctuationStop(rawValue, scriptPunctuationAfterAscii(rawValue));
   const value = stop > 0 ? rawValue.slice(0, stop) : rawValue;
   const unpunctuated = value.replace(TRAILING_PUNCTUATION_PATTERN, "");
   // Only the marks that close `**https://example.com**` go; `https://example.com/?q=*` keeps its own.
@@ -669,11 +670,12 @@ function extractUnframedLinks(
     ? [{ kind: "path", text: promptPath, start: 3, end: 3 + promptPath.length }]
     : [];
   const separatedLine = separateMarkdownLinkDestinations(line);
+  const prose = blankCjkPunctuation(separatedLine);
   const schemes = location
     ? [{ 0: line.slice(...location), index: location[0] }]
-    : [...separatedLine.matchAll(SCHEME_URL_PATTERN)];
+    : [...prose.matchAll(SCHEME_URL_PATTERN)];
   const nonPathRanges = Array.from(
-    [...line.matchAll(REQUEST_ROUTE_PATTERN), ...schemes],
+    [...prose.matchAll(REQUEST_ROUTE_PATTERN), ...schemes],
     (match) => ({ start: match.index, end: match.index + match[0].length }),
   );
   const remoteTails = Array.from(line.matchAll(SCP_REMOTE_PATTERN), (match) => ({
@@ -695,12 +697,7 @@ function extractUnframedLinks(
     const hash = position ? `#L${position[1]}${position[2] ? `C${position[2]}` : ""}` : uri.hash;
     return [{ kind: "path", text: `file://${filename}${hash}`, start, end: start + text.length }];
   });
-  const urlMatches = collectMatches(
-    line,
-    "url",
-    separatedLine.matchAll(URL_PATTERN),
-    promptMatches,
-  );
+  const urlMatches = collectMatches(line, "url", prose.matchAll(URL_PATTERN), promptMatches);
   const isPath = (match: TerminalLinkMatch) =>
     !nonPathRanges.some((range) => overlaps(match, range)) &&
     !remoteTails.some((tail) => match.start >= tail.start && match.end <= tail.end);
@@ -777,7 +774,7 @@ function extractUnframedLinks(
       ...(docutilsFile ? [docutilsFile] : []),
       ...(checkbashismsFile ? [checkbashismsFile] : []),
       ...(flawfinderFile ? [flawfinderFile] : []),
-      ...separatedLine.matchAll(FILE_PATH_PATTERN),
+      ...prose.matchAll(FILE_PATH_PATTERN),
     ],
     [...promptMatches, ...urlMatches, ...folderMatches],
     continues,

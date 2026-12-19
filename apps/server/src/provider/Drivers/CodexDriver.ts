@@ -297,33 +297,7 @@ export const CodexDriver: ProviderDriver<
         Effect.map((capabilities) => withCodexNativeLatestVersion(capabilities, httpClient)),
       );
 
-<<<<<<< origin/main
     const launchHookEnabled = isLaunchHookEnabled(processEnv);
-    const orchestrationAdapter = yield* createCodexAdapter(
-      {
-        instanceId,
-        displayName,
-        accentColor,
-        environment,
-        enabled,
-        config: homeConfig,
-        viewedIdlePolicy: () => codexViewedIdlePolicy(Deferred.await(loginChanged)),
-      },
-      {
-        ...(launchHookEnabled
-          ? {}
-          : { onUsageLimits: (update) => snapshot.applyUsageLimits(update) }),
-        models: Effect.suspend(() => snapshot.getSnapshot).pipe(
-          Effect.map((value) => value.models),
-        ),
-        compatibility: installation.compatibility,
-      },
-    ).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProviderDriverError({
-            driver: DRIVER_KIND,
-=======
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: DRIVER_KIND,
@@ -336,7 +310,6 @@ export const CodexDriver: ProviderDriver<
       create: ({ createCodexAdapter }) =>
         createCodexAdapter(
           {
->>>>>>> upstream/main
             instanceId,
             displayName,
             accentColor,
@@ -345,7 +318,9 @@ export const CodexDriver: ProviderDriver<
             config: homeConfig,
           },
           {
-            onUsageLimits: (update) => snapshot.applyUsageLimits(update),
+            ...(launchHookEnabled
+              ? {}
+              : { onUsageLimits: (update) => snapshot.applyUsageLimits(update) }),
             usageLogin: () => login,
             models: Effect.suspend(() => snapshot.getSnapshot).pipe(
               Effect.map((value) => value.models),

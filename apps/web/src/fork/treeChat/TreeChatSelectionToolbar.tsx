@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 
 import { Button } from "../../components/ui/button";
 import { isSelectionRectVisible, observeSelectionActions } from "../../lib/selectionActions";
-import { mathWrapperOf } from "../../markdown-clipboard";
+import { mathWrapperOf } from "@t3tools/shared/markdownClipboard";
 
 const MIN_SELECTION_TOOLBAR_ZOOM = 0.6;
 const CONTROL_SELECTOR = "button, input, textarea, select, [role=button], [contenteditable]";

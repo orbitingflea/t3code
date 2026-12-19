@@ -217,11 +217,8 @@ export const layerFromProjectStore: Layer.Layer<
         return ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           ...policy,
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
-<<<<<<< origin/main
           ...(isChatThread(input.thread) ? { chatMode: true } : {}),
-=======
           ...(Object.keys(environment).length === 0 ? {} : { environment }),
->>>>>>> upstream/main
         });
       }),
     });

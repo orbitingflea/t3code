@@ -59,9 +59,9 @@ import {
   antigravityServesT3Code,
   antigravitySessionMode,
   isAntigravityTextGenerationAvailable,
-<<<<<<< origin/main
-  makeAntigravityTextGeneration,
-} from "../../textGeneration/AntigravityTextGeneration.ts";
+  legacyAntigravityFamily,
+  OPEN_MODEL_ACCESS_RELEASE,
+} from "../acp/AntigravityConfig.ts";
 import {
   antigravityRuntimeState,
   bindAntigravityRuntimeState,
@@ -82,11 +82,6 @@ import {
   launchHookAntigravityRuntimeState,
   type LaunchHookPreparedSession,
 } from "../../fork/launchHook/launchHook.ts";
-=======
-  legacyAntigravityFamily,
-  OPEN_MODEL_ACCESS_RELEASE,
-} from "../acp/AntigravityConfig.ts";
->>>>>>> upstream/main
 import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import { isLauncherExecutable } from "../localBinaryProbe.ts";
@@ -815,7 +810,6 @@ export const AntigravityDriver: ProviderDriver<
         spawnBaseEnv,
         profileMcpLogFile,
       );
-<<<<<<< origin/main
       const launchHookSession = yield* LaunchHookSessionContext;
       const effectiveSpawn = applyLaunchHookAntigravitySpawn(
         spawn,
@@ -846,9 +840,7 @@ export const AntigravityDriver: ProviderDriver<
         fileSystem,
         path,
       });
-=======
       const { makeAntigravityAcpRuntime } = yield* loadAcpSupport;
->>>>>>> upstream/main
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,
         authMethod: auth.authMethod,
@@ -1307,50 +1299,6 @@ export const AntigravityDriver: ProviderDriver<
     );
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
-<<<<<<< origin/main
-      selfInvocation,
-      makeRuntime: (input) => makeRuntime(input, true),
-      withProcess: authFlow.withProcess,
-      defaultModel,
-      supportsNativeGoals: provider.snapshot.getSnapshot.pipe(
-        Effect.map(
-          (snapshot) => snapshot.slashCommands?.some((command) => command.name === "goal") === true,
-        ),
-      ),
-      profileDirectory,
-      runtimeState,
-      onSessionStarted: (started, cwd, session) =>
-        provider
-          .onSessionStarted(started, cwd, session)
-          .pipe(Effect.andThen(authFlow.onSignedInElsewhere)),
-      onSessionEvent: (event, cwd) => {
-        if (event._tag === "ConfigOptionsUpdated") {
-          return provider.onConfigOptionsUpdated(event.configOptions);
-        }
-        return event._tag === "AvailableCommandsUpdated"
-          ? provider.onAvailableCommands(event.availableCommands, cwd)
-          : Effect.void;
-      },
-      continuationRequests,
-      nativeLogging: (threadId) =>
-        makeNativeLogger({
-          nativeEventLogger: loggers.native,
-          provider: DRIVER,
-          threadId,
-        }),
-    });
-    const textGeneration = yield* makeAntigravityTextGeneration({
-      profileDirectory,
-      runtimeState,
-      defaultModel,
-      environment: processEnvironment,
-      withProcess: authFlow.withProcess,
-      makeRuntime: (cwd) =>
-        makeRuntime({
-          cwd,
-          mcpServers: [],
-        }),
-=======
       driver: DRIVER,
       checksVersionAtHandshake: true,
       getCapabilities: () =>
@@ -1377,11 +1325,12 @@ export const AntigravityDriver: ProviderDriver<
         return yield* makeAntigravityAdapter({
           instanceId,
           selfInvocation,
-          makeRuntime,
+          makeRuntime: (input) => makeRuntime(input, true),
           withProcess: authFlow.withProcess,
           defaultModel,
           supportsNativeGoals,
           profileDirectory,
+          runtimeState,
           onSessionStarted: (started, cwd, session) =>
             provider
               .onSessionStarted(started, cwd, session)
@@ -1410,7 +1359,9 @@ export const AntigravityDriver: ProviderDriver<
         Effect.flatMap(({ makeAntigravityTextGeneration }) =>
           makeAntigravityTextGeneration({
             profileDirectory,
+            runtimeState,
             defaultModel,
+            environment: processEnvironment,
             withProcess: authFlow.withProcess,
             makeRuntime: (cwd) =>
               makeRuntime({
@@ -1420,7 +1371,6 @@ export const AntigravityDriver: ProviderDriver<
           }),
         ),
       ),
->>>>>>> upstream/main
     });
 
     const refreshModels = Effect.fn("AntigravityDriver.refreshModels")(

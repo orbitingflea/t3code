@@ -260,7 +260,9 @@ export function createAcpAccountSwitchRolloverAdapterController<
   readonly watchPromptOutcome:
     | ((sessionId: string, turnStart?: OutcomeCheck, runtime?: Rt) => Effect.Effect<OutcomeCheck>)
     | undefined;
-  readonly promptFailure: ((cause: unknown) => OrchestrationV2ProviderFailure) | undefined;
+  readonly promptFailure:
+    | ((cause: unknown) => OrchestrationV2ProviderFailure | undefined)
+    | undefined;
   readonly clearPromptDelivery: (turn: Turn) => void;
   readonly isBlockingTool: (tool: MapVal<Turn["tools"]>) => boolean;
   readonly subagentBlocksSettlement: (status: OrchestrationV2Subagent["status"]) => boolean;

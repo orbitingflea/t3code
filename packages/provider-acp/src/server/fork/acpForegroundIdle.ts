@@ -2058,7 +2058,7 @@ export interface AcpForegroundIdleAdapterControllerInput<
   | "classifyPromptError"
 > {
   readonly pendingRuntimeRequests: Ref.Ref<PendingRequests>;
-  readonly pendingWirePrompts: Set<object>;
+  readonly pendingWirePrompts: { clear(): void };
   readonly openAgentRequests: () => Set<string>;
   readonly agentRequests: ReadonlySet<unknown>;
   readonly detachedUnawaitedTools: Ref.Ref<ReadonlyMap<string, Turn>>;
@@ -2069,7 +2069,9 @@ export interface AcpForegroundIdleAdapterControllerInput<
   >;
   readonly toolOutlivesPrompt?: ((tool: AcpToolCallState) => boolean) | undefined;
   readonly toolDaemonOutlivesPrompt?: ((tool: AcpToolCallState) => boolean) | undefined;
-  readonly promptFailure?: ((cause: unknown) => OrchestrationV2ProviderFailure) | undefined;
+  readonly promptFailure?:
+    | ((cause: unknown) => OrchestrationV2ProviderFailure | undefined)
+    | undefined;
   readonly isSubagentTool: (tool: AcpToolCallState) => boolean;
   readonly isCompactionMessage: (message: Turn["input"]["message"]) => boolean;
   readonly hasDeferredBackgroundWork: (turn: Turn) => boolean;

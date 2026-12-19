@@ -129,7 +129,6 @@ describe("T3 device instructions", () => {
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
   });
 
-<<<<<<< origin/main
   it("exports t3AcpInstructionsText matching the exact body injected by t3AcpPromptWithInstructions", () => {
     const cases = [
       {
@@ -166,7 +165,8 @@ describe("T3 device instructions", () => {
         `<t3_code_instructions>\n${text}\n</t3_code_instructions>\n\n<user_request>\nHello.\n</user_request>`,
       );
     }
-=======
+  });
+
   it("strips echoed T3 prompt-instruction envelopes without mangling normal prose", () => {
     const wrappedAcp = t3AcpPromptWithInstructions({
       prompt: "PR #123 checks failed.\nPlease fix them.",
@@ -211,6 +211,5 @@ describe("T3 device instructions", () => {
 
     const prose = "Why does <t3_code_instructions> show up in chat?";
     assert.equal(stripT3PromptInstructions(prose), prose);
->>>>>>> upstream/main
   });
 });

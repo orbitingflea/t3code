@@ -3889,14 +3889,11 @@ export const layerWithOptions = (
                 }
               }
               const key = sessionKey(input.providerSessionId);
-<<<<<<< origin/main
               const live = (yield* Ref.get(sessions)).get(key);
               if (live !== undefined) {
                 yield* releaseIfAccountChanged(live);
                 yield* launchHook.releaseIfPendingRestart(live.runtime.providerSessionId);
               }
-              const existing = (yield* Ref.get(sessions)).get(key);
-=======
               let existing = (yield* Ref.get(sessions)).get(key);
               if (existing?.superseded && (yield* Deferred.isDone(existing.superseded))) {
                 // Pins such as a listening dev server must not keep a new turn on a stale catalog.
@@ -3908,7 +3905,6 @@ export const layerWithOptions = (
                 });
                 existing = (yield* Ref.get(sessions)).get(key);
               }
->>>>>>> upstream/main
               const target = {
                 providerSessionId: input.providerSessionId,
                 instanceId: input.modelSelection.instanceId,
@@ -3957,10 +3953,20 @@ export const layerWithOptions = (
               yield* Scope.addFinalizer(sessionScope, Deferred.done(sessionClosed, Exit.void));
               yield* agentScope.clear(input.threadId);
               const viewedIdlePolicy = adapter.viewedIdlePolicy?.();
-<<<<<<< origin/main
-              const requestIdleRelease = adapter.requiresInstallationWhileRunning
-                ? yield* Deferred.make<void>()
-                : undefined;
+              const requestIdleRelease =
+                adapter.requiresInstallationWhileRunning || adapter.superseded !== undefined
+                  ? yield* Deferred.make<void>()
+                  : undefined;
+              const superseded =
+                adapter.superseded === undefined ? undefined : yield* Deferred.make<void>();
+              if (requestIdleRelease && adapter.superseded && superseded) {
+                // A model-list edit lets the running turn finish, then reopens on the new catalog.
+                yield* adapter.superseded.pipe(
+                  Effect.andThen(Deferred.succeed(superseded, undefined)),
+                  Effect.andThen(Deferred.succeed(requestIdleRelease, undefined)),
+                  Effect.forkIn(sessionScope),
+                );
+              }
               const runtime = yield* openSessionWithLaunchHookRollover({
                 launchHook,
                 sessionScope,
@@ -4003,11 +4009,9 @@ export const layerWithOptions = (
                                   input.initialProviderItemIdentityVersion,
                               }),
                       }),
-                      requestIdleRelease && {
-                        scope: innerScope,
-                        requestIdleRelease,
-                        closed: sessionClosed,
-                      },
+                      requestIdleRelease && adapter.requiresInstallationWhileRunning
+                        ? { scope: innerScope, requestIdleRelease, closed: sessionClosed }
+                        : undefined,
                     )
                     .pipe(
                       Effect.provideService(LaunchHookSessionContext, launchHookSession),
@@ -4015,31 +4019,9 @@ export const layerWithOptions = (
                     ),
                 closeInnerScope: (innerScope, reason) =>
                   closeScopeWithin(innerScope, {
-=======
-              const requestIdleRelease =
-                adapter.requiresInstallationWhileRunning || adapter.superseded !== undefined
-                  ? yield* Deferred.make<void>()
-                  : undefined;
-              const superseded =
-                adapter.superseded === undefined ? undefined : yield* Deferred.make<void>();
-              if (requestIdleRelease && adapter.superseded && superseded) {
-                // A model-list edit lets the running turn finish, then reopens on the new catalog.
-                yield* adapter.superseded.pipe(
-                  Effect.andThen(Deferred.succeed(superseded, undefined)),
-                  Effect.andThen(Deferred.succeed(requestIdleRelease, undefined)),
-                  Effect.forkIn(sessionScope),
-                );
-              }
-              const runtime = yield* installationGate
-                .execute(
-                  input.modelSelection.instanceId,
-                  adapter.openSession({
-                    threadId: input.threadId,
->>>>>>> upstream/main
                     providerSessionId: input.providerSessionId,
                     reason,
                   }),
-<<<<<<< origin/main
               }).pipe(
                 // Bound scope close after cleanup; a wedged finalizer must not hold the open lock or interrupter.
                 Effect.onError(() =>
@@ -4054,28 +4036,6 @@ export const layerWithOptions = (
                         providerSessionId: input.providerSessionId,
                         reason: "open_failed",
                       }),
-=======
-                  requestIdleRelease && adapter.requiresInstallationWhileRunning
-                    ? { scope: sessionScope, requestIdleRelease, closed: sessionClosed }
-                    : undefined,
-                )
-                .pipe(
-                  Effect.provideService(Scope.Scope, sessionScope),
-                  // Bound scope close after cleanup; a wedged finalizer must not hold the open lock or interrupter.
-                  Effect.onError(() =>
-                    dropReservation.pipe(
-                      Effect.andThen(
-                        prepared.issued
-                          ? clearMcpSession(input.threadId, mcpCredentialId)
-                          : Effect.void,
-                      ),
-                      Effect.ensuring(
-                        closeScopeWithin(sessionScope, {
-                          providerSessionId: input.providerSessionId,
-                          reason: "open_failed",
-                        }),
-                      ),
->>>>>>> upstream/main
                     ),
                   ),
                 ),

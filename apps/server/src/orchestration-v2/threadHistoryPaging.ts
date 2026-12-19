@@ -17,11 +17,8 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
-<<<<<<< origin/main
 import { boundedProjectionOverrides } from "../fork/chatMode/ChatProjection.ts";
-=======
 import { estimateJsonBytes, estimateSerializedBytes, jsonStringBytes } from "./LiveStreamBudget.ts";
->>>>>>> upstream/main
 
 /**
  * Every window stops at the byte budget. A window that holds a user turn also

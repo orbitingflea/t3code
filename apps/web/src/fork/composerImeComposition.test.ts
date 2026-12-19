@@ -3,7 +3,7 @@ import { EditorState } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { MARKDOWN_SOURCE_MARK } from "~/composer-rich-text";
+import { MARKDOWN_SOURCE_MARK } from "@t3tools/client-runtime/composer-editor/rich-text";
 import {
   buildMultilineReplacementTransaction,
   ComposerImeCompositionExtension,

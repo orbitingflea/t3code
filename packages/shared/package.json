@@ -814,6 +814,10 @@
       "types": "./src/turnFoldReplies.ts",
       "import": "./src/turnFoldReplies.ts"
     },
+    "./fork/cjkLinkEnd": {
+      "types": "./src/fork/cjkLinkEnd.ts",
+      "import": "./src/fork/cjkLinkEnd.ts"
+    },
     "./fork/previewDomMirror/collector": {
       "types": "./src/fork/previewDomMirror/collector.ts",
       "import": "./src/fork/previewDomMirror/collector.ts"

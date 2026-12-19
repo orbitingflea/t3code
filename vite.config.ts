@@ -293,6 +293,8 @@ export const lintIgnorePatterns = [
   "apps/mobile/uniwind-types.d.ts",
   // These re-export nitrogen output, which exists only after a native prepare.
   "apps/mobile-nitro/Modules/**/*.nitro.ts",
+  // Standalone npm package outside the pnpm workspace; checked by its own build/verify pipeline.
+  "fork/whiteboard/**",
 ];
 
 // Registered always so a disable comment for intentional English counts as used.
@@ -311,6 +313,8 @@ export const untranslatedCopy = {
     "**/{test-fixtures,*TestFixtures}.ts",
     "apps/mobile/src/features/development/**",
     "packages/client-runtime/src/rpc/**",
+    // The fork does not translate; its own UI text stays English.
+    "**/fork/**",
   ],
   rules: { "t3code/no-untranslated-copy": "error" as const },
 };
@@ -429,31 +433,7 @@ export default defineConfig({
     ],
   },
   lint: {
-<<<<<<< origin/main
-    ignorePatterns: [
-      ".repos",
-      ".repos/**",
-      "infra/task-cache/vendor/**",
-      "dist",
-      "dist-electron",
-      "node_modules",
-      "pnpm-lock.yaml",
-      "*.tsbuildinfo",
-      "**/routeTree.gen.ts",
-      "**/*.graphql.ts",
-      "packages/source-control-github/schema/**",
-      "apps/server/schema/**",
-      "apps/mobile/android/**",
-      "apps/mobile/ios/**",
-      "apps/mobile/uniwind-types.d.ts",
-      // These re-export nitrogen output, which exists only after a native prepare.
-      "apps/mobile-nitro/Modules/**/*.nitro.ts",
-      // Standalone npm package outside the pnpm workspace; checked by its own build/verify pipeline.
-      "fork/whiteboard/**",
-    ],
-=======
     ignorePatterns: lintIgnorePatterns,
->>>>>>> upstream/main
     plugins: [
       "eslint",
       "oxc",
@@ -892,31 +872,7 @@ export default defineConfig({
           ],
         },
       },
-<<<<<<< origin/main
-      // Registered always so a disable comment for intentional English counts as used.
-      // `vp run i18n:untranslated` counts what it flags.
-      {
-        files: [
-          "apps/web/src/**",
-          "apps/mobile/src/**",
-          "apps/mobile-nitro/src/**",
-          "packages/client-runtime/src/**",
-        ],
-        excludeFiles: [
-          "**/*.{test,spec,story,bench}.{ts,tsx}",
-          "**/{test,testkit,testing,fixtures}/**",
-          "**/*.test-fixtures.ts",
-          "**/{test-fixtures,*TestFixtures}.ts",
-          "apps/mobile/src/features/development/**",
-          "packages/client-runtime/src/rpc/**",
-          // The fork does not translate; its own UI text stays English.
-          "**/fork/**",
-        ],
-        rules: { "t3code/no-untranslated-copy": "error" },
-      },
-=======
       untranslatedCopy,
->>>>>>> upstream/main
       {
         // React Compiler owns memoization; upstream rules do not ban redundant useMemo/useCallback.
         files: ["apps/web/src/**/*.{ts,tsx}"],

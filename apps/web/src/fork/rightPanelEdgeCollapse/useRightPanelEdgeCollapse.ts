@@ -5,14 +5,14 @@ import { RESIZABLE_WIDTH_PROPERTY } from "~/hooks/useResizableWidth";
 import { useResizeDrag } from "~/hooks/useResizeDrag";
 import { useStableCallback } from "~/hooks/useStableCallback";
 
-import { setRightPanelClosePreview } from "./closePreview";
+import { DEFAULT_RIGHT_PANEL_CLOSE_PREVIEW_KEY, setRightPanelClosePreview } from "./closePreview";
 import { type EdgeCollapseIntent, resolveEdgeCollapseIntent } from "./edgeCollapse.logic";
 
 export interface RightPanelEdgeCollapseOptions {
   readonly inlineSize: PreviewPanelInlineSize;
   /** The row the panel shares with the chat column; falls back to the panel's parent. */
   readonly container: HTMLElement | null;
-  readonly widthStorageKey: string;
+  readonly widthStorageKey: string | undefined;
   /**
    * True for an open, inline, unmaximized panel. While false, the panel's own
    * render owns its width, and a drag it interrupts leaves that width alone.
@@ -36,7 +36,8 @@ export interface RightPanelEdgeCollapseResult {
 export function useRightPanelEdgeCollapse(
   options: RightPanelEdgeCollapseOptions,
 ): RightPanelEdgeCollapseResult {
-  const { inlineSize, enabled, widthStorageKey } = options;
+  const { inlineSize, enabled } = options;
+  const widthStorageKey = options.widthStorageKey ?? DEFAULT_RIGHT_PANEL_CLOSE_PREVIEW_KEY;
   const [surfaceHidden, setSurfaceHidden] = useState(false);
   const readLive = useStableCallback(() => options);
   // The width key a drag started under; the drag ends if the panel switches keys.

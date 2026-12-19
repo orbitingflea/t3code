@@ -14421,11 +14421,6 @@
       }
     ]
   ],
-<<<<<<< origin/main
-  "4f2eea92d1368cf3": "Editado",
-  "558519899337eba9": "Thread clássico",
-  "83cbb60cf92de992": "Clássico"
-=======
   "5743338afcf5b9ca": "Peça a um agente no T3 Code para criar um widget",
   "16c8e9fab922a117": "Este widget foi excluído",
   "78ec8705c8d14b46": "Atualizado {time}",
@@ -14535,6 +14530,8 @@
   "1200e62a6d540c14": [["hop"], " · Não verificado"],
   "35191466396e93e0": ["+", ["percent"], "% agora"],
   "eb1790e015a8b351": ["+", ["percent"], "% Renova em instantes"],
-  "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]]
->>>>>>> upstream/main
+  "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]],
+  "4f2eea92d1368cf3": "Editado",
+  "558519899337eba9": "Thread clássico",
+  "83cbb60cf92de992": "Clássico"
 }

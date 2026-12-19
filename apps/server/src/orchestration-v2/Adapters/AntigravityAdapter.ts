@@ -364,7 +364,6 @@ export function makeAntigravityAcpAdapterFlavor(
             );
           });
         },
-<<<<<<< origin/main
         ...(launchHookSession === undefined
           ? {}
           : {
@@ -373,17 +372,6 @@ export function makeAntigravityAcpAdapterFlavor(
                   .setConfigOption("model", model, { resendCurrentValue: true })
                   .pipe(Effect.asVoid),
             }),
-        start: () =>
-          runtime.start().pipe(
-            Effect.tap(
-              (started) =>
-                options.onSessionStarted?.(started, input.cwd, {
-                  resumed:
-                    input.resumeSessionId !== undefined &&
-                    started.sessionId === input.resumeSessionId,
-                }) ?? Effect.void,
-            ),
-=======
         start: Effect.fn("AntigravityAdapter.start")(
           function* () {
             const { resumeSessionId } = input;
@@ -415,7 +403,6 @@ export function makeAntigravityAcpAdapterFlavor(
                   input.resumeSessionId !== undefined &&
                   started.sessionId === input.resumeSessionId,
               }) ?? Effect.void,
->>>>>>> upstream/main
           ),
         ),
       } satisfies typeof runtime;

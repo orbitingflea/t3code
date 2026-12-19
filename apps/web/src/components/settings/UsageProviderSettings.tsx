@@ -48,11 +48,7 @@ export function UsageProviderSettings({
         {...searchableSetting("usage-providers")}
         headerAction={
           !readOnly ? (
-<<<<<<< origin/main
-            <div className="flex flex-wrap gap-2">
-=======
             <div className="flex flex-wrap justify-end gap-2">
->>>>>>> upstream/main
               <Button size="xs" variant="outline" onClick={() => setAdding("cliproxy")}>
                 <PlusIcon className="size-3" aria-hidden />
                 <T>Add hub</T>

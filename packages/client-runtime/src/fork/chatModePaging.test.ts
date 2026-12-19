@@ -40,7 +40,7 @@ import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import * as ThreadHistoryController from "../state/threadHistoryController.ts";
 import * as ThreadSnapshotLoader from "../state/threadSnapshotHttp.ts";
-import { makeEnvironmentThreadState } from "../state/threads.ts";
+import { makeEnvironmentThreadState } from "../state/environmentThreads.ts";
 
 const ENV_ID = EnvironmentId.make("env:chat-paging");
 const THREAD_ID = ThreadId.make("thread:chat-paging");

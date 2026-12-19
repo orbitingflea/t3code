@@ -73,11 +73,13 @@ import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
 import {
-  CODEX_DEFAULT_INSTANCE_ID,
-  CodexProviderCapabilities,
   makeCodexAdapter,
   makeCodexAppServerSpawnCommand,
 } from "../../orchestration-v2/Adapters/CodexAdapter.ts";
+import {
+  CODEX_DEFAULT_INSTANCE_ID,
+  CodexProviderCapabilities,
+} from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import { makeAntigravityAcpAdapterFlavor } from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
 import * as CommandOutputHub from "../../orchestration-v2/CommandOutputHub.ts";
 import * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
@@ -2596,6 +2598,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
           NodeCrypto.layer,
           IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
           McpProviderSessions.layer,
+          ServerSettings.layerTest(),
         ),
       ),
     ),

@@ -21,11 +21,8 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
-<<<<<<< origin/main
   isChatThread,
-=======
   idleCompactionOf,
->>>>>>> upstream/main
   isCompactionCommandMessage,
   isDelegatedAppThread,
   isDeliveredProviderTurn,
@@ -2136,13 +2133,8 @@ export const layer: Layer.Layer<
                       !legacyRecoveredRunIds.has(item.runId) &&
                       !rolledBackRunIds.has(item.runId)));
                 if (item.runId === run.id || (!acceptedNatively && !deliveredItemIds.has(item.id)))
-<<<<<<< origin/main
-                  return sum;
-                const historical = chatHistoricalMessage(item, projection.thread.id, chatThread);
-=======
                   return 0;
-                const historical = historicalMessage(item);
->>>>>>> upstream/main
+                const historical = chatHistoricalMessage(item, projection.thread.id, chatThread);
                 const nativeAttachments =
                   item.type === "user_message" && acceptedNatively
                     ? attachmentTokenAllowance(item.attachments)
@@ -3291,7 +3283,6 @@ export const layer: Layer.Layer<
               : activeSideChatHandoff.summaryText;
           // Record inline handoffs before startTurn so an immediate dropped terminal can restore them.
           inlineDeliveredHandoffs = [
-<<<<<<< origin/main
             ...delivery.inlineHandoffs
               .filter(tracking.targetsSession)
               .map((handoff) =>
@@ -3299,15 +3290,7 @@ export const layer: Layer.Layer<
                   ? { ...handoff, status: "superseded" as const }
                   : handoff,
               ),
-            ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
-=======
-            ...delivery.inlineHandoffs.map((handoff) =>
-              retryHandoffIds.has(handoff.id)
-                ? { ...handoff, status: "superseded" as const }
-                : handoff,
-            ),
             ...(pendingSideChatHandoff === undefined ? [] : [pendingSideChatHandoff]),
->>>>>>> upstream/main
           ];
           const context = [delivery.context, sideChatContext, turnContext]
             .filter((part) => part !== "")

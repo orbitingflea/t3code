@@ -1468,16 +1468,10 @@ function timelineItem(input: {
   readonly omitArgs?: boolean;
   readonly messagesByThreadId: ReadonlyMap<ThreadId, OrchestrationV2ThreadProjection["messages"]>;
 }): OrchestratorMcpThreadTimelineItem {
-<<<<<<< origin/main
+  const { item } = input.row;
   const view = input.view ?? "messages";
   const itemText =
-    view === "trace"
-      ? formatTraceTurnItemText(input.row.item, turnItemText)
-      : turnItemText(input.row.item);
-=======
-  const { item } = input.row;
-  const itemText = turnItemText(item);
->>>>>>> upstream/main
+    view === "trace" ? formatTraceTurnItemText(item, turnItemText) : turnItemText(item);
   const text = itemText === null ? null : withoutWebhookUrlToken(itemText);
   const offset = textPageStart(text, input.textOffset ?? 0);
   const end = textPageEnd(text, offset, input.maxChars);
@@ -1494,17 +1488,14 @@ function timelineItem(input: {
       : input.messagesByThreadId
           .get(input.row.sourceThreadId)
           ?.find((candidate) => candidate.id === messageId);
-<<<<<<< origin/main
-  const meta = sessionViewItemMetadata(input.row.item, message, view);
+  const meta = sessionViewItemMetadata(item, message, view);
   const { args, ...restMeta } = meta;
-=======
   const activity = input.row.item;
   const description =
     offset === 0 && activity.type === "command_execution" && activity.description !== undefined
       ? withoutWebhookUrlToken(activity.description)
       : undefined;
   const descriptionEnd = textPageEnd(description ?? null, 0, input.maxChars);
->>>>>>> upstream/main
   return {
     position: input.row.position,
     visibility: input.row.visibility,

@@ -549,7 +549,7 @@ export function makeRunStopSelector() {
 
 /** @public */
 export function makeQueuedCountSelector() {
-  let previous: Pick<OrchestrationV2ThreadProjection, "runs" | "messages"> | null = null;
+  let previous: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages"> | null = null;
   let count = 0;
   return (state: EnvironmentThreadState): number => {
     const projection = Option.getOrNull(state.data);
@@ -558,15 +558,20 @@ export function makeQueuedCountSelector() {
       count = 0;
     } else if (
       previous === null ||
+      isChatThread(projection.thread) !== isChatThread(previous.thread) ||
       projection.runs !== previous.runs ||
       (projection.messages !== previous.messages &&
         !isNonWorkflowMessageReplacement(previous.messages, projection.messages, null))
     ) {
-      const { runs, messages } = projection;
-      previous = { runs, messages };
+      const { thread, runs, messages } = projection;
+      previous = { thread, runs, messages };
       count = getUserQueuedThreadRuns(previous).length;
     } else if (projection.messages !== previous.messages) {
-      previous = { runs: projection.runs, messages: projection.messages };
+      previous = {
+        thread: projection.thread,
+        runs: projection.runs,
+        messages: projection.messages,
+      };
     }
     return count;
   };
@@ -872,80 +877,6 @@ export function createEnvironmentThreadDetailAtoms<E>(
       select(get(threadStateValueAtomFamily(key)), get(quietThreadAtomFamily(key))),
     ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-queue:${key}`));
   });
-<<<<<<< origin/main
-  const runStopAtomFamily = Atom.family((key: string) => {
-    let previous: Pick<ThreadStructure, "runs" | "turnItems"> | null = null;
-    let stop: RunStopPresentation | null = null;
-    return Atom.make((get) => {
-      const projection = get(quietThreadAtomFamily(key))?.projection ?? null;
-      if (projection === null) {
-        previous = null;
-        stop = null;
-      } else if (
-        projection.runs !== previous?.runs ||
-        projection.turnItems !== previous?.turnItems
-      ) {
-        const { runs, turnItems } = projection;
-        previous = { runs, turnItems };
-        const next = presentRunStop(previous);
-        if (
-          next?.state !== stop?.state ||
-          next?.runId !== stop?.runId ||
-          next?.requestedAt !== stop?.requestedAt ||
-          next?.background !== stop?.background
-        )
-          stop = next;
-      }
-      return stop;
-    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-run-stop:${key}`));
-  });
-  const queuedCountAtomFamily = Atom.family((key: string) => {
-    let previous: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages"> | null =
-      null;
-    let count = 0;
-    return Atom.make((get) => {
-      const projection = Option.getOrNull(get(threadStateValueAtomFamily(key)).data);
-      if (projection === null) {
-        previous = null;
-        count = 0;
-      } else if (
-        previous === null ||
-        isChatThread(projection.thread) !== isChatThread(previous.thread) ||
-        projection.runs !== previous.runs ||
-        (projection.messages !== previous.messages &&
-          !isNonWorkflowMessageReplacement(previous.messages, projection.messages, null))
-      ) {
-        const { thread, runs, messages } = projection;
-        previous = { thread, runs, messages };
-        count = getUserQueuedThreadRuns(previous).length;
-      } else if (projection.messages !== previous.messages) {
-        previous = {
-          thread: projection.thread,
-          runs: projection.runs,
-          messages: projection.messages,
-        };
-      }
-      return count;
-    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-queue-count:${key}`));
-  });
-
-  const subagentsSourceAtomFamily = Atom.family((key: string) => {
-    let previous: Pick<OrchestrationV2ThreadProjection, "runs" | "subagents"> | null = null;
-    return Atom.make((get) => {
-      const projection = Option.getOrNull(get(threadStateValueAtomFamily(key)).data);
-      if (projection === null) {
-        previous = null;
-      } else if (
-        projection.runs !== previous?.runs ||
-        projection.subagents !== previous?.subagents
-      ) {
-        previous = { runs: projection.runs, subagents: projection.subagents };
-      }
-      return previous;
-    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-subagents-source:${key}`));
-  });
-
-=======
   // Read from the structure, which holds through streamed text.
   const structureFamily = <A>(
     label: string,
@@ -967,7 +898,6 @@ export function createEnvironmentThreadDetailAtoms<E>(
     "environment-thread-subagents-source",
     makeSubagentsSourceSelector,
   );
->>>>>>> upstream/main
   const turnSubagentsAtomFamily = Atom.family((key: string) => {
     const select = makeTurnSubagentsSelector();
     return Atom.make((get) => select(get(subagentsSourceAtomFamily(key)))).pipe(

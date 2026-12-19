@@ -1216,22 +1216,12 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
       // Complete fallback reads before success headers; stream errors arrive too late for a 500.
       const bytes = yield* fileSystem.readFile(filePath);
       const info = yield* fileSystem.stat(filePath);
-<<<<<<< origin/main
-      return HttpServerResponse.uint8Array(bytes, {
-        headers: {
-          "Cache-Control": cacheControl,
-          ...frameHeaders,
-          ...validators({ ...info, size: ByteSize.bytes(bytes.byteLength) }),
-        },
-        contentType,
-      });
-=======
       const fallbackValidators = validators({ ...info, size: ByteSize.bytes(bytes.byteLength) });
       return cacheEncodings(
         HttpServerResponse.uint8Array(bytes, {
           headers: {
             "Cache-Control": cacheControl,
-            ...(isHtml ? SPA_FRAME_HEADERS : {}),
+            ...frameHeaders,
             ...fallbackValidators,
           },
           contentType,
@@ -1240,7 +1230,6 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
         bytes.byteLength,
         Effect.succeed(bytes),
       );
->>>>>>> upstream/main
     }
     // The request scope closes the handle for GET, HEAD, 304, errors, and cancellation.
     // HEAD still passes through compression, which selects headers without reading the stream.

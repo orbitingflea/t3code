@@ -1324,14 +1324,10 @@ function groupAdjacentActivities(
       entry.activity.workEntry.questionAnswer !== undefined ||
       entry.activity.projectedItem.item.type === "compaction" ||
       entry.activity.projectedItem.item.type === "handoff" ||
-<<<<<<< origin/main
-      entry.activity.projectedItem.item.type === "notification" ||
-      entry.activity.projectedItem.item.type === "error";
-=======
       (entry.activity.projectedItem.item.type === "notification" &&
         (entry.activity.attemptId !== activeAttemptId ||
-          !isCommandCompletion(entry.activity.projectedItem.item)));
->>>>>>> upstream/main
+          !isCommandCompletion(entry.activity.projectedItem.item))) ||
+      entry.activity.projectedItem.item.type === "error";
     if (
       isStandaloneActivity ||
       entry.activity.prominent ||

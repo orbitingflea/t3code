@@ -660,22 +660,11 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
       const selected = selectHistory({
         messages: input.items.flatMap((item) => {
           if ("skipped" in item) return [];
-<<<<<<< origin/main
           const message = chatHistoricalMessage(
-            limitCommandOutput(withReplySources(item)),
+            limitCommandOutput(withContextSources(item)),
             input.threadId,
             input.chatMode,
           );
-          return message === null
-            ? []
-            : [
-                {
-                  ...message,
-                  ...(item.runId === null ? {} : { runStatus: runStatuses.get(item.runId) }),
-                },
-              ];
-=======
-          const message = historicalMessage(limitCommandOutput(withContextSources(item)));
           if (message === null) return [];
           const run = item.runId === null ? undefined : runsById.get(item.runId);
           if (!run) return [message];
@@ -690,7 +679,6 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
               ...(usageLimitResume ? { usageLimitResume: true } : {}),
             },
           ];
->>>>>>> upstream/main
         }),
         coverage,
         budget: historyBudget,

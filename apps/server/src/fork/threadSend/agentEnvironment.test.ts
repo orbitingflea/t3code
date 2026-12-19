@@ -29,8 +29,10 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../config.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import * as ClaudeAdapter from "../../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as CodexAdapter from "../../orchestration-v2/Adapters/CodexAdapter.ts";
+import * as CodexAdapterSupport from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
 
 const layerNoopEventLoggers = Layer.succeed(
@@ -158,7 +160,7 @@ describe("uniform agent environment hygiene", () => {
       Effect.scoped(
         Effect.gen(function* () {
           assert.isTrue(
-            CodexAdapter.CodexProviderCapabilities.sessions
+            CodexAdapterSupport.CodexProviderCapabilities.sessions
               .supportsMultipleProviderThreadsPerSession,
           );
           const serverConfig = yield* ServerConfig.ServerConfig;
@@ -194,7 +196,7 @@ describe("uniform agent environment hygiene", () => {
             ];
           for (const resolveRuntime of resolveRuntimes) {
             const adapter = yield* CodexAdapter.makeCodexAdapter({
-              instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
+              instanceId: CodexAdapterSupport.CODEX_DEFAULT_INSTANCE_ID,
               settings: defaultCodexSettings,
               environment: { BASE_CODEX_VAR: "1" },
               ...(resolveRuntime === undefined ? {} : { resolveRuntime }),
@@ -215,7 +217,7 @@ describe("uniform agent environment hygiene", () => {
               threadId: ThreadId.make("thread-codex-base-dir"),
               providerSessionId: ProviderSessionId.make("session-codex-base-dir"),
               modelSelection: {
-                instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
+                instanceId: CodexAdapterSupport.CODEX_DEFAULT_INSTANCE_ID,
                 model: "gpt-5.4",
               },
               runtimePolicy,
@@ -232,6 +234,7 @@ describe("uniform agent environment hygiene", () => {
         Effect.provide(
           Layer.mergeAll(
             ServerConfig.layerTest(process.cwd(), { prefix: "t3-codex-base-dir-" }),
+            ServerSettings.layerTest(),
             IdAllocator.layer,
             McpProviderSessions.layer,
             layerNoopEventLoggers,

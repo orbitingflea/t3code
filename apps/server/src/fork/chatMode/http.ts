@@ -852,139 +852,141 @@ const createThreadRoute = Layer.unwrap(
   ),
 );
 
-const sendMessageRoute = HttpRouter.add(
-  "POST",
-  CHAT_THREAD_MESSAGES_PATH,
-  catchChatHttpErrors(
-    Effect.gen(function* () {
-      const session = yield* authenticateChatRequest(AuthOrchestrationOperateScope);
-      const params = yield* HttpRouter.params;
-      const rawThreadId = params.threadId?.trim() ?? "";
-      if (rawThreadId.length === 0) {
-        return yield* failEnvironmentNotFound("thread_not_found");
-      }
-      const threadId = ThreadId.make(rawThreadId);
-      const rawBody = yield* readJsonBody();
-      const body = yield* decodeSendChatMessageBody(rawBody).pipe(
-        Effect.tapError((cause) =>
-          Effect.logDebug("Rejected invalid send chat message payload", { cause }),
-        ),
-        Effect.mapError(
-          () =>
-            new ChatHttpBadRequestError({
-              code: "invalid_request",
-              message: "Invalid send chat message payload.",
-            }),
-        ),
-      );
+const sendMessageRoute = Layer.unwrap(
+  Effect.map(ThreadMessageIntake.makeAttachmentSender, (sendWithAttachments) =>
+    HttpRouter.add(
+      "POST",
+      CHAT_THREAD_MESSAGES_PATH,
+      catchChatHttpErrors(
+        Effect.gen(function* () {
+          const session = yield* authenticateChatRequest(AuthOrchestrationOperateScope);
+          const params = yield* HttpRouter.params;
+          const rawThreadId = params.threadId?.trim() ?? "";
+          if (rawThreadId.length === 0) {
+            return yield* failEnvironmentNotFound("thread_not_found");
+          }
+          const threadId = ThreadId.make(rawThreadId);
+          const rawBody = yield* readJsonBody();
+          const body = yield* decodeSendChatMessageBody(rawBody).pipe(
+            Effect.tapError((cause) =>
+              Effect.logDebug("Rejected invalid send chat message payload", { cause }),
+            ),
+            Effect.mapError(
+              () =>
+                new ChatHttpBadRequestError({
+                  code: "invalid_request",
+                  message: "Invalid send chat message payload.",
+                }),
+            ),
+          );
 
-      const attachments = body.attachments ?? [];
-      if (body.text.trim().length === 0 && attachments.length === 0) {
-        return yield* badRequest("Message text or at least one attachment is required.");
-      }
+          const attachments = body.attachments ?? [];
+          if (body.text.trim().length === 0 && attachments.length === 0) {
+            return yield* badRequest("Message text or at least one attachment is required.");
+          }
 
-      const threads = yield* ThreadManagement.ThreadManagementService;
-      const shell = yield* threads
-        .getThreadShell(threadId)
-        .pipe(Effect.catch((cause) => failEnvironmentInternal("internal_error", cause)));
-      if (
-        shell === null ||
-        shell.deletedAt !== null ||
-        !isChatThread(shell) ||
-        (body.projectId !== undefined && shell.projectId !== body.projectId)
-      ) {
-        return yield* failEnvironmentNotFound("thread_not_found");
-      }
-      if (shell.archivedAt !== null) {
-        return yield* badRequest("Archived threads cannot receive messages.");
-      }
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const shell = yield* threads
+            .getThreadShell(threadId)
+            .pipe(Effect.catch((cause) => failEnvironmentInternal("internal_error", cause)));
+          if (
+            shell === null ||
+            shell.deletedAt !== null ||
+            !isChatThread(shell) ||
+            (body.projectId !== undefined && shell.projectId !== body.projectId)
+          ) {
+            return yield* failEnvironmentNotFound("thread_not_found");
+          }
+          if (shell.archivedAt !== null) {
+            return yield* badRequest("Archived threads cannot receive messages.");
+          }
 
-      const threadSegment = toSafeThreadAttachmentSegment(shell.id);
-      for (const attachment of attachments) {
-        if (AttachmentClaims.attachmentIsPendingUpload(attachment)) continue;
-        const segment = parseThreadSegmentFromAttachmentId(attachment.id);
-        if (segment === null || threadSegment === null || segment !== threadSegment) {
-          return yield* badRequest("Attachments must be pending uploads or owned by this thread.");
-        }
-      }
-
-      if (
-        isProviderSignOutPrompt({ text: body.text, attachments }) &&
-        !session.scopes.includes(AuthProvidersManageScope)
-      ) {
-        return yield* failEnvironmentScopeRequired(AuthProvidersManageScope);
-      }
-
-      const commandId =
-        body.requestId === undefined
-          ? yield* randomCommandId("chat-http:send")
-          : yield* deterministicCommandId("chat-http:send", [
-              session.sessionId,
-              shell.id,
-              body.requestId,
-            ]);
-      const messageId = MessageId.make(commandId);
-      const authorContext = buildExternalAuthorContext(body.author);
-      const hasReceipt =
-        body.requestId === undefined ? false : yield* threads.hasReceipt(commandId);
-      const sendInput: ThreadManagement.ThreadManagementSendInput = {
-        projectId: shell.projectId,
-        commandId,
-        threadId: shell.id,
-        messageId,
-        text: body.text,
-        ...(authorContext === undefined ? {} : { context: authorContext }),
-        attachments,
-        mode: "auto",
-        createdBy: "user",
-        creationSource: "mcp",
-      };
-
-      const result = yield* (
-        hasReceipt ? threads.sendToThread(sendInput) : ThreadMessageIntake.sendToThread(sendInput)
-      ).pipe(
-        Effect.catch(
-          (
-            error,
-          ): Effect.Effect<
-            never,
-            | ChatHttpBadRequestError
-            | ChatHttpConflictError
-            | EnvironmentResourceNotFoundError
-            | EnvironmentInternalError
-          > => {
-            if (error._tag === "OrchestratorWorkerHistoryPrunedError") {
-              return workerHistoryPruned(error.message);
+          const threadSegment = toSafeThreadAttachmentSegment(shell.id);
+          for (const attachment of attachments) {
+            if (AttachmentClaims.attachmentIsPendingUpload(attachment)) continue;
+            const segment = parseThreadSegmentFromAttachmentId(attachment.id);
+            if (segment === null || threadSegment === null || segment !== threadSegment) {
+              return yield* badRequest(
+                "Attachments must be pending uploads or owned by this thread.",
+              );
             }
-            if (
-              error._tag === "AttachmentClaimError" ||
-              error._tag === "ThreadManagementThreadArchivedError" ||
-              error._tag === "ThreadManagementProviderInstanceDisabledError" ||
-              error._tag === "ThreadManagementRunOutputRejectedError" ||
-              error._tag === "OrchestratorCommandRejectedError" ||
-              error._tag === "OrchestratorCommandPreviouslyRejectedError" ||
-              error._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
-              error._tag === "OrchestratorProviderSelectionBusyError"
-            ) {
-              return badRequest(error.message);
-            }
-            if (error._tag === "ThreadManagementThreadNotFoundError") {
-              return failEnvironmentNotFound("thread_not_found");
-            }
-            return failEnvironmentInternal("internal_error", error);
-          },
-        ),
-      );
+          }
 
-      return HttpServerResponse.jsonUnsafe(
-        {
-          threadId: shell.id,
-          messageId: result.message.id,
-          runId: result.run.id,
-        },
-        { status: 200, headers: NO_STORE },
-      );
-    }),
+          if (
+            isProviderSignOutPrompt({ text: body.text, attachments }) &&
+            !session.scopes.includes(AuthProvidersManageScope)
+          ) {
+            return yield* failEnvironmentScopeRequired(AuthProvidersManageScope);
+          }
+
+          const commandId =
+            body.requestId === undefined
+              ? yield* randomCommandId("chat-http:send")
+              : yield* deterministicCommandId("chat-http:send", [
+                  session.sessionId,
+                  shell.id,
+                  body.requestId,
+                ]);
+          const messageId = MessageId.make(commandId);
+          const authorContext = buildExternalAuthorContext(body.author);
+          const result = yield* sendWithAttachments({
+            projectId: shell.projectId,
+            commandId,
+            threadId: shell.id,
+            messageId,
+            text: body.text,
+            ...(authorContext === undefined ? {} : { context: authorContext }),
+            attachments,
+            mode: "auto",
+            createdBy: "user",
+            creationSource: "mcp",
+            retryable: body.requestId !== undefined,
+          }).pipe(
+            Effect.catch(
+              (
+                error,
+              ): Effect.Effect<
+                never,
+                | ChatHttpBadRequestError
+                | ChatHttpConflictError
+                | EnvironmentResourceNotFoundError
+                | EnvironmentInternalError
+              > => {
+                if (error._tag === "OrchestratorWorkerHistoryPrunedError") {
+                  return workerHistoryPruned(error.message);
+                }
+                if (
+                  error._tag === "AttachmentClaimError" ||
+                  error._tag === "AttachmentSendConflictError" ||
+                  error._tag === "ThreadManagementThreadArchivedError" ||
+                  error._tag === "ThreadManagementProviderInstanceDisabledError" ||
+                  error._tag === "ThreadManagementRunOutputRejectedError" ||
+                  error._tag === "OrchestratorCommandRejectedError" ||
+                  error._tag === "OrchestratorCommandPreviouslyRejectedError" ||
+                  error._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
+                  error._tag === "OrchestratorProviderSelectionBusyError"
+                ) {
+                  return badRequest(error.message);
+                }
+                if (error._tag === "ThreadManagementThreadNotFoundError") {
+                  return failEnvironmentNotFound("thread_not_found");
+                }
+                return failEnvironmentInternal("internal_error", error);
+              },
+            ),
+          );
+
+          return HttpServerResponse.jsonUnsafe(
+            {
+              threadId: shell.id,
+              messageId: "message" in result ? result.message.id : messageId,
+              runId: result.run.id,
+            },
+            { status: 200, headers: NO_STORE },
+          );
+        }),
+      ),
+    ),
   ),
 );
 

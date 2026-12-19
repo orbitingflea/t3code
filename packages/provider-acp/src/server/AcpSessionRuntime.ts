@@ -39,11 +39,9 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
-<<<<<<< origin/main
 import { makeAcpGracefulShutdownController } from "./fork/acpGracefulShutdown.ts";
 import { resolveAcpResumeMethod } from "./fork/acpResumeCapabilities.ts";
 import { makeAcpRuntimeContainment } from "./fork/acpRuntimeContainment.ts";
-=======
 import {
   AcpProcessGroupTerminationError,
   makePosixProcessTreeController,
@@ -58,7 +56,6 @@ export {
   type AcpPosixProcessIdentity,
   type AcpPosixProcessTreeController,
 };
->>>>>>> upstream/main
 import { appendAcpStderrTail, sanitizeAcpStderrExcerpt } from "./stderr.ts";
 import {
   collectSessionConfigOptionValues,

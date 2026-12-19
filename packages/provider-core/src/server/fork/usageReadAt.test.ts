@@ -58,20 +58,37 @@ describe("a runtime update to limits read from a usage source", () => {
 
 describe("resolveUsageLimitsAfterProbe with a usage source's reading time", () => {
   const probedAt = "2026-09-03T10:00:00.000Z";
-  const probed = {
-    checkedAt: "2026-09-03T12:00:01.000Z",
-    windows: [
-      { ...session, readAt: probedAt },
-      { ...weekly, readAt: probedAt },
-    ],
-  };
+  const probedWindows = [
+    { ...session, readAt: probedAt },
+    { ...weekly, readAt: probedAt },
+  ];
 
-  it("keeps the reading time of published windows no runtime update replaced", () => {
+  it("refreshes untouched windows when a probe newer than the source finishes during a runtime tick", () => {
     const published = applyUsageLimitsUpdate({
       previous: fromSource,
       update: { windows: [runtimeSession] },
       checkedAt: runtimeAt,
     });
+    const probed = {
+      checkedAt: "2026-09-03T12:00:01.000Z",
+      windows: probedWindows,
+    };
+    expect(resolveUsageLimitsAfterProbe({ published, probed })).toEqual({
+      checkedAt: runtimeAt,
+      windows: [runtimeSession, { ...weekly, readAt: probedAt }],
+    });
+  });
+
+  it("keeps the reading time of published windows when an older probe finishes late", () => {
+    const published = applyUsageLimitsUpdate({
+      previous: fromSource,
+      update: { windows: [runtimeSession] },
+      checkedAt: runtimeAt,
+    });
+    const probed = {
+      checkedAt: "2026-09-03T11:59:59.000Z",
+      windows: probedWindows,
+    };
     expect(resolveUsageLimitsAfterProbe({ published, probed })).toEqual({
       checkedAt: runtimeAt,
       windows: [runtimeSession, { ...weekly, readAt }],

@@ -684,7 +684,10 @@ export const withCodexAppServerClient = Effect.fn("withCodexAppServerClient")(fu
   readonly environment?: NodeJS.ProcessEnv | undefined;
 }) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-<<<<<<< origin/main
+  const CodexClient = yield* Effect.tryPromise({
+    try: () => import("effect-codex-app-server/client"),
+    catch: (cause) => new CodexErrors.CodexAppServerSpawnError({ cause }),
+  });
   const launchHookSession = yield* LaunchHookSessionContext;
   const environment =
     launchHookSession !== undefined
@@ -706,17 +709,6 @@ export const withCodexAppServerClient = Effect.fn("withCodexAppServerClient")(fu
           ),
         }
       : input,
-=======
-  const CodexClient = yield* Effect.tryPromise({
-    try: () => import("effect-codex-app-server/client"),
-    catch: (cause) => new CodexErrors.CodexAppServerSpawnError({ cause }),
-  });
-  const environment = yield* codexProcessEnvironment(input);
-  const spawnCommand = yield* resolveSpawnCommand(
-    input.binaryPath,
-    yield* resolveCodexAppServerArgs(input),
-    { env: environment, extendEnv: true },
->>>>>>> upstream/main
   );
   const spawnCommand = yield* resolveSpawnCommand(input.binaryPath, appServerArgs, {
     env: environment,

@@ -27,7 +27,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
@@ -39,6 +39,7 @@ import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.t
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import * as AgentSourceControlEnvironment from "../../sourceControl/AgentSourceControlEnvironment.ts";
 import * as WorkspaceFolders from "../../workspace/WorkspaceFolders.ts";
 import { chatUserMessageReceiptId } from "./ChatReplyReceipt.ts";
 
@@ -953,6 +954,7 @@ it.effect("sets chatMode on RuntimePolicyV2 only for t3:chat threads", () =>
             Layer.mock(WorkspaceFolders.WorkspaceFolders)({
               forThread: () => Effect.succeed({ folders: [], extraRoots: [] }),
             }),
+            AgentSourceControlEnvironment.layerNone,
           ),
         ),
       ),

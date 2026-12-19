@@ -485,14 +485,11 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
     return {
       ...limited,
-<<<<<<< origin/main
       capabilities: yield* limitBashAccess(limited),
-=======
       questionCursor:
         limited.client?.linked === true
           ? request.headers[McpInvocationContext.QUESTION_CURSOR_HEADER]
           : undefined,
->>>>>>> upstream/main
       linkedEnvironments: linksDisabled === undefined,
       agentFeedback,
       workflows,

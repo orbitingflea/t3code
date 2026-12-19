@@ -41,9 +41,9 @@ vi.mock("../../vcs/worktreeCheckoutCache.ts", async (importOriginal) => {
           : {
               ...cache,
               clear: record("clear", input.cacheDir).pipe(E.andThen(cache.clear)),
-              schedule: (worktreePath: string, generation: number) =>
+              schedule: (worktreePath: string, generation: number, checkoutWorkers: string) =>
                 record("schedule", input.cacheDir).pipe(
-                  E.andThen(cache.schedule(worktreePath, generation)),
+                  E.andThen(cache.schedule(worktreePath, generation, checkoutWorkers)),
                 ),
             },
       ),
@@ -290,14 +290,14 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("worktree check
 
       // Settings that keep the cache leave its builds running before the next probe.
       yield* fixture.sites.apply(location);
-      yield* lease.schedule(location, yield* lease.currentGeneration);
+      yield* lease.schedule(location, yield* lease.currentGeneration, "0");
       assert.deepEqual(scheduled(), [fixture.cacheDir(location)]);
 
       yield* fixture.sites.apply(location, false);
       assert.isUndefined(yield* fixture.sites.select(location));
       assert.deepEqual(cleared(), [fixture.cacheDir(location)]);
       // A creation that read the generation after the clear must not refill the cache.
-      yield* lease.schedule(location, yield* lease.currentGeneration);
+      yield* lease.schedule(location, yield* lease.currentGeneration, "0");
       assert.deepEqual(scheduled(), [fixture.cacheDir(location)]);
 
       yield* fixture.sites.apply(location);
@@ -408,7 +408,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("worktree check
         yield* fixture.sites.apply("");
         const lease = yield* fixture.sites.select("");
         assert.isDefined(lease);
-        yield* lease.schedule(fixture.config.worktreesDir, yield* lease.currentGeneration);
+        yield* lease.schedule(fixture.config.worktreesDir, yield* lease.currentGeneration, "0");
         assert.deepEqual(scheduled(), [winner]);
         assert.deepEqual(cleared(), [loser]);
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
@@ -430,7 +430,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("worktree check
       const lease = yield* fixture.sites.select(first);
       assert.isDefined(lease);
       assert.strictEqual(yield* fixture.sites.select(second), lease);
-      yield* lease.schedule(first, yield* lease.currentGeneration);
+      yield* lease.schedule(first, yield* lease.currentGeneration, "0");
       assert.deepEqual(scheduled(), [legacy]);
 
       yield* fixture.sites.apply(second);
@@ -492,7 +492,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("worktree check
       yield* fixture.sites.apply("");
       const lease = yield* fixture.sites.select("");
       assert.isDefined(lease);
-      yield* lease.schedule(fixture.config.worktreesDir, yield* lease.currentGeneration);
+      yield* lease.schedule(fixture.config.worktreesDir, yield* lease.currentGeneration, "0");
       yield* fixture.sites.apply("", false);
       assert.deepEqual(callsOf("make"), [inRoot]);
       assert.deepEqual(scheduled(), [inRoot]);
@@ -715,7 +715,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("worktree check
       assert.isDefined(moved);
       assert.notStrictEqual(moved, left);
       assert.deepEqual(cleared(), [fixture.cacheDir(first)]);
-      yield* left.schedule(first, yield* left.currentGeneration);
+      yield* left.schedule(first, yield* left.currentGeneration, "0");
       assert.deepEqual(scheduled(), []);
 
       yield* fixture.sites.apply(link, false);

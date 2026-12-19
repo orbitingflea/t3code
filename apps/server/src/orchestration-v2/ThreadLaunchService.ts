@@ -1691,14 +1691,11 @@ const make = Effect.gen(function* () {
               interactionMode: input.interactionMode,
               branch: initialBranch,
               worktreePath: initialWorktreePath,
-<<<<<<< origin/main
               ...(input.chat === undefined ? {} : { chat: input.chat }),
               ...(input.hidden === undefined ? {} : { hidden: input.hidden }),
-=======
               ...(input.reviewPullRequest === undefined
                 ? {}
                 : { reviewPullRequest: input.reviewPullRequest }),
->>>>>>> upstream/main
               ...(input.toolOverrides === undefined ? {} : { toolOverrides: input.toolOverrides }),
               ...(input.group === undefined ? {} : { group: input.group }),
               ...(input.importedNativeThread === undefined

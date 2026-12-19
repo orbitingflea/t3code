@@ -8,14 +8,17 @@ import { cdp, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { act, render } from "../../test/render";
 
-import { buildDocJson, serializeEditorDoc } from "~/composer-rich-text-doc";
+import {
+  buildDocJson,
+  serializeEditorDoc,
+} from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 import {
   ComposerPromptEditorTiptap as ComposerPromptEditor,
   type ComposerPromptEditorHandle,
   type ComposerPromptEditorProps,
 } from "../components/ComposerPromptEditorTiptap";
 
-vi.mock(import("~/composer-rich-text-doc"), async (original) => {
+vi.mock(import("@t3tools/client-runtime/composer-editor/rich-text-doc"), async (original) => {
   const mod = await original();
   return {
     ...mod,

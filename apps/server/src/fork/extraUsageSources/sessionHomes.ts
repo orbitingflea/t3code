@@ -81,15 +81,35 @@ async function forEachSessionHome<A>(
 // cache retains for any file below a scanned directory.
 const sessionHomeLister =
   (...subdirectories: ReadonlyArray<ReadonlyArray<string>>): TranscriptLister =>
-  async (root, sinceMs) => {
-    const { homes, failed } = await listSessionHomes(root);
-    const listings = await forEachSessionHome(root, homes, subdirectories, (dir) =>
-      listTranscriptFiles(dir, sinceMs),
-    );
+  async (roots, sinceMs, options) => {
+    const dirs: Array<string> = [];
+    let failed = 0;
+    for (const root of roots) {
+      const listed = await listSessionHomes(root);
+      if (listed.failed) failed += 1;
+      for (const home of listed.homes) {
+        for (const subdirectory of subdirectories) {
+          dirs.push(NodePath.join(root, home, ...subdirectory));
+        }
+      }
+    }
+    const existing: Array<string> = [];
+    for (let start = 0; start < dirs.length; start += HOME_CONCURRENCY) {
+      const batch = await Promise.all(
+        dirs
+          .slice(start, start + HOME_CONCURRENCY)
+          .map(async (dir) => ((await isDirectory(dir)) ? [dir] : [])),
+      );
+      existing.push(...batch.flat());
+    }
+    if (existing.length === 0) {
+      return { files: [], walked: [], failedPaths: failed };
+    }
+    const listing = await listTranscriptFiles(existing, sinceMs, options);
     return {
-      files: listings.flatMap((listing) => listing.files),
-      walked: listings.flatMap((listing) => listing.walked),
-      failedPaths: listings.reduce((sum, listing) => sum + listing.failedPaths, failed ? 1 : 0),
+      files: listing.files,
+      walked: listing.walked,
+      failedPaths: listing.failedPaths + failed,
     };
   };
 

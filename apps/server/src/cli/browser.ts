@@ -19,16 +19,13 @@ import { Argument, Command, GlobalFlag } from "effect/cli";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-<<<<<<< origin/main
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ServerConfig from "../config.ts";
 import { browserSetupRootWarning } from "../fork/browserSetupRootWarning.ts";
 import { FULL_CHROME_PRODUCT, profileNeedsWrite } from "../fork/previewChrome.ts";
 import { missingDisplayServer } from "../fork/previewDisplay.ts";
-=======
-import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
-import * as ServerConfig from "../config.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
 import { AGENT_THREAD_ENV } from "../preview/PortScanner.ts";
->>>>>>> upstream/main
 import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
 import { resolveBaseDir } from "../os-jank.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
@@ -102,31 +99,20 @@ const aptOffers = Effect.fn("browserSetup.aptOffers")(function* (name: string) {
 const installedBrowser = Effect.fn("browserSetup.installedBrowser")(function* (baseDir: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-<<<<<<< origin/main
   for (const product of [FULL_CHROME_PRODUCT, "chrome-headless-shell"]) {
     const root = path.join(baseDir, "tools", product);
-    for (const platform of yield* fs.readDirectory(root).pipe(Effect.orElseSucceed(() => []))) {
-      for (const version of yield* fs
-        .readDirectory(path.join(root, platform))
-        .pipe(Effect.orElseSucceed(() => []))) {
+    for (const platform of yield* fs.readDirectoryEntries(root).pipe(
+      Effect.map(directoryCandidateNames),
+      Effect.orElseSucceed(() => []),
+    )) {
+      for (const version of yield* fs.readDirectoryEntries(path.join(root, platform)).pipe(
+        Effect.map(directoryCandidateNames),
+        Effect.orElseSucceed(() => []),
+      )) {
         const executable = path.join(root, platform, version, product);
         if (yield* fs.exists(executable).pipe(Effect.orElseSucceed(() => false))) {
           return Option.some(executable);
         }
-=======
-  const root = path.join(baseDir, "tools", "chrome-headless-shell");
-  for (const platform of yield* fs.readDirectoryEntries(root).pipe(
-    Effect.map(directoryCandidateNames),
-    Effect.orElseSucceed(() => []),
-  )) {
-    for (const version of yield* fs.readDirectoryEntries(path.join(root, platform)).pipe(
-      Effect.map(directoryCandidateNames),
-      Effect.orElseSucceed(() => []),
-    )) {
-      const executable = path.join(root, platform, version, "chrome-headless-shell");
-      if (yield* fs.exists(executable).pipe(Effect.orElseSucceed(() => false))) {
-        return Option.some(executable);
->>>>>>> upstream/main
       }
     }
   }

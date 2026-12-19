@@ -42,35 +42,8 @@ import type { updateCommand } from "./cli/update.ts";
 import type { workflowCommand } from "./cli/workflow.ts";
 import { hasCloudPublicConfig } from "./cloud/hasCloudPublicConfig.ts";
 import { extendConnectionAttemptTimeout, keepOutboundFetchOnHttp1 } from "./outboundHttp.ts";
-<<<<<<< origin/main
-import { sharedServerCommandFlags } from "./cli/config.ts";
-import { projectCommand } from "./cli/project.ts";
-import { feedbackCommand } from "./cli/feedback.ts";
-import { threadCommand } from "./cli/thread.ts";
-import { workflowCommand } from "./cli/workflow.ts";
-import { runDefaultServerCommand, serveCommand, startCommand } from "./cli/server.ts";
-import { updateCommand } from "./cli/update.ts";
-import {
-  confirmCliInstall,
-  inTerminalForeground,
-  installCommand,
-  offerCliInstall,
-} from "./cli/install.ts";
-import { uninstallCommand } from "./cli/uninstall.ts";
-import { runServiceLauncherCli } from "./cli/serviceLauncher.ts";
-import { speechWorkerCommand } from "./cli/speechWorker.ts";
-import { claudeHistoryCommand } from "./cli/claudeHistory.ts";
-import { sshHelperCommand } from "./cli/sshHelper.ts";
-import { pruneWorkerThreadsCommand } from "./fork/workerThreadPrune/pruneWorkerThreadsCommand.ts";
-import { pruneThreadsCommand } from "./fork/topLevelThreadPrune/pruneThreadsCommand.ts";
-import { serviceCommand } from "./cli/service.ts";
-import { servicePreflightCommand } from "./cli/servicePreflight.ts";
-import { themeCommand } from "./cli/theme.ts";
-import { traceCommand } from "./cli/trace.ts";
-import { triageCommand } from "./cli/triage.ts";
-import { connectCommand, statusCommand, upCommand } from "./cli/up.ts";
-=======
->>>>>>> upstream/main
+import type { pruneWorkerThreadsCommand } from "./fork/workerThreadPrune/pruneWorkerThreadsCommand.ts";
+import type { pruneThreadsCommand } from "./fork/topLevelThreadPrune/pruneThreadsCommand.ts";
 
 const layerCliRuntime = Layer.mergeAll(
   NodeServices.layer,
@@ -169,6 +142,8 @@ type LoadedCliSubcommand =
   | typeof themeCommand
   | typeof traceCommand
   | typeof doctorCommand
+  | typeof pruneWorkerThreadsCommand
+  | typeof pruneThreadsCommand
   | typeof policyCommand
   | typeof triageCommand
   | typeof connectCommand
@@ -338,6 +313,24 @@ function makeSubcommandEntries(
       load: () => import("./cli/doctor.ts").then((m) => m.doctorCommand),
     },
     {
+      name: "prune-worker-threads",
+      description:
+        "Delete and permanently seal the messages and turn items of T3-controlled worker threads idle for --idle-days (default 7). Keeps the threads, their runs, pull request links and parent links. Deletes and seals each thread in its own short transaction after rechecking holds, recovery, schedules, children, and forks.",
+      load: () =>
+        import("./fork/workerThreadPrune/pruneWorkerThreadsCommand.ts").then(
+          (m) => m.pruneWorkerThreadsCommand,
+        ),
+    },
+    {
+      name: "prune-threads",
+      description:
+        "Remove top-level threads idle for --idle-days (default 7) from the T3 UI, clear their content tables, and reclaim database space. Preserves threads with active runs, recovery work, holds, schedules, PR watches, pins (unless --include-pinned), or active children/forks.",
+      load: () =>
+        import("./fork/topLevelThreadPrune/pruneThreadsCommand.ts").then(
+          (m) => m.pruneThreadsCommand,
+        ),
+    },
+    {
       name: "policy",
       description: "Inspect the administrator's managed policy.",
       load: () => import("./cli/policy.ts").then((m) => m.policyCommand),
@@ -406,50 +399,8 @@ async function buildCli({
       Effect.promise(() => import("./cli/serverCommand.ts")).pipe(
         Effect.flatMap(({ runDefaultServerCommand }) => runDefaultServerCommand(flags)),
       ),
-<<<<<<< origin/main
-      acpMcpBridgeCommand,
-      acpMcpCallCommand,
-      startCommand,
-      serveCommand,
-      appCommand,
-      pairCommand,
-      authCommand,
-      environmentCommand,
-      browserCommand,
-      projectCommand,
-      threadCommand,
-      feedbackCommand,
-      workflowCommand,
-      upCommand,
-      statusCommand,
-      serviceCommand,
-      updateCommand,
-      installCommand,
-      uninstallCommand,
-      // bin.ts runs the bare service invocation; this keeps flags and help working like other commands.
-      Command.make("__service-launcher").pipe(
-        Command.unlisted,
-        // The launcher owns shutdown until its child exits; `runMain` would interrupt that shutdown.
-        Command.withHandler(() => Effect.sync(() => void runServiceLauncherCli())),
-      ),
-      claudeHistoryCommand,
-      speechWorkerCommand,
-      sshHelperCommand,
-
-      servicePreflightCommand,
-      themeCommand,
-      traceCommand,
-      doctorCommand,
-      pruneWorkerThreadsCommand,
-      pruneThreadsCommand,
-      policyCommand,
-      triageCommand,
-      cloudEnabled ? connectCommand : connectUnavailableCommand,
-    ]),
-=======
     ),
     Command.withSubcommands(subcommands),
->>>>>>> upstream/main
   );
 }
 

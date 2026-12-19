@@ -2,6 +2,7 @@ import type {
   EnvironmentId,
   IssueTrackerConnectionList,
   ScopedThreadRef,
+  ServerConfig,
 } from "@t3tools/contracts";
 import { resolveIssueLinkTarget } from "@t3tools/client-runtime/issue-links";
 import { useNavigate } from "@tanstack/react-router";
@@ -17,8 +18,8 @@ import { environmentServerConfigsAtom } from "../state/server";
 export function issueLinkTarget(input: {
   readonly url: string;
   readonly environmentId: EnvironmentId;
-  readonly serverConfigs: ReturnType<typeof useServerConfigs>;
-  readonly projects: ReturnType<typeof useProjects>;
+  readonly serverConfigs: ReadonlyMap<EnvironmentId, Pick<ServerConfig, "environment">>;
+  readonly projects: ReturnType<typeof readProjects>;
   readonly trackers: IssueTrackerConnectionList | undefined;
 }) {
   const { environmentId } = input;
@@ -57,20 +58,12 @@ export function useOpenIssueLink(
     // A list page's panel ref is a placeholder, not an environment; the link names its own.
     const environmentId = threadRef?.environmentId ?? targetEnvironmentId;
     if (resolvedPanelRef === undefined || environmentId === undefined) return false;
-<<<<<<< origin/main
+    // Read at click time so config/project pushes do not re-render every mounted markdown block.
     const target = issueLinkTarget({
       url: targetUrl,
       environmentId,
-      serverConfigs,
-      projects: allProjects,
-=======
-    // Read at click time so config/project pushes do not re-render every mounted markdown block.
-    const serverConfigs = appAtomRegistry.get(environmentServerConfigsAtom);
-    if (serverConfigs.get(environmentId)?.environment.capabilities.issues !== true) return false;
-    const target = resolveIssueLinkTarget({
-      url: targetUrl,
-      projects: readProjects().filter((project) => project.environmentId === environmentId),
->>>>>>> upstream/main
+      serverConfigs: appAtomRegistry.get(environmentServerConfigsAtom),
+      projects: readProjects(),
       trackers,
     });
     if (target === null) return false;

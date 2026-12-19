@@ -1,5 +1,11 @@
 import { EnvironmentId, type EditorId, type RemoteOpenTarget } from "@t3tools/contracts";
+import { shortcutLabelForCommand } from "~/keybindings";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+
+const OPEN_FAVORITE_EDITOR_SHORTCUT_LABEL = shortcutLabelForCommand(
+  DEFAULT_RESOLVED_KEYBINDINGS,
+  "editor.openFavorite",
+);
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, fakeTimers, render as renderUi } from "../../../test/render";
@@ -378,7 +384,7 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
     await using _screen = await renderUi(
       <OpenInPicker
         environmentId={envId}
-        keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+        openFavoriteEditorShortcutLabel={OPEN_FAVORITE_EDITOR_SHORTCUT_LABEL}
         availableEditors={[]}
         openInCwd="/home/dev/project"
       />,
@@ -413,7 +419,7 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
     await using screen = await renderUi(
       <OpenInPicker
         environmentId={envId}
-        keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+        openFavoriteEditorShortcutLabel={OPEN_FAVORITE_EDITOR_SHORTCUT_LABEL}
         availableEditors={[]}
         openInCwd="/home/dev/project"
         openInCwdIsFile={false}
@@ -449,7 +455,7 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
       screen.rerender(
         <OpenInPicker
           environmentId={envId}
-          keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+          openFavoriteEditorShortcutLabel={OPEN_FAVORITE_EDITOR_SHORTCUT_LABEL}
           availableEditors={[]}
           openInCwd="/home/dev/project/src/main.ts"
           openInCwdIsFile={true}
@@ -481,7 +487,7 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
       <ToastProvider>
         <OpenInPicker
           environmentId={envId}
-          keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+          openFavoriteEditorShortcutLabel={OPEN_FAVORITE_EDITOR_SHORTCUT_LABEL}
           availableEditors={[]}
           openInCwd="/home/dev/project"
           displayMode="panel"
@@ -607,7 +613,7 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
     await using _screen = await renderUi(
       <OpenInPicker
         environmentId={envId}
-        keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+        openFavoriteEditorShortcutLabel={OPEN_FAVORITE_EDITOR_SHORTCUT_LABEL}
         availableEditors={[]}
         openInCwd="/home/dev/project"
         displayMode="panel"
@@ -657,7 +663,7 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
     await using _screen = await renderUi(
       <OpenInPicker
         environmentId={envId}
-        keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+        openFavoriteEditorShortcutLabel={OPEN_FAVORITE_EDITOR_SHORTCUT_LABEL}
         availableEditors={[]}
         openInCwd="/home/dev/project"
       />,
@@ -684,7 +690,7 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
     await using screen = await renderUi(
       <OpenInPicker
         environmentId={envId}
-        keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+        openFavoriteEditorShortcutLabel={OPEN_FAVORITE_EDITOR_SHORTCUT_LABEL}
         availableEditors={[]}
         openInCwd="/home/dev/project"
         displayMode="panel"
@@ -718,7 +724,7 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
       screen.rerender(
         <OpenInPicker
           environmentId={envId}
-          keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+          openFavoriteEditorShortcutLabel={OPEN_FAVORITE_EDITOR_SHORTCUT_LABEL}
           availableEditors={[]}
           openInCwd="/home/dev/project"
           displayMode="panel"
@@ -771,7 +777,7 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
     await using _screen = await renderUi(
       <OpenInPicker
         environmentId={envId}
-        keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+        openFavoriteEditorShortcutLabel={OPEN_FAVORITE_EDITOR_SHORTCUT_LABEL}
         availableEditors={[]}
         openInCwd="/home/dev/project"
       />,
@@ -830,7 +836,7 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
     await using _screen = await renderUi(
       <OpenInPicker
         environmentId={envId}
-        keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+        openFavoriteEditorShortcutLabel={OPEN_FAVORITE_EDITOR_SHORTCUT_LABEL}
         availableEditors={[]}
         openInCwd="/home/dev/project"
         compact
@@ -935,7 +941,7 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
       await using _screen = await renderUi(
         <OpenInPicker
           environmentId={envId}
-          keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+          openFavoriteEditorShortcutLabel={OPEN_FAVORITE_EDITOR_SHORTCUT_LABEL}
           availableEditors={[]}
           openInCwd="/home/dev/project"
           displayMode="panel"
@@ -991,7 +997,7 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
       await using _screen = await renderUi(
         <OpenInPicker
           environmentId={envId}
-          keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+          openFavoriteEditorShortcutLabel={OPEN_FAVORITE_EDITOR_SHORTCUT_LABEL}
           availableEditors={[]}
           openInCwd="/home/dev/project"
           displayMode="panel"
@@ -1015,7 +1021,7 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
     await using _screen = await renderUi(
       <OpenInPicker
         environmentId={envId}
-        keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+        openFavoriteEditorShortcutLabel={OPEN_FAVORITE_EDITOR_SHORTCUT_LABEL}
         availableEditors={["vscode", "cursor", "file-manager"]}
         openInCwd="/home/dev/project/notes.md"
         fileManagerAction="unavailable"

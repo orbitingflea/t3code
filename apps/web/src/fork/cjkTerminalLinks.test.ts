@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { extractTerminalLinks, type TerminalLinkKind } from "../terminal-links";
+import { extractTerminalLinks, type TerminalLinkKind } from "@t3tools/terminal-ghostty/links";
 
 function linksIn(line: string, ...links: ReadonlyArray<readonly [TerminalLinkKind, string]>) {
   let from = 0;

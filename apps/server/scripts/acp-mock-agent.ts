@@ -5,7 +5,6 @@ import * as NodeFS from "node:fs";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Deferred from "effect/Deferred";
-import * as Stream from "effect/Stream";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -2157,9 +2156,6 @@ const program = Effect.gen(function* () {
       : Effect.void,
   );
 
-<<<<<<< origin/main
-  return yield* Stream.runDrain(agent.raw.notifications);
-=======
   // Exit when stdin closes so a parent that dies without killing us doesn't leave an orphan.
   return yield* Effect.callback<void>((resume) => {
     const done = () => resume(Effect.void);
@@ -2174,7 +2170,6 @@ const program = Effect.gen(function* () {
       process.stdin.off("close", done);
     });
   });
->>>>>>> upstream/main
 }).pipe(
   Effect.provide(
     EffectAcpAgent.layerStdio(

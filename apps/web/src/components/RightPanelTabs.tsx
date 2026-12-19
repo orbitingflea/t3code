@@ -1330,13 +1330,9 @@ function RightPanelTab(
         props.selected &&
           !isDragging &&
           "in-data-dragging-selection:relative in-data-dragging-selection:z-10 in-data-dragging-selection:transform-(--selected-tab-drag-transform)! in-data-dragging-selection:transition-none!",
-<<<<<<< origin/main
-        isDragging && (inDragScope && !props.selected ? "opacity-50" : "relative z-10"),
-=======
         (props.active || props.selected) &&
           "forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
-        isDragging && "relative z-10",
->>>>>>> upstream/main
+        isDragging && (inDragScope && !props.selected ? "opacity-50" : "relative z-10"),
       )}
     >
       {content}

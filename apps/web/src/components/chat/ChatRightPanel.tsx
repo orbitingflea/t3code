@@ -1,34 +1,24 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
 import { previewRuntimeTabId } from "../../browser/previewRuntimeTabId";
 import { usePreviewPanelInlineSize } from "../../hooks/usePreviewPanelInlineSize";
-<<<<<<< origin/main
 import {
   RightPanelSplitView,
   type RightPanelSplitViewProps,
 } from "../../fork/rightPanelSplit/RightPanelSplitView";
-=======
 import { useThreadPreviewState } from "../../previewStateStore";
->>>>>>> upstream/main
 import { RightPanelSheet } from "../RightPanelSheet";
 import { useRightPanelEdgeCollapse } from "../../fork/rightPanelEdgeCollapse/useRightPanelEdgeCollapse";
 
 type ChatRightPanelProps = Omit<
-<<<<<<< origin/main
   RightPanelSplitViewProps,
-  "mode" | "inlineSize" | "maximized" | "surfaceHidden"
-> & {
-=======
-  RightPanelTabsProps,
   | "mode"
   | "inlineSize"
   | "maximized"
+  | "surfaceHidden"
   | "previewSessions"
   | "desktopByTabId"
   | "previewRuntimeTabId"
   | "widthStorageKey"
 > & {
-  readonly threadRef: ScopedThreadRef;
->>>>>>> upstream/main
   readonly sheet: boolean;
   readonly maximized: boolean;
   readonly workspaceLayoutElement: HTMLElement | null;
@@ -69,22 +59,16 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
     previewRuntimeTabId(threadRef, previewState.serverEpoch, tabId);
   if (!sheet) {
     return (
-<<<<<<< origin/main
       <RightPanelSplitView
-=======
-      <RightPanelTabs
->>>>>>> upstream/main
         {...tabs}
+        threadRef={threadRef}
         mode="inline"
         maximized={maximized}
         inlineSize={inlineSize}
-<<<<<<< origin/main
         surfaceHidden={surfaceHidden}
-=======
         previewSessions={previewState.sessions}
         desktopByTabId={previewState.desktopByTabId}
         previewRuntimeTabId={resolvePreviewRuntimeTabId}
->>>>>>> upstream/main
       />
     );
   }
@@ -96,6 +80,7 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
     >
       <RightPanelSplitView
         {...tabs}
+        threadRef={threadRef}
         mode="sheet"
         inlineSize={inlineSize}
         layoutControls={layoutControls}

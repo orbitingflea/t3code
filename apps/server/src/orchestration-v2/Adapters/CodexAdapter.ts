@@ -65,6 +65,7 @@ import {
   ProviderMcpSignInError,
   ProviderSetupError,
   type ServerProviderAuth,
+  type OrchestrationV2ProviderCapabilities,
   type ServerProviderCompatibilityAdvisory,
   type ServerProviderModel,
   isDelegatedAppThread,
@@ -1898,16 +1899,12 @@ function codexThreadRuntimeParams(input: {
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
     config: {
       ...CODEX_THREAD_CONFIG,
-<<<<<<< origin/main
       ...(bash ? BASH_PROVIDERS.codex.threadConfig : {}),
-      ...(input.backgroundCompaction ? CODEX_BACKGROUND_COMPACTION_CONFIG : {}),
-=======
       ...(!input.backgroundCompaction
         ? {}
         : input.lateBackgroundCompaction && input.mcpServerNames?.defaultCompactLimit === true
           ? CODEX_LATE_BACKGROUND_COMPACTION_CONFIG
           : CODEX_BACKGROUND_COMPACTION_CONFIG),
->>>>>>> upstream/main
       ...(input.reasoningEffort === undefined
         ? {}
         : { model_reasoning_effort: input.reasoningEffort }),
@@ -2233,73 +2230,22 @@ export const openCodexAppServerClient: (
   | ChildProcessSpawner.ChildProcessSpawner
   | PortScanner.PortDiscovery
   | ProviderEventLoggers.ProviderEventLoggers
-<<<<<<< origin/main
-> = Layer.effect(
-  CodexAppServerClientFactory,
-  Effect.gen(function* () {
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const { native: nativeEventLogger } = yield* ProviderEventLoggers.ProviderEventLoggers;
-    const agentScope = yield* AgentScope;
-    const portDiscovery = yield* PortScanner.PortDiscovery;
-
-    return CodexAppServerClientFactory.of({
-      open: Effect.fn("CodexAdapter.open")(function* (input) {
-        const scope = yield* Scope.Scope;
-        const launchHookSession = yield* LaunchHookSessionContext;
-        const environment = applyLaunchHookCodexEnvironment(
-          {
-            ...codexAppServerEnvironment(input.environment),
-            ...(launchHookSession === undefined && input.settings.homePath
-              ? { CODEX_HOME: input.settings.homePath }
-              : {}),
-          },
-          launchHookSession,
-        );
-        const binaryPath = input.settings.binaryPath || "codex";
-        const args = yield* resolveCodexAppServerArgs({
-          binaryPath,
-          launchArgs: resolveCodexLaunchArgs(input.settings.launchArgs, input.environment),
-          cwd: yield* HostProcess.WorkingDirectory,
-          environment,
-        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
-        const { command, unit } = yield* makeCodexAppServerSpawnCommand({
-          command: binaryPath,
-          args,
-          env: environment,
-          threadId: input.threadId,
-        }).pipe(Effect.provideService(AgentScope, agentScope));
-        // Finalizers run in reverse order: reap detached work after terminating the app-server.
-        if (unit !== undefined) yield* Scope.addFinalizer(scope, agentScope.stop(unit));
-        const handle = yield* spawner.spawn(command).pipe(
-          Effect.provideService(Scope.Scope, scope),
-          Effect.mapError(
-            (cause) =>
-              new ProviderAdapter.ProviderAdapterOpenSessionError({
-                driver: CODEX_PROVIDER,
-                providerSessionId: input.providerSessionId,
-                cause,
-              }),
-          ),
-        );
-        yield* trackAgentProcess(agentScope, scope, handle.pid, "codex");
-        if (unit !== undefined) yield* agentScope.hold(unit, handle.pid);
-        // Its shells carry each thread's T3CODE_THREAD_ID, so port discovery reads listeners' threads.
-        yield* Effect.acquireRelease(Effect.sync(portDiscovery.trackAgent), (release) =>
-          Effect.sync(release),
-        );
-        const protocolLogger = makeCodexAppServerProtocolLogger({
-          nativeEventLogger,
-=======
 > = Effect.fn("CodexAdapter.open")(function* (input: CodexAppServerClientOpenInput) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const { native: nativeEventLogger } = yield* ProviderEventLoggers.ProviderEventLoggers;
   const agentScope = yield* AgentScope;
   const portDiscovery = yield* PortScanner.PortDiscovery;
   const scope = yield* Scope.Scope;
-  const environment = {
-    ...codexAppServerEnvironment(input.environment),
-    ...(input.settings.homePath ? { CODEX_HOME: input.settings.homePath } : {}),
-  };
+  const launchHookSession = yield* LaunchHookSessionContext;
+  const environment = applyLaunchHookCodexEnvironment(
+    {
+      ...codexAppServerEnvironment(input.environment),
+      ...(launchHookSession === undefined && input.settings.homePath
+        ? { CODEX_HOME: input.settings.homePath }
+        : {}),
+    },
+    launchHookSession,
+  );
   const binaryPath = input.settings.binaryPath || "codex";
   const args = yield* resolveCodexAppServerArgs({
     binaryPath,
@@ -2321,7 +2267,6 @@ export const openCodexAppServerClient: (
       (cause) =>
         new ProviderAdapter.ProviderAdapterOpenSessionError({
           driver: CODEX_PROVIDER,
->>>>>>> upstream/main
           providerSessionId: input.providerSessionId,
           cause,
         }),
@@ -2831,15 +2776,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         type LoadedShell = "native" | "checking" | "bash";
         const loadedConfig = new Map<
           string,
-<<<<<<< origin/main
           {
             servers: ReadonlySet<string>;
             backgroundCompaction: boolean;
+            hasT3Mcp: boolean;
             shell: LoadedShell;
           }
-=======
-          { servers: ReadonlySet<string>; backgroundCompaction: boolean; hasT3Mcp: boolean }
->>>>>>> upstream/main
         >();
         // Codex answers thread/archive for an archived thread with "no rollout found".
         const archivedThreads = new Set<string>();
@@ -2847,11 +2789,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           id: string,
           names: CodexMcpServerNames,
           backgroundCompaction: boolean,
-<<<<<<< origin/main
-          shell: LoadedShell,
-=======
           hasT3Mcp: boolean,
->>>>>>> upstream/main
+          shell: LoadedShell,
         ) => {
           const previous = loadedConfig.get(id);
           loadedConfig.set(id, {
@@ -9082,17 +9021,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 recordLoad(
                   threadId,
                   mcpServerNames,
-<<<<<<< origin/main
-                  params.config["features.async_compaction"] === true,
-                  params.config["features.shell_tool"] === false ? "checking" : "native",
-                ),
-              ),
-=======
                   Object.hasOwn(params.config, "features.async_compaction"),
                   Object.hasOwn(params.config, `mcp_servers.${CODEX_T3_MCP_SERVER}`),
+                  params.config["features.shell_tool"] === false ? "checking" : "native",
                 );
               }),
->>>>>>> upstream/main
             ),
             // A resume applies new settings without sending thread/settings/updated.
             Effect.tap((response) =>
@@ -9937,7 +9870,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     threadSource: IdAllocator.isDelegatedTaskThread(threadInput.threadId)
                       ? "subagent"
                       : "user",
-<<<<<<< origin/main
                   });
                   const bash = usesBash(mcpSession, threadInput.runtimePolicy);
                   if (bash && !(yield* bashRegistered(response.thread.id))) {
@@ -9948,25 +9880,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     response.thread.id,
                     mcpServerNames,
                     backgroundCompaction,
+                    mcpSession !== undefined,
                     bash ? "bash" : "native",
                   );
                   return response;
                 }),
-=======
-                  })
-                  .pipe(
-                    Effect.tap((response) =>
-                      Effect.sync(() => {
-                        recordLoad(
-                          response.thread.id,
-                          mcpServerNames,
-                          backgroundCompaction,
-                          mcpSession !== undefined,
-                        );
-                      }),
-                    ),
-                  ),
->>>>>>> upstream/main
               ),
               Effect.tap((response) => {
                 appThreadByNativeThread.set(response.thread.id, threadInput.threadId);
@@ -11445,11 +11363,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 response.thread.id,
                 mcpServerNames,
                 forkBackgroundCompaction,
-<<<<<<< origin/main
-                usesBash(mcpSession, threadInput.runtimePolicy) ? "checking" : "native",
-=======
                 mcpSession !== undefined,
->>>>>>> upstream/main
+                usesBash(mcpSession, threadInput.runtimePolicy) ? "checking" : "native",
               );
               let forkedThread = response.thread;
               if (boundary.rollbackTurnCount > 0) {

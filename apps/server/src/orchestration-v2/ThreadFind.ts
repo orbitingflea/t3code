@@ -490,12 +490,6 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               emptyReplyRunIds.has(row.item.runId),
           ),
       );
-<<<<<<< origin/main
-      return {
-        payloads,
-        toolPayloads,
-        isChat,
-=======
       const compactedRunIds = new Set(
         index.flatMap((row) =>
           row.item.type === "compaction" && row.item.runId !== null ? [row.item.runId] : [],
@@ -504,8 +498,8 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       return {
         payloads,
         toolPayloads,
+        isChat,
         compactedRunIds,
->>>>>>> upstream/main
         cwd,
         sequence,
         cacheKey,

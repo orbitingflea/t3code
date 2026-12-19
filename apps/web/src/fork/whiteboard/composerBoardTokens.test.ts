@@ -1,11 +1,11 @@
-import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
-import { describe, expect, it } from "vite-plus/test";
-
+import "../../composer-markdown-math";
 import {
   collectComposerPromptInlineTokens,
   selectionTouchesMentionBoundary,
   splitPromptIntoComposerSegments,
-} from "../../composer-editor-mentions";
+} from "@t3tools/client-runtime/composer-editor/mentions";
+import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
+import { describe, expect, it } from "vite-plus/test";
 
 describe("whiteboard composer board:// mention tokens", () => {
   it("preserves a named board reference as an atomic mention", () => {

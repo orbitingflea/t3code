@@ -47,7 +47,7 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { type DiffThemeName, useDiffThemeName } from "../../lib/diffRendering";
 import { cn } from "../../lib/utils";
-import { chatMarkdownClipboardPayload } from "../../markdown-clipboard";
+import { chatMarkdownClipboardPayload } from "@t3tools/shared/markdownClipboard";
 import {
   isLocalEditorFileHref,
   resolveInlineCodeFileLinkMeta,

@@ -8,11 +8,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-<<<<<<< origin/main
 import { withConfiguredRemoteOpenTarget } from "../fork/remoteOpenSshTarget.ts";
-=======
 import * as ProcessRunner from "../processRunner.ts";
->>>>>>> upstream/main
 import { makeStaleWhileRevalidate } from "./staleWhileRevalidate.ts";
 
 const SSH_PORT = 22;

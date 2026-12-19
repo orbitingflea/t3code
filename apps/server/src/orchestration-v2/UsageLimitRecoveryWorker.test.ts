@@ -188,6 +188,7 @@ it.each([
     const command = UsageLimitRecoveryWorker.limitRecoveryCommand(
       {
         id: ThreadId.make("thread"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
         status: "failed",
         lastErrorClass: "usage_limit",
         latestRunId: runId,

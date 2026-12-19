@@ -960,7 +960,7 @@ describe("CodexAdapter account probe", () => {
       const scenario = "account-probe";
       const fake = yield* makeFakeCodexClient();
       const adapter = yield* CodexAdapter.makeCodexAdapter({
-        instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
+        instanceId: CODEX_DEFAULT_INSTANCE_ID,
         settings: { ...DEFAULT_CODEX_SETTINGS, homePath },
         environment: {},
         clientFactory: { open: () => Effect.succeed(fake.client) },
@@ -1822,7 +1822,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         environmentId: EnvironmentId.make("environment-codex-bash"),
         threadId: ThreadId.make(`thread-${scenario}`),
         providerSessionId: "provider-session-bash",
-        providerInstanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
+        providerInstanceId: CODEX_DEFAULT_INSTANCE_ID,
         endpoint: "http://127.0.0.1:43123/mcp",
         authorizationHeader: "Bearer test",
         browserToolsAvailable: false,
@@ -1855,7 +1855,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           environmentId: EnvironmentId.make("environment-codex-bash"),
           threadId: ThreadId.make(`thread-${scenario}`),
           providerSessionId: "provider-session-bash",
-          providerInstanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
+          providerInstanceId: CODEX_DEFAULT_INSTANCE_ID,
           endpoint: "http://127.0.0.1:43123/mcp",
           authorizationHeader: "Bearer test",
           browserToolsAvailable: false,

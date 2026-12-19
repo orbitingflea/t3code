@@ -579,16 +579,6 @@ function blockFileLinkSources(
   homeDirectory: string | undefined,
   hostFileOrigins: readonly string[],
 ): BlockFileLinkSources {
-<<<<<<< origin/main
-  const hrefs = extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(text))
-    .filter((href) => !parseComposerContextHref(href))
-    .map((href) => encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), false))
-    .map((href) => hostFileLinkHref(normalizeMarkdownLinkHrefKey(href), hostFileOrigins))
-    .filter((href) => resolveMarkdownFileLinkMeta(href, cwd, imageBaseDir ?? cwd, homeDirectory));
-  const spans = extractInlineCodeSpans(text).filter((span) =>
-    resolveInlineCodeFileLinkMeta(span, cwd, imageBaseDir ?? cwd, homeDirectory),
-  );
-=======
   const rawHrefs = extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(text));
   const hrefs =
     rawHrefs.length === 0
@@ -598,7 +588,7 @@ function blockFileLinkSources(
           .map((href) =>
             encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), false),
           )
-          .map(normalizeMarkdownLinkHrefKey)
+          .map((href) => hostFileLinkHref(normalizeMarkdownLinkHrefKey(href), hostFileOrigins))
           .filter((href) =>
             resolveMarkdownFileLinkMeta(href, cwd, imageBaseDir ?? cwd, homeDirectory),
           );
@@ -609,7 +599,6 @@ function blockFileLinkSources(
       : rawSpans.filter((span) =>
           resolveInlineCodeFileLinkMeta(span, cwd, imageBaseDir ?? cwd, homeDirectory),
         );
->>>>>>> upstream/main
   return { hrefs, spans };
 }
 
@@ -649,6 +638,7 @@ function getPrefixFileLinkSources(
   cwd: string | undefined,
   imageBaseDir: string | undefined,
   homeDirectory: string | undefined,
+  hostFileOrigins: readonly string[],
 ): PrefixFileLinkSources {
   if (finishedBlocks.length === 0) return EMPTY_PREFIX_FILE_LINK_SOURCES;
   let byConfig = prefixFileLinkSourcesByBlocks.get(finishedBlocks);
@@ -662,7 +652,7 @@ function getPrefixFileLinkSources(
     const block = finishedBlocks[index]!;
     let sources = configCache?.get(block);
     if (!sources) {
-      sources = blockFileLinkSources(block, cwd, imageBaseDir, homeDirectory);
+      sources = blockFileLinkSources(block, cwd, imageBaseDir, homeDirectory, hostFileOrigins);
       if (cachedBlockChars + block.length > MAX_CACHED_BLOCK_CHARS) {
         finishedBlockFileLinkSourcesByConfig.clear();
         configCache = undefined;
@@ -696,12 +686,8 @@ function fileLinkSourcesKey(
   cwd: string | undefined,
   imageBaseDir: string | undefined,
   homeDirectory: string | undefined,
-<<<<<<< origin/main
-  streamingBlocks: ReadonlyArray<string> | null,
-  hostFileOrigins: readonly string[] = [],
-=======
   streamingBlocks: MarkdownStreamBlocks | null,
->>>>>>> upstream/main
+  hostFileOrigins: readonly string[] = [],
 ): string {
   if (!streamingBlocks) {
     const { hrefs, spans } = blockFileLinkSources(
@@ -713,42 +699,28 @@ function fileLinkSourcesKey(
     );
     return JSON.stringify([[...new Set(hrefs)], [...new Set(spans)]]);
   }
-<<<<<<< origin/main
-  const config = `${cwd ?? ""}\u0000${imageBaseDir ?? ""}\u0000${homeDirectory ?? ""}\u0000${hostFileOrigins.join("\u0001")}\u0000`;
-  const hrefs = new Set<string>();
-  const spans = new Set<string>();
-  const last = streamingBlocks.length - 1;
-  for (const [index, block] of streamingBlocks.entries()) {
-    // The last block still grows; caching each of its prefixes would only fill the cache.
-    const key = config + block;
-    let sources = index === last ? undefined : finishedBlockFileLinkSources.get(key);
-    if (!sources) {
-      sources = blockFileLinkSources(block, cwd, imageBaseDir, homeDirectory, hostFileOrigins);
-      if (index !== last) {
-        if (cachedBlockChars + key.length > MAX_CACHED_BLOCK_CHARS) {
-          finishedBlockFileLinkSources.clear();
-          cachedBlockChars = 0;
-        }
-        finishedBlockFileLinkSources.set(key, sources);
-        cachedBlockChars += key.length;
-      }
-=======
-  const config = `${cwd ?? ""}\u0000${imageBaseDir ?? ""}\u0000${homeDirectory ?? ""}`;
+  const config = `${cwd ?? ""}\u0000${imageBaseDir ?? ""}\u0000${homeDirectory ?? ""}\u0000${hostFileOrigins.join("\u0001")}`;
   const prefix = getPrefixFileLinkSources(
     streamingBlocks.finished,
     config,
     cwd,
     imageBaseDir,
     homeDirectory,
+    hostFileOrigins,
   );
   // The tail block still grows; caching each of its prefixes would only fill the cache.
-  const tailSources = blockFileLinkSources(streamingBlocks.tail, cwd, imageBaseDir, homeDirectory);
+  const tailSources = blockFileLinkSources(
+    streamingBlocks.tail,
+    cwd,
+    imageBaseDir,
+    homeDirectory,
+    hostFileOrigins,
+  );
   let hasNewHref = false;
   for (let index = 0; index < tailSources.hrefs.length; index += 1) {
     if (!prefix.hrefs.has(tailSources.hrefs[index]!)) {
       hasNewHref = true;
       break;
->>>>>>> upstream/main
     }
   }
   let hasNewSpan = false;
@@ -1071,11 +1043,7 @@ function useChatMarkdownState(
   // A file chip opens in a thread, so only a thread's links to its environment's files become chips.
   const hostFileOrigins = useHostFileOrigins(threadRef?.environmentId ?? null);
   // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- the template literal is what lets the React Compiler treat the key as a primitive string, as the comment above says
-<<<<<<< origin/main
-  const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, homeDirectory, streamingBlocks ?? (isStreaming ? (splitMarkdownBlocks(text) ?? [text]) : null), hostFileOrigins)}`;
-=======
-  const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, homeDirectory, resolvedStreamingBlocks)}`;
->>>>>>> upstream/main
+  const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, homeDirectory, resolvedStreamingBlocks, hostFileOrigins)}`;
   const { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath } =
     resolveFileLinkSources(fileLinksKey, cwd, imageBaseDir, homeDirectory, windowsDrivePaths);
   const fileLinkPrefix = useFileLinkPrefix(fileLinkParentSuffixByPath, environmentId);
@@ -1261,23 +1229,15 @@ function useChatMarkdownState(
       )?.workspaceRoot
     );
   };
-<<<<<<< origin/main
   const openFileInPanel = (
     fileLinkMeta: MarkdownFileLinkMeta,
     panelPath: string,
     ...options: [OpenFileOptions?]
   ): OpenedSurface | Promise<OpenedSurface> => {
     if (!threadRef) return null;
-    // The panel reads relative paths from the thread's folder. A pull request body's `cwd` is the
-    // checkout of its repository, which can be another folder.
-    const panelRoot = threadPanelRoot(threadRef);
-=======
-  const openFileInPanel = (fileLinkMeta: MarkdownFileLinkMeta, panelPath: string) => {
-    if (!threadRef) return;
     // The panel reads relative paths from its host thread's folder. A pull request body's `cwd` is
     // the checkout of its repository, and a side chat's can be its own folder.
     const panelRoot = threadPanelRoot(rightPanelHostRef(threadRef));
->>>>>>> upstream/main
     const openAt = (path: string) =>
       openedSync(rightPanelHostRef(threadRef), () =>
         useRightPanelStore
@@ -1802,15 +1762,11 @@ const CHAT_MARKDOWN_COMPONENTS = {
         </Link>
       );
     }
-<<<<<<< origin/main
-    const authoredHref = href ? normalizeMarkdownLinkHrefKey(href) : "";
-    const normalizedHref = hostFileAnchorHref(authoredHref, node, hostFileOrigins);
-=======
     // Prose is linked by its shape alone. On a host that cannot open drive paths, `C:\x` names a
     // file on another machine, so it stays text instead of a chip that opens nothing.
     if (windowsDrivePaths === false && "data-bare-drive-path" in props) return children;
-    const normalizedHref = href ? normalizeMarkdownLinkHrefKey(href) : "";
->>>>>>> upstream/main
+    const authoredHref = href ? normalizeMarkdownLinkHrefKey(href) : "";
+    const normalizedHref = hostFileAnchorHref(authoredHref, node, hostFileOrigins);
     const fileLinkMeta = normalizedHref
       ? (markdownFileLinkMetaByHref.get(normalizedHref) ??
         resolveMarkdownFileLinkMeta(normalizedHref, cwd, imageBaseDir ?? cwd, homeDirectory))
@@ -2782,19 +2738,15 @@ function ChatMarkdown({
     math: componentState.mathEnabled,
     breaks: lineBreaks,
     escapeHtml: !parseRawHtml,
-<<<<<<< origin/main
-    insights: renderInsights && text.includes("★ Insight"),
-    agentText: assistantReply,
-    boardLinks: true,
-    inline,
-=======
     insights:
       renderInsights &&
       (streamingBlocks !== null
         ? getPrefixTextFlags(streamingBlocks.finished).hasInsight ||
           streamingBlocks.tail.includes("★ Insight")
         : text.includes("★ Insight")),
->>>>>>> upstream/main
+    agentText: assistantReply,
+    boardLinks: true,
+    inline,
   });
   const sources =
     streamingBlocks === null
