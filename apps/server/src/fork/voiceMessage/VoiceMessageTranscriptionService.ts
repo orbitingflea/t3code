@@ -112,7 +112,7 @@ const makeVoiceMessageTranscriptionService = Effect.fn("VoiceMessageTranscriptio
               const entry = message.voiceTranscripts?.find(
                 (candidate) => candidate.attachmentId === attachmentId,
               );
-              if (entry !== undefined && entry.status !== "pending") return;
+              if (entry?.status !== "pending") return;
 
               const attachment = message.attachments.find(
                 (candidate): candidate is Extract<typeof candidate, { readonly type: "file" }> =>

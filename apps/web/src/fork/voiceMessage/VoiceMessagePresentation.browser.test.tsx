@@ -58,9 +58,13 @@ describe("VoiceMessagePresentation", () => {
       },
     ];
 
-    const result = partitionUserVoiceAudio([pending, completed, failed], entries);
+    const result = partitionUserVoiceAudio([pending, completed, failed], {
+      type: "user_message",
+      voiceTranscripts: entries,
+    });
     expect(result.visibleAudio.map((file) => file.id)).toEqual([pending.id, failed.id]);
     expect(result.transcribedAudio.map((file) => file.id)).toEqual([completed.id]);
+    expect(result.isAudioOnlyCandidate).toBe(false);
   });
 
   it("shows transcribing status on pending voice recordings and Retry button on failed ones", async () => {

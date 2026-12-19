@@ -5,7 +5,6 @@ import {
   type ChatAttachment,
   type MessageId,
   type OrchestrationMessageContext,
-  type OrchestrationV2TurnItem,
   type VoiceTranscriptEntry,
 } from "@t3tools/contracts";
 import {
@@ -148,16 +147,4 @@ export function formatUserMessageTextWithVoiceTranscripts(input: {
       stripped.length === 0 ? extraMarkers.join("\n") : `${stripped}\n\n${extraMarkers.join("\n")}`;
   }
   return result;
-}
-
-export function formatTurnItemUserMessageText(
-  item: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>,
-  expandCitations: (text: string) => string,
-): string {
-  return expandCitations(
-    formatUserMessageTextWithVoiceTranscripts({
-      text: item.text,
-      voiceTranscripts: item.voiceTranscripts,
-    }),
-  );
 }

@@ -1,4 +1,10 @@
-import type { EnvironmentId, MessageId, ThreadId, VoiceTranscriptEntry } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  MessageId,
+  OrchestrationV2TurnItem,
+  ThreadId,
+  VoiceTranscriptEntry,
+} from "@t3tools/contracts";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { MicIcon, RotateCwIcon } from "lucide-react";
 import { useState } from "react";
@@ -13,12 +19,20 @@ export interface PartitionedUserVoiceAudio {
   readonly visibleAudio: ReadonlyArray<ChatFileAttachment>;
   readonly transcribedAudio: ReadonlyArray<ChatFileAttachment>;
   readonly transcriptByAttachmentId: ReadonlyMap<string, VoiceTranscriptEntry>;
+  readonly isAudioOnlyCandidate: boolean;
 }
 
 export function partitionUserVoiceAudio(
   userAudio: ReadonlyArray<ChatFileAttachment>,
-  voiceTranscripts: ReadonlyArray<VoiceTranscriptEntry> | undefined,
+  turnItem:
+    | {
+        readonly type: OrchestrationV2TurnItem["type"];
+        readonly voiceTranscripts?: ReadonlyArray<VoiceTranscriptEntry> | undefined;
+      }
+    | undefined,
 ): PartitionedUserVoiceAudio {
+  const voiceTranscripts =
+    turnItem?.type === "user_message" ? turnItem.voiceTranscripts : undefined;
   const transcriptByAttachmentId = new Map<string, VoiceTranscriptEntry>();
   for (const entry of voiceTranscripts ?? []) {
     transcriptByAttachmentId.set(entry.attachmentId, entry);
@@ -39,6 +53,7 @@ export function partitionUserVoiceAudio(
     visibleAudio,
     transcribedAudio,
     transcriptByAttachmentId,
+    isAudioOnlyCandidate: visibleAudio.length > 0 && transcribedAudio.length === 0,
   };
 }
 

@@ -98,9 +98,7 @@ export function planVoiceTranscriptUpdate(input: {
     status: command.status,
     ...(command.status === "completed" && trimmedTranscript !== undefined
       ? { text: trimmedTranscript }
-      : priorEntry.text !== undefined && command.status !== "pending"
-        ? { text: priorEntry.text }
-        : {}),
+      : {}),
     ...(command.status === "failed" &&
     command.error !== undefined &&
     command.error.trim().length > 0

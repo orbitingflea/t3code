@@ -177,7 +177,6 @@ export interface ThreadFeedMessage {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly editedAt?: string;
-  readonly voiceTranscripts?: ReadonlyArray<import("@t3tools/contracts").VoiceTranscriptEntry>;
   readonly projectedItem?: OrchestrationV2ProjectedTurnItem;
 }
 
@@ -3604,9 +3603,6 @@ export function buildThreadFeed(
                 ...(item.senderThreadId ? { senderThreadId: item.senderThreadId } : {}),
                 ...(item.linkedSender ? { linkedSender: item.linkedSender } : {}),
                 ...(item.idleCompaction ? { idleCompaction: item.idleCompaction } : {}),
-                ...(item.voiceTranscripts !== undefined
-                  ? { voiceTranscripts: item.voiceTranscripts }
-                  : {}),
               }
             : {}),
           visibility: row.visibility,

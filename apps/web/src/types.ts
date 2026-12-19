@@ -90,9 +90,6 @@ export interface ChatMessage {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly editedAt?: string | undefined;
-  readonly voiceTranscripts?:
-    | ReadonlyArray<import("@t3tools/contracts").VoiceTranscriptEntry>
-    | undefined;
   readonly inputIntent?: OrchestrationV2UserMessageInputIntent | undefined;
 }
 

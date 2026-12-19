@@ -682,10 +682,8 @@ function UserTimelineRow({
       voiceMessageDuration(file) !== null ||
       (file.downloadable !== false && filePreviewKind(file) === "audio"),
   );
-  const { visibleAudio, transcribedAudio, transcriptByAttachmentId } = partitionUserVoiceAudio(
-    userAudio,
-    row.message.voiceTranscripts,
-  );
+  const { visibleAudio, transcribedAudio, transcriptByAttachmentId, isAudioOnlyCandidate } =
+    partitionUserVoiceAudio(userAudio, row.projectedItem?.item);
   const otherUserFiles = userFiles.filter(
     (file) => !isVideoAttachment(file) && !userAudio.includes(file),
   );
@@ -796,8 +794,7 @@ function UserTimelineRow({
   const audioOnly =
     !folded &&
     userMessage.attribution !== "guest" &&
-    visibleAudio.length > 0 &&
-    transcribedAudio.length === 0 &&
+    isAudioOnlyCandidate &&
     regularImages.length + userVideos.length + otherUserFiles.length + unknownAttachments.length ===
       0 &&
     replaceComposerContextReferences(resolvedContext.text, (reference) =>
