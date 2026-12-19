@@ -1,9 +1,9 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { type ProviderDriverKind, ThreadId } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
+import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -24,8 +24,12 @@ const encodePublicAgentSessionRecord = Schema.encodeEffect(
   ),
 );
 
-export const publishAgentSession = Effect.fn("AgentSessionRegistry.publishAgentSession")(
-  function* (input: {
+export const makePublishAgentSession = Effect.gen(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const digest = yield* Digest.Digest;
+
+  return Effect.fn("AgentSessionRegistry.publishAgentSession")(function* (input: {
     readonly baseDir: string;
     readonly driver: ProviderDriverKind;
     readonly sessionId: string;
@@ -33,11 +37,9 @@ export const publishAgentSession = Effect.fn("AgentSessionRegistry.publishAgentS
     readonly scheduledFresh: boolean;
   }) {
     const agent = DRIVER_TO_AGENT[input.driver];
-    if (agent === undefined || input.baseDir.trim() === "" || input.sessionId.trim() === "") {
+    if (agent === undefined) {
       return;
     }
-    const path = yield* Path.Path;
-    const digest = yield* Digest.Digest;
     const hash = Hex.encode(
       yield* digest
         .digest(Digest.sha256, new TextEncoder().encode(input.sessionId))
@@ -56,6 +58,8 @@ export const publishAgentSession = Effect.fn("AgentSessionRegistry.publishAgentS
           contents: `${encoded}\n`,
         }),
       ),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
       Effect.tapError((error) =>
         Effect.logWarning("Failed to publish public agent session file", {
           filePath,
@@ -65,6 +69,5 @@ export const publishAgentSession = Effect.fn("AgentSessionRegistry.publishAgentS
       ),
       Effect.ignore,
     );
-  },
-  Effect.provide(NodeCrypto.layer),
-);
+  });
+});

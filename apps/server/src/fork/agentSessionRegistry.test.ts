@@ -10,7 +10,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { publishAgentSession } from "./agentSessionRegistry.ts";
+import { makePublishAgentSession } from "./agentSessionRegistry.ts";
 
 const decodeUnknownJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -20,6 +20,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const digest = yield* Digest.Digest;
+      const publishAgentSession = yield* makePublishAgentSession;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agent-sessions-" });
       const threadId = ThreadId.make("thread-1");
 
@@ -54,13 +55,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
         baseDir,
         driver: ProviderDriverKind.make("pi"),
         sessionId: "sid-1",
-        threadId,
-        scheduledFresh: false,
-      });
-      yield* publishAgentSession({
-        baseDir,
-        driver: ProviderDriverKind.make("codex"),
-        sessionId: " ",
         threadId,
         scheduledFresh: false,
       });

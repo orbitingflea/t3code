@@ -29,6 +29,7 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -52,7 +53,7 @@ import {
 import { trackDelivery } from "../fork/recoveryHandoff.ts";
 import * as Recovery from "../fork/recoverySession.ts";
 import * as ServerConfig from "../config.ts";
-import { publishAgentSession } from "../fork/agentSessionRegistry.ts";
+import { makePublishAgentSession } from "../fork/agentSessionRegistry.ts";
 import {
   CLAUDE_PROVIDER,
   CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
@@ -459,6 +460,7 @@ export const layer: Layer.Layer<
   | IdAllocator.IdAllocatorV2
   | FileSystem.FileSystem
   | Path.Path
+  | Digest.Digest
   | ServerConfig.ServerConfig
   | ServerSettings.ServerSettingsService
   | GitWorkflowService.GitWorkflowService
@@ -492,6 +494,7 @@ export const layer: Layer.Layer<
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree(
       worktreeRestore.markSetupPending,
     );
+    const publishAgentSession = yield* makePublishAgentSession;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverConfig = yield* ServerConfig.ServerConfig;
@@ -3195,10 +3198,7 @@ export const layer: Layer.Layer<
               sessionId: targetThread.nativeThreadRef.nativeId,
               threadId: projection.thread.id,
               scheduledFresh: isScheduledFreshRun(run, projection.turnItems),
-            }).pipe(
-              Effect.provideService(FileSystem.FileSystem, fileSystem),
-              Effect.provideService(Path.Path, path),
-            );
+            });
           }
           const operation =
             turnInput.resume && !prompted
