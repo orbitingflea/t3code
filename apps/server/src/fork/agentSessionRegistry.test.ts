@@ -14,16 +14,20 @@ import {
   TurnItemId,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
+import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 
 import * as ServerConfig from "../config.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -419,6 +423,271 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
           threadId: threadB,
           scheduledFresh: false,
         });
+      }),
+  );
+
+  it.effect(
+    "serializes concurrent session file writes under the publish lane and tracks quiescence",
+    () =>
+      Effect.gen(function* () {
+        const baseFs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const digest = yield* Digest.Digest;
+        const now = yield* DateTime.now;
+        const baseDir = yield* baseFs.makeTempDirectoryScoped({ prefix: "t3-agent-sessions-ord-" });
+        const quiescence = Quiescence.makeController();
+        const firstRenameReached = yield* Deferred.make<void>();
+        const releaseFirstRename = yield* Deferred.make<void>();
+        let renameCount = 0;
+        let busyDuringFirstRename = 0;
+
+        const gatedFs = FileSystem.makeNoop({
+          ...baseFs,
+          rename: (oldPath, newPath) =>
+            Effect.gen(function* () {
+              if (newPath.endsWith(".json")) {
+                renameCount += 1;
+                if (renameCount === 1) {
+                  busyDuringFirstRename = quiescence.snapshot().busy;
+                  yield* Deferred.succeed(firstRenameReached, undefined);
+                  yield* Deferred.await(releaseFirstRename);
+                }
+              }
+              return yield* baseFs.rename(oldPath, newPath);
+            }),
+        });
+
+        const threadA = ThreadId.make("thread-race-a");
+        const threadB = ThreadId.make("thread-race-b");
+        const driver = ProviderDriverKind.make("codex");
+        const makePt = (id: string, threadId: ThreadId) =>
+          makeProviderThread(threadId, ProviderThreadId.make(id), now, {
+            driver,
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            ownerNodeId: null,
+            nativeThreadRef: { driver, nativeId: "sid-ordered", strength: "strong" },
+            firstRunOrdinal: null,
+            lastRunOrdinal: null,
+          });
+
+        const gatedLayer = RuntimeLayer.layerEventSink.pipe(
+          Layer.provideMerge(SqlitePersistence.layerMemory),
+          Layer.provide(ServerConfig.layerTest(baseDir, baseDir)),
+          Layer.provide(Layer.succeed(FileSystem.FileSystem, gatedFs)),
+          Layer.provide(Layer.succeed(Quiescence.Quiescence, quiescence.tracker)),
+        );
+
+        yield* Effect.gen(function* () {
+          const sink = yield* EventSink.EventSinkV2;
+          yield* sink.write({
+            events: [
+              threadCreatedEvent("evt-ra", makeThread(threadA, now), now),
+              threadCreatedEvent("evt-rb", makeThread(threadB, now), now),
+            ],
+          });
+
+          const first = yield* Effect.forkChild(
+            sink.write({
+              events: [providerThreadUpdatedEvent("evt-pt-ra", makePt("pt-ra", threadA), now)],
+            }),
+          );
+          yield* Deferred.await(firstRenameReached);
+          assert.isAbove(busyDuringFirstRename, 0);
+
+          const second = yield* Effect.forkChild(
+            sink.write({
+              events: [providerThreadUpdatedEvent("evt-pt-rb", makePt("pt-rb", threadB), now)],
+            }),
+          );
+          for (let i = 0; i < 10; i += 1) {
+            yield* Effect.yieldNow;
+          }
+          assert.strictEqual(renameCount, 1);
+
+          yield* Deferred.succeed(releaseFirstRename, undefined);
+          yield* Fiber.join(first);
+          yield* Fiber.join(second);
+        }).pipe(Effect.provide(gatedLayer));
+
+        assert.strictEqual(renameCount, 2);
+        assert.isTrue(quiescence.isIdle());
+
+        const hash = Hex.encode(
+          yield* digest.digest(Digest.sha256, new TextEncoder().encode("sid-ordered")),
+        );
+        const parsed = yield* decodeUnknownJson(
+          yield* baseFs.readFileString(
+            path.join(baseDir, "public", "sessions", `codex-${hash}.json`),
+          ),
+        );
+        assert.deepStrictEqual(parsed, {
+          v: 1,
+          sessionId: "sid-ordered",
+          threadId: threadB,
+          scheduledFresh: false,
+        });
+      }),
+  );
+
+  it.effect(
+    "uses bounded indexed projection queries without scanning run or turn-item history",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const digest = yield* Digest.Digest;
+        const now = yield* DateTime.now;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agent-sessions-plan-" });
+        const threadId = ThreadId.make("thread-long");
+        const driver = ProviderDriverKind.make("claudeAgent");
+
+        yield* Effect.gen(function* () {
+          const sink = yield* EventSink.EventSinkV2;
+          const sql = yield* SqlClient.SqlClient;
+
+          yield* sink.write({
+            events: [threadCreatedEvent("evt-long-thread", makeThread(threadId, now), now)],
+          });
+
+          for (let ordinal = 1; ordinal <= 25; ordinal += 1) {
+            const runId = RunId.make(`run-${ordinal}`);
+            const messageId = MessageId.make(`msg-${ordinal}`);
+            const isFreshDirect = ordinal === 24;
+            const isFreshFallback = ordinal === 25;
+            yield* sink.write({
+              events: [
+                runEvent(
+                  `evt-run-${ordinal}`,
+                  "run.created",
+                  makeRun(threadId, runId, now, {
+                    ordinal,
+                    userMessageId: messageId,
+                    ...(isFreshDirect || isFreshFallback ? { freshContext: true } : {}),
+                  }),
+                  now,
+                ),
+                turnItemUpdatedEvent(
+                  `evt-item-${ordinal}`,
+                  makeUserMessageItem(now, {
+                    id: `item-${ordinal}`,
+                    threadId,
+                    runId: isFreshFallback ? null : runId,
+                    ordinal,
+                    messageId,
+                    ...(isFreshDirect || isFreshFallback
+                      ? { scheduledTaskId: ScheduledTaskId.make(`sched-${ordinal}`) }
+                      : {}),
+                  }),
+                  now,
+                ),
+              ],
+            });
+          }
+          yield* sql`ANALYZE`;
+
+          const captureSelects = (eventId: string, sessionId: string, lastRunOrdinal: number) => {
+            const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+            const pt = makeProviderThread(threadId, ProviderThreadId.make("pt-long"), now, {
+              driver,
+              providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+              ownerNodeId: null,
+              nativeThreadRef: { driver, nativeId: sessionId, strength: "strong" },
+              firstRunOrdinal: 1,
+              lastRunOrdinal,
+            });
+            return sink.write({ events: [providerThreadUpdatedEvent(eventId, pt, now)] }).pipe(
+              Effect.provideService(Statement.CurrentTransformer, (statement) => {
+                statements.push(statement.compile());
+                return Effect.succeed(statement);
+              }),
+              Effect.as(statements),
+            );
+          };
+
+          const explain = (statement: string, params: ReadonlyArray<unknown>) =>
+            sql
+              .unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${statement}`, params)
+              .pipe(Effect.map((rows) => rows.map((row) => row.detail)));
+
+          const routineStatements = yield* captureSelects("evt-pt-routine", "sid-routine", 20);
+          const routineRunSelect = routineStatements.find(
+            ([query]) =>
+              query.includes("SELECT payload_json") &&
+              query.includes("orchestration_v2_projection_runs"),
+          );
+          assert.isDefined(routineRunSelect);
+          const routineRunPlan = yield* explain(routineRunSelect[0], routineRunSelect[1]);
+          assert.isTrue(
+            routineRunPlan.some((detail) =>
+              /USING INDEX orchestration_v2_projection_runs_thread_ordinal_idx \(thread_id=\? AND ordinal=\?\)/.test(
+                detail,
+              ),
+            ),
+            `Expected indexed run lookup, got: ${routineRunPlan.join(" | ")}`,
+          );
+          assert.isFalse(
+            routineStatements.some(
+              ([query]) =>
+                query.includes("SELECT") &&
+                query.includes("orchestration_v2_projection_turn_items"),
+            ),
+          );
+
+          const directStatements = yield* captureSelects("evt-pt-direct", "sid-direct", 24);
+          const directItemSelect = directStatements.find(
+            ([query]) =>
+              query.includes("SELECT payload_json") &&
+              query.includes("orchestration_v2_projection_turn_items"),
+          );
+          assert.isDefined(directItemSelect);
+          const directItemPlan = yield* explain(directItemSelect[0], directItemSelect[1]);
+          assert.isTrue(
+            directItemPlan.some((detail) =>
+              /USING INDEX orchestration_v2_projection_turn_items_thread_run_idx \(thread_id=\? AND run_id=\?\)/.test(
+                detail,
+              ),
+            ),
+            `Expected indexed run turn-item lookup, got: ${directItemPlan.join(" | ")}`,
+          );
+
+          const fallbackStatements = yield* captureSelects("evt-pt-fallback", "sid-fallback", 25);
+          const fallbackItemSelect = fallbackStatements.find(
+            ([query]) =>
+              query.includes("SELECT payload_json") &&
+              query.includes("orchestration_v2_projection_turn_items_message_ordinal_idx"),
+          );
+          assert.isDefined(fallbackItemSelect);
+          const fallbackItemPlan = yield* explain(fallbackItemSelect[0], fallbackItemSelect[1]);
+          assert.isTrue(
+            fallbackItemPlan.some((detail) =>
+              /USING INDEX orchestration_v2_projection_turn_items_message_ordinal_idx \(thread_id=\? AND <expr>=\?\)/.test(
+                detail,
+              ),
+            ),
+            `Expected indexed message-ordinal fallback lookup, got: ${fallbackItemPlan.join(" | ")}`,
+          );
+        }).pipe(Effect.provide(makeRegistryTestLayer(baseDir)));
+
+        for (const [sessionId, scheduledFresh] of [
+          ["sid-routine", false],
+          ["sid-direct", true],
+          ["sid-fallback", true],
+        ] as const) {
+          const hash = Hex.encode(
+            yield* digest.digest(Digest.sha256, new TextEncoder().encode(sessionId)),
+          );
+          const parsed = yield* decodeUnknownJson(
+            yield* fs.readFileString(
+              path.join(baseDir, "public", "sessions", `claude-${hash}.json`),
+            ),
+          );
+          assert.deepStrictEqual(parsed, {
+            v: 1,
+            sessionId,
+            threadId,
+            scheduledFresh,
+          });
+        }
       }),
   );
 });
