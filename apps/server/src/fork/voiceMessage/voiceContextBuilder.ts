@@ -1,6 +1,11 @@
-import type { MessageId, OrchestrationV2ConversationMessage } from "@t3tools/contracts";
+import {
+  isChatThread,
+  type MessageId,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
+} from "@t3tools/contracts";
 
-import { isHiddenInternalUserRecord } from "../chatMode/ChatFilter.ts";
+import { isChatVisibleMessage, isHiddenInternalUserRecord } from "../chatMode/ChatFilter.ts";
 
 const DEFAULT_VOICE_CONTEXT_MAX_TURNS = 8;
 const DEFAULT_VOICE_CONTEXT_MAX_CHARS = 3_000;
@@ -66,6 +71,7 @@ function isVisibleContextMessage(message: OrchestrationV2ConversationMessage): b
 }
 
 export function buildChatTranscriptionContext(input: {
+  readonly thread: Pick<OrchestrationV2AppThread, "tags">;
   readonly messages: ReadonlyArray<OrchestrationV2ConversationMessage>;
   readonly beforeMessageId: MessageId;
   readonly maxTurns?: number | undefined;
@@ -73,8 +79,11 @@ export function buildChatTranscriptionContext(input: {
 }): string {
   const maxTurns = input.maxTurns ?? DEFAULT_VOICE_CONTEXT_MAX_TURNS;
   const maxChars = input.maxChars ?? DEFAULT_VOICE_CONTEXT_MAX_CHARS;
-  const targetIndex = input.messages.findIndex((message) => message.id === input.beforeMessageId);
-  const priorMessages = targetIndex >= 0 ? input.messages.slice(0, targetIndex) : input.messages;
+  const sourceMessages = isChatThread(input.thread)
+    ? input.messages.filter(isChatVisibleMessage)
+    : input.messages;
+  const targetIndex = sourceMessages.findIndex((message) => message.id === input.beforeMessageId);
+  const priorMessages = targetIndex >= 0 ? sourceMessages.slice(0, targetIndex) : sourceMessages;
 
   const visible: Array<ContextTurn> = [];
   for (const message of priorMessages) {

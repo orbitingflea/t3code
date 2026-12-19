@@ -97,6 +97,36 @@ export function stripVoiceTranscriptSpans(
   return rewriteVoiceSpans(text, voiceTranscripts, () => "");
 }
 
+function voiceContextTokenReplacement(
+  recordByAttachmentId: ReadonlyMap<string, VoiceFileContextRecord>,
+  attachmentId: string,
+): string {
+  const record = recordByAttachmentId.get(attachmentId);
+  return record === undefined
+    ? ""
+    : formatComposerContextReference({
+        kind: "file",
+        contextId: record.contextId,
+        label: record.label,
+      });
+}
+
+/**
+ * Restores inline `[Voice](t3-context://v1/file/...)` references for all voice slots
+ * so queued edits uniformly keep voice recordings as editable inline chips.
+ */
+export function restoreVoiceContextTokens(input: {
+  readonly text: string;
+  readonly context?: OrchestrationMessageContext | undefined;
+  readonly voiceTranscripts?: ReadonlyArray<VoiceTranscriptEntry> | undefined;
+}): string {
+  if (!input.voiceTranscripts || input.voiceTranscripts.length === 0) return input.text;
+  const recordByAttachmentId = voiceContextRecordsByAttachmentId(input.context);
+  return rewriteVoiceSpans(input.text, input.voiceTranscripts, (entry) =>
+    voiceContextTokenReplacement(recordByAttachmentId, entry.attachmentId),
+  );
+}
+
 /**
  * Restores inline `[Voice](t3-context://v1/file/...)` references for pending/failed voice
  * slots while keeping completed transcripts as plain text.
@@ -108,17 +138,11 @@ export function restorePendingVoiceContextTokens(input: {
 }): string {
   if (!input.voiceTranscripts || input.voiceTranscripts.length === 0) return input.text;
   const recordByAttachmentId = voiceContextRecordsByAttachmentId(input.context);
-  return rewriteVoiceSpans(input.text, input.voiceTranscripts, (entry) => {
-    if (entry.status === "completed") return undefined;
-    const record = recordByAttachmentId.get(entry.attachmentId);
-    return record === undefined
-      ? ""
-      : formatComposerContextReference({
-          kind: "file",
-          contextId: record.contextId,
-          label: record.label,
-        });
-  });
+  return rewriteVoiceSpans(input.text, input.voiceTranscripts, (entry) =>
+    entry.status === "completed"
+      ? undefined
+      : voiceContextTokenReplacement(recordByAttachmentId, entry.attachmentId),
+  );
 }
 
 /** Prepares a message's text for provider dispatch, restoring pending inline voice tokens. */

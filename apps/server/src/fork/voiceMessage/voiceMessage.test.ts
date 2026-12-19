@@ -1,4 +1,6 @@
 import {
+  CHAT_REPLY_MESSAGE_ID_PREFIX,
+  CHAT_THREAD_TAG,
   ChatAttachmentId,
   CommandId,
   ComposerContextId,
@@ -375,6 +377,7 @@ describe("voiceContextBuilder", () => {
     ];
 
     const context = buildChatTranscriptionContext({
+      thread: makeThread(),
       messages,
       beforeMessageId: MessageId.make("m4"),
       maxTurns: 8,
@@ -386,6 +389,29 @@ describe("voiceContextBuilder", () => {
     expect(context).not.toContain("Hidden trigger text");
     expect(context).not.toContain("System notice");
     expect(context).not.toContain("Later message");
+
+    const chatModeMessages: Array<OrchestrationV2ConversationMessage> = [
+      makeUserMessage("c1", "User question"),
+      {
+        ...makeUserMessage("msg:internal-trace", "INTERNAL-ONLY-TRACE"),
+        role: "assistant",
+        createdBy: "agent",
+      },
+      {
+        ...makeUserMessage(`${CHAT_REPLY_MESSAGE_ID_PREFIX}1`, "VISIBLE-REPLY"),
+        role: "assistant",
+        createdBy: "agent",
+      },
+      makeUserMessage("c2", VOICE_TRANSCRIPTION_PENDING_MARKER),
+    ];
+    const chatModeContext = buildChatTranscriptionContext({
+      thread: { ...makeThread(), tags: [CHAT_THREAD_TAG] },
+      messages: chatModeMessages,
+      beforeMessageId: MessageId.make("c2"),
+    });
+    expect(chatModeContext).toContain("User: User question");
+    expect(chatModeContext).toContain("Assistant: VISIBLE-REPLY");
+    expect(chatModeContext).not.toContain("INTERNAL-ONLY-TRACE");
     expect(buildVoiceTranscriptionPrompt(context)).toContain("<conversation_context>");
   });
 });
@@ -851,13 +877,37 @@ effectIt.layer(queuedVoiceTestLayer)("queued voice edit and promote-to-steer", (
           text: "Fix foo",
         });
 
+        // Editing around the voice chip after completion preserves both the transcript and audio.
+        yield* orchestrator.dispatch({
+          type: "queued-run.edit",
+          commandId: CommandId.make("cmd:queued-voice-edit-keep"),
+          threadId,
+          runId: queuedRun.id,
+          text: "[Voice](t3-context://v1/file/ctx_queued_1) plus detail",
+          attachments: [voice],
+        });
+
+        const afterKeepEdit = (yield* projections.getThreadProjection(threadId)).messages.find(
+          (message) => message.id === queuedMessageId,
+        )!;
+        expect(afterKeepEdit.text).toBe("Fix foo plus detail");
+        expect(afterKeepEdit.attachments).toEqual([voice]);
+        expect(afterKeepEdit.voiceTranscripts).toHaveLength(1);
+        expect(afterKeepEdit.voiceTranscripts?.[0]).toMatchObject({
+          attachmentId: voice.id,
+          status: "completed",
+          start: 0,
+          end: "Fix foo".length,
+        });
+
+        // Removing the voice chip and saving plain text drops the voice slot cleanly.
         yield* orchestrator.dispatch({
           type: "queued-run.edit",
           commandId: CommandId.make("cmd:queued-voice-edit"),
           threadId,
           runId: queuedRun.id,
           text: "Fix bar",
-          attachments: [voice],
+          attachments: [],
         });
 
         const afterEdit = (yield* projections.getThreadProjection(threadId)).messages.find(

@@ -138,6 +138,7 @@ const makeVoiceMessageTranscriptionService = Effect.fn("VoiceMessageTranscriptio
               }
 
               const contextText = buildChatTranscriptionContext({
+                thread,
                 messages,
                 beforeMessageId: messageId,
               });

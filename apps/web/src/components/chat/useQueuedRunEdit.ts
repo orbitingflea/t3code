@@ -33,7 +33,7 @@ import {
   restoreAttachmentOnlyBootstrapPrompt,
   stripAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
-import { restorePendingVoiceContextTokens } from "@t3tools/shared/fork/voiceMessageSpans";
+import { restoreVoiceContextTokens } from "@t3tools/shared/fork/voiceMessageSpans";
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import { Atom } from "effect/reactivity";
 import { useEffect, type RefObject } from "react";
@@ -341,7 +341,7 @@ export function useQueuedRunEdit(input: {
     const message = serverProjection?.messages.find((message) => message.id === request.messageId);
     const context = message?.context;
     const sentText = stripAttachmentOnlyBootstrapPrompt(
-      restorePendingVoiceContextTokens({
+      restoreVoiceContextTokens({
         text: request.text,
         context,
         voiceTranscripts: message?.voiceTranscripts,

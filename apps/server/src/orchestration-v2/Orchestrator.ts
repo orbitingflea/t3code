@@ -21,10 +21,7 @@ import { isListedThreadLineage, sameThreadGroup, threadIssueKeysEqual } from "@t
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { ForegroundCommands } from "../fork/backgroundJobs/ForegroundCommands.ts";
 import * as ChatReplyCommands from "../fork/chatMode/ChatReplyCommands.ts";
-import {
-  dropCompletedVoiceAttachments,
-  prepareUserMessageVoiceState,
-} from "../fork/voiceMessage/voiceMessageText.ts";
+import { prepareUserMessageVoiceState } from "../fork/voiceMessage/voiceMessageText.ts";
 import { stripVoiceTranscriptSpans } from "@t3tools/shared/fork/voiceMessageSpans";
 import * as VoiceTranscriptCommands from "../fork/voiceMessage/voiceTranscriptCommands.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
@@ -14580,15 +14577,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: updatedRun,
       });
     }
-    const nextAttachments = dropCompletedVoiceAttachments(
-      command.attachments ?? queuedMessage.attachments,
-      queuedMessage.voiceTranscripts,
-    );
+    const nextAttachments = command.attachments ?? queuedMessage.attachments;
     const editedVoiceState = prepareUserMessageVoiceState({
       messageId: queuedMessage.id,
       text: command.text,
       attachments: nextAttachments,
       context: command.context ?? queuedMessage.context,
+      previousMessage: queuedMessage,
       now,
     });
     const { voiceTranscripts: _previousVoiceTranscripts, ...editableMessage } = queuedMessage;

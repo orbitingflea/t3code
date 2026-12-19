@@ -23,7 +23,7 @@ export interface PreparedUserMessageVoiceState {
 }
 
 /**
- * Resolves voice attachment slots once at message creation and writes pending markers
+ * Resolves voice attachment slots and writes pending markers or preserved completed transcripts
  * directly into projection `text`, pinning each slot's Unicode code-point `[start, end)` span.
  */
 export function prepareUserMessageVoiceState(input: {
@@ -31,6 +31,12 @@ export function prepareUserMessageVoiceState(input: {
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly context?: OrchestrationMessageContext | undefined;
+  readonly previousMessage?:
+    | {
+        readonly text: string;
+        readonly voiceTranscripts?: ReadonlyArray<VoiceTranscriptEntry> | undefined;
+      }
+    | undefined;
   readonly now: DateTime.Utc;
 }): PreparedUserMessageVoiceState {
   if (isSilentTriggerMessageId(input.messageId)) {
@@ -42,6 +48,16 @@ export function prepareUserMessageVoiceState(input: {
   );
   if (voiceAttachments.length === 0) {
     return { text: input.text };
+  }
+
+  const completedByAttachmentId = new Map<string, string>();
+  if (input.previousMessage?.voiceTranscripts?.length) {
+    const prevPoints = Array.from(input.previousMessage.text);
+    for (const entry of input.previousMessage.voiceTranscripts) {
+      if (entry.status !== "completed") continue;
+      const text = prevPoints.slice(entry.start, entry.end).join("").trim();
+      if (text.length > 0) completedByAttachmentId.set(entry.attachmentId, text);
+    }
   }
 
   const contextRecords = voiceContextRecordsByAttachmentId(input.context);
@@ -83,6 +99,24 @@ export function prepareUserMessageVoiceState(input: {
   let outputText = "";
   let cpCursor = 0;
 
+  const appendSlot = (attachment: Extract<ChatAttachment, { readonly type: "file" }>) => {
+    const completedText = completedByAttachmentId.get(attachment.id);
+    const slotText = completedText ?? VOICE_TRANSCRIPTION_PENDING_MARKER;
+    const slotLen =
+      completedText === undefined ? PENDING_MARKER_CP_LEN : Array.from(slotText).length;
+    const start = cpCursor;
+    outputText += slotText;
+    cpCursor += slotLen;
+    entries.push({
+      attachmentId: attachment.id,
+      fileName: attachment.name,
+      status: completedText === undefined ? "pending" : "completed",
+      start,
+      end: cpCursor,
+      updatedAt,
+    });
+  };
+
   if (inlineMatches.length > 0) {
     let utf16Cursor = 0;
     for (const match of inlineMatches) {
@@ -90,19 +124,7 @@ export function prepareUserMessageVoiceState(input: {
       const prefix = input.text.slice(utf16Cursor, match.utf16Start);
       outputText += prefix;
       cpCursor += Array.from(prefix).length;
-
-      const start = cpCursor;
-      outputText += VOICE_TRANSCRIPTION_PENDING_MARKER;
-      cpCursor += PENDING_MARKER_CP_LEN;
-
-      entries.push({
-        attachmentId: match.attachment.id,
-        fileName: match.attachment.name,
-        status: "pending",
-        start,
-        end: cpCursor,
-        updatedAt,
-      });
+      appendSlot(match.attachment);
       utf16Cursor = match.utf16End;
     }
     const tail = input.text.slice(utf16Cursor);
@@ -121,22 +143,11 @@ export function prepareUserMessageVoiceState(input: {
       cpCursor += sep.length;
     }
     for (let index = 0; index < detachedAttachments.length; index += 1) {
-      const attachment = detachedAttachments[index]!;
       if (index > 0) {
         outputText += "\n";
         cpCursor += 1;
       }
-      const start = cpCursor;
-      outputText += VOICE_TRANSCRIPTION_PENDING_MARKER;
-      cpCursor += PENDING_MARKER_CP_LEN;
-      entries.push({
-        attachmentId: attachment.id,
-        fileName: attachment.name,
-        status: "pending",
-        start,
-        end: cpCursor,
-        updatedAt,
-      });
+      appendSlot(detachedAttachments[index]!);
     }
   }
 
@@ -144,19 +155,6 @@ export function prepareUserMessageVoiceState(input: {
     text: outputText,
     voiceTranscripts: entries,
   };
-}
-
-export function dropCompletedVoiceAttachments(
-  attachments: ReadonlyArray<ChatAttachment>,
-  existingVoiceTranscripts: ReadonlyArray<VoiceTranscriptEntry> | undefined,
-): ReadonlyArray<ChatAttachment> {
-  const completedIds = new Set(
-    (existingVoiceTranscripts ?? [])
-      .filter((entry) => entry.status === "completed")
-      .map((entry) => entry.attachmentId),
-  );
-  if (completedIds.size === 0) return attachments;
-  return attachments.filter((attachment) => !completedIds.has(attachment.id));
 }
 
 export type VoiceSlotUpdateResult =

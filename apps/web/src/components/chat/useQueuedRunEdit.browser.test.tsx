@@ -793,3 +793,100 @@ it.each([false, true])(
       );
   },
 );
+
+it("restores inline voice chips uniformly for both completed and pending queued voice edits", async () => {
+  const { hook } = setup();
+  const completedVoice = {
+    type: "file" as const,
+    id: ChatAttachmentId.make("voice-done"),
+    name: "Voice.wav",
+    mimeType: "audio/wav",
+    sizeBytes: 32_044,
+  };
+  const pendingVoice = {
+    type: "file" as const,
+    id: ChatAttachmentId.make("voice-pending"),
+    name: "Voice 2.wav",
+    mimeType: "audio/wav",
+    sizeBytes: 32_044,
+  };
+  const completedContextId = ComposerContextId.make("ctx-voice-done");
+  const pendingContextId = ComposerContextId.make("ctx-voice-pending");
+  const context = {
+    version: 1 as const,
+    records: [
+      {
+        version: 1 as const,
+        kind: "file" as const,
+        label: "Voice",
+        contextId: completedContextId,
+        attachmentId: completedVoice.id,
+        name: completedVoice.name,
+        mimeType: completedVoice.mimeType,
+        sizeBytes: completedVoice.sizeBytes,
+      },
+      {
+        version: 1 as const,
+        kind: "file" as const,
+        label: "Voice",
+        contextId: pendingContextId,
+        attachmentId: pendingVoice.id,
+        name: pendingVoice.name,
+        mimeType: pendingVoice.mimeType,
+        sizeBytes: pendingVoice.sizeBytes,
+      },
+    ],
+  };
+  const text = "Fix foo [Voice message: transcription pending]";
+  await using _screen = await render(
+    view(THREAD_A, "queued", hook, [
+      {
+        id: MessageId.make("message-1"),
+        text,
+        attachments: [completedVoice, pendingVoice],
+        context,
+        voiceTranscripts: [
+          {
+            attachmentId: completedVoice.id,
+            fileName: completedVoice.name,
+            status: "completed" as const,
+            start: 0,
+            end: "Fix foo".length,
+            updatedAt: "2026-12-19T16:30:00.000Z",
+          },
+          {
+            attachmentId: pendingVoice.id,
+            fileName: pendingVoice.name,
+            status: "pending" as const,
+            start: "Fix foo ".length,
+            end: text.length,
+            updatedAt: "2026-12-19T16:30:00.000Z",
+          },
+        ],
+      },
+    ]),
+  );
+
+  await act(() =>
+    requireHook(hook).beginEdit({
+      runId: RUN,
+      messageId: MessageId.make("message-1"),
+      text,
+      attachments: [completedVoice, pendingVoice],
+    }),
+  );
+
+  expect(
+    requireHook(hook).editingAttachments?.map((item) => ({
+      id: item.attachment.id,
+      contextIds: item.contextIds,
+    })),
+  ).toEqual([
+    { id: completedVoice.id, contextIds: [completedContextId] },
+    { id: pendingVoice.id, contextIds: [pendingContextId] },
+  ]);
+  const target = requireHook(hook).draftTarget;
+  expect(useComposerDraftStore.getState().getComposerDraft(target)?.prompt).toBe(
+    `[Voice](t3-context://v1/file/${completedContextId}) [Voice](t3-context://v1/file/${pendingContextId})`,
+  );
+});
