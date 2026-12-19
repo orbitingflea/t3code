@@ -25,7 +25,6 @@ import { encodeSpeechWav, resolveSpeechVocabulary } from "@t3tools/shared/speech
 import * as Schema from "effect/Schema";
 import { useEffect, useSyncExternalStore } from "react";
 
-import { offerRecordingUndo } from "../fork/cancelledVoice";
 import { toastManager } from "../components/ui/toast";
 import { chooseRecordingMicrophone } from "./browserMicrophones";
 import {
@@ -64,6 +63,7 @@ export type VoiceRecordingContext = {
 };
 
 export type VoiceInputTarget = {
+  readonly cancelRecording?: ((wav: Uint8Array<ArrayBuffer>) => void) | undefined;
   readonly attachRecording?: ((wav: Uint8Array<ArrayBuffer>) => Promise<void>) | null;
   readonly ownerKey: string;
   /** Names the draft in the indicator shown while its editor is off screen. */
@@ -265,7 +265,7 @@ export class VoiceInputSession {
           options.signal.throwIfAborted();
           const wav = encodeSpeechWav(samples);
           if (this.pendingAction === "undo") {
-            offerRecordingUndo(() => attach(wav));
+            target.cancelRecording?.(wav);
             return "cancelled";
           }
           await attach(wav);
@@ -428,7 +428,7 @@ export class VoiceInputSession {
 
   cancel(): void {
     if (this.pendingAction === "undo") return;
-    if (this.target?.attachRecording && this.state.phase === "recording") {
+    if (this.target?.cancelRecording && this.state.phase === "recording") {
       this.pendingAction = "undo";
       void this.controller.stop();
     } else {

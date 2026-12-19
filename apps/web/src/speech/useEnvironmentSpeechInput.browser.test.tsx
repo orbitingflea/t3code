@@ -19,6 +19,7 @@ import { act, render, stubGlobal } from "../../test/render";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import { VoiceInputSetup } from "../components/chat/VoiceInputSetup";
 import type { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
+import { useRecordingUndo } from "../fork/cancelledVoice";
 import { useEnvironmentSpeechInput } from "./useEnvironmentSpeechInput";
 import {
   chooseAudioDestination,
@@ -300,7 +301,14 @@ function Probe(props: {
   readonly resolveOwnerKey?: () => string | null;
   readonly acceptsAudio?: boolean;
 }) {
+  const cancelAudio = useRecordingUndo({
+    key: props.ownerKey ?? "draft",
+    environmentId: THREAD_ENV as EnvironmentId,
+    resolveKey: props.resolveOwnerKey,
+    restore: mocks.committed,
+  });
   const value = useEnvironmentSpeechInput({
+    cancelAudio,
     environmentId: THREAD_ENV as EnvironmentId,
     projectId: props.projectId as ProjectId | undefined,
     projectName: props.projectName,
@@ -314,7 +322,6 @@ function Probe(props: {
           commitStoredText: (text) => {
             mocks.storedDraft = text;
           },
-          ...(props.resolveOwnerKey ? { resolveOwnerKey: props.resolveOwnerKey } : {}),
           open: () => {},
         }
       : undefined,
@@ -833,10 +840,10 @@ it("keeps cancelled audio out of the draft until Undo and never attaches it to a
     await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("idle"));
     const undo = mocks.toast.mock.lastCall?.[0].actionProps.onClick;
     expect(mocks.committed).not.toHaveBeenCalled();
-    await screen.rerender(<Probe ownerKey="other" acceptsAudio />);
+    await screen.rerender(<Probe key="other" ownerKey="other" acceptsAudio />);
     await act(() => undo());
     expect(mocks.committed).not.toHaveBeenCalled();
-    await screen.rerender(<Probe ownerKey="original" acceptsAudio />);
+    await screen.rerender(<Probe key="remounted" ownerKey="original" acceptsAudio />);
     await act(() => undo());
     expect(mocks.committed).toHaveBeenCalledOnce();
     const wav = mocks.committed.mock.calls[0]?.[0];
