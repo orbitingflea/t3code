@@ -8796,6 +8796,7 @@
   "95f022c48452dc26": "Erro desconhecido de remoção do IndexedDB",
   "209af684ae725118": "Erro desconhecido de cursor do IndexedDB",
   "3d972ff4e82a7a4a": "O armazenamento seguro do desktop não está disponível neste contexto do sistema.",
+  "6127c5f251cf2f79": "Gravação cancelada",
   "fc37d0dc21caa8aa": [
     [
       "count",
@@ -9774,6 +9775,7 @@
   "21755d6e9eaa5f1c": "Iniciar entrada de voz",
   "6d1165b931746846": "Pular",
   "af3f008d527296eb": "Parar entrada de voz",
+  "b1a6c535a5be1e9e": "Esc cancela a gravação",
   "6756ae8537340415": "Esc descarta a gravação",
   "44efb3045fac788d": "Cancelar download",
   "f0b5887a12663c84": "Pressione o microfone para começar a ditar.",

@@ -57,6 +57,7 @@ const mocks = vi.hoisted(() => ({
   projectWords: {} as Record<string, SpeechCustomWords>,
   transcripts: [] as Array<string | Error>,
   committed: vi.fn(),
+  toast: vi.fn(),
   draft: "",
   appleSpeech: false,
   storedDraft: "" as string | null,
@@ -139,7 +140,7 @@ vi.mock("../hooks/useSettings", () => ({
     }),
 }));
 vi.mock("./runEnvironmentSpeech", () => ({ runEnvironmentSpeech: Effect.runPromise }));
-vi.mock("../components/ui/toast", () => ({ toastManager: { add: vi.fn() } }));
+vi.mock("../components/ui/toast", () => ({ toastManager: { add: mocks.toast, close: vi.fn() } }));
 vi.mock("@t3tools/client-runtime/voice-input", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@t3tools/client-runtime/voice-input")>()),
   getEnvironmentSpeechStatus: (prepared: PreparedConnection) =>
@@ -277,6 +278,7 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.projectWords = {};
   mocks.transcripts = [];
   mocks.committed.mockClear();
+  mocks.toast.mockClear();
   mocks.draft = "";
   mocks.appleSpeech = false;
   mocks.storedDraft = "";
@@ -295,6 +297,7 @@ function Probe(props: {
   readonly showWizard?: boolean;
   readonly ownerKey?: string;
   readonly persistent?: boolean;
+  readonly resolveOwnerKey?: () => string | null;
   readonly acceptsAudio?: boolean;
 }) {
   const value = useEnvironmentSpeechInput({
@@ -311,6 +314,7 @@ function Probe(props: {
           commitStoredText: (text) => {
             mocks.storedDraft = text;
           },
+          ...(props.resolveOwnerKey ? { resolveOwnerKey: props.resolveOwnerKey } : {}),
           open: () => {},
         }
       : undefined,
@@ -812,6 +816,66 @@ it("keeps a raw recording in its thread draft while a question prompt takes the 
     await act(() => mocks.voice.stop());
     await vi.waitFor(() => expect(mocks.committed).toHaveBeenCalledOnce());
     expect(mocks.transcribeCalls).toEqual([]);
+  } finally {
+    localStorage.removeItem(key);
+  }
+});
+
+it("keeps cancelled audio out of the draft until Undo and never attaches it to another owner", async () => {
+  setup({ destination: "env-a" });
+  const key = "t3code:voice-raw-audio:v1";
+  localStorage.setItem(key, "true");
+  try {
+    await using screen = await render(<Probe ownerKey="original" acceptsAudio />);
+    using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array([0.5]).buffer));
+    await act(() => mocks.voice.start());
+    await act(() => mocks.voice.cancel());
+    await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("idle"));
+    const undo = mocks.toast.mock.lastCall?.[0].actionProps.onClick;
+    expect(mocks.committed).not.toHaveBeenCalled();
+    await screen.rerender(<Probe ownerKey="other" acceptsAudio />);
+    await act(() => undo());
+    expect(mocks.committed).not.toHaveBeenCalled();
+    await screen.rerender(<Probe ownerKey="original" acceptsAudio />);
+    await act(() => undo());
+    expect(mocks.committed).toHaveBeenCalledOnce();
+    const wav = mocks.committed.mock.calls[0]?.[0];
+    expect(new DataView(wav.buffer).getInt16(44, true)).toBe(16384);
+  } finally {
+    localStorage.removeItem(key);
+  }
+});
+
+it("restores cancelled audio after a draft promotes to a thread", async () => {
+  setup({ destination: "env-a" });
+  const key = "t3code:voice-raw-audio:v1";
+  localStorage.setItem(key, "true");
+  try {
+    let liveOwnerKey: string | null = "draft:1";
+    await using screen = await render(
+      <Probe ownerKey="draft:1" persistent resolveOwnerKey={() => liveOwnerKey} acceptsAudio />,
+    );
+    using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array([0.25]).buffer));
+    await act(() => mocks.voice.start());
+    await act(() => mocks.voice.cancel());
+    await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("idle"));
+    const undo = mocks.toast.mock.lastCall?.[0].actionProps.onClick;
+    liveOwnerKey = "env:thread-1";
+    await screen.rerender(
+      <Probe ownerKey="other" persistent resolveOwnerKey={() => liveOwnerKey} acceptsAudio />,
+    );
+    await act(() => undo());
+    expect(mocks.committed).not.toHaveBeenCalled();
+    await screen.rerender(
+      <Probe
+        ownerKey="env:thread-1"
+        persistent
+        resolveOwnerKey={() => liveOwnerKey}
+        acceptsAudio
+      />,
+    );
+    await act(() => undo());
+    expect(mocks.committed).toHaveBeenCalledOnce();
   } finally {
     localStorage.removeItem(key);
   }

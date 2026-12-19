@@ -5,7 +5,6 @@ import {
   voiceInputBlocksSubmission,
   type VoiceDraftSnapshot,
   type VoiceInputControllerDependencies,
-  type VoiceRecordingHandler,
   type VoiceInputFailure,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
@@ -22,10 +21,11 @@ import type {
   SpeechTranscriptionOptions,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS, EnvironmentInternalError } from "@t3tools/contracts";
-import { resolveSpeechVocabulary } from "@t3tools/shared/speech";
+import { encodeSpeechWav, resolveSpeechVocabulary } from "@t3tools/shared/speech";
 import * as Schema from "effect/Schema";
 import { useEffect, useSyncExternalStore } from "react";
 
+import { offerRecordingUndo } from "../fork/cancelledVoice";
 import { toastManager } from "../components/ui/toast";
 import { chooseRecordingMicrophone } from "./browserMicrophones";
 import {
@@ -64,7 +64,7 @@ export type VoiceRecordingContext = {
 };
 
 export type VoiceInputTarget = {
-  readonly attachRecording?: VoiceRecordingHandler | null;
+  readonly attachRecording?: ((wav: Uint8Array<ArrayBuffer>) => Promise<void>) | null;
   readonly ownerKey: string;
   /** Names the draft in the indicator shown while its editor is off screen. */
   readonly label: string | null;
@@ -128,11 +128,14 @@ export class VoiceInputSession {
   readonly key: SessionKey;
   private readonly controller: VoiceInputController;
   private target: VoiceInputTarget | null = null;
-  private pendingSubmission: {
-    readonly ownerKey: string;
-    readonly submit: (text: string) => void;
-    text?: string;
-  } | null = null;
+  private pendingAction:
+    | "undo"
+    | {
+        readonly ownerKey: string;
+        readonly submit: (text: string) => void;
+        text?: string;
+      }
+    | null = null;
   private snapshot: VoiceInputSessionSnapshot = {
     state: IDLE_VOICE_STATE,
     target: null,
@@ -257,7 +260,15 @@ export class VoiceInputSession {
         const attach = target?.attachRecording;
         if (!target || !attach) return null;
         return async (uri, options) => {
-          await attach(uri, options);
+          const response = await fetch(uri, { signal: options.signal });
+          const samples = new Float32Array(await response.arrayBuffer());
+          options.signal.throwIfAborted();
+          const wav = encodeSpeechWav(samples);
+          if (this.pendingAction === "undo") {
+            offerRecordingUndo(() => attach(wav));
+            return "cancelled";
+          }
+          await attach(wav);
           const waiting = this.pendingSubmission && target.waitForSubmission?.(options.signal);
           if (waiting) await waiting;
           if (!options.signal.aborted && this.pendingSubmission?.ownerKey === target.ownerKey) {
@@ -318,16 +329,20 @@ export class VoiceInputSession {
         if (state.phase !== "recording" && state.phase !== "transcribing")
           this.publishActivity(SILENT_ACTIVITY);
         if (state.phase === "error") {
-          this.pendingSubmission = null;
+          this.pendingAction = null;
           return;
         }
-        if (state.phase === "idle" && this.pendingSubmission !== null) {
+        if (state.phase === "idle") {
           const pending = this.pendingSubmission;
-          this.pendingSubmission = null;
-          if (pending.text !== undefined) pending.submit(pending.text);
+          this.pendingAction = null;
+          if (pending?.text !== undefined) pending.submit(pending.text);
         }
       },
     });
+  }
+
+  private get pendingSubmission() {
+    return this.pendingAction === "undo" ? null : this.pendingAction;
   }
 
   get state(): VoiceInputState {
@@ -371,7 +386,7 @@ export class VoiceInputSession {
       voiceInputBlocksSubmission(this.controller.currentState) &&
       this.target?.ownerKey !== target.ownerKey;
     if (busyElsewhere) return Promise.resolve();
-    this.pendingSubmission = null;
+    this.pendingAction = null;
     this.target = target;
     this.onSpeechStatus = onSpeechStatus;
     this.levelHistory.fill(0);
@@ -393,12 +408,13 @@ export class VoiceInputSession {
   queueSubmission(ownerKey: string, submit: (text: string) => void): boolean {
     if (
       this.disposed ||
+      this.pendingAction === "undo" ||
       this.target?.ownerKey !== ownerKey ||
       !voiceInputBlocksSubmission(this.controller.currentState)
     ) {
       return false;
     }
-    this.pendingSubmission = { ownerKey, submit };
+    this.pendingAction = { ownerKey, submit };
     this.publish({ ...this.snapshot, sendPending: true });
     if (this.controller.currentState.phase === "recording") {
       void this.controller.stop();
@@ -411,7 +427,17 @@ export class VoiceInputSession {
   }
 
   cancel(): void {
-    this.pendingSubmission = null;
+    if (this.pendingAction === "undo") return;
+    if (this.target?.attachRecording && this.state.phase === "recording") {
+      this.pendingAction = "undo";
+      void this.controller.stop();
+    } else {
+      this.abandon();
+    }
+  }
+
+  abandon(): void {
+    this.pendingAction = null;
     this.controller.cancel();
   }
 
@@ -423,13 +449,13 @@ export class VoiceInputSession {
   ownerChanged(ownerKey: string): void {
     if (this.target?.ownerKey !== ownerKey) return;
     if (this.target.persistent && this.target.readDraft() !== null) return;
-    this.pendingSubmission = null;
+    this.pendingAction = null;
     this.controller.ownerChanged();
   }
 
   dispose(): void {
     this.disposed = true;
-    this.pendingSubmission = null;
+    this.pendingAction = null;
     this.controller.dispose();
     this.listeners.clear();
     this.activityListeners.clear();

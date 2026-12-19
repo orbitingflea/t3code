@@ -8618,6 +8618,7 @@
   "95f022c48452dc26": "Unknown IndexedDB remove error",
   "209af684ae725118": "Unknown IndexedDB cursor error",
   "3d972ff4e82a7a4a": "Desktop secure storage is unavailable in this system context.",
+  "6127c5f251cf2f79": "Recording cancelled",
   "fc37d0dc21caa8aa": [
     "Settled ",
     [
@@ -9579,6 +9580,7 @@
   "21755d6e9eaa5f1c": "Start voice input",
   "6d1165b931746846": "Skip",
   "af3f008d527296eb": "Stop voice input",
+  "b1a6c535a5be1e9e": "Esc cancels the recording",
   "6756ae8537340415": "Esc discards the recording",
   "44efb3045fac788d": "Cancel download",
   "f0b5887a12663c84": "Press the microphone to start dictating.",

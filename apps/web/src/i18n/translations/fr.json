@@ -8818,6 +8818,7 @@
   "95f022c48452dc26": "Erreur de suppression IndexedDB inconnue",
   "209af684ae725118": "Erreur de curseur IndexedDB inconnue",
   "3d972ff4e82a7a4a": "Le stockage sécurisé de l’app desktop n’est pas disponible dans ce contexte système.",
+  "6127c5f251cf2f79": "Enregistrement annulé",
   "fc37d0dc21caa8aa": [
     [
       "count",
@@ -9804,6 +9805,7 @@
   "21755d6e9eaa5f1c": "Démarrer la saisie vocale",
   "6d1165b931746846": "Ignorer",
   "af3f008d527296eb": "Arrêter la saisie vocale",
+  "b1a6c535a5be1e9e": "Échap annule l’enregistrement",
   "6756ae8537340415": "Esc annule l'enregistrement",
   "44efb3045fac788d": "Annuler le téléchargement",
   "f0b5887a12663c84": "Appuyez sur le micro pour commencer à dicter.",

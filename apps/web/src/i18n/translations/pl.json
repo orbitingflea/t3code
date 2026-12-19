@@ -9704,6 +9704,7 @@
   "95f022c48452dc26": "Nieznany błąd usuwania IndexedDB",
   "209af684ae725118": "Nieznany błąd kursora IndexedDB",
   "3d972ff4e82a7a4a": "Bezpieczny magazyn desktopa jest niedostępny w tym kontekście systemowym.",
+  "6127c5f251cf2f79": "Anulowano nagrywanie",
   "fc37d0dc21caa8aa": [
     "Dokończono ",
     [
@@ -10720,6 +10721,7 @@
   "21755d6e9eaa5f1c": "Rozpocznij wprowadzanie głosowe",
   "6d1165b931746846": "Pomiń",
   "af3f008d527296eb": "Zatrzymaj wprowadzanie głosowe",
+  "b1a6c535a5be1e9e": "Esc anuluje nagrywanie",
   "6756ae8537340415": "Esc odrzuca nagranie",
   "44efb3045fac788d": "Anuluj pobieranie",
   "f0b5887a12663c84": "Naciśnij mikrofon, aby zacząć dyktować.",

@@ -23,7 +23,7 @@ import type {
   SpeechBenchmarkTier,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { chooseSetupSpeechModel, encodeSpeechWav } from "@t3tools/shared/speech";
+import { chooseSetupSpeechModel } from "@t3tools/shared/speech";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
@@ -103,6 +103,7 @@ type DraftInput = {
 export type VoiceInputPersistentDraft = {
   readonly readStoredText: () => string | null;
   readonly commitStoredText: (text: string) => void;
+  readonly resolveOwnerKey?: () => string | null;
   readonly open: () => void;
 };
 
@@ -389,7 +390,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     previousOwnerRef.current = input.ownerKey;
     startRequestRef.current += 1;
     if (previous !== input.ownerKey) session?.ownerChanged(previous);
-    else if (session?.ownerKey === input.ownerKey) session.cancel();
+    else if (session?.ownerKey === input.ownerKey) session.abandon();
   }, [input.ownerKey, input.disabled, session]);
 
   const submitAfterDictation = useStableCallback((submit: (text: string) => void) => {
@@ -421,15 +422,16 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     // Once this editor shows another draft, its environment and cleanup must not see this one.
     const startContext = readContext();
     const persistent = latestRef.current.input.persistentDraft ?? null;
-    // While this editor shows the owner, the live editor is the draft; otherwise the stored one.
-    const live = () => mountedRef.current && latestRef.current.input.ownerKey === owner;
+    // While this editor shows the owner (or its promoted thread), the live editor is the draft; otherwise the stored one.
+    const live = () => {
+      if (!mountedRef.current) return false;
+      const currentOwner = latestRef.current.input.ownerKey;
+      return currentOwner === owner || (persistent?.resolveOwnerKey?.() ?? null) === currentOwner;
+    };
     return {
       ownerKey: owner,
       attachRecording: rawAudio
-        ? async (uri, { signal }) => {
-            const response = await fetch(uri, { signal });
-            const samples = new Float32Array(await response.arrayBuffer());
-            signal.throwIfAborted();
+        ? async (wav) => {
             const current = latestRef.current.input;
             if (!live() || current.disabled || !current.attachAudio) {
               throw new VoiceTranscriptionError({
@@ -437,7 +439,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
                 ...translatableMessage(msg("This draft is no longer available.")),
               });
             }
-            await current.attachAudio(encodeSpeechWav(samples));
+            await current.attachAudio(wav);
           }
         : null,
       label: latestRef.current.input.label ?? null,

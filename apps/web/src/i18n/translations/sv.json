@@ -8717,6 +8717,7 @@
   "95f022c48452dc26": "Okänt borttagningsfel i IndexedDB",
   "209af684ae725118": "Okänt markörfel i IndexedDB",
   "3d972ff4e82a7a4a": "Skrivbordsappens säkra lagring är inte tillgänglig i den här systemkontexten.",
+  "6127c5f251cf2f79": "Inspelningen avbröts",
   "fc37d0dc21caa8aa": [
     "Markerade ",
     [
@@ -9690,6 +9691,7 @@
   "21755d6e9eaa5f1c": "Starta röstinmatning",
   "6d1165b931746846": "Hoppa över",
   "af3f008d527296eb": "Stoppa röstinmatning",
+  "b1a6c535a5be1e9e": "Esc avbryter inspelningen",
   "6756ae8537340415": "Esc kasserar inspelningen",
   "44efb3045fac788d": "Avbryt nedladdning",
   "f0b5887a12663c84": "Tryck på mikrofonen för att börja diktera.",
