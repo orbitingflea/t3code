@@ -31,6 +31,7 @@ import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
+import * as AgentSessionRegistry from "../fork/agentSessionRegistry.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -106,9 +107,9 @@ const layerStores = Layer.mergeAll(
 );
 
 // The server provides this same layer to thread subscriptions; memoized, they share one registry.
-export const layerEventSink = EventSink.layerFromStores.pipe(
-  Layer.provide(Layer.mergeAll(layerStores, ProjectionStore.layer, ThreadViewers.layer)),
-);
+export const layerEventSink = AgentSessionRegistry.wrapEventSinkLayer(
+  EventSink.layerFromStores.pipe(Layer.provide(Layer.mergeAll(layerStores, ThreadViewers.layer))),
+).pipe(Layer.provide(ProjectionStore.layer));
 const layerProjectionMaintenanceProvided = ProjectionMaintenance.layer.pipe(
   Layer.provide(layerStores),
 );
