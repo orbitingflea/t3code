@@ -266,6 +266,7 @@ import * as AnytaskBoard from "./fork/anytask/AnytaskBoard.ts";
 import * as HostMonitor from "./fork/hostMonitor/HostMonitorService.ts";
 import * as QuotaForecast from "./fork/quotaPool/QuotaForecastService.ts";
 import * as TreeChatService from "./fork/treeChat/TreeChatService.ts";
+import * as VoiceMessageTranscriptionService from "./fork/voiceMessage/VoiceMessageTranscriptionService.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import { issueAssetUrl } from "./assets/AssetAccess.ts";
@@ -3425,6 +3426,7 @@ const layerWsRpc = (
         const hostMonitor = yield* HostMonitor.orUnavailable;
         const quotaForecast = yield* QuotaForecast.orUnavailable;
         const treeChat = yield* TreeChatService.orUnavailable;
+        const voiceMessageTranscription = yield* VoiceMessageTranscriptionService.orUnavailable;
         const orchestrationEngine = yield* Orchestrator.OrchestratorV2;
         const random = yield* SecureRandom.SecureRandom;
         const serverCommandId = (tag: string) =>
@@ -5029,6 +5031,9 @@ const layerWsRpc = (
           [ANYTASK_WS_METHODS.getBoard]: () => anytaskBoard.getBoard,
           [ANYTASK_WS_METHODS.readTask]: (input) => anytaskBoard.readTask(input.id),
           ...TreeChatService.makeTreeChatWsRpcHandlers(treeChat),
+          ...VoiceMessageTranscriptionService.makeVoiceMessageWsRpcHandlers(
+            voiceMessageTranscription,
+          ),
           [HOST_MONITOR_WS_METHODS.getSnapshot]: (input) => hostMonitor.getSnapshot(input),
           [QUOTA_FORECAST_WS_METHODS.getHistory]: (input) => quotaForecast.getHistory(input),
           [WS_METHODS.previewStopLocalServer]: (input) => portDiscovery.stopServer(input),
@@ -5229,6 +5234,7 @@ export const layer = Layer.unwrap(
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const treeChat = yield* TreeChatService.orUnavailable;
+    const voiceMessageTranscription = yield* VoiceMessageTranscriptionService.orUnavailable;
     const sql = yield* SqlClient.SqlClient;
     return makeWsRoute((connection) =>
       RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
@@ -5280,6 +5286,12 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
               Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
               Layer.provide(Layer.succeed(TreeChatService.TreeChatService, treeChat)),
+              Layer.provide(
+                Layer.succeed(
+                  VoiceMessageTranscriptionService.VoiceMessageTranscriptionService,
+                  voiceMessageTranscription,
+                ),
+              ),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(
                   Layer.provide(
