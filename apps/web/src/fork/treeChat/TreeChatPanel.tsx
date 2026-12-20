@@ -1073,11 +1073,6 @@ export function TreeChatPanel(props: {
       return true;
     }
     if (outcome._tag === "Failure") {
-      const detail = extractFailureMessage(outcome.cause);
-      if (detail.startsWith("Saved card ")) {
-        setErrorMessage("Message saved, but the assistant could not reply.");
-        return true;
-      }
       setErrorMessage("Could not send message.");
       return false;
     }
