@@ -2,6 +2,7 @@ import type {
   ScopedThreadRef,
   TreeChatDoneOverride,
   TreeChatReactionEmoji,
+  TreeChatVoiceAttachment,
   TreeNodeId,
 } from "@t3tools/contracts";
 import { memo } from "react";
@@ -112,6 +113,7 @@ interface TreeChatStageContentProps {
     readonly parentIds: ReadonlyArray<TreeNodeId>;
     readonly text: string;
     readonly quote: string | null;
+    readonly voice?: TreeChatVoiceAttachment | undefined;
   }) => Promise<boolean>;
   readonly onSubmitEdit: (input: {
     readonly nodeId: TreeNodeId;

@@ -2,8 +2,13 @@ import {
   isChatThread,
   type MessageId,
   type OrchestrationV2ConversationMessage,
+  type TreeChatNode,
+  type TreeNodeId,
 } from "@t3tools/contracts";
-import { completedVoiceMessageText } from "@t3tools/shared/fork/voiceTranscription";
+import {
+  completedVoiceMessageText,
+  formatTreeChatNodeText,
+} from "@t3tools/shared/fork/voiceTranscription";
 
 import { isChatVisibleMessage, isHiddenInternalUserRecord } from "../chatMode/ChatFilter.ts";
 
@@ -53,6 +58,49 @@ export function collectChatVoiceContext(
     const trimmed = trimContextText(visibleText, budget);
     if (trimmed.length === 0) continue;
     recent.push({ role: message.role, text: trimmed });
+    remainingChars -= trimmed.length;
+  }
+
+  return recent.reverse();
+}
+
+/**
+ * Collects bounded ancestor turns strictly before `targetNodeId` along its Tree Chat branch,
+ * ordered chronologically and excluding unfinished voice placeholders.
+ */
+export function collectTreeVoiceContext(
+  nodes: ReadonlyArray<TreeChatNode>,
+  targetNodeId: TreeNodeId,
+): ReadonlyArray<VoiceTranscriptionContextTurn> {
+  const byId = new Map(nodes.map((node) => [node.id, node] as const));
+  const target = byId.get(targetNodeId);
+  if (target === undefined) return [];
+
+  const ancestors = new Map<TreeNodeId, TreeChatNode>();
+  const stack = [...target.parents];
+  while (stack.length > 0) {
+    const parentId = stack.pop()!;
+    if (parentId === targetNodeId || ancestors.has(parentId)) continue;
+    const parent = byId.get(parentId);
+    if (parent === undefined) continue;
+    ancestors.set(parentId, parent);
+    for (const grandparentId of parent.parents) {
+      if (!ancestors.has(grandparentId)) stack.push(grandparentId);
+    }
+  }
+
+  const ordered = [...ancestors.values()].toSorted((left, right) => left.seq - right.seq);
+  const recent: Array<VoiceTranscriptionContextTurn> = [];
+  let remainingChars = MAX_TOTAL_CONTEXT_CHARS;
+
+  for (let index = ordered.length - 1; index >= 0; index -= 1) {
+    if (recent.length >= MAX_CONTEXT_TURNS || remainingChars <= 0) break;
+    const node = ordered[index]!;
+    const visibleText = formatTreeChatNodeText(node, "completed-only");
+    const budget = Math.min(MAX_TURN_CHARS, remainingChars);
+    const trimmed = trimContextText(visibleText, budget);
+    if (trimmed.length === 0) continue;
+    recent.push({ role: node.role, text: trimmed });
     remainingChars -= trimmed.length;
   }
 

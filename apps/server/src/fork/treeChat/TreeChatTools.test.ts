@@ -25,10 +25,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import { McpSchema, McpServer } from "effect/ai";
 
+import * as ServerConfig from "../../config.ts";
 import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../../mcp/McpToolAccess.testkit.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
+import * as DocumentText from "../../provider/DocumentText.ts";
 import { TREE_CHAT_PANEL_ENV } from "./treeChatCapability.ts";
 import { TREE_CHAT_DIRECT_TOOLS, treeChatThreadsOnly } from "./TreeChatMcpAccess.ts";
 import * as TreeChatService from "./TreeChatService.ts";
@@ -119,6 +121,10 @@ function makeToolkitLayer(enabled: boolean) {
   const baseServices = Layer.mergeAll(
     sqliteLayer,
     threadManagementLayer,
+    ServerConfig.layerTest("/tmp/t3-tree-mcp-test", "/tmp/t3-tree-mcp-test").pipe(
+      Layer.provide(NodeServices.layer),
+    ),
+    DocumentText.layer.pipe(Layer.provide(NodeServices.layer)),
     NodeCrypto.layer,
     NodeServices.layer,
   );

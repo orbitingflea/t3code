@@ -27,6 +27,7 @@ import * as Stream from "effect/Stream";
 import * as ServerConfig from "../../config.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ProcessRunner from "../../processRunner.ts";
+import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import { validateChatReplyAfter } from "../chatMode/ChatReplyReceipt.ts";
 import { FyiForwardCommand, type FyiForwardPayload } from "../threadSend/fyiForwarder.ts";
@@ -102,7 +103,17 @@ function makeTestLayer(options?: {
   const serviceLayer = TreeChatService.layerWithOptions({
     isEnabled: () => options?.enabled ?? true,
   }).pipe(
-    Layer.provide(Layer.mergeAll(threadManagementLayer, NodeCrypto.layer, NodeServices.layer)),
+    Layer.provide(
+      Layer.mergeAll(
+        threadManagementLayer,
+        ServerConfig.layerTest("/tmp/t3-tree-test", "/tmp/t3-tree-test").pipe(
+          Layer.provide(NodeServices.layer),
+        ),
+        DocumentText.layer.pipe(Layer.provide(NodeServices.layer)),
+        NodeCrypto.layer,
+        NodeServices.layer,
+      ),
+    ),
   );
   return Layer.provideMerge(serviceLayer, sqliteLayer);
 }
@@ -813,6 +824,7 @@ it.effect(
       threadManagementLayer,
       NodeCrypto.layer,
       Layer.succeed(ServerConfig.ServerConfig, { baseDir: "/tmp/t3-tree-fyi-test" } as never),
+      DocumentText.layer.pipe(Layer.provide(NodeServices.layer)),
       Layer.succeed(ProcessRunner.ProcessRunner, {
         run: (input) => {
           forwardedPayloads.push(JSON.parse(input.stdin ?? "{}") as FyiForwardPayload);

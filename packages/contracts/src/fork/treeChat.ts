@@ -9,6 +9,8 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "../baseSchemas.ts";
+import { ChatAttachmentId } from "../chatAttachment.ts";
+import { VoiceMessageTranscriptEntry } from "./voiceTranscription.ts";
 
 export const TreeNodeId = TrimmedNonEmptyString.pipe(Schema.brand("TreeNodeId"));
 export type TreeNodeId = typeof TreeNodeId.Type;
@@ -54,6 +56,20 @@ export const TREE_CHAT_CONSOLIDATE_TOOL_NAME = "tree_chat_consolidate" as const;
 export const TREE_CHAT_EXPAND_TOOL_NAME = "tree_chat_expand" as const;
 export const TREE_CHAT_EXPORT_TOOL_NAME = "tree_chat_export" as const;
 
+export const TreeChatVoiceAttachment = Schema.Struct({
+  attachmentId: ChatAttachmentId,
+  fileName: TrimmedNonEmptyString,
+  mimeType: TrimmedNonEmptyString,
+  sizeBytes: PositiveInt,
+});
+export type TreeChatVoiceAttachment = typeof TreeChatVoiceAttachment.Type;
+
+export const TreeChatNodeVoice = Schema.Struct({
+  ...TreeChatVoiceAttachment.fields,
+  ...VoiceMessageTranscriptEntry.fields,
+});
+export type TreeChatNodeVoice = typeof TreeChatNodeVoice.Type;
+
 export const TreeChatNode = Schema.Struct({
   id: TreeNodeId,
   threadId: ThreadId,
@@ -70,6 +86,7 @@ export const TreeChatNode = Schema.Struct({
   doneOverride: Schema.NullOr(TreeChatDoneOverride),
   consolidatedFromIds: Schema.optionalKey(Schema.Array(TreeNodeId)),
   consolidatedById: Schema.optionalKey(Schema.NullOr(TreeNodeId)),
+  voice: Schema.optionalKey(TreeChatNodeVoice),
 });
 export type TreeChatNode = typeof TreeChatNode.Type;
 
@@ -114,11 +131,12 @@ export type TreeChatGetTreeInput = typeof TreeChatGetTreeInput.Type;
 export const TreeChatPostUserNodeInput = Schema.Struct({
   threadId: ThreadId,
   parentIds: Schema.Array(TreeNodeId),
-  text: TrimmedNonEmptyString.check(Schema.isMaxLength(TREE_CHAT_MAX_TEXT_LENGTH)),
+  text: Schema.String.check(Schema.isMaxLength(TREE_CHAT_MAX_TEXT_LENGTH)),
   quote: Schema.optionalKey(
     Schema.NullOr(Schema.String.check(Schema.isMaxLength(TREE_CHAT_MAX_QUOTE_LENGTH))),
   ),
   editedFromId: Schema.optionalKey(Schema.NullOr(TreeNodeId)),
+  voice: Schema.optionalKey(TreeChatVoiceAttachment),
   clientRequestId: TrimmedNonEmptyString,
 });
 export type TreeChatPostUserNodeInput = typeof TreeChatPostUserNodeInput.Type;

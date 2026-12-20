@@ -1,9 +1,14 @@
 import {
+  MessageId,
+  SILENT_TRIGGER_MESSAGE_ID_PREFIX,
+  TreeNodeId,
   VOICE_TRANSCRIPTION_FAILED_MARKER,
   VOICE_TRANSCRIPTION_PENDING_MARKER,
   type ChatAttachment,
   type ChatFileAttachment,
   type OrchestrationMessageContext,
+  type TreeChatNodeVoice,
+  type TreeChatVoiceAttachment,
   type VoiceMessageTranscriptApplyOutcome,
   type VoiceMessageTranscriptEntry,
   type VoiceMessageTranscripts,
@@ -221,4 +226,49 @@ export function completedVoiceMessageText(input: {
   readonly voiceTranscripts?: VoiceMessageTranscripts | undefined;
 }): string {
   return renderVoiceMessageText({ ...input, mode: "completed-only" });
+}
+
+const TREE_CHAT_VOICE_MESSAGE_PREFIX = `${SILENT_TRIGGER_MESSAGE_ID_PREFIX}tree-chat:`;
+
+export function treeChatVoiceMessageId(nodeId: TreeNodeId): MessageId {
+  return MessageId.make(`${TREE_CHAT_VOICE_MESSAGE_PREFIX}${nodeId}`);
+}
+
+export function parseTreeChatVoiceNodeId(messageId: string): TreeNodeId | null {
+  if (!messageId.startsWith(TREE_CHAT_VOICE_MESSAGE_PREFIX)) return null;
+  const raw = messageId.slice(TREE_CHAT_VOICE_MESSAGE_PREFIX.length);
+  return raw.length > 0 ? TreeNodeId.make(raw) : null;
+}
+
+export function treeVoiceToFileAttachment(voice: TreeChatVoiceAttachment): ChatFileAttachment {
+  return {
+    type: "file",
+    id: voice.attachmentId,
+    name: voice.fileName,
+    mimeType: voice.mimeType,
+    sizeBytes: voice.sizeBytes,
+  };
+}
+
+export function formatTreeChatNodeText(
+  node: {
+    readonly text: string;
+    readonly voice?: TreeChatNodeVoice | undefined;
+  },
+  mode: "display" | "completed-only" = "display",
+): string {
+  const voice = node.voice;
+  if (voice === undefined) return node.text;
+  const typed = node.text.trim();
+  const voiceText =
+    voice.status === "completed"
+      ? (voice.transcript?.trim() ?? "")
+      : mode === "completed-only"
+        ? ""
+        : voice.status === "failed"
+          ? VOICE_TRANSCRIPTION_FAILED_MARKER
+          : VOICE_TRANSCRIPTION_PENDING_MARKER;
+  if (typed.length === 0) return voiceText;
+  if (voiceText.length === 0) return typed;
+  return `${typed}\n\n${voiceText}`;
 }

@@ -13,6 +13,7 @@ import {
   type TreeChatDoneOverride,
   type TreeChatNode,
   type TreeChatReactionEmoji,
+  type TreeChatVoiceAttachment,
   type TreeNodeId,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
@@ -64,6 +65,7 @@ import {
 } from "./TreeChatImageLightbox";
 import { TreeChatSelectionToolbar, clampTreeChatQuote } from "./TreeChatSelectionToolbar";
 import { TreeChatStageContent } from "./TreeChatStage";
+import { TreeChatVoiceComposerControl } from "./TreeChatVoiceComposerControl";
 import {
   drawTreeChatZoomCanvas,
   extractNodePreview,
@@ -684,13 +686,17 @@ function useThreadAssistantAvatar(threadRef: ScopedThreadRef): TreeChatAssistant
 }
 
 function TreeChatRootComposer(props: {
+  readonly threadRef: ScopedThreadRef;
   readonly visible: boolean;
   readonly initialDraft: string;
   readonly onDraftChange: (draft: string) => void;
   readonly onClose: () => void;
-  readonly onSubmit: (text: string) => Promise<boolean>;
+  readonly onSubmit: (
+    text: string,
+    voice?: TreeChatVoiceAttachment | undefined,
+  ) => Promise<boolean>;
 }) {
-  const { visible, initialDraft, onDraftChange, onClose, onSubmit } = props;
+  const { threadRef, visible, initialDraft, onDraftChange, onClose, onSubmit } = props;
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [draft, setDraft] = useState(initialDraft);
   const [submitting, setSubmitting] = useState(false);
@@ -701,18 +707,18 @@ function TreeChatRootComposer(props: {
     textareaRef.current?.focus({ preventScroll: true });
   }, [visible]);
 
-  const handleSubmit = () => {
+  const handleSubmit = async (voice?: TreeChatVoiceAttachment): Promise<boolean> => {
     const trimmed = draft.trim();
-    if (trimmed.length === 0 || submitting) return;
+    if ((trimmed.length === 0 && voice === undefined) || submitting) return false;
     setSubmitting(true);
-    void onSubmit(trimmed).then((succeeded) => {
-      setSubmitting(false);
-      if (succeeded) {
-        setDraft("");
-        onDraftChange("");
-        onClose();
-      }
-    });
+    const succeeded = await onSubmit(trimmed, voice);
+    setSubmitting(false);
+    if (succeeded) {
+      setDraft("");
+      onDraftChange("");
+      onClose();
+    }
+    return succeeded;
   };
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
@@ -725,7 +731,7 @@ function TreeChatRootComposer(props: {
     }
     if (event.key === "Enter" && !event.shiftKey && !isCoarsePointerDevice()) {
       event.preventDefault();
-      handleSubmit();
+      void handleSubmit();
     }
   };
 
@@ -749,21 +755,35 @@ function TreeChatRootComposer(props: {
         onKeyDown={handleKeyDown}
         className={cn(TREE_CHAT_COMPOSER_TEXTAREA_CLASS, "min-h-[2lh]")}
       />
-      <div className="mt-1.5 flex items-center justify-end gap-1.5">
-        <Button type="button" size="sm" variant="ghost-muted" onClick={onClose}>
-          Cancel
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="default"
-          data-slot="tree-chat-root-submit"
-          disabled={submitting || draft.trim().length === 0}
-          onClick={handleSubmit}
-        >
-          <SendHorizontal className="size-3.5" />
-          <span>Send</span>
-        </Button>
+      <div className="mt-1.5 flex items-center justify-between gap-1.5">
+        <TreeChatVoiceComposerControl
+          environmentId={threadRef.environmentId}
+          ownerKey={`tree-chat-root-floating:${threadRef.threadId}`}
+          text={draft}
+          textareaRef={textareaRef}
+          onTextChange={(nextValue) => {
+            setDraft(nextValue);
+            onDraftChange(nextValue);
+          }}
+          onSubmitVoice={handleSubmit}
+          disabled={submitting}
+        />
+        <div className="flex items-center gap-1.5">
+          <Button type="button" size="sm" variant="ghost-muted" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="default"
+            data-slot="tree-chat-root-submit"
+            disabled={submitting || draft.trim().length === 0}
+            onClick={() => void handleSubmit()}
+          >
+            <SendHorizontal className="size-3.5" />
+            <span>Send</span>
+          </Button>
+        </div>
       </div>
     </div>
   );
@@ -1060,6 +1080,7 @@ export function TreeChatPanel(props: {
     readonly parentIds: ReadonlyArray<TreeNodeId>;
     readonly text: string;
     readonly quote: string | null;
+    readonly voice?: TreeChatVoiceAttachment | undefined;
   }): Promise<boolean> => {
     const submitScopeKey = threadScopeKey;
     const interactionVersionAtSubmit = cameraInteractionVersionRef.current;
@@ -1071,6 +1092,7 @@ export function TreeChatPanel(props: {
       parentIds: [...input.parentIds],
       text: input.text,
       ...(clampedQuote === null || clampedQuote.length === 0 ? {} : { quote: clampedQuote }),
+      ...(input.voice === undefined ? {} : { voice: input.voice }),
       clientRequestId,
     });
     if (activeScopeRef.current !== submitScopeKey) {
@@ -2195,22 +2217,23 @@ export function TreeChatPanel(props: {
     updateTreeChatViewRootDraft(threadScopeKey, nextDraft);
   };
 
-  const handleSubmitRoot = () => {
+  const handleSubmitRoot = async (voice?: TreeChatVoiceAttachment): Promise<boolean> => {
     const trimmed = rootDraft.trim();
-    if (trimmed.length === 0 || rootSubmitting) return;
+    if ((trimmed.length === 0 && voice === undefined) || rootSubmitting) return false;
     setRootSubmitting(true);
-    void stableHandleSubmitNode({
+    const succeeded = await stableHandleSubmitNode({
       parentIds: [],
       text: trimmed,
       quote: null,
-    }).then((succeeded) => {
-      setRootSubmitting(false);
-      if (succeeded) {
-        handleRootDraftChange("");
-        setRootDraft("");
-        closeRootComposerAndBlur();
-      }
+      ...(voice === undefined ? {} : { voice }),
     });
+    setRootSubmitting(false);
+    if (succeeded) {
+      handleRootDraftChange("");
+      setRootDraft("");
+      closeRootComposerAndBlur();
+    }
+    return succeeded;
   };
 
   const handleRootKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
@@ -2223,7 +2246,7 @@ export function TreeChatPanel(props: {
     }
     if (event.key === "Enter" && !event.shiftKey && !isCoarsePointerDevice()) {
       event.preventDefault();
-      handleSubmitRoot();
+      void handleSubmitRoot();
     }
   };
 
@@ -2921,14 +2944,26 @@ export function TreeChatPanel(props: {
               onKeyDown={handleRootKeyDown}
               className={cn(TREE_CHAT_COMPOSER_TEXTAREA_CLASS, "min-h-[3lh]")}
             />
-            <div className="mt-2 flex items-center justify-end">
+            <div className="mt-2 flex items-center justify-between gap-1.5">
+              <TreeChatVoiceComposerControl
+                environmentId={threadRef.environmentId}
+                ownerKey={`tree-chat-root-empty:${threadRef.threadId}`}
+                text={rootDraft}
+                textareaRef={rootTextareaRef}
+                onTextChange={(nextValue) => {
+                  handleRootDraftChange(nextValue);
+                  setRootDraft(nextValue);
+                }}
+                onSubmitVoice={handleSubmitRoot}
+                disabled={rootSubmitting}
+              />
               <Button
                 type="button"
                 size="sm"
                 variant="default"
                 data-slot="tree-chat-root-submit"
                 disabled={rootSubmitting || rootDraft.trim().length === 0}
-                onClick={handleSubmitRoot}
+                onClick={() => void handleSubmitRoot()}
               >
                 <SendHorizontal className="size-3.5" />
                 <span>Send</span>
@@ -3133,15 +3168,17 @@ export function TreeChatPanel(props: {
 
           {rootComposerOpen ? (
             <TreeChatRootComposer
+              threadRef={threadRef}
               visible={visible}
               initialDraft={readTreeChatViewState(threadScopeKey).rootDraft}
               onDraftChange={handleRootDraftChange}
               onClose={closeRootComposerAndBlur}
-              onSubmit={(text) =>
+              onSubmit={(text, voice) =>
                 stableHandleSubmitNode({
                   parentIds: [],
                   text,
                   quote: null,
+                  ...(voice === undefined ? {} : { voice }),
                 }).then((succeeded) => {
                   if (succeeded) {
                     setRootDraft("");

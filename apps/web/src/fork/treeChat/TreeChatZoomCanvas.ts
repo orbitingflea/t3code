@@ -1,4 +1,5 @@
 import type { TreeChatNode, TreeNodeId } from "@t3tools/contracts";
+import { formatTreeChatNodeText } from "@t3tools/shared/fork/voiceTranscription";
 
 import { getTreeChatNodeDoneState, type TreeChatNodeDoneState } from "./treeChatDone";
 import { summarizeRichFenceForPreview } from "./treeChatRichBlocks";
@@ -58,11 +59,12 @@ export function extractNodePreview(node: TreeChatNode): {
   readonly title: string;
   readonly excerpt: string;
 } {
-  const firstLine = node.text
+  const source = formatTreeChatNodeText(node, "display");
+  const firstLine = source
     .split(/\n+/)
     .map((line) => stripMarkdownForPreview(line))
     .find((line) => line.length > 0);
-  const full = stripMarkdownForPreview(node.text);
+  const full = stripMarkdownForPreview(source);
   const title = (firstLine ?? full).slice(0, 72);
   const rest = full.startsWith(title) ? full.slice(title.length).trim() : full;
   const excerpt = rest.length > 0 ? rest.slice(0, 140) : "";
