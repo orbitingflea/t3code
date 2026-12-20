@@ -220,35 +220,7 @@ function TreeChatVoiceComposerFields({
     ) === true;
   const disabled = rest.submitting;
 
-  const readDraft = useStableCallback(() => {
-    const field = textareaRef.current;
-    const cursor = field?.selectionStart ?? rest.draft.length;
-    return {
-      text: field?.value ?? rest.draft,
-      selection: { start: cursor, end: field?.selectionEnd ?? cursor },
-    };
-  });
-  const commitDraft = useStableCallback(
-    (text: string, selection: { readonly start: number; readonly end: number }) => {
-      rest.onDraftChange(text);
-      window.requestAnimationFrame(() => {
-        const field = textareaRef.current;
-        if (!field || !field.isConnected) return;
-        field.focus({ preventScroll: true });
-        field.setSelectionRange(selection.start, selection.end);
-      });
-    },
-  );
-  const attachAudio = useStableCallback(
-    async (wav: Uint8Array<ArrayBuffer>, signal: AbortSignal) => {
-      await submitTreeVoiceRecording(
-        voice.threadRef.environmentId,
-        wav,
-        signal,
-        voice.onSubmitVoice,
-      );
-    },
-  );
+  const submitVoice = useStableCallback(voice.onSubmitVoice);
 
   const speech = useEnvironmentSpeechInput({
     environmentId: voice.threadRef.environmentId,
@@ -257,9 +229,26 @@ function TreeChatVoiceComposerFields({
     disabled,
     offerSetup: false,
     readsActivity: false,
-    readDraft,
-    commitDraft,
-    attachAudio,
+    readDraft: () => {
+      const field = textareaRef.current;
+      const cursor = field?.selectionStart ?? rest.draft.length;
+      return {
+        text: field?.value ?? rest.draft,
+        selection: { start: cursor, end: field?.selectionEnd ?? cursor },
+      };
+    },
+    commitDraft: (text, selection) => {
+      rest.onDraftChange(text);
+      window.requestAnimationFrame(() => {
+        const field = textareaRef.current;
+        if (!field || !field.isConnected) return;
+        field.focus({ preventScroll: true });
+        field.setSelectionRange(selection.start, selection.end);
+      });
+    },
+    attachAudio: async (wav, signal) => {
+      await submitTreeVoiceRecording(voice.threadRef.environmentId, wav, signal, submitVoice);
+    },
   });
 
   const phase = speech.state.phase;
