@@ -145,14 +145,14 @@ export function restorePendingVoiceContextTokens(input: {
   );
 }
 
-/** Prepares a message's text for provider dispatch, restoring pending inline voice tokens. */
+/** Prepares a message's text for provider dispatch, restoring inline voice tokens. */
 export function voiceMessageTextForProvider(input: {
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly context?: OrchestrationMessageContext | undefined;
   readonly voiceTranscripts?: ReadonlyArray<VoiceTranscriptEntry> | undefined;
 }): string {
-  const restored = restorePendingVoiceContextTokens(input);
+  const restored = restoreVoiceContextTokens(input);
   return restored.length === 0 && input.attachments.length > 0
     ? ATTACHMENT_ONLY_BOOTSTRAP_PROMPT
     : restored;

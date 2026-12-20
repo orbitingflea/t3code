@@ -31,6 +31,7 @@ import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContex
 import {
   restorePendingVoiceContextTokens,
   stripPendingVoiceSpans,
+  voiceMessageTextForProvider,
 } from "@t3tools/shared/fork/voiceMessageSpans";
 import { encodeSpeechWav } from "@t3tools/shared/speech";
 import * as DateTime from "effect/DateTime";
@@ -243,6 +244,27 @@ describe("voiceMessageText", () => {
         voiceTranscripts: prepared.voiceTranscripts,
       }),
     ).toBe(rawText);
+
+    // Provider dispatch keeps the original inline recording reference even after transcription completes.
+    const completed = applyVoiceTranscriptSlotUpdate({
+      text: prepared.text,
+      entries: prepared.voiceTranscripts!,
+      attachmentId: voice.id,
+      status: "completed",
+      transcript: "Transcribed via Helium Medium.",
+      now: NOW,
+    });
+    expect(completed.ok).toBe(true);
+    if (completed.ok) {
+      expect(
+        voiceMessageTextForProvider({
+          text: completed.text,
+          attachments: [nonVoice, voice],
+          context,
+          voiceTranscripts: completed.voiceTranscripts,
+        }),
+      ).toBe(rawText);
+    }
 
     // Stripping pending spans hides the internal placeholder from live chat bubbles.
     expect(stripPendingVoiceSpans(prepared.text, prepared.voiceTranscripts)).toContain(
@@ -580,6 +602,8 @@ effectIt.layer(NodeServices.layer)("transcribeAudioWithAntigravity", (itLayer) =
             }) => Effect.Effect<void>)
           | undefined;
 
+        let nextStopReason: "end_turn" | "max_tokens" | "refusal" | "max_turn_requests" =
+          "end_turn";
         const fakeRuntime: AntigravityAudioAcpRuntime = {
           start: () =>
             Effect.succeed({
@@ -642,7 +666,7 @@ effectIt.layer(NodeServices.layer)("transcribeAudioWithAntigravity", (itLayer) =
                   },
                 });
               }
-              return { stopReason: "end_turn" as const };
+              return { stopReason: nextStopReason };
             }),
           cancel: Effect.void,
           handleSessionUpdate: (handler) =>
@@ -691,6 +715,22 @@ effectIt.layer(NodeServices.layer)("transcribeAudioWithAntigravity", (itLayer) =
           data: Buffer.from(wav).toString("base64"),
           mimeType: "audio/wav",
         });
+
+        for (const earlyStop of ["max_tokens", "refusal", "max_turn_requests"] as const) {
+          nextStopReason = earlyStop;
+          const failure = yield* Effect.gen(function* () {
+            const registry = yield* AntigravityAudioRunnerRegistry;
+            yield* registry.register(runner);
+            return yield* Effect.flip(
+              transcribeAudioWithAntigravity({
+                audioPath: wavPath,
+                mimeType: "audio/wav",
+                contextText: "",
+              }),
+            );
+          }).pipe(Effect.scoped, Effect.provide(AntigravityAudioRunnerRegistry.layer));
+          expect(failure.message).toContain(earlyStop);
+        }
       }),
   );
 });

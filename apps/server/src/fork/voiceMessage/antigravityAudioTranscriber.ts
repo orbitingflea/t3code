@@ -316,10 +316,10 @@ export const transcribeAudioWithAntigravity = Effect.fn("VoiceMessage.transcribe
           if (yield* Deferred.isDone(rejected)) {
             return yield* Deferred.await(rejected);
           }
-          if (promptResult.stopReason === "cancelled") {
+          if (promptResult.stopReason !== "end_turn") {
             return yield* new VoiceMessageError({
               code: "internal",
-              message: "Voice transcription was cancelled.",
+              message: `Voice transcription stopped early (${promptResult.stopReason}).`,
             });
           }
           return (yield* Ref.get(output)).trim();
