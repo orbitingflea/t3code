@@ -574,6 +574,47 @@ export const insertTreeChatNode = Effect.fn("TreeChatStore.insertNode")(function
   );
 });
 
+export const touchTreeChatNodeSeq = Effect.fn("TreeChatStore.touchNodeSeq")(function* (
+  sql: SqlClient.SqlClient,
+  threadId: ThreadId,
+  nodeId: TreeNodeId,
+): Effect.fn.Return<
+  { readonly node: TreeChatNode; readonly latestSeq: number } | null,
+  TreeChatError
+> {
+  return yield* mapStoreError(
+    "advance Tree Chat card sequence",
+    sql.withTransaction(
+      Effect.gen(function* () {
+        const rows = yield* sql<TreeChatNodeRow>`
+          SELECT id, thread_id, parents_json, role, text, quote, source_run_id, edited_from_id, created_at, seq, updated_seq, done_override, consolidated_from_json, consolidated_by_id, voice_attachment_json
+          FROM fork_tree_chat_nodes
+          WHERE thread_id = ${threadId}
+            AND id = ${nodeId}
+          LIMIT 1
+        `;
+        const existing = rows[0];
+        if (existing === undefined) return null;
+        const [hydrated] = yield* hydrateNodeRows(sql, threadId, [existing]);
+        if (hydrated?.voice === undefined) {
+          return null;
+        }
+        const latestSeq = yield* advanceTreeChatLatestSeq(sql, threadId);
+        yield* sql`
+          UPDATE fork_tree_chat_nodes
+          SET updated_seq = ${latestSeq}
+          WHERE thread_id = ${threadId}
+            AND id = ${nodeId}
+        `;
+        return {
+          node: { ...hydrated, updatedSeq: latestSeq },
+          latestSeq,
+        };
+      }),
+    ),
+  );
+});
+
 export const updateTreeChatUserNode = Effect.fn("TreeChatStore.updateUserNode")(function* (
   sql: SqlClient.SqlClient,
   input: {

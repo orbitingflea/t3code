@@ -268,6 +268,16 @@ it.effect(
           );
           assert.strictEqual(completedRoot.voice?.transcript, "Let us redesign the voice queue.");
           assert.strictEqual(completedRoot.text, "");
+          const deltaAfterRoot = yield* treeChat.getTree(threadId, { afterSeq: root.latestSeq });
+          assert.isAbove(deltaAfterRoot.latestSeq, root.latestSeq);
+          assert.deepStrictEqual(
+            deltaAfterRoot.nodes.map((node) => node.id),
+            [root.node.id],
+          );
+          assert.strictEqual(
+            deltaAfterRoot.nodes[0]?.voice?.transcript,
+            "Let us redesign the voice queue.",
+          );
 
           const sibling = yield* treeChat.postAssistantNode({
             threadId,
@@ -460,4 +470,70 @@ it.effect(
         }).pipe(Effect.provide(baseLayer));
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("does not persist an orphan voice card when thread dispatch rejects the turn", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-tree-voice-reject-" });
+
+      yield* Effect.gen(function* () {
+        const treeChat = yield* TreeChatService.TreeChatService;
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        const projectId = ProjectId.make("project-tree-reject");
+        const threadId = ThreadId.make("thread-tree-reject");
+        yield* seedProjectAndThread(projectId, threadId, baseDir);
+
+        yield* threads.dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make("cmd-archive-tree-reject"),
+          threadId,
+        });
+
+        const rejectedVoice = makeTreeVoice(
+          "thread-tree-reject-00000000-0000-4000-8000-000000000005-wav",
+          "Voice.wav",
+        );
+        yield* writeVoiceFile(rejectedVoice);
+
+        const failedExit = yield* Effect.exit(
+          treeChat.postUserNode({
+            threadId,
+            parentIds: [],
+            text: "",
+            voice: rejectedVoice,
+            clientRequestId: "req-reject-1",
+          }),
+        );
+        assert.isTrue(failedExit._tag === "Failure");
+        assert.deepStrictEqual((yield* treeChat.getTree(threadId)).nodes, []);
+
+        yield* threads.dispatch({
+          type: "thread.unarchive",
+          commandId: CommandId.make("cmd-unarchive-tree-reject"),
+          threadId,
+        });
+
+        const retryVoice = makeTreeVoice(
+          "thread-tree-reject-00000000-0000-4000-8000-000000000006-wav",
+          "Voice.wav",
+        );
+        yield* writeVoiceFile(retryVoice);
+        const posted = yield* treeChat.postUserNode({
+          threadId,
+          parentIds: [],
+          text: "",
+          voice: retryVoice,
+          clientRequestId: "req-reject-2",
+        });
+        const completed = yield* awaitTreeNodeVoiceStatus(threadId, posted.node.id, "completed");
+        assert.strictEqual(completed.voice?.transcript, "Posted after reopen.");
+      }).pipe(
+        Effect.provide(
+          makeTestLayer("tree-voice-reject", baseDir, () => Effect.succeed("Posted after reopen.")),
+        ),
+      );
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
 );

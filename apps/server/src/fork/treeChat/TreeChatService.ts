@@ -92,6 +92,7 @@ import {
   listTreeChatNodes,
   setTreeChatDoneOverride,
   setTreeChatReaction,
+  touchTreeChatNodeSeq,
   updateTreeChatNode,
   updateTreeChatUserNode,
 } from "./TreeChatStore.ts";
@@ -599,52 +600,62 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
             clientRequestId: input.clientRequestId,
             ...(voiceClaim === undefined ? {} : { voice: voiceClaim.voice }),
           });
-          if (result.created) {
-            yield* publishNodeAdded(input.threadId, result.node, result.latestSeq);
+          if (!result.created) {
+            return result;
           }
+
+          const { parentNodes, byId } = yield* loadParentNodes(
+            input.threadId,
+            result.node.parents,
+            result.node.editedFromId === null ? [] : [result.node.editedFromId],
+          );
+          const editedFromNode =
+            result.node.editedFromId === null ? undefined : byId.get(result.node.editedFromId);
+          const prompt = formatTreeChatUserTriggerPrompt({
+            node: result.node,
+            parentNodes,
+            editedFromNode,
+          });
+          const voiceAttachment: ReadonlyArray<ChatFileAttachment> =
+            result.node.voice === undefined ? [] : [treeVoiceToFileAttachment(result.node.voice)];
+
+          yield* threadManagement
+            .sendToThread({
+              projectId: shell.projectId,
+              commandId: CommandId.make(
+                `fork:tree-chat:post:${input.threadId}:${input.clientRequestId}`,
+              ),
+              threadId: input.threadId,
+              messageId: treeChatVoiceMessageId(result.node.id),
+              text: prompt,
+              attachments: voiceAttachment,
+              mode: "auto",
+              createdBy: "user",
+              creationSource: "web",
+            })
+            .pipe(
+              Effect.onError(() =>
+                deleteTreeChatUserNode(sql, {
+                  threadId: input.threadId,
+                  nodeId: result.node.id,
+                }).pipe(Effect.ignore),
+              ),
+              Effect.mapError(
+                (error) =>
+                  new TreeChatError({
+                    code: "internal",
+                    message: `Failed to trigger agent for Tree Chat card: ${error.message}`,
+                  }),
+              ),
+            );
+
+          yield* publishNodeAdded(input.threadId, result.node, result.latestSeq);
           return result;
         }),
       )
       .pipe(
         Effect.onExit((exit) =>
           Exit.isSuccess(exit) && exit.value.created ? Effect.void : releaseVoiceClaim,
-        ),
-      );
-
-    const { parentNodes, byId } = yield* loadParentNodes(
-      input.threadId,
-      inserted.node.parents,
-      inserted.node.editedFromId === null ? [] : [inserted.node.editedFromId],
-    );
-    const editedFromNode =
-      inserted.node.editedFromId === null ? undefined : byId.get(inserted.node.editedFromId);
-    const prompt = formatTreeChatUserTriggerPrompt({
-      node: inserted.node,
-      parentNodes,
-      editedFromNode,
-    });
-    const voiceAttachment: ReadonlyArray<ChatFileAttachment> =
-      inserted.node.voice === undefined ? [] : [treeVoiceToFileAttachment(inserted.node.voice)];
-
-    yield* threadManagement
-      .sendToThread({
-        projectId: shell.projectId,
-        commandId: CommandId.make(`fork:tree-chat:post:${input.threadId}:${input.clientRequestId}`),
-        threadId: input.threadId,
-        messageId: treeChatVoiceMessageId(inserted.node.id),
-        text: prompt,
-        attachments: voiceAttachment,
-        mode: "auto",
-        createdBy: "user",
-        creationSource: "web",
-      })
-      .pipe(
-        Effect.mapError(
-          (error) =>
-            new TreeChatError({
-              code: "internal",
-              message: `Saved card ${inserted.node.id}, but failed to trigger agent: ${error.message}`,
-            }),
         ),
       );
 
@@ -1181,15 +1192,11 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
       function* (threadId: ThreadId, nodeId: TreeNodeId) {
         yield* writeSemaphore.withPermits(1)(
           Effect.gen(function* () {
-            const [nodes, latestSeq] = yield* Effect.all([
-              getTreeChatNodesByIds(sql, threadId, [nodeId]).pipe(
-                Effect.orElseSucceed(() => [] as ReadonlyArray<TreeChatNode>),
-              ),
-              getTreeChatLatestSeq(sql, threadId).pipe(Effect.orElseSucceed(() => 0)),
-            ]);
-            const node = nodes[0];
-            if (node?.voice === undefined) return;
-            yield* publishNodeUpdated(threadId, node, latestSeq);
+            const touched = yield* touchTreeChatNodeSeq(sql, threadId, nodeId).pipe(
+              Effect.orElseSucceed(() => null),
+            );
+            if (touched === null) return;
+            yield* publishNodeUpdated(threadId, touched.node, touched.latestSeq);
           }),
         );
       },
