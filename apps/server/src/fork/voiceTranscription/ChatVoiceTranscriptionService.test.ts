@@ -537,3 +537,122 @@ it.effect("recovers pending chat voice messages on startup scan", () =>
     }).pipe(Effect.provide(baseLayer));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect(
+  "skips cancelled regular chat voice messages instead of transcribing them with later context",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-cancelled-" });
+      const baseLayer = makeBaseLayer("voice-cancelled", baseDir);
+      const prompts: Array<string> = [];
+
+      yield* Effect.gen(function* () {
+        const projectId = ProjectId.make("proj-voice-cancelled");
+        const threadId = ThreadId.make("thread-voice-cancelled");
+        yield* seedProjectAndThread(projectId, threadId, baseDir);
+
+        const cancelledAtt = makeVoiceAttachment("thread-voice-cancelled-att1", "Voice.wav");
+        const activeAtt = makeVoiceAttachment("thread-voice-cancelled-att2", "Voice 2.wav");
+        yield* writeVoiceAttachmentFile(cancelledAtt);
+        yield* writeVoiceAttachmentFile(activeAtt);
+
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:busy-turn"),
+          threadId,
+          messageId: MessageId.make("msg-1-busy-turn"),
+          text: "First active turn",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        const cancelledMsgId = MessageId.make("msg-2-voice-cancelled");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:voice-cancelled"),
+          threadId,
+          messageId: cancelledMsgId,
+          text: "[Voice](t3-context://v1/file/file_cancelled)",
+          attachments: [cancelledAtt],
+          context: makeVoiceContext([{ contextId: "file_cancelled", attachment: cancelledAtt }]),
+          dispatchMode: { type: "queue_after_active" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        const runsBeforeCancel = (yield* projections.getThreadRecords(threadId, ["runs"])).runs;
+        const queuedRun = runsBeforeCancel.find((run) => run.userMessageId === cancelledMsgId);
+        assert.isDefined(queuedRun);
+        yield* orchestrator.dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make("cmd:cancel-voice-queued"),
+          threadId,
+          runId: queuedRun!.id,
+        });
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:later-turn"),
+          threadId,
+          messageId: MessageId.make("msg-3-later-turn"),
+          text: "Later turn context after cancellation",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        const activeMsgId = MessageId.make("msg-4-voice-active");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:voice-active"),
+          threadId,
+          messageId: activeMsgId,
+          text: "[Voice](t3-context://v1/file/file_active)",
+          attachments: [activeAtt],
+          context: makeVoiceContext([{ contextId: "file_active", attachment: activeAtt }]),
+          dispatchMode: { type: "queue_after_active" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        const completedActive = yield* waitForVoiceMessage(
+          threadId,
+          activeMsgId,
+          (message) => message.voiceTranscripts?.[activeAtt.id]?.status === "completed",
+        ).pipe(
+          Effect.provide(
+            ChatVoiceTranscriptionService.layer.pipe(
+              Layer.provide(
+                makeProviderInstanceRegistryLayer(({ prompt }) => {
+                  prompts.push(prompt);
+                  return Effect.succeed("Active voice transcript");
+                }),
+              ),
+            ),
+          ),
+        );
+
+        assert.strictEqual(
+          completedActive.voiceTranscripts?.[activeAtt.id]?.transcript,
+          "Active voice transcript",
+        );
+        assert.lengthOf(prompts, 1);
+        assert.include(prompts[0]!, "Later turn context after cancellation");
+        const cancelledMsg = (yield* projections.getThreadRecords(threadId, [
+          "messages",
+        ])).messages.find((candidate) => candidate.id === cancelledMsgId);
+        assert.strictEqual(cancelledMsg?.voiceTranscripts?.[cancelledAtt.id]?.status, "pending");
+      }).pipe(Effect.provide(baseLayer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
