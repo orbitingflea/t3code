@@ -74,10 +74,8 @@ const make = Effect.gen(function* () {
       if (Option.isNone(projection) || projection.value.thread.deletedAt !== null) return false;
 
       const ordered = projection.value.messages.toSorted(compareChronological);
-      const cancelledQueuedRunIds = new Set(
-        projection.value.runs
-          .filter((run) => run.status === "cancelled" && run.startedAt === null)
-          .map((run) => run.id),
+      const cancelledRunIds = new Set(
+        projection.value.runs.filter((run) => run.status === "cancelled").map((run) => run.id),
       );
       let nextJob:
         | {
@@ -89,11 +87,7 @@ const make = Effect.gen(function* () {
       for (const message of ordered) {
         if (message.role !== "user" || message.voiceTranscripts === undefined) continue;
         const treeNodeId = parseTreeChatVoiceNodeId(message.id);
-        if (
-          treeNodeId === null &&
-          message.runId !== null &&
-          cancelledQueuedRunIds.has(message.runId)
-        ) {
+        if (treeNodeId === null && message.runId !== null && cancelledRunIds.has(message.runId)) {
           continue;
         }
         const pendingEntry = Object.entries(message.voiceTranscripts).find(
@@ -119,8 +113,7 @@ const make = Effect.gen(function* () {
             )
           : collectChatVoiceContext(
               ordered.filter(
-                (candidate) =>
-                  candidate.runId === null || !cancelledQueuedRunIds.has(candidate.runId),
+                (candidate) => candidate.runId === null || !cancelledRunIds.has(candidate.runId),
               ),
               message.id,
               projection.value.thread,
