@@ -74,50 +74,50 @@ const make = Effect.gen(function* () {
       if (Option.isNone(projection) || projection.value.thread.deletedAt !== null) return false;
 
       const ordered = projection.value.messages.toSorted(compareChronological);
+      const cancelledRunIds = new Set(
+        projection.value.runs.filter((run) => run.status === "cancelled").map((run) => run.id),
+      );
       let nextJob:
         | {
             readonly message: OrchestrationV2ConversationMessage;
             readonly attachmentId: string;
+            readonly treeNodeId: ReturnType<typeof parseTreeChatVoiceNodeId>;
           }
         | undefined;
       for (const message of ordered) {
         if (message.role !== "user" || message.voiceTranscripts === undefined) continue;
+        const treeNodeId = parseTreeChatVoiceNodeId(message.id);
+        if (treeNodeId === null && message.runId !== null && cancelledRunIds.has(message.runId)) {
+          continue;
+        }
         const pendingEntry = Object.entries(message.voiceTranscripts).find(
           ([, entry]) => entry.status === "pending",
         );
         if (pendingEntry !== undefined) {
-          nextJob = { message, attachmentId: pendingEntry[0] };
+          nextJob = { message, attachmentId: pendingEntry[0], treeNodeId };
           break;
         }
       }
       if (nextJob === undefined) return false;
 
-      const { message, attachmentId } = nextJob;
+      const { message, attachmentId, treeNodeId } = nextJob;
       const attachment = message.attachments.find(
         (candidate) => candidate.type === "file" && candidate.id === attachmentId,
       );
 
-      const treeNodeId = parseTreeChatVoiceNodeId(message.id);
       const context =
         treeNodeId !== null
           ? yield* listTreeChatNodes(sql, threadId).pipe(
               Effect.orElseSucceed(() => []),
               Effect.map((nodes) => collectTreeVoiceContext(nodes, treeNodeId)),
             )
-          : (() => {
-              const cancelledRunIds = new Set(
-                projection.value.runs
-                  .filter((run) => run.status === "cancelled")
-                  .map((run) => run.id),
-              );
-              return collectChatVoiceContext(
-                ordered.filter(
-                  (candidate) => candidate.runId === null || !cancelledRunIds.has(candidate.runId),
-                ),
-                message.id,
-                projection.value.thread,
-              );
-            })();
+          : collectChatVoiceContext(
+              ordered.filter(
+                (candidate) => candidate.runId === null || !cancelledRunIds.has(candidate.runId),
+              ),
+              message.id,
+              projection.value.thread,
+            );
 
       const outcome: VoiceMessageTranscriptApplyOutcome = yield* transcribeVoiceAttachment({
         attachment: attachment?.type === "file" ? attachment : undefined,

@@ -336,7 +336,6 @@ export interface InsertTreeChatNodeInput {
 export interface InsertTreeChatNodeResult {
   readonly node: TreeChatNode;
   readonly latestSeq: number;
-  readonly created: boolean;
 }
 
 export interface UpdateTreeChatNodeResult {
@@ -462,6 +461,37 @@ export const getTreeChatNodesByIds = Effect.fn("TreeChatStore.getNodesByIds")(fu
   return yield* hydrateNodeRows(sql, threadId, rows);
 });
 
+export const findTreeChatNodeByClientRequestId = Effect.fn(
+  "TreeChatStore.findNodeByClientRequestId",
+)(function* (
+  sql: SqlClient.SqlClient,
+  threadId: ThreadId,
+  clientRequestId: string,
+): Effect.fn.Return<
+  { readonly node: TreeChatNode; readonly latestSeq: number } | null,
+  TreeChatError
+> {
+  return yield* mapStoreError(
+    "look up Tree Chat card",
+    Effect.gen(function* () {
+      const existingRows = yield* sql<TreeChatNodeRow>`
+        SELECT id, thread_id, parents_json, role, text, quote, source_run_id, edited_from_id, created_at, seq, updated_seq, done_override, consolidated_from_json, consolidated_by_id, voice_attachment_json
+        FROM fork_tree_chat_nodes
+        WHERE thread_id = ${threadId}
+          AND client_request_id = ${clientRequestId}
+        LIMIT 1
+      `;
+      const row = existingRows[0];
+      if (row === undefined) return null;
+      const [latestSeq, [node]] = yield* Effect.all([
+        getTreeChatLatestSeq(sql, threadId),
+        hydrateNodeRows(sql, threadId, [row]),
+      ]);
+      return { node: node!, latestSeq };
+    }),
+  );
+});
+
 export const insertTreeChatNode = Effect.fn("TreeChatStore.insertNode")(function* (
   sql: SqlClient.SqlClient,
   input: InsertTreeChatNodeInput,
@@ -471,28 +501,6 @@ export const insertTreeChatNode = Effect.fn("TreeChatStore.insertNode")(function
     "store Tree Chat card",
     sql.withTransaction(
       Effect.gen(function* () {
-        if (input.clientRequestId !== null) {
-          const existingRows = yield* sql<TreeChatNodeRow>`
-            SELECT id, thread_id, parents_json, role, text, quote, source_run_id, edited_from_id, created_at, seq, updated_seq, done_override, consolidated_from_json, consolidated_by_id, voice_attachment_json
-            FROM fork_tree_chat_nodes
-            WHERE thread_id = ${input.threadId}
-              AND client_request_id = ${input.clientRequestId}
-            LIMIT 1
-          `;
-          const existing = existingRows[0];
-          if (existing !== undefined) {
-            const [latestSeq, [node]] = yield* Effect.all([
-              getTreeChatLatestSeq(sql, input.threadId),
-              hydrateNodeRows(sql, input.threadId, [existing]),
-            ]);
-            return {
-              node: node!,
-              latestSeq,
-              created: false,
-            };
-          }
-        }
-
         const referencedIds = [
           ...dedupedParents,
           ...(input.editedFromId === null ? [] : [input.editedFromId]),
@@ -568,7 +576,7 @@ export const insertTreeChatNode = Effect.fn("TreeChatStore.insertNode")(function
             ? {}
             : { voice: buildTreeChatNodeVoice(input.voice, undefined, input.createdAt) }),
         };
-        return { node, latestSeq: nextSeq, created: true };
+        return { node, latestSeq: nextSeq };
       }),
     ),
   );
@@ -1119,24 +1127,6 @@ export const consolidateTreeChatSubtree = Effect.fn("TreeChatStore.consolidateSu
     "consolidate Tree Chat subtree",
     sql.withTransaction(
       Effect.gen(function* () {
-        if (input.clientRequestId !== null) {
-          const existing = (yield* sql<TreeChatNodeRow>`
-            SELECT id, thread_id, parents_json, role, text, quote, source_run_id, edited_from_id, created_at, seq, updated_seq, done_override, consolidated_from_json, consolidated_by_id, voice_attachment_json
-            FROM fork_tree_chat_nodes WHERE thread_id = ${input.threadId} AND client_request_id = ${input.clientRequestId} LIMIT 1
-          `)[0];
-          if (existing) {
-            const [latestSeq, [node]] = yield* Effect.all([
-              getTreeChatLatestSeq(sql, input.threadId),
-              hydrateNodeRows(sql, input.threadId, [existing]),
-            ]);
-            return {
-              node: node!,
-              hiddenIds: node!.consolidatedFromIds ?? [],
-              latestSeq,
-              created: false,
-            };
-          }
-        }
         const allNodes = (yield* selectAllNodeRows(sql, input.threadId)).map((r) =>
           rowToNode(r, []),
         );
@@ -1186,7 +1176,6 @@ export const consolidateTreeChatSubtree = Effect.fn("TreeChatStore.consolidateSu
           },
           hiddenIds: subtreeIds,
           latestSeq: nextSeq,
-          created: true,
         };
       }),
     ),

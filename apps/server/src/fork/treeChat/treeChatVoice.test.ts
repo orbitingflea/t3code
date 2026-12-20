@@ -242,11 +242,11 @@ it.effect(
           yield* seedProjectAndThread(projectId, threadId, baseDir);
 
           const rootVoice = makeTreeVoice(
-            "thread-tree-voice-00000000-0000-4000-8000-000000000001-wav",
+            "pending-00000000-0000-4000-8000-000000000001-wav",
             "Voice.wav",
           );
           const childVoice = makeTreeVoice(
-            "thread-tree-voice-00000000-0000-4000-8000-000000000002-wav",
+            "pending-00000000-0000-4000-8000-000000000002-wav",
             "Voice 2.wav",
           );
           yield* writeVoiceFile(rootVoice);
@@ -350,7 +350,7 @@ it.effect("marks failed Tree Chat transcriptions and retries through the shared 
         yield* seedProjectAndThread(projectId, threadId, baseDir);
 
         const voice = makeTreeVoice(
-          "thread-tree-retry-00000000-0000-4000-8000-000000000003-wav",
+          "pending-00000000-0000-4000-8000-000000000003-wav",
           "Voice.wav",
         );
         yield* writeVoiceFile(voice);
@@ -369,7 +369,7 @@ it.effect("marks failed Tree Chat transcriptions and retries through the shared 
         const retried = yield* voiceService.retryMessage({
           threadId,
           messageId: treeChatVoiceMessageId(posted.node.id),
-          attachmentId: voice.attachmentId,
+          attachmentId: posted.node.voice!.attachmentId,
         });
         assert.isTrue(retried.retried);
 
@@ -417,7 +417,7 @@ it.effect(
           yield* seedProjectAndThread(projectId, threadId, baseDir);
 
           const voice = makeTreeVoice(
-            "thread-tree-recover-00000000-0000-4000-8000-000000000004-wav",
+            "pending-00000000-0000-4000-8000-000000000004-wav",
             "Voice.wav",
           );
           yield* writeVoiceFile(voice);
@@ -492,7 +492,7 @@ it.effect("does not persist an orphan voice card when thread dispatch rejects th
         });
 
         const rejectedVoice = makeTreeVoice(
-          "thread-tree-reject-00000000-0000-4000-8000-000000000005-wav",
+          "pending-00000000-0000-4000-8000-000000000005-wav",
           "Voice.wav",
         );
         yield* writeVoiceFile(rejectedVoice);
@@ -516,7 +516,7 @@ it.effect("does not persist an orphan voice card when thread dispatch rejects th
         });
 
         const retryVoice = makeTreeVoice(
-          "thread-tree-reject-00000000-0000-4000-8000-000000000006-wav",
+          "pending-00000000-0000-4000-8000-000000000006-wav",
           "Voice.wav",
         );
         yield* writeVoiceFile(retryVoice);
@@ -536,4 +536,71 @@ it.effect("does not persist an orphan voice card when thread dispatch rejects th
       );
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "rejects cross-thread voice attachments and replays clientRequestId after pending release",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-tree-voice-guard-" });
+
+        yield* Effect.gen(function* () {
+          const treeChat = yield* TreeChatService.TreeChatService;
+          const config = yield* ServerConfig.ServerConfig;
+          const projectId = ProjectId.make("project-tree-guard");
+          const threadId = ThreadId.make("thread-tree-guard");
+          yield* seedProjectAndThread(projectId, threadId, baseDir);
+
+          const foreignVoice = makeTreeVoice(
+            "other-thread-00000000-0000-4000-8000-000000000007-wav",
+            "Voice.wav",
+          );
+          yield* writeVoiceFile(foreignVoice);
+          const foreignExit = yield* Effect.exit(
+            treeChat.postUserNode({
+              threadId,
+              parentIds: [],
+              text: "",
+              voice: foreignVoice,
+              clientRequestId: "req-foreign-1",
+            }),
+          );
+          assert.isTrue(foreignExit._tag === "Failure");
+
+          const pendingVoice = makeTreeVoice(
+            "pending-00000000-0000-4000-8000-000000000008-wav",
+            "Voice.wav",
+          );
+          yield* writeVoiceFile(pendingVoice);
+          const created = yield* treeChat.postUserNode({
+            threadId,
+            parentIds: [],
+            text: "",
+            voice: pendingVoice,
+            clientRequestId: "req-pending-replay",
+          });
+          const pendingPath = resolveAttachmentPath({
+            attachmentsDir: config.attachmentsDir,
+            attachment: treeVoiceToFileAttachment(pendingVoice),
+          });
+          assert.isNotNull(pendingPath);
+          yield* fs.remove(pendingPath, { force: true });
+
+          const replayed = yield* treeChat.postUserNode({
+            threadId,
+            parentIds: [],
+            text: "",
+            voice: pendingVoice,
+            clientRequestId: "req-pending-replay",
+          });
+          assert.strictEqual(replayed.node.id, created.node.id);
+        }).pipe(
+          Effect.provide(
+            makeTestLayer("tree-voice-guard", baseDir, () => Effect.succeed("Guarded voice.")),
+          ),
+        );
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
 );

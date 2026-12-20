@@ -537,3 +537,96 @@ it.effect("recovers pending chat voice messages on startup scan", () =>
     }).pipe(Effect.provide(baseLayer));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect("skips cancelled queued regular chat voice messages", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-cancel-" });
+    const baseLayer = makeBaseLayer("voice-cancel", baseDir);
+    const transcribedPrompts: Array<string> = [];
+
+    yield* Effect.gen(function* () {
+      const projectId = ProjectId.make("proj-voice-cancel");
+      const threadId = ThreadId.make("thread-voice-cancel");
+      yield* seedProjectAndThread(projectId, threadId, baseDir);
+
+      const attCancelled = makeVoiceAttachment("thread-voice-cancel-att1", "Voice.wav");
+      const attActive = makeVoiceAttachment("thread-voice-cancel-att2", "Voice 2.wav");
+      yield* writeVoiceAttachmentFile(attCancelled);
+      yield* writeVoiceAttachmentFile(attActive);
+
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("cmd:voice-cancel-busy"),
+        threadId,
+        messageId: MessageId.make("msg-voice-cancel-busy"),
+        text: "Keep active run busy",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        modelSelection,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const cancelledMsgId = MessageId.make("msg-voice-cancelled");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("cmd:voice-cancelled"),
+        threadId,
+        messageId: cancelledMsgId,
+        text: "[Voice](t3-context://v1/file/file_cancelled)",
+        attachments: [attCancelled],
+        context: makeVoiceContext([{ contextId: "file_cancelled", attachment: attCancelled }]),
+        dispatchMode: { type: "queue_after_active" },
+        modelSelection,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
+      const queuedRun = runs.find((run) => run.userMessageId === cancelledMsgId)!;
+      yield* orchestrator.dispatch({
+        type: "queued-run.cancel",
+        commandId: CommandId.make("cmd:voice-cancel-run"),
+        threadId,
+        runId: queuedRun.id,
+      });
+
+      const activeMsgId = MessageId.make("msg-voice-active");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("cmd:voice-active"),
+        threadId,
+        messageId: activeMsgId,
+        text: "[Voice](t3-context://v1/file/file_active)",
+        attachments: [attActive],
+        context: makeVoiceContext([{ contextId: "file_active", attachment: attActive }]),
+        dispatchMode: { type: "queue_after_active" },
+        modelSelection,
+        createdBy: "user",
+        creationSource: "web",
+      });
+
+      const msg = yield* waitForVoiceMessage(
+        threadId,
+        activeMsgId,
+        (message) => message.voiceTranscripts?.[attActive.id]?.status === "completed",
+      ).pipe(
+        Effect.provide(
+          ChatVoiceTranscriptionService.layer.pipe(
+            Layer.provide(
+              makeProviderInstanceRegistryLayer(({ prompt }) => {
+                transcribedPrompts.push(prompt);
+                return Effect.succeed("Only active message");
+              }),
+            ),
+          ),
+        ),
+      );
+
+      assert.strictEqual(msg.voiceTranscripts?.[attActive.id]?.transcript, "Only active message");
+      assert.lengthOf(transcribedPrompts, 1);
+    }).pipe(Effect.provide(baseLayer));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
