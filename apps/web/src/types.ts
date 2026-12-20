@@ -16,6 +16,7 @@ import type {
   OrchestrationV2LinkedSender,
   ScheduledTaskId,
   ThreadId,
+  VoiceTranscriptEntry,
 } from "@t3tools/contracts";
 import type {
   EnvironmentProject,
@@ -74,6 +75,7 @@ export function isVideoAttachment(attachment: ChatFileAttachment): boolean {
 
 export interface ChatMessage {
   readonly context?: import("@t3tools/contracts").OrchestrationMessageContext | undefined;
+  readonly voiceTranscripts?: ReadonlyArray<VoiceTranscriptEntry> | undefined;
   readonly id: MessageId;
   readonly role: "user" | "assistant" | "system";
   readonly text: string;

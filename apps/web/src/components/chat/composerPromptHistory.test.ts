@@ -1,10 +1,18 @@
 import {
   ChatAttachmentId,
   ComposerContextId,
+  MessageId,
+  RunId,
   ScheduledTaskId,
+  ThreadId,
+  TurnItemId,
+  VOICE_TRANSCRIPTION_FAILED_MARKER,
   VOICE_TRANSCRIPTION_PENDING_MARKER,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
+
+import { deriveTimelineEntriesFromVisibleTurnItems } from "../../session-logic";
 
 import {
   buildComposerPromptHistoryEntries,
@@ -180,5 +188,80 @@ describe("stepComposerPromptHistory", () => {
         attachmentChips,
       ).prompt,
     ).toBe(`Before ${newChip} after`);
+
+    const now = DateTime.makeUnsafe("2026-12-19T16:30:00.000Z");
+    const threadId = ThreadId.make("thread-voice-rewind");
+    const runId = RunId.make("run-voice-rewind");
+    const makeRow = (
+      id: string,
+      ordinal: number,
+      prefix: string,
+      status: "pending" | "failed" | "completed",
+      slotText: string,
+    ) => ({
+      position: ordinal,
+      visibility: "local" as const,
+      sourceThreadId: threadId,
+      sourceItemId: TurnItemId.make(`turn-item:${id}`),
+      item: {
+        id: TurnItemId.make(`turn-item:${id}`),
+        threadId,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal,
+        status: "completed" as const,
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        type: "user_message" as const,
+        messageId: MessageId.make(id),
+        inputIntent: "turn_start" as const,
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        text: `${prefix}${slotText} after`,
+        context,
+        attachments: [
+          {
+            type: "file" as const,
+            id: attachmentId,
+            name: "Voice.wav",
+            mimeType: "audio/wav",
+            sizeBytes: 32_044,
+          },
+        ],
+        voiceTranscripts: [
+          {
+            attachmentId,
+            fileName: "Voice.wav",
+            status,
+            start: prefix.length,
+            end: prefix.length + slotText.length,
+            ...(status === "failed" ? { error: "timeout" } : {}),
+            updatedAt: "2026-12-19T16:30:05.000Z",
+          },
+        ],
+      },
+    });
+    const timelineMessages = deriveTimelineEntriesFromVisibleTurnItems({
+      optimisticMessages: [],
+      visibleTurnItems: [
+        makeRow("msg-pending", 0, "First ", "pending", VOICE_TRANSCRIPTION_PENDING_MARKER),
+        makeRow("msg-failed", 1, "Second ", "failed", VOICE_TRANSCRIPTION_FAILED_MARKER),
+        makeRow("msg-done", 2, "Third ", "completed", "spoken words"),
+      ],
+    }).flatMap((entry) => (entry.kind === "message" ? [entry.message] : []));
+
+    expect(timelineMessages).toHaveLength(3);
+    expect(
+      timelineMessages.map((message) => recallComposerMessage(message, attachmentChips).prompt),
+    ).toEqual([`First ${newChip} after`, `Second ${newChip} after`, `Third ${newChip} after`]);
+    expect(
+      buildComposerPromptHistoryEntries(timelineMessages).map((entry) => entry.prompt),
+    ).toEqual(["First after", "Second after", "Third after"]);
   });
 });

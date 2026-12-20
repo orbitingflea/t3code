@@ -683,10 +683,7 @@ function UserTimelineRow({
       voiceMessageDuration(file) !== null ||
       (file.downloadable !== false && filePreviewKind(file) === "audio"),
   );
-  const voiceTranscripts =
-    row.projectedItem?.item.type === "user_message"
-      ? row.projectedItem.item.voiceTranscripts
-      : undefined;
+  const voiceTranscripts = row.message.voiceTranscripts;
   const { visibleAudio, transcribedAudio, transcriptByAttachmentId, isAudioOnlyCandidate } =
     partitionUserVoiceAudio(userAudio, voiceTranscripts);
   const otherUserFiles = userFiles.filter(
