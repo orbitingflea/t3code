@@ -383,6 +383,7 @@ export class ThreadManagementDurableRunProjectionError extends Schema.TaggedErro
   {
     threadId: ThreadId,
     messageId: MessageId,
+    cause: Schema.optional(Schema.Defect()),
   },
 ) {
   override get message(): string {
@@ -1110,7 +1111,16 @@ const make = Effect.gen(function* () {
       messageIds: [input.messageId],
       runForMessageId: input.messageId,
       firstUserMessageItemForMessageId: input.messageId,
-    });
+    }).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ThreadManagementDurableRunProjectionError({
+            threadId: input.threadId,
+            messageId: input.messageId,
+            cause,
+          }),
+      ),
+    );
     const message = projection.messages.find((candidate) => candidate.id === input.messageId);
     const run =
       message?.runId === null || message?.runId === undefined

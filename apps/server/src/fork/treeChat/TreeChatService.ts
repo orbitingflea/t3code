@@ -64,6 +64,7 @@ import * as ServerConfig from "../../config.ts";
 import * as AttachmentClaims from "../../orchestration-v2/AttachmentClaims.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
+import { dispatchWasNotAccepted } from "../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
@@ -641,13 +642,12 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
         const voiceAttachment: ReadonlyArray<ChatFileAttachment> =
           result.node.voice === undefined ? [] : [treeVoiceToFileAttachment(result.node.voice)];
 
-        const commandId = CommandId.make(
-          `fork:tree-chat:post:${input.threadId}:${input.clientRequestId}`,
-        );
         yield* threadManagement
           .sendToThread({
             projectId: shell.projectId,
-            commandId,
+            commandId: CommandId.make(
+              `fork:tree-chat:post:${input.threadId}:${input.clientRequestId}`,
+            ),
             threadId: input.threadId,
             messageId: treeChatVoiceMessageId(result.node.id),
             text: prompt,
@@ -657,17 +657,13 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
             creationSource: "web",
           })
           .pipe(
-            Effect.tapError(() =>
-              threadManagement.hasReceipt(commandId).pipe(
-                Effect.flatMap((accepted) =>
-                  accepted
-                    ? publishNodeAdded(input.threadId, result.node, result.latestSeq)
-                    : deleteTreeChatUserNode(sql, {
-                        threadId: input.threadId,
-                        nodeId: result.node.id,
-                      }).pipe(Effect.andThen(releaseVoiceClaim), Effect.ignore),
-                ),
-              ),
+            Effect.tapError((error) =>
+              dispatchWasNotAccepted(error)
+                ? deleteTreeChatUserNode(sql, {
+                    threadId: input.threadId,
+                    nodeId: result.node.id,
+                  }).pipe(Effect.andThen(releaseVoiceClaim), Effect.ignore)
+                : publishNodeAdded(input.threadId, result.node, result.latestSeq),
             ),
             Effect.mapError(
               (error) =>

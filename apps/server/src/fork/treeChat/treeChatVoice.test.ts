@@ -32,6 +32,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
@@ -622,41 +623,72 @@ it.effect(
 );
 
 it.effect(
-  "rolls back card on pre-dispatch read failure and preserves accepted card on post-dispatch failure",
+  "rolls back unaccepted sends including rejected receipts and preserves accepted cards even when receipt reads fail",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        for (const stage of ["before", "after"] as const) {
+        for (const stage of ["before", "archive-race", "after"] as const) {
           const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: `t3-tree-voice-${stage}-` });
           let failOnce = true;
+          let sqlRef: SqlClient.SqlClient | undefined;
+          let tablesOffline = false;
           const threadId = ThreadId.make(`thread-stage-${stage}`);
           const layer = makeBaseLayer(`tree-stage-${stage}`, baseDir, (orig) => ({
             ...orig,
+            dispatch: (command) =>
+              Effect.gen(function* () {
+                if (
+                  stage === "archive-race" &&
+                  failOnce &&
+                  command.type === "message.dispatch" &&
+                  command.threadId === threadId
+                ) {
+                  failOnce = false;
+                  yield* orig.dispatch({
+                    type: "thread.archive",
+                    threadId,
+                    commandId: CommandId.make("cmd-archive-race"),
+                  });
+                }
+                return yield* orig.dispatch(command);
+              }),
             getThreadRecords: (id, fields, filter) =>
               Effect.gen(function* () {
-                const match =
-                  stage === "after"
-                    ? filter?.runForMessageId !== undefined
-                    : fields.join(",") === "runs,providerTurns";
-                if (failOnce && id === threadId && match) {
+                if (
+                  stage === "before" &&
+                  failOnce &&
+                  id === threadId &&
+                  fields.join(",") === "runs,providerTurns"
+                ) {
                   failOnce = false;
                   return yield* new Orchestrator.OrchestratorProjectionError({
                     threadId: id,
-                    cause: new Error(`injected ${stage} failure`),
+                    cause: new Error("injected before failure"),
                   });
+                }
+                if (stage === "after" && failOnce && filter?.runForMessageId !== undefined) {
+                  failOnce = false;
+                  tablesOffline = true;
+                  yield* sqlRef!`ALTER TABLE orchestration_v2_projection_messages RENAME TO offline_messages`.pipe(
+                    Effect.orDie,
+                  );
+                  yield* sqlRef!`ALTER TABLE orchestration_command_receipts RENAME TO offline_receipts`.pipe(
+                    Effect.orDie,
+                  );
                 }
                 return yield* orig.getThreadRecords(id, fields, filter);
               }),
           }));
           yield* Effect.gen(function* () {
+            sqlRef = yield* SqlClient.SqlClient;
             const treeChat = yield* TreeChatService.TreeChatService;
             const projections = yield* ProjectionStore.ProjectionStoreV2;
+            const threads = yield* ThreadManagementService.ThreadManagementService;
             const config = yield* ServerConfig.ServerConfig;
             yield* seedProjectAndThread(ProjectId.make(`project-${stage}`), threadId, baseDir);
-            const voice = makeTreeVoice(
-              `pending-00000000-0000-4000-8000-00000000001${stage === "before" ? "1" : "2"}-wav`,
-            );
+            const suffix = stage === "before" ? "1" : stage === "archive-race" ? "2" : "3";
+            const voice = makeTreeVoice(`pending-00000000-0000-4000-8000-00000000001${suffix}-wav`);
             yield* writeVoiceFile(voice);
             const req = {
               threadId,
@@ -667,6 +699,22 @@ it.effect(
             };
             const firstExit = yield* Effect.exit(treeChat.postUserNode(req));
             assert.strictEqual(firstExit._tag, "Failure");
+            if (tablesOffline) {
+              yield* sqlRef`ALTER TABLE offline_messages RENAME TO orchestration_v2_projection_messages`;
+              yield* sqlRef`ALTER TABLE offline_receipts RENAME TO orchestration_command_receipts`;
+            }
+            if (stage === "archive-race") {
+              assert.deepStrictEqual((yield* treeChat.getTree(threadId)).nodes, []);
+              yield* threads.dispatch({
+                type: "thread.unarchive",
+                threadId,
+                commandId: CommandId.make("cmd-unarchive-race"),
+              });
+              const sameRetryExit = yield* Effect.exit(treeChat.postUserNode(req));
+              assert.strictEqual(sameRetryExit._tag, "Failure");
+              assert.deepStrictEqual((yield* treeChat.getTree(threadId)).nodes, []);
+              return;
+            }
             if (stage === "before") {
               assert.deepStrictEqual((yield* treeChat.getTree(threadId)).nodes, []);
             } else {
