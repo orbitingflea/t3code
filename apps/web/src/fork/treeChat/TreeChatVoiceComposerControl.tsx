@@ -266,11 +266,8 @@ function TreeChatVoiceComposerFields({
       });
     },
     attachAudio: async (wav, signal) => {
-      await submitTreeVoiceRecording(
-        latest.current.environmentId,
-        wav,
-        signal,
-        latest.current.onSubmitVoice,
+      await submitTreeVoiceRecording(latest.current.environmentId, wav, signal, (attachment) =>
+        latest.current.onSubmitVoice(attachment),
       );
     },
   });
