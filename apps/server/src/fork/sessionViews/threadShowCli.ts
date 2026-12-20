@@ -32,6 +32,11 @@ export const threadShowForkFlags = {
     Flag.withDescription("Read items strictly after this timeline position (-1 reads from start)."),
     Flag.optional,
   ),
+  limit: Flag.Int("limit").pipe(
+    Flag.withSchema(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+    Flag.withDescription("Maximum number of forward items to read with --after-position."),
+    Flag.optional,
+  ),
   itemId: Flag.String("item-id").pipe(
     Flag.withDescription("Read a single timeline item by itemId."),
     Flag.optional,
@@ -69,6 +74,7 @@ export interface ThreadShowViewJsonOutput {
     readonly text: string;
   }>;
   readonly items: ReadonlyArray<ThreadShowNormalizedItem>;
+  readonly hasMore: boolean;
   readonly error: string | null;
 }
 
@@ -286,19 +292,22 @@ const readAllViewItems = Effect.fn("cli.threadShow.readAllViewItems")(function* 
   view: SessionViewMode,
   environmentId?: string,
   startAfterPosition = -1,
+  limit?: number,
 ) {
   const items: Array<OrchestratorMcpThreadTimelineItem> = [];
   let afterPosition: number | null = startAfterPosition;
   let thread: OrchestratorMcpThreadDetail | undefined;
-  let page: OrchestratorMcpThreadReadResult;
+  let hasMore = false;
   do {
-    page = yield* tools.call(
+    const pageLimit =
+      limit === undefined ? READ_PAGE_LIMIT : Math.min(limit - items.length, READ_PAGE_LIMIT);
+    const page = yield* tools.call(
       "t3_thread_read",
       {
         ...(environmentId === undefined ? {} : { environmentId }),
         threadId,
         view,
-        limit: READ_PAGE_LIMIT,
+        limit: pageLimit,
         maxCharsPerItem: READ_ITEM_MAX_CHARS,
         runLimit: 1,
         afterPosition,
@@ -308,8 +317,9 @@ const readAllViewItems = Effect.fn("cli.threadShow.readAllViewItems")(function* 
     thread = thread === undefined ? page.thread : Object.assign({}, thread, page.thread);
     items.push(...page.items);
     afterPosition = page.nextPosition;
-  } while (page.hasMore && afterPosition !== null);
-  return { thread: thread!, items };
+    hasMore = page.hasMore && afterPosition !== null;
+  } while (hasMore && (limit === undefined || items.length < limit));
+  return { thread: thread!, items, hasMore };
 });
 
 const readSingleViewItem = Effect.fn("cli.threadShow.readSingleViewItem")(function* (
@@ -331,7 +341,7 @@ const readSingleViewItem = Effect.fn("cli.threadShow.readSingleViewItem")(functi
     },
     OrchestratorMcpThreadReadResult,
   );
-  return { thread: page.thread, items: page.items };
+  return { thread: page.thread, items: page.items, hasMore: false };
 });
 
 const readLatestViewItems = Effect.fn("cli.threadShow.readLatestViewItems")(function* (
@@ -353,7 +363,11 @@ const readLatestViewItems = Effect.fn("cli.threadShow.readLatestViewItems")(func
       },
       OrchestratorMcpThreadReadResult,
     );
-    return { thread: first.thread, items: [] as Array<OrchestratorMcpThreadTimelineItem> };
+    return {
+      thread: first.thread,
+      items: [] as Array<OrchestratorMcpThreadTimelineItem>,
+      hasMore: false,
+    };
   }
   let collected: Array<OrchestratorMcpThreadTimelineItem> = [];
   let beforePosition: number | undefined;
@@ -382,8 +396,29 @@ const readLatestViewItems = Effect.fn("cli.threadShow.readLatestViewItems")(func
   return {
     thread: thread!,
     items: collected.slice(Math.max(0, collected.length - count)),
+    hasMore: false,
   };
 });
+
+export function threadShowForkFlagError(flags: {
+  readonly all: boolean;
+  readonly afterPosition: Option.Option<number>;
+  readonly limit: Option.Option<number>;
+  readonly itemId: string | undefined;
+}): string | null {
+  if (flags.itemId !== undefined && (flags.all || Option.isSome(flags.afterPosition))) {
+    return "--item-id cannot be combined with --all or --after-position.";
+  }
+  if (Option.isSome(flags.limit)) {
+    if (flags.all || flags.itemId !== undefined) {
+      return "--limit cannot be combined with --all or --item-id.";
+    }
+    if (Option.isNone(flags.afterPosition)) {
+      return "--limit requires --after-position.";
+    }
+  }
+  return null;
+}
 
 export function usesSessionViewMode(flags: {
   readonly view: Option.Option<SessionViewMode>;
@@ -408,6 +443,7 @@ export const buildThreadShowViewOutput = Effect.fn("cli.threadShow.buildViewOutp
     readonly view: Option.Option<SessionViewMode>;
     readonly all: boolean;
     readonly afterPosition: Option.Option<number>;
+    readonly limit: Option.Option<number>;
     readonly itemId: string | undefined;
     readonly environment: Option.Option<string>;
     readonly messagesLimit: number;
@@ -419,18 +455,23 @@ export const buildThreadShowViewOutput = Effect.fn("cli.threadShow.buildViewOutp
   const view: SessionViewMode = Option.getOrElse(input.view, () => "messages" as const);
   const environmentId = Option.getOrUndefined(input.environment)?.trim() || undefined;
   const afterPosition = Option.getOrUndefined(input.afterPosition);
-  const { thread, items: rawItems } =
-    input.itemId !== undefined
-      ? yield* readSingleViewItem(tools, input.threadId, view, input.itemId, environmentId)
-      : input.all || afterPosition !== undefined
-        ? yield* readAllViewItems(tools, input.threadId, view, environmentId, afterPosition ?? -1)
-        : yield* readLatestViewItems(
-            tools,
-            input.threadId,
-            view,
-            input.messagesLimit,
-            environmentId,
-          );
+  const limit = Option.getOrUndefined(input.limit);
+  const {
+    thread,
+    items: rawItems,
+    hasMore,
+  } = input.itemId !== undefined
+    ? yield* readSingleViewItem(tools, input.threadId, view, input.itemId, environmentId)
+    : input.all || afterPosition !== undefined
+      ? yield* readAllViewItems(
+          tools,
+          input.threadId,
+          view,
+          environmentId,
+          afterPosition ?? -1,
+          limit,
+        )
+      : yield* readLatestViewItems(tools, input.threadId, view, input.messagesLimit, environmentId);
 
   const items: Array<ThreadShowNormalizedItem> = [];
   const messages: Array<{
@@ -462,6 +503,7 @@ export const buildThreadShowViewOutput = Effect.fn("cli.threadShow.buildViewOutp
     view,
     messages,
     items,
+    hasMore,
     error,
   } satisfies ThreadShowViewJsonOutput;
 });
