@@ -604,9 +604,10 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
           return existing;
         }
 
+        const parentIds = [...new Set(input.parentIds)];
         const { parentNodes, byId } = yield* loadParentNodes(
           input.threadId,
-          input.parentIds,
+          parentIds,
           editedFromId === null ? [] : [editedFromId],
         );
 
@@ -626,7 +627,7 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
             const result = yield* insertTreeChatNode(sql, {
               id,
               threadId: input.threadId,
-              parents: input.parentIds,
+              parents: parentIds,
               role: "user",
               text: trimmedText,
               quote,
@@ -650,9 +651,7 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
             yield* threadManagement
               .dispatchToThread({
                 projectId: shell.projectId,
-                commandId: CommandId.make(
-                  `fork:tree-chat:post:${input.threadId}:${input.clientRequestId}`,
-                ),
+                commandId: CommandId.make(`fork:tree-chat:post:${result.node.id}`),
                 threadId: input.threadId,
                 messageId: treeChatVoiceMessageId(result.node.id),
                 text: prompt,
