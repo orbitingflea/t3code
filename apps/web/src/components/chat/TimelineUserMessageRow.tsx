@@ -499,9 +499,8 @@ function AutomationMessageRow({
 
   return (
     <div className="group flex flex-col items-end gap-1" data-user-message-attribution="automation">
-      {ctx.chatPolicy.showUserIntentMarker &&
-      (row.message.inputIntent === "steer" ||
-        row.message.inputIntent === "promoted_queued_to_steer") ? (
+      {row.message.inputIntent === "steer" ||
+      row.message.inputIntent === "promoted_queued_to_steer" ? (
         <UserMessageIntentMarker
           intent={row.message.inputIntent}
           unread={row.projectedItem?.item.status === "pending"}
@@ -558,11 +557,11 @@ function AutomationMessageRow({
               alwaysVisible
             />
             <div className="flex items-center gap-0.5">
-              {ctx.chatPolicy.showUserRevertAction && typeof revertTurnCount === "number" && (
+              {typeof revertTurnCount === "number" && (
                 <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
               )}
               <MessageCopyButton text={text} variant="ghost" />
-              {ctx.chatPolicy.showUserPromptLinkAction && promptLink !== null && (
+              {promptLink !== null && (
                 <MessageCopyButton
                   text={promptLink}
                   label={gt`Copy prompt link`}
@@ -631,10 +630,8 @@ export function FoldedMessageHeader(props: {
 }
 
 function UserMessageProjectedStatus({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
-  const ctx = use(TimelineRowCtx);
   const status = row.projectedItem?.item.status;
   if (
-    !ctx.chatPolicy.showUserProjectedStatus ||
     status === undefined ||
     status === "completed" ||
     status === "pending" ||
@@ -1111,7 +1108,7 @@ function UserTimelineRow({
         )}
       </SharedTooltipTrigger>
       <div className={cn("flex items-center gap-0.5", floatActions && "flex-wrap justify-end")}>
-        {ctx.chatPolicy.showUserRevertAction && typeof revertTurnCount === "number" && (
+        {typeof revertTurnCount === "number" && (
           <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
         )}
         {copyText && (
@@ -1127,7 +1124,7 @@ function UserTimelineRow({
             variant="ghost"
           />
         )}
-        {ctx.chatPolicy.showUserPromptLinkAction && promptLink !== null && (
+        {promptLink !== null && (
           <MessageCopyButton
             text={promptLink}
             label={gt`Copy prompt link`}
@@ -1156,7 +1153,7 @@ function UserTimelineRow({
       className="group @container flex flex-col items-end gap-1"
       data-user-message-attribution={folded ? "agent" : undefined}
     >
-      {ctx.chatPolicy.showSystemAttribution && userMessage.attribution === "t3code" ? (
+      {userMessage.attribution === "t3code" ? (
         <p
           className="me-1 text-2xs text-muted-foreground/70"
           data-user-message-attribution="t3code"
@@ -1170,8 +1167,7 @@ function UserTimelineRow({
           <GuestMessageName name={userMessage.guestName} />
         </div>
       ) : null}
-      {ctx.chatPolicy.showUserIntentMarker &&
-      (row.message.inputIntent === "steer" ||
+      {(row.message.inputIntent === "steer" ||
         row.message.inputIntent === "promoted_queued_to_steer") &&
       !row.continuesSteer ? (
         <UserMessageIntentMarker

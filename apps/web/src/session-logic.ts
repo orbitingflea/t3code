@@ -737,9 +737,6 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
           : {}),
         createdAt,
         updatedAt: DateTime.formatIso(item.updatedAt),
-        ...(item.type === "assistant_message" && item.editedAt !== undefined
-          ? { editedAt: item.editedAt }
-          : {}),
         ...(item.type === "user_message" ? { inputIntent: item.inputIntent } : {}),
       };
       committedMessageIds.add(message.id);

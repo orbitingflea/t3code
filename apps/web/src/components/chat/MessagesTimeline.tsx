@@ -126,7 +126,6 @@ import { cn } from "~/lib/utils";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { type HandoffTimelineRun } from "./V2LifecycleRow";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
-import { resolveChatPresentationPolicy } from "../../fork/chatMode/chatPresentation";
 
 import { TimelineMinimap } from "./TimelineMinimap";
 import {
@@ -282,7 +281,6 @@ interface MessagesTimelineProps {
   onAskAssistantTextInSideChat?: (citation: AssistantCitation) => boolean;
   onReplyToResponse?: TimelineRowSharedState["onReplyToResponse"];
   isWorking: boolean;
-  chatPresentation?: boolean;
   /** The thread is catching up from a cached copy, whose working state may be stale. */
   syncing?: boolean;
   runlessWorkActive?: boolean;
@@ -429,7 +427,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onAskAssistantTextInSideChat,
   onReplyToResponse,
   isWorking,
-  chatPresentation = false,
   syncing = false,
   runlessWorkActive = false,
   activeTurnStartedAt = null,
@@ -686,7 +683,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
           runlessWorkActive,
           toolCallVisibility,
           revealedMessageId,
-          chatPresentation,
         },
         m,
       )
@@ -735,7 +731,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
           runlessWorkActive,
           toolCallVisibility,
           revealedMessageId,
-          chatPresentation,
         },
         m,
       )
@@ -800,7 +795,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     worktreeSetup,
     toolCallVisibility,
     revealedMessageId,
-    chatPresentation,
   });
   const rows = useStableRows(rawRows, listIdentityKey);
   // A long turn can page its user message out; that thread opens at the end like any other.
@@ -1556,7 +1550,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocally ?? null,
     onOpenWorktreeSetupTerminal: onOpenWorktreeSetupTerminal ?? null,
     workGroupViewState,
-    chatPolicy: resolveChatPresentationPolicy(chatPresentation),
   };
   const compactionAwaitingRow =
     isCompacting &&
