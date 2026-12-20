@@ -1,10 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
-import { ChatEditedMark } from "../../fork/chatMode/ChatEditedMark";
-import {
-  chatFeedDisplay,
-  resolveChatFeedRowPolicy,
-} from "../../fork/chatMode/chatFeedPresentation";
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
 import { msg, part, plural, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -25,11 +20,7 @@ import { ListSection } from "../../components/ui/ListSection";
 import { collectMobileAssistantTextSelectors } from "../../lib/assistantCitationSelection";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
-import {
-  ASSISTANT_CITATION_MAX_TEXT_LENGTH,
-  assistantMessageDisplayTime,
-  type AssistantCitation,
-} from "@t3tools/contracts";
+import { ASSISTANT_CITATION_MAX_TEXT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
@@ -479,7 +470,6 @@ export interface ThreadFeedProps {
   /** The cached messages can be out of date while the thread checks in; they dim until it is current. */
   readonly syncing?: boolean;
   readonly toolCallVisibility?: ToolCallVisibility;
-  readonly chatPresentation?: boolean;
   readonly windowsHost?: boolean;
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
   readonly preparingWorktree?: boolean;
@@ -536,7 +526,6 @@ function UserMessageCopyButton(props: {
   readonly onBeforeCopy: () => void;
   readonly onCopy: (() => Promise<void>) | undefined;
   readonly tintColor: ColorValue;
-  readonly showPromptLink?: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -551,9 +540,6 @@ function UserMessageCopyButton(props: {
       iconSize={13}
     />
   );
-  if (props.showPromptLink === false) {
-    return button;
-  }
   const linkText = replaceComposerContextReferences(props.text, (reference) => reference.label);
   if (
     linkText.length > PROMPT_LINK_MAX_PROMPT_LENGTH ||
@@ -1877,7 +1863,6 @@ function ThreadAutomationMessageRow(props: {
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly linkHandlers: MarkdownLinkHandlers;
   readonly renderImage: MarkdownImageRenderer;
-  readonly showPromptLink?: boolean;
   readonly onCancelPendingWorkRowCopy: () => void;
 }) {
   const gt = useGT();
@@ -1973,7 +1958,6 @@ function ThreadAutomationMessageRow(props: {
             onBeforeCopy={props.onCancelPendingWorkRowCopy}
             onCopy={undefined}
             tintColor={props.iconSubtleColor}
-            showPromptLink={props.showPromptLink}
           />
         </View>
       ) : null}
@@ -2141,7 +2125,6 @@ type AssistantMessageRowProps = {
   readonly threadTitle: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly showAssistantMeta: boolean;
-  readonly showAssistantFork: boolean;
   readonly failedRun: boolean;
   readonly markdownContentWidth: number;
   readonly markdownStyles: MarkdownStyleSet;
@@ -2229,7 +2212,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
             buttonSize={props.replyActionSize.button}
             iconSize={props.replyActionSize.icon}
           />
-          {message.projectedItem && props.showAssistantFork ? (
+          {message.projectedItem ? (
             <AssistantForkButton
               environmentId={props.environmentId}
               iconColor={iconSubtleColor}
@@ -2246,9 +2229,8 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
             iconSize={props.replyActionSize.icon}
           />
           <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
-            {props.formatMessageTime(assistantMessageDisplayTime(message))}
+            {props.formatMessageTime(message.updatedAt)}
           </Text>
-          <ChatEditedMark editedAt={message.editedAt} />
         </View>
       ) : null}
     </Animated.View>
@@ -2284,7 +2266,6 @@ function renderFeedEntry(
     | "threadId"
     | "workspaceRoot"
     | "worktreeSetup"
-    | "chatPresentation"
   > & {
     /** The fold row of the turn the worktree setup handed off to. */
     readonly setupFoldRowId: string | null;
@@ -2608,7 +2589,6 @@ function renderFeedEntry(
     );
   }
 
-  const rowPolicy = resolveChatFeedRowPolicy(props.chatPresentation);
   if (entry.type === "activity-group" && isContextCompactionActivityGroup(entry)) {
     const label = entry.activities[0]!.summary;
     const item = entry.activities[0]!.projectedItem.item;
@@ -2656,10 +2636,7 @@ function renderFeedEntry(
     // Android does not reposition children after maxWidth clamps bubbles; definite width prevents wide-block overlap.
     const hasWideBlock = hasWideMarkdownBlock(renderedText, WIDE_MARKDOWN_BLOCK_OPTIONS);
     const showAssistantMeta =
-      message.role === "assistant" &&
-      (rowPolicy.showAllAssistantMeta ||
-        (entry.terminalAssistant && message.runId !== props.unsettledTurnId)) &&
-      !message.streaming;
+      entry.terminalAssistant && message.runId !== props.unsettledTurnId && !message.streaming;
 
     if (isUser && props.workflowOpening?.messageId === message.id) {
       return (
@@ -2718,7 +2695,6 @@ function renderFeedEntry(
           skills={props.skills}
           linkHandlers={props.markdownLinkHandlers}
           renderImage={props.renderMarkdownImage}
-          showPromptLink={rowPolicy.showPromptLink}
           onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}
         />
       );
@@ -2735,14 +2711,13 @@ function renderFeedEntry(
           : null);
       const foldExpanded = foldRowId !== null && (props.expandedWorkRows[foldRowId] ?? false);
       const bubbleBodyVisible = foldRowId === null || foldExpanded;
-      const intentBadge =
-        !rowPolicy.showIntentBadge || entry.userMessageGrouping.continuesSteer
-          ? null
-          : resolveUserMessageIntentBadge(
-              message.inputIntent,
-              message.projectedItem?.item.status === "pending",
-              props.m,
-            );
+      const intentBadge = entry.userMessageGrouping.continuesSteer
+        ? null
+        : resolveUserMessageIntentBadge(
+            message.inputIntent,
+            message.projectedItem?.item.status === "pending",
+            props.m,
+          );
       const referenceIds = new Set(
         collectComposerContextReferences(renderedText).map((reference) => reference.contextId),
       );
@@ -2790,7 +2765,7 @@ function renderFeedEntry(
           className={cn("items-end", entry.userMessageGrouping.groupedWithNext ? "mb-1" : "mb-2")}
           {...(enterAnimated ? { entering: FadeInDown.duration(220) } : {})}
         >
-          {rowPolicy.showSystemAttribution && presentation.attribution === "t3code" ? (
+          {presentation.attribution === "t3code" ? (
             <Text className="mb-1 pr-1 font-t3-medium text-2xs text-foreground-muted opacity-60">
               {m(msg("Sent by T3 Code"))}
             </Text>
@@ -3067,7 +3042,6 @@ function renderFeedEntry(
                       : undefined
                   }
                   tintColor={iconSubtleColor}
-                  showPromptLink={rowPolicy.showPromptLink}
                 />
               ) : null}
             </View>
@@ -3086,7 +3060,6 @@ function renderFeedEntry(
         threadTitle={props.threadTitle}
         attachments={attachments}
         showAssistantMeta={showAssistantMeta}
-        showAssistantFork={rowPolicy.showAssistantFork}
         failedRun={entry.failedRun}
         markdownContentWidth={props.markdownContentWidth}
         markdownStyles={styles}
@@ -3461,7 +3434,8 @@ function useThreadFeedPresentation(
         hasSubagents: props.onOpenAgents !== undefined,
         environmentId: props.environmentId,
         childThreadInputs: props.childThreadInputs,
-        ...chatFeedDisplay(props.toolCallVisibility, revealedMessageId, props.chatPresentation),
+        toolCallVisibility: props.toolCallVisibility ?? "showAll",
+        revealedMessageId,
         windowsHost: props.windowsHost ?? false,
       },
       messages,
@@ -4416,7 +4390,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     contentWidth,
     skills: props.skills,
     workflowOpening,
-    chatPresentation: props.chatPresentation,
   };
   const reportHeaderMaterialVisibility = (visible: boolean) => {
     if (headerMaterialVisibleRef.current === visible) {
@@ -4511,22 +4484,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const presentedFeed = useMemo(
     () =>
       appendGuestPendingMessages(
-        appendPendingTurn(
-          basePresentedFeed,
-          { zen: props.toolCallVisibility === "zen" || props.chatPresentation === true },
-          m,
-        ),
+        appendPendingTurn(basePresentedFeed, { zen: props.toolCallVisibility === "zen" }, m),
         guestShare,
         m,
       ),
-    [
-      appendPendingTurn,
-      basePresentedFeed,
-      props.toolCallVisibility,
-      props.chatPresentation,
-      m,
-      guestShare,
-    ],
+    [appendPendingTurn, basePresentedFeed, props.toolCallVisibility, m, guestShare],
   );
   const pendingFoldMessageId =
     presentedFeed.findLast((entry) => entry.type === "pending-fold")?.messageId ?? null;
@@ -5304,7 +5266,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             detailRef: props.detailRef,
             formatMessageTime,
             environmentId: props.environmentId,
-            chatPresentation: props.chatPresentation,
             dispatchingMessageId: props.dispatchingMessageId,
             pendingFoldMessageId,
             setupFoldRowId,
@@ -5429,11 +5390,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               if (entry.type === "pending-fold") return "run-fold";
               if (entry.type !== "message") return entry.type;
               if (isCompactionCommandFeedEntry(entry)) return "message:compaction";
-              if (
-                entry.message.role === "assistant" &&
-                props.chatPresentation !== true &&
-                !entry.terminalAssistant
-              ) {
+              if (entry.message.role === "assistant" && !entry.terminalAssistant) {
                 return "message:assistant-progress";
               }
               const { attribution } = resolveUserMessagePresentation(entry.message);

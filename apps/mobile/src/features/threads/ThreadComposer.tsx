@@ -133,7 +133,6 @@ import {
   resolveComposerSendPresentation,
   type ComposerSendPresentation,
 } from "./composerSendPresentation";
-import { resolveChatComposerSendPresentation } from "../../fork/chatMode/chatFeedPresentation";
 import { useSubmitAfterNativeImages } from "./useSubmitAfterNativeImages";
 import { ComposerCommandPopover } from "./ComposerCommandPopover";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
@@ -211,7 +210,6 @@ export interface ThreadComposerProps {
   } | null;
   readonly followUpBehavior: FollowUpBehavior;
   readonly canSteerActiveTurn: boolean;
-  readonly chatPresentation?: boolean;
   readonly hidden: boolean;
   readonly editorRef?: RefObject<ComposerEditorHandle | null>;
   readonly onChangeDraftMessage: (value: string) => void;
@@ -429,7 +427,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     fork: handlesFork && draftContext === undefined,
     freshSession: props.onFreshSession !== undefined && draftContext === undefined,
   });
-  const baseSendPresentation = resolveComposerSendPresentation(
+  const sendPresentation = resolveComposerSendPresentation(
     {
       editingQueuedMessage: queuedEdit !== null,
       running: props.activeThreadBusy && !draftRunsLocally,
@@ -439,12 +437,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         !draftRunsLocally &&
         (props.connectionState !== "connected" || props.queueCount > 0 || attachmentsUploading),
     },
-    messages,
-  );
-  const sendPresentation = resolveChatComposerSendPresentation(
-    props.chatPresentation,
-    baseSendPresentation,
-    queuedEdit !== null,
     messages,
   );
   const sendLabel = sendPresentation.label;

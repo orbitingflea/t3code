@@ -11,7 +11,6 @@ import * as DateTime from "effect/DateTime";
 import { mSource, msg } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
-import { chatThreadInitialTags } from "../../fork/chatMode/chatFeedPresentation";
 
 export function draftThreadShell(
   input: {
@@ -24,7 +23,6 @@ export function draftThreadShell(
     readonly branch: string | null;
     readonly worktreePath: string | null;
     readonly createdAt: string;
-    readonly chat?: boolean;
   },
   resolve: MessageResolver = mSource,
 ) {
@@ -67,7 +65,6 @@ export function draftThreadShell(
     pinnedAt: null,
     pinOrderKey: null,
     activeOrderKey: null,
-    ...chatThreadInitialTags(input.chat),
     deletedAt: null,
   });
 }

@@ -14399,8 +14399,5 @@
   "1200e62a6d540c14": [["hop"], " · Inte kontrollerad"],
   "35191466396e93e0": ["+", ["percent"], " % nu"],
   "eb1790e015a8b351": ["+", ["percent"], " % Återställs strax"],
-  "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]],
-  "4f2eea92d1368cf3": "Redigerad",
-  "558519899337eba9": "Klassisk tråd",
-  "83cbb60cf92de992": "Klassisk"
+  "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]]
 }

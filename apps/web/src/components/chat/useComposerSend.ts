@@ -125,7 +125,6 @@ import {
   multipleModelSendBlock,
   referencedThreadContexts,
 } from "./composerSend.logic";
-import { isClassicDraft } from "../../fork/chatMode/classicDraft";
 import { useMultipleModelSend } from "./useMultipleModelSend";
 import type { SideChatMessage } from "./useSideChat";
 import {
@@ -1680,7 +1679,6 @@ export function useComposerSend(input: ComposerSendInput) {
                       branch: activeThreadBranch,
                       worktreePath: activeThread.worktreePath,
                       createdAt: activeThread.createdAt,
-                      chat: !isClassicDraft(draftId),
                       ...(sendGroup ? { group: sendGroup } : {}),
                     },
                   }

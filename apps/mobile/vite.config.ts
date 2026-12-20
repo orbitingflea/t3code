@@ -57,7 +57,6 @@ const reactTests = [
   "src/features/connection/ConnectionsNewRouteScreen.test.tsx",
   "src/features/devices/device-stream.browser.test.ts",
   "src/features/keyboard/keyboardControllerState.test.tsx",
-  "src/fork/chatMode/ClassicThreadToggle.test.tsx",
   "src/widgets/SubscriptionUsageCoordinator.test.tsx",
 ];
 

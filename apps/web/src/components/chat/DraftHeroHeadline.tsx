@@ -60,7 +60,6 @@ import { InlineButton } from "../ui/button";
 import { DraftProjectName } from "./DraftProjectName";
 import { DraftHeroProjectHeading } from "./DraftHeroProjectHeading";
 import { TriageDraftHero } from "./TriageDraftHero";
-import { useClassicThreadToggle } from "../../fork/chatMode/classicDraft";
 
 const ADD_PROJECT_VALUE = "add-project";
 
@@ -102,7 +101,6 @@ export function DraftHeroHeadline({
   const { scratchEnvironmentId, scratchWorkspaceRootFor, openScratchProject } = useScratchProject();
   const openProjectDraft = useNewThreadHandler();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const classicThread = useClassicThreadToggle(draftId);
 
   const environmentLabelById = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
@@ -132,7 +130,7 @@ export function DraftHeroHeadline({
   const canChooseProject = pickableGroups.some((group) =>
     group.memberProjects.some(isPickableProjectMember),
   );
-  const shouldShowProjectMenu = canChooseProject || classicThread.items.length > 0;
+  const shouldShowProjectMenu = canChooseProject;
   const activeProject =
     activeProjectRef === null
       ? null
@@ -200,7 +198,6 @@ export function DraftHeroHeadline({
       environmentMachineById={environmentMachineById}
       keybindings={keybindings}
       scratchWorkspaceRootFor={scratchWorkspaceRootFor}
-      classicThread={classicThread}
       onSelectProject={selectProject}
       onOpenAddProject={openAddProject}
     />
@@ -244,13 +241,10 @@ export function DraftHeroHeadline({
       (entry) => entry.environmentId === activeProject.environmentId,
     );
     return (
-      <>
-        <TriageDraftHero
-          machineLabel={environment?.label ?? null}
-          serverVersion={environment?.serverConfig?.environment.serverVersion ?? null}
-        />
-        {classicThread.standaloneControl}
-      </>
+      <TriageDraftHero
+        machineLabel={environment?.label ?? null}
+        serverVersion={environment?.serverConfig?.environment.serverVersion ?? null}
+      />
     );
   }
 
@@ -264,7 +258,7 @@ export function DraftHeroHeadline({
         <h1 className="w-full text-center font-normal text-2xl text-foreground tracking-tight sm:text-3xl">
           {isScratchDraft ? (
             <T>What should we work on?</T>
-          ) : shouldShowProjectMenu ? (
+          ) : canChooseProject ? (
             <T>
               <Var>{projectSelector}</Var> to start
             </T>
@@ -273,7 +267,6 @@ export function DraftHeroHeadline({
           )}
         </h1>
       )}
-      {classicThread.hint}
       {scratchWorkspaceRoot === null ? null : (
         <p className="mt-2 flex h-6 w-full items-center justify-center text-sm">
           {isScratchDraft ? projectSelector : orStartWithoutProject}
@@ -300,7 +293,6 @@ function DraftHeroProjectPicker({
   environmentMachineById,
   keybindings,
   scratchWorkspaceRootFor,
-  classicThread,
   onSelectProject,
   onOpenAddProject,
 }: {
@@ -314,7 +306,6 @@ function DraftHeroProjectPicker({
   readonly environmentMachineById: ReadonlyMap<EnvironmentId, EnvironmentMachineKind>;
   readonly keybindings: ResolvedKeybindingsConfig;
   readonly scratchWorkspaceRootFor: (environmentId: EnvironmentId) => string | null;
-  readonly classicThread: ReturnType<typeof useClassicThreadToggle>;
   readonly onSelectProject: (project: SidebarProjectPickerEntry["targetProject"]) => void;
   readonly onOpenAddProject: () => void;
 }) {
@@ -348,11 +339,7 @@ function DraftHeroProjectPicker({
   // The active project always leads buildSidebarProjectPickerEntries, so seeding it while closed
   // lets Base UI resolve selectedIndex = 0 before open without building every picker entry.
   const baseKeys: readonly string[] = hasPopupContent
-    ? [
-        ...menuEntries.map(({ group }) => group.projectKey),
-        ADD_PROJECT_VALUE,
-        ...classicThread.items.map((item) => item.value),
-      ]
+    ? [...menuEntries.map(({ group }) => group.projectKey), ADD_PROJECT_VALUE]
     : activeProjectKey.length > 0
       ? [activeProjectKey]
       : EMPTY_STRING_LIST;
@@ -365,19 +352,17 @@ function DraftHeroProjectPicker({
     !hasPopupContent || pickerSearch.length === 0
       ? orderedKeys
       : orderedKeys.filter((key) => {
-          if (key === ADD_PROJECT_VALUE || classicThread.owns(key)) return false;
+          if (key === ADD_PROJECT_VALUE) return false;
           const entry = projectEntryByKey.get(key);
           return (
             entry !== undefined &&
             baseFilter.contains(entry.group.displayName.normalize("NFC"), pickerSearch)
           );
         });
-  const labelForKey = (key: string) => {
-    if (key === ADD_PROJECT_VALUE) return gt`Add project`;
-    const classicItem = classicThread.items.find((item) => item.value === key);
-    if (classicItem) return classicItem.label;
-    return projectEntryByKey.get(key)?.group.displayName ?? key;
-  };
+  const labelForKey = (key: string) =>
+    key === ADD_PROJECT_VALUE
+      ? gt`Add project`
+      : (projectEntryByKey.get(key)?.group.displayName ?? key);
   const selectedKey =
     activeProjectKey.length > 0 && orderedKeys.includes(activeProjectKey) ? activeProjectKey : null;
   const initialSelectedIndex =
@@ -394,7 +379,6 @@ function DraftHeroProjectPicker({
       onOpenAddProject();
       return;
     }
-    if (classicThread.select(key)) return;
     const entry = projectEntryByKey.get(key);
     if (!entry || key === activeProjectKey) {
       return;
@@ -514,7 +498,6 @@ function DraftHeroProjectPicker({
                 >
                   <DraftProjectName value={label} />
                 </SharedTooltipTrigger>
-                {classicThread.indicator(key)}
                 {entry && canPinProjectGroup(entry.group) ? (
                   <ProjectPinButton
                     name={entry.group.displayName}

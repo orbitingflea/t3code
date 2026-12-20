@@ -93,11 +93,7 @@ import {
   type ProviderSubagentStatus,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
-import {
-  AuthOrchestrationOperateScope,
-  isChatThread,
-  isProviderNativeSubagentThread,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, isProviderNativeSubagentThread } from "@t3tools/contracts";
 import { getQueuedRunEdit, type QueuedRunEdit } from "../../state/queued-run-edit";
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
 import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -1787,7 +1783,6 @@ function ThreadDetailBody(
 
   const feedProps = {
     toolCallVisibility,
-    chatPresentation: isChatThread(props.selectedThread.source),
     windowsHost: props.serverConfig?.environment.platform.os === "windows",
     environmentId: props.environmentId,
     threadId: props.selectedThread.id,
@@ -2338,7 +2333,6 @@ function ThreadDetailBody(
                             : props.followUpBehavior
                         }
                         canSteerActiveTurn={props.canSteerActiveTurn}
-                        chatPresentation={isChatThread(props.selectedThread.source)}
                         hidden={composerSlotHidden}
                         queuedEdit={
                           props.queuedRunEdit === null

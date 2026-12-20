@@ -44,7 +44,6 @@ import {
   restoreComposerDraft,
   startFanoutThread,
 } from "./chatViewSend";
-import { isClassicDraft } from "../../fork/chatMode/classicDraft";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
 
 interface MultipleModelSendInput {
@@ -207,7 +206,6 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                       branch,
                       worktreePath: null,
                       createdAt: createdAt,
-                      chat: !isClassicDraft(draftId),
                       ...(group ? { group } : {}),
                     },
                     prepareWorktree: {

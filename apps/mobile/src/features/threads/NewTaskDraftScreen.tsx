@@ -82,7 +82,6 @@ import {
   useRemoteEnvironmentRuntime,
 } from "../../state/use-remote-environment-registry";
 import { useNewTaskFlow } from "./new-task-flow-provider";
-import { waitForClassicDraftsLoaded } from "../../fork/chatMode/classicDraftStore";
 import {
   nextEnvironmentId,
   useHardwareKeyboardCommand,
@@ -106,8 +105,6 @@ import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom } from "../../state/preferences";
 
-import { ClassicThreadHint } from "../../fork/chatMode/ClassicThreadToggle";
-import { clearClassicDraft } from "../../fork/chatMode/classicDraftStore";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 
 // Below this (keyboard up on iPad, phone landscape) the hero cannot fit above the composer,
@@ -703,7 +700,6 @@ export function NewTaskDraftScreen(props: {
       return null;
     }
 
-    await waitForClassicDraftsLoaded();
     const message = flow.buildPendingTaskMessage(creationMetadata, {
       currentCheckoutBranch: queuesInsteadOfStarting ? null : flow.currentCheckoutBranchName,
     });
@@ -739,7 +735,6 @@ export function NewTaskDraftScreen(props: {
       clearWorkspaceSelection: true,
       deferAttachmentCleanup: true,
     });
-    clearClassicDraft(draftKey);
     scheduleUnusedComposerAttachmentCleanup(draftSnapshot.attachments);
     return message.messageId;
   }
@@ -805,7 +800,6 @@ export function NewTaskDraftScreen(props: {
       <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
         <T>What should we work on?</T>
       </Text>
-      <ClassicThreadHint />
       <View className="flex-row flex-wrap items-center justify-center gap-x-1">
         <ComposerInlineControl
           accessibilityHint={gt`Opens the project picker`}
@@ -849,7 +843,6 @@ export function NewTaskDraftScreen(props: {
             {headingAfter}
           </Text>
         </View>
-        <ClassicThreadHint />
       </View>
 
       {environmentControl}
@@ -936,7 +929,6 @@ export function NewTaskDraftScreen(props: {
           }
         />
       </View>
-      <ClassicThreadHint />
     </View>
   );
 
@@ -1084,7 +1076,6 @@ export function NewTaskDraftScreen(props: {
       branch: flow.selectedBranchName,
       worktreePath: flow.selectedWorktreePath,
       createdAt: creationMetadata.createdAt,
-      chat: !flow.classicThread,
     },
     m,
   );

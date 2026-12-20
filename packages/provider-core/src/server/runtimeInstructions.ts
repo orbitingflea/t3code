@@ -1,7 +1,6 @@
 import type { AgentFeedbackMode } from "@t3tools/contracts";
 
 import type { ProviderAdapterRuntimePolicy } from "./ProviderAdapter.ts";
-import { chatModeInstructions } from "./fork/chatModePrompt.ts";
 
 /** Omit feedback instructions when the tool is disabled. */
 export const AGENT_FEEDBACK_INSTRUCTIONS = {
@@ -25,11 +24,8 @@ export function buildRuntimeInstructions(runtime: {
   readonly reasoningEffort?: string | undefined;
   /** False when the session's system prompt already carries the linking instructions. */
   readonly pullRequestLinking?: boolean;
-  readonly chatMode?: boolean | undefined;
   /** Adds the folder list of a multi-folder thread. */
-  readonly runtimePolicy?:
-    | Pick<ProviderAdapterRuntimePolicy, "cwd" | "workspace" | "chatMode">
-    | undefined;
+  readonly runtimePolicy?: Pick<ProviderAdapterRuntimePolicy, "cwd" | "workspace"> | undefined;
 }): string {
   const harness = toSingleLine(runtime.harness);
   const model = toSingleLine(runtime.model ?? "");
@@ -48,12 +44,7 @@ export function buildRuntimeInstructions(runtime: {
     runtime.pullRequestLinking === false
       ? runtimeInfo
       : `${runtimeInfo}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`;
-  const chatMode = chatModeInstructions(runtime.chatMode ?? runtime.runtimePolicy?.chatMode);
-  return [
-    linked + feedback,
-    ...(workspace === "" ? [] : [workspace]),
-    ...(chatMode === "" ? [] : [chatMode]),
-  ].join("\n\n");
+  return [linked + feedback, ...(workspace === "" ? [] : [workspace])].join("\n\n");
 }
 
 const isUnnamedSetting = (value: string) => /^(auto|default)$/i.test(value);
