@@ -44,6 +44,9 @@ export function dispatchWasNotAccepted(
     case "OrchestratorSteerBlockedByQuestionError":
     case "ThreadManagementProviderInstanceDisabledError":
     case "ThreadManagementWorktreeRestoreError":
+    case "ThreadManagementThreadArchivedError":
+    case "ThreadManagementNoSteerableRunError":
+    case "ThreadManagementRunOutputRejectedError":
       return true;
     default:
       return false;
