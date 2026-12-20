@@ -1,0 +1,445 @@
+import { NodeServices } from "@effect/platform-node";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { assert, it } from "@effect/vitest";
+import {
+  ChatAttachmentId,
+  CommandId,
+  EventId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ThreadId,
+  type TreeChatNode,
+  type TreeChatStreamEvent,
+  type TreeChatVoiceAttachment,
+  type TreeNodeId,
+} from "@t3tools/contracts";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
+import {
+  treeChatVoiceMessageId,
+  treeVoiceToFileAttachment,
+} from "@t3tools/shared/fork/voiceTranscription";
+import { encodeSpeechWav } from "@t3tools/shared/speech";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
+import * as Stream from "effect/Stream";
+
+import { resolveAttachmentPath } from "../../attachmentStore.ts";
+import * as ServerConfig from "../../config.ts";
+import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
+import * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
+import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
+import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ThreadForkService from "../../orchestration-v2/ThreadForkService.ts";
+import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as DocumentText from "../../provider/DocumentText.ts";
+import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
+import * as ServerSettings from "../../serverSettings.ts";
+import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
+import * as ChatVoiceTranscriptionService from "../voiceTranscription/ChatVoiceTranscriptionService.ts";
+import * as TreeChatService from "./TreeChatService.ts";
+
+const instanceId = ProviderInstanceId.make("codex");
+const antigravityInstanceId = ProviderInstanceId.make("antigravity");
+const modelSelection = { instanceId, model: "gpt-5.1-codex" };
+const adapter = {
+  instanceId,
+  driver: ProviderDriverKind.make("codex"),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+  openSession: () => Effect.die("No provider process needed for Tree Chat voice tests"),
+} as ProviderAdapter.ProviderAdapter["Service"];
+
+const wavBytes = encodeSpeechWav(new Float32Array(1_600));
+
+function makeTreeVoice(id: string, fileName = "Voice.wav"): TreeChatVoiceAttachment {
+  return {
+    attachmentId: ChatAttachmentId.make(id),
+    fileName,
+    mimeType: "audio/wav",
+    sizeBytes: wavBytes.byteLength,
+  };
+}
+
+function makeProviderInstanceRegistryLayer(
+  transcribeVoice: NonNullable<ProviderInstance["transcribeVoice"]>,
+) {
+  const antigravityInstance = {
+    instanceId: antigravityInstanceId,
+    driverKind: ProviderDriverKind.make("antigravity"),
+    enabled: true,
+    transcribeVoice,
+  } as ProviderInstance;
+  return Layer.effect(
+    ProviderInstanceRegistry.ProviderInstanceRegistry,
+    Effect.gen(function* () {
+      const changes = yield* PubSub.unbounded<void>();
+      return ProviderInstanceRegistry.ProviderInstanceRegistry.of({
+        getInstance: (id) =>
+          Effect.succeed(id === antigravityInstanceId ? antigravityInstance : undefined),
+        listInstances: Effect.succeed([antigravityInstance]),
+        listUnavailable: Effect.succeed([]),
+        streamChanges: Stream.fromPubSub(changes),
+        subscribeChanges: PubSub.subscribe(changes),
+      });
+    }),
+  );
+}
+
+function makeBaseLayer(name: string, baseDir: string) {
+  const layerDatabase = SqlitePersistence.layerMemory;
+  const serverConfigLayer = ServerConfig.layerTest(baseDir, baseDir);
+  const harnessLayer = ProviderReplayHarness.layerWithRegistry(
+    { name },
+    ProviderAdapterRegistry.layerFromAdapters([adapter]),
+    { databaseLayer: layerDatabase, runEffectWorker: false },
+  );
+  const coreLayer = Layer.mergeAll(
+    serverConfigLayer,
+    DocumentText.layer,
+    ServerSettings.layerTest(),
+    McpProviderSessions.layer,
+    CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase)),
+    ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
+    ProjectStore.layer.pipe(Layer.provide(layerDatabase)),
+    EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
+    ThreadForkService.layer,
+    harnessLayer,
+  ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerDatabase)));
+  const threadManagementLayer = ThreadManagementService.layer.pipe(Layer.provideMerge(coreLayer));
+  return TreeChatService.layerWithOptions({ isEnabled: () => true }).pipe(
+    Layer.provideMerge(threadManagementLayer),
+  );
+}
+
+function makeTestLayer(
+  name: string,
+  baseDir: string,
+  transcribeVoice: NonNullable<ProviderInstance["transcribeVoice"]>,
+) {
+  return ChatVoiceTranscriptionService.layer.pipe(
+    Layer.provideMerge(makeBaseLayer(name, baseDir)),
+    Layer.provide(makeProviderInstanceRegistryLayer(transcribeVoice)),
+  );
+}
+
+const seedProjectAndThread = Effect.fn("treeChatVoiceTest.seed")(function* (
+  projectId: ProjectId,
+  threadId: ThreadId,
+  workspaceRoot: string,
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const projects = yield* ProjectStore.ProjectStoreV2;
+  const now = DateTime.formatIso(yield* DateTime.now);
+  yield* projects.apply({
+    sequence: 0,
+    eventId: EventId.make(`event:project:${projectId}`),
+    aggregateKind: "project",
+    aggregateId: projectId,
+    occurredAt: now,
+    commandId: null,
+    causationEventId: null,
+    correlationId: null,
+    metadata: {},
+    type: "project.created",
+    payload: {
+      projectId,
+      title: "Tree Voice Test",
+      workspaceRoot,
+      defaultModelSelection: modelSelection,
+      scripts: [],
+      createdAt: now,
+      updatedAt: now,
+    },
+  });
+  yield* orchestrator.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make(`cmd:create:${threadId}`),
+    threadId,
+    projectId,
+    title: "Tree Voice Thread",
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    createdBy: "user",
+    creationSource: "web",
+  });
+});
+
+const writeVoiceFile = Effect.fn("treeChatVoiceTest.writeVoiceFile")(function* (
+  voice: TreeChatVoiceAttachment,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const config = yield* ServerConfig.ServerConfig;
+  const target = resolveAttachmentPath({
+    attachmentsDir: config.attachmentsDir,
+    attachment: treeVoiceToFileAttachment(voice),
+  });
+  assert.isNotNull(target);
+  yield* fs.makeDirectory(path.dirname(target), { recursive: true });
+  yield* fs.writeFile(target, wavBytes);
+});
+
+const awaitTreeNodeVoiceStatus = Effect.fn("treeChatVoiceTest.awaitStatus")(function* (
+  threadId: ThreadId,
+  nodeId: TreeNodeId,
+  status: "completed" | "failed",
+) {
+  const treeChat = yield* TreeChatService.TreeChatService;
+  const waitFiber = yield* Effect.forkChild(
+    treeChat.subscribe(threadId).pipe(
+      Stream.filter(
+        (event): event is Extract<TreeChatStreamEvent, { readonly type: "node.updated" }> =>
+          event.type === "node.updated" &&
+          event.node.id === nodeId &&
+          event.node.voice?.status === status,
+      ),
+      Stream.runHead,
+    ),
+  );
+  yield* Effect.yieldNow;
+  const current = (yield* treeChat.getTree(threadId)).nodes.find(
+    (node) => node.id === nodeId && node.voice?.status === status,
+  );
+  if (current !== undefined) {
+    yield* Fiber.interrupt(waitFiber);
+    return current;
+  }
+  const event = yield* Fiber.join(waitFiber);
+  assert.isTrue(Option.isSome(event));
+  return Option.getOrThrow(event).node;
+});
+
+it.effect(
+  "transcribes Tree Chat voice cards through the shared pipeline using branch ancestor context",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-tree-voice-ctx-" });
+        const prompts: Array<string> = [];
+
+        yield* Effect.gen(function* () {
+          const treeChat = yield* TreeChatService.TreeChatService;
+          const projectId = ProjectId.make("project-tree-voice");
+          const threadId = ThreadId.make("thread-tree-voice");
+          yield* seedProjectAndThread(projectId, threadId, baseDir);
+
+          const rootVoice = makeTreeVoice(
+            "thread-tree-voice-00000000-0000-4000-8000-000000000001-wav",
+            "Voice.wav",
+          );
+          const childVoice = makeTreeVoice(
+            "thread-tree-voice-00000000-0000-4000-8000-000000000002-wav",
+            "Voice 2.wav",
+          );
+          yield* writeVoiceFile(rootVoice);
+          yield* writeVoiceFile(childVoice);
+
+          const root = yield* treeChat.postUserNode({
+            threadId,
+            parentIds: [],
+            text: "",
+            voice: rootVoice,
+            clientRequestId: "req-root",
+          });
+          assert.strictEqual(root.node.voice?.status, "pending");
+
+          const completedRoot = yield* awaitTreeNodeVoiceStatus(
+            threadId,
+            root.node.id,
+            "completed",
+          );
+          assert.strictEqual(completedRoot.voice?.transcript, "Let us redesign the voice queue.");
+          assert.strictEqual(completedRoot.text, "");
+
+          const sibling = yield* treeChat.postAssistantNode({
+            threadId,
+            parentIds: [],
+            text: "Unrelated sibling branch topic",
+          });
+          const reply = yield* treeChat.postAssistantNode({
+            threadId,
+            parentIds: [root.node.id],
+            text: "We can share one queue across Chat and Tree Chat.",
+          });
+
+          const child = yield* treeChat.postUserNode({
+            threadId,
+            parentIds: [reply.node.id],
+            text: "",
+            voice: childVoice,
+            clientRequestId: "req-child",
+          });
+          const completedChild = yield* awaitTreeNodeVoiceStatus(
+            threadId,
+            child.node.id,
+            "completed",
+          );
+          assert.strictEqual(
+            completedChild.voice?.transcript,
+            "Sounds good, keep the ancestor context.",
+          );
+
+          assert.strictEqual(prompts.length, 2);
+          const secondPrompt = prompts[1]!;
+          assert.include(secondPrompt, "User: Let us redesign the voice queue.");
+          assert.include(
+            secondPrompt,
+            "Assistant: We can share one queue across Chat and Tree Chat.",
+          );
+          assert.notInclude(secondPrompt, sibling.node.text);
+
+          const exported = yield* treeChat.exportMarkdown({ threadId });
+          assert.include(exported.visibleMarkdown, "Let us redesign the voice queue.");
+          assert.include(exported.visibleMarkdown, "Sounds good, keep the ancestor context.");
+        }).pipe(
+          Effect.provide(
+            makeTestLayer("tree-voice-ctx", baseDir, (input) => {
+              prompts.push(input.prompt);
+              return Effect.succeed(
+                prompts.length === 1
+                  ? "Let us redesign the voice queue."
+                  : "Sounds good, keep the ancestor context.",
+              );
+            }),
+          ),
+        );
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("marks failed Tree Chat transcriptions and retries through the shared retry RPC", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-tree-voice-retry-" });
+      let attempts = 0;
+
+      yield* Effect.gen(function* () {
+        const treeChat = yield* TreeChatService.TreeChatService;
+        const voiceService = yield* ChatVoiceTranscriptionService.ChatVoiceTranscriptionService;
+        const projectId = ProjectId.make("project-tree-retry");
+        const threadId = ThreadId.make("thread-tree-retry");
+        yield* seedProjectAndThread(projectId, threadId, baseDir);
+
+        const voice = makeTreeVoice(
+          "thread-tree-retry-00000000-0000-4000-8000-000000000003-wav",
+          "Voice.wav",
+        );
+        yield* writeVoiceFile(voice);
+
+        const posted = yield* treeChat.postUserNode({
+          threadId,
+          parentIds: [],
+          text: "",
+          voice,
+          clientRequestId: "req-retry",
+        });
+
+        const failedNode = yield* awaitTreeNodeVoiceStatus(threadId, posted.node.id, "failed");
+        assert.strictEqual(failedNode.voice?.status, "failed");
+
+        const retried = yield* voiceService.retryMessage({
+          threadId,
+          messageId: treeChatVoiceMessageId(posted.node.id),
+          attachmentId: voice.attachmentId,
+        });
+        assert.isTrue(retried.retried);
+
+        const completedNode: TreeChatNode = yield* awaitTreeNodeVoiceStatus(
+          threadId,
+          posted.node.id,
+          "completed",
+        );
+        assert.strictEqual(completedNode.voice?.transcript, "Recovered on retry.");
+        assert.strictEqual(attempts, 2);
+      }).pipe(
+        Effect.provide(
+          makeTestLayer("tree-voice-retry", baseDir, () => {
+            attempts += 1;
+            if (attempts === 1) {
+              return Effect.fail(
+                new ProviderDriverError({
+                  driver: ProviderDriverKind.make("antigravity"),
+                  instanceId: antigravityInstanceId,
+                  detail: "Temporary failure",
+                }),
+              );
+            }
+            return Effect.succeed("Recovered on retry.");
+          }),
+        ),
+      );
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "recovers pending Tree Chat voice cards on startup through the shared recovery scan",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-tree-voice-recover-" });
+        const baseLayer = makeBaseLayer("tree-voice-recover", baseDir);
+
+        yield* Effect.gen(function* () {
+          const treeChat = yield* TreeChatService.TreeChatService;
+          const projectId = ProjectId.make("project-tree-recover");
+          const threadId = ThreadId.make("thread-tree-recover");
+          yield* seedProjectAndThread(projectId, threadId, baseDir);
+
+          const voice = makeTreeVoice(
+            "thread-tree-recover-00000000-0000-4000-8000-000000000004-wav",
+            "Voice.wav",
+          );
+          yield* writeVoiceFile(voice);
+
+          const posted = yield* treeChat.postUserNode({
+            threadId,
+            parentIds: [],
+            text: "",
+            voice,
+            clientRequestId: "req-recover",
+          });
+          assert.strictEqual(posted.node.voice?.status, "pending");
+
+          yield* Effect.gen(function* () {
+            const recovered = yield* awaitTreeNodeVoiceStatus(
+              threadId,
+              posted.node.id,
+              "completed",
+            );
+            assert.strictEqual(recovered.voice?.transcript, "Recovered after restart.");
+          }).pipe(
+            Effect.provide(
+              ChatVoiceTranscriptionService.layer.pipe(
+                Layer.provide(
+                  makeProviderInstanceRegistryLayer(() =>
+                    Effect.succeed("Recovered after restart."),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }).pipe(Effect.provide(baseLayer));
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+);

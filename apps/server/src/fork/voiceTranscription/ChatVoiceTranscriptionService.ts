@@ -10,7 +10,10 @@ import {
   type VoiceMessageTranscriptApplyOutcome,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { hasPendingVoiceTranscripts } from "@t3tools/shared/fork/voiceTranscription";
+import {
+  hasPendingVoiceTranscripts,
+  parseTreeChatVoiceNodeId,
+} from "@t3tools/shared/fork/voiceTranscription";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -18,34 +21,19 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
-import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import { forkParked } from "../../serverActivation.ts";
-import {
-  buildVoiceTranscriptionPrompt,
-  collectChatVoiceContext,
-} from "./voiceTranscriptionModel.ts";
-
-const DEFAULT_MODEL = "gemini-helium";
-const DEFAULT_THOUGHT_LEVEL = "medium";
-const MAX_ERROR_MESSAGE_CHARS = 300;
-
-class VoiceTranscriptionStepError extends Schema.TaggedError<VoiceTranscriptionStepError>()(
-  "VoiceTranscriptionStepError",
-  {
-    detail: Schema.String,
-    cause: Schema.optional(Schema.Defect()),
-  },
-) {}
+import { listTreeChatNodes } from "../treeChat/TreeChatStore.ts";
+import { collectChatVoiceContext, collectTreeVoiceContext } from "./voiceTranscriptionModel.ts";
+import { transcribeVoiceAttachment } from "./voiceTranscriptionRunner.ts";
 
 export class ChatVoiceTranscriptionService extends Context.Service<
   ChatVoiceTranscriptionService,
@@ -64,14 +52,6 @@ function compareChronological(
   return delta !== 0 ? delta : left.id.localeCompare(right.id);
 }
 
-function summarizeError(detail: string): string {
-  const trimmed = detail.replace(/\s+/g, " ").trim();
-  if (trimmed.length === 0) return "Voice transcription failed.";
-  return trimmed.length <= MAX_ERROR_MESSAGE_CHARS
-    ? trimmed
-    : `${trimmed.slice(0, MAX_ERROR_MESSAGE_CHARS - 1).trimEnd()}…`;
-}
-
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -83,10 +63,6 @@ const make = Effect.gen(function* () {
   const hostEnv = yield* HostProcess.Environment;
   const random = yield* SecureRandom.SecureRandom;
   const pendingThreads = yield* Queue.unbounded<ThreadId>();
-
-  const model = hostEnv.T3_VOICE_TRANSCRIPTION_MODEL?.trim() || DEFAULT_MODEL;
-  const thoughtLevel =
-    hostEnv.T3_VOICE_TRANSCRIPTION_THOUGHT_LEVEL?.trim() || DEFAULT_THOUGHT_LEVEL;
 
   const transcribeNextPending = Effect.fn("ChatVoiceTranscriptionService.transcribeNextPending")(
     function* (threadId: ThreadId) {
@@ -126,78 +102,24 @@ const make = Effect.gen(function* () {
         (candidate) => candidate.type === "file" && candidate.id === attachmentId,
       );
 
-      const outcome: VoiceMessageTranscriptApplyOutcome = yield* Effect.gen(function* () {
-        if (attachment === undefined || attachment.type !== "file") {
-          return yield* new VoiceTranscriptionStepError({
-            detail: "Voice recording attachment is missing.",
-          });
-        }
-        const filePath = resolveAttachmentPath({
-          attachmentsDir: config.attachmentsDir,
-          attachment,
-        });
-        if (filePath === null) {
-          return yield* new VoiceTranscriptionStepError({
-            detail: "Voice recording path could not be resolved.",
-          });
-        }
-        const audioBytes = yield* fileSystem.readFile(filePath).pipe(
-          Effect.mapError(
-            (cause) =>
-              new VoiceTranscriptionStepError({
-                detail: "Could not read voice recording file.",
-                cause,
-              }),
-          ),
-        );
-        const active = yield* instances.listInstances;
-        const target = active.find(
-          (instance) =>
-            instance.driverKind === "antigravity" &&
-            instance.enabled &&
-            instance.transcribeVoice !== undefined,
-        );
-        if (target?.transcribeVoice === undefined) {
-          return yield* new VoiceTranscriptionStepError({
-            detail:
-              "No enabled Antigravity provider instance is available for voice transcription.",
-          });
-        }
-        const context = collectChatVoiceContext(ordered, message.id, projection.value.thread);
-        const transcript = yield* target
-          .transcribeVoice({
-            audioBytes,
-            mimeType: attachment.mimeType,
-            prompt: buildVoiceTranscriptionPrompt(context),
-            model,
-            thoughtLevel,
-          })
-          .pipe(
-            Effect.mapError(
-              (cause) =>
-                new VoiceTranscriptionStepError({
-                  detail: cause.detail,
-                  cause,
-                }),
-            ),
-          );
-        return { status: "completed" as const, transcript };
-      }).pipe(
-        Effect.catchTags({
-          VoiceTranscriptionStepError: (error) =>
-            Effect.logWarning("Chat voice transcription failed", {
-              threadId,
-              messageId: message.id,
-              attachmentId,
-              detail: error.detail,
-            }).pipe(
-              Effect.as({
-                status: "failed" as const,
-                error: summarizeError(error.detail),
-              }),
-            ),
-        }),
-      );
+      const treeNodeId = parseTreeChatVoiceNodeId(message.id);
+      const context =
+        treeNodeId !== null
+          ? yield* listTreeChatNodes(sql, threadId).pipe(
+              Effect.orElseSucceed(() => []),
+              Effect.map((nodes) => collectTreeVoiceContext(nodes, treeNodeId)),
+            )
+          : collectChatVoiceContext(ordered, message.id, projection.value.thread);
+
+      const outcome: VoiceMessageTranscriptApplyOutcome = yield* transcribeVoiceAttachment({
+        attachment: attachment?.type === "file" ? attachment : undefined,
+        context,
+        logContext: { threadId, messageId: message.id, attachmentId },
+        instances,
+        config,
+        fileSystem,
+        hostEnv,
+      });
 
       const commandId = CommandId.make(`voice-transcript-apply:${yield* random.uuidV4()}`);
       return yield* threads

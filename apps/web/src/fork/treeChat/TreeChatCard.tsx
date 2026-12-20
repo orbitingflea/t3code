@@ -5,8 +5,13 @@ import {
   type TreeChatDoneOverride,
   type TreeChatNode,
   type TreeChatReactionEmoji,
+  type TreeChatVoiceAttachment,
   type TreeNodeId,
 } from "@t3tools/contracts";
+import {
+  treeChatVoiceMessageId,
+  treeVoiceToFileAttachment,
+} from "@t3tools/shared/fork/voiceTranscription";
 import {
   BotIcon,
   CheckCircle2,
@@ -32,8 +37,11 @@ import { ProviderInstanceIcon } from "../../components/chat/ProviderInstanceIcon
 import { Button } from "../../components/ui/button";
 import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
+import { VoiceTranscriptSegment } from "../voiceTranscription/ChatVoiceMessageBody";
+import { retryChatVoiceTranscription } from "../voiceTranscription/chatVoiceTranscriptionState";
 import { TreeChatMarkdown } from "./TreeChatMarkdown";
 import { TreeChatReactionBar, TreeChatReactionPicker } from "./TreeChatReactions";
+import { TreeChatVoiceComposerControl } from "./TreeChatVoiceComposerControl";
 import {
   computeNextManualDoneOverride,
   formatDoneToggleLabel,
@@ -123,6 +131,7 @@ export interface TreeChatCardProps {
     readonly parentIds: ReadonlyArray<TreeNodeId>;
     readonly text: string;
     readonly quote: string | null;
+    readonly voice?: TreeChatVoiceAttachment | undefined;
   }) => Promise<boolean>;
   readonly onSubmitEdit: (input: {
     readonly nodeId: TreeNodeId;
@@ -200,6 +209,7 @@ function TreeChatSpeakerAvatar(props: {
 interface TreeChatInlineComposerProps {
   readonly nodeId: TreeNodeId;
   readonly nodeText: string;
+  readonly threadRef?: ScopedThreadRef | undefined;
   readonly focused: boolean;
   readonly composer: TreeCardComposerMode;
   readonly initialDraft: string;
@@ -214,6 +224,7 @@ interface TreeChatInlineComposerProps {
     readonly parentIds: ReadonlyArray<TreeNodeId>;
     readonly text: string;
     readonly quote: string | null;
+    readonly voice?: TreeChatVoiceAttachment | undefined;
   }) => Promise<boolean>;
   readonly onSubmitEdit: (input: {
     readonly nodeId: TreeNodeId;
@@ -256,47 +267,40 @@ function TreeChatInlineComposer(props: TreeChatInlineComposerProps) {
     props.onCloseComposer(nodeId);
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = async (voice?: TreeChatVoiceAttachment): Promise<boolean> => {
     const trimmed = draft.trim();
-    if (trimmed.length === 0 || submitting) return;
+    if ((trimmed.length === 0 && voice === undefined) || submitting) return false;
     if (composer.kind === "edit") {
       if (trimmed === nodeText.trim()) {
         setDraft("");
         props.onDraftChange(nodeId, "");
         closeComposerAndBlur();
-        return;
+        return true;
       }
       setSubmitting(true);
-      void props
-        .onSubmitEdit({
-          nodeId,
-          text: trimmed,
-        })
-        .then((succeeded) => {
-          setSubmitting(false);
-          if (succeeded) {
-            setDraft("");
-            props.onDraftChange(nodeId, "");
-            closeComposerAndBlur();
-          }
-        });
-      return;
+      const succeeded = await props.onSubmitEdit({ nodeId, text: trimmed });
+      setSubmitting(false);
+      if (succeeded) {
+        setDraft("");
+        props.onDraftChange(nodeId, "");
+        closeComposerAndBlur();
+      }
+      return succeeded;
     }
     setSubmitting(true);
-    void props
-      .onSubmitReply({
-        parentIds: [nodeId],
-        text: trimmed,
-        quote: composer.quote,
-      })
-      .then((succeeded) => {
-        setSubmitting(false);
-        if (succeeded) {
-          setDraft("");
-          props.onDraftChange(nodeId, "");
-          closeComposerAndBlur();
-        }
-      });
+    const succeeded = await props.onSubmitReply({
+      parentIds: [nodeId],
+      text: trimmed,
+      quote: composer.quote,
+      ...(voice === undefined ? {} : { voice }),
+    });
+    setSubmitting(false);
+    if (succeeded) {
+      setDraft("");
+      props.onDraftChange(nodeId, "");
+      closeComposerAndBlur();
+    }
+    return succeeded;
   };
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
@@ -309,7 +313,7 @@ function TreeChatInlineComposer(props: TreeChatInlineComposerProps) {
     }
     if (event.key === "Enter" && !event.shiftKey && !isCoarsePointerDevice()) {
       event.preventDefault();
-      handleSubmit();
+      void handleSubmit();
     }
   };
 
@@ -366,21 +370,39 @@ function TreeChatInlineComposer(props: TreeChatInlineComposerProps) {
         onKeyDown={handleKeyDown}
         className={cn(TREE_CHAT_COMPOSER_TEXTAREA_CLASS, "min-h-[2lh]")}
       />
-      <div className="mt-1.5 flex items-center justify-end gap-1.5">
-        <Button type="button" size="sm" variant="ghost-muted" onClick={closeComposerAndBlur}>
-          Cancel
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="default"
-          data-slot="tree-chat-composer-submit"
-          disabled={submitting || draft.trim().length === 0}
-          onClick={handleSubmit}
-        >
-          <SendHorizontal className="size-3.5" />
-          <span>{composer.kind === "edit" ? "Save edit" : "Send"}</span>
-        </Button>
+      <div className="mt-1.5 flex items-center justify-between gap-1.5">
+        {composer.kind === "reply" && props.threadRef !== undefined ? (
+          <TreeChatVoiceComposerControl
+            environmentId={props.threadRef.environmentId}
+            ownerKey={`tree-chat-reply:${props.threadRef.threadId}:${nodeId}`}
+            text={draft}
+            textareaRef={textareaRef}
+            onTextChange={(nextValue) => {
+              setDraft(nextValue);
+              props.onDraftChange(nodeId, nextValue);
+            }}
+            onSubmitVoice={handleSubmit}
+            disabled={submitting}
+          />
+        ) : (
+          <span />
+        )}
+        <div className="flex items-center gap-1.5">
+          <Button type="button" size="sm" variant="ghost-muted" onClick={closeComposerAndBlur}>
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="default"
+            data-slot="tree-chat-composer-submit"
+            disabled={submitting || draft.trim().length === 0}
+            onClick={() => void handleSubmit()}
+          >
+            <SendHorizontal className="size-3.5" />
+            <span>{composer.kind === "edit" ? "Save edit" : "Send"}</span>
+          </Button>
+        </div>
       </div>
     </div>
   );
@@ -434,7 +456,7 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
     return () => window.clearTimeout(timer);
   }, [entering, spawning]);
 
-  const contentSignature = `${props.width}\0${node.text}\0${node.quote ?? ""}\0${node.reactions.length}`;
+  const contentSignature = `${props.width}\0${node.text}\0${node.quote ?? ""}\0${node.reactions.length}\0${node.voice?.status ?? ""}\0${node.voice?.transcript ?? ""}`;
   const prevSignatureRef = useRef(contentSignature);
 
   // Unhide a culled offscreen card when its width or content changes so ResizeObserver re-measures it.
@@ -665,7 +687,54 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
               clampWholeBody ? "cursor-pointer overflow-y-hidden" : "cursor-auto",
             )}
           >
-            {richKind === "visual" ? (
+            {node.voice !== undefined && props.threadRef !== undefined ? (
+              <div className="flow-root min-w-0">
+                <TreeChatSpeakerAvatar
+                  role={node.role}
+                  unseen={props.unseen}
+                  done={doneState.done}
+                  assistantAvatar={props.assistantAvatar}
+                />
+                <div className="flex min-w-0 flex-col gap-1.5">
+                  {node.text.trim().length > 0 ? (
+                    <TreeChatMarkdown
+                      text={node.text}
+                      role={node.role}
+                      threadRef={props.threadRef}
+                      cwd={props.cwd}
+                      onQuote={handleRichQuote}
+                    />
+                  ) : null}
+                  <VoiceTranscriptSegment
+                    attachmentId={node.voice.attachmentId}
+                    entry={node.voice}
+                    file={treeVoiceToFileAttachment(node.voice)}
+                    environmentId={props.threadRef.environmentId}
+                    bubbleVariant={false}
+                    onRetry={async () => {
+                      const result = await retryChatVoiceTranscription(
+                        props.threadRef!.environmentId,
+                        {
+                          threadId: props.threadRef!.threadId,
+                          messageId: treeChatVoiceMessageId(node.id),
+                          attachmentId: node.voice!.attachmentId,
+                        },
+                      );
+                      return result._tag === "Success" && result.value.retried;
+                    }}
+                    renderText={(segmentText) => (
+                      <TreeChatMarkdown
+                        text={segmentText}
+                        role={node.role}
+                        threadRef={props.threadRef}
+                        cwd={props.cwd}
+                        onQuote={handleRichQuote}
+                      />
+                    )}
+                  />
+                </div>
+              </div>
+            ) : richKind === "visual" ? (
               segments.map((segment, index) => {
                 const isFirst = index === 0;
                 if (segment.kind === "prose") {
@@ -796,7 +865,7 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
               >
                 <CornerDownRight className="size-3.5" />
               </Button>
-              {isUser ? (
+              {isUser && node.voice === undefined ? (
                 <Button
                   type="button"
                   size="icon-sm"
@@ -855,6 +924,7 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
           key={composer.kind}
           nodeId={node.id}
           nodeText={node.text}
+          threadRef={props.threadRef}
           focused={focused}
           composer={composer}
           initialDraft={draft}

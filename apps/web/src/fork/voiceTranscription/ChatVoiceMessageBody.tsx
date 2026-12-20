@@ -51,15 +51,13 @@ function VoiceTranscriptStatusLine(props: {
   );
 }
 
-function VoiceTranscriptSegment(props: {
+export function VoiceTranscriptSegment(props: {
   readonly attachmentId: string;
   readonly entry: VoiceMessageTranscriptEntry;
   readonly file: ChatFileAttachment | undefined;
   readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId | null;
-  readonly messageId: MessageId;
-  readonly canRetry: boolean;
   readonly bubbleVariant: boolean;
+  readonly onRetry?: (() => Promise<boolean>) | undefined;
   readonly onFileOpen?: ((file: ChatFileAttachment) => void) | undefined;
   readonly renderText: (text: string) => ReactNode;
 }) {
@@ -75,15 +73,11 @@ function VoiceTranscriptSegment(props: {
   const playerOpen = !isCompleted || showAudio;
 
   const handleRetry = async () => {
-    if (!props.threadId || retrying) return;
+    if (!props.onRetry || retrying) return;
     setRetrying(true);
-    const result = await retryChatVoiceTranscription(props.environmentId, {
-      threadId: props.threadId,
-      messageId: props.messageId,
-      attachmentId: props.attachmentId,
-    });
+    const ok = await props.onRetry();
     setRetrying(false);
-    if (result._tag === "Failure") {
+    if (!ok) {
       toastManager.add({
         type: "error",
         title: "Could not retry voice transcription",
@@ -152,7 +146,7 @@ function VoiceTranscriptSegment(props: {
         <VoiceTranscriptStatusLine
           status={isFailed ? "failed" : "pending"}
           action={
-            isFailed && props.canRetry && props.threadId ? (
+            isFailed && props.onRetry ? (
               <Button
                 type="button"
                 size="xs"
@@ -211,10 +205,19 @@ export function ChatVoiceMessageBody(props: {
             entry={segment.entry}
             file={filesById.get(segment.attachmentId)}
             environmentId={props.environmentId}
-            threadId={props.threadId}
-            messageId={props.messageId}
-            canRetry={props.canRetry}
             bubbleVariant={props.bubbleVariant}
+            onRetry={
+              props.canRetry && props.threadId
+                ? async () => {
+                    const result = await retryChatVoiceTranscription(props.environmentId, {
+                      threadId: props.threadId!,
+                      messageId: props.messageId,
+                      attachmentId: segment.attachmentId,
+                    });
+                    return result._tag === "Success";
+                  }
+                : undefined
+            }
             onFileOpen={props.onFileOpen}
             renderText={props.renderText}
           />

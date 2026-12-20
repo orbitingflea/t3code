@@ -13,6 +13,8 @@ import {
   type TreeNodeId,
 } from "@t3tools/contracts";
 
+import { formatTreeChatNodeText } from "@t3tools/shared/fork/voiceTranscription";
+
 const TITLE_MAX = 96;
 
 export type TreeChatOutlineResult = ReturnType<typeof buildTreeChatOutline>;
@@ -116,7 +118,7 @@ export function buildTreeChatOutline(input: {
         siblingIndex: i,
         siblingCount: bs.length,
         role: n.role,
-        title: extractTitle(n.text),
+        title: extractTitle(formatTreeChatNodeText(n)),
         done: doneById.get(n.id)?.done ?? false,
         doneOverride: n.doneOverride,
         reactions: fmtRx(n),
@@ -159,7 +161,7 @@ export function buildTreeChatOutline(input: {
         const n = byId.get(id);
         if (n)
           lines.push(
-            `- \`${id}\` (${n.role} | ${doneById.get(id)?.done ? "done" : "undone"}${vp?.focusedNodeId === id ? " | FOCUSED" : ""}) ${extractTitle(n.text)}`,
+            `- \`${id}\` (${n.role} | ${doneById.get(id)?.done ? "done" : "undone"}${vp?.focusedNodeId === id ? " | FOCUSED" : ""}) ${extractTitle(formatTreeChatNodeText(n))}`,
           );
       }
     }
@@ -214,6 +216,7 @@ function renderBranches(
       n.parents.length > 0 ? `parents: ${qIds(n.parents)}` : "parents: (root)",
       ...(b.extraParentIds.length > 0 ? [`mergeParents: ${qIds(b.extraParentIds)}`] : []),
       ...(n.reactions.length > 0 ? [`reactions: ${fmtRx(n).join(", ")}`] : []),
+      ...(n.voice !== undefined ? [`voice: ${n.voice.status}`] : []),
       ...(opts.mode === "visible" && fromIds.length > 0
         ? [
             `consolidatedFrom: ${fromIds.length} cards (${qIds(fromIds)}; see \`${opts.appendixFileName}\`)`,
@@ -222,8 +225,9 @@ function renderBranches(
       ...(into ? [`consolidatedInto: \`${into}\``] : []),
       ...(rep && rep.length > 0 ? [`repliedUnderConsolidated: ${qIds(rep)}`] : []),
     ];
+    const displayText = formatTreeChatNodeText(n);
     out.push(
-      `${"#".repeat(Math.min(6, prefix.length + 2))} ${p.join(".")} ${n.role === "user" ? "User" : "Assistant"}: ${extractTitle(n.text)}`,
+      `${"#".repeat(Math.min(6, prefix.length + 2))} ${p.join(".")} ${n.role === "user" ? "User" : "Assistant"}: ${extractTitle(displayText)}`,
       "",
       `*${meta.join(" · ")}*`,
       "",
@@ -237,7 +241,7 @@ function renderBranches(
           .join("\n"),
         "",
       );
-    out.push(n.text, "");
+    out.push(displayText, "");
     if (b.children.length > 0) renderBranches(b.children, doneById, p, opts, out);
   });
 }
