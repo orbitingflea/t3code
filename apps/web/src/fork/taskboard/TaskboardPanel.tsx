@@ -7,14 +7,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { CheckCheckIcon, ListTodoIcon, RefreshCwIcon } from "lucide-react";
-import {
-  use,
-  useEffect,
-  useEffectEvent,
-  useState,
-  type KeyboardEvent,
-  type MouseEvent,
-} from "react";
+import { use, useEffect, useEffectEvent, useState, type KeyboardEvent } from "react";
 
 import { AssistantSelectionToolbar } from "../../components/chat/AssistantSelectionToolbar";
 import { HiddenThreadContext } from "../../components/chat/backgroundThread";
@@ -29,7 +22,6 @@ import {
 } from "../../components/ui/empty";
 import { Spinner } from "../../components/ui/spinner";
 import { TooltipProvider, TooltipScrollDismissArea } from "../../components/ui/tooltip";
-import { cn } from "../../lib/utils";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
@@ -39,43 +31,23 @@ import {
 } from "../dashboard/dashboardCitation";
 import {
   anytaskBoardAtom,
-  collectAnytaskProjects,
   EMPTY_ANYTASK_INPUT,
   groupAnytaskSections,
   SECTION_DEFAULT_OPEN,
   taskIdentityKey,
   useTaskboardUiStore,
 } from "./anytaskState";
-import { ProjectColorPicker } from "./ProjectColorPicker";
-import {
-  assignProjectColor,
-  reconcileAutoProjectColors,
-  resolveProjectColors,
-  useAutoProjectColors,
-  useProjectColorOverrides,
-  type ProjectColorOverrides,
-} from "./taskboardColors";
 import {
   isTaskUnread,
   markTasksSeen,
   reconcileSeenState,
   useTaskboardSeenState,
 } from "./taskboardUnread";
-import { ProjectDot } from "./TaskDetailTray";
 import { TaskSectionCard } from "./TaskSectionCard";
 
 const EMPTY_SECTION_MAP: Readonly<Partial<Record<AnytaskState, boolean>>> = {};
 /** Long enough for the tray's open transition; afterwards a remount (poll, tab switch) is static. */
 const OPEN_ANIMATION_MS = 200;
-
-interface ColorPickerTarget {
-  readonly environmentId: ScopedThreadRef["environmentId"];
-  readonly project: string;
-  readonly chip: HTMLElement;
-  readonly portalContainer: HTMLElement | null;
-  readonly x: number;
-  readonly y: number;
-}
 
 export function TaskboardPanel(props: {
   readonly threadRef: ScopedThreadRef;
@@ -118,23 +90,16 @@ export function TaskboardPanel(props: {
       : null,
   );
   const environmentId = threadRef.environmentId;
-  const selectedProject = useTaskboardUiStore(
-    (state) => state.selectedProjectByEnv[environmentId] ?? null,
-  );
   const expandedTaskKey = useTaskboardUiStore(
     (state) => state.expandedTaskKeyByEnv[environmentId] ?? null,
   );
   const sectionOverrides = useTaskboardUiStore(
     (state) => state.sectionOpenByEnv[environmentId] ?? EMPTY_SECTION_MAP,
   );
-  const setSelectedProjectForEnv = useTaskboardUiStore((state) => state.setSelectedProject);
   const toggleTaskExpandedForEnv = useTaskboardUiStore((state) => state.toggleTaskExpanded);
   const collapseTaskForEnv = useTaskboardUiStore((state) => state.collapseTask);
   const toggleSectionOpenForEnv = useTaskboardUiStore((state) => state.toggleSectionOpen);
   const [seen, setSeen] = useTaskboardSeenState(environmentId);
-  const [colorOverrides, setColorOverrides] = useProjectColorOverrides(environmentId);
-  const [storedAutoColors, setAutoColors] = useAutoProjectColors(environmentId);
-  const [colorPicker, setColorPicker] = useState<ColorPickerTarget | null>(null);
   const [animateOpenTaskKey, setAnimateOpenTaskKey] = useState<string | null>(null);
   const [lastReadyByEnv, setLastReadyByEnv] = useState<Readonly<Record<string, AnytaskSnapshot>>>(
     {},
@@ -154,7 +119,7 @@ export function TaskboardPanel(props: {
       ? rawSnapshot
       : (retainedReady ?? rawSnapshot);
   const tasks = snapshot?.tasks ?? [];
-  const sections = groupAnytaskSections(tasks, snapshot?.totalDoneCount ?? null, selectedProject);
+  const sections = groupAnytaskSections(tasks, snapshot?.totalDoneCount ?? null);
   const isSectionOpen = (state: AnytaskState) =>
     sectionOverrides[state] ?? SECTION_DEFAULT_OPEN[state];
   const openTask =
@@ -166,24 +131,6 @@ export function TaskboardPanel(props: {
       : null;
   const openTaskOnScreen = openTask !== null;
   const seenOpenTaskId = openTask?.id ?? null;
-  // Derived during render so a fresh mount shows automatic hues at once, with no gray frame.
-  const autoColors =
-    rawSnapshot?.status === "ready"
-      ? reconcileAutoProjectColors(rawSnapshot.tasks, colorOverrides, storedAutoColors, {
-          doneOmitted: rawSnapshot.totalDoneCount === null,
-        })
-      : storedAutoColors;
-  const projectColors = resolveProjectColors(tasks, colorOverrides, autoColors);
-
-  const pickerValid =
-    colorPicker !== null &&
-    panelVisible &&
-    colorPicker.environmentId === environmentId &&
-    projectColors.has(colorPicker.project);
-  if (colorPicker !== null && !pickerValid) {
-    setColorPicker(null);
-  }
-  const activeColorPicker = pickerValid ? colorPicker : null;
 
   const syncSeenForSnapshot = useEffectEvent(
     (
@@ -203,35 +150,12 @@ export function TaskboardPanel(props: {
     syncSeenForSnapshot(environmentId, rawSnapshot.tasks, seenOpenTaskId);
   }, [environmentId, rawSnapshot, seenOpenTaskId]);
 
-  const syncAutoColorsForSnapshot = useEffectEvent(
-    (
-      _envId: ScopedThreadRef["environmentId"],
-      readySnapshot: AnytaskSnapshot,
-      overrides: ProjectColorOverrides,
-    ) => {
-      const next = reconcileAutoProjectColors(readySnapshot.tasks, overrides, storedAutoColors, {
-        doneOmitted: readySnapshot.totalDoneCount === null,
-      });
-      if (next !== storedAutoColors) setAutoColors(next);
-    },
-  );
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- saves automatic hues only when this tab's snapshot or manual picks change, never on another tab's storage event
-  useEffect(() => {
-    if (rawSnapshot?.status !== "ready") return;
-    syncAutoColorsForSnapshot(environmentId, rawSnapshot, colorOverrides);
-  }, [environmentId, rawSnapshot, colorOverrides]);
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends the one-shot open animation so later tray remounts stay static
   useEffect(() => {
     if (animateOpenTaskKey === null) return;
     const handle = setTimeout(() => setAnimateOpenTaskKey(null), OPEN_ANIMATION_MS);
     return () => clearTimeout(handle);
   }, [animateOpenTaskKey]);
-
-  const setSelectedProject = (project: string | null) => {
-    setSelectedProjectForEnv(environmentId, project);
-  };
 
   const handleRefresh = () => {
     if (!canReadFilesystem || !panelVisible || boardQuery.isPending) return;
@@ -263,33 +187,10 @@ export function TaskboardPanel(props: {
     collapseTaskForEnv(environmentId);
   };
 
-  // A pick or Escape returns focus to the chip; an outside press or scroll leaves it where it went.
-  const closeColorPicker = (restoreFocus: boolean) => {
-    if (restoreFocus) activeColorPicker?.chip.focus({ preventScroll: true });
-    setColorPicker(null);
-  };
-
-  // The color picker handles its own Escape and stops it before it reaches this panel.
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "Escape" || event.defaultPrevented || !openTaskOnScreen) return;
     closeTask();
     event.stopPropagation();
-  };
-
-  const openColorPicker = (project: string, event: MouseEvent<HTMLButtonElement>) => {
-    if (!projectColors.has(project)) return;
-    event.preventDefault();
-    // A keyboard-opened context menu has no pointer position; anchor under the chip instead.
-    const rect = event.currentTarget.getBoundingClientRect();
-    const fromKeyboard = event.clientX === 0 && event.clientY === 0;
-    setColorPicker({
-      environmentId,
-      project,
-      chip: event.currentTarget,
-      portalContainer: event.currentTarget.closest<HTMLElement>("[data-base-ui-portal]"),
-      x: fromKeyboard ? rect.left : event.clientX,
-      y: fromKeyboard ? rect.bottom + 4 : event.clientY,
-    });
   };
 
   if (filesystemReadDenied) {
@@ -310,7 +211,6 @@ export function TaskboardPanel(props: {
     );
   }
 
-  const availableProjects = collectAnytaskProjects(tasks, selectedProject);
   const visibleTaskCount = sections.reduce((sum, group) => sum + group.items.length, 0);
   const hasUnread = tasks.some((task) => isTaskUnread(seen, task));
   const bannerErrorMessage =
@@ -320,79 +220,32 @@ export function TaskboardPanel(props: {
         ? (rawSnapshot.message ?? "Failed to refresh tasks.")
         : null;
   const readyNotice =
-    snapshot?.status === "ready" &&
-    snapshot.message !== null &&
-    (visibleTaskCount > 0 || selectedProject !== null)
+    snapshot?.status === "ready" && snapshot.message !== null && visibleTaskCount > 0
       ? snapshot.message
       : null;
-  const filterChipClassName = (active: boolean) =>
-    cn(
-      "flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-2xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:ring-inset",
-      active
-        ? "bg-accent font-medium text-foreground"
-        : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
-    );
 
   return (
     <TooltipProvider delay={250}>
       <div className="flex h-full min-h-0 flex-col bg-background" onKeyDown={handleKeyDown}>
-        <div className="flex shrink-0 items-center gap-2 border-border/60 border-b px-3 py-1.5">
-          <div
-            aria-label="Filter by project"
-            className="flex max-h-24 min-w-0 flex-1 flex-wrap items-center gap-1 overflow-y-auto"
+        <div className="flex shrink-0 items-center justify-end gap-0.5 border-border/60 border-b px-3 py-1.5">
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label="Mark all read"
+            disabled={!hasUnread}
+            onClick={() => setSeen((current) => markTasksSeen(current, tasks))}
           >
-            {availableProjects.length > 0 ? (
-              <>
-                <button
-                  type="button"
-                  aria-pressed={selectedProject === null}
-                  onClick={() => setSelectedProject(null)}
-                  className={filterChipClassName(selectedProject === null)}
-                >
-                  All
-                </button>
-                {availableProjects.map(({ project, activeCount }) => {
-                  const active = selectedProject === project;
-                  return (
-                    <button
-                      key={project}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => setSelectedProject(active ? null : project)}
-                      onContextMenu={(event) => openColorPicker(project, event)}
-                      className={filterChipClassName(active)}
-                    >
-                      <ProjectDot projectColors={projectColors} project={project} />
-                      {project}
-                      <span className="font-mono text-muted-foreground tabular-nums">
-                        {activeCount}
-                      </span>
-                    </button>
-                  );
-                })}
-              </>
-            ) : null}
-          </div>
-          <div className="flex shrink-0 items-center gap-0.5">
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label="Mark all read"
-              disabled={!hasUnread}
-              onClick={() => setSeen((current) => markTasksSeen(current, tasks))}
-            >
-              <CheckCheckIcon className="size-3.5" />
-            </Button>
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label="Refresh tasks"
-              disabled={!canReadFilesystem || boardQuery.isPending}
-              onClick={handleRefresh}
-            >
-              <RefreshCwIcon className="size-3.5" />
-            </Button>
-          </div>
+            <CheckCheckIcon className="size-3.5" />
+          </Button>
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label="Refresh tasks"
+            disabled={!canReadFilesystem || boardQuery.isPending}
+            onClick={handleRefresh}
+          >
+            <RefreshCwIcon className="size-3.5" />
+          </Button>
         </div>
 
         {bannerErrorMessage !== null ? (
@@ -492,26 +345,14 @@ export function TaskboardPanel(props: {
                   <ListTodoIcon />
                 </EmptyMedia>
                 <EmptyTitle>
-                  {selectedProject !== null
-                    ? `No tasks in ${selectedProject}`
-                    : snapshot?.message !== null && snapshot?.message !== undefined
-                      ? "No active tasks"
-                      : "No tasks yet"}
+                  {snapshot?.message !== null && snapshot?.message !== undefined
+                    ? "No active tasks"
+                    : "No tasks yet"}
                 </EmptyTitle>
                 <EmptyDescription>
-                  {selectedProject !== null
-                    ? "Switch back to all projects to view other tasks."
-                    : (snapshot?.message ??
-                      "Tasks created with anytask appear here automatically.")}
+                  {snapshot?.message ?? "Tasks created with anytask appear here automatically."}
                 </EmptyDescription>
               </EmptyHeader>
-              {selectedProject !== null ? (
-                <EmptyContent>
-                  <Button size="sm" variant="outline" onClick={() => setSelectedProject(null)}>
-                    Show all projects
-                  </Button>
-                </EmptyContent>
-              ) : null}
             </Empty>
           ) : (
             <div className="flex flex-col gap-2.5 px-3 py-2.5">
@@ -524,14 +365,10 @@ export function TaskboardPanel(props: {
                   expandedTaskKey={expandedTaskKey}
                   animateOpenTaskKey={animateOpenTaskKey}
                   seen={seen}
-                  projectColors={projectColors}
-                  tooltipsSuppressed={activeColorPicker !== null}
-                  selectedProject={selectedProject}
                   threadRef={threadRef}
                   onToggleSection={() => toggleSectionOpenForEnv(environmentId, group.state)}
                   onToggleTask={toggleTask}
                   onCloseTask={closeTask}
-                  onSelectProject={setSelectedProject}
                 />
               ))}
             </div>
@@ -545,27 +382,6 @@ export function TaskboardPanel(props: {
             isWorking={false}
             threadRef={threadRef}
             onCite={onCiteAssistantText}
-          />
-        ) : null}
-
-        {activeColorPicker !== null ? (
-          <ProjectColorPicker
-            key={`${activeColorPicker.environmentId}:${activeColorPicker.project}`}
-            project={activeColorPicker.project}
-            x={activeColorPicker.x}
-            y={activeColorPicker.y}
-            activeSlot={projectColors.get(activeColorPicker.project) ?? null}
-            container={activeColorPicker.portalContainer}
-            onPick={(slot) => {
-              const next = assignProjectColor(activeColorPicker.project, slot, projectColors, {
-                overrides: colorOverrides,
-                autoColors,
-              });
-              setColorOverrides(next.overrides);
-              setAutoColors(next.autoColors);
-              closeColorPicker(true);
-            }}
-            onDismiss={(reason) => closeColorPicker(reason === "escape")}
           />
         ) : null}
       </div>

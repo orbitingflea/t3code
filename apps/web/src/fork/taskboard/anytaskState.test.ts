@@ -138,7 +138,6 @@ import {
   anytaskTaskDetailAtom,
   anytaskThreadRollupAtom,
   BOARD_POLL_INTERVAL_MS,
-  collectAnytaskProjects,
   computeRowEndIndex,
   DONE_DISPLAY_LIMIT,
   EMPTY_ANYTASK_INPUT,
@@ -167,7 +166,7 @@ function makeSummary(overrides: Partial<AnytaskSummary> = {}): AnytaskSummary {
 }
 
 describe("anytaskState helpers", () => {
-  it("groups tasks preserving server order, caps done to latest 10, and flags truncated filtered totals", () => {
+  it("groups tasks preserving server order and caps done to latest 10", () => {
     const tasks: Array<AnytaskSummary> = [
       makeSummary({ id: "t-1", state: "todo", title: "Todo item" }),
       makeSummary({ id: "t-2", state: "blocked", title: "Blocked item", ask: "Decide X?" }),
@@ -184,72 +183,23 @@ describe("anytaskState helpers", () => {
       }),
     ];
 
-    const unfiltered = groupAnytaskSections(tasks, 42, null);
-    expect(unfiltered.map((section) => section.state)).toEqual([
+    const grouped = groupAnytaskSections(tasks, 42);
+    expect(grouped.map((section) => section.state)).toEqual([
       "blocked",
       "in_progress",
       "todo",
       "done",
     ]);
-    const doneAll = unfiltered.find((section) => section.state === "done")!;
+    const doneAll = grouped.find((section) => section.state === "done")!;
     expect(doneAll.items).toHaveLength(DONE_DISPLAY_LIMIT);
     expect(doneAll.totalCount).toBe(42);
-    expect(doneAll.totalCountAtLeast).toBe(false);
     expect(doneAll.items[0]?.id).toBe("t-23");
-
-    const alphaTruncated = groupAnytaskSections(tasks, 42, "alpha");
-    const doneAlphaTruncated = alphaTruncated.find((section) => section.state === "done")!;
-    expect(doneAlphaTruncated.items).toHaveLength(DONE_DISPLAY_LIMIT);
-    expect(doneAlphaTruncated.totalCount).toBe(11);
-    expect(doneAlphaTruncated.totalCountAtLeast).toBe(true);
-    expect(doneAlphaTruncated.items[0]?.id).toBe("t-20");
-
-    const alphaExact = groupAnytaskSections(tasks, 14, "alpha");
-    expect(alphaExact.find((section) => section.state === "done")?.totalCountAtLeast).toBe(false);
 
     const omittedDone = groupAnytaskSections(
       [makeSummary({ id: "t-1", state: "todo", title: "Active only" })],
       null,
-      null,
     );
     expect(omittedDone.find((section) => section.state === "done")?.totalCount).toBe(0);
-  });
-
-  it("counts active tasks per project, once per task, sorted by count then name", () => {
-    const projects = collectAnytaskProjects([
-      makeSummary({ id: "t-1", state: "todo", projects: ["zebra", "alpha"] }),
-      makeSummary({ id: "t-2", state: "blocked", projects: ["alpha", "mid", "alpha"] }),
-      makeSummary({ id: "t-3", state: "in_progress", projects: ["mid"] }),
-      makeSummary({ id: "t-4", state: "todo", projects: ["beta"] }),
-      makeSummary({ id: "t-5", state: "done", projects: ["zebra", "archive"] }),
-      makeSummary({ id: "t-6", state: "done", projects: ["archive"] }),
-    ]);
-    expect(projects).toEqual([
-      { project: "alpha", activeCount: 2 },
-      { project: "mid", activeCount: 2 },
-      { project: "beta", activeCount: 1 },
-      { project: "zebra", activeCount: 1 },
-      { project: "archive", activeCount: 0 },
-    ]);
-  });
-
-  it("keeps a selected project with no tasks at the tail with a zero count", () => {
-    const tasks = [
-      makeSummary({ id: "t-1", state: "todo", projects: ["alpha"] }),
-      makeSummary({ id: "t-2", state: "done", projects: ["zulu"] }),
-    ];
-    expect(collectAnytaskProjects(tasks, "empty-project")).toEqual([
-      { project: "alpha", activeCount: 1 },
-      { project: "empty-project", activeCount: 0 },
-      { project: "zulu", activeCount: 0 },
-    ]);
-    expect(collectAnytaskProjects(tasks, "alpha")).toEqual([
-      { project: "alpha", activeCount: 1 },
-      { project: "zulu", activeCount: 0 },
-    ]);
-    expect(collectAnytaskProjects([], "empty-project")).toEqual([
-      { project: "empty-project", activeCount: 0 },
-    ]);
   });
 
   it("isolates Taskboard UI state per environment and keeps at most one open task", () => {
@@ -263,21 +213,17 @@ describe("anytaskState helpers", () => {
     );
     expect(reusedTask1Key).not.toBe(task1Key);
     useTaskboardUiStore.setState({
-      selectedProjectByEnv: {},
       expandedTaskKeyByEnv: {},
       detailsExpandedTaskKeysByEnv: {},
       sectionOpenByEnv: {},
     });
 
     const store = useTaskboardUiStore.getState();
-    store.setSelectedProject(envA, "t3code");
     store.toggleTaskExpanded(envA, task1Key);
     store.toggleTaskDetailsExpanded(envA, task1Key);
     store.toggleSectionOpen(envA, "done");
 
     const after = useTaskboardUiStore.getState();
-    expect(after.selectedProjectByEnv[envA]).toBe("t3code");
-    expect(after.selectedProjectByEnv[envB]).toBeUndefined();
     expect(after.expandedTaskKeyByEnv[envA]).toBe(task1Key);
     expect(after.expandedTaskKeyByEnv[envB]).toBeUndefined();
     expect(after.detailsExpandedTaskKeysByEnv[envA]).toEqual({ [task1Key]: true });

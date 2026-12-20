@@ -12,29 +12,10 @@ import {
   taskIdentityKey,
   useTaskboardUiStore,
 } from "./anytaskState";
-import {
-  PROJECT_COLOR_VAR_CLASS,
-  projectColorStyle,
-  type ResolvedProjectColors,
-} from "./taskboardColors";
 import { TaskboardMarkdown } from "./taskboardMarkdown";
 
 export function taskOverview(task: AnytaskSummary): string | null {
   return task.overview !== null && task.overview.trim().length > 0 ? task.overview : null;
-}
-
-/** A tiny dot in the project's color, gray when the project has no hue. */
-export function ProjectDot(props: {
-  readonly projectColors: ResolvedProjectColors;
-  readonly project: string;
-}) {
-  return (
-    <span
-      aria-hidden="true"
-      style={projectColorStyle(props.projectColors.get(props.project))}
-      className={cn("size-1.5 shrink-0 rounded-full bg-(--tb-proj)", PROJECT_COLOR_VAR_CLASS)}
-    />
-  );
 }
 
 function TaskBodyDetail(props: {
@@ -122,24 +103,10 @@ export function TaskDetailTray(props: {
   readonly animateOpen: boolean;
   readonly visible: boolean;
   readonly blocked: boolean;
-  readonly selectedProject: string | null;
-  readonly projectColors: ResolvedProjectColors;
   readonly threadRef: ScopedThreadRef;
-  readonly onSelectProject: (project: string | null) => void;
   readonly onClose: () => void;
 }) {
-  const {
-    task,
-    open,
-    animateOpen,
-    visible,
-    blocked,
-    selectedProject,
-    projectColors,
-    threadRef,
-    onSelectProject,
-    onClose,
-  } = props;
+  const { task, open, animateOpen, visible, blocked, threadRef, onClose } = props;
   const taskKey = taskIdentityKey(task);
   const detailsExpanded = useTaskboardUiStore(
     (state) => state.detailsExpandedTaskKeysByEnv[threadRef.environmentId]?.[taskKey] === true,
@@ -171,23 +138,13 @@ export function TaskDetailTray(props: {
         >
           <div className="flex min-w-0 items-center gap-2 text-2xs text-muted-foreground">
             <span className="shrink-0 font-mono">{task.id}</span>
-            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-              {task.projects.map((project) => (
-                <button
-                  key={project}
-                  type="button"
-                  aria-pressed={selectedProject === project}
-                  onClick={() => onSelectProject(selectedProject === project ? null : project)}
-                  className={cn(
-                    "flex cursor-pointer items-center gap-1 rounded-sm transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:ring-inset",
-                    selectedProject === project && "text-foreground",
-                  )}
-                >
-                  <ProjectDot projectColors={projectColors} project={project} />
-                  {project}
-                </button>
-              ))}
-            </div>
+            {task.projects.length > 0 ? (
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                {task.projects.map((project) => (
+                  <span key={project}>{project}</span>
+                ))}
+              </div>
+            ) : null}
             {age ? <span className="ml-auto shrink-0">{age}</span> : null}
             <button
               type="button"

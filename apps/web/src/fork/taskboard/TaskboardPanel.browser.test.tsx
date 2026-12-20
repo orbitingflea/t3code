@@ -14,7 +14,7 @@ import { useLayoutEffect } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { act, render } from "../../../test/render";
+import { render } from "../../../test/render";
 
 const mockState = vi.hoisted(() => ({
   canReadFilesystem: true,
@@ -129,7 +129,6 @@ function resetMockState() {
   mockState.detailQueryCalls = 0;
   mockState.taskReadResults = new Map();
   useTaskboardUiStore.setState({
-    selectedProjectByEnv: {},
     expandedTaskKeyByEnv: {},
     detailsExpandedTaskKeysByEnv: {},
     sectionOpenByEnv: {},
@@ -190,26 +189,6 @@ const sectionBodyOf = (label: string) =>
   document.querySelector<HTMLElement>(
     `section[aria-label="${label}"] [data-slot="anytask-section-body"]`,
   );
-const projectChip = (name: string) =>
-  page
-    .getByRole("button", { name: new RegExp(`^${name}(?: \\d+)?$`) })
-    .element() as HTMLButtonElement;
-const dotStyleOf = (element: Element) =>
-  element.querySelector('span[aria-hidden="true"]')?.getAttribute("style") ?? "";
-
-async function openContextMenu(element: Element) {
-  const rect = element.getBoundingClientRect();
-  await act(() => {
-    element.dispatchEvent(
-      new MouseEvent("contextmenu", {
-        bubbles: true,
-        cancelable: true,
-        clientX: Math.round(rect.left + 4),
-        clientY: Math.round(rect.top + 4),
-      }),
-    );
-  });
-}
 
 function withTasks(tasks: ReadonlyArray<AnytaskSummary>, totalDoneCount = 0): AnytaskSnapshot {
   return { status: "ready", tasks: [...tasks], totalDoneCount, threadRollup: {}, message: null };
@@ -334,7 +313,7 @@ describe("TaskboardPanel", () => {
     );
   });
 
-  it("keeps the open tray mounted without replaying its animation across section toggles, color changes, resizes, and polls", async () => {
+  it("keeps the open tray mounted without replaying its animation across section toggles, resizes, and polls", async () => {
     resetMockState();
     mockState.boardSnapshot = withTasks([
       makeTask({
@@ -376,12 +355,6 @@ describe("TaskboardPanel", () => {
     await screen.getByRole("button", { name: /Todo/ }).click();
     await screen.getByRole("button", { name: /Todo/ }).click();
 
-    await openContextMenu(projectChip("other"));
-    const swatch = page
-      .getByRole("dialog", { name: "Color for other" })
-      .getByRole("button", { name: "gray" });
-    await swatch.click();
-
     (screen.container.firstElementChild as HTMLElement).style.width = "300px";
     mockState.boardSnapshot = withTasks(mockState.boardSnapshot.tasks.map((task) => ({ ...task })));
     await screen.rerender(
@@ -397,15 +370,13 @@ describe("TaskboardPanel", () => {
     expect(mockState.boardRefreshCalls).toBe(0);
   });
 
-  it("colors busy projects on their own, keeps quiet projects gray until picked, and swaps hues so projects never share one", async () => {
+  it("omits the project filter bar and project coloring while keeping plain project metadata in details", async () => {
     resetMockState();
     mockState.boardSnapshot = withTasks([
       makeTask({ id: "t-1", title: "Approve rollout", state: "blocked", projects: ["t3code"] }),
-      makeTask({ id: "t-3", title: "Fix flaky test", state: "blocked", projects: ["t3code"] }),
-      makeTask({ id: "t-2", title: "Run benchmarks", state: "in_progress", projects: ["other"] }),
+      makeTask({ id: "t-2", title: "Fix flaky test", state: "blocked", projects: ["t3code"] }),
+      makeTask({ id: "t-3", title: "Run benchmarks", state: "in_progress", projects: ["other"] }),
       makeTask({ id: "t-4", title: "Profile startup", state: "in_progress", projects: ["other"] }),
-      makeTask({ id: "t-5", title: "Draft notes", state: "todo", projects: ["quiet"] }),
-      makeTask({ id: "t-6", title: "Lone task", state: "in_progress", projects: ["lone"] }),
     ]);
     await using screen = await render(
       <div style={{ width: 360, height: 600 }}>
@@ -414,105 +385,43 @@ describe("TaskboardPanel", () => {
     );
     await expect.element(screen.getByText("Run benchmarks")).toBeVisible();
 
-    const otherBefore = dotStyleOf(projectChip("other"));
-    const t3codeBefore = dotStyleOf(projectChip("t3code"));
-    expect(otherBefore).not.toBe("");
-    expect(otherBefore).not.toBe(t3codeBefore);
-    // One Todo task or one active task is too little activity for an automatic hue.
-    expect(dotStyleOf(projectChip("quiet"))).toBe("");
-    expect(dotStyleOf(projectChip("lone"))).toBe("");
-    expect(pillOf("t-5")!.getAttribute("style") ?? "").not.toContain("--tb-proj");
-    await vi.waitFor(() =>
-      expect(
-        window.localStorage.getItem(
-          `t3code:fork:taskboard:project-auto-colors:${threadRef.environmentId}`,
-        ),
-      ).not.toBeNull(),
-    );
-
-    // The All chip has no picker.
-    await openContextMenu(projectChip("All"));
-    expect(document.querySelector('[data-slot="taskboard-color-picker"]')).toBeNull();
-
-    await openContextMenu(projectChip("other"));
-    const dialog = page.getByRole("dialog", { name: "Color for other" });
-    await expect.element(dialog).toBeVisible();
-    const picker = dialog.element() as HTMLElement;
-    expect(picker.textContent).toBe("");
-    const swatches = Array.from(picker.querySelectorAll("button"));
-    expect(swatches).toHaveLength(9);
-    expect(swatches[0]!.getAttribute("aria-label")).toBe("gray");
+    expect(screen.container.querySelector('[aria-label="Filter by project"]')).toBeNull();
+    expect(screen.container.querySelector('[data-slot="taskboard-color-picker"]')).toBeNull();
     expect(
-      swatches.filter((button) => button.getAttribute("aria-pressed") === "true"),
-    ).toHaveLength(1);
-    const rect = picker.getBoundingClientRect();
-    expect(rect.right).toBeLessThanOrEqual(window.innerWidth);
-    expect(rect.bottom).toBeLessThanOrEqual(window.innerHeight);
-
-    // Picking the hue t3code shows swaps the two projects' hues.
-    const t3codeSwatch = swatches.find((button) => button.getAttribute("style") === t3codeBefore)!;
-    await userEvent.click(t3codeSwatch);
-    expect(document.querySelector('[data-slot="taskboard-color-picker"]')).toBeNull();
-    expect(dotStyleOf(projectChip("other"))).toBe(t3codeBefore);
-    expect(dotStyleOf(projectChip("t3code"))).toBe(otherBefore);
-    expect(dotStyleOf(projectChip("t3code"))).not.toBe(dotStyleOf(projectChip("other")));
-    expect(pillOf("t-2")!.getAttribute("style")).toContain(
-      t3codeBefore.replace(/;$/, "").split(";")[0]!.trim(),
-    );
+      Array.from(screen.container.querySelectorAll("button")).some(
+        (button) => button.textContent?.trim() === "All",
+      ),
+    ).toBe(false);
+    for (const id of ["t-1", "t-2", "t-3", "t-4"]) {
+      const pill = pillOf(id)!;
+      expect(pill.getAttribute("style")).toBeNull();
+      expect(pill.className).not.toContain("--tb-proj");
+    }
     expect(
       window.localStorage.getItem(
         `t3code:fork:taskboard:project-colors:${threadRef.environmentId}`,
       ),
-    ).not.toBeNull();
+    ).toBeNull();
+    expect(
+      window.localStorage.getItem(
+        `t3code:fork:taskboard:project-auto-colors:${threadRef.environmentId}`,
+      ),
+    ).toBeNull();
 
-    // A right-click pick colors a quiet project with a hue nobody shows.
-    await openContextMenu(projectChip("quiet"));
-    const quietPicker = page.getByRole("dialog", { name: "Color for quiet" }).element();
-    const shownStyles = new Set([
-      dotStyleOf(projectChip("other")),
-      dotStyleOf(projectChip("t3code")),
-    ]);
-    const freeSwatch = Array.from(quietPicker.querySelectorAll("button")).find((button) => {
-      const style = button.getAttribute("style");
-      return style !== null && !shownStyles.has(style);
-    })!;
-    await userEvent.click(freeSwatch);
-    expect(dotStyleOf(projectChip("quiet"))).toBe(freeSwatch.getAttribute("style"));
-    expect(dotStyleOf(projectChip("lone"))).toBe("");
-
-    // An outside press dismisses the picker and leaves focus where the press put it.
-    await openContextMenu(projectChip("t3code"));
-    await expect.element(page.getByRole("dialog", { name: "Color for t3code" })).toBeVisible();
-    await act(() => {
-      document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-    });
-    expect(document.querySelector('[data-slot="taskboard-color-picker"]')).toBeNull();
-    expect(document.activeElement).not.toBe(projectChip("t3code"));
-
-    // Escape closes the picker first, then the open tray.
+    // Expanded details show plain project names with no filter button or colored dot, and Escape closes the tray.
     await screen.getByRole("button", { name: "Run benchmarks" }).click();
-    await openContextMenu(projectChip("t3code"));
-    await expect.element(page.getByRole("dialog", { name: "Color for t3code" })).toBeVisible();
-    await userEvent.keyboard("{Escape}");
-    expect(document.querySelector('[data-slot="taskboard-color-picker"]')).toBeNull();
-    expect(useTaskboardUiStore.getState().expandedTaskKeyByEnv[threadRef.environmentId]).toBe(
-      taskIdentityKey(makeTask({ id: "t-2" })),
-    );
-    expect(trayOf("t-2")?.dataset.state).toBe("open");
-    expect(document.activeElement).toBe(projectChip("t3code"));
-    // Escape reaches only the picker even when focus sits on a pill in the panel.
-    await openContextMenu(projectChip("t3code"));
-    await expect.element(page.getByRole("dialog", { name: "Color for t3code" })).toBeVisible();
-    pillOf("t-2")!.focus();
-    await userEvent.keyboard("{Escape}");
-    expect(document.querySelector('[data-slot="taskboard-color-picker"]')).toBeNull();
-    expect(useTaskboardUiStore.getState().expandedTaskKeyByEnv[threadRef.environmentId]).toBe(
-      taskIdentityKey(makeTask({ id: "t-2" })),
-    );
-    expect(document.activeElement).toBe(projectChip("t3code"));
+    const tray = trayOf("t-3")!;
+    expect(tray.textContent).toContain("other");
+    expect(
+      Array.from(tray.querySelectorAll("button")).some(
+        (button) => button.textContent?.trim() === "other",
+      ),
+    ).toBe(false);
+    expect(tray.querySelector('[style*="--tb-proj"]')).toBeNull();
+
     await userEvent.keyboard("{Escape}");
     expect(useTaskboardUiStore.getState().expandedTaskKeyByEnv[threadRef.environmentId]).toBeNull();
-    await vi.waitFor(() => expect(trayOf("t-2")).toBeNull());
+    await vi.waitFor(() => expect(trayOf("t-3")).toBeNull());
   });
 
   it("shows unread pips for changed active tasks only, and clears them on open or Mark all read", async () => {
@@ -681,38 +590,10 @@ describe("TaskboardPanel", () => {
     expect(pillOf("t-2")!.dataset.unread).toBeUndefined();
   });
 
-  it("shows each project's active task count and orders chips by that count", async () => {
-    resetMockState();
-    mockState.boardSnapshot = withTasks(
-      [
-        makeTask({ id: "t-1", state: "todo", projects: ["beta"] }),
-        makeTask({ id: "t-2", state: "blocked", projects: ["alpha", "alpha"] }),
-        makeTask({ id: "t-3", state: "in_progress", projects: ["alpha", "zeta"] }),
-        makeTask({ id: "t-4", state: "todo", projects: ["alpha"] }),
-        makeTask({ id: "t-5", state: "done", projects: ["archive", "beta"] }),
-      ],
-      1,
-    );
-    useTaskboardUiStore.getState().setSelectedProject(threadRef.environmentId, "ghost");
-    await using screen = await render(<TaskboardPanel threadRef={threadRef} />);
-
-    const filterBar = screen.getByLabelText("Filter by project");
-    const chipNames = ["All", "alpha 3", "beta 1", "zeta 1", "archive 0", "ghost 0"];
-    const chips = chipNames.map((name) =>
-      filterBar.getByRole("button", { name, exact: true }).element(),
-    );
-    expect(Array.from(filterBar.element().querySelectorAll("button"))).toEqual(chips);
-    expect(chips[0]!.textContent).toBe("All");
-    expect(projectChip("ghost").getAttribute("aria-pressed")).toBe("true");
-  });
-
-  it("persists the project filter and open task across remounts while isolating environments", async () => {
+  it("persists the open task across remounts while isolating environments", async () => {
     resetMockState();
     {
       await using first = await render(<TaskboardPanel threadRef={threadRef} />);
-      await first.getByRole("button", { name: "other 1", exact: true }).click();
-      expect(first.container.textContent).toContain("Run benchmarks");
-      expect(pillOf("t-1")).toBeNull();
       await first.getByRole("button", { name: "Run benchmarks" }).click();
       expect(trayOf("t-2")?.textContent).toContain("50% complete");
     }
@@ -721,7 +602,6 @@ describe("TaskboardPanel", () => {
     expect(trayOf("t-2")?.textContent).toContain("50% complete");
     // A remount restores the tray without replaying its open animation.
     expect(trayOf("t-2")?.className).not.toContain("starting:");
-    expect(pillOf("t-1")).toBeNull();
 
     const otherEnvRef = {
       environmentId: EnvironmentId.make("env-taskboard-2"),
@@ -732,7 +612,7 @@ describe("TaskboardPanel", () => {
     expect(allTrays()).toHaveLength(0);
   });
 
-  it("keeps the active-only fallback notice visible even when the filtered project has no visible tasks", async () => {
+  it("shows the active-only fallback notice with active tasks or in the empty state", async () => {
     resetMockState();
     mockState.boardSnapshot = {
       status: "ready",
@@ -741,10 +621,20 @@ describe("TaskboardPanel", () => {
       threadRollup: {},
       message: "Completed tasks omitted because the archive exceeded the snapshot limit.",
     };
-    useTaskboardUiStore.getState().setSelectedProject(threadRef.environmentId, "archived-only");
 
     await using screen = await render(<TaskboardPanel threadRef={threadRef} />);
-    expect(screen.container.textContent).toContain("No tasks in archived-only");
+    expect(screen.container.textContent).toContain("Active task");
+    expect(screen.container.textContent).toContain("Completed tasks omitted");
+
+    mockState.boardSnapshot = {
+      status: "ready",
+      tasks: [],
+      totalDoneCount: null,
+      threadRollup: {},
+      message: "Completed tasks omitted because the archive exceeded the snapshot limit.",
+    };
+    await screen.rerender(<TaskboardPanel threadRef={threadRef} />);
+    expect(screen.container.textContent).toContain("No active tasks");
     expect(screen.container.textContent).toContain("Completed tasks omitted");
   });
 
@@ -1143,11 +1033,11 @@ describe("TaskboardPanel", () => {
     await vi.waitFor(() => expect(tray.isConnected).toBe(false));
   });
 
-  it("lets Escape bubble when the expanded task is hidden and closes the color picker on hide, env switch, or off-board chip", async () => {
+  it("lets Escape bubble when the expanded task is hidden", async () => {
     resetMockState();
     const outerKeyDown = vi.fn();
     await using screen = await render(
-      <div onKeyDown={outerKeyDown} data-base-ui-portal="">
+      <div onKeyDown={outerKeyDown}>
         <TaskboardPanel threadRef={threadRef} visible />
       </div>,
     );
@@ -1162,113 +1052,9 @@ describe("TaskboardPanel", () => {
     expect(useTaskboardUiStore.getState().expandedTaskKeyByEnv[threadRef.environmentId]).toBe(
       taskIdentityKey(makeTask({ id: "t-1" })),
     );
-
-    // Inside a Base UI portal, the color picker mounts inside that portal with data-base-ui-portal.
-    const filterBar = screen.getByLabelText("Filter by project");
-    const t3Chip = filterBar.getByRole("button", { name: /^t3code \d+$/ }).element();
-    t3Chip.dispatchEvent(
-      new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 60, clientY: 30 }),
-    );
-    const picker = await vi.waitFor(() => {
-      const node = document.querySelector<HTMLElement>('[data-slot="taskboard-color-picker"]');
-      expect(node).not.toBeNull();
-      return node!;
-    });
-    expect(picker.hasAttribute("data-base-ui-portal")).toBe(true);
-    expect(screen.container.contains(picker)).toBe(true);
-
-    // Hiding the panel closes the portaled color picker.
-    await screen.rerender(
-      <div onKeyDown={outerKeyDown} data-base-ui-portal="">
-        <TaskboardPanel threadRef={threadRef} visible={false} />
-      </div>,
-    );
-    expect(document.querySelector('[data-slot="taskboard-color-picker"]')).toBeNull();
-
-    // Switching environments closes any open picker instead of leaking across hosts.
-    await screen.rerender(
-      <div onKeyDown={outerKeyDown} data-base-ui-portal="">
-        <TaskboardPanel threadRef={threadRef} visible />
-      </div>,
-    );
-    filterBar
-      .getByRole("button", { name: /^t3code \d+$/ })
-      .element()
-      .dispatchEvent(
-        new MouseEvent("contextmenu", {
-          bubbles: true,
-          cancelable: true,
-          clientX: 60,
-          clientY: 30,
-        }),
-      );
-    await vi.waitFor(() =>
-      expect(document.querySelector('[data-slot="taskboard-color-picker"]')).not.toBeNull(),
-    );
-    const otherEnvRef = {
-      environmentId: EnvironmentId.make("env-taskboard-other"),
-      threadId: ThreadId.make("thread-other"),
-    };
-    await screen.rerender(
-      <div onKeyDown={outerKeyDown} data-base-ui-portal="">
-        <TaskboardPanel threadRef={otherEnvRef} visible />
-      </div>,
-    );
-    expect(document.querySelector('[data-slot="taskboard-color-picker"]')).toBeNull();
-
-    // An off-board selected project filter chip does not open the color picker.
-    useTaskboardUiStore.getState().setSelectedProject(otherEnvRef.environmentId, "empty-proj");
-    await screen.rerender(
-      <div onKeyDown={outerKeyDown} data-base-ui-portal="">
-        <TaskboardPanel threadRef={otherEnvRef} visible />
-      </div>,
-    );
-    filterBar
-      .getByRole("button", { name: "empty-proj 0", exact: true })
-      .element()
-      .dispatchEvent(
-        new MouseEvent("contextmenu", {
-          bubbles: true,
-          cancelable: true,
-          clientX: 60,
-          clientY: 30,
-        }),
-      );
-    expect(document.querySelector('[data-slot="taskboard-color-picker"]')).toBeNull();
-
-    // If a poll removes the picker's project while open, the picker closes immediately.
-    useTaskboardUiStore.getState().setSelectedProject(otherEnvRef.environmentId, null);
-    await screen.rerender(
-      <div onKeyDown={outerKeyDown} data-base-ui-portal="">
-        <TaskboardPanel threadRef={otherEnvRef} visible />
-      </div>,
-    );
-    filterBar
-      .getByRole("button", { name: /^other \d+$/ })
-      .element()
-      .dispatchEvent(
-        new MouseEvent("contextmenu", {
-          bubbles: true,
-          cancelable: true,
-          clientX: 60,
-          clientY: 30,
-        }),
-      );
-    await vi.waitFor(() =>
-      expect(document.querySelector('[data-slot="taskboard-color-picker"]')).not.toBeNull(),
-    );
-    mockState.boardSnapshot = withTasks([
-      makeTask({ id: "t-1", title: "Approve rollout", state: "blocked", projects: ["t3code"] }),
-    ]);
-    await screen.rerender(
-      <div onKeyDown={outerKeyDown} data-base-ui-portal="">
-        <TaskboardPanel threadRef={otherEnvRef} visible />
-      </div>,
-    );
-    expect(document.querySelector('[data-slot="taskboard-color-picker"]')).toBeNull();
   });
 
-  it("does not write back auto colors or seen state when another tab updates localStorage, and pauses body queries when a section collapses", async () => {
+  it("does not write back seen state when another tab updates localStorage, and pauses body queries when a section collapses", async () => {
     resetMockState();
     mockState.boardSnapshot = withTasks([
       makeTask({
@@ -1287,14 +1073,10 @@ describe("TaskboardPanel", () => {
     });
     await using screen = await render(<TaskboardPanel threadRef={threadRef} visible />);
 
-    const autoKey = `t3code:fork:taskboard:project-auto-colors:${threadRef.environmentId}`;
     const seenKey = `t3code:fork:taskboard:seen:${threadRef.environmentId}`;
-    await vi.waitFor(() => expect(window.localStorage.getItem(autoKey)).not.toBeNull());
     await vi.waitFor(() => expect(window.localStorage.getItem(seenKey)).not.toBeNull());
 
-    // Simulate another tab releasing `busy`'s auto color and marking a newer task `t-99` seen.
-    window.localStorage.setItem(autoKey, "{}");
-    window.dispatchEvent(new StorageEvent("storage", { key: autoKey, newValue: "{}" }));
+    // Simulate another tab marking a newer task `t-99` seen.
     const newerSeen = JSON.stringify({
       initialized: true,
       seenUpdatedAt: {
@@ -1306,7 +1088,6 @@ describe("TaskboardPanel", () => {
     window.dispatchEvent(new StorageEvent("storage", { key: seenKey, newValue: newerSeen }));
 
     await screen.rerender(<TaskboardPanel threadRef={threadRef} visible />);
-    expect(window.localStorage.getItem(autoKey)).toBe("{}");
     expect(window.localStorage.getItem(seenKey)).toBe(newerSeen);
 
     // Collapsing Blocked pauses detail queries for the expanded task inside it.
