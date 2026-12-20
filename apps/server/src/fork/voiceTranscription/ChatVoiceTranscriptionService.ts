@@ -73,12 +73,7 @@ const make = Effect.gen(function* () {
         .pipe(Effect.option);
       if (Option.isNone(projection) || projection.value.thread.deletedAt !== null) return false;
 
-      const cancelledRunIds = new Set(
-        projection.value.runs.filter((run) => run.status === "cancelled").map((run) => run.id),
-      );
-      const ordered = projection.value.messages
-        .filter((message) => message.runId === null || !cancelledRunIds.has(message.runId))
-        .toSorted(compareChronological);
+      const ordered = projection.value.messages.toSorted(compareChronological);
       let nextJob:
         | {
             readonly message: OrchestrationV2ConversationMessage;
@@ -109,7 +104,20 @@ const make = Effect.gen(function* () {
               Effect.orElseSucceed(() => []),
               Effect.map((nodes) => collectTreeVoiceContext(nodes, treeNodeId)),
             )
-          : collectChatVoiceContext(ordered, message.id, projection.value.thread);
+          : (() => {
+              const cancelledRunIds = new Set(
+                projection.value.runs
+                  .filter((run) => run.status === "cancelled")
+                  .map((run) => run.id),
+              );
+              return collectChatVoiceContext(
+                ordered.filter(
+                  (candidate) => candidate.runId === null || !cancelledRunIds.has(candidate.runId),
+                ),
+                message.id,
+                projection.value.thread,
+              );
+            })();
 
       const outcome: VoiceMessageTranscriptApplyOutcome = yield* transcribeVoiceAttachment({
         attachment: attachment?.type === "file" ? attachment : undefined,

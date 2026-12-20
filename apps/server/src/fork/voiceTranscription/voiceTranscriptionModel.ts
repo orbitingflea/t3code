@@ -89,7 +89,9 @@ export function collectTreeVoiceContext(
     }
   }
 
-  const ordered = [...ancestors.values()].toSorted((left, right) => left.seq - right.seq);
+  const ordered = [...ancestors.values()]
+    .filter((node) => node.seq < target.seq)
+    .toSorted((left, right) => left.seq - right.seq);
   const recent: Array<VoiceTranscriptionContextTurn> = [];
   let remainingChars = MAX_TOTAL_CONTEXT_CHARS;
 

@@ -18,12 +18,10 @@ import {
   Circle,
   CornerDownRight,
   Pencil,
-  SendHorizontal,
   UserRoundIcon,
   X,
 } from "lucide-react";
 import {
-  type KeyboardEvent as ReactKeyboardEvent,
   memo,
   type MouseEvent as ReactMouseEvent,
   type TransitionEvent as ReactTransitionEvent,
@@ -41,7 +39,7 @@ import { VoiceTranscriptSegment } from "../voiceTranscription/ChatVoiceMessageBo
 import { retryChatVoiceTranscription } from "../voiceTranscription/chatVoiceTranscriptionState";
 import { TreeChatMarkdown } from "./TreeChatMarkdown";
 import { TreeChatReactionBar, TreeChatReactionPicker } from "./TreeChatReactions";
-import { TreeChatVoiceComposerControl } from "./TreeChatVoiceComposerControl";
+import { TreeChatComposerFields } from "./TreeChatVoiceComposerControl";
 import {
   computeNextManualDoneOverride,
   formatDoneToggleLabel,
@@ -60,11 +58,6 @@ const TREE_CARD_VISUAL_TAIL_THRESHOLD = 66;
 // Long code-diff cards fold diff lines at ~5-6 lines when collapsed and expand fully on focus.
 const TREE_CARD_DIFF_COLLAPSE_THRESHOLD = 128;
 
-// field-sizing: content ignores `rows`, so callers pair this with a min-h-[Nlh] floor;
-// round(up, 6lh, 1px) avoids fractional-pixel 1px scrollbars at exactly 6 lines.
-export const TREE_CHAT_COMPOSER_TEXTAREA_CLASS =
-  "field-sizing-content block max-h-[round(up,6lh,1px)] w-full resize-none overflow-y-auto overscroll-contain touch-pan-y bg-transparent font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) leading-relaxed text-foreground outline-none wrap-anywhere placeholder:text-placeholder max-sm:pointer-coarse:text-(length:--font-size-prompt-touch)";
-
 export type TreeCardComposerMode =
   | { readonly kind: "reply"; readonly quote: string | null }
   | { readonly kind: "edit" };
@@ -74,20 +67,6 @@ export interface TreeChatAssistantAvatarInfo {
   readonly displayName?: string | undefined;
   readonly accentColor?: string | undefined;
   readonly iconUrl?: string | undefined;
-}
-
-export function isImeComposingKeyEvent(event: ReactKeyboardEvent): boolean {
-  return (
-    event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.key === "Process"
-  );
-}
-
-export function isCoarsePointerDevice(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(pointer: coarse)").matches
-  );
 }
 
 function hasNonCollapsedSelectionInside(container: HTMLElement | null): boolean {
@@ -303,19 +282,14 @@ function TreeChatInlineComposer(props: TreeChatInlineComposerProps) {
     return succeeded;
   };
 
-  const handleKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-    if (isImeComposingKeyEvent(event)) return;
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      closeComposerAndBlur();
-      return;
-    }
-    if (event.key === "Enter" && !event.shiftKey && !isCoarsePointerDevice()) {
-      event.preventDefault();
-      void handleSubmit();
-    }
-  };
+  const voiceConfig =
+    composer.kind === "reply" && props.threadRef !== undefined
+      ? {
+          threadRef: props.threadRef,
+          ownerKey: `tree-chat-reply:${props.threadRef.threadId}:${nodeId}`,
+          onSubmitVoice: handleSubmit,
+        }
+      : undefined;
 
   return (
     <div
@@ -351,59 +325,29 @@ function TreeChatInlineComposer(props: TreeChatInlineComposerProps) {
           </Button>
         </div>
       ) : null}
-      <textarea
-        ref={textareaRef}
-        data-slot="tree-chat-composer-input"
+      <TreeChatComposerFields
+        textareaRef={textareaRef}
+        draft={draft}
         rows={2}
-        value={draft}
         placeholder={composer.kind === "edit" ? "Edit message..." : "Reply..."}
-        onFocus={() => {
+        inputSlot="tree-chat-composer-input"
+        submitSlot="tree-chat-composer-submit"
+        submitLabel={composer.kind === "edit" ? "Save edit" : "Send"}
+        textareaClassName="min-h-[2lh]"
+        submitting={submitting}
+        voice={voiceConfig}
+        onFocusTextarea={() => {
           if (!focused) {
             props.onFocus(nodeId, { reveal: "composer" });
           }
         }}
-        onChange={(event) => {
-          const nextValue = event.target.value;
+        onDraftChange={(nextValue) => {
           setDraft(nextValue);
           props.onDraftChange(nodeId, nextValue);
         }}
-        onKeyDown={handleKeyDown}
-        className={cn(TREE_CHAT_COMPOSER_TEXTAREA_CLASS, "min-h-[2lh]")}
+        onClose={closeComposerAndBlur}
+        onSubmitText={() => handleSubmit()}
       />
-      <div className="mt-1.5 flex items-center justify-between gap-1.5">
-        {composer.kind === "reply" && props.threadRef !== undefined ? (
-          <TreeChatVoiceComposerControl
-            environmentId={props.threadRef.environmentId}
-            ownerKey={`tree-chat-reply:${props.threadRef.threadId}:${nodeId}`}
-            text={draft}
-            textareaRef={textareaRef}
-            onTextChange={(nextValue) => {
-              setDraft(nextValue);
-              props.onDraftChange(nodeId, nextValue);
-            }}
-            onSubmitVoice={handleSubmit}
-            disabled={submitting}
-          />
-        ) : (
-          <span />
-        )}
-        <div className="flex items-center gap-1.5">
-          <Button type="button" size="sm" variant="ghost-muted" onClick={closeComposerAndBlur}>
-            Cancel
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="default"
-            data-slot="tree-chat-composer-submit"
-            disabled={submitting || draft.trim().length === 0}
-            onClick={() => void handleSubmit()}
-          >
-            <SendHorizontal className="size-3.5" />
-            <span>{composer.kind === "edit" ? "Save edit" : "Send"}</span>
-          </Button>
-        </div>
-      </div>
     </div>
   );
 }
