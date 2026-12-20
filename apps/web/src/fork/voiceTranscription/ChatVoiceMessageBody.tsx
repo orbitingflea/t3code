@@ -8,7 +8,7 @@ import type {
 } from "@t3tools/contracts";
 import { splitVoiceMessageSegments } from "@t3tools/shared/fork/voiceTranscription";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
-import { MicIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
+import { AudioLinesIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { InlineAudioPreview } from "~/components/files/InlineAudioPreview";
@@ -109,14 +109,14 @@ export function VoiceTranscriptSegment(props: {
               }
               label={showAudio ? "Hide original audio" : "Voice message · play original audio"}
             >
-              <MicIcon className="size-3.5" aria-hidden="true" />
+              <AudioLinesIcon className="size-3.5" aria-hidden="true" />
             </SharedTooltipTrigger>
           ) : (
             <span
               className="mt-0.5 inline-flex shrink-0 items-center text-muted-foreground"
               aria-label="Voice message"
             >
-              <MicIcon className="size-3.5" aria-hidden="true" />
+              <AudioLinesIcon className="size-3.5" aria-hidden="true" />
             </span>
           )}
         </div>
