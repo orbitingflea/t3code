@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { voiceInputBlocksSubmission } from "@t3tools/client-runtime/voice-input";
+import {
+  voiceInputBlocksSubmission,
+  type VoiceInputState,
+} from "@t3tools/client-runtime/voice-input";
 import {
   type EnvironmentId,
   type ScopedThreadRef,
@@ -24,9 +27,10 @@ import {
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
 import { cn, randomUUID } from "../../lib/utils";
+import { useDictationShortcut } from "../../speech/useDictationShortcut";
 import { useEnvironmentSpeechInput } from "../../speech/useEnvironmentSpeechInput";
 import { useQuietThreadShell } from "../../state/entities";
-import { serverEnvironment } from "../../state/server";
+import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
 
 // field-sizing: content ignores `rows`, so callers pair this with a min-h-[Nlh] floor;
 // round(up, 6lh, 1px) avoids fractional-pixel 1px scrollbars at exactly 6 lines.
@@ -116,7 +120,38 @@ export interface TreeChatComposerFieldsProps {
   readonly onSubmitText: () => Promise<boolean>;
 }
 
-function TreeChatPlainComposerFields({
+type TreeChatComposerLayoutProps = Omit<
+  TreeChatComposerFieldsProps,
+  "submitting" | "voice" | "onSubmitText"
+> & {
+  readonly onSubmit: (() => void) | null;
+  readonly voiceControl: ReactNode;
+};
+
+function resolveComposerSubmit(input: {
+  readonly submitting: boolean;
+  readonly draft: string;
+  readonly onSubmitText: () => Promise<boolean>;
+  readonly speech?: {
+    readonly rawAudio: boolean;
+    readonly state: VoiceInputState;
+    readonly stop: () => Promise<void>;
+  };
+}): (() => void) | null {
+  if (input.submitting) return null;
+  if (input.speech !== undefined) {
+    if (input.speech.rawAudio && input.speech.state.phase === "recording") {
+      const stop = input.speech.stop;
+      return () => void stop();
+    }
+    if (voiceInputBlocksSubmission(input.speech.state)) return null;
+  }
+  if (input.draft.trim().length === 0) return null;
+  const submitText = input.onSubmitText;
+  return () => void submitText();
+}
+
+function TreeChatComposerLayout({
   textareaRef,
   draft,
   rows,
@@ -127,19 +162,12 @@ function TreeChatPlainComposerFields({
   textareaClassName,
   footerClassName,
   showCancel,
-  submitting,
   onDraftChange,
   onFocusTextarea,
   onClose,
-  onSubmitText,
-  voiceBusy,
+  onSubmit,
   voiceControl,
-}: TreeChatComposerFieldsProps & {
-  readonly voiceBusy: boolean;
-  readonly voiceControl: ReactNode;
-}) {
-  const submitDisabled = submitting || voiceBusy || draft.trim().length === 0;
-
+}: TreeChatComposerLayoutProps) {
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (isImeComposingKeyEvent(event)) return;
     if (event.key === "Escape") {
@@ -150,9 +178,7 @@ function TreeChatPlainComposerFields({
     }
     if (event.key === "Enter" && !event.shiftKey && !isCoarsePointerDevice()) {
       event.preventDefault();
-      if (!submitDisabled) {
-        void onSubmitText();
-      }
+      onSubmit?.();
     }
   };
 
@@ -182,8 +208,8 @@ function TreeChatPlainComposerFields({
             size="sm"
             variant="default"
             data-slot={submitSlot}
-            disabled={submitDisabled}
-            onClick={() => void onSubmitText()}
+            disabled={onSubmit === null}
+            onClick={() => onSubmit?.()}
           >
             <SendHorizontal className="size-3.5" />
             <span>{submitLabel}</span>
@@ -195,16 +221,17 @@ function TreeChatPlainComposerFields({
 }
 
 function TreeChatVoiceComposerFields({
-  textareaRef,
   voice,
   ...rest
 }: TreeChatComposerFieldsProps & {
   readonly voice: TreeChatComposerVoiceConfig;
 }) {
+  const { textareaRef } = rest;
   const threadShell = useQuietThreadShell(voice.threadRef);
   const providers = useAtomValue(
     serverEnvironment.providersValueAtom(voice.threadRef.environmentId),
   );
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const providerInstanceId =
     threadShell?.modelSelection.instanceId ?? threadShell?.providerInstanceId ?? null;
   const selectedModel = threadShell?.modelSelection.model ?? null;
@@ -259,6 +286,14 @@ function TreeChatVoiceComposerFields({
     commitDraft,
     attachAudio,
   });
+  const shortcutLabel = useDictationShortcut({
+    keybindings,
+    speech,
+    disabled,
+    terminalOpen: false,
+    modelPickerOpen: false,
+    targetRef: textareaRef,
+  });
 
   const phase = speech.state.phase;
   const showLevel =
@@ -274,7 +309,9 @@ function TreeChatVoiceComposerFields({
         <ComposerSpeechControls
           size="compact"
           state={speech.state}
-          shortcutLabel={null}
+          rawAudio={speech.rawAudio}
+          recordingAction={speech.rawAudio ? "cancel" : "stop"}
+          shortcutLabel={shortcutLabel}
           disabled={disabled}
           onStart={() => void speech.start()}
           onPrewarm={speech.prewarm}
@@ -301,32 +338,26 @@ function TreeChatVoiceComposerFields({
     );
 
   return (
-    <TreeChatPlainComposerFields
+    <TreeChatComposerLayout
       {...rest}
       onClose={() => {
         speech.cancel();
         rest.onClose();
       }}
-      textareaRef={textareaRef}
-      voiceBusy={voiceInputBlocksSubmission(speech.state)}
+      onSubmit={resolveComposerSubmit({ ...rest, speech })}
       voiceControl={voiceControl}
     />
   );
 }
 
-export function TreeChatComposerFields({
-  textareaRef,
-  voice,
-  ...rest
-}: TreeChatComposerFieldsProps) {
-  if (voice !== undefined) {
-    return <TreeChatVoiceComposerFields {...rest} textareaRef={textareaRef} voice={voice} />;
+export function TreeChatComposerFields(props: TreeChatComposerFieldsProps) {
+  if (props.voice !== undefined) {
+    return <TreeChatVoiceComposerFields {...props} voice={props.voice} />;
   }
   return (
-    <TreeChatPlainComposerFields
-      {...rest}
-      textareaRef={textareaRef}
-      voiceBusy={false}
+    <TreeChatComposerLayout
+      {...props}
+      onSubmit={resolveComposerSubmit(props)}
       voiceControl={null}
     />
   );
