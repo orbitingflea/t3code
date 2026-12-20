@@ -978,6 +978,73 @@ effectIt.layer(queuedVoiceTestLayer)("queued voice edit and promote-to-steer", (
         expect(promotedMessage.voiceTranscripts).toBeUndefined();
         expect(promotedItem.type === "user_message" ? promotedItem.text : "").toBe("Fix bar");
         expect(promotedMessage.text).not.toContain(VOICE_TRANSCRIPTION_PENDING_MARKER);
+
+        // Returning an already-prepared steer voice message to the queue preserves its single voice slot without duplicating it.
+        const steerVoice = makeVoiceAttachment("att-steer-requeue");
+        const steerMessageId = MessageId.make("msg:steer-requeue");
+        const steerContext = {
+          version: 1 as const,
+          records: [
+            {
+              version: 1 as const,
+              kind: "file" as const,
+              label: "Voice",
+              contextId: ComposerContextId.make("ctx_steer_requeue"),
+              attachmentId: steerVoice.id,
+              name: steerVoice.name,
+              mimeType: steerVoice.mimeType,
+              sizeBytes: steerVoice.sizeBytes,
+            },
+          ],
+        };
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:steer-voice-send"),
+          threadId,
+          messageId: steerMessageId,
+          text: "🌙 [Voice](t3-context://v1/file/ctx_steer_requeue) end",
+          attachments: [steerVoice],
+          context: steerContext,
+          dispatchMode: { type: "steer_active", targetRunId: activeRun.id },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "voice.transcript.update",
+          commandId: CommandId.make("cmd:steer-voice-complete"),
+          threadId,
+          messageId: steerMessageId,
+          attachmentId: steerVoice.id,
+          status: "completed",
+          text: "Steered audio",
+        });
+        const steerBeforeRequeue = (yield* projections.getThreadProjection(threadId)).messages.find(
+          (message) => message.id === steerMessageId,
+        )!;
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:steer-voice-requeue"),
+          threadId,
+          messageId: steerMessageId,
+          steerFollowUpOfRunId: activeRun.id,
+          text: steerBeforeRequeue.text,
+          attachments: steerBeforeRequeue.attachments,
+          context: steerContext,
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const steerAfterRequeue = (yield* projections.getThreadProjection(threadId)).messages.find(
+          (message) => message.id === steerMessageId,
+        )!;
+        expect(steerAfterRequeue.text).toBe("🌙 Steered audio end");
+        expect(steerAfterRequeue.voiceTranscripts).toHaveLength(1);
+        expect(steerAfterRequeue.voiceTranscripts?.[0]).toMatchObject({
+          attachmentId: steerVoice.id,
+          status: "completed",
+          start: Array.from("🌙 ").length,
+          end: Array.from("🌙 Steered audio").length,
+        });
       }),
   );
 });

@@ -8514,14 +8514,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : undefined,
     );
+    const steerFollowUpMessage =
+      command.steerFollowUpOfRunId === undefined
+        ? undefined
+        : projection.messages.find(
+            (message) =>
+              message.id === command.messageId && message.runId === command.steerFollowUpOfRunId,
+          );
     if (command.steerFollowUpOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
       if (
         source === undefined ||
         command.dispatchMode.type !== "queue_after_active" ||
-        !projection.messages.some(
-          (message) => message.id === command.messageId && message.runId === source.id,
-        ) ||
+        steerFollowUpMessage === undefined ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         (yield* stopReachedRun(command, command.threadId, source.id))
@@ -9219,6 +9224,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : delegatedCompletion === undefined
           ? command.text
           : delegatedCompletionWakeDetail(delegatedCompletion.taskIds, projection.subagents);
+    const voiceStateForDispatch = (now: DateTime.Utc) =>
+      steerFollowUpMessage !== undefined
+        ? {
+            text: steerFollowUpMessage.text,
+            ...(steerFollowUpMessage.voiceTranscripts
+              ? { voiceTranscripts: steerFollowUpMessage.voiceTranscripts }
+              : {}),
+          }
+        : prepareUserMessageVoiceState({
+            messageId: command.messageId,
+            text: dispatchText,
+            attachments: command.attachments,
+            context: command.context,
+            now,
+          });
     const sourcePlanProjection =
       command.sourcePlanRef === undefined
         ? null
@@ -9681,13 +9701,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         role: "user",
         ...(command.context ? { context: command.context } : {}),
         attachments: command.attachments,
-        ...prepareUserMessageVoiceState({
-          messageId: command.messageId,
-          text: dispatchText,
-          attachments: command.attachments,
-          context: command.context,
-          now,
-        }),
+        ...voiceStateForDispatch(now),
         streaming: false,
         createdAt: now,
         updatedAt: now,
@@ -10110,13 +10124,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         role: "user",
         ...(command.context ? { context: command.context } : {}),
         attachments: command.attachments,
-        ...prepareUserMessageVoiceState({
-          messageId: command.messageId,
-          text: dispatchText,
-          attachments: command.attachments,
-          context: command.context,
-          now,
-        }),
+        ...voiceStateForDispatch(now),
         streaming: false,
         createdAt: now,
         updatedAt: now,
@@ -10991,13 +10999,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       role: "user",
       ...(command.context ? { context: command.context } : {}),
       attachments: command.attachments,
-      ...prepareUserMessageVoiceState({
-        messageId: command.messageId,
-        text: dispatchText,
-        attachments: command.attachments,
-        context: command.context,
-        now,
-      }),
+      ...voiceStateForDispatch(now),
       streaming: false,
       createdAt: now,
       updatedAt: now,
