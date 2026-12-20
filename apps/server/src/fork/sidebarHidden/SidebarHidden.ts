@@ -2,7 +2,6 @@ import {
   type CommandId,
   HIDDEN_THREAD_TAG,
   type ThreadId,
-  isChatThread,
   isHiddenThread,
   type OrchestrationV2Actor,
   type OrchestrationV2AppThread,
@@ -11,8 +10,6 @@ import {
   withoutHiddenThreadTag,
 } from "@t3tools/contracts";
 import type * as DateTime from "effect/DateTime";
-
-import { chatThreadInitialTags } from "../chatMode/ChatReplyCommands.ts";
 
 export const SIDEBAR_HIDDEN_MIGRATION_KEY = "sidebar_hidden_v1" as const;
 export const SIDEBAR_HIDDEN_SYNC_MIGRATION_KEY = "sidebar_hidden_v2" as const;
@@ -37,15 +34,13 @@ export function resolveInitialThreadHidden(input: {
 }
 
 export function initialForkThreadTags(input: {
-  readonly chat?: boolean | undefined;
   readonly hidden?: boolean | undefined;
   readonly createdBy: OrchestrationV2Actor;
 }): { readonly tags?: ReadonlyArray<string> } {
-  const base = chatThreadInitialTags(input.chat).tags;
   if (!resolveInitialThreadHidden(input)) {
-    return base === undefined ? {} : { tags: base };
+    return {};
   }
-  return { tags: withHiddenThreadTag(base) };
+  return { tags: withHiddenThreadTag(undefined) };
 }
 
 export function applyHiddenTagTransition(
@@ -130,8 +125,7 @@ export function shouldMigrateLegacyThreadPayloadToHidden(payload: unknown): bool
   const tags = readStringTags(thread.tags);
   if (isHiddenThread({ tags })) return false;
   if (thread.settledOverride === "settled") return true;
-  if (thread.pinnedAt != null || thread.snoozedUntil != null) return false;
-  return !isChatThread({ tags });
+  return false;
 }
 
 export function shouldBackfillMigratedHiddenThreadPayload(payload: unknown): boolean {

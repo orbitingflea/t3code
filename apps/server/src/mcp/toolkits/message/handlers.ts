@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 
-import { refuseSendToUserForThread } from "../../../fork/chatMode/ChatMcpAccess.ts";
+import { refuseSendToUserForSubagent } from "../../../fork/subagentSendToUserGuard.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { MessageToolkit } from "./tools.ts";
 
@@ -9,7 +9,7 @@ const handlers = {
     Effect.succeed({
       sentMessage: input.message,
       message: "Shown to the user. Don't repeat it.",
-    }).pipe(Effect.tap(() => refuseSendToUserForThread())),
+    }).pipe(Effect.tap(() => refuseSendToUserForSubagent())),
   ),
 } satisfies McpToolAccess.Handlers<typeof MessageToolkit.tools>;
 

@@ -3,7 +3,6 @@ import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import { AuthMcpClientAccess } from "./auth.ts";
-import { ChatThreadCreateFields } from "./fork/chatMode.ts";
 import { HiddenThreadCreateFields } from "./fork/sidebarHidden.ts";
 import {
   ContextTransferId,
@@ -349,7 +348,6 @@ export const OrchestratorMcpCreateThreadRequest = Schema.Struct({
   target: Schema.optional(OrchestratorMcpTarget),
   runtimeMode: Schema.optional(OrchestratorMcpRuntimeMode),
   interactionMode: Schema.optional(OrchestratorMcpInteractionMode),
-  ...ChatThreadCreateFields,
   ...HiddenThreadCreateFields,
 });
 export type OrchestratorMcpCreateThreadRequest = typeof OrchestratorMcpCreateThreadRequest.Type;

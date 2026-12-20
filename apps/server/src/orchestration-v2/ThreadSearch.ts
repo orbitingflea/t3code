@@ -47,7 +47,7 @@ import {
   searchableThreadCondition,
 } from "./messageSearchIndex.ts";
 import { loadOlderSettledThreadsPage } from "./ShellStream.ts";
-import { chatIndexedMessageGuardSql } from "../fork/chatMode/ChatFilter.ts";
+import { silentTriggerIndexedMessageGuardSql } from "../fork/threadSend/silentGuestShare.ts";
 import { withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 
 // When the user last wrote in the thread aliased `threads`, as the clients
@@ -531,7 +531,7 @@ export const messageHitsQuery = (
             ON messages.rowid = fts_hits.rowid
           INNER JOIN eligible ON eligible.thread_id = messages.thread_id
           WHERE ${nonPlaceholderMessageCondition(sql)}
-            AND ${chatIndexedMessageGuardSql(sql)}
+            AND ${silentTriggerIndexedMessageGuardSql(sql)}
         `
     }
       -- Answers to an agent's question show inside its question card, where

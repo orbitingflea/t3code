@@ -2766,7 +2766,6 @@ export function makeClaudeQueryOptions(input: {
   readonly cwd: string | null;
   /** The thread's other folders: listed in the system prompt and granted as directories. */
   readonly workspace?: ProviderAdapter.ProviderAdapterRuntimePolicy["workspace"];
-  readonly chatMode?: boolean;
   readonly delegated?: boolean;
   readonly attachmentsDir?: string;
   readonly settings?: ClaudeSettings;
@@ -2956,11 +2955,7 @@ export function makeClaudeQueryOptions(input: {
         buildRuntimeInstructions({
           harness: "Claude Code",
           agentFeedback,
-          runtimePolicy: {
-            cwd: input.cwd,
-            workspace: input.workspace,
-            ...(input.chatMode === true ? { chatMode: true } : {}),
-          },
+          runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
         }) +
           (input.mcpServers?.[CLAUDE_T3_MCP_SERVER] === undefined
             ? ""
@@ -2968,9 +2963,7 @@ export function makeClaudeQueryOptions(input: {
                 widgetRouting: input.homeWidgetsAvailable === true,
               }) +
               (input.shellPolicy === "t3" ? "" : CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS) +
-              (input.chatMode === true || input.delegated === true
-                ? ""
-                : CLAUDE_SEND_TO_USER_INSTRUCTIONS) +
+              (input.delegated === true ? "" : CLAUDE_SEND_TO_USER_INSTRUCTIONS) +
               (browserInstructions ? `\n${CLAUDE_BROWSER_INSTRUCTIONS}\n` : "") +
               (deviceInstructions
                 ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
@@ -3082,8 +3075,6 @@ export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__t3-code__html_preview",
   "mcp__t3-code__html_render",
   "mcp__t3-code__send_to_user",
-  "mcp__t3-code__chat_reply",
-  "mcp__t3-code__chat_reply_edit",
   ...CLAUDE_READ_ONLY_TREE_CHAT_MCP_TOOLS,
   "mcp__t3-code__t3_submit_output",
 ];
@@ -15773,7 +15764,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ...(turnInput.runtimePolicy.workspace === undefined
               ? {}
               : { workspace: turnInput.runtimePolicy.workspace }),
-            ...(turnInput.runtimePolicy.chatMode === true ? { chatMode: true } : {}),
             ...(isDelegatedAppThread(turnInput.appThread) ? { delegated: true } : {}),
             attachmentsDir,
             settings: adapterOptions.settings,

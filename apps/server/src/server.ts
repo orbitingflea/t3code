@@ -154,7 +154,6 @@ import * as PreviewDomMirrorHttp from "./fork/previewDomMirror/http.ts";
 import * as LastUserInput from "./fork/idleCompaction/lastUserInput.ts";
 import * as PreviewBrowserMode from "./fork/previewBrowserMode.ts";
 import * as BuiltinProxyHttp from "./fork/builtinProxy/http.ts";
-import * as ChatModeHttp from "./fork/chatMode/http.ts";
 import * as HostFilesHttp from "./fork/hostFiles/http.ts";
 import * as SshIdentitiesHttp from "./fork/sshIdentities/http.ts";
 import * as TopLevelThreadPruneHttp from "./fork/topLevelThreadPrune/topLevelThreadPruneHttp.ts";
@@ -1042,7 +1041,6 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAssetRoute,
     HostFilesHttp.layer,
     BuiltinProxyHttp.layer,
-    ChatModeHttp.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
     TopLevelThreadPruneHttp.layer.pipe(
       Layer.provide(
         Layer.mergeAll(

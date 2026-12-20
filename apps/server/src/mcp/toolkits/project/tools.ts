@@ -1,6 +1,5 @@
 import { McpAttachmentInput } from "../attachment/input.ts";
 import {
-  ChatThreadCreateFields,
   HiddenThreadCreateFields,
   clampedPositiveInt,
   GitRefName,
@@ -185,7 +184,6 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     modelSelection: Schema.optional(OrchestratorMcpModelSelection),
     runtimeMode: Schema.optional(RuntimeMode),
     interactionMode: Schema.optional(ProviderInteractionMode),
-    ...ChatThreadCreateFields,
     ...HiddenThreadCreateFields,
     workspaceStrategy: Schema.optional(
       ThreadLaunchWorkspaceStrategy.annotate({

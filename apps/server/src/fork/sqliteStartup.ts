@@ -60,37 +60,37 @@ const normalizeTriggerSql = (source: string): string =>
     .replace(/;+$/, "")
     .replace(/'(?:''|[^'])*'|\s+/g, (token) => (token.startsWith("'") ? token : " "));
 
-export const syncChatMessageSearchTriggers = Effect.fn(
-  "ForkSqliteStartup.syncMessageSearchTriggers",
-)(function* (sql: SqlClient.SqlClient) {
-  const index = yield* sql`
-    SELECT 1 FROM sqlite_master WHERE name = 'orchestration_v2_message_search'
-  `;
-  if (index.length === 0) return;
+export const syncMessageSearchTriggers = Effect.fn("ForkSqliteStartup.syncMessageSearchTriggers")(
+  function* (sql: SqlClient.SqlClient) {
+    const index = yield* sql`
+      SELECT 1 FROM sqlite_master WHERE name = 'orchestration_v2_message_search'
+    `;
+    if (index.length === 0) return;
 
-  const expected = yield* captureCanonicalMessageSearchTriggers(sql);
-  const triggers = yield* sql<{ readonly name: string; readonly sql: string | null }>`
-    SELECT name, sql FROM sqlite_schema
-    WHERE type = 'trigger'
-      AND name IN ${sql.in(expected.map((trigger) => trigger.name))}
-  `;
-  const byName = new Map(triggers.map((row) => [row.name, row.sql] as const));
-  const needsSync = expected.some((trigger) => {
-    const liveSql = byName.get(trigger.name);
-    return (
-      typeof liveSql !== "string" ||
-      normalizeTriggerSql(liveSql) !== normalizeTriggerSql(trigger.sql)
+    const expected = yield* captureCanonicalMessageSearchTriggers(sql);
+    const triggers = yield* sql<{ readonly name: string; readonly sql: string | null }>`
+      SELECT name, sql FROM sqlite_schema
+      WHERE type = 'trigger'
+        AND name IN ${sql.in(expected.map((trigger) => trigger.name))}
+    `;
+    const byName = new Map(triggers.map((row) => [row.name, row.sql] as const));
+    const needsSync = expected.some((trigger) => {
+      const liveSql = byName.get(trigger.name);
+      return (
+        typeof liveSql !== "string" ||
+        normalizeTriggerSql(liveSql) !== normalizeTriggerSql(trigger.sql)
+      );
+    });
+    if (!needsSync) return;
+
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        yield* recreateMessageSearchTriggers(sql);
+        yield* rebuildMessageSearch(sql);
+      }),
     );
-  });
-  if (!needsSync) return;
-
-  yield* sql.withTransaction(
-    Effect.gen(function* () {
-      yield* recreateMessageSearchTriggers(sql);
-      yield* rebuildMessageSearch(sql);
-    }),
-  );
-});
+  },
+);
 
 const cleanupLegacyFyiIndex = Effect.fn("ForkSqliteStartup.cleanupLegacyFyiIndex")(function* (
   sql: SqlClient.SqlClient,
@@ -124,7 +124,7 @@ export const runForkSqliteStartup = Effect.fn("ForkSqliteStartup.run")(function*
   yield* sql`DROP TABLE IF EXISTS fork_idle_wakes;`;
   yield* sql`DROP TABLE IF EXISTS fork_idle_wake_inflight;`;
   yield* cleanupLegacyFyiIndex(sql);
-  yield* syncChatMessageSearchTriggers(sql);
+  yield* syncMessageSearchTriggers(sql);
   yield* ensureSealedWorkerThreadsSchema(sql);
   yield* ensureTreeChatSchema(sql);
 });

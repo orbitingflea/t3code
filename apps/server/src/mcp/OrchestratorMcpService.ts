@@ -170,7 +170,6 @@ import {
   threadNotFound,
   validateThreadWaitTimeoutMs,
 } from "./threadAccess.ts";
-import { resolveAgentTopLevelThreadChat } from "../fork/chatMode/ChatMcpAccess.ts";
 import { makeFyiForwarder } from "../fork/threadSend/fyiForwarder.ts";
 import { catchIdleOnlySkipped } from "../fork/threadSend/threadSend.ts";
 import {
@@ -3929,7 +3928,6 @@ const make = Effect.gen(function* () {
                   interactionMode,
                   branch: parent.thread.branch,
                   worktreePath: parent.thread.worktreePath,
-                  ...resolveAgentTopLevelThreadChat(request),
                   ...(request.hidden === undefined ? {} : { hidden: request.hidden }),
                   ...(parent.thread.toolOverrides === undefined
                     ? {}

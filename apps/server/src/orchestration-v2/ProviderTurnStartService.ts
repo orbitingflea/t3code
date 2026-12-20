@@ -21,7 +21,6 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
-  isChatThread,
   idleCompactionOf,
   isCompactionCommandMessage,
   isDelegatedAppThread,
@@ -46,10 +45,6 @@ import * as Semaphore from "effect/Semaphore";
 import * as Struct from "effect/Struct";
 import * as EffectAcpErrors from "effect-acp/errors";
 
-import {
-  annotateChatUserMessageForProvider,
-  chatHistoricalMessage,
-} from "../fork/chatMode/ChatReplyReceipt.ts";
 import { withDelegatedRootContextForProvider } from "../fork/sessionViews/delegatedRootContext.ts";
 import {
   findLaunchHookNoAvailableAccountError,
@@ -1906,18 +1901,11 @@ export const layer: Layer.Layer<
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
           ? promptText
           : `${promptText}\n\n${outputInstructions(run.outputSchema)}`;
-      const chatThread = isChatThread(projection.thread);
-      const chatUserText = annotateChatUserMessageForProvider({
-        chatThread,
-        message: providerMessage,
-        text: baseUserText,
-        skipAnnotation: goalCommand,
-      });
       const userText = yield* withDelegatedRootContextForProvider({
         projectionStore,
         thread: projection.thread,
         message: providerMessage,
-        text: chatUserText,
+        text: baseUserText,
         skipAnnotation: goalCommand,
       });
       // A scheduled side session can leave the last visible answer outside the conversation we resume.
@@ -2168,7 +2156,7 @@ export const layer: Layer.Layer<
                   !rolledBackRunIds.has(item.runId)));
             if (item.runId === run.id || (!acceptedNatively && !deliveredItemIds.has(item.id)))
               return 0;
-            const historical = chatHistoricalMessage(item, projection.thread.id, chatThread);
+            const historical = historicalMessage(item);
             const nativeAttachments =
               item.type === "user_message" && acceptedNatively
                 ? attachmentTokenAllowance(item.attachments)
@@ -2252,7 +2240,6 @@ export const layer: Layer.Layer<
                     strategy: "delta_since_target_last_seen",
                     items: historyWithPromptReference(missedItems),
                     runs: projection.runs,
-                    ...(chatThread ? { chatMode: true } : {}),
                     createdAt: yield* DateTime.now,
                   }),
                 ];
@@ -2340,7 +2327,6 @@ export const layer: Layer.Layer<
             coveredRunOrdinals: { from, to },
             strategy: "full_thread_summary",
             runs,
-            ...(chatThread ? { chatMode: true } : {}),
             items,
             createdAt,
           });

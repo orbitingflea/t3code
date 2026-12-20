@@ -185,8 +185,6 @@ export interface McpInvocationScope {
   readonly forge?: boolean;
   /** Set from `t3-tool-exposure` when an ACP client defers optional T3 MCP tools. */
   readonly toolExposure?: McpToolExposureMode | undefined;
-  /** True when the calling thread has the immutable `t3:chat` tag. */
-  readonly chatThread?: boolean | undefined;
 }
 
 /**

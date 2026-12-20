@@ -1,4 +1,3 @@
-import { filterChatFeedEntry, resolveChatFeedDisplay } from "../fork/chatFeedPresentation.ts";
 import type { ThreadPendingApproval, ThreadPendingUserInput } from "../state/threadRequests.ts";
 import { getProjectionArrayReplacementIndex } from "../state/orchestrationV2Projection.ts";
 import type { ThreadHistoryRow } from "../state/threadHistoryMerge.ts";
@@ -177,7 +176,6 @@ export interface ThreadFeedMessage {
   readonly sourceThreadId: ThreadId;
   readonly createdAt: string;
   readonly updatedAt: string;
-  readonly editedAt?: string;
   readonly projectedItem?: OrchestrationV2ProjectedTurnItem;
 }
 
@@ -2053,7 +2051,6 @@ function presentationRestart(
     previous.runlessWorkActive !== runlessWorkActive ||
     previous.display.toolCallVisibility !== display.toolCallVisibility ||
     previous.display.revealedMessageId !== display.revealedMessageId ||
-    previous.display.chatPresentation !== display.chatPresentation ||
     previous.display.windowsHost !== display.windowsHost ||
     previous.display.hasSubagents !== display.hasSubagents ||
     previous.display.environmentId !== display.environmentId ||
@@ -2314,7 +2311,6 @@ export interface ThreadFeedDisplay {
     | undefined;
   readonly toolCallVisibility: ToolCallVisibility;
   readonly revealedMessageId: MessageId | null;
-  readonly chatPresentation?: boolean;
   /** Bare commands run in cmd or PowerShell, where `\` separates paths. */
   readonly windowsHost?: boolean;
 }
@@ -2428,7 +2424,7 @@ export function deriveThreadFeedPresentation(
     >
   > = [];
   const retainedFeedIndices: number[] = [];
-  const { toolCallVisibility, revealedMessageId, allowRunFolds } = resolveChatFeedDisplay(display);
+  const { toolCallVisibility, revealedMessageId } = display;
   const windowsHost = display.windowsHost ?? false;
   const isWorking = activeWorkStartedAt !== null && latestRun?.status !== "preparing";
   const activeRunId = unsettledRunId(latestRun);
@@ -2483,9 +2479,6 @@ export function deriveThreadFeedPresentation(
       if (!firstEntryByRun.has(runId)) firstEntryByRun.set(runId, index);
       lastEntryByRun.set(runId, index);
     }
-    const filteredEntry = filterChatFeedEntry(entry, display.chatPresentation);
-    if (filteredEntry === null) continue;
-    entry = filteredEntry;
     if (
       entry.type === "activity-group" &&
       toolCallVisibility !== "showAll" &&
@@ -2532,7 +2525,6 @@ export function deriveThreadFeedPresentation(
   const compactionItemRunIds = new Set<RunId>();
   for (const entry of feed) {
     if (
-      display.chatPresentation !== true &&
       entry.type === "message" &&
       entry.message.runId !== null &&
       isCompactionCommandMessage(entry.message)
@@ -2546,8 +2538,7 @@ export function deriveThreadFeedPresentation(
       compactionItemRunIds.add(entry.runId);
     }
   }
-  const skipRunFolds = zen || !allowRunFolds;
-  const foldsByAnchorId = skipRunFolds
+  const foldsByAnchorId = zen
     ? new Map<string, ThreadFeedRunFold>()
     : deriveThreadFeedRunFolds(
         sourceFeed,
@@ -2573,7 +2564,7 @@ export function deriveThreadFeedPresentation(
   const liveRunId =
     activeRunId ?? (runlessPrompt ? RunId.make(`runless:${runlessPrompt.id}`) : null);
   let liveFold =
-    !skipRunFolds &&
+    !zen &&
     isWorking &&
     activeWorkStartedAt !== null &&
     liveRunId !== null &&
@@ -3641,9 +3632,6 @@ export function buildThreadFeed(
           sourceThreadId: row.sourceThreadId,
           createdAt,
           updatedAt,
-          ...(item.type === "assistant_message" && item.editedAt !== undefined
-            ? { editedAt: item.editedAt }
-            : {}),
           projectedItem: row,
         },
       };

@@ -120,7 +120,6 @@ const make = Effect.gen(function* () {
                 (candidate) => candidate.runId === null || !cancelledRunIds.has(candidate.runId),
               ),
               message.id,
-              projection.value.thread,
             );
 
       const outcome: VoiceMessageTranscriptApplyOutcome = yield* transcribeVoiceAttachment({

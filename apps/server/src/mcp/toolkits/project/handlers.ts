@@ -56,7 +56,6 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
-import { resolveAgentTopLevelThreadChat } from "../../../fork/chatMode/ChatMcpAccess.ts";
 import * as SpawnGroup from "../../spawnGroup.ts";
 import {
   launchCommandId,
@@ -141,7 +140,7 @@ const projectWorktreePath = Effect.fn("mcp.assertProjectWorktree")(function* (
 });
 
 /** The composer falls back to the project's t3.json when no setting picks the mode. */
-export const projectFileThreadEnvMode = Effect.fn("mcp.projectFileThreadEnvMode")(function* (
+const projectFileThreadEnvMode = Effect.fn("mcp.projectFileThreadEnvMode")(function* (
   workspaceRoot: string,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -160,7 +159,7 @@ const NON_REPOSITORY_FATAL =
   /^fatal: (?:not a git repository|gitfile does not point to a valid repository)/im;
 
 /** Branches from the checkout's current branch, as the composer does; a checkout with no commit or a detached HEAD stays shared. */
-export const defaultWorktreeStrategy = Effect.fn("mcp.defaultWorktreeStrategy")(function* (
+const defaultWorktreeStrategy = Effect.fn("mcp.defaultWorktreeStrategy")(function* (
   workspaceRoot: string,
 ): Effect.fn.Return<
   OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined,
@@ -646,7 +645,6 @@ const launchesThread = McpToolAccess.startsThreads(
         modelSelection,
         runtimeMode: startedRuntimeMode,
         interactionMode,
-        ...resolveAgentTopLevelThreadChat(input),
         ...(input.hidden === undefined ? {} : { hidden: input.hidden }),
         // A worker gets its caller's tools as they are now; later changes stay with the caller.
         ...(caller?.toolOverrides === undefined ? {} : { toolOverrides: caller.toolOverrides }),
