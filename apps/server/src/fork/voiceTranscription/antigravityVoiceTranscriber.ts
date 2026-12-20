@@ -266,8 +266,10 @@ export const makeAntigravityVoiceTranscriber = Effect.fn("makeAntigravityVoiceTr
                       runtime.cancel.pipe(Effect.timeoutOption(2_000), Effect.ignore),
                     ),
                   );
-                if (result.stopReason === "cancelled") {
-                  return yield* driverError("Voice transcription was cancelled.");
+                if (result.stopReason !== "end_turn") {
+                  return yield* driverError(
+                    `Voice transcription did not complete (${result.stopReason}).`,
+                  );
                 }
                 const transcript = normalizeVoiceTranscriptText(yield* Ref.get(output));
                 if (transcript.length === 0) {

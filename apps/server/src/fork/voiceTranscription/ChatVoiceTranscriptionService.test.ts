@@ -29,6 +29,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
@@ -264,6 +265,7 @@ it.effect(
 
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const sql = yield* SqlClient.SqlClient;
 
         const msg1Id = MessageId.make("msg-voice-1");
         const msg2Id = MessageId.make("msg-voice-2");
@@ -280,6 +282,22 @@ it.effect(
           modelSelection,
           createdBy: "user",
           creationSource: "web",
+        });
+        const initialMsg1UpdatedAt = (yield* projections.getThreadRecords(threadId, [
+          "messages",
+        ])).messages.find((m) => m.id === msg1Id)!.updatedAt;
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:hidden-agent"),
+          threadId,
+          messageId: MessageId.make("msg-hidden-agent"),
+          text: "Secret inter-agent context",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          modelSelection,
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: ThreadId.make("thread-other-agent"),
         });
         yield* orchestrator.dispatch({
           type: "message.dispatch",
@@ -302,15 +320,25 @@ it.effect(
         );
 
         assert.lengthOf(prompts, 2);
+        assert.notInclude(prompts[0]!, "Secret inter-agent context");
         assert.notInclude(prompts[0]!, "First voice message");
+        assert.notInclude(prompts[1]!, "Secret inter-agent context");
         assert.include(prompts[1]!, "User: First voice message");
 
         const after = yield* projections.getThreadRecords(threadId, ["messages", "turnItems"]);
         const firstMsg = after.messages.find((m) => m.id === msg1Id)!;
         const secondMsg = after.messages.find((m) => m.id === msg2Id)!;
         assert.strictEqual(firstMsg.text, "[Voice](t3-context://v1/file/file_v1)");
+        assert.strictEqual(
+          DateTime.toEpochMillis(firstMsg.updatedAt),
+          DateTime.toEpochMillis(initialMsg1UpdatedAt),
+        );
         assert.strictEqual(firstMsg.voiceTranscripts?.[att1.id]?.status, "completed");
         assert.strictEqual(firstMsg.voiceTranscripts?.[att1.id]?.transcript, "First voice message");
+        const searchRow = yield* sql<{ readonly search_text: string | null }>`
+          SELECT search_text FROM orchestration_v2_projection_messages WHERE message_id = ${msg1Id}
+        `;
+        assert.strictEqual(searchRow[0]?.search_text, "First voice message");
         assert.strictEqual(
           renderVoiceMessageText({
             text: secondMsg.text,

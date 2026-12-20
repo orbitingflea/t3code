@@ -1,9 +1,11 @@
 import {
-  isSilentTriggerMessageId,
+  isChatThread,
   type MessageId,
   type OrchestrationV2ConversationMessage,
 } from "@t3tools/contracts";
-import { renderVoiceMessageText } from "@t3tools/shared/fork/voiceTranscription";
+import { completedVoiceMessageText } from "@t3tools/shared/fork/voiceTranscription";
+
+import { isChatVisibleMessage, isHiddenInternalUserRecord } from "../chatMode/ChatFilter.ts";
 
 export interface VoiceTranscriptionContextTurn {
   readonly role: "user" | "assistant";
@@ -22,14 +24,16 @@ function trimContextText(text: string, maxChars: number): string {
 
 /**
  * Collects bounded user-visible conversation turns strictly before `targetMessageId`, excluding
- * tool traces, system notices, and unfinished voice placeholders.
+ * tool traces, hidden messages, and unfinished voice placeholders.
  */
 export function collectChatVoiceContext(
   orderedMessages: ReadonlyArray<OrchestrationV2ConversationMessage>,
   targetMessageId: MessageId,
+  thread: { readonly tags?: ReadonlyArray<string> | undefined },
 ): ReadonlyArray<VoiceTranscriptionContextTurn> {
   const targetIndex = orderedMessages.findIndex((message) => message.id === targetMessageId);
   const candidates = targetIndex < 0 ? orderedMessages : orderedMessages.slice(0, targetIndex);
+  const chatMode = isChatThread(thread);
 
   const recent: Array<VoiceTranscriptionContextTurn> = [];
   let remainingChars = MAX_TOTAL_CONTEXT_CHARS;
@@ -39,27 +43,12 @@ export function collectChatVoiceContext(
     const message = candidates[index]!;
     if (message.role !== "user" && message.role !== "assistant") continue;
     if (message.streaming) continue;
-    if (
-      message.role === "user" &&
-      (message.createdBy === "system" ||
-        message.scheduledTaskId !== undefined ||
-        message.idleCompaction !== undefined ||
-        message.delegatedCompletion !== undefined ||
-        message.notification !== undefined ||
-        isSilentTriggerMessageId(message.id))
-    ) {
+    if (chatMode) {
+      if (!isChatVisibleMessage(message)) continue;
+    } else if (message.role === "user" && isHiddenInternalUserRecord(message)) {
       continue;
     }
-    const visibleText =
-      message.role === "user"
-        ? renderVoiceMessageText({
-            text: message.text,
-            attachments: message.attachments,
-            context: message.context,
-            voiceTranscripts: message.voiceTranscripts,
-            mode: "completed-only",
-          })
-        : message.text;
+    const visibleText = message.role === "user" ? completedVoiceMessageText(message) : message.text;
     const budget = Math.min(MAX_TURN_CHARS, remainingChars);
     const trimmed = trimContextText(visibleText, budget);
     if (trimmed.length === 0) continue;

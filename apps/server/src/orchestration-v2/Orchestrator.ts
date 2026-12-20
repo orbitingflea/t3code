@@ -9329,9 +9329,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : delegatedCompletion === undefined
           ? command.text
           : delegatedCompletionWakeDetail(delegatedCompletion.taskIds, projection.subagents);
+    const existingVoiceTranscripts = projection.messages.find(
+      (candidate) => candidate.id === command.messageId,
+    )?.voiceTranscripts;
     const dispatchVoiceTranscripts = buildInitialVoiceTranscripts({
       attachments: command.attachments,
       nowIso: DateTime.formatIso(yield* DateTime.now),
+      existing: existingVoiceTranscripts,
     });
     const dispatchVoiceFields = {
       text: dispatchText,

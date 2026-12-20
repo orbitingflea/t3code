@@ -130,6 +130,10 @@ import {
 } from "@t3tools/shared/toolOutput";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
+import {
+  completedVoiceMessageText,
+  hasVoiceTranscripts,
+} from "@t3tools/shared/fork/voiceTranscription";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import * as ChatProjection from "../fork/chatMode/ChatProjection.ts";
 import {
@@ -143,7 +147,7 @@ import {
   DEFERRED_COMMAND_MESSAGE_CONDITION,
   JAVASCRIPT_TRIM_WHITESPACE,
 } from "./deferredCommandMessage.ts";
-import { cjkSearchPairs, readableSearchText } from "./messageSearchIndex.ts";
+import { cjkSearchPairs, plainSearchText, readableSearchText } from "./messageSearchIndex.ts";
 import {
   OPEN_REMOTE_DELEGATED_TASK,
   REMOTE_DELEGATED_TASK_CONDITION,
@@ -3769,7 +3773,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               const payload = encoded === undefined ? payloadJson : insertedPayload;
               const searchText = event.payload.streaming
                 ? null
-                : readableSearchText(event.payload.text);
+                : event.payload.role === "user" &&
+                    hasVoiceTranscripts(event.payload.voiceTranscripts)
+                  ? plainSearchText(completedVoiceMessageText(event.payload))
+                  : readableSearchText(event.payload.text);
               const insert = sql`
               INSERT INTO orchestration_v2_projection_messages (
                 message_id,

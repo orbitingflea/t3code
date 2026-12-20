@@ -731,7 +731,7 @@ function hasPendingChildRuns(
 }
 
 function isTerminalTaskStatus(
-  status: OrchestratorMcpDelegateTaskResult["status"],
+  status: OrchestratorMcpDelegateTaskResult["status"] | OrchestrationV2TurnItem["status"],
 ): status is TerminalTaskStatus {
   return (
     status === "completed" ||
@@ -1507,9 +1507,7 @@ function timelineItem(input: {
   const meta = sessionViewItemMetadata(item, message, view);
   const { args, ...restMeta } = meta;
   const finalized =
-    input.row.item.status !== "pending" &&
-    input.row.item.status !== "running" &&
-    !hasPendingVoiceTranscripts(voiceTranscripts);
+    isTerminalTaskStatus(input.row.item.status) && !hasPendingVoiceTranscripts(voiceTranscripts);
   const activity = input.row.item;
   const description =
     offset === 0 && activity.type === "command_execution" && activity.description !== undefined
