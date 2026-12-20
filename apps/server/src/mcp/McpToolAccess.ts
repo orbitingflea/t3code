@@ -20,7 +20,7 @@ import type * as Scope from "effect/Scope";
 import { McpSchema } from "effect/ai";
 import type { Tool, Toolkit } from "effect/ai";
 
-import { CHAT_THREAD_ONLY_GUARDS } from "../fork/chatMode/ChatMcpAccess.ts";
+import { nonSubagentThreadsOnly } from "../fork/subagentSendToUserGuard.ts";
 import { treeChatThreadsOnly } from "../fork/treeChat/TreeChatMcpAccess.ts";
 import { unifiedBashOnly, legacyBackgroundStartOnly } from "../fork/backgroundJobs/BashAccess.ts";
 import {
@@ -459,7 +459,7 @@ const THREAD_ONLY = new Set<unknown>([
   legacyBackgroundStartOnly,
   McpInvocationContext.hiddenFromOutsideClients,
   McpInvocationContext.hiddenWithoutBackgroundWait,
-  ...CHAT_THREAD_ONLY_GUARDS,
+  nonSubagentThreadsOnly,
   treeChatThreadsOnly,
 ]);
 

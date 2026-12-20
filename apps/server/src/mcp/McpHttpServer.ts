@@ -130,7 +130,6 @@ import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
-import * as ChatReplyTools from "../fork/chatMode/ChatReplyTools.ts";
 import * as BackgroundJobTools from "../fork/backgroundJobs/BackgroundJobTools.ts";
 import * as TreeChatTools from "../fork/treeChat/TreeChatTools.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
@@ -1634,10 +1633,6 @@ export const layerThreadToolkit = servedToolkitRegistration(ThreadToolkit, Threa
 const layerWorkflowToolkit = servedToolkitRegistration(WorkflowToolkit, WorkflowHandlers.layer);
 
 export const layerMessageToolkit = servedToolkitRegistration(MessageToolkit, MessageHandlers.layer);
-export const layerChatReplyToolkit = toolkitRegistration(
-  ChatReplyTools.ChatReplyToolkit,
-  ChatReplyTools.layerHandlers,
-);
 export const layerBackgroundJobToolkit = toolkitRegistration(
   BackgroundJobTools.BackgroundJobToolkit,
   BackgroundJobTools.layerHandlers,
@@ -1769,7 +1764,6 @@ export const layerTools = Layer.mergeAll(
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
-  layerChatReplyToolkit,
   layerBackgroundJobToolkit,
 );
 

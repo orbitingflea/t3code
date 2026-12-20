@@ -27,7 +27,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { JAVASCRIPT_TRIM_WHITESPACE } from "./deferredCommandMessage.ts";
-import * as ChatFind from "../fork/chatMode/ChatFind.ts";
+import { isSilentTriggerMessageId } from "@t3tools/contracts";
 import { opensWindowsDrivePaths } from "../workspace/hostDrivePath.ts";
 import {
   ProjectionStoreReadError,
@@ -459,12 +459,15 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         };
       }
       const index = yield* readIndex(threadId);
-      const isChat = yield* ChatFind.isChatThread(sql, threadId);
       const sourceThreadIds = [...new Set([threadId, ...index.map((row) => row.sourceThreadId)])];
       const sequence = yield* readRevision(sourceThreadIds);
       const candidates = index
         .map((row, position) => ({ ...row, position }))
-        .filter((row) => ChatFind.isCandidate(row, isChat));
+        .filter((row) =>
+          ["user_message", "assistant_message", "proposed_plan", "user_input_request"].includes(
+            row.item.type,
+          ),
+        );
       const loadAll = Effect.fnUntraced(function* (rows: readonly FindRow[]) {
         const loaded: FindPayload[] = [];
         for (let start = 0; start < rows.length; start += 128) {
@@ -472,9 +475,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         }
         return loaded;
       });
-      const payloads = isChat
-        ? yield* ChatFind.loadPayloads(sql, threadId, candidates)
-        : yield* loadAll(candidates);
+      const payloads = yield* loadAll(candidates);
       // Only runs with an empty reply can hide its fallback, so other tool payloads stay unread.
       const emptyReplyRunIds = new Set(
         payloads.flatMap((row) =>
@@ -501,7 +502,6 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       return {
         payloads,
         toolPayloads,
-        isChat,
         compactedRunIds,
         cwd,
         sequence,
@@ -528,7 +528,6 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         const data = yield* snapshot(input, scans, renderedSnapshot);
         if (data.result) return Stream.succeed(data.result);
         const { cwd, sequence, cacheKey, documentKey, sourceThreadIds } = data;
-        const isChat = data.isChat === true;
         const payloads = data.payloads ?? [];
         const toolPayloads = data.toolPayloads ?? [];
         const decode = (row: FindPayload) =>
@@ -596,7 +595,8 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             const decoded = yield* decode(row);
             const key = textKey(decoded.item, cwd, input.skills ?? [], input.theme);
             const segments =
-              !ChatFind.shouldEmitSegments(decoded.item, isChat) ||
+              (decoded.item.type === "user_message" &&
+                isSilentTriggerMessageId(decoded.item.messageId)) ||
               (decoded.item.type === "assistant_message" &&
                 row.emptyText &&
                 embeddedResultRunIds.has(decoded.item.runId))

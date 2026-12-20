@@ -5,10 +5,7 @@ import { INDEX_DROPPED_ACCENTS } from "@t3tools/shared/paletteSearch";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 
-import {
-  chatIndexedMessageGuardSql,
-  chatMessageSearchUpdateWhenSql,
-} from "../fork/chatMode/ChatFilter.ts";
+import { silentTriggerIndexedMessageGuardSql } from "../fork/threadSend/silentGuestShare.ts";
 
 // SQLite's ltrim needs the characters matched by isAttachmentOnlyBootstrapPrompt's \s explicitly.
 const BOOTSTRAP_PREFIX_WHITESPACE =
@@ -80,7 +77,7 @@ export const indexedMessageCondition = (sql: SqlClient.SqlClient, row = "message
   )
 `)}
   AND ${nonPlaceholderMessageCondition(sql, row)}
-  AND ${chatIndexedMessageGuardSql(sql, row)}
+  AND ${silentTriggerIndexedMessageGuardSql(sql, row)}
 `;
 
 // Curly apostrophes straight, as search folds a query, since iOS keyboards
@@ -374,7 +371,6 @@ export const createMessageSearchTriggers = Effect.fn("MessageSearchIndex.createT
           OR ${text("old")} IS NOT ${text("new")}
           OR json_extract(old.payload_json, '$.createdBy')
             IS NOT json_extract(new.payload_json, '$.createdBy')
-          OR ${chatMessageSearchUpdateWhenSql(sql)}
         )
       BEGIN
         DELETE FROM orchestration_v2_message_search WHERE rowid = old.rowid AND old.streaming = 0;

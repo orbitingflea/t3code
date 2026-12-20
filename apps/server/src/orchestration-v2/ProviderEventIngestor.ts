@@ -36,7 +36,6 @@ import {
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
-import * as ChatSteerOrder from "../fork/chatMode/ChatSteerOrder.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isLaunchNoticeItem } from "./NotificationMailbox.ts";
@@ -817,11 +816,6 @@ export const layer: Layer.Layer<
                 item.runId !== input.event.runId ||
                 item.status === input.event.status ||
                 (item.status !== "pending" && item.status !== "completed") ||
-                (yield* ChatSteerOrder.shouldIgnoreSteerUpdate(
-                  projections,
-                  item,
-                  input.event.status,
-                )) ||
                 // A launch notice the provider dropped unread stays pending so it is requeued.
                 (input.event.status === "cancelled" && isLaunchNoticeItem(item))
               ) {
@@ -978,18 +972,16 @@ export const layer: Layer.Layer<
             }
             if (input.writeIfRunCurrent === undefined) {
               const update = events[0];
-              const moveSteerToEnd = yield* ChatSteerOrder.shouldMoveSteerToEnd(
-                projections,
-                input.threadId,
-                input.event,
-                update,
-              ).pipe(Effect.mapError(mapWriteError));
               return yield* eventSink
                 .write({
                   ...(compareAtCommit && { skipUnchangedNode: true }),
                   guardPendingRequestCancellations,
                   ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
-                  ...(moveSteerToEnd && update?.type === "turn-item.updated"
+                  ...(input.event.type === "steer.updated" &&
+                  input.event.status === "completed" &&
+                  input.event.atPromptStart &&
+                  update?.type === "turn-item.updated" &&
+                  update.payload.type === "user_message"
                     ? { moveTurnItemToEnd: update.payload.id }
                     : {}),
                   events,

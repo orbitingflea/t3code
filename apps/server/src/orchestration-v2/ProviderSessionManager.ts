@@ -98,7 +98,6 @@ import {
   resolveIdlePinSinceMs,
 } from "../fork/acpIdlePinning/sessionIdlePin.ts";
 import { makeClosingSessionReopenGate } from "../fork/antigravityGracefulExit/closingSessionReopenGate.ts";
-import { makeChatMcpSessionPreparer, type ChatMcpAttrs } from "../fork/chatMode/ChatMcpSession.ts";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import {
   endOrphanedNativeSubagent,
@@ -874,7 +873,6 @@ export const layerWithOptions = (
       const prepareMcpSession = (
         threadId: ThreadId,
         providerInstanceId: ProviderInstanceId,
-        chatMcp: ChatMcpAttrs | undefined,
       ): Effect.Effect<PreparedMcpCredential> =>
         mcpPrepareLock.withLock(
           threadId,
@@ -910,7 +908,10 @@ export const layerWithOptions = (
             if (Option.getOrElse(backgroundWait, () => false)) {
               capabilities.add("background-wait");
             }
-            const { subagent, chatThread } = chatMcp ?? { subagent: false, chatThread: false };
+            const subagent = yield* projectionStore.getThread(threadId).pipe(
+              Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
+              Effect.orElseSucceed(() => false),
+            );
             const existing = yield* mcpSessions.read(threadId);
             if (existing !== undefined) {
               // Reserve before async validation so release cannot revoke between validation and reservation.
@@ -936,9 +937,8 @@ export const layerWithOptions = (
                 // A failed capability read cannot tell that the live credential is wrong.
                 (Option.isNone(backgroundWait) ||
                   resolved.capabilities.has("background-wait") === backgroundWait.value) &&
-                // A credential issued while thread attributes differed is replaced once reconciled.
-                (resolved.thread.subagent === true) === subagent &&
-                (resolved.chatThread === true) === chatThread
+                // A credential issued while the lineage read failed is replaced once it works.
+                (resolved.thread.subagent === true) === subagent
               ) {
                 // The credential stays; the user's tools are re-read on
                 // every prepare so a reopened process picks up an edit. Routing reads the
@@ -983,7 +983,6 @@ export const layerWithOptions = (
               browserToolsAvailable,
               capabilities,
               subagent,
-              chatThread,
             });
             yield* mcpSessions.set({
               ...credential.config,
@@ -2276,13 +2275,6 @@ export const layerWithOptions = (
           ),
         );
 
-      const chatMcpSession = makeChatMcpSessionPreparer({
-        projectionStore,
-        prepareMcpSession,
-        withActivityError,
-        ProviderSessionOpenError,
-      });
-
       // Provider activity restarts the pin budget, so background work that keeps
       // reporting progress is never cut off; only work that outlives the process
       // and went silent for maxIdlePinMs is released. Progress events can be
@@ -2459,7 +2451,7 @@ export const layerWithOptions = (
               Effect.uninterruptible,
             );
             if (attached !== undefined) {
-              const prepared = yield* chatMcpSession.prepareForAttach(input);
+              const prepared = yield* prepareMcpSession(input.threadId, input.providerInstanceId);
               preparedForCleanup = prepared;
               if (prepared.mcpCredentialId !== undefined) {
                 const mcpCredentialId = prepared.mcpCredentialId;
@@ -3964,7 +3956,10 @@ export const layerWithOptions = (
               const adapter = yield* lookupAdapter(target);
               yield* checkDriver(target, adapter.driver);
               yield* closingSessionGate.awaitClosed(key, RELEASE_SCOPE_CLOSE_TIMEOUT_MS);
-              const prepared = yield* chatMcpSession.prepareForOpen(input);
+              const prepared = yield* prepareMcpSession(
+                input.threadId,
+                input.modelSelection.instanceId,
+              );
               const mcpCredentialId = prepared.mcpCredentialId;
               let reservationDropped = mcpCredentialId === undefined;
               const dropReservation = Effect.sync(() => {

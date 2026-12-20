@@ -9,7 +9,6 @@ import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import { filterChatModeQueuedRuns } from "../fork/chatModeQueuedRuns.ts";
 import { compactionBlocksSteering } from "./composerDispatch.ts";
 import type { ThreadStructure } from "./models.ts";
 
@@ -180,9 +179,7 @@ export function threadSupportsProviderHandoff(projection: Projection | null | un
 }
 
 export function getUserQueuedThreadRuns(
-  projection: Pick<Projection, "runs" | "messages"> & {
-    readonly thread: Pick<Projection["thread"], "tags">;
-  },
+  projection: Pick<Projection, "runs" | "messages">,
 ): ReadonlyArray<Run> {
   if (!projection.runs.some((run) => run.status === "queued")) return [];
 
@@ -194,14 +191,11 @@ export function getUserQueuedThreadRuns(
       )
       .map((message) => message.id),
   );
-  return filterChatModeQueuedRuns(
-    projection,
-    projection.runs.filter(
-      (run) =>
-        run.status === "queued" &&
-        !automaticCompletionMessageIds.has(run.userMessageId) &&
-        !isSilentTriggerMessageId(run.userMessageId),
-    ),
+  return projection.runs.filter(
+    (run) =>
+      run.status === "queued" &&
+      !automaticCompletionMessageIds.has(run.userMessageId) &&
+      !isSilentTriggerMessageId(run.userMessageId),
   );
 }
 

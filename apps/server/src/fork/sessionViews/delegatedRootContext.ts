@@ -1,5 +1,4 @@
 import {
-  isChatThread,
   isDelegatedTaskMessageId,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
@@ -47,7 +46,6 @@ function hasPrivateRawAssistantOutput(
   rootThread: Pick<OrchestrationV2AppThread, "tags">,
   items: ReadonlyArray<OrchestrationV2TurnItem>,
 ): boolean {
-  if (isChatThread(rootThread)) return false;
   if (
     (rootThread.tags ?? []).some((tag) =>
       PRIVATE_ASSISTANT_SURFACE_TAGS.has(tag.trim().toLowerCase()),

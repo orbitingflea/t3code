@@ -2,7 +2,6 @@ import type { McpToolExposureMode } from "@t3tools/provider-core/server/mcpSessi
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
-import { CHAT_REPLY_DIRECT_TOOLS } from "../fork/chatMode/ChatMcpAccess.ts";
 import { TREE_CHAT_DIRECT_TOOLS } from "../fork/treeChat/TreeChatMcpAccess.ts";
 
 export const TOOL_SEARCH = "tool_search";
@@ -14,7 +13,6 @@ const DIRECT_TOOLS: ReadonlySet<string> = new Set([
   "delegate_task",
   "task_status",
   TOOL_SEARCH,
-  ...CHAT_REPLY_DIRECT_TOOLS,
   ...TREE_CHAT_DIRECT_TOOLS,
 ]);
 

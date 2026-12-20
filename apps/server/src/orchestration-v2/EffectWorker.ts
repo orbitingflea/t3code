@@ -34,7 +34,6 @@ import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
-import * as ChatSteerOrder from "../fork/chatMode/ChatSteerOrder.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { launchHookRetryDelayMs } from "../fork/launchHook/launchHook.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
@@ -427,16 +426,6 @@ export const layerExecutor: Layer.Layer<
                     const message = projection.messages.find((item) => item.id === messageId);
                     const run = projection.runs.find((item) => item.id === message?.runId);
                     if (message === undefined || run === undefined) return yield* error;
-                    if (
-                      yield* ChatSteerOrder.isSteerAnsweredByChatReply(threads, {
-                        thread: projection.thread,
-                        threadId: effect.threadId,
-                        runId: run.id,
-                        messageId: message.id,
-                      })
-                    ) {
-                      return;
-                    }
                     // A turn can complete while Stop is in flight. Keep the source run so the
                     // orchestrator checks its Stop marker instead of treating this as a new send.
                     yield* threads

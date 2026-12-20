@@ -22,7 +22,6 @@ import {
 import { isListedThreadLineage, sameThreadGroup, threadIssueKeysEqual } from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { ForegroundCommands } from "../fork/backgroundJobs/ForegroundCommands.ts";
-import * as ChatReplyCommands from "../fork/chatMode/ChatReplyCommands.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
   normalizeThreadPullRequestKey,
@@ -35,7 +34,6 @@ import {
   type ChatAttachment,
   CommandId,
   type GuestMessageId,
-  isChatThread,
   isCompactionCommandMessage,
   isDeliveredProviderTurn,
   isDelegatedAppThread,
@@ -968,8 +966,6 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "link_request.record":
     case "feedback_request.record":
     case "handoff_request.record":
-    case "chat.reply.publish":
-    case "chat.reply.edit":
     case "thread.voice-transcript.apply":
     case "thread.voice-transcript.retry":
       return command.threadId;
@@ -3535,7 +3531,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                         coveredRuns.map((run) => run.id),
                       )),
                 ],
-                ...(isChatThread(projection.thread) ? { chatMode: true } : {}),
                 createdAt: now,
               })
               .pipe(
@@ -3557,7 +3552,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 toProviderThreadId: queuedProviderThread.id,
                 toProviderInstanceId: queuedRun.providerInstanceId,
                 items: legacyImportItems,
-                ...(isChatThread(projection.thread) ? { chatMode: true } : {}),
                 createdAt: now,
               })
               .pipe(
@@ -5317,15 +5311,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} is deleted.`,
       });
     }
-    yield* ChatReplyCommands.rejectReservedChatTag(
-      command,
-      (cause) =>
-        new OrchestratorCommandRejectedError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause,
-        }),
-    );
     if (
       command.type === "thread.pull-request.watch" &&
       command.watching &&
@@ -8190,7 +8175,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   .map((run) => run.id),
           ),
           runs: input.projection.runs,
-          ...(isChatThread(input.projection.thread) ? { chatMode: true } : {}),
           createdAt: now,
         })
         .pipe(mapDispatchError(input.command));
@@ -10141,7 +10125,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               toProviderThreadId: providerThreadId,
               toProviderInstanceId: modelSelection.instanceId,
               items: legacyImportItems,
-              ...(isChatThread(projection.thread) ? { chatMode: true } : {}),
               createdAt: now,
             })
             .pipe(mapDispatchError(command))
@@ -10889,7 +10872,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 : "delta_since_target_last_seen",
               items: providerSwitchItems,
               runs: projection.runs,
-              ...(isChatThread(projection.thread) ? { chatMode: true } : {}),
               createdAt: now,
             })
             .pipe(
@@ -10915,7 +10897,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               toProviderThreadId: ensuredProviderThread.id,
               toProviderInstanceId: modelSelection.instanceId,
               items: legacyImportItems,
-              ...(isChatThread(projection.thread) ? { chatMode: true } : {}),
               createdAt: now,
             })
             .pipe(mapDispatchError(command))
@@ -19341,23 +19322,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "link_request.record":
         yield* dispatchLinkRequestRecord(command, events, effects);
-        break;
-      case "chat.reply.publish":
-      case "chat.reply.edit":
-        yield* ChatReplyCommands.dispatchChatReplyCommand({
-          command,
-          projectionStore,
-          providerTurnForRun,
-          emit: emit(events, command),
-          onProjectionError: (cause) =>
-            new OrchestratorProjectionError({ threadId: command.threadId, cause }),
-          onRejected: (cause) =>
-            new OrchestratorCommandRejectedError({
-              commandId: command.commandId,
-              commandType: command.type,
-              cause,
-            }),
-        });
         break;
       case "thread.voice-transcript.apply":
       case "thread.voice-transcript.retry":

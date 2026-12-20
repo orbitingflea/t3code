@@ -1,5 +1,4 @@
 import {
-  isChatThread,
   type MessageId,
   type OrchestrationV2ConversationMessage,
   type TreeChatNode,
@@ -10,7 +9,7 @@ import {
   formatTreeChatNodeText,
 } from "@t3tools/shared/fork/voiceTranscription";
 
-import { isChatVisibleMessage, isHiddenInternalUserRecord } from "../chatMode/ChatFilter.ts";
+import { isHiddenInternalUserRecord } from "../sessionViews/internalUserRecord.ts";
 
 export interface VoiceTranscriptionContextTurn {
   readonly role: "user" | "assistant";
@@ -34,11 +33,9 @@ function trimContextText(text: string, maxChars: number): string {
 export function collectChatVoiceContext(
   orderedMessages: ReadonlyArray<OrchestrationV2ConversationMessage>,
   targetMessageId: MessageId,
-  thread: { readonly tags?: ReadonlyArray<string> | undefined },
 ): ReadonlyArray<VoiceTranscriptionContextTurn> {
   const targetIndex = orderedMessages.findIndex((message) => message.id === targetMessageId);
   const candidates = targetIndex < 0 ? orderedMessages : orderedMessages.slice(0, targetIndex);
-  const chatMode = isChatThread(thread);
 
   const recent: Array<VoiceTranscriptionContextTurn> = [];
   let remainingChars = MAX_TOTAL_CONTEXT_CHARS;
@@ -48,9 +45,7 @@ export function collectChatVoiceContext(
     const message = candidates[index]!;
     if (message.role !== "user" && message.role !== "assistant") continue;
     if (message.streaming) continue;
-    if (chatMode) {
-      if (!isChatVisibleMessage(message)) continue;
-    } else if (message.role === "user" && isHiddenInternalUserRecord(message)) {
+    if (message.role === "user" && isHiddenInternalUserRecord(message)) {
       continue;
     }
     const visibleText = message.role === "user" ? completedVoiceMessageText(message) : message.text;

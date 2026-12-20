@@ -135,7 +135,6 @@ import {
   hasVoiceTranscripts,
 } from "@t3tools/shared/fork/voiceTranscription";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
-import * as ChatProjection from "../fork/chatMode/ChatProjection.ts";
 import {
   BackgroundJobPendingWork,
   waitedBackgroundJobs,
@@ -1230,7 +1229,6 @@ export interface ProjectionStoreV2Shape {
       readonly schemaVersion: number;
       readonly snapshotSequence: number;
       readonly projection: OrchestrationV2ThreadProjection;
-      readonly chatHistory?: { readonly next: ChatProjection.ChatHistoryKey | null };
       /**
        * The newest user turn's prompt when the window holds only rows after it. Set only
        * with `detachPrompt`, on a thread of its own rows.
@@ -1248,7 +1246,6 @@ type ProjectionWindow = Omit<
   readonly suppressLocal?: boolean | undefined;
   readonly forkRunIdsJson?: string | undefined;
   readonly historyAnchor?: { readonly threadId: ThreadId; readonly itemId: TurnItemId } | undefined;
-  readonly chatWalk?: ChatProjection.ChatHistoryWalk | undefined;
 };
 
 export class ProjectionStoreV2 extends Context.Service<ProjectionStoreV2, ProjectionStoreV2Shape>()(
@@ -2217,7 +2214,7 @@ function visibleTurnItemsThroughRun(input: {
 }
 
 // Side chats show only their own rows; the fork transfer carries the parent's context to the model.
-export function inheritedRunFork(thread: Pick<OrchestrationV2AppThread, "forkedFrom" | "lineage">) {
+function inheritedRunFork(thread: Pick<OrchestrationV2AppThread, "forkedFrom" | "lineage">) {
   return thread.forkedFrom?.type === "run" && thread.lineage.sideChat !== true
     ? thread.forkedFrom
     : null;
@@ -4207,11 +4204,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       threadId: ThreadId,
       window: ProjectionWindow,
     ) {
-      if (window.chatWalk !== undefined)
-        return {
-          query: ChatProjection.chatRetainedRows(sql, window.chatWalk),
-          turnDeferredWorkByAnchorId: new Map(),
-        };
       const deferWorkMode = normalizeDeferredWorkMode(window.deferWork);
       const deferWorkEnabled = deferWorkMode !== undefined;
       const deferTurnEnabled = deferWorkMode === "turn";
@@ -5472,9 +5464,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           threadId,
         )(boundedTurnItemRows);
         const storedTurnItems: ReadonlyArray<OrchestrationV2TurnItem> = decodedTurnItems.map(
-          (rawItem, index) => {
-            const item =
-              window?.chatWalk === undefined ? rawItem : ChatProjection.redactChatTurnItem(rawItem);
+          (item, index) => {
             const turnDeferredWork = windowPlan?.turnDeferredWorkByAnchorId.get(String(item.id));
             if (turnDeferredWork !== undefined) {
               return { ...item, deferredWork: turnDeferredWork };
@@ -5646,21 +5636,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ) AS last_plan_id
                 FROM latest_owner AS owner
               `;
-        const chatQueries =
-          window?.chatWalk === undefined
-            ? null
-            : yield* ChatProjection.prepareWindowQueries(sql, {
-                threadId,
-                fields,
-                chatWalk: window.chatWalk,
-                storedTurnItems,
-                cohortRunIds,
-                cohortNodeIds,
-                cohortPlanIds,
-                cohortCheckpointIds,
-                latestTodoList,
-                todoListOfSettledRun,
-              });
 
         const thread = yield* decodeThreadPayload(threadRow.payload_json);
         const pruneWindowMessages =
@@ -6307,7 +6282,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   WHERE run.thread_id = ${threadId}
                     AND run.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
                     AND message.thread_id = ${threadId}
-                    ${window.chatWalk === undefined ? sql`` : sql`AND ${ChatProjection.chatVisibleMessageSql(sql, "message")}`}
                 )
                 ORDER BY created_at ASC, message_id ASC
               `,
@@ -6318,8 +6292,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 SELECT payload_json FROM orchestration_v2_projection_plans
                 WHERE thread_id = ${threadId} ORDER BY plan_id ASC
               `
-              : (chatQueries?.plans ??
-                sql<PayloadRow>`
+              : sql<PayloadRow>`
                 SELECT payload_json FROM orchestration_v2_projection_plans AS plan
                 WHERE plan.thread_id = ${threadId}
                   AND (
@@ -6333,7 +6306,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ORDER BY CASE WHEN plan_id = ${latestTodoList?.plan_id ?? null}
                   THEN ${latestTodoList?.last_plan_id ?? null} ELSE plan_id END ASC,
                   plan_id = ${latestTodoList?.plan_id ?? null} ASC
-              `),
+              `,
           fields !== undefined && !fields.includes("checkpointScopes")
             ? Effect.succeed([])
             : window === undefined
@@ -6343,8 +6316,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             WHERE thread_id = ${threadId}
             ORDER BY ordinal_within_parent ASC, scope_id ASC
           `
-              : (chatQueries?.checkpointScopes ??
-                sql<PayloadRow>`
+              : sql<PayloadRow>`
             SELECT payload_json FROM orchestration_v2_projection_checkpoint_scopes
             WHERE thread_id = ${threadId}
               AND (run_id IN (SELECT value FROM json_each(${cohortRunIds}))
@@ -6353,7 +6325,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 -- checkpoints still need its label.
                 OR kind = 'manual')
             ORDER BY ordinal_within_parent ASC, scope_id ASC
-          `),
+          `,
           (fields !== undefined && !fields.includes("checkpoints")) ||
           (window === undefined && matchesNothing(filter?.checkpointIds))
             ? Effect.succeed([])
@@ -6365,8 +6337,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ${filter?.checkpointIds === undefined ? sql`` : sql`AND checkpoint_id IN (SELECT value FROM json_each(${encodeIdList(filter.checkpointIds)}))`}
             ORDER BY scope_id ASC, ordinal_within_scope ASC
           `
-              : (chatQueries?.checkpoints ??
-                sql<PayloadRow>`
+              : sql<PayloadRow>`
             SELECT payload_json FROM orchestration_v2_projection_checkpoints
             -- A long thread keeps a checkpoint per turn; each branch seeks the few a window shows.
             WHERE rowid IN (
@@ -6401,7 +6372,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             )
               AND +thread_id = ${threadId}
             ORDER BY scope_id ASC, ordinal_within_scope ASC
-          `),
+          `,
           fields !== undefined && !fields.includes("contextHandoffs")
             ? Effect.succeed([])
             : window === undefined
@@ -6491,16 +6462,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           decodeRows(decodeProviderThreadPayload, threadId)(providerThreadRows),
           decodeRows(decodeProviderTurnPayload, threadId)(providerTurnRows),
           decodeRows(decodeRuntimeRequestPayload, threadId)(runtimeRequestRows),
-          decodeRows(
-            decodeMessagePayload,
-            threadId,
-          )(messageRows).pipe(
-            Effect.map((decoded) =>
-              window?.chatWalk === undefined
-                ? decoded
-                : decoded.filter(ChatProjection.isChatVisibleMessage),
-            ),
-          ),
+          decodeRows(decodeMessagePayload, threadId)(messageRows),
           decodeRows(decodePlanJson, threadId)(planRows),
           decodeRows(decodeCheckpointScopePayload, threadId)(checkpointScopeRows),
           decodeRows(decodeCheckpointPayload, threadId)(checkpointRows),
@@ -6752,9 +6714,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ? ["runs", "attempts", "turnItems"]
             : undefined,
         );
-        if (window?.chatWalk !== undefined) {
-          return ChatProjection.withChatVisibleTurnItems(projection, window.chatWalk);
-        }
         const forkedFrom = inheritedRunFork(projection.thread);
         if (forkedFrom === null || seenThreadIds.has(forkedFrom.threadId)) {
           return withLocalVisibleTurnItems(projection);
@@ -9433,8 +9392,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     // commands are excluded because live-tail overlay can shorten them). Other stored bytes are not
     // a floor: decoding drops fields; rolled-back runs hide rows; inherited fork rows only add.
     // Payload parsing runs only when tool rows exceed `limit`.
-    const classicTranscriptByteFloorSql = (threadId: ThreadId, limit: number) =>
-      sql`
+    const getTranscriptByteFloor: ProjectionStoreV2Shape["getTranscriptByteFloor"] = (
+      threadId,
+      limit,
+    ) =>
+      sql<{
+        readonly bytes: number;
+      }>`
         WITH tool_rows AS (
           SELECT payload_json FROM orchestration_v2_projection_turn_items
           WHERE thread_id = ${threadId}
@@ -9460,17 +9424,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             FROM tool_rows
           )
         END AS bytes
-      `;
-    const getTranscriptByteFloor: ProjectionStoreV2Shape["getTranscriptByteFloor"] = (
-      threadId,
-      limit,
-    ) =>
-      ChatProjection.getTranscriptByteFloor(
-        sql,
-        threadId,
-        limit,
-        classicTranscriptByteFloorSql(threadId, limit),
-      ).pipe(Effect.mapError(controlReadError(threadId)));
+      `.pipe(
+        Effect.map((rows) => rows[0]?.bytes ?? 0),
+        Effect.mapError(controlReadError(threadId)),
+      );
     const getRunCount: ProjectionStoreV2Shape["getRunCount"] = (threadId) =>
       sql<{
         count: number;
@@ -9867,11 +9824,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       sql
         .withTransaction(
           Effect.gen(function* () {
-            const rawProjection = yield* getThreadProjection(threadId);
+            const projection = yield* getThreadProjection(threadId);
             // Deletion keeps the rows for surviving forks; a client reads the thread as gone.
-            if (rawProjection.thread.deletedAt !== null)
+            if (projection.thread.deletedAt !== null)
               return yield* new ProjectionStoreThreadNotFoundError({ threadId });
-            const projection = ChatProjection.filterChatThreadProjection(rawProjection);
             const rows = yield* sql<{ readonly snapshot_sequence: number | null }>`
             SELECT MAX(sequence) AS snapshot_sequence
             FROM orchestration_events
@@ -11640,7 +11596,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       (effect, threadId) => effect.pipe(Effect.mapError(controlReadError(threadId))),
     );
 
-    const readClassicThreadHistoryPage: ProjectionStoreV2Shape["getThreadHistoryPage"] = (
+    const getThreadHistoryPage: ProjectionStoreV2Shape["getThreadHistoryPage"] = (
       threadId,
       cursor,
       throughEntryId,
@@ -11668,23 +11624,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             );
           })
         : readThreadHistoryPage(threadId, cursor, throughEntryId, conversationOnly, mode);
-    const getThreadHistoryPage: ProjectionStoreV2Shape["getThreadHistoryPage"] = (
-      threadId,
-      cursor,
-      throughEntryId,
-      conversationOnly,
-      mode,
-    ) =>
-      ChatProjection.getThreadHistoryPage(
-        sql,
-        { threadId, cursor, throughEntryId, conversationOnly, mode },
-        {
-          inheritedRunFork,
-          getForkSourceRunIds,
-          controlReadError,
-          readClassic: readClassicThreadHistoryPage,
-        },
-      );
 
     /** Page from the requested end. Positions count all visible items, even in the messages view. */
     const readLocalTimelinePage = Effect.fn("ProjectionStore.readLocalTimelinePage")(function* (
@@ -11809,10 +11748,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       sql
         .withTransaction(
           Effect.gen(function* () {
-            const chatPage = yield* ChatProjection.tryTimelinePage(sql, threadId, options, () =>
-              readSnapshotTimelineIndex(threadId, false).pipe(Effect.map((index) => index.visible)),
-            );
-            if (chatPage !== null) return chatPage;
             const sessionViewPage = yield* SessionViewTimeline.tryTimelinePage(
               sql,
               threadId,
@@ -11850,7 +11785,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           FROM orchestration_v2_projection_turn_items AS item,
             json_each(item.payload_json, '$.attachments') AS attachment
           WHERE item.thread_id IN ${sql.in([...new Set(index.visible.map((row) => row.sourceThreadId))])}
-            AND ${ChatProjection.attachmentOwnerSql(sql, index.records.thread, "item")}
+            AND item.type = 'user_message'
             AND json_extract(attachment.value, '$.id') = ${options.attachmentId}`).map(
                         (row) => `${row.thread_id}:${row.turn_item_id}`,
                       ),
@@ -12080,18 +12015,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       `).map((row) => ThreadId.make(row.thread_id))[0] ??
                       threadId,
                   };
-            const chatWalk = yield* ChatProjection.selectChatSnapshotWindow(
-              sql,
-              threadId,
-              {
-                rowLimit: options.rowLimit,
-                ...(options.anchorItemId === undefined
-                  ? {}
-                  : { anchorItemId: options.anchorItemId }),
-              },
-              inheritedRunFork,
-              getForkSourceRunIds,
-            );
             const projection = yield* readProjection(threadId, new Set(), {
               rowLimit: options.rowLimit,
               userTurnLimit: options.userTurnLimit,
@@ -12101,7 +12024,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ? { anchorItemId: historyAnchor.itemId }
                 : {}),
               ...(historyAnchor === undefined ? {} : { historyAnchor }),
-              ...(chatWalk === null ? {} : { chatWalk }),
             });
             if (projection.thread.deletedAt !== null)
               return yield* new ProjectionStoreThreadNotFoundError({ threadId });
@@ -12122,12 +12044,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE request.thread_id = ${threadId} AND request.status = 'pending'
                   AND item.thread_id = ${threadId}
               `,
-            )).filter(
-              (item) =>
-                !retainedIds.has(item.id) &&
-                (chatWalk === null ||
-                  ChatProjection.isChatVisibleTurnItem(item, { forLive: false })),
-            );
+            )).filter((item) => !retainedIds.has(item.id));
             const windowProjection =
               pendingCards.length === 0
                 ? projection
@@ -12149,7 +12066,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
               snapshotSequence: rows[0]?.snapshot_sequence ?? 0,
               projection: windowProjection,
-              ...(chatWalk === null ? {} : { chatHistory: { next: chatWalk.next } }),
               ...(detachedPrompt === undefined ? {} : { detachedPrompt }),
             };
           }),

@@ -568,8 +568,6 @@ export function isAllowedOnSealedThread(
     case "feedback_request.record":
     case "handoff_request.record":
     case "link_request.record":
-    case "chat.reply.publish":
-    case "chat.reply.edit":
     case "thread.voice-transcript.apply":
     case "thread.voice-transcript.retry":
       return false;

@@ -70,7 +70,7 @@ import {
   projectTurnItemForDetail,
   threadStreamEventItem,
 } from "../orchestration-v2/WireProjection.ts";
-import * as ChatGuestShare from "../fork/chatMode/ChatGuestShare.ts";
+import * as SilentGuestShare from "../fork/threadSend/silentGuestShare.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -643,11 +643,10 @@ const make = Effect.gen(function* () {
       .streamStoredEventsFrom({
         threadId: thread.id,
         afterSequence: snapshot.snapshotSequence,
-        ...ChatGuestShare.liveStreamOptions(snapshot.projection.thread),
+        predicate: SilentGuestShare.isGuestVisibleStoredEvent,
       })
       .pipe(
         Stream.map(threadStreamEventItem),
-        ChatGuestShare.redactLiveStream(snapshot.projection.thread),
         // Ending the source here flushes what the coalescer holds, so `ended` is not held back.
         Stream.takeUntil((item) => endsShare(item.event)),
         coalesceThreadLiveStream,
@@ -669,17 +668,17 @@ const make = Effect.gen(function* () {
     const untilExpiry = Effect.sleep(
       Math.max(0, Date.parse(share.expiresAt) - DateTime.toEpochMillis(yield* DateTime.now)),
     );
-    let bounded = buildBoundedThreadProjection({
-      snapshotSequence: snapshot.snapshotSequence,
-      window: ChatGuestShare.chatWindow(snapshot),
-      projection: projectThreadProjectionForWire({
-        ...snapshot.projection,
-        turnItems: snapshot.projection.turnItems.map(withoutFileText),
-        visibleTurnItems: snapshot.projection.visibleTurnItems.map(rowWithoutFileText),
+    const bounded = SilentGuestShare.filterGuestOpeningSnapshot(
+      buildBoundedThreadProjection({
+        snapshotSequence: snapshot.snapshotSequence,
+        projection: projectThreadProjectionForWire({
+          ...snapshot.projection,
+          turnItems: snapshot.projection.turnItems.map(withoutFileText),
+          visibleTurnItems: snapshot.projection.visibleTurnItems.map(rowWithoutFileText),
+        }),
+        pruneOffWindowMessages,
       }),
-      pruneOffWindowMessages,
-    });
-    bounded = ChatGuestShare.filterOpeningSnapshot(bounded);
+    );
     const openingSnapshot: OrchestrationV2ThreadStreamItem = {
       kind: "snapshot",
       snapshotSequence: snapshot.snapshotSequence,
@@ -792,8 +791,8 @@ const make = Effect.gen(function* () {
   });
 
   const render = Effect.fn("GuestShareService.render")(function* (session: string, itemId: string) {
-    const { thread, item } = yield* threadItem(session, itemId);
-    if (!ChatGuestShare.canRender(thread, item)) return yield* unavailable;
+    const { item } = yield* threadItem(session, itemId);
+    if (item.type !== "dynamic_tool") return yield* unavailable;
     const reference = htmlRenderFromToolItem(item);
     const [attachmentId] = threadHtmlRenderAttachmentIds(item.threadId, [item]);
     const path =
@@ -805,8 +804,8 @@ const make = Effect.gen(function* () {
   });
 
   const item = Effect.fn("GuestShareService.item")(function* (session: string, itemId: string) {
-    const { thread, item } = yield* threadItem(session, itemId);
-    const projected = ChatGuestShare.projectItem(thread, item, {
+    const { item } = yield* threadItem(session, itemId);
+    const projected = SilentGuestShare.projectGuestItem(item, {
       withoutFileText,
       projectTurnItemForDetail,
     });
@@ -824,7 +823,7 @@ const make = Effect.gen(function* () {
     const page = yield* orchestrator
       .getThreadHistoryPage(thread.id, cursor)
       .pipe(Effect.mapError(() => unavailable));
-    const items = ChatGuestShare.filterHistoryItems(page.items);
+    const items = SilentGuestShare.filterGuestHistoryItems(page.items);
     rememberSent(
       share.id,
       items.map((row) => row.item),
@@ -839,7 +838,7 @@ const make = Effect.gen(function* () {
     itemId: string,
   ) {
     const { thread, share, item } = yield* threadItem(session, itemId);
-    if (!ChatGuestShare.canStreamCommandOutput(thread, item)) return yield* unavailable;
+    if (item.type !== "command_execution") return yield* unavailable;
     const afterSequence = yield* orchestrator
       .getThreadEventSequence(thread.id)
       .pipe(Effect.mapError(() => unavailable));
@@ -877,7 +876,7 @@ const make = Effect.gen(function* () {
       fromShare ??
       (yield* orchestrator.getThreadRecords(thread.id, ["messages"]).pipe(
         Effect.map(({ messages }) =>
-          ChatGuestShare.visibleMessages(thread, messages)
+          SilentGuestShare.visibleGuestMessages(messages)
             .flatMap((message) => message.attachments ?? [])
             .find((candidate) => candidate.id === attachmentId),
         ),
@@ -889,7 +888,7 @@ const make = Effect.gen(function* () {
         : yield* orchestrator.getTimelinePage(thread.id, { attachmentId, limit: 1 }).pipe(
             Effect.map(({ items }) =>
               items
-                .flatMap(({ item }) => ChatGuestShare.attachmentsFromTimelineItem(thread, item))
+                .flatMap(({ item }) => SilentGuestShare.guestAttachmentsFromTimelineItem(item))
                 .find((candidate) => candidate.id === attachmentId),
             ),
             Effect.mapError(() => unavailable),

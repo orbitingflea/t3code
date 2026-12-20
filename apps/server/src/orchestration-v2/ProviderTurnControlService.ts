@@ -1,7 +1,6 @@
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import {
-  isChatThread,
   MessageId,
   type ModelSelection,
   type NodeId,
@@ -21,7 +20,6 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { annotateChatUserMessageForProvider } from "../fork/chatMode/ChatReplyReceipt.ts";
 import { makeSteerInterruptGuard } from "../fork/steerInterruptGuard.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
@@ -456,17 +454,13 @@ export const layer: Layer.Layer<
               ...(isLaunchCompletion(storedMessage) ? { requeuedIfUnread: true } : {}),
               message: {
                 messageId: message.id,
-                text: annotateChatUserMessageForProvider({
-                  chatThread: isChatThread(loaded.context.thread),
+                text: withMessageSenderNote(
                   message,
-                  text: withMessageSenderNote(
-                    message,
-                    projectComposerContextForProvider({
-                      text: message.text,
-                      records: message.context?.records ?? [],
-                    }),
-                  ),
-                }),
+                  projectComposerContextForProvider({
+                    text: message.text,
+                    records: message.context?.records ?? [],
+                  }),
+                ),
                 attachments: message.attachments,
                 createdBy: message.createdBy,
                 creationSource: message.creationSource,

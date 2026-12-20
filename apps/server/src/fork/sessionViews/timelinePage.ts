@@ -1,9 +1,9 @@
 import {
-  isChatThread,
   isDelegatedAppThread,
   isDelegatedTaskMessageId,
   isSilentTriggerMessageId,
   idleCompactionOf,
+  type MessageId,
   OrchestrationV2AppThreadJson,
   OrchestrationV2ConversationMessageJson,
   type OrchestrationV2ConversationMessage,
@@ -23,10 +23,16 @@ import type {
   ProjectionTimelinePageOptions,
 } from "../../orchestration-v2/ProjectionStore.ts";
 import { DEFERRED_WORK_ITEM_TYPES } from "../../orchestration-v2/threadHistoryPaging.ts";
-import { isHiddenInternalUserRecord } from "../chatMode/ChatFilter.ts";
-import type { ChatTimelineIndexRow } from "../chatMode/ChatHistory.ts";
+import { isHiddenInternalUserRecord } from "./internalUserRecord.ts";
 
-export interface SessionTimelineIndexRow extends ChatTimelineIndexRow {
+export interface SessionTimelineIndexRow {
+  readonly sourceThreadId: ThreadId;
+  readonly sourceItemId: TurnItemId;
+  readonly visibility: OrchestrationV2ProjectedTurnItem["visibility"];
+  readonly item: {
+    readonly type: OrchestrationV2TurnItem["type"];
+    readonly messageId?: MessageId | undefined;
+  };
   readonly synthetic?: OrchestrationV2TurnItem | undefined;
 }
 
@@ -647,8 +653,6 @@ export const tryTimelinePage = Effect.fn("SessionViews.tryTimelinePage")(functio
         : earlier.length > 0 || inRange.length > selected.length;
     return { items, totalItems: visibleRows.length, hasMore, hasEarlier };
   }
-
-  if (isChatThread(thread)) return null;
 
   const isSubagent = isDelegatedAppThread(thread);
   const initialOpenerItemId = isSubagent
