@@ -52,6 +52,7 @@ import {
 import {
   buildThreadShowViewOutput,
   printThreadShowViewText,
+  threadShowForkFlagError,
   threadShowForkFlags,
   usesSessionViewMode,
 } from "../fork/sessionViews/threadShowCli.ts";
@@ -1379,10 +1380,14 @@ const threadShowCommand = Command.make("show", {
       if (itemId === "") {
         return yield* new ThreadUsageError({ detail: "--item-id must be non-empty." });
       }
-      if (itemId !== undefined && (flags.all || Option.isSome(flags.afterPosition))) {
-        return yield* new ThreadUsageError({
-          detail: "--item-id cannot be combined with --all or --after-position.",
-        });
+      const flagError = threadShowForkFlagError({
+        all: flags.all,
+        afterPosition: flags.afterPosition,
+        limit: flags.limit,
+        itemId,
+      });
+      if (flagError !== null) {
+        return yield* new ThreadUsageError({ detail: flagError });
       }
       yield* withThreadTools(
         flags,
@@ -1393,6 +1398,7 @@ const threadShowCommand = Command.make("show", {
               view: flags.view,
               all: flags.all,
               afterPosition: flags.afterPosition,
+              limit: flags.limit,
               itemId,
               environment: flags.environment,
               messagesLimit: flags.messages,
