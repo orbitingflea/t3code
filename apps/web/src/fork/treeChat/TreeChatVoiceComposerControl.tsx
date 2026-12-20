@@ -6,13 +6,7 @@ import {
   type TreeChatVoiceAttachment,
 } from "@t3tools/contracts";
 import { SendHorizontal } from "lucide-react";
-import {
-  type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
-  type RefObject,
-  useEffect,
-  useRef,
-} from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 
 import {
   ComposerDictationLevel,
@@ -22,6 +16,7 @@ import { VoiceInputSetup } from "../../components/chat/VoiceInputSetup";
 import { recordingFile } from "../../components/files/voiceWaveform";
 import { Button } from "../../components/ui/button";
 import type { ComposerFileAttachment } from "../../composerDraftStore";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   awaitAttachmentUploads,
   getUploadedAttachments,
@@ -206,22 +201,6 @@ function TreeChatVoiceComposerFields({
 }: TreeChatComposerFieldsProps & {
   readonly voice: TreeChatComposerVoiceConfig;
 }) {
-  const latest = useRef({
-    draft: rest.draft,
-    onDraftChange: rest.onDraftChange,
-    environmentId: voice.threadRef.environmentId,
-    onSubmitVoice: voice.onSubmitVoice,
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed composer callbacks to the asynchronous speech controller
-  useEffect(() => {
-    latest.current = {
-      draft: rest.draft,
-      onDraftChange: rest.onDraftChange,
-      environmentId: voice.threadRef.environmentId,
-      onSubmitVoice: voice.onSubmitVoice,
-    };
-  });
-
   const threadShell = useQuietThreadShell(voice.threadRef);
   const providers = useAtomValue(
     serverEnvironment.providersValueAtom(voice.threadRef.environmentId),
@@ -241,23 +220,20 @@ function TreeChatVoiceComposerFields({
     ) === true;
   const disabled = rest.submitting;
 
-  const speech = useEnvironmentSpeechInput({
-    environmentId: voice.threadRef.environmentId,
-    acceptsAudio,
-    ownerKey: voice.ownerKey,
-    disabled,
-    offerSetup: false,
-    readsActivity: false,
-    readDraft: () => {
-      const field = textareaRef.current;
-      const cursor = field?.selectionStart ?? latest.current.draft.length;
-      return {
-        text: field?.value ?? latest.current.draft,
-        selection: { start: cursor, end: field?.selectionEnd ?? cursor },
-      };
-    },
-    commitDraft: (text, selection) => {
-      latest.current.onDraftChange(text);
+  const submitVoice = useStableCallback((attachment: TreeChatVoiceAttachment) =>
+    voice.onSubmitVoice(attachment),
+  );
+  const readDraft = useStableCallback(() => {
+    const field = textareaRef.current;
+    const cursor = field?.selectionStart ?? rest.draft.length;
+    return {
+      text: field?.value ?? rest.draft,
+      selection: { start: cursor, end: field?.selectionEnd ?? cursor },
+    };
+  });
+  const commitDraft = useStableCallback(
+    (text: string, selection: { readonly start: number; readonly end: number }) => {
+      rest.onDraftChange(text);
       window.requestAnimationFrame(() => {
         const field = textareaRef.current;
         if (!field || !field.isConnected) return;
@@ -265,11 +241,23 @@ function TreeChatVoiceComposerFields({
         field.setSelectionRange(selection.start, selection.end);
       });
     },
-    attachAudio: async (wav, signal) => {
-      await submitTreeVoiceRecording(latest.current.environmentId, wav, signal, (attachment) =>
-        latest.current.onSubmitVoice(attachment),
-      );
+  );
+  const attachAudio = useStableCallback(
+    async (wav: Uint8Array<ArrayBuffer>, signal: AbortSignal) => {
+      await submitTreeVoiceRecording(voice.threadRef.environmentId, wav, signal, submitVoice);
     },
+  );
+
+  const speech = useEnvironmentSpeechInput({
+    environmentId: voice.threadRef.environmentId,
+    acceptsAudio,
+    ownerKey: voice.ownerKey,
+    disabled,
+    offerSetup: false,
+    readsActivity: false,
+    readDraft,
+    commitDraft,
+    attachAudio,
   });
 
   const phase = speech.state.phase;
