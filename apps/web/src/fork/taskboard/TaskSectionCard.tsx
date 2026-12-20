@@ -13,23 +13,14 @@ import {
   taskIdentityKey,
   type AnytaskSectionGroup,
 } from "./anytaskState";
-import {
-  PROJECT_COLOR_VAR_CLASS,
-  projectColorStyle,
-  type ProjectColorSlot,
-  type ResolvedProjectColors,
-} from "./taskboardColors";
 import { isTaskUnread, type TaskboardSeenState } from "./taskboardUnread";
-import { ProjectDot, TaskDetailTray, taskOverview } from "./TaskDetailTray";
+import { TaskDetailTray, taskOverview } from "./TaskDetailTray";
 
 /** Matches the tray's close transition so the closed tray leaves the DOM once it has collapsed. */
 const TRAY_CLOSE_MS = 160;
 
-function TaskHoverPreview(props: {
-  readonly task: AnytaskSummary;
-  readonly projectColors: ResolvedProjectColors;
-}) {
-  const { task, projectColors } = props;
+function TaskHoverPreview(props: { readonly task: AnytaskSummary }) {
+  const { task } = props;
   const age = formatRelativeAge(task.updatedAt);
   const showAsk = task.state === "blocked" && Boolean(task.ask);
   const overview = taskOverview(task);
@@ -51,10 +42,7 @@ function TaskHoverPreview(props: {
       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs text-muted-foreground">
         <span className="font-mono">{task.id}</span>
         {task.projects.map((project) => (
-          <span key={project} className="flex items-center gap-1">
-            <ProjectDot projectColors={projectColors} project={project} />
-            {project}
-          </span>
+          <span key={project}>{project}</span>
         ))}
         {age ? <span>{age}</span> : null}
       </div>
@@ -62,28 +50,13 @@ function TaskHoverPreview(props: {
   );
 }
 
-function pillClassName(slot: ProjectColorSlot | undefined, selected: boolean, done: boolean) {
-  const base =
-    "relative inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-full border px-2.5 py-0.75 text-left text-xs leading-snug transition-[background-color,border-color,box-shadow] duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:ring-inset motion-reduce:transition-none";
-  if (slot === null || slot === undefined) {
-    return cn(
-      base,
-      selected
-        ? "border-foreground/40 bg-accent font-medium text-foreground"
-        : "border-border bg-muted/40 hover:border-foreground/20 hover:bg-accent",
-      !selected && (done ? "text-muted-foreground" : "text-foreground"),
-    );
-  }
-  // Tints mix the project hue into theme tokens, so a theme switch recolors pills at once.
+function pillClassName(selected: boolean, done: boolean) {
   return cn(
-    base,
-    PROJECT_COLOR_VAR_CLASS,
-    "border-(--tb-pill-border) bg-(--tb-pill-bg)",
+    "relative inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-full border px-2.5 py-0.75 text-left text-xs leading-snug transition-[background-color,border-color,box-shadow] duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:ring-inset motion-reduce:transition-none",
     selected
-      ? "font-medium text-foreground ring-1 ring-(--tb-pill-ring) [--tb-pill-bg:color-mix(in_srgb,var(--tb-proj)_22%,var(--card))] [--tb-pill-border:var(--tb-proj)] [--tb-pill-ring:color-mix(in_srgb,var(--tb-proj)_45%,transparent)]"
-      : done
-        ? "text-muted-foreground [--tb-pill-bg:color-mix(in_srgb,var(--tb-proj)_5%,transparent)] [--tb-pill-border:color-mix(in_srgb,var(--tb-proj)_18%,var(--border))] hover:[--tb-pill-bg:color-mix(in_srgb,var(--tb-proj)_12%,var(--card))]"
-        : "text-foreground [--tb-pill-bg:color-mix(in_srgb,var(--tb-proj)_11%,var(--card))] [--tb-pill-border:color-mix(in_srgb,var(--tb-proj)_28%,var(--border))] hover:[--tb-pill-bg:color-mix(in_srgb,var(--tb-proj)_18%,var(--card))] hover:[--tb-pill-border:color-mix(in_srgb,var(--tb-proj)_45%,var(--border))]",
+      ? "border-foreground/40 bg-accent font-medium text-foreground"
+      : "border-border bg-muted/40 hover:border-foreground/20 hover:bg-accent",
+    !selected && (done ? "text-muted-foreground" : "text-foreground"),
   );
 }
 
@@ -91,13 +64,10 @@ function TaskPill(props: {
   readonly task: AnytaskSummary;
   readonly selected: boolean;
   readonly unread: boolean;
-  readonly tooltipDisabled: boolean;
-  readonly projectColors: ResolvedProjectColors;
   readonly onToggle: () => void;
 }) {
-  const { task, selected, unread, tooltipDisabled, projectColors, onToggle } = props;
+  const { task, selected, unread, onToggle } = props;
   const tooltipActionsRef = useRef<TooltipPrimitive.Root.Actions | null>(null);
-  const slot = task.projects[0] === undefined ? null : projectColors.get(task.projects[0]);
 
   const pill = (
     <button
@@ -108,8 +78,7 @@ function TaskPill(props: {
       aria-expanded={selected}
       onClick={onToggle}
       onContextMenu={() => tooltipActionsRef.current?.close()}
-      style={projectColorStyle(slot)}
-      className={pillClassName(slot, selected, task.state === "done")}
+      className={pillClassName(selected, task.state === "done")}
     >
       <span
         className={cn(
@@ -133,11 +102,11 @@ function TaskPill(props: {
   );
 
   return (
-    <Tooltip disabled={tooltipDisabled} actionsRef={tooltipActionsRef}>
+    <Tooltip disabled={selected} actionsRef={tooltipActionsRef}>
       <TooltipTrigger render={pill} />
-      {tooltipDisabled ? null : (
+      {selected ? null : (
         <TooltipPopup side="left" align="start" sideOffset={8}>
-          <TaskHoverPreview task={task} projectColors={projectColors} />
+          <TaskHoverPreview task={task} />
         </TooltipPopup>
       )}
     </Tooltip>
@@ -191,14 +160,10 @@ export function TaskSectionCard(props: {
   readonly expandedTaskKey: string | null;
   readonly animateOpenTaskKey: string | null;
   readonly seen: TaskboardSeenState;
-  readonly projectColors: ResolvedProjectColors;
-  readonly tooltipsSuppressed: boolean;
-  readonly selectedProject: string | null;
   readonly threadRef: ScopedThreadRef;
   readonly onToggleSection: () => void;
   readonly onToggleTask: (task: AnytaskSummary) => void;
   readonly onCloseTask: () => void;
-  readonly onSelectProject: (project: string | null) => void;
 }) {
   const {
     group,
@@ -207,14 +172,10 @@ export function TaskSectionCard(props: {
     expandedTaskKey,
     animateOpenTaskKey,
     seen,
-    projectColors,
-    tooltipsSuppressed,
-    selectedProject,
     threadRef,
     onToggleSection,
     onToggleTask,
     onCloseTask,
-    onSelectProject,
   } = props;
   const [wall, setWall] = useState<HTMLDivElement | null>(null);
 
@@ -247,10 +208,9 @@ export function TaskSectionCard(props: {
   if (group.items.length === 0) return null;
 
   const blocked = group.state === "blocked";
-  const totalSuffix = group.totalCountAtLeast ? "+" : "";
   const countLabel =
-    group.state === "done" && (group.totalCount > group.items.length || group.totalCountAtLeast)
-      ? `${group.items.length} / ${group.totalCount}${totalSuffix}`
+    group.state === "done" && group.totalCount > group.items.length
+      ? `${group.items.length} / ${group.totalCount}`
       : String(group.totalCount);
   const latestAge = formatRelativeAge(group.items[0]!.updatedAt);
   const hasUnread = group.items.some((task) => isTaskUnread(seen, task));
@@ -266,8 +226,6 @@ export function TaskSectionCard(props: {
         task={task}
         selected={taskKey === selectedTaskKey}
         unread={isTaskUnread(seen, task)}
-        tooltipDisabled={taskKey === selectedTaskKey || tooltipsSuppressed}
-        projectColors={projectColors}
         onToggle={() => onToggleTask(task)}
       />,
     );
@@ -281,10 +239,7 @@ export function TaskSectionCard(props: {
           animateOpen={animateOpenTaskKey === trayKey}
           visible={visible && open}
           blocked={blocked}
-          selectedProject={selectedProject}
-          projectColors={projectColors}
           threadRef={threadRef}
-          onSelectProject={onSelectProject}
           onClose={onCloseTask}
         />,
       );

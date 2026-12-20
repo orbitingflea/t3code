@@ -37,14 +37,12 @@ export function taskIdentityKey(task: Pick<AnytaskSummary, "id" | "createdAt">):
 }
 
 interface TaskboardUiState {
-  readonly selectedProjectByEnv: Readonly<Record<string, string | null>>;
   /** At most one open task per environment, keyed by `taskIdentityKey`. */
   readonly expandedTaskKeyByEnv: Readonly<Record<string, string | null>>;
   readonly detailsExpandedTaskKeysByEnv: Readonly<Record<string, Readonly<Record<string, true>>>>;
   readonly sectionOpenByEnv: Readonly<
     Record<string, Readonly<Partial<Record<AnytaskState, boolean>>>>
   >;
-  readonly setSelectedProject: (environmentId: EnvironmentId, project: string | null) => void;
   /** Opens `taskKey`, or closes it when it is already open. Either way Details starts collapsed. */
   readonly toggleTaskExpanded: (environmentId: EnvironmentId, taskKey: string) => void;
   readonly collapseTask: (environmentId: EnvironmentId) => void;
@@ -56,20 +54,12 @@ const EMPTY_DETAILS: Readonly<Record<string, true>> = {};
 
 /**
  * In-memory UI state scoped by environment so switching right-panel tabs or moving tasks between
- * sections preserves filters, the open task, open Details, and section states per host.
+ * sections preserves the open task, open Details, and section states per host.
  */
 export const useTaskboardUiStore = create<TaskboardUiState>((set) => ({
-  selectedProjectByEnv: {},
   expandedTaskKeyByEnv: {},
   detailsExpandedTaskKeysByEnv: {},
   sectionOpenByEnv: {},
-  setSelectedProject: (environmentId, project) =>
-    set((state) => ({
-      selectedProjectByEnv: {
-        ...state.selectedProjectByEnv,
-        [environmentId]: project,
-      },
-    })),
   toggleTaskExpanded: (environmentId, taskKey) =>
     set((state) => ({
       expandedTaskKeyByEnv: {
@@ -285,80 +275,37 @@ export interface AnytaskSectionGroup {
   readonly label: string;
   readonly items: ReadonlyArray<AnytaskSummary>;
   readonly totalCount: number;
-  readonly totalCountAtLeast: boolean;
-}
-
-interface AnytaskProjectCount {
-  readonly project: string;
-  readonly activeCount: number;
-}
-
-export function collectAnytaskProjects(
-  tasks: ReadonlyArray<AnytaskSummary>,
-  selectedProject: string | null = null,
-): ReadonlyArray<AnytaskProjectCount> {
-  const activeCounts = new Map<string, number>();
-  for (const task of tasks) {
-    const increment = task.state === "done" ? 0 : 1;
-    for (const project of new Set(task.projects)) {
-      activeCounts.set(project, (activeCounts.get(project) ?? 0) + increment);
-    }
-  }
-  if (selectedProject !== null && !activeCounts.has(selectedProject)) {
-    activeCounts.set(selectedProject, 0);
-  }
-  return Array.from(activeCounts, ([project, activeCount]) => ({ project, activeCount })).toSorted(
-    (left, right) =>
-      right.activeCount - left.activeCount || left.project.localeCompare(right.project),
-  );
-}
-
-function filterAnytaskSummaries(
-  tasks: ReadonlyArray<AnytaskSummary>,
-  selectedProject: string | null,
-): ReadonlyArray<AnytaskSummary> {
-  if (selectedProject === null) return tasks;
-  return tasks.filter((task) => task.projects.includes(selectedProject));
 }
 
 export function groupAnytaskSections(
   tasks: ReadonlyArray<AnytaskSummary>,
   totalDoneCount: number | null,
-  selectedProject: string | null,
 ): ReadonlyArray<AnytaskSectionGroup> {
-  const doneInWire = tasks.reduce((count, task) => (task.state === "done" ? count + 1 : count), 0);
-  const doneTruncatedOnWire = totalDoneCount === null || doneInWire < totalDoneCount;
-
-  // Preserve the server's exact timestamp + task-ID ordering across filtering and state grouping.
-  const filtered = filterAnytaskSummaries(tasks, selectedProject);
+  // Preserve the server's exact timestamp + task-ID ordering across state grouping.
   const byState: Record<AnytaskState, Array<AnytaskSummary>> = {
     blocked: [],
     in_progress: [],
     todo: [],
     done: [],
   };
-  for (const task of filtered) {
+  for (const task of tasks) {
     byState[task.state].push(task);
   }
   return ANYTASK_SECTIONS.map((section) => {
     const items = byState[section.state];
     if (section.state === "done") {
       const totalCount =
-        selectedProject === null && totalDoneCount !== null
-          ? Math.max(items.length, totalDoneCount)
-          : items.length;
+        totalDoneCount !== null ? Math.max(items.length, totalDoneCount) : items.length;
       return {
         ...section,
         items: items.slice(0, DONE_DISPLAY_LIMIT),
         totalCount,
-        totalCountAtLeast: selectedProject !== null && doneTruncatedOnWire && items.length > 0,
       };
     }
     return {
       ...section,
       items,
       totalCount: items.length,
-      totalCountAtLeast: false,
     };
   });
 }
