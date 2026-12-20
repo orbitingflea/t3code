@@ -336,6 +336,7 @@ function messageFromHistoryTurnItem(
       ...(item.linkedSender === undefined ? {} : { linkedSender: item.linkedSender }),
       ...(item.idleCompaction === undefined ? {} : { idleCompaction: item.idleCompaction }),
       ...(item.workflowScript === undefined ? {} : { workflowScript: item.workflowScript }),
+      ...(item.voiceTranscripts === undefined ? {} : { voiceTranscripts: item.voiceTranscripts }),
     };
   }
   if (item.type === "assistant_message") {

@@ -825,6 +825,10 @@
     "./fork/previewDomMirror/cssUrls": {
       "types": "./src/fork/previewDomMirror/cssUrls.ts",
       "import": "./src/fork/previewDomMirror/cssUrls.ts"
+    },
+    "./fork/voiceTranscription": {
+      "types": "./src/fork/voiceTranscription.ts",
+      "import": "./src/fork/voiceTranscription.ts"
     }
   },
   "scripts": {

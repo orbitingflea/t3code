@@ -570,6 +570,8 @@ export function isAllowedOnSealedThread(
     case "link_request.record":
     case "chat.reply.publish":
     case "chat.reply.edit":
+    case "thread.voice-transcript.apply":
+    case "thread.voice-transcript.retry":
       return false;
 
     default: {

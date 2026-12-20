@@ -4,6 +4,7 @@ import {
   QUOTA_FORECAST_WS_METHODS,
   ORCHESTRATION_V2_WS_METHODS,
   TREE_CHAT_RPC_AGGREGATES,
+  VOICE_TRANSCRIPTION_RPC_AGGREGATES,
   WS_METHODS,
   type WsRpcGroup,
 } from "@t3tools/contracts";
@@ -301,6 +302,7 @@ const RPC_AGGREGATES = {
   [ANYTASK_WS_METHODS.getBoard]: "anytask",
   [ANYTASK_WS_METHODS.readTask]: "anytask",
   ...TREE_CHAT_RPC_AGGREGATES,
+  ...VOICE_TRANSCRIPTION_RPC_AGGREGATES,
   [HOST_MONITOR_WS_METHODS.getSnapshot]: "hostMonitor",
   [QUOTA_FORECAST_WS_METHODS.getHistory]: "quotaForecast",
   [WS_METHODS.subscribeServerConfig]: "server",

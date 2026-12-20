@@ -1,0 +1,511 @@
+import { NodeServices } from "@effect/platform-node";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { assert, it } from "@effect/vitest";
+import {
+  CommandId,
+  EventId,
+  MessageId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ThreadId,
+  type ChatFileAttachment,
+  type ComposerContextId,
+  type OrchestrationMessageContext,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2DomainEvent,
+} from "@t3tools/contracts";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
+import { renderVoiceMessageText } from "@t3tools/shared/fork/voiceTranscription";
+import { encodeSpeechWav } from "@t3tools/shared/speech";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
+import * as Stream from "effect/Stream";
+
+import { resolveAttachmentPath } from "../../attachmentStore.ts";
+import * as ServerConfig from "../../config.ts";
+import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
+import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
+import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ThreadForkService from "../../orchestration-v2/ThreadForkService.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
+import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
+import * as ChatVoiceTranscriptionService from "./ChatVoiceTranscriptionService.ts";
+
+const instanceId = ProviderInstanceId.make("codex");
+const antigravityInstanceId = ProviderInstanceId.make("antigravity");
+const modelSelection = { instanceId, model: "gpt-5.1-codex" };
+const adapter = {
+  instanceId,
+  driver: ProviderDriverKind.make("codex"),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+  openSession: () => Effect.die("No provider process needed for voice transcription tests"),
+} as ProviderAdapter.ProviderAdapter["Service"];
+
+const wavBytes = encodeSpeechWav(new Float32Array(1_600));
+
+function makeVoiceAttachment(id: string, name = "Voice.wav"): ChatFileAttachment {
+  return {
+    type: "file",
+    id,
+    name,
+    mimeType: "audio/wav",
+    sizeBytes: wavBytes.byteLength,
+  };
+}
+
+function makeVoiceContext(
+  entries: ReadonlyArray<{ readonly contextId: string; readonly attachment: ChatFileAttachment }>,
+): OrchestrationMessageContext {
+  return {
+    version: 1,
+    records: entries.map(({ contextId, attachment }) => ({
+      version: 1,
+      kind: "file",
+      contextId: contextId as ComposerContextId,
+      label: "Voice",
+      attachmentId: attachment.id,
+      name: attachment.name,
+      mimeType: attachment.mimeType,
+      sizeBytes: attachment.sizeBytes,
+    })),
+  };
+}
+
+function makeProviderInstanceRegistryLayer(
+  transcribeVoice: NonNullable<ProviderInstance["transcribeVoice"]>,
+) {
+  const antigravityInstance = {
+    instanceId: antigravityInstanceId,
+    driverKind: ProviderDriverKind.make("antigravity"),
+    enabled: true,
+    transcribeVoice,
+  } as ProviderInstance;
+  return Layer.effect(
+    ProviderInstanceRegistry.ProviderInstanceRegistry,
+    Effect.gen(function* () {
+      const changes = yield* PubSub.unbounded<void>();
+      return ProviderInstanceRegistry.ProviderInstanceRegistry.of({
+        getInstance: (id) =>
+          Effect.succeed(id === antigravityInstanceId ? antigravityInstance : undefined),
+        listInstances: Effect.succeed([antigravityInstance]),
+        listUnavailable: Effect.succeed([]),
+        streamChanges: Stream.fromPubSub(changes),
+        subscribeChanges: PubSub.subscribe(changes),
+      });
+    }),
+  );
+}
+
+function makeBaseLayer(name: string, baseDir: string) {
+  const layerDatabase = SqlitePersistence.layerMemory;
+  const serverConfigLayer = ServerConfig.layerTest(baseDir, baseDir);
+  const harnessLayer = ProviderReplayHarness.layerWithRegistry(
+    { name },
+    ProviderAdapterRegistry.layerFromAdapters([adapter]),
+    { databaseLayer: layerDatabase, runEffectWorker: false },
+  );
+  return Layer.mergeAll(
+    serverConfigLayer,
+    McpProviderSessions.layer,
+    ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
+    ProjectStore.layer.pipe(Layer.provide(layerDatabase)),
+    EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
+    ThreadForkService.layer,
+    harnessLayer,
+  ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerDatabase)));
+}
+
+function makeTestLayer(
+  name: string,
+  baseDir: string,
+  transcribeVoice: NonNullable<ProviderInstance["transcribeVoice"]>,
+) {
+  return ChatVoiceTranscriptionService.layer.pipe(
+    Layer.provideMerge(makeBaseLayer(name, baseDir)),
+    Layer.provide(makeProviderInstanceRegistryLayer(transcribeVoice)),
+  );
+}
+
+const seedProjectAndThread = Effect.fn("voiceTranscriptionTest.seed")(function* (
+  projectId: ProjectId,
+  threadId: ThreadId,
+  workspaceRoot: string,
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const projects = yield* ProjectStore.ProjectStoreV2;
+  const now = DateTime.formatIso(yield* DateTime.now);
+  yield* projects.apply({
+    sequence: 0,
+    eventId: EventId.make(`event:project:${projectId}`),
+    aggregateKind: "project",
+    aggregateId: projectId,
+    occurredAt: now,
+    commandId: null,
+    causationEventId: null,
+    correlationId: null,
+    metadata: {},
+    type: "project.created",
+    payload: {
+      projectId,
+      title: "Voice Test",
+      workspaceRoot,
+      defaultModelSelection: modelSelection,
+      scripts: [],
+      createdAt: now,
+      updatedAt: now,
+    },
+  });
+  yield* orchestrator.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make(`cmd:thread:${threadId}`),
+    threadId,
+    projectId,
+    title: "Voice Thread",
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    createdBy: "user",
+    creationSource: "web",
+  });
+});
+
+const writeVoiceAttachmentFile = Effect.fn("voiceTranscriptionTest.writeAttachment")(function* (
+  attachment: ChatFileAttachment,
+) {
+  const config = yield* ServerConfig.ServerConfig;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const filePath = resolveAttachmentPath({ attachmentsDir: config.attachmentsDir, attachment });
+  assert.isNotNull(filePath);
+  yield* fs.makeDirectory(path.dirname(filePath!), { recursive: true });
+  yield* fs.writeFile(filePath!, wavBytes);
+});
+
+const waitForVoiceMessage = Effect.fn("voiceTranscriptionTest.waitForVoiceMessage")(function* (
+  threadId: ThreadId,
+  messageId: MessageId,
+  ready: (message: OrchestrationV2ConversationMessage) => boolean,
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const waiter = yield* orchestrator.streamDomainEvents.pipe(
+    Stream.filter(
+      (event): event is Extract<OrchestrationV2DomainEvent, { readonly type: "message.updated" }> =>
+        event.type === "message.updated" &&
+        event.threadId === threadId &&
+        event.payload.id === messageId &&
+        ready(event.payload),
+    ),
+    Stream.map((event) => event.payload),
+    Stream.runHead,
+    Effect.forkChild,
+  );
+  yield* Effect.yieldNow;
+
+  const existing = (yield* projections.getThreadRecords(threadId, ["messages"])).messages.find(
+    (candidate) => candidate.id === messageId,
+  );
+  if (existing !== undefined && ready(existing)) {
+    yield* Fiber.interrupt(waiter);
+    return existing;
+  }
+
+  return yield* Fiber.join(waiter).pipe(
+    Effect.flatMap(
+      Option.match({
+        onNone: () => Effect.die("Domain event stream ended before voice transcription updated"),
+        onSome: Effect.succeed,
+      }),
+    ),
+  );
+});
+
+it.effect(
+  "transcribes consecutive chat voice messages sequentially with prior transcript context",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-seq-" });
+      const prompts: Array<string> = [];
+
+      const layer = makeTestLayer("voice-seq", baseDir, ({ prompt }) => {
+        prompts.push(prompt);
+        return Effect.succeed(
+          prompts.length === 1 ? "First voice message" : "Follow-up voice message",
+        );
+      });
+
+      yield* Effect.gen(function* () {
+        const projectId = ProjectId.make("proj-voice-seq");
+        const threadId = ThreadId.make("thread-voice-seq");
+        yield* seedProjectAndThread(projectId, threadId, baseDir);
+
+        const att1 = makeVoiceAttachment("thread-voice-seq-att1", "Voice.wav");
+        const att2 = makeVoiceAttachment("thread-voice-seq-att2", "Voice 2.wav");
+        yield* writeVoiceAttachmentFile(att1);
+        yield* writeVoiceAttachmentFile(att2);
+
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+
+        const msg1Id = MessageId.make("msg-voice-1");
+        const msg2Id = MessageId.make("msg-voice-2");
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:voice-1"),
+          threadId,
+          messageId: msg1Id,
+          text: "[Voice](t3-context://v1/file/file_v1)",
+          attachments: [att1],
+          context: makeVoiceContext([{ contextId: "file_v1", attachment: att1 }]),
+          dispatchMode: { type: "queue_after_active" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:voice-2"),
+          threadId,
+          messageId: msg2Id,
+          text: "Context: [Voice](t3-context://v1/file/file_v2)",
+          attachments: [att2],
+          context: makeVoiceContext([{ contextId: "file_v2", attachment: att2 }]),
+          dispatchMode: { type: "queue_after_active" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        yield* waitForVoiceMessage(
+          threadId,
+          msg2Id,
+          (message) => message.voiceTranscripts?.[att2.id]?.status === "completed",
+        );
+
+        assert.lengthOf(prompts, 2);
+        assert.notInclude(prompts[0]!, "First voice message");
+        assert.include(prompts[1]!, "User: First voice message");
+
+        const after = yield* projections.getThreadRecords(threadId, ["messages", "turnItems"]);
+        const firstMsg = after.messages.find((m) => m.id === msg1Id)!;
+        const secondMsg = after.messages.find((m) => m.id === msg2Id)!;
+        assert.strictEqual(firstMsg.text, "[Voice](t3-context://v1/file/file_v1)");
+        assert.strictEqual(firstMsg.voiceTranscripts?.[att1.id]?.status, "completed");
+        assert.strictEqual(firstMsg.voiceTranscripts?.[att1.id]?.transcript, "First voice message");
+        assert.strictEqual(
+          renderVoiceMessageText({
+            text: secondMsg.text,
+            attachments: secondMsg.attachments,
+            context: secondMsg.context,
+            voiceTranscripts: secondMsg.voiceTranscripts,
+            mode: "display",
+          }),
+          "Context: Follow-up voice message",
+        );
+
+        const firstTurnItem = after.turnItems.find(
+          (item) => item.type === "user_message" && item.messageId === msg1Id,
+        );
+        assert.isDefined(firstTurnItem);
+        assert.strictEqual(firstTurnItem!.status, "completed");
+        assert.strictEqual(
+          firstTurnItem!.type === "user_message"
+            ? firstTurnItem!.voiceTranscripts?.[att1.id]?.transcript
+            : "",
+          "First voice message",
+        );
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "marks failed transcriptions, supports retry, and preserves completed transcripts on queued edits",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-retry-" });
+      let attempt = 0;
+
+      const layer = makeTestLayer("voice-retry", baseDir, () => {
+        attempt += 1;
+        if (attempt === 1) {
+          return Effect.fail(
+            new ProviderDriverError({
+              driver: ProviderDriverKind.make("antigravity"),
+              instanceId: antigravityInstanceId,
+              detail: "Temporary provider failure",
+            }),
+          );
+        }
+        return Effect.succeed("Recovered transcript");
+      });
+
+      yield* Effect.gen(function* () {
+        const projectId = ProjectId.make("proj-voice-retry");
+        const threadId = ThreadId.make("thread-voice-retry");
+        yield* seedProjectAndThread(projectId, threadId, baseDir);
+
+        const att1 = makeVoiceAttachment("thread-voice-retry-att1", "Voice.wav");
+        const att2 = makeVoiceAttachment("thread-voice-retry-att2", "Voice 2.wav");
+        yield* writeVoiceAttachmentFile(att1);
+        yield* writeVoiceAttachmentFile(att2);
+
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const service = yield* ChatVoiceTranscriptionService.ChatVoiceTranscriptionService;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+
+        const msg1Id = MessageId.make("msg-voice-fail");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:voice-fail"),
+          threadId,
+          messageId: msg1Id,
+          text: "[Voice](t3-context://v1/file/file_fail)",
+          attachments: [att1],
+          context: makeVoiceContext([{ contextId: "file_fail", attachment: att1 }]),
+          dispatchMode: { type: "queue_after_active" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        const failedMsg = yield* waitForVoiceMessage(
+          threadId,
+          msg1Id,
+          (message) => message.voiceTranscripts?.[att1.id]?.status === "failed",
+        );
+        assert.strictEqual(failedMsg.voiceTranscripts?.[att1.id]?.status, "failed");
+
+        const retryRes = yield* service.retryMessage({ threadId, messageId: msg1Id });
+        assert.isTrue(retryRes.retried);
+
+        const recoveredMsg = yield* waitForVoiceMessage(
+          threadId,
+          msg1Id,
+          (message) => message.voiceTranscripts?.[att1.id]?.status === "completed",
+        );
+        assert.strictEqual(
+          recoveredMsg.voiceTranscripts?.[att1.id]?.transcript,
+          "Recovered transcript",
+        );
+
+        const noopRetry = yield* service.retryMessage({ threadId, messageId: msg1Id });
+        assert.isFalse(noopRetry.retried);
+
+        const msg2Id = MessageId.make("msg-voice-queued");
+        const queuedCtx = makeVoiceContext([{ contextId: "file_q2", attachment: att2 }]);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:voice-q2"),
+          threadId,
+          messageId: msg2Id,
+          text: "Draft: [Voice](t3-context://v1/file/file_q2)",
+          attachments: [att2],
+          context: queuedCtx,
+          dispatchMode: { type: "queue_after_active" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        const queuedMsgBefore = yield* waitForVoiceMessage(
+          threadId,
+          msg2Id,
+          (message) => message.voiceTranscripts?.[att2.id]?.status === "completed",
+        );
+        const beforeEdit = yield* projections.getThreadRecords(threadId, ["runs"]);
+        const queuedRun = beforeEdit.runs.find((r) => r.userMessageId === msg2Id)!;
+
+        yield* orchestrator.dispatch({
+          type: "queued-run.edit",
+          commandId: CommandId.make("cmd:voice-q2-edit"),
+          threadId,
+          runId: queuedRun.id,
+          text: "Edited: [Voice](t3-context://v1/file/file_q2)!",
+          attachments: [att2],
+          context: queuedCtx,
+        });
+
+        const afterEdit = yield* projections.getThreadRecords(threadId, ["messages"]);
+        const editedMsg = afterEdit.messages.find((m) => m.id === msg2Id)!;
+        assert.strictEqual(editedMsg.text, "Edited: [Voice](t3-context://v1/file/file_q2)!");
+        assert.strictEqual(
+          editedMsg.voiceTranscripts?.[att2.id]?.transcript,
+          "Recovered transcript",
+        );
+        assert.isAtLeast(
+          DateTime.toEpochMillis(editedMsg.updatedAt),
+          DateTime.toEpochMillis(queuedMsgBefore.updatedAt),
+        );
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("recovers pending chat voice messages on startup scan", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-recover-" });
+    const baseLayer = makeBaseLayer("voice-recover", baseDir);
+
+    yield* Effect.gen(function* () {
+      const projectId = ProjectId.make("proj-voice-recover");
+      const threadId = ThreadId.make("thread-voice-recover");
+      yield* seedProjectAndThread(projectId, threadId, baseDir);
+
+      const att = makeVoiceAttachment("thread-voice-recover-att1", "Voice.wav");
+      yield* writeVoiceAttachmentFile(att);
+
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const msgId = MessageId.make("msg-voice-recover-1");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("cmd:voice-recover-1"),
+        threadId,
+        messageId: msgId,
+        text: "[Voice](t3-context://v1/file/file_rec)",
+        attachments: [att],
+        context: makeVoiceContext([{ contextId: "file_rec", attachment: att }]),
+        dispatchMode: { type: "queue_after_active" },
+        modelSelection,
+        createdBy: "user",
+        creationSource: "web",
+      });
+
+      const msg = yield* waitForVoiceMessage(
+        threadId,
+        msgId,
+        (message) => message.voiceTranscripts?.[att.id]?.status === "completed",
+      ).pipe(
+        Effect.provide(
+          ChatVoiceTranscriptionService.layer.pipe(
+            Layer.provide(
+              makeProviderInstanceRegistryLayer(() => Effect.succeed("Recovered after restart")),
+            ),
+          ),
+        ),
+      );
+
+      assert.strictEqual(msg.voiceTranscripts?.[att.id]?.status, "completed");
+      assert.strictEqual(msg.voiceTranscripts?.[att.id]?.transcript, "Recovered after restart");
+    }).pipe(Effect.provide(baseLayer));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
