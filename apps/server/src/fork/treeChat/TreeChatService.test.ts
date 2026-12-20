@@ -76,6 +76,13 @@ function makeTestLayer(options?: {
       } as unknown as Effect.Success<
         ReturnType<ThreadManagementService.ThreadManagementService["Service"]["getThreadRecords"]>
       >),
+    dispatchToThread: (input) => {
+      sends.push({ input });
+      return Effect.succeed({
+        dispatch: { sequence: 1, storedEvents: [] },
+        mode: input.mode,
+      });
+    },
     sendToThread: (input) => {
       sends.push({ input });
       return Effect.succeed({
@@ -814,6 +821,10 @@ it.effect(
         } as unknown as Effect.Success<
           ReturnType<ThreadManagementService.ThreadManagementService["Service"]["getThreadRecords"]>
         >),
+      dispatchToThread: (input) => {
+        sends.push({ input });
+        return Effect.die("reactions must never wake the agent via dispatchToThread");
+      },
       sendToThread: (input) => {
         sends.push({ input });
         return Effect.die("reactions must never wake the agent via sendToThread");

@@ -104,6 +104,11 @@ function makeToolkitLayer(enabled: boolean) {
       } as unknown as Effect.Success<
         ReturnType<ThreadManagementService.ThreadManagementService["Service"]["getThreadRecords"]>
       >),
+    dispatchToThread: (input) =>
+      Effect.succeed({
+        dispatch: { sequence: 1, storedEvents: [] },
+        mode: input.mode,
+      }),
     sendToThread: () =>
       Effect.succeed({
         dispatch: { sequence: 1, storedEvents: [] },
