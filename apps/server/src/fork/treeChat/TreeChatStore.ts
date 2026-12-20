@@ -462,6 +462,44 @@ export const getTreeChatNodesByIds = Effect.fn("TreeChatStore.getNodesByIds")(fu
   return yield* hydrateNodeRows(sql, threadId, rows);
 });
 
+const selectNodeByClientRequestId = Effect.fn("TreeChatStore.selectNodeByClientRequestId")(
+  function* (sql: SqlClient.SqlClient, threadId: ThreadId, clientRequestId: string) {
+    const existingRows = yield* sql<TreeChatNodeRow>`
+      SELECT id, thread_id, parents_json, role, text, quote, source_run_id, edited_from_id, created_at, seq, updated_seq, done_override, consolidated_from_json, consolidated_by_id, voice_attachment_json
+      FROM fork_tree_chat_nodes
+      WHERE thread_id = ${threadId}
+        AND client_request_id = ${clientRequestId}
+      LIMIT 1
+    `;
+    const existing = existingRows[0];
+    if (existing === undefined) return null;
+    const [latestSeq, [node]] = yield* Effect.all([
+      getTreeChatLatestSeq(sql, threadId),
+      hydrateNodeRows(sql, threadId, [existing]),
+    ]);
+    return {
+      node: node!,
+      latestSeq,
+    };
+  },
+);
+
+export const findTreeChatNodeByClientRequestId = Effect.fn(
+  "TreeChatStore.findNodeByClientRequestId",
+)(function* (
+  sql: SqlClient.SqlClient,
+  threadId: ThreadId,
+  clientRequestId: string,
+): Effect.fn.Return<
+  { readonly node: TreeChatNode; readonly latestSeq: number } | null,
+  TreeChatError
+> {
+  return yield* mapStoreError(
+    "look up Tree Chat card by clientRequestId",
+    selectNodeByClientRequestId(sql, threadId, clientRequestId),
+  );
+});
+
 export const insertTreeChatNode = Effect.fn("TreeChatStore.insertNode")(function* (
   sql: SqlClient.SqlClient,
   input: InsertTreeChatNodeInput,
@@ -472,22 +510,14 @@ export const insertTreeChatNode = Effect.fn("TreeChatStore.insertNode")(function
     sql.withTransaction(
       Effect.gen(function* () {
         if (input.clientRequestId !== null) {
-          const existingRows = yield* sql<TreeChatNodeRow>`
-            SELECT id, thread_id, parents_json, role, text, quote, source_run_id, edited_from_id, created_at, seq, updated_seq, done_override, consolidated_from_json, consolidated_by_id, voice_attachment_json
-            FROM fork_tree_chat_nodes
-            WHERE thread_id = ${input.threadId}
-              AND client_request_id = ${input.clientRequestId}
-            LIMIT 1
-          `;
-          const existing = existingRows[0];
-          if (existing !== undefined) {
-            const [latestSeq, [node]] = yield* Effect.all([
-              getTreeChatLatestSeq(sql, input.threadId),
-              hydrateNodeRows(sql, input.threadId, [existing]),
-            ]);
+          const existing = yield* selectNodeByClientRequestId(
+            sql,
+            input.threadId,
+            input.clientRequestId,
+          );
+          if (existing !== null) {
             return {
-              node: node!,
-              latestSeq,
+              ...existing,
               created: false,
             };
           }
@@ -1120,19 +1150,15 @@ export const consolidateTreeChatSubtree = Effect.fn("TreeChatStore.consolidateSu
     sql.withTransaction(
       Effect.gen(function* () {
         if (input.clientRequestId !== null) {
-          const existing = (yield* sql<TreeChatNodeRow>`
-            SELECT id, thread_id, parents_json, role, text, quote, source_run_id, edited_from_id, created_at, seq, updated_seq, done_override, consolidated_from_json, consolidated_by_id, voice_attachment_json
-            FROM fork_tree_chat_nodes WHERE thread_id = ${input.threadId} AND client_request_id = ${input.clientRequestId} LIMIT 1
-          `)[0];
-          if (existing) {
-            const [latestSeq, [node]] = yield* Effect.all([
-              getTreeChatLatestSeq(sql, input.threadId),
-              hydrateNodeRows(sql, input.threadId, [existing]),
-            ]);
+          const existing = yield* selectNodeByClientRequestId(
+            sql,
+            input.threadId,
+            input.clientRequestId,
+          );
+          if (existing !== null) {
             return {
-              node: node!,
-              hiddenIds: node!.consolidatedFromIds ?? [],
-              latestSeq,
+              ...existing,
+              hiddenIds: existing.node.consolidatedFromIds ?? [],
               created: false,
             };
           }

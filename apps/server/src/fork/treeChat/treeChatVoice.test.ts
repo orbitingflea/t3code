@@ -24,6 +24,7 @@ import {
 } from "@t3tools/shared/fork/voiceTranscription";
 import { encodeSpeechWav } from "@t3tools/shared/speech";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -99,7 +100,13 @@ function makeProviderInstanceRegistryLayer(
   );
 }
 
-function makeBaseLayer(name: string, baseDir: string) {
+function makeBaseLayer(
+  name: string,
+  baseDir: string,
+  wrapThreadManagement?: (
+    real: ThreadManagementService.ThreadManagementServiceShape,
+  ) => ThreadManagementService.ThreadManagementServiceShape,
+) {
   const layerDatabase = SqlitePersistence.layerMemory;
   const serverConfigLayer = ServerConfig.layerTest(baseDir, baseDir);
   const harnessLayer = ProviderReplayHarness.layerWithRegistry(
@@ -119,7 +126,16 @@ function makeBaseLayer(name: string, baseDir: string) {
     ThreadForkService.layer,
     harnessLayer,
   ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerDatabase)));
-  const threadManagementLayer = ThreadManagementService.layer.pipe(Layer.provideMerge(coreLayer));
+  const rawThreadManagementLayer = ThreadManagementService.layer.pipe(
+    Layer.provideMerge(coreLayer),
+  );
+  const threadManagementLayer =
+    wrapThreadManagement === undefined
+      ? rawThreadManagementLayer
+      : Layer.effect(
+          ThreadManagementService.ThreadManagementService,
+          Effect.map(ThreadManagementService.ThreadManagementService, wrapThreadManagement),
+        ).pipe(Layer.provideMerge(rawThreadManagementLayer));
   return TreeChatService.layerWithOptions({ isEnabled: () => true }).pipe(
     Layer.provideMerge(threadManagementLayer),
   );
@@ -129,9 +145,12 @@ function makeTestLayer(
   name: string,
   baseDir: string,
   transcribeVoice: NonNullable<ProviderInstance["transcribeVoice"]>,
+  wrapThreadManagement?: (
+    real: ThreadManagementService.ThreadManagementServiceShape,
+  ) => ThreadManagementService.ThreadManagementServiceShape,
 ) {
   return ChatVoiceTranscriptionService.layer.pipe(
-    Layer.provideMerge(makeBaseLayer(name, baseDir)),
+    Layer.provideMerge(makeBaseLayer(name, baseDir, wrapThreadManagement)),
     Layer.provide(makeProviderInstanceRegistryLayer(transcribeVoice)),
   );
 }
@@ -532,6 +551,288 @@ it.effect("does not persist an orphan voice card when thread dispatch rejects th
       }).pipe(
         Effect.provide(
           makeTestLayer("tree-voice-reject", baseDir, () => Effect.succeed("Posted after reopen.")),
+        ),
+      );
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("rejects voice attachments owned by another thread", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-tree-voice-owner-" });
+      const prompts: Array<string> = [];
+
+      yield* Effect.gen(function* () {
+        const treeChat = yield* TreeChatService.TreeChatService;
+        const projectId = ProjectId.make("project-tree-owner");
+        const threadA = ThreadId.make("thread-tree-owner-a");
+        const threadB = ThreadId.make("thread-tree-owner-b");
+        yield* seedProjectAndThread(projectId, threadA, baseDir);
+        yield* seedProjectAndThread(projectId, threadB, baseDir);
+
+        const foreignVoice = makeTreeVoice(
+          "thread-tree-owner-b-00000000-0000-4000-8000-000000000011-wav",
+          "Voice.wav",
+        );
+        yield* writeVoiceFile(foreignVoice);
+
+        const error = yield* Effect.flip(
+          treeChat.postUserNode({
+            threadId: threadA,
+            parentIds: [],
+            text: "",
+            voice: foreignVoice,
+            clientRequestId: "req-foreign-voice",
+          }),
+        );
+        assert.strictEqual(error.code, "invalid_request");
+        assert.deepStrictEqual((yield* treeChat.getTree(threadA)).nodes, []);
+        assert.lengthOf(prompts, 0);
+      }).pipe(
+        Effect.provide(
+          makeTestLayer("tree-voice-owner", baseDir, (input) => {
+            prompts.push(input.prompt);
+            return Effect.succeed("Should never run");
+          }),
+        ),
+      );
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "returns the existing voice card on clientRequestId retry after the pending upload is removed",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-tree-voice-idem-" });
+
+        yield* Effect.gen(function* () {
+          const treeChat = yield* TreeChatService.TreeChatService;
+          const config = yield* ServerConfig.ServerConfig;
+          const projectId = ProjectId.make("project-tree-idem");
+          const threadId = ThreadId.make("thread-tree-idem");
+          yield* seedProjectAndThread(projectId, threadId, baseDir);
+
+          const pendingVoice = makeTreeVoice(
+            "pending-00000000-0000-4000-8000-000000000012-wav",
+            "Voice.wav",
+          );
+          yield* writeVoiceFile(pendingVoice);
+
+          const first = yield* treeChat.postUserNode({
+            threadId,
+            parentIds: [],
+            text: "",
+            voice: pendingVoice,
+            clientRequestId: "req-idem-voice",
+          });
+          assert.isDefined(first.node.voice);
+          assert.notStrictEqual(first.node.voice?.attachmentId, pendingVoice.attachmentId);
+
+          const pendingPath = resolveAttachmentPath({
+            attachmentsDir: config.attachmentsDir,
+            attachment: treeVoiceToFileAttachment(pendingVoice),
+          });
+          assert.isNotNull(pendingPath);
+          yield* fs.remove(pendingPath!, { force: true });
+
+          const retry = yield* treeChat.postUserNode({
+            threadId,
+            parentIds: [],
+            text: "",
+            voice: pendingVoice,
+            clientRequestId: "req-idem-voice",
+          });
+          assert.strictEqual(retry.node.id, first.node.id);
+          assert.strictEqual(retry.node.voice?.attachmentId, first.node.voice?.attachmentId);
+        }).pipe(
+          Effect.provide(
+            makeTestLayer("tree-voice-idem", baseDir, () => Effect.succeed("Idempotent retry")),
+          ),
+        );
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "preserves the card and claimed recording when sendToThread fails after dispatch commits, and rolls back pre-commit rejections",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-tree-voice-postfail-" });
+        let postDispatchFailAttempts = 0;
+        let failMode: "post-dispatch" | "pre-commit" = "post-dispatch";
+
+        yield* Effect.gen(function* () {
+          const treeChat = yield* TreeChatService.TreeChatService;
+          const config = yield* ServerConfig.ServerConfig;
+          const projectId = ProjectId.make("project-tree-postfail");
+          const threadId = ThreadId.make("thread-tree-postfail");
+          yield* seedProjectAndThread(projectId, threadId, baseDir);
+
+          const acceptedVoice = makeTreeVoice(
+            "pending-00000000-0000-4000-8000-000000000013-wav",
+            "Voice.wav",
+          );
+          yield* writeVoiceFile(acceptedVoice);
+
+          const postDispatchFailure = yield* Effect.exit(
+            treeChat.postUserNode({
+              threadId,
+              parentIds: [],
+              text: "",
+              voice: acceptedVoice,
+              clientRequestId: "req-post-dispatch-fail",
+            }),
+          );
+          assert.strictEqual(postDispatchFailure._tag, "Failure");
+          assert.strictEqual(postDispatchFailAttempts, 1);
+
+          const nodesAfterFail = (yield* treeChat.getTree(threadId)).nodes;
+          assert.lengthOf(nodesAfterFail, 1);
+          const preserved = nodesAfterFail[0]!;
+          assert.isDefined(preserved.voice);
+          const claimedPath = resolveAttachmentPath({
+            attachmentsDir: config.attachmentsDir,
+            attachment: treeVoiceToFileAttachment(preserved.voice!),
+          });
+          assert.isNotNull(claimedPath);
+          assert.isTrue(yield* fs.exists(claimedPath!));
+
+          const pendingPath = resolveAttachmentPath({
+            attachmentsDir: config.attachmentsDir,
+            attachment: treeVoiceToFileAttachment(acceptedVoice),
+          });
+          yield* fs.remove(pendingPath!, { force: true });
+
+          const retry = yield* treeChat.postUserNode({
+            threadId,
+            parentIds: [],
+            text: "",
+            voice: acceptedVoice,
+            clientRequestId: "req-post-dispatch-fail",
+          });
+          assert.strictEqual(retry.node.id, preserved.id);
+          assert.strictEqual(postDispatchFailAttempts, 1);
+
+          failMode = "pre-commit";
+          const rejectedVoice = makeTreeVoice(
+            "pending-00000000-0000-4000-8000-000000000014-wav",
+            "Voice 2.wav",
+          );
+          yield* writeVoiceFile(rejectedVoice);
+
+          const preCommitFailure = yield* Effect.exit(
+            treeChat.postUserNode({
+              threadId,
+              parentIds: [],
+              text: "",
+              voice: rejectedVoice,
+              clientRequestId: "req-pre-commit-fail",
+            }),
+          );
+          assert.strictEqual(preCommitFailure._tag, "Failure");
+          assert.deepStrictEqual(
+            (yield* treeChat.getTree(threadId)).nodes.map((n) => n.id),
+            [preserved.id],
+          );
+        }).pipe(
+          Effect.provide(
+            makeTestLayer(
+              "tree-voice-postfail",
+              baseDir,
+              () => Effect.succeed("Accepted before read failure"),
+              (real) => ({
+                ...real,
+                sendToThread: (input) => {
+                  if (failMode === "pre-commit") {
+                    return Effect.fail(
+                      new ThreadManagementService.ThreadManagementThreadArchivedError({
+                        threadId: input.threadId,
+                      }),
+                    );
+                  }
+                  postDispatchFailAttempts += 1;
+                  return real.sendToThread(input).pipe(
+                    Effect.andThen(
+                      Effect.fail(
+                        new ThreadManagementService.ThreadManagementDurableRunProjectionError({
+                          threadId: input.threadId,
+                          messageId: input.messageId,
+                        }),
+                      ),
+                    ),
+                  );
+                },
+              }),
+            ),
+          ),
+        );
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("does not hold the write lock across slow sendToThread calls", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-tree-voice-lock-" });
+      const sendStarted = yield* Deferred.make<void>();
+      const releaseSend = yield* Deferred.make<void>();
+
+      yield* Effect.gen(function* () {
+        const treeChat = yield* TreeChatService.TreeChatService;
+        const projectId = ProjectId.make("project-tree-lock");
+        const threadA = ThreadId.make("thread-tree-lock-a");
+        const threadB = ThreadId.make("thread-tree-lock-b");
+        yield* seedProjectAndThread(projectId, threadA, baseDir);
+        yield* seedProjectAndThread(projectId, threadB, baseDir);
+
+        const slowPostFiber = yield* Effect.forkChild(
+          treeChat.postUserNode({
+            threadId: threadA,
+            parentIds: [],
+            text: "Slow send on thread A",
+            clientRequestId: "req-slow-a",
+          }),
+        );
+
+        yield* Deferred.await(sendStarted);
+
+        const otherWrite = yield* treeChat.postAssistantNode({
+          threadId: threadB,
+          parentIds: [],
+          text: "Unblocked write on thread B",
+        });
+        assert.strictEqual(otherWrite.node.text, "Unblocked write on thread B");
+
+        const snapshotEvent = yield* treeChat.subscribe(threadB).pipe(Stream.runHead);
+        assert.isTrue(Option.isSome(snapshotEvent));
+        assert.strictEqual(Option.getOrThrow(snapshotEvent).type, "snapshot");
+
+        yield* Deferred.succeed(releaseSend, undefined);
+        const postedA = yield* Fiber.join(slowPostFiber);
+        assert.strictEqual(postedA.node.text, "Slow send on thread A");
+      }).pipe(
+        Effect.provide(
+          makeTestLayer(
+            "tree-voice-lock",
+            baseDir,
+            () => Effect.succeed("unused"),
+            (real) => ({
+              ...real,
+              sendToThread: (input) =>
+                Deferred.succeed(sendStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseSend)),
+                  Effect.andThen(real.sendToThread(input)),
+                ),
+            }),
+          ),
         ),
       );
     }),

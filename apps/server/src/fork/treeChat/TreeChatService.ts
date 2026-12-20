@@ -61,10 +61,15 @@ import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
+import {
+  parseThreadSegmentFromAttachmentId,
+  toSafeThreadAttachmentSegment,
+} from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as AttachmentClaims from "../../orchestration-v2/AttachmentClaims.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
+import { dispatchWasNotAccepted } from "../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
@@ -86,6 +91,7 @@ import {
   deleteTreeChatUserNode,
   ensureTreeChatSchema,
   expandConsolidatedTreeChatNode,
+  findTreeChatNodeByClientRequestId,
   getTreeChatLatestSeq,
   getTreeChatNodesByIds,
   insertTreeChatNode,
@@ -526,6 +532,20 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
         message: "Tree Chat voice card requires a valid recorded WAV attachment.",
       });
     }
+    if (!AttachmentClaims.attachmentIsPendingUpload(requestedAttachment)) {
+      const threadSegment = toSafeThreadAttachmentSegment(threadId);
+      const attachmentSegment = parseThreadSegmentFromAttachmentId(requestedAttachment.id);
+      if (
+        threadSegment === null ||
+        attachmentSegment === null ||
+        attachmentSegment !== threadSegment
+      ) {
+        return yield* new TreeChatError({
+          code: "invalid_request",
+          message: "Tree Chat voice attachment must be a pending upload or owned by this thread.",
+        });
+      }
+    }
     const claimed = yield* AttachmentClaims.claimPendingAttachments({
       threadId,
       attachments: [requestedAttachment],
@@ -566,6 +586,15 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
     }
 
     const shell = yield* requireActiveThreadShell(input.threadId);
+    const existing = yield* findTreeChatNodeByClientRequestId(
+      sql,
+      input.threadId,
+      input.clientRequestId,
+    );
+    if (existing !== null) {
+      return existing;
+    }
+
     const now = DateTime.formatIso(yield* DateTime.now);
     const id = TreeNodeId.make(`tc-${yield* random.uuidV4()}`);
     const quote =
@@ -600,62 +629,82 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
             clientRequestId: input.clientRequestId,
             ...(voiceClaim === undefined ? {} : { voice: voiceClaim.voice }),
           });
-          if (!result.created) {
-            return result;
+          if (result.created) {
+            yield* publishNodeAdded(input.threadId, result.node, result.latestSeq);
           }
-
-          const { parentNodes, byId } = yield* loadParentNodes(
-            input.threadId,
-            result.node.parents,
-            result.node.editedFromId === null ? [] : [result.node.editedFromId],
-          );
-          const editedFromNode =
-            result.node.editedFromId === null ? undefined : byId.get(result.node.editedFromId);
-          const prompt = formatTreeChatUserTriggerPrompt({
-            node: result.node,
-            parentNodes,
-            editedFromNode,
-          });
-          const voiceAttachment: ReadonlyArray<ChatFileAttachment> =
-            result.node.voice === undefined ? [] : [treeVoiceToFileAttachment(result.node.voice)];
-
-          yield* threadManagement
-            .sendToThread({
-              projectId: shell.projectId,
-              commandId: CommandId.make(
-                `fork:tree-chat:post:${input.threadId}:${input.clientRequestId}`,
-              ),
-              threadId: input.threadId,
-              messageId: treeChatVoiceMessageId(result.node.id),
-              text: prompt,
-              attachments: voiceAttachment,
-              mode: "auto",
-              createdBy: "user",
-              creationSource: "web",
-            })
-            .pipe(
-              Effect.onError(() =>
-                deleteTreeChatUserNode(sql, {
-                  threadId: input.threadId,
-                  nodeId: result.node.id,
-                }).pipe(Effect.ignore),
-              ),
-              Effect.mapError(
-                (error) =>
-                  new TreeChatError({
-                    code: "internal",
-                    message: `Failed to trigger agent for Tree Chat card: ${error.message}`,
-                  }),
-              ),
-            );
-
-          yield* publishNodeAdded(input.threadId, result.node, result.latestSeq);
           return result;
         }),
       )
       .pipe(
         Effect.onExit((exit) =>
           Exit.isSuccess(exit) && exit.value.created ? Effect.void : releaseVoiceClaim,
+        ),
+      );
+
+    if (!inserted.created) {
+      return {
+        node: inserted.node,
+        latestSeq: inserted.latestSeq,
+      };
+    }
+
+    const { parentNodes, byId } = yield* loadParentNodes(
+      input.threadId,
+      inserted.node.parents,
+      inserted.node.editedFromId === null ? [] : [inserted.node.editedFromId],
+    );
+    const editedFromNode =
+      inserted.node.editedFromId === null ? undefined : byId.get(inserted.node.editedFromId);
+    const prompt = formatTreeChatUserTriggerPrompt({
+      node: inserted.node,
+      parentNodes,
+      editedFromNode,
+    });
+    const voiceAttachment: ReadonlyArray<ChatFileAttachment> =
+      inserted.node.voice === undefined ? [] : [treeVoiceToFileAttachment(inserted.node.voice)];
+
+    const rollbackUnacceptedCard = Effect.gen(function* () {
+      yield* writeSemaphore.withPermits(1)(
+        deleteTreeChatUserNode(sql, {
+          threadId: input.threadId,
+          nodeId: inserted.node.id,
+        }).pipe(
+          Effect.tap((deleted) =>
+            publishNodesDeleted(
+              input.threadId,
+              deleted.deletedIds,
+              deleted.updatedNodes,
+              deleted.latestSeq,
+            ),
+          ),
+          Effect.ignore,
+        ),
+      );
+      yield* releaseVoiceClaim;
+    }).pipe(Effect.uninterruptible);
+
+    yield* threadManagement
+      .sendToThread({
+        projectId: shell.projectId,
+        commandId: CommandId.make(`fork:tree-chat:post:${input.threadId}:${input.clientRequestId}`),
+        threadId: input.threadId,
+        messageId: treeChatVoiceMessageId(inserted.node.id),
+        text: prompt,
+        attachments: voiceAttachment,
+        mode: "auto",
+        createdBy: "user",
+        creationSource: "web",
+      })
+      .pipe(
+        Effect.tapError((error) =>
+          dispatchWasNotAccepted(error) ? rollbackUnacceptedCard : Effect.void,
+        ),
+        Effect.mapError(
+          (error) =>
+            new TreeChatError({
+              code: "internal",
+              message: `Failed to trigger agent for Tree Chat card: ${error.message}`,
+            }),
         ),
       );
 
