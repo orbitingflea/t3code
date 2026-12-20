@@ -91,11 +91,18 @@ const make = Effect.gen(function* () {
   const transcribeNextPending = Effect.fn("ChatVoiceTranscriptionService.transcribeNextPending")(
     function* (threadId: ThreadId) {
       const projection = yield* projections
-        .getThreadRecords(threadId, ["messages"], { messageRoles: ["user", "assistant"] })
+        .getThreadRecords(threadId, ["messages", "runs"], {
+          messageRoles: ["user", "assistant"],
+        })
         .pipe(Effect.option);
-      if (Option.isNone(projection)) return false;
+      if (Option.isNone(projection) || projection.value.thread.deletedAt !== null) return false;
 
-      const ordered = [...projection.value.messages].toSorted(compareChronological);
+      const cancelledRunIds = new Set(
+        projection.value.runs.filter((run) => run.status === "cancelled").map((run) => run.id),
+      );
+      const ordered = projection.value.messages
+        .filter((message) => message.runId === null || !cancelledRunIds.has(message.runId))
+        .toSorted(compareChronological);
       let nextJob:
         | {
             readonly message: OrchestrationV2ConversationMessage;
@@ -156,7 +163,7 @@ const make = Effect.gen(function* () {
               "No enabled Antigravity provider instance is available for voice transcription.",
           });
         }
-        const context = collectChatVoiceContext(ordered, message.id);
+        const context = collectChatVoiceContext(ordered, message.id, projection.value.thread);
         const transcript = yield* target
           .transcribeVoice({
             audioBytes,
@@ -193,7 +200,7 @@ const make = Effect.gen(function* () {
       );
 
       const commandId = CommandId.make(`voice-transcript-apply:${yield* random.uuidV4()}`);
-      yield* threads
+      return yield* threads
         .dispatch({
           type: "thread.voice-transcript.apply",
           commandId,
@@ -203,24 +210,24 @@ const make = Effect.gen(function* () {
           outcome,
         })
         .pipe(
+          Effect.as(true),
           Effect.catch((cause) =>
             Effect.logWarning("Failed to persist chat voice transcription update", {
               threadId,
               messageId: message.id,
               attachmentId,
               cause,
-            }),
+            }).pipe(Effect.as(false)),
           ),
         );
-      return true;
     },
   );
 
   const worker = Effect.forever(
     Effect.gen(function* () {
       const threadId = yield* Queue.take(pendingThreads);
-      while (yield* transcribeNextPending(threadId)) {
-        // Keep draining this thread sequentially so consecutive voice messages share prior transcripts.
+      if (yield* transcribeNextPending(threadId)) {
+        yield* Queue.offer(pendingThreads, threadId);
       }
     }),
   );

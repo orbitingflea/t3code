@@ -197,6 +197,7 @@ export function ChatVoiceQueuedPreview(props: {
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly context?: OrchestrationMessageContext | undefined;
   readonly voiceTranscripts: VoiceMessageTranscripts;
+  readonly renderText: (text: string) => ReactNode;
 }) {
   const segments = splitVoiceMessageSegments({
     text: props.text,
@@ -208,13 +209,9 @@ export function ChatVoiceQueuedPreview(props: {
     <div className="flex flex-col gap-1" data-queued-voice-preview="">
       {segments.map((segment) => {
         if (segment.type === "text") {
-          const trimmed = segment.text.trim();
-          if (trimmed.length === 0) return null;
-          return (
-            <p key={`text-${segment.start}`} className="whitespace-pre-wrap wrap-anywhere">
-              {trimmed}
-            </p>
-          );
+          const rendered = props.renderText(segment.text);
+          if (!rendered) return null;
+          return <div key={`text-${segment.start}`}>{rendered}</div>;
         }
         if (segment.entry.status === "completed") {
           return (

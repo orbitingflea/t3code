@@ -11,6 +11,7 @@ import {
   countThreadSearchOccurrences,
   findThreadSearchOccurrences,
 } from "@t3tools/shared/threadSearch";
+import { completedVoiceMessageText } from "@t3tools/shared/fork/voiceTranscription";
 import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
 import { questionAnswerEntries } from "@t3tools/shared/questionAnswers";
 import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
@@ -95,9 +96,11 @@ function textKey(
     text:
       item.type === "proposed_plan"
         ? item.markdown
-        : item.type === "user_message" || item.type === "assistant_message"
-          ? item.text
-          : "",
+        : item.type === "user_message"
+          ? completedVoiceMessageText(item)
+          : item.type === "assistant_message"
+            ? item.text
+            : "",
     role:
       item.type === "proposed_plan" ? "plan" : item.type === "user_message" ? "user" : "assistant",
     streaming: item.type === "assistant_message" && item.streaming,

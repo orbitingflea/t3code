@@ -96,7 +96,6 @@ export const dispatchChatVoiceTranscriptCommand = Effect.fn("ChatVoiceTranscript
       payload: {
         ...message,
         voiceTranscripts: updated,
-        updatedAt: now,
       },
     });
 
@@ -116,7 +115,6 @@ export const dispatchChatVoiceTranscriptCommand = Effect.fn("ChatVoiceTranscript
         payload: {
           ...userTurnItem,
           voiceTranscripts: updated,
-          updatedAt: now,
         },
       });
     }

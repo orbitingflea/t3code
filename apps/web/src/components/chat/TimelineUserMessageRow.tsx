@@ -1365,7 +1365,7 @@ function UserTimelineRow({
                 <div onCopyCapture={onBodyCopyCapture}>
                   <ChatVoiceMessageBody
                     environmentId={ctx.activeThreadEnvironmentId}
-                    threadId={ctx.threadRef?.threadId ?? null}
+                    threadId={row.projectedItem?.sourceThreadId ?? ctx.threadRef?.threadId ?? null}
                     messageId={row.message.id}
                     text={resolvedContext.text}
                     context={row.message.context}

@@ -118,7 +118,7 @@ export function splitVoiceMessageSegments(input: {
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly context?: OrchestrationMessageContext | undefined;
-  readonly voiceTranscripts: VoiceMessageTranscripts | undefined;
+  readonly voiceTranscripts?: VoiceMessageTranscripts | undefined;
 }): ReadonlyArray<VoiceMessageSegment> {
   const { text, attachments, context, voiceTranscripts } = input;
   if (!hasVoiceTranscripts(voiceTranscripts) || voiceTranscripts === undefined) {
@@ -185,7 +185,7 @@ export function renderVoiceMessageText(input: {
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly context?: OrchestrationMessageContext | undefined;
-  readonly voiceTranscripts: VoiceMessageTranscripts | undefined;
+  readonly voiceTranscripts?: VoiceMessageTranscripts | undefined;
   readonly mode: "display" | "completed-only";
 }): string {
   if (!hasVoiceTranscripts(input.voiceTranscripts)) return input.text;
@@ -212,4 +212,13 @@ export function renderVoiceMessageText(input: {
     output += piece;
   }
   return output;
+}
+
+export function completedVoiceMessageText(input: {
+  readonly text: string;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly context?: OrchestrationMessageContext | undefined;
+  readonly voiceTranscripts?: VoiceMessageTranscripts | undefined;
+}): string {
+  return renderVoiceMessageText({ ...input, mode: "completed-only" });
 }
