@@ -1,6 +1,5 @@
 import {
-  CHAT_REPLY_MESSAGE_ID_PREFIX,
-  CHAT_REPLY_TURN_ITEM_ID_PREFIX,
+  isHiddenSilentUserMessage,
   MessageId,
   NodeId,
   type OrchestrationV2ProjectedTurnItem,
@@ -94,13 +93,11 @@ function assistantItem(
   ordinal: number,
   id: string,
   text: string,
-  options?: { readonly runId?: RunId; readonly nodeId?: NodeId; readonly chatReply?: boolean },
+  options?: { readonly runId?: RunId; readonly nodeId?: NodeId },
 ): OrchestrationV2TurnItem {
   const time = ts(ordinal);
   return {
-    id: TurnItemId.make(
-      options?.chatReply ? `${CHAT_REPLY_TURN_ITEM_ID_PREFIX}${id}` : `item-asst-${id}`,
-    ),
+    id: TurnItemId.make(`item-asst-${id}`),
     threadId,
     runId: options?.runId ?? run1,
     nodeId: options?.nodeId ?? node1,
@@ -115,9 +112,7 @@ function assistantItem(
     startedAt: time,
     updatedAt: time,
     completedAt: time,
-    messageId: MessageId.make(
-      options?.chatReply ? `${CHAT_REPLY_MESSAGE_ID_PREFIX}${id}` : `msg-asst-${id}`,
-    ),
+    messageId: MessageId.make(`msg-asst-${id}`),
     text,
     attachments: [],
     streaming: false,
@@ -125,14 +120,15 @@ function assistantItem(
 }
 
 describe("silent thread send triggers on Web", () => {
-  it("hides silent triggers from Classic and Chat timelines while keeping assistant replies", () => {
+  it("hides silent triggers from timelines while keeping assistant replies", () => {
     const humanId = MessageId.make("msg-human-1");
     const silentId = silentTriggerMessageId(MessageId.make("mcp:trigger-1"));
     expect(silentId.startsWith(SILENT_TRIGGER_MESSAGE_ID_PREFIX)).toBe(true);
+    expect(isHiddenSilentUserMessage({ id: silentId, role: "user" })).toBe(true);
 
     const visibleTurnItems = [
       projected(0, userItem(1, humanId, "Hi there")),
-      projected(1, assistantItem(2, "reply-1", "Hello!", { chatReply: true })),
+      projected(1, assistantItem(2, "reply-1", "Hello!")),
       projected(
         2,
         userItem(3, silentId, "Internal system check", {
@@ -146,7 +142,6 @@ describe("silent thread send triggers on Web", () => {
         assistantItem(4, "reply-2", "Checked and ready.", {
           runId: run2,
           nodeId: node2,
-          chatReply: true,
         }),
       ),
     ];
@@ -176,24 +171,21 @@ describe("silent thread send triggers on Web", () => {
     expect(entryIds).toContain(silentId);
     expect(entryIds).not.toContain(silentTriggerMessageId(MessageId.make("anchored-1")));
 
-    for (const chatPresentation of [false, true]) {
-      const rows = deriveMessagesTimelineRows({
-        timelineEntries: entries,
-        turnDiffSummaries: [],
-        supportsConversationRollback: false,
-        isWorking: false,
-        activeTurnStartedAt: null,
-        chatPresentation,
-      });
-      const messageRows = rows.filter(
-        (row): row is Extract<(typeof rows)[number], { kind: "message" }> => row.kind === "message",
-      );
-      expect(messageRows.map((row) => [row.message.role, row.message.text])).toEqual([
-        ["user", "Hi there"],
-        ["assistant", "Hello!"],
-        ["assistant", "Checked and ready."],
-      ]);
-    }
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: entries,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      isWorking: false,
+      activeTurnStartedAt: null,
+    });
+    const messageRows = rows.filter(
+      (row): row is Extract<(typeof rows)[number], { kind: "message" }> => row.kind === "message",
+    );
+    expect(messageRows.map((row) => [row.message.role, row.message.text])).toEqual([
+      ["user", "Hi there"],
+      ["assistant", "Hello!"],
+      ["assistant", "Checked and ready."],
+    ]);
   });
 
   it("preserves turn boundaries while a silent run is active (Zen, Classic ShowAll, and revert)", () => {
@@ -513,7 +505,6 @@ describe("silent thread send triggers on Web", () => {
     expect(grouping.groupedWithPrevious).toBe(false);
 
     const queuedRuns = getUserQueuedThreadRuns({
-      thread: { tags: [] },
       runs: [
         {
           id: run1,

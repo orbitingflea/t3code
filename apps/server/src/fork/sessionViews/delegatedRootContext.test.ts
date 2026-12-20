@@ -1,9 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
-  CHAT_REPLY_MESSAGE_ID_PREFIX,
-  CHAT_REPLY_TURN_ITEM_ID_PREFIX,
-  CHAT_THREAD_TAG,
   DELEGATED_TASK_MESSAGE_ID_PREFIX,
   EnvironmentId,
   EventId,
@@ -248,132 +245,69 @@ it.effect(
     }).pipe(Effect.provide(makeProjectionLayer())),
 );
 
-it.effect(
-  "includes published replies on t3:chat roots and omits raw private assistant replies on external private-output roots",
-  () =>
-    Effect.gen(function* () {
-      const store = yield* ProjectionStore.ProjectionStoreV2;
-      const chatRootId = ThreadId.make("thread:rc-chat-root");
-      const chatChildId = ThreadId.make("thread:rc-chat-child");
-      const externalRootId = ThreadId.make("thread:rc-external-root");
-      const externalChildId = ThreadId.make("thread:rc-external-child");
-      const run1 = RunId.make("run:rc-surf-1");
+it.effect("omits raw private assistant replies on external private-output roots", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const externalRootId = ThreadId.make("thread:rc-external-root");
+    const externalChildId = ThreadId.make("thread:rc-external-child");
+    const run1 = RunId.make("run:rc-surf-1");
 
-      const chatRoot = makeThread({ id: chatRootId, tags: [CHAT_THREAD_TAG] });
-      const chatChild = makeThread({
-        id: chatChildId,
-        parentThreadId: chatRootId,
-        relationshipToParent: "subagent",
-        rootThreadId: chatRootId,
-      });
-      const externalRoot = makeThread({ id: externalRootId, tags: ["discord"] });
-      const externalChild = makeThread({
-        id: externalChildId,
-        parentThreadId: externalRootId,
-        relationshipToParent: "subagent",
-        rootThreadId: externalRootId,
-      });
+    const externalRoot = makeThread({ id: externalRootId, tags: ["discord"] });
+    const externalChild = makeThread({
+      id: externalChildId,
+      parentThreadId: externalRootId,
+      relationshipToParent: "subagent",
+      rootThreadId: externalRootId,
+    });
 
-      for (const thread of [chatRoot, chatChild, externalRoot, externalChild]) {
-        yield* store.apply({
-          id: nextEventId(),
-          type: "thread.created",
-          threadId: thread.id,
-          occurredAt: now,
-          payload: thread,
-        });
-      }
-
+    for (const thread of [externalRoot, externalChild]) {
       yield* store.apply({
         id: nextEventId(),
-        type: "turn-item.updated",
-        threadId: chatRootId,
-        runId: run1,
+        type: "thread.created",
+        threadId: thread.id,
         occurredAt: now,
-        payload: {
-          ...baseTurnItem(chatRootId, run1, 10, "item:rc-chat-u1"),
-          type: "user_message",
-          messageId: MessageId.make("msg:rc-chat-u1"),
-          inputIntent: "turn_start",
-          text: "Use plain English.",
-          attachments: [],
-          createdBy: "user",
-          creationSource: "web",
-        },
+        payload: thread,
       });
-      yield* store.apply({
-        id: nextEventId(),
-        type: "turn-item.updated",
-        threadId: chatRootId,
-        runId: run1,
-        occurredAt: now,
-        payload: {
-          ...baseTurnItem(chatRootId, run1, 20, "item:rc-chat-raw"),
-          type: "assistant_message",
-          messageId: MessageId.make("msg:rc-chat-raw"),
-          text: "Private internal scratchpad",
-          streaming: false,
-        },
-      });
-      yield* store.apply({
-        id: nextEventId(),
-        type: "turn-item.updated",
-        threadId: chatRootId,
-        runId: run1,
-        occurredAt: now,
-        payload: {
-          ...baseTurnItem(chatRootId, run1, 30, `${CHAT_REPLY_TURN_ITEM_ID_PREFIX}rc-1`),
-          type: "assistant_message",
-          messageId: MessageId.make(`${CHAT_REPLY_MESSAGE_ID_PREFIX}rc-1`),
-          text: "Sure, using plain English.",
-          streaming: false,
-        },
-      });
+    }
 
-      const chatBlock = yield* buildDelegatedRootContextBlock(store, chatChild);
-      assert.isNotNull(chatBlock);
-      assert.include(chatBlock!, "<user>\nUse plain English.\n</user>");
-      assert.include(chatBlock!, "<assistant>\nSure, using plain English.\n</assistant>");
-      assert.notInclude(chatBlock!, "Private internal scratchpad");
+    yield* store.apply({
+      id: nextEventId(),
+      type: "turn-item.updated",
+      threadId: externalRootId,
+      runId: run1,
+      occurredAt: now,
+      payload: {
+        ...baseTurnItem(externalRootId, run1, 10, "item:rc-ext-u1"),
+        type: "user_message",
+        messageId: MessageId.make("msg:rc-ext-u1"),
+        inputIntent: "turn_start",
+        text: "Your raw output stays private; reply via bridge.\n\nKeep the existing API.",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+      },
+    });
+    yield* store.apply({
+      id: nextEventId(),
+      type: "turn-item.updated",
+      threadId: externalRootId,
+      runId: run1,
+      occurredAt: now,
+      payload: {
+        ...baseTurnItem(externalRootId, run1, 20, "item:rc-ext-a1"),
+        type: "assistant_message",
+        messageId: MessageId.make("msg:rc-ext-a1"),
+        text: "Private assistant monologue never shown to user.",
+        streaming: false,
+      },
+    });
 
-      yield* store.apply({
-        id: nextEventId(),
-        type: "turn-item.updated",
-        threadId: externalRootId,
-        runId: run1,
-        occurredAt: now,
-        payload: {
-          ...baseTurnItem(externalRootId, run1, 10, "item:rc-ext-u1"),
-          type: "user_message",
-          messageId: MessageId.make("msg:rc-ext-u1"),
-          inputIntent: "turn_start",
-          text: "Your raw output stays private; reply via bridge.\n\nKeep the existing API.",
-          attachments: [],
-          createdBy: "user",
-          creationSource: "web",
-        },
-      });
-      yield* store.apply({
-        id: nextEventId(),
-        type: "turn-item.updated",
-        threadId: externalRootId,
-        runId: run1,
-        occurredAt: now,
-        payload: {
-          ...baseTurnItem(externalRootId, run1, 20, "item:rc-ext-a1"),
-          type: "assistant_message",
-          messageId: MessageId.make("msg:rc-ext-a1"),
-          text: "Private assistant monologue never shown to user.",
-          streaming: false,
-        },
-      });
-
-      const externalBlock = yield* buildDelegatedRootContextBlock(store, externalChild);
-      assert.isNotNull(externalBlock);
-      assert.include(externalBlock!, "Keep the existing API.");
-      assert.notInclude(externalBlock!, "Private assistant monologue never shown to user.");
-      assert.notInclude(externalBlock!, "<assistant>");
-    }).pipe(Effect.provide(makeProjectionLayer())),
+    const externalBlock = yield* buildDelegatedRootContextBlock(store, externalChild);
+    assert.isNotNull(externalBlock);
+    assert.include(externalBlock!, "Keep the existing API.");
+    assert.notInclude(externalBlock!, "Private assistant monologue never shown to user.");
+    assert.notInclude(externalBlock!, "<assistant>");
+  }).pipe(Effect.provide(makeProjectionLayer())),
 );
 
 it("caps long root conversations while preserving initial opener and latest messages", () => {

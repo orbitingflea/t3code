@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, it } from "@effect/vitest";
-import { CHAT_THREAD_TAG } from "@t3tools/contracts";
+import { SILENT_TRIGGER_MESSAGE_ID_PREFIX } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -8,7 +8,7 @@ import * as SqlError from "effect/sql/SqlError";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { runForkSqliteStartup, syncChatMessageSearchTriggers } from "./sqliteStartup.ts";
+import { runForkSqliteStartup, syncMessageSearchTriggers } from "./sqliteStartup.ts";
 
 const makeLayer = () => {
   const databaseLayer = SqlitePersistence.layerMemory;
@@ -168,7 +168,7 @@ describe("fork/sqliteStartup", () => {
   );
 
   it.effect(
-    "#497: syncChatMessageSearchTriggers recovers when any search trigger is missing and rolls back atomically on failure",
+    "#497: syncMessageSearchTriggers recovers when any search trigger is missing and rolls back atomically on failure",
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -179,7 +179,7 @@ describe("fork/sqliteStartup", () => {
           "orchestration_v2_message_search_delete",
         ] as const) {
           yield* sql.unsafe(`DROP TRIGGER ${triggerName}`);
-          yield* syncChatMessageSearchTriggers(sql);
+          yield* syncMessageSearchTriggers(sql);
 
           const triggers = yield* sql<{ readonly name: string; readonly sql: string }>`
             SELECT name, sql FROM sqlite_schema
@@ -205,8 +205,8 @@ describe("fork/sqliteStartup", () => {
           const updateTrigger = triggers.find(
             (t) => t.name === "orchestration_v2_message_search_update",
           );
-          assert.include(insertTrigger?.sql ?? "", CHAT_THREAD_TAG);
-          assert.include(updateTrigger?.sql ?? "", CHAT_THREAD_TAG);
+          assert.include(insertTrigger?.sql ?? "", SILENT_TRIGGER_MESSAGE_ID_PREFIX);
+          assert.include(updateTrigger?.sql ?? "", SILENT_TRIGGER_MESSAGE_ID_PREFIX);
         }
 
         // Simulate failure inside transaction after dropping triggers: old trigger SQL must be rolled back verbatim.
@@ -243,7 +243,7 @@ describe("fork/sqliteStartup", () => {
             return Reflect.apply(target, thisArg, argArray);
           },
         });
-        const exit = yield* Effect.exit(syncChatMessageSearchTriggers(failingSql));
+        const exit = yield* Effect.exit(syncMessageSearchTriggers(failingSql));
         assert.isTrue(exit._tag === "Failure");
 
         const afterRollback = yield* sql<{ readonly name: string; readonly sql: string }>`
@@ -262,12 +262,12 @@ describe("fork/sqliteStartup", () => {
         assert.equal(restoredInsert?.sql, legacyBefore?.sql);
 
         // Subsequent recovery run succeeds and upgrades triggers cleanly.
-        yield* syncChatMessageSearchTriggers(sql);
+        yield* syncMessageSearchTriggers(sql);
         const [recovered] = yield* sql<{ readonly sql: string }>`
           SELECT sql FROM sqlite_schema
           WHERE type = 'trigger' AND name = 'orchestration_v2_message_search_insert'
         `;
-        assert.include(recovered?.sql ?? "", CHAT_THREAD_TAG);
+        assert.include(recovered?.sql ?? "", SILENT_TRIGGER_MESSAGE_ID_PREFIX);
 
         // Second invocation when triggers already match canonical SQL must be a strict no-op (no rebuild).
         let rebuildAttempts = 0;
@@ -282,12 +282,12 @@ describe("fork/sqliteStartup", () => {
             return Reflect.apply(target, thisArg, argArray);
           },
         });
-        yield* syncChatMessageSearchTriggers(trackingSql);
+        yield* syncMessageSearchTriggers(trackingSql);
         assert.equal(rebuildAttempts, 0);
       }).pipe(Effect.provide(makeLayer())),
   );
 
-  it.effect("#497: syncChatMessageSearchTriggers is a no-op when FTS table does not exist", () =>
+  it.effect("#497: syncMessageSearchTriggers is a no-op when FTS table does not exist", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_search_insert`;
@@ -297,7 +297,7 @@ describe("fork/sqliteStartup", () => {
       yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_search_thread_include`;
       yield* sql`DROP TABLE IF EXISTS orchestration_v2_message_search`;
 
-      yield* syncChatMessageSearchTriggers(sql);
+      yield* syncMessageSearchTriggers(sql);
 
       const triggers = yield* sql`
           SELECT name FROM sqlite_schema
@@ -308,22 +308,21 @@ describe("fork/sqliteStartup", () => {
   );
 
   it.effect(
-    "#567: syncChatMessageSearchTriggers rebuilds FTS5 on trigger drift, purging hidden rows and refilling missing visible rows",
+    "#567: syncMessageSearchTriggers rebuilds FTS5 on trigger drift, purging hidden rows and refilling missing visible rows",
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         const now = "2026-12-04T00:00:00.000Z";
-        const chatThreadId = "thread:fts-rebuild-chat";
+        const threadId = "thread:fts-rebuild";
         yield* sql`
           INSERT INTO orchestration_v2_projection_threads (
             thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
             active_provider_thread_id, created_at, updated_at, archived_at, deleted_at, payload_json
           ) VALUES (
-            ${chatThreadId}, 'project:fts-rebuild', 'Chat Rebuild', 'codex', 'full-access', 'default',
-            NULL, ${now}, ${now}, NULL, NULL, ${JSON.stringify({ tags: [CHAT_THREAD_TAG] })}
+            ${threadId}, 'project:fts-rebuild', 'Rebuild', 'codex', 'full-access', 'default',
+            NULL, ${now}, ${now}, NULL, NULL, '{}'
           )
         `;
-        // Simulate drifted legacy trigger (LIKE instead of GLOB) that missed a visible row and indexed a hidden row.
         yield* sql`DROP TRIGGER orchestration_v2_message_search_insert`;
         yield* sql`
           CREATE TRIGGER orchestration_v2_message_search_insert
@@ -332,7 +331,7 @@ describe("fork/sqliteStartup", () => {
           BEGIN
             INSERT INTO orchestration_v2_message_search (rowid, text)
             SELECT new.rowid, json_extract(new.payload_json, '$.text')
-            WHERE new.message_id = 'msg:hidden-raw';
+            WHERE new.message_id = '${sql.literal(SILENT_TRIGGER_MESSAGE_ID_PREFIX)}hidden-1';
           END
         `;
         const insertMsg = (
@@ -344,10 +343,10 @@ describe("fork/sqliteStartup", () => {
           INSERT INTO orchestration_v2_projection_messages (
             message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
           ) VALUES (
-            ${id}, ${chatThreadId}, NULL, NULL, ${role}, 0, ${now}, ${now},
+            ${id}, ${threadId}, NULL, NULL, ${role}, 0, ${now}, ${now},
             ${JSON.stringify({
               id,
-              threadId: chatThreadId,
+              threadId,
               runId: null,
               nodeId: null,
               role,
@@ -362,12 +361,15 @@ describe("fork/sqliteStartup", () => {
             })}
           )
         `;
-        yield* insertMsg("msg:hidden-raw", "assistant", "HIDDEN_RAW_LEAK_TOKEN");
-        yield* insertMsg("chat-reply:visible-1", "assistant", "VISIBLE_REFILL_TOKEN");
+        yield* insertMsg(
+          `${SILENT_TRIGGER_MESSAGE_ID_PREFIX}hidden-1`,
+          "user",
+          "HIDDEN_SILENT_LEAK_TOKEN",
+        );
+        yield* insertMsg("msg:visible-1", "assistant", "VISIBLE_REFILL_TOKEN");
 
-        // Before sync, FTS5 contains the leaked hidden row and is missing the visible reply.
         const beforeHidden = yield* sql`
-          SELECT rowid FROM orchestration_v2_message_search WHERE text MATCH '"HIDDEN_RAW_LEAK_TOKEN"'
+          SELECT rowid FROM orchestration_v2_message_search WHERE text MATCH '"HIDDEN_SILENT_LEAK_TOKEN"'
         `;
         const beforeVisible = yield* sql`
           SELECT rowid FROM orchestration_v2_message_search WHERE text MATCH '"VISIBLE_REFILL_TOKEN"'
@@ -375,10 +377,10 @@ describe("fork/sqliteStartup", () => {
         assert.equal(beforeHidden.length, 1);
         assert.equal(beforeVisible.length, 0);
 
-        yield* syncChatMessageSearchTriggers(sql);
+        yield* syncMessageSearchTriggers(sql);
 
         const afterHidden = yield* sql`
-          SELECT rowid FROM orchestration_v2_message_search WHERE text MATCH '"HIDDEN_RAW_LEAK_TOKEN"'
+          SELECT rowid FROM orchestration_v2_message_search WHERE text MATCH '"HIDDEN_SILENT_LEAK_TOKEN"'
         `;
         const afterVisible = yield* sql`
           SELECT rowid FROM orchestration_v2_message_search WHERE text MATCH '"VISIBLE_REFILL_TOKEN"'
@@ -388,86 +390,30 @@ describe("fork/sqliteStartup", () => {
       }).pipe(Effect.provide(makeLayer())),
   );
 
-  it.effect(
-    "detects trigger drift inside quoted SQL string literals and indexes attachment-only /compact updates",
-    () =>
-      Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        const now = "2026-12-04T00:00:00.000Z";
-        const chatThreadId = "thread:fts-quoted-drift";
-        yield* sql`
-          INSERT INTO orchestration_v2_projection_threads (
-            thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
-            active_provider_thread_id, created_at, updated_at, archived_at, deleted_at, payload_json
-          ) VALUES (
-            ${chatThreadId}, 'project:fts-drift', 'Chat Drift', 'codex', 'full-access', 'default',
-            NULL, ${now}, ${now}, NULL, NULL, ${JSON.stringify({ tags: [CHAT_THREAD_TAG] })}
-          )
-        `;
+  it.effect("detects trigger drift inside quoted SQL string literals", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
 
-        // Mutate whitespace inside a single-quoted string literal in the live insert trigger.
-        const [live] = yield* sql<{ readonly sql: string }>`
-          SELECT sql FROM sqlite_schema
-          WHERE type = 'trigger' AND name = 'orchestration_v2_message_search_insert'
-        `;
-        assert.isDefined(live);
-        const driftedSql = live!.sql.replace("'t3:chat'", "'t3:  chat'");
-        assert.notEqual(driftedSql, live!.sql);
-        yield* sql`DROP TRIGGER orchestration_v2_message_search_insert`;
-        yield* sql.unsafe(driftedSql);
+      const [live] = yield* sql<{ readonly sql: string }>`
+        SELECT sql FROM sqlite_schema
+        WHERE type = 'trigger' AND name = 'orchestration_v2_message_search_insert'
+      `;
+      assert.isDefined(live);
+      const needle = `'${SILENT_TRIGGER_MESSAGE_ID_PREFIX}*'`;
+      const mutated = `'${SILENT_TRIGGER_MESSAGE_ID_PREFIX}  *'`;
+      const driftedSql = live!.sql.replace(needle, mutated);
+      assert.notEqual(driftedSql, live!.sql);
+      yield* sql`DROP TRIGGER orchestration_v2_message_search_insert`;
+      yield* sql.unsafe(driftedSql);
 
-        yield* syncChatMessageSearchTriggers(sql);
-        const [repaired] = yield* sql<{ readonly sql: string }>`
-          SELECT sql FROM sqlite_schema
-          WHERE type = 'trigger' AND name = 'orchestration_v2_message_search_insert'
-        `;
-        assert.include(repaired!.sql, "'t3:chat'");
-        assert.notInclude(repaired!.sql, "'t3:  chat'");
-
-        // Attachment-only update on an idle-compaction /compact user message transitions it to visible.
-        const compactId = "idle-compact-while-idle:1";
-        const basePayload = {
-          id: compactId,
-          threadId: chatThreadId,
-          runId: null,
-          nodeId: null,
-          role: "user",
-          text: "/compact",
-          attachments: [] as Array<unknown>,
-          streaming: false,
-          createdBy: "user",
-          creationSource: "web",
-          createdAt: now,
-          updatedAt: now,
-        };
-        yield* sql`
-          INSERT INTO orchestration_v2_projection_messages (
-            message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
-          ) VALUES (
-            ${compactId}, ${chatThreadId}, NULL, NULL, 'user', 0, ${now}, ${now},
-            ${JSON.stringify(basePayload)}
-          )
-        `;
-        const hitsBefore = yield* sql`
-          SELECT rowid FROM orchestration_v2_message_search WHERE text MATCH '"compact"'
-        `;
-        assert.equal(hitsBefore.length, 0);
-
-        yield* sql`
-          UPDATE orchestration_v2_projection_messages
-          SET payload_json = ${JSON.stringify({
-            ...basePayload,
-            attachments: [
-              { type: "image", id: "att-1", name: "a.png", mimeType: "image/png", sizeBytes: 1 },
-            ],
-          })}
-          WHERE message_id = ${compactId}
-        `;
-        const hitsAfter = yield* sql`
-          SELECT rowid FROM orchestration_v2_message_search WHERE text MATCH '"compact"'
-        `;
-        assert.equal(hitsAfter.length, 1);
-      }).pipe(Effect.provide(makeLayer())),
+      yield* syncMessageSearchTriggers(sql);
+      const [repaired] = yield* sql<{ readonly sql: string }>`
+        SELECT sql FROM sqlite_schema
+        WHERE type = 'trigger' AND name = 'orchestration_v2_message_search_insert'
+      `;
+      assert.include(repaired!.sql, needle);
+      assert.notInclude(repaired!.sql, mutated);
+    }).pipe(Effect.provide(makeLayer())),
   );
 
   it.effect(

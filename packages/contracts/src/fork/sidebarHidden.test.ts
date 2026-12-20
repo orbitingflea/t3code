@@ -13,16 +13,16 @@ describe("sidebarHidden contracts", () => {
     assert.isFalse(isHiddenThread(undefined));
     assert.isFalse(isHiddenThread({}));
     assert.isFalse(isHiddenThread({ tags: [] }));
-    assert.isFalse(isHiddenThread({ tags: ["t3:chat"] }));
+    assert.isFalse(isHiddenThread({ tags: ["ops"] }));
     assert.isTrue(isHiddenThread({ tags: [HIDDEN_THREAD_TAG] }));
-    assert.isTrue(isHiddenThread({ tags: ["t3:chat", HIDDEN_THREAD_TAG] }));
+    assert.isTrue(isHiddenThread({ tags: ["ops", HIDDEN_THREAD_TAG] }));
   });
 
   it("adds t3:hidden idempotently while preserving other tags", () => {
     assert.deepEqual(withHiddenThreadTag(undefined), [HIDDEN_THREAD_TAG]);
     assert.deepEqual(withHiddenThreadTag([]), [HIDDEN_THREAD_TAG]);
-    assert.deepEqual(withHiddenThreadTag(["t3:chat"]), ["t3:chat", HIDDEN_THREAD_TAG]);
-    const existing = ["t3:chat", HIDDEN_THREAD_TAG] as const;
+    assert.deepEqual(withHiddenThreadTag(["ops"]), ["ops", HIDDEN_THREAD_TAG]);
+    const existing = ["ops", HIDDEN_THREAD_TAG] as const;
     assert.strictEqual(withHiddenThreadTag(existing), existing);
   });
 
@@ -30,11 +30,11 @@ describe("sidebarHidden contracts", () => {
     assert.deepEqual(withoutHiddenThreadTag(undefined), []);
     assert.deepEqual(withoutHiddenThreadTag([]), []);
     assert.deepEqual(withoutHiddenThreadTag([HIDDEN_THREAD_TAG]), []);
-    assert.deepEqual(withoutHiddenThreadTag(["t3:chat", HIDDEN_THREAD_TAG, "ops"]), [
-      "t3:chat",
+    assert.deepEqual(withoutHiddenThreadTag(["custom", HIDDEN_THREAD_TAG, "ops"]), [
+      "custom",
       "ops",
     ]);
-    const untouched = ["t3:chat"] as const;
+    const untouched = ["ops"] as const;
     assert.strictEqual(withoutHiddenThreadTag(untouched), untouched);
   });
 });

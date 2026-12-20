@@ -529,24 +529,12 @@ const ReplayTestLayer = Layer.mergeAll(
   CommandOutputHub.layer,
 ).pipe(Layer.provideMerge(makeMcpTestBaseLayer({ prefix: "t3-ws-replay-" })));
 
-const insertClassicThreadProjection = (sql: SqlClient.SqlClient, threadId: ThreadId, now: string) =>
-  sql`
-    INSERT INTO orchestration_v2_projection_threads (
-      thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
-      active_provider_thread_id, created_at, updated_at, archived_at, deleted_at, payload_json
-    ) VALUES (
-      ${threadId}, 'project:replay', 'Replay', 'codex', 'full-access', 'default',
-      NULL, ${now}, ${now}, NULL, NULL, '{}'
-    )
-  `;
-
 const resumeSkipsUnknownTypes = (scope: "thread" | "shell") =>
   Effect.gen(function* () {
     const store = yield* OrchestrationEventStore.OrchestrationEventStore;
     const sql = yield* SqlClient.SqlClient;
     const now = "2026-01-05T00:00:00.000Z";
     const threadId = ThreadId.make("thread:replay");
-    if (scope === "thread") yield* insertClassicThreadProjection(sql, threadId, now);
     const projectId = ProjectId.make("project:replay");
     const project = makeTestProjectShell({
       id: projectId,
@@ -668,7 +656,6 @@ it.effect("coalesces streaming replay before synchronization and the live tail",
     const sql = yield* SqlClient.SqlClient;
     const threadId = ThreadId.make("thread:streaming-replay");
     const now = "2026-10-27T00:00:00.000Z";
-    yield* insertClassicThreadProjection(sql, threadId, now);
     const insert = (version: number, text: string, streaming: boolean) => sql<{
       sequence: number;
     }>`
@@ -1496,11 +1483,9 @@ it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
 
 it.effect("shares each live event item across subscribers and dedupes bodies per subscriber", () =>
   Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
     const threadId = ThreadId.make("thread:shared-live");
     const messageId = MessageId.make("message:shared-live");
     const at = DateTime.makeUnsafe("2026-10-31T00:00:00.000Z");
-    yield* insertClassicThreadProjection(sql, threadId, DateTime.formatIso(at));
     const owner = { threadId, runId: null, nodeId: null, createdAt: at, updatedAt: at };
     // DateTime memoizes its formatted parts, so only the plain records are frozen.
     const freeze = <A>(value: A): A => {
@@ -3034,7 +3019,6 @@ it.effect("thread resume replays a deleted thread's deletion and nothing recorde
     const sql = yield* SqlClient.SqlClient;
     const now = "2026-10-13T00:00:00.000Z";
     const threadId = ThreadId.make("thread:deleted-resume");
-    yield* insertClassicThreadProjection(sql, threadId, now);
     const insert = (version: number, type: string, payload: object) => sql`
       INSERT INTO orchestration_events (
         event_id, aggregate_kind, stream_id, stream_version, event_type,
@@ -3087,11 +3071,9 @@ it.effect("thread resume replays a deleted thread's deletion and nothing recorde
 
 it.effect("subscribeOrchestrationV2Thread emits text-deltas only when opted in", () =>
   Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
     const now = DateTime.makeUnsafe("2026-10-13T00:00:00.000Z");
     const later = DateTime.makeUnsafe("2026-10-13T00:00:01.000Z");
     const threadId = ThreadId.make("thread:text-deltas-opt-in");
-    yield* insertClassicThreadProjection(sql, threadId, DateTime.formatIso(now));
     const messageId = MessageId.make("message:text-deltas");
     const itemId = TurnItemId.make("item:text-deltas");
     const stored = (
@@ -3267,7 +3249,6 @@ it.effect(
       const now = DateTime.makeUnsafe("2026-10-13T00:00:00.000Z");
       const later = DateTime.makeUnsafe("2026-10-13T00:00:01.000Z");
       const threadId = ThreadId.make("thread:reasoning-compact-delta");
-      yield* insertClassicThreadProjection(sql, threadId, DateTime.formatIso(now));
       const itemId = TurnItemId.make("item:reasoning-compact-delta");
       // Longer than the compaction threshold, so the settled body would become a preview.
       const streamedText = "Reasoning step that keeps going. ".repeat(10);
@@ -3364,7 +3345,6 @@ it.effect(
       const t3 = DateTime.makeUnsafe("2026-10-13T00:00:03.000Z");
       const t4 = DateTime.makeUnsafe("2026-10-13T00:00:04.000Z");
       const threadId = ThreadId.make("thread:text-deltas-resume");
-      yield* insertClassicThreadProjection(sql, threadId, DateTime.formatIso(t0));
       const projectId = ProjectId.make("project:text-deltas-resume");
       const messageId = MessageId.make("message:text-deltas-resume");
       const itemId = TurnItemId.make("item:text-deltas-resume");

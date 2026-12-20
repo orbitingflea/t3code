@@ -11,7 +11,6 @@ import {
   ThreadId,
   TreeNodeId,
   TurnItemId,
-  type OrchestrationV2ConversationMessage,
   type OrchestrationV2TurnItem,
   type TreeChatStreamEvent,
 } from "@t3tools/contracts";
@@ -29,7 +28,6 @@ import * as ThreadManagementService from "../../orchestration-v2/ThreadManagemen
 import * as ProcessRunner from "../../processRunner.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
-import { validateChatReplyAfter } from "../chatMode/ChatReplyReceipt.ts";
 import { FyiForwardCommand, type FyiForwardPayload } from "../threadSend/fyiForwarder.ts";
 import * as TreeChatService from "./TreeChatService.ts";
 import { ensureTreeChatSchema } from "./TreeChatStore.ts";
@@ -126,7 +124,7 @@ function makeTestLayer(options?: {
 }
 
 it.effect(
-  "persists roots, siblings, edit-as-sibling, multi-parent merge, and dispatches silent user triggers compatible with ChatReplyReceipt",
+  "persists roots, siblings, edit-as-sibling, multi-parent merge, and dispatches silent user triggers",
   () => {
     const sends: Array<RecordedSend> = [];
     const compactionItem: Extract<OrchestrationV2TurnItem, { readonly type: "compaction" }> = {
@@ -241,32 +239,6 @@ it.effect(
           summary: "Compacted earlier turns",
         },
       ]);
-
-      // Silent tree triggers must remain invisible to ChatReplyReceipt's visible user messages check.
-      const silentMessages: ReadonlyArray<OrchestrationV2ConversationMessage> = sends.map(
-        (entry) => ({
-          id: entry.input.messageId,
-          threadId,
-          runId: RunId.make("run-1"),
-          nodeId: null,
-          role: "user",
-          text: entry.input.text,
-          attachments: [],
-          streaming: false,
-          createdBy: "user",
-          creationSource: "web",
-          createdAt: DateTime.makeUnsafe("2026-12-09T02:00:00.000Z"),
-          updatedAt: DateTime.makeUnsafe("2026-12-09T02:00:00.000Z"),
-        }),
-      );
-      expect(
-        validateChatReplyAfter({
-          threadId,
-          after: "none",
-          userMessages: silentMessages,
-          excludedRunIds: new Set(),
-        }),
-      ).toEqual({ ok: true });
     }).pipe(Effect.provide(makeTestLayer({ enabled: true, compactions: [compactionItem], sends })));
   },
 );

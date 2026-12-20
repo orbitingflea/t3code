@@ -2,7 +2,6 @@ import appCss from "../../index.css?inline";
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
   AuthStandardClientScopes,
-  CHAT_THREAD_TAG,
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
   ExecutionEnvironmentDescriptor,
@@ -616,7 +615,7 @@ describe("sidebar unified Hidden shelf (real app, mock-free)", () => {
     });
 
     const chatNormal = makeThreadShell("chat-normal", "Chat Normal", {
-      tags: [CHAT_THREAD_TAG],
+      tags: ["ops"],
     });
     const classicNormal = makeThreadShell("classic-normal", "Classic Normal");
     const agentHidden = makeThreadShell("agent-hidden", "Agent Hidden", {
@@ -768,7 +767,7 @@ describe("sidebar unified Hidden shelf (real app, mock-free)", () => {
     });
 
     const normalThread = makeThreadShell("boring-normal", "Boring Normal", {
-      tags: [CHAT_THREAD_TAG],
+      tags: ["ops"],
     });
     const anchorThread = makeThreadShell("boring-anchor", "Boring Anchor");
     const hiddenThread = makeThreadShell("boring-hidden", "Boring Hidden", {
