@@ -801,7 +801,7 @@ const threadPullRequestLinksEqual = Schema.toEquivalence(Schema.NullOr(ThreadLin
 const EARLY_LIMIT_RETRY_DELAYS_MS = [2 * 60_000, 28 * 60_000];
 
 /** `runMessageId` is the limited run's message; early retry `n` sends `limit-retry:n:…`. */
-export function nextLimitRetry(failedAtMs: number, resetMs: number, runMessageId?: string) {
+function nextLimitRetry(failedAtMs: number, resetMs: number, runMessageId?: string) {
   const [kind, attempt] = runMessageId?.split(":") ?? [];
   const next = kind === "limit-retry" ? Number(attempt) + 1 : 0;
   const delay = EARLY_LIMIT_RETRY_DELAYS_MS[next];
