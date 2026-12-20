@@ -260,6 +260,10 @@ export function markdownLinkExclusionRanges(markdown: string) {
   return codeRanges(markdown, "display");
 }
 
+export function inlineCodeRanges(markdown: string) {
+  return codeRanges(markdown, "inline");
+}
+
 /** Completion stays out of Markdown code, as the web editor's code check does for its rich text. */
 export function isInsideMarkdownCode(markdown: string, cursor: number): boolean {
   return codeRanges(markdown, "completion").some(

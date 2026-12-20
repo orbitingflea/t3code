@@ -1,8 +1,14 @@
-import { ScheduledTaskId } from "@t3tools/contracts";
+import {
+  ChatAttachmentId,
+  ComposerContextId,
+  ScheduledTaskId,
+  VOICE_TRANSCRIPTION_PENDING_MARKER,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildComposerPromptHistoryEntries,
+  recallComposerMessage,
   recallableComposerPrompt,
   stepComposerPromptHistory,
   type ComposerPromptHistoryPosition,
@@ -108,5 +114,71 @@ describe("stepComposerPromptHistory", () => {
     expect(backward(position, "third edited")).toBeNull();
     expect(forward(position, "third edited")).toBeNull();
     expect(backward(position, "")?.position).toEqual({ entryId: "m3", recalled: "third" });
+  });
+
+  it("restores pending and completed voice chips on rewind", () => {
+    const attachmentId = ChatAttachmentId.make("att-voice-rewind");
+    const oldContextId = ComposerContextId.make("ctx-old-voice");
+    const newChip = "[Voice](t3-context://v1/file/ctx-new-voice)";
+    const context = {
+      version: 1 as const,
+      records: [
+        {
+          version: 1 as const,
+          kind: "file" as const,
+          label: "Voice",
+          contextId: oldContextId,
+          attachmentId,
+          name: "Voice.wav",
+          mimeType: "audio/wav",
+          sizeBytes: 32_044,
+        },
+      ],
+    };
+    const attachmentChips = new Map([[oldContextId, newChip]]);
+
+    const pendingText = `Before ${VOICE_TRANSCRIPTION_PENDING_MARKER} after`;
+    const pendingStart = "Before ".length;
+    const pendingEnd = pendingStart + VOICE_TRANSCRIPTION_PENDING_MARKER.length;
+    expect(
+      recallComposerMessage(
+        {
+          text: pendingText,
+          context,
+          voiceTranscripts: [
+            {
+              attachmentId,
+              fileName: "Voice.wav",
+              status: "pending",
+              start: pendingStart,
+              end: pendingEnd,
+              updatedAt: "2026-12-19T16:30:00.000Z",
+            },
+          ],
+        },
+        attachmentChips,
+      ).prompt,
+    ).toBe(`Before ${newChip} after`);
+
+    const completedText = "Before spoken words after";
+    expect(
+      recallComposerMessage(
+        {
+          text: completedText,
+          context,
+          voiceTranscripts: [
+            {
+              attachmentId,
+              fileName: "Voice.wav",
+              status: "completed",
+              start: "Before ".length,
+              end: "Before spoken words".length,
+              updatedAt: "2026-12-19T16:30:05.000Z",
+            },
+          ],
+        },
+        attachmentChips,
+      ).prompt,
+    ).toBe(`Before ${newChip} after`);
   });
 });

@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import {
   collectComposerContextReferences,
+  inlineCodeRanges,
   stripAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
 import { voiceContextRecordsByAttachmentId } from "@t3tools/shared/fork/voiceMessageSpans";
@@ -61,8 +62,11 @@ export function prepareUserMessageVoiceState(input: {
   }
 
   const contextRecords = voiceContextRecordsByAttachmentId(input.context);
+  const codeSpans = inlineCodeRanges(input.text);
   const inlineRefs = collectComposerContextReferences(input.text).filter(
-    (occurrence) => occurrence.kind === "file",
+    (occurrence) =>
+      occurrence.kind === "file" &&
+      !codeSpans.some((span) => span.start <= occurrence.start && occurrence.end <= span.end),
   );
   const firstRefByContextId = new Map<string, (typeof inlineRefs)[number]>();
   for (const occurrence of inlineRefs) {

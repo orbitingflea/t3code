@@ -4,12 +4,14 @@ import {
   EnvironmentContextRecord,
   type OrchestrationMessageContext,
   ThreadContextRecord,
+  type VoiceTranscriptEntry,
 } from "@t3tools/contracts";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
+import { restoreVoiceContextTokens } from "@t3tools/shared/fork/voiceMessageSpans";
 import { legacyReviewCommentSpans } from "@t3tools/shared/composerContextLegacy";
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import { trimMessageText } from "@t3tools/shared/model";
@@ -26,6 +28,7 @@ const isEnvironmentContextRecord = Schema.is(EnvironmentContextRecord);
 type ComposerPromptHistoryMessage = Parameters<typeof resolveUserMessagePresentation>[0] & {
   readonly id: string;
   readonly context?: OrchestrationMessageContext | undefined;
+  readonly voiceTranscripts?: ReadonlyArray<VoiceTranscriptEntry> | undefined;
 };
 
 /** Thread and machine mentions; the draft holds these records, so recall can restore their chips. */
@@ -180,16 +183,21 @@ export function recallableComposerPrompt(
  * `attachmentChips` maps the context ids of attachments put back in the draft to their new chips.
  */
 export function recallComposerMessage(
-  message: Pick<ComposerPromptHistoryMessage, "text" | "context">,
+  message: Pick<ComposerPromptHistoryMessage, "text" | "context" | "voiceTranscripts">,
   attachmentChips: ReadonlyMap<string, string> = new Map(),
 ): Pick<ComposerPromptHistoryEntry, "prompt" | "mentions"> {
   const records = message.context?.records ?? [];
   const threadRecords = records.filter(isThreadContextRecord);
   const environmentRecords = records.filter(isEnvironmentContextRecord);
+  const restoredText = restoreVoiceContextTokens({
+    text: message.text,
+    context: message.context,
+    voiceTranscripts: message.voiceTranscripts,
+  });
   const prompt = restoreTrailingTokenSpace(
     replaceComposerContextReferences(
       recallableComposerPrompt(
-        message.text,
+        restoredText,
         new Set([
           ...[...threadRecords, ...environmentRecords].map((record) => record.contextId),
           ...attachmentChips.keys(),
