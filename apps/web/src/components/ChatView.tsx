@@ -478,7 +478,6 @@ import { useSplitRendered } from "../fork/rightPanelSplit/renderedSplit";
 import { unfocusedPaneSurface } from "../fork/rightPanelSplit/splitLayout.logic";
 import { useModeSurfaceActions } from "../fork/dashboard/dashboardSurface";
 import { timelineCitation } from "../fork/dashboard/dashboardCitation";
-import { useChatSurface } from "../fork/chatMode/ChatWorkingIndicator";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow, ThreadSyncStatus } from "./chat/ThreadNow";
@@ -2443,21 +2442,6 @@ export default function ChatView(props: ChatViewProps) {
       ? activePreviewMiniPlayer
       : null;
   const canvasPreview = useThreadPreviewCanvasSource(activeThreadRef, shownPreviewMiniPlayer);
-  const chatSurface = useChatSurface({
-    isServerThread,
-    draftId,
-    projectionThread: serverProjection?.thread,
-    shellSource: activeThreadShell?.source,
-    environmentId,
-    working: isWorking,
-    localSendPending: isSendBusy,
-    draftHero: isDraftHeroState,
-    activityRun: activeActivityRun,
-    runtime: activeRuntime,
-    startedAt: activeWorkStartedAt,
-    composerInset: composerTimelineInset,
-    scrollToEndClearance,
-  });
   const detailsCardThread = embedded ? null : activeThreadRef;
   const threadPanelInlineOpen = useRightPanelStore((state) =>
     selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, detailsCardThread, "inline"),
@@ -2704,7 +2688,7 @@ export default function ChatView(props: ChatViewProps) {
   } = useTimelineFollow({
     legendListRef,
     loadOldestHistory: serverThreadHistory.hasMoreHistory ? loadOldestTimelineHistory : undefined,
-    composerTimelineInset: chatSurface.timelineInset,
+    composerTimelineInset,
     routeThreadKey,
     activeThreadKey,
     isServerThread,
@@ -4340,7 +4324,6 @@ export default function ChatView(props: ChatViewProps) {
                     ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
                     : {})}
                   isWorking={isWorking}
-                  chatPresentation={chatSurface.active}
                   runlessWorkActive={runlessWorkStartedAt !== null}
                   isCompacting={isCompacting}
                   awaitingUser={
@@ -4421,7 +4404,7 @@ export default function ChatView(props: ChatViewProps) {
                   anchorMessageId={timelineAnchorMessageId}
                   onAnchorReady={onTimelineAnchorReadyStable}
                   onAnchorSizeChanged={onTimelineAnchorSizeChangedStable}
-                  contentInsetEndAdjustment={chatSurface.timelineInset}
+                  contentInsetEndAdjustment={composerTimelineInset}
                   liveFollowEnabled={timelineLiveFollowEnabled}
                   onIsAtEndChange={onIsAtEndChangeStable}
                   onViewportAttach={attachTimelineViewport}
@@ -4437,12 +4420,11 @@ export default function ChatView(props: ChatViewProps) {
 
               {showScrollToBottom && !isThreadFindActive && (
                 <ScrollToEndButton
-                  bottom={chatSurface.scrollToEndBottom}
+                  bottom={scrollToEndClearance + 4}
                   summary={scrollToEndSummary}
                   onScrollToEnd={() => scrollToEnd(true)}
                 />
               )}
-              {chatSurface.indicator}
             </div>
 
             <div
@@ -4645,10 +4627,8 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                                 onComposerOverlayHeightChange={publishComposerOverlayHeightStable}
                                 permissionsShownInStrip={
-                                  (showComposerContextStrip && !isServerThread) ||
-                                  !chatSurface.policy.showPermissions
+                                  showComposerContextStrip && !isServerThread
                                 }
-                                chatPresentation={chatSurface.active}
                                 promptRef={promptRef}
                                 composerImagesRef={composerImagesRef}
                                 composerFilesRef={composerFilesRef}
@@ -4750,7 +4730,7 @@ export default function ChatView(props: ChatViewProps) {
                                       : undefined
                                   }
                                   availableEnvironments={logicalProjectEnvironments}
-                                  {...(isServerThread || !chatSurface.policy.showPermissions
+                                  {...(isServerThread
                                     ? {}
                                     : {
                                         trailing: (

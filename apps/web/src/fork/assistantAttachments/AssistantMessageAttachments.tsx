@@ -1,7 +1,7 @@
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { T, useGT, useLocale, useMessages, Var } from "gt-react";
 import { DownloadIcon, EyeIcon } from "lucide-react";
-import { use, useState } from "react";
+import { use } from "react";
 
 import { useAssetUrls } from "../../assets/assetUrls";
 import { buildExpandedImagePreview } from "../../components/chat/ExpandedImagePreview";
@@ -11,10 +11,6 @@ import { AttachmentImage } from "../../components/media/AttachmentImage";
 import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { cn } from "../../lib/utils";
-import {
-  createMessageAttachmentPreviewProjector,
-  selectMessageImageResources,
-} from "../../session-logic";
 import { type ChatMessage, isFileAttachment, isImageAttachment } from "../../types";
 
 export function AssistantMessageAttachments({ message }: { readonly message: ChatMessage }) {
@@ -27,39 +23,35 @@ function AssistantMessageAttachmentsContent({ message }: { readonly message: Cha
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
-  const resources = selectMessageImageResources(message.attachments);
-  const previewUrls = useAssetUrls(ctx.activeThreadEnvironmentId, resources);
-  const [projectPreviews] = useState(createMessageAttachmentPreviewProjector);
-  const previewUrlsById = new Map(
-    resources.flatMap((resource, index) => {
-      const url = previewUrls[index];
-      return url ? [[resource.attachmentId, url] as const] : [];
-    }),
+  const attachments = message.attachments ?? [];
+  const images = attachments.filter(isImageAttachment);
+  const files = attachments.filter(isFileAttachment);
+  const fetchedUrls = useAssetUrls(
+    ctx.activeThreadEnvironmentId,
+    images.map((image) => ({ _tag: "attachment" as const, attachmentId: image.id })),
   );
-  const messageWithPreviews = projectPreviews(message, (attachment) =>
-    previewUrlsById.get(attachment.id),
-  );
-  const images = (messageWithPreviews.attachments ?? []).filter(isImageAttachment);
-  const files = (message.attachments ?? []).filter(isFileAttachment);
-  const unknownAttachments = (message.attachments ?? []).filter(
-    (attachment) => !isImageAttachment(attachment) && !isFileAttachment(attachment),
-  );
+  const resolvedImages = images.map((image, index) => {
+    const previewUrl = image.previewUrl ?? fetchedUrls[index];
+    return previewUrl ? { ...image, previewUrl } : image;
+  });
+
+  if (resolvedImages.length === 0 && files.length === 0) return null;
 
   return (
     <div className="mt-2 flex flex-col items-start gap-2" data-assistant-attachments="true">
-      {images.length > 0 ? (
+      {resolvedImages.length > 0 ? (
         <div
           className={cn(
             "grid gap-2",
-            images.length === 1 ? "max-w-sm grid-cols-1" : "w-80 max-w-full grid-cols-2",
+            resolvedImages.length === 1 ? "max-w-sm grid-cols-1" : "w-80 max-w-full grid-cols-2",
           )}
         >
-          {images.map((image) => (
+          {resolvedImages.map((image) => (
             <div
               key={image.id}
               className={cn(
                 "overflow-hidden rounded-lg border border-border/80 bg-background/70",
-                images.length > 1 && "aspect-[4/3]",
+                resolvedImages.length > 1 && "aspect-[4/3]",
               )}
             >
               {image.previewUrl ? (
@@ -68,9 +60,8 @@ function AssistantMessageAttachmentsContent({ message }: { readonly message: Cha
                   className="block size-full cursor-zoom-in"
                   aria-label={gt`Preview ${{ label: image.name }}`}
                   onClick={() => {
-                    const preview = buildExpandedImagePreview(images, image.id);
-                    if (!preview) return;
-                    ctx.onImageExpand(preview);
+                    const preview = buildExpandedImagePreview(resolvedImages, image.id);
+                    if (preview) ctx.onImageExpand(preview);
                   }}
                 >
                   <AttachmentImage
@@ -82,7 +73,7 @@ function AssistantMessageAttachmentsContent({ message }: { readonly message: Cha
                     loading="lazy"
                     className={cn(
                       "block transform-gpu",
-                      images.length === 1
+                      resolvedImages.length === 1
                         ? "max-h-64 w-auto max-w-full object-contain"
                         : "size-full object-cover",
                     )}
@@ -98,7 +89,7 @@ function AssistantMessageAttachmentsContent({ message }: { readonly message: Cha
         </div>
       ) : null}
 
-      {files.length > 0 || unknownAttachments.length > 0 ? (
+      {files.length > 0 ? (
         <div className="flex max-w-md flex-col gap-1">
           {files.map((file) => {
             const label = file.name;
@@ -139,11 +130,9 @@ function AssistantMessageAttachmentsContent({ message }: { readonly message: Cha
                     />
                   }
                   label={
-                    <>
-                      <T>
-                        Download <Var>{label}</Var>
-                      </T>
-                    </>
+                    <T>
+                      Download <Var>{label}</Var>
+                    </T>
                   }
                 >
                   <DownloadIcon />
@@ -151,12 +140,6 @@ function AssistantMessageAttachmentsContent({ message }: { readonly message: Cha
               </div>
             );
           })}
-          {unknownAttachments.map((attachment) => (
-            <div key={attachment.id} className="flex min-w-0 items-center gap-2 py-1 text-sm">
-              <PierreEntryIcon pathValue={attachment.name} kind="file" theme={ctx.resolvedTheme} />
-              <span className="min-w-0 flex-1 truncate">{attachment.name}</span>
-            </div>
-          ))}
         </div>
       ) : null}
     </div>
