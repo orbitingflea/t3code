@@ -8,8 +8,7 @@ import {
   type VoiceTranscriptEntry,
 } from "@t3tools/contracts";
 import {
-  collectComposerContextReferences,
-  inlineCodeRanges,
+  collectMarkdownContextLinks,
   stripAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
 import { voiceContextRecordsByAttachmentId } from "@t3tools/shared/fork/voiceMessageSpans";
@@ -62,15 +61,9 @@ export function prepareUserMessageVoiceState(input: {
   }
 
   const contextRecords = voiceContextRecordsByAttachmentId(input.context);
-  const codeSpans = inlineCodeRanges(input.text);
-  const inlineRefs = collectComposerContextReferences(input.text).filter(
-    (occurrence) =>
-      occurrence.kind === "file" &&
-      !codeSpans.some((span) => span.start <= occurrence.start && occurrence.end <= span.end),
-  );
-  const firstRefByContextId = new Map<string, (typeof inlineRefs)[number]>();
-  for (const occurrence of inlineRefs) {
-    if (!firstRefByContextId.has(occurrence.contextId)) {
+  const firstRefByContextId = new Map<string, { readonly start: number; readonly end: number }>();
+  for (const occurrence of collectMarkdownContextLinks(input.text)) {
+    if (occurrence.kind === "file" && !firstRefByContextId.has(occurrence.contextId)) {
       firstRefByContextId.set(occurrence.contextId, occurrence);
     }
   }

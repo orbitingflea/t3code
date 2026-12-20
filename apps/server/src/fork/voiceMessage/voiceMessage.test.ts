@@ -199,7 +199,10 @@ describe("voiceMessageText", () => {
       "> ```md",
       "> [Voice](t3-context://v1/file/file_ctx_1)",
       "> ```",
-      "行内代码：`[Voice](t3-context://v1/file/file_ctx_1)`",
+      "",
+      "    [Voice](t3-context://v1/file/file_ctx_1)",
+      "",
+      "行内代码：`[Voice](t3-context://v1/file/file_ctx_1)` 与 \\[Voice](t3-context://v1/file/file_ctx_1)",
       "真实录音：[Voice](t3-context://v1/file/file_ctx_1) 结尾",
     ].join("\n");
     const context = {
@@ -230,10 +233,13 @@ describe("voiceMessageText", () => {
     const slot = prepared.voiceTranscripts![0]!;
     expect(slot.attachmentId).toBe(voice.id);
     expect(slot.status).toBe("pending");
-    // Code blocks and inline code remain untouched; only the real inline voice link becomes the pending marker.
+    // Code blocks, indented code, escaped brackets, and inline code remain untouched; only the real inline voice link becomes the pending marker.
     expect(prepared.text).toContain("  [Voice](t3-context://v1/file/file_ctx_1)");
     expect(prepared.text).toContain("> [Voice](t3-context://v1/file/file_ctx_1)");
-    expect(prepared.text).toContain("行内代码：`[Voice](t3-context://v1/file/file_ctx_1)`");
+    expect(prepared.text).toContain("    [Voice](t3-context://v1/file/file_ctx_1)");
+    expect(prepared.text).toContain(
+      "行内代码：`[Voice](t3-context://v1/file/file_ctx_1)` 与 \\[Voice](t3-context://v1/file/file_ctx_1)",
+    );
     expect(prepared.text).toContain(`真实录音：${VOICE_TRANSCRIPTION_PENDING_MARKER} 结尾`);
     const cps = Array.from(prepared.text);
     expect(cps.slice(slot.start, slot.end).join("")).toBe(VOICE_TRANSCRIPTION_PENDING_MARKER);

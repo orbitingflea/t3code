@@ -260,8 +260,43 @@ export function markdownLinkExclusionRanges(markdown: string) {
   return codeRanges(markdown, "display");
 }
 
-export function inlineCodeRanges(markdown: string) {
-  return codeRanges(markdown, "inline");
+export function collectMarkdownContextLinks(markdown: string): Array<{
+  kind: ComposerContextKind;
+  contextId: ComposerContextId;
+  start: number;
+  end: number;
+}> {
+  const links: Array<{
+    kind: ComposerContextKind;
+    contextId: ComposerContextId;
+    start: number;
+    end: number;
+  }> = [];
+  if (!markdown.includes("t3-context:")) return links;
+  const sourceOffset = markdown.startsWith("\uFEFF") ? 1 : 0;
+  const visit = (node: Nodes) => {
+    if (node.type === "link") {
+      const parsed = parseComposerContextHref(node.url);
+      const position = node.position;
+      if (
+        parsed !== null &&
+        position?.start.offset !== undefined &&
+        position.end.offset !== undefined
+      ) {
+        const start = position.start.offset + sourceOffset;
+        const end = position.end.offset + sourceOffset;
+        if (markdown[start] === "[") {
+          links.push({ ...parsed, start, end });
+        }
+      }
+      return;
+    }
+    if ("children" in node) {
+      for (const child of node.children) visit(child);
+    }
+  };
+  visit((markdownParser ??= createMarkdownParser()).parse(markdown));
+  return links;
 }
 
 /** Completion stays out of Markdown code, as the web editor's code check does for its rich text. */
