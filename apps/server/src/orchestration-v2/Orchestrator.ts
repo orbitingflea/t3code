@@ -19849,7 +19849,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             event.payload.completionDelivery?.state === "claimed",
         ))
     ) {
-      yield* mapDispatchError(command)(offerDelegatedCompletionDeliveries(command.threadId));
+      yield* offerDelegatedCompletionDeliveries(command.threadId).pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("Failed to offer delegated completion deliveries", {
+                threadId: command.threadId,
+                cause,
+              }),
+        ),
+      );
     }
     if (
       command.type === "delegated_task.wake-policy" ||

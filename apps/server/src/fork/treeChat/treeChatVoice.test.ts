@@ -604,7 +604,7 @@ it.effect("rejects voice attachments owned by another thread", () =>
 );
 
 it.effect(
-  "returns the existing voice card on clientRequestId retry after the pending upload is removed",
+  "returns the existing voice card on clientRequestId retry after the pending upload is removed, deduplicates repeated parents, and dispatches fresh commands after card deletion",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -613,10 +613,17 @@ it.effect(
 
         yield* Effect.gen(function* () {
           const treeChat = yield* TreeChatService.TreeChatService;
+          const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
           const config = yield* ServerConfig.ServerConfig;
           const projectId = ProjectId.make("project-tree-idem");
           const threadId = ThreadId.make("thread-tree-idem");
           yield* seedProjectAndThread(projectId, threadId, baseDir);
+
+          const root = yield* treeChat.postAssistantNode({
+            threadId,
+            parentIds: [],
+            text: "Unique parent excerpt",
+          });
 
           const pendingVoice = makeTreeVoice(
             "pending-00000000-0000-4000-8000-000000000012-wav",
@@ -626,13 +633,21 @@ it.effect(
 
           const first = yield* treeChat.postUserNode({
             threadId,
-            parentIds: [],
+            parentIds: [root.node.id, root.node.id],
             text: "",
             voice: pendingVoice,
             clientRequestId: "req-idem-voice",
           });
           assert.isDefined(first.node.voice);
           assert.notStrictEqual(first.node.voice?.attachmentId, pendingVoice.attachmentId);
+          assert.deepStrictEqual(first.node.parents, [root.node.id]);
+
+          const firstRecords = yield* projectionStore.getThreadRecords(threadId, ["messages"]);
+          const firstMessage = firstRecords.messages.find(
+            (message) => message.id === treeChatVoiceMessageId(first.node.id),
+          );
+          assert.isDefined(firstMessage);
+          assert.strictEqual(firstMessage!.text.split("Unique parent excerpt").length - 1, 1);
 
           const pendingPath = resolveAttachmentPath({
             attachmentsDir: config.attachmentsDir,
@@ -643,13 +658,39 @@ it.effect(
 
           const retry = yield* treeChat.postUserNode({
             threadId,
-            parentIds: [],
+            parentIds: [root.node.id],
             text: "",
             voice: pendingVoice,
             clientRequestId: "req-idem-voice",
           });
           assert.strictEqual(retry.node.id, first.node.id);
           assert.strictEqual(retry.node.voice?.attachmentId, first.node.voice?.attachmentId);
+
+          yield* treeChat.deleteNodes({
+            threadId,
+            nodeIds: [first.node.id],
+          });
+          yield* writeVoiceFile(pendingVoice);
+
+          const reposted = yield* treeChat.postUserNode({
+            threadId,
+            parentIds: [root.node.id],
+            text: "",
+            voice: pendingVoice,
+            clientRequestId: "req-idem-voice",
+          });
+          assert.notStrictEqual(reposted.node.id, first.node.id);
+          const repostedRecords = yield* projectionStore.getThreadRecords(threadId, ["messages"]);
+          const repostedMessage = repostedRecords.messages.find(
+            (message) => message.id === treeChatVoiceMessageId(reposted.node.id),
+          );
+          assert.isDefined(repostedMessage);
+          const transcribed = yield* awaitTreeNodeVoiceStatus(
+            threadId,
+            reposted.node.id,
+            "completed",
+          );
+          assert.strictEqual(transcribed.voice?.transcript, "Idempotent retry");
         }).pipe(
           Effect.provide(
             makeTestLayer("tree-voice-idem", baseDir, () => Effect.succeed("Idempotent retry")),
@@ -798,22 +839,6 @@ it.effect(
                         ),
                       ),
                     );
-                },
-                getProjectThreadRecords: (input, fields, filter) => {
-                  const requestedFields: ReadonlyArray<string> = fields;
-                  if (
-                    requestedFields.includes("messages") &&
-                    requestedFields.includes("turnItems")
-                  ) {
-                    return Effect.fail(
-                      new ThreadManagementService.ThreadManagementProjectionLoadError({
-                        projectId: input.projectId,
-                        threadId: input.threadId,
-                        cause: new Error("post-dispatch read unavailable"),
-                      }),
-                    );
-                  }
-                  return real.getProjectThreadRecords(input, fields, filter);
                 },
               }),
             ),

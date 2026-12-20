@@ -28,6 +28,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../../config.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import { cancelledBeforeStart } from "../../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import { forkParked } from "../../serverActivation.ts";
@@ -74,7 +75,7 @@ const make = Effect.gen(function* () {
       if (Option.isNone(projection) || projection.value.thread.deletedAt !== null) return false;
 
       const cancelledRunIds = new Set(
-        projection.value.runs.filter((run) => run.status === "cancelled").map((run) => run.id),
+        projection.value.runs.filter(cancelledBeforeStart).map((run) => run.id),
       );
       const ordered = projection.value.messages.toSorted(compareChronological);
       let nextJob:

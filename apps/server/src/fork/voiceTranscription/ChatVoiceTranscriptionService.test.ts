@@ -539,7 +539,7 @@ it.effect("recovers pending chat voice messages on startup scan", () =>
 );
 
 it.effect(
-  "skips cancelled regular chat voice messages instead of transcribing them with later context",
+  "skips unstarted cancelled regular chat voice messages while transcribing started cancelled runs",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -552,21 +552,31 @@ it.effect(
         const threadId = ThreadId.make("thread-voice-cancelled");
         yield* seedProjectAndThread(projectId, threadId, baseDir);
 
+        const startedCancelledAtt = makeVoiceAttachment(
+          "thread-voice-cancelled-att0",
+          "Voice 3.wav",
+        );
         const cancelledAtt = makeVoiceAttachment("thread-voice-cancelled-att1", "Voice.wav");
         const activeAtt = makeVoiceAttachment("thread-voice-cancelled-att2", "Voice 2.wav");
+        yield* writeVoiceAttachmentFile(startedCancelledAtt);
         yield* writeVoiceAttachmentFile(cancelledAtt);
         yield* writeVoiceAttachmentFile(activeAtt);
 
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const sql = yield* SqlClient.SqlClient;
 
+        const startedCancelledMsgId = MessageId.make("msg-1-started-cancelled");
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           commandId: CommandId.make("cmd:busy-turn"),
           threadId,
-          messageId: MessageId.make("msg-1-busy-turn"),
-          text: "First active turn",
-          attachments: [],
+          messageId: startedCancelledMsgId,
+          text: "[Voice](t3-context://v1/file/file_started_cancelled)",
+          attachments: [startedCancelledAtt],
+          context: makeVoiceContext([
+            { contextId: "file_started_cancelled", attachment: startedCancelledAtt },
+          ]),
           dispatchMode: { type: "queue_after_active" },
           modelSelection,
           createdBy: "user",
@@ -589,7 +599,11 @@ it.effect(
         });
 
         const runsBeforeCancel = (yield* projections.getThreadRecords(threadId, ["runs"])).runs;
+        const startedRun = runsBeforeCancel.find(
+          (run) => run.userMessageId === startedCancelledMsgId,
+        );
         const queuedRun = runsBeforeCancel.find((run) => run.userMessageId === cancelledMsgId);
+        assert.isDefined(startedRun);
         assert.isDefined(queuedRun);
         yield* orchestrator.dispatch({
           type: "queued-run.cancel",
@@ -597,6 +611,20 @@ it.effect(
           threadId,
           runId: queuedRun!.id,
         });
+
+        const startedNow = DateTime.formatIso(yield* DateTime.now);
+        yield* sql`
+          UPDATE orchestration_v2_projection_runs
+          SET status = 'cancelled',
+              completed_at = ${startedNow},
+              payload_json = json_set(
+                payload_json,
+                '$.status', 'cancelled',
+                '$.startedAt', ${startedNow},
+                '$.completedAt', ${startedNow}
+              )
+          WHERE run_id = ${startedRun!.id}
+        `;
 
         yield* orchestrator.dispatch({
           type: "message.dispatch",
@@ -636,7 +664,11 @@ it.effect(
               Layer.provide(
                 makeProviderInstanceRegistryLayer(({ prompt }) => {
                   prompts.push(prompt);
-                  return Effect.succeed("Active voice transcript");
+                  return Effect.succeed(
+                    prompts.length === 1
+                      ? "Started cancelled voice transcript"
+                      : "Active voice transcript",
+                  );
                 }),
               ),
             ),
@@ -647,11 +679,19 @@ it.effect(
           completedActive.voiceTranscripts?.[activeAtt.id]?.transcript,
           "Active voice transcript",
         );
-        assert.lengthOf(prompts, 1);
-        assert.include(prompts[0]!, "Later turn context after cancellation");
-        const cancelledMsg = (yield* projections.getThreadRecords(threadId, [
-          "messages",
-        ])).messages.find((candidate) => candidate.id === cancelledMsgId);
+        assert.lengthOf(prompts, 2);
+        assert.include(prompts[1]!, "Started cancelled voice transcript");
+        assert.include(prompts[1]!, "Later turn context after cancellation");
+        const finalMessages = (yield* projections.getThreadRecords(threadId, ["messages"]))
+          .messages;
+        const startedCancelledMsg = finalMessages.find(
+          (candidate) => candidate.id === startedCancelledMsgId,
+        );
+        const cancelledMsg = finalMessages.find((candidate) => candidate.id === cancelledMsgId);
+        assert.strictEqual(
+          startedCancelledMsg?.voiceTranscripts?.[startedCancelledAtt.id]?.transcript,
+          "Started cancelled voice transcript",
+        );
         assert.strictEqual(cancelledMsg?.voiceTranscripts?.[cancelledAtt.id]?.status, "pending");
       }).pipe(Effect.provide(baseLayer));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
