@@ -91,11 +91,7 @@ import {
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog";
 import { UsageLimitsSection } from "./UsageLimits";
-import {
-  FORECAST_TAB,
-  QuotaForecastTab,
-  useQuotaForecastTab,
-} from "../../fork/quotaForecast/QuotaForecastTab";
+import { FORECAST_TAB, QuotaForecastTab } from "../../fork/quotaForecast/QuotaForecastTab";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
 import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
@@ -216,13 +212,14 @@ export function UsagePage() {
       preferences.windowDays === 1 ? "hour" : "day",
     ),
   }));
-  const forecast = useQuotaForecastTab();
-  const metric = forecast.active ? FORECAST_TAB.value : preferences.metric;
-  const showingLimits = metric === "limits" || forecast.active;
+  const metric = preferences.metric;
+  const showingForecast = metric === FORECAST_TAB.value;
+  const showingLimits = metric === "limits" || showingForecast;
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [limitsNow, setLimitsNow] = useState(() => Date.now());
   const refreshingRef = useRef(false);
   const modalActionsRef = useRef<DialogPrimitive.Root.Actions | null>(null);
+  const forecastRefreshRef = useRef<(() => void) | null>(null);
   const [priceDialog, setPriceDialog] = useState<{ readonly model?: string } | null>(null);
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
@@ -277,9 +274,7 @@ export function UsagePage() {
     });
   };
   const selectMetric = (nextMetric: string | null | undefined) => {
-    if (nextMetric === FORECAST_TAB.value) return forecast.open();
-    if (!isUsageMetric(nextMetric)) return;
-    forecast.close();
+    if (nextMetric !== FORECAST_TAB.value && !isUsageMetric(nextMetric)) return;
     if (nextMetric === "limits") setLimitsNow(Date.now());
     updatePreferences({ metric: nextMetric });
   };
@@ -345,7 +340,7 @@ export function UsagePage() {
     if (showingLimits) {
       refreshingRef.current = true;
       setIsRefreshing(true);
-      forecast.refresh();
+      forecastRefreshRef.current?.();
       void refreshLimits().finally(() => {
         refreshingRef.current = false;
         setIsRefreshing(false);
@@ -565,8 +560,8 @@ export function UsagePage() {
                     ? gt`Select an environment to see limits.`
                     : gt`Select an environment to see usage.`}
               </p>
-            ) : forecast.active ? (
-              <QuotaForecastTab now={limitsNow} tab={forecast} />
+            ) : showingForecast ? (
+              <QuotaForecastTab now={limitsNow} refreshRef={forecastRefreshRef} />
             ) : showingLimits ? (
               <UsageLimitsSection
                 selectedEnvironmentIds={selectedEnvironmentIds}
