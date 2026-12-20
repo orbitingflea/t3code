@@ -660,14 +660,15 @@ it.effect(
 );
 
 it.effect(
-  "commits cards without post-dispatch reads and rolls back aborted writes, interruptions, and rejections so retries succeed",
+  "commits cards atomically across post-commit interruption and rolls back aborted writes so retries succeed",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-tree-voice-postfail-" });
-        const interruptStarted = yield* Deferred.make<void>();
-        let blockNextPreDispatch = false;
+        const postCommitReached = yield* Deferred.make<void>();
+        const releasePostCommit = yield* Deferred.make<void>();
+        let pauseNextAfterCommit = false;
 
         yield* Effect.gen(function* () {
           const treeChat = yield* TreeChatService.TreeChatService;
@@ -704,7 +705,6 @@ it.effect(
           assert.strictEqual(abortedExit._tag, "Failure");
           assert.lengthOf((yield* treeChat.getTree(threadId)).nodes, 0);
 
-          yield* writeVoiceFile(abortedVoice);
           const recovered = yield* treeChat.postUserNode({
             threadId,
             parentIds: [],
@@ -731,7 +731,7 @@ it.effect(
             "Voice 2.wav",
           );
           yield* writeVoiceFile(interruptedVoice);
-          blockNextPreDispatch = true;
+          pauseNextAfterCommit = true;
           const interruptedFiber = yield* Effect.forkChild(
             treeChat.postUserNode({
               threadId,
@@ -741,14 +741,22 @@ it.effect(
               clientRequestId: "req-interrupted-send",
             }),
           );
-          yield* Deferred.await(interruptStarted);
-          yield* Fiber.interrupt(interruptedFiber);
-          assert.deepStrictEqual(
-            (yield* treeChat.getTree(threadId)).nodes.map((n) => n.id),
-            [recovered.node.id],
-          );
+          yield* Deferred.await(postCommitReached);
+          interruptedFiber.interruptUnsafe();
+          yield* Deferred.succeed(releasePostCommit, undefined);
+          yield* Fiber.await(interruptedFiber);
 
-          yield* writeVoiceFile(interruptedVoice);
+          const nodesAfterInterrupt = (yield* treeChat.getTree(threadId)).nodes;
+          assert.lengthOf(nodesAfterInterrupt, 2);
+          const committedNode = nodesAfterInterrupt.find((node) => node.id !== recovered.node.id);
+          assert.isDefined(committedNode?.voice);
+          const committedAudioPath = resolveAttachmentPath({
+            attachmentsDir: config.attachmentsDir,
+            attachment: treeVoiceToFileAttachment(committedNode!.voice!),
+          });
+          assert.isNotNull(committedAudioPath);
+          assert.isTrue(yield* fs.exists(committedAudioPath!));
+
           const retriedAfterInterrupt = yield* treeChat.postUserNode({
             threadId,
             parentIds: [],
@@ -756,13 +764,18 @@ it.effect(
             voice: interruptedVoice,
             clientRequestId: "req-interrupted-send",
           });
-          assert.notStrictEqual(retriedAfterInterrupt.node.id, recovered.node.id);
+          assert.strictEqual(retriedAfterInterrupt.node.id, committedNode!.id);
           const recordsAfterInterruptRetry = yield* projectionStore.getThreadRecords(threadId, [
             "messages",
             "runs",
           ]);
           assert.lengthOf(recordsAfterInterruptRetry.messages, 2);
           assert.lengthOf(recordsAfterInterruptRetry.runs, 2);
+          assert.isTrue(
+            recordsAfterInterruptRetry.messages.some(
+              (message) => message.id === treeChatVoiceMessageId(retriedAfterInterrupt.node.id),
+            ),
+          );
         }).pipe(
           Effect.provide(
             makeTestLayer(
@@ -772,13 +785,19 @@ it.effect(
               (real) => ({
                 ...real,
                 dispatchToThread: (input) => {
-                  if (blockNextPreDispatch) {
-                    blockNextPreDispatch = false;
-                    return Deferred.succeed(interruptStarted, undefined).pipe(
-                      Effect.andThen(Effect.never),
-                    );
+                  if (!pauseNextAfterCommit) {
+                    return real.dispatchToThread(input);
                   }
-                  return real.dispatchToThread(input);
+                  pauseNextAfterCommit = false;
+                  return real
+                    .dispatchToThread(input)
+                    .pipe(
+                      Effect.tap(() =>
+                        Deferred.succeed(postCommitReached, undefined).pipe(
+                          Effect.andThen(Deferred.await(releasePostCommit)),
+                        ),
+                      ),
+                    );
                 },
                 getProjectThreadRecords: (input, fields, filter) => {
                   const requestedFields: ReadonlyArray<string> = fields;
