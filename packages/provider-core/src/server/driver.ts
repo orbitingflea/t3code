@@ -77,6 +77,13 @@ export interface ProviderInstance {
   ) => Effect.Effect<ProviderConsumeResetCreditOutcome, ProviderDriverError>;
   readonly orchestrationAdapter: ProviderAdapter.ProviderAdapter["Service"];
   readonly textGeneration: ProviderTextGeneration;
+  readonly transcribeVoice?: (input: {
+    readonly audioBytes: Uint8Array;
+    readonly mimeType: string;
+    readonly prompt: string;
+    readonly model: string;
+    readonly thoughtLevel: string;
+  }) => Effect.Effect<string, ProviderDriverError>;
   /** Its text generation can investigate a checkout read-only, which review guides need. */
   readonly investigatesCheckout?: boolean;
   readonly auth?: ProviderAuthController;

@@ -1,0 +1,189 @@
+import {
+  type ChatFileAttachment,
+  type ComposerContextId,
+  type OrchestrationMessageContext,
+  VOICE_TRANSCRIPTION_FAILED_MARKER,
+  VOICE_TRANSCRIPTION_PENDING_MARKER,
+} from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "../composerContextReferences.ts";
+
+import {
+  applyVoiceTranscriptOutcome,
+  buildInitialVoiceTranscripts,
+  renderVoiceMessageText,
+  retryVoiceTranscripts,
+  splitVoiceMessageSegments,
+} from "./voiceTranscription.ts";
+
+function voiceAttachment(id: string, name = "Voice.wav"): ChatFileAttachment {
+  return {
+    type: "file",
+    id,
+    name,
+    mimeType: "audio/wav",
+    sizeBytes: 32_044,
+  };
+}
+
+function voiceContext(
+  entries: ReadonlyArray<{ readonly contextId: string; readonly attachment: ChatFileAttachment }>,
+): OrchestrationMessageContext {
+  return {
+    version: 1,
+    records: entries.map(({ contextId, attachment }) => ({
+      version: 1,
+      kind: "file",
+      contextId: contextId as ComposerContextId,
+      label: "Voice",
+      attachmentId: attachment.id,
+      name: attachment.name,
+      mimeType: attachment.mimeType,
+      sizeBytes: attachment.sizeBytes,
+    })),
+  };
+}
+
+describe("voiceTranscription shared helpers", () => {
+  it("keeps fenced code chips literal while resolving real voice attachments", () => {
+    const first = voiceAttachment("att-1", "Voice.wav");
+    const second = voiceAttachment("att-2", "Voice 2.wav");
+    const ctx = voiceContext([
+      { contextId: "file_v1", attachment: first },
+      { contextId: "file_v2", attachment: second },
+    ]);
+    const raw = [
+      "😀 Check",
+      "```md",
+      "[Voice](t3-context://v1/file/file_v1)",
+      "```",
+      "then [Voice](t3-context://v1/file/file_v1) and [Voice](t3-context://v1/file/file_v2) 🎉",
+    ].join("\n");
+
+    const transcripts = buildInitialVoiceTranscripts({
+      attachments: [first, second],
+      nowIso: "2026-12-20T01:00:00.000Z",
+    });
+    expect(transcripts).toEqual({
+      "att-1": { status: "pending", updatedAt: "2026-12-20T01:00:00.000Z" },
+      "att-2": { status: "pending", updatedAt: "2026-12-20T01:00:00.000Z" },
+    });
+
+    const segments = splitVoiceMessageSegments({
+      text: raw,
+      attachments: [first, second],
+      context: ctx,
+      voiceTranscripts: transcripts,
+    });
+    expect(segments.filter((segment) => segment.type === "voice")).toHaveLength(2);
+
+    const rendered = renderVoiceMessageText({
+      text: raw,
+      attachments: [first, second],
+      context: ctx,
+      voiceTranscripts: transcripts,
+      mode: "display",
+    });
+    expect(rendered).toContain("```md\n[Voice](t3-context://v1/file/file_v1)\n```");
+    expect(rendered).toContain(
+      `then ${VOICE_TRANSCRIPTION_PENDING_MARKER} and ${VOICE_TRANSCRIPTION_PENDING_MARKER} 🎉`,
+    );
+  });
+
+  it("renders attachment-only bootstrap prompts as voice markers or transcripts", () => {
+    const clip = voiceAttachment("att-1");
+    const pending = buildInitialVoiceTranscripts({
+      attachments: [clip],
+      nowIso: "2026-12-20T01:00:00.000Z",
+    });
+
+    expect(
+      renderVoiceMessageText({
+        text: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+        attachments: [clip],
+        voiceTranscripts: pending,
+        mode: "display",
+      }),
+    ).toBe(VOICE_TRANSCRIPTION_PENDING_MARKER);
+    expect(
+      renderVoiceMessageText({
+        text: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+        attachments: [clip],
+        voiceTranscripts: pending,
+        mode: "completed-only",
+      }),
+    ).toBe("");
+  });
+
+  it("applies outcomes, locks completed entries, retries failed entries, and preserves state on edits", () => {
+    const clip1 = voiceAttachment("att-1", "Voice.wav");
+    const clip2 = voiceAttachment("att-2", "Voice 2.wav");
+    const ctx = voiceContext([
+      { contextId: "file_1", attachment: clip1 },
+      { contextId: "file_2", attachment: clip2 },
+    ]);
+    const text = "Hi [Voice](t3-context://v1/file/file_1) + [Voice](t3-context://v1/file/file_2)";
+
+    const initial = buildInitialVoiceTranscripts({
+      attachments: [clip1, clip2],
+      nowIso: "2026-12-20T01:00:00.000Z",
+    });
+    const completed1 = applyVoiceTranscriptOutcome({
+      voiceTranscripts: initial,
+      attachmentId: "att-1",
+      outcome: { status: "completed", transcript: "Done" },
+      nowIso: "2026-12-20T01:00:02.000Z",
+    })!;
+    expect(
+      applyVoiceTranscriptOutcome({
+        voiceTranscripts: completed1,
+        attachmentId: "att-1",
+        outcome: { status: "completed", transcript: "Changed" },
+        nowIso: "2026-12-20T01:00:03.000Z",
+      }),
+    ).toBeNull();
+
+    const failed2 = applyVoiceTranscriptOutcome({
+      voiceTranscripts: completed1,
+      attachmentId: "att-2",
+      outcome: { status: "failed", error: "provider unavailable" },
+      nowIso: "2026-12-20T01:00:04.000Z",
+    })!;
+    expect(
+      renderVoiceMessageText({
+        text,
+        attachments: [clip1, clip2],
+        context: ctx,
+        voiceTranscripts: failed2,
+        mode: "display",
+      }),
+    ).toBe(`Hi Done + ${VOICE_TRANSCRIPTION_FAILED_MARKER}`);
+
+    const retried = retryVoiceTranscripts({
+      voiceTranscripts: failed2,
+      nowIso: "2026-12-20T01:00:05.000Z",
+    })!;
+    expect(retried["att-1"]?.status).toBe("completed");
+    expect(retried["att-2"]).toEqual({
+      status: "pending",
+      updatedAt: "2026-12-20T01:00:05.000Z",
+    });
+
+    const edited = buildInitialVoiceTranscripts({
+      attachments: [clip1, clip2],
+      nowIso: "2026-12-20T01:00:06.000Z",
+      existing: retried,
+    });
+    expect(edited).toEqual(retried);
+    expect(
+      renderVoiceMessageText({
+        text,
+        attachments: [clip1, clip2],
+        context: ctx,
+        voiceTranscripts: edited,
+        mode: "completed-only",
+      }),
+    ).toBe("Hi Done + ");
+  });
+});

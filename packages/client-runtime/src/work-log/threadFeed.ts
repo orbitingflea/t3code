@@ -162,6 +162,7 @@ export interface ThreadFeedMessage {
   readonly role: "user" | "assistant";
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly voiceTranscripts?: import("@t3tools/contracts").VoiceMessageTranscripts | undefined;
   readonly mediaSizes?: import("@t3tools/contracts").OrchestrationV2MessageMediaSizes | undefined;
   readonly runId: RunId | null;
   readonly streaming: boolean;
@@ -3633,6 +3634,7 @@ export function buildThreadFeed(
                 ...(item.senderThreadId ? { senderThreadId: item.senderThreadId } : {}),
                 ...(item.linkedSender ? { linkedSender: item.linkedSender } : {}),
                 ...(item.idleCompaction ? { idleCompaction: item.idleCompaction } : {}),
+                ...(item.voiceTranscripts ? { voiceTranscripts: item.voiceTranscripts } : {}),
               }
             : {}),
           visibility: row.visibility,

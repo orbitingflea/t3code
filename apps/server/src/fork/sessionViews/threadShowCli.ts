@@ -44,7 +44,9 @@ export interface ThreadShowNormalizedItem {
   readonly callId: string | null;
   readonly isError: boolean | null;
   readonly status: string | null;
+  readonly finalized?: boolean;
   readonly output: string | null;
+  readonly fromVoice?: boolean;
 }
 
 export interface ThreadShowViewJsonOutput {
@@ -229,7 +231,9 @@ function normalizeTimelineItem(
     callId: item.callId ?? item.subagentId ?? null,
     isError: item.isError ?? (item.type === "error" || item.status === "failed" ? true : null),
     status: item.status ?? null,
+    ...(item.finalized === undefined ? {} : { finalized: item.finalized }),
     output,
+    ...(item.fromVoice === true ? { fromVoice: true } : {}),
   };
 }
 

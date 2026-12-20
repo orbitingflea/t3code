@@ -358,3 +358,62 @@ it.effect(
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer)),
     ),
 );
+
+it.effect(
+  "t3 thread show propagates finalized and fromVoice flags for pending and completed voice messages",
+  () =>
+    Effect.gen(function* () {
+      const baseDir = yield* setupServerDir;
+      const voiceItems: ReadonlyArray<OrchestratorMcpThreadTimelineItem> = [
+        makeItem({
+          position: 0,
+          itemId: "voice-done",
+          type: "user_message",
+          kind: "user",
+          status: "completed",
+          finalized: true,
+          fromVoice: true,
+          text: "Transcribed voice message",
+        }),
+        makeItem({
+          position: 1,
+          itemId: "voice-pending",
+          type: "user_message",
+          kind: "user",
+          status: "completed",
+          finalized: false,
+          fromVoice: true,
+          text: "[Voice message: transcription pending]",
+        }),
+      ];
+
+      const call: McpToolSession["call"] = () =>
+        Effect.succeed({
+          structuredContent: {
+            thread: threadDetail(voiceItems.length),
+            recentRuns: [],
+            items: voiceItems,
+            nextPosition: 1,
+            hasMore: false,
+            earlierPosition: null,
+          },
+        });
+
+      const lines = yield* runShow(
+        baseDir,
+        ["--view", "messages", "--all", "--json", threadId],
+        call,
+      );
+      const parsed = JSON.parse(lines.at(-1) ?? "{}") as ThreadShowViewJsonOutput;
+      assert.lengthOf(parsed.items, 2);
+      assert.strictEqual(parsed.items[0]?.status, "completed");
+      assert.strictEqual(parsed.items[0]?.finalized, true);
+      assert.strictEqual(parsed.items[0]?.fromVoice, true);
+      assert.strictEqual(parsed.items[1]?.status, "completed");
+      assert.strictEqual(parsed.items[1]?.finalized, false);
+      assert.strictEqual(parsed.items[1]?.fromVoice, true);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer)),
+    ),
+);

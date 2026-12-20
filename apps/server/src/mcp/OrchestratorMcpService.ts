@@ -177,6 +177,11 @@ import {
   formatTraceTurnItemText,
   sessionViewItemMetadata,
 } from "../fork/sessionViews/itemProjection.ts";
+import {
+  hasPendingVoiceTranscripts,
+  hasVoiceTranscripts,
+  renderVoiceMessageText,
+} from "@t3tools/shared/fork/voiceTranscription";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
@@ -1470,8 +1475,19 @@ function timelineItem(input: {
 }): OrchestratorMcpThreadTimelineItem {
   const { item } = input.row;
   const view = input.view ?? "messages";
+  const voiceTranscripts = item.type === "user_message" ? item.voiceTranscripts : undefined;
   const itemText =
-    view === "trace" ? formatTraceTurnItemText(item, turnItemText) : turnItemText(item);
+    item.type === "user_message" && hasVoiceTranscripts(voiceTranscripts)
+      ? renderVoiceMessageText({
+          text: item.text,
+          attachments: item.attachments,
+          context: item.context,
+          voiceTranscripts,
+          mode: "display",
+        })
+      : view === "trace"
+        ? formatTraceTurnItemText(item, turnItemText)
+        : turnItemText(item);
   const text = itemText === null ? null : withoutWebhookUrlToken(itemText);
   const offset = textPageStart(text, input.textOffset ?? 0);
   const end = textPageEnd(text, offset, input.maxChars);
@@ -1490,6 +1506,10 @@ function timelineItem(input: {
           ?.find((candidate) => candidate.id === messageId);
   const meta = sessionViewItemMetadata(item, message, view);
   const { args, ...restMeta } = meta;
+  const finalized =
+    input.row.item.status !== "pending" &&
+    input.row.item.status !== "running" &&
+    !hasPendingVoiceTranscripts(voiceTranscripts);
   const activity = input.row.item;
   const description =
     offset === 0 && activity.type === "command_execution" && activity.description !== undefined
@@ -1525,6 +1545,8 @@ function timelineItem(input: {
     textTruncated,
     ...(textTruncated ? { nextTextOffset: end } : {}),
     ...restMeta,
+    finalized,
+    ...(hasVoiceTranscripts(voiceTranscripts) ? { fromVoice: true } : {}),
     ...(input.omitArgs === true || args === undefined ? {} : { args }),
     updatedAt: DateTime.formatIso(input.row.item.updatedAt),
   };

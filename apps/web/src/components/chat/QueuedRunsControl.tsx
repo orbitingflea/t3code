@@ -18,6 +18,8 @@ import {
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
+import { hasVoiceTranscripts } from "@t3tools/shared/fork/voiceTranscription";
+import { ChatVoiceQueuedPreview } from "../../fork/voiceTranscription/ChatVoiceMessageBody";
 import {
   parseGoalCommand,
   type ChatAttachment as ContractChatAttachment,
@@ -711,7 +713,17 @@ function QueuedMessage(props: {
               </span>
             ) : null}
             {/* In full, like a sent turn: a queued message is read before it is sent. */}
-            {props.previewText ? <QueuedMessageText text={props.previewText} /> : null}
+            {props.message?.voiceTranscripts &&
+            hasVoiceTranscripts(props.message.voiceTranscripts) ? (
+              <ChatVoiceQueuedPreview
+                text={props.message.text}
+                attachments={props.message.attachments ?? []}
+                context={props.message.context}
+                voiceTranscripts={props.message.voiceTranscripts}
+              />
+            ) : props.previewText ? (
+              <QueuedMessageText text={props.previewText} />
+            ) : null}
           </div>
         ) : null}
       </div>

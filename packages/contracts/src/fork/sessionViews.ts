@@ -29,6 +29,8 @@ export const SessionViewTimelineItemFields = {
   callId: Schema.optional(Schema.NullOr(Schema.String)),
   isError: Schema.optional(Schema.NullOr(Schema.Boolean)),
   output: Schema.optional(Schema.NullOr(Schema.String)),
+  finalized: Schema.optional(Schema.Boolean),
+  fromVoice: Schema.optional(Schema.Boolean),
 } as const;
 
 export const DelegateTaskRootContextOptionFields = {

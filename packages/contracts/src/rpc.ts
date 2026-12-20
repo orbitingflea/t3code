@@ -104,6 +104,7 @@ import {
 import { ExternalLauncherError, LaunchEditorInput } from "./editor.ts";
 import { WsAnytaskGetBoardRpc, WsAnytaskReadTaskRpc } from "./fork/anytaskDashboard.ts";
 import { WS_TREE_CHAT_RPCS } from "./fork/treeChat.ts";
+import { WS_VOICE_TRANSCRIPTION_RPCS } from "./fork/voiceTranscription.ts";
 import { WsHostMonitorGetSnapshotRpc } from "./fork/hostMonitor.ts";
 import { WsQuotaForecastGetHistoryRpc } from "./fork/quotaForecast.ts";
 import {
@@ -3038,6 +3039,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsAnytaskGetBoardRpc,
   WsAnytaskReadTaskRpc,
   ...WS_TREE_CHAT_RPCS,
+  ...WS_VOICE_TRANSCRIPTION_RPCS,
   WsHostMonitorGetSnapshotRpc,
   WsQuotaForecastGetHistoryRpc,
   WsSubscribeServerConfigRpc,

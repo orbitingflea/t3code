@@ -1,0 +1,215 @@
+import {
+  VOICE_TRANSCRIPTION_FAILED_MARKER,
+  VOICE_TRANSCRIPTION_PENDING_MARKER,
+  type ChatAttachment,
+  type ChatFileAttachment,
+  type OrchestrationMessageContext,
+  type VoiceMessageTranscriptApplyOutcome,
+  type VoiceMessageTranscriptEntry,
+  type VoiceMessageTranscripts,
+} from "@t3tools/contracts";
+
+import {
+  collectComposerContextReferences,
+  isAttachmentOnlyBootstrapPrompt,
+  stripAttachmentOnlyBootstrapPrompt,
+} from "../composerContextReferences.ts";
+import { voiceMessageDuration } from "../speech.ts";
+
+function isChatVoiceAttachment(attachment: ChatAttachment): attachment is ChatFileAttachment {
+  return (
+    attachment.type === "file" &&
+    attachment.mimeType === "audio/wav" &&
+    voiceMessageDuration(attachment) !== null
+  );
+}
+
+export function hasVoiceTranscripts(
+  voiceTranscripts: VoiceMessageTranscripts | undefined,
+): boolean {
+  return voiceTranscripts !== undefined && Object.keys(voiceTranscripts).length > 0;
+}
+
+export function hasPendingVoiceTranscripts(
+  voiceTranscripts: VoiceMessageTranscripts | undefined,
+): boolean {
+  if (voiceTranscripts === undefined) return false;
+  return Object.values(voiceTranscripts).some((entry) => entry.status === "pending");
+}
+
+export function hasCompletedVoiceTranscripts(
+  voiceTranscripts: VoiceMessageTranscripts | undefined,
+): boolean {
+  if (voiceTranscripts === undefined) return false;
+  return Object.values(voiceTranscripts).some((entry) => entry.status === "completed");
+}
+
+export function normalizeVoiceTranscriptText(text: string): string {
+  return text.replace(/\r\n?/g, "\n").trim();
+}
+
+export function buildInitialVoiceTranscripts(input: {
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly nowIso: string;
+  readonly existing?: VoiceMessageTranscripts | undefined;
+}): VoiceMessageTranscripts | undefined {
+  const voiceAttachments = input.attachments.filter(isChatVoiceAttachment);
+  if (voiceAttachments.length === 0) return undefined;
+
+  const entries: Record<string, VoiceMessageTranscriptEntry> = {};
+  for (const attachment of voiceAttachments) {
+    entries[attachment.id] = input.existing?.[attachment.id] ?? {
+      status: "pending",
+      updatedAt: input.nowIso,
+    };
+  }
+  return entries;
+}
+
+export function applyVoiceTranscriptOutcome(input: {
+  readonly voiceTranscripts: VoiceMessageTranscripts | undefined;
+  readonly attachmentId: string;
+  readonly outcome: VoiceMessageTranscriptApplyOutcome;
+  readonly nowIso: string;
+}): VoiceMessageTranscripts | null {
+  const { voiceTranscripts, attachmentId, outcome, nowIso } = input;
+  const existing = voiceTranscripts?.[attachmentId];
+  if (existing === undefined || existing.status === "completed") return null;
+
+  return {
+    ...voiceTranscripts,
+    [attachmentId]:
+      outcome.status === "completed"
+        ? { status: "completed", transcript: outcome.transcript, updatedAt: nowIso }
+        : { status: "failed", error: outcome.error, updatedAt: nowIso },
+  };
+}
+
+export function retryVoiceTranscripts(input: {
+  readonly voiceTranscripts: VoiceMessageTranscripts | undefined;
+  readonly attachmentId?: string | undefined;
+  readonly nowIso: string;
+}): VoiceMessageTranscripts | null {
+  const { voiceTranscripts, attachmentId, nowIso } = input;
+  if (voiceTranscripts === undefined) return null;
+
+  let changed = false;
+  const next: Record<string, VoiceMessageTranscriptEntry> = {};
+  for (const [id, entry] of Object.entries(voiceTranscripts)) {
+    if (entry.status === "failed" && (attachmentId === undefined || id === attachmentId)) {
+      changed = true;
+      next[id] = { status: "pending", updatedAt: nowIso };
+    } else {
+      next[id] = entry;
+    }
+  }
+  return changed ? next : null;
+}
+
+export type VoiceMessageSegment =
+  | { readonly type: "text"; readonly start: number; readonly text: string }
+  | {
+      readonly type: "voice";
+      readonly attachmentId: string;
+      readonly entry: VoiceMessageTranscriptEntry;
+    };
+
+export function splitVoiceMessageSegments(input: {
+  readonly text: string;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly context?: OrchestrationMessageContext | undefined;
+  readonly voiceTranscripts: VoiceMessageTranscripts | undefined;
+}): ReadonlyArray<VoiceMessageSegment> {
+  const { text, attachments, context, voiceTranscripts } = input;
+  if (!hasVoiceTranscripts(voiceTranscripts) || voiceTranscripts === undefined) {
+    return text.length > 0 ? [{ type: "text", start: 0, text }] : [];
+  }
+
+  const rawText = isAttachmentOnlyBootstrapPrompt(text)
+    ? stripAttachmentOnlyBootstrapPrompt(text)
+    : text;
+
+  const attachmentIdByContextId = new Map<string, string>();
+  for (const record of context?.records ?? []) {
+    if (
+      record.kind === "file" &&
+      "attachmentId" in record &&
+      Object.hasOwn(voiceTranscripts, record.attachmentId)
+    ) {
+      attachmentIdByContextId.set(record.contextId, record.attachmentId);
+    }
+  }
+
+  const segments: Array<VoiceMessageSegment> = [];
+  const emitted = new Set<string>();
+  let cursor = 0;
+
+  for (const occurrence of collectComposerContextReferences(rawText)) {
+    if (occurrence.kind !== "file") continue;
+    const attachmentId = attachmentIdByContextId.get(occurrence.contextId);
+    if (attachmentId === undefined) continue;
+    const entry = voiceTranscripts[attachmentId];
+    if (entry === undefined) continue;
+    if (occurrence.start > cursor) {
+      segments.push({ type: "text", start: cursor, text: rawText.slice(cursor, occurrence.start) });
+    }
+    if (!emitted.has(attachmentId)) {
+      emitted.add(attachmentId);
+      segments.push({ type: "voice", attachmentId, entry });
+    }
+    cursor = occurrence.end;
+  }
+
+  if (cursor < rawText.length) {
+    segments.push({ type: "text", start: cursor, text: rawText.slice(cursor) });
+  }
+
+  const attachmentOrder = [
+    ...attachments
+      .filter((attachment) => Object.hasOwn(voiceTranscripts, attachment.id))
+      .map((a) => a.id),
+    ...Object.keys(voiceTranscripts),
+  ];
+  for (const attachmentId of attachmentOrder) {
+    if (emitted.has(attachmentId)) continue;
+    const entry = voiceTranscripts[attachmentId];
+    if (entry === undefined) continue;
+    emitted.add(attachmentId);
+    segments.push({ type: "voice", attachmentId, entry });
+  }
+
+  return segments;
+}
+
+export function renderVoiceMessageText(input: {
+  readonly text: string;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly context?: OrchestrationMessageContext | undefined;
+  readonly voiceTranscripts: VoiceMessageTranscripts | undefined;
+  readonly mode: "display" | "completed-only";
+}): string {
+  if (!hasVoiceTranscripts(input.voiceTranscripts)) return input.text;
+
+  const segments = splitVoiceMessageSegments(input);
+  let output = "";
+  for (const segment of segments) {
+    if (segment.type === "text") {
+      output += segment.text;
+      continue;
+    }
+    const piece =
+      segment.entry.status === "completed"
+        ? (segment.entry.transcript ?? "")
+        : input.mode === "completed-only"
+          ? ""
+          : segment.entry.status === "failed"
+            ? VOICE_TRANSCRIPTION_FAILED_MARKER
+            : VOICE_TRANSCRIPTION_PENDING_MARKER;
+    if (piece.length === 0) continue;
+    if (output.length > 0 && !/[\s\n]$/.test(output)) {
+      output += "\n\n";
+    }
+    output += piece;
+  }
+  return output;
+}

@@ -3,6 +3,11 @@ import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
+import {
+  hasCompletedVoiceTranscripts,
+  hasVoiceTranscripts,
+} from "@t3tools/shared/fork/voiceTranscription";
+import { ChatVoiceMessageBody } from "../../fork/voiceTranscription/ChatVoiceMessageBody";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { findRevealRef } from "./markdownFindContext";
@@ -678,11 +683,15 @@ function UserTimelineRow({
   const userImages = (messageWithPreviews.attachments ?? []).filter(isImageAttachment);
   const userFiles = (row.message.attachments ?? []).filter(isFileAttachment);
   const userVideos = userFiles.filter(isVideoAttachment);
+  const voiceTranscripts = row.message.voiceTranscripts;
   const userAudio = userFiles.filter(
     (file) =>
       voiceMessageDuration(file) !== null ||
       (file.downloadable !== false && filePreviewKind(file) === "audio"),
   );
+  const plainAudio = voiceTranscripts
+    ? userAudio.filter((file) => !Object.hasOwn(voiceTranscripts, file.id))
+    : userAudio;
   const otherUserFiles = userFiles.filter(
     (file) => !isVideoAttachment(file) && !userAudio.includes(file),
   );
@@ -793,6 +802,7 @@ function UserTimelineRow({
   const audioOnly =
     !folded &&
     userMessage.attribution !== "guest" &&
+    !hasCompletedVoiceTranscripts(voiceTranscripts) &&
     userAudio.length > 0 &&
     regularImages.length + userVideos.length + otherUserFiles.length + unknownAttachments.length ===
       0 &&
@@ -1236,9 +1246,9 @@ function UserTimelineRow({
               )}
             >
               {!mediaAboveText && mediaBlock}
-              {userAudio.length > 0 ? (
+              {plainAudio.length > 0 ? (
                 <div className={cn("flex max-w-full flex-col gap-1", !audioOnly && "mb-2")}>
-                  {userAudio.map((file) => (
+                  {plainAudio.map((file) => (
                     <InlineAudioPreview
                       key={file.id}
                       name={file.name}
@@ -1356,7 +1366,38 @@ function UserTimelineRow({
                   ))}
                 </div>
               ) : null}
-              {fileCardsOnly || audioOnly ? null : (
+              {voiceTranscripts && hasVoiceTranscripts(voiceTranscripts) ? (
+                <div onCopyCapture={onBodyCopyCapture}>
+                  <ChatVoiceMessageBody
+                    environmentId={ctx.activeThreadEnvironmentId}
+                    threadId={ctx.threadRef?.threadId ?? null}
+                    messageId={row.message.id}
+                    text={resolvedContext.text}
+                    context={row.message.context}
+                    voiceTranscripts={voiceTranscripts}
+                    attachments={userAudio}
+                    canRetry={ctx.canOperateThread}
+                    bubbleVariant={audioOnly}
+                    onFileOpen={ctx.onFileOpen}
+                    renderText={(segmentText) => {
+                      const segmentBody = splitUserMessageFileQuotes(
+                        segmentText,
+                        resolvedContext.records,
+                      );
+                      return (
+                        <CollapsibleUserMessageBody
+                          text={segmentBody.text}
+                          quotes={segmentBody.quotes}
+                          renderContextReference={renderContextReference}
+                          skills={ctx.skills}
+                          markdownCwd={ctx.markdownCwd}
+                          collapsible={!folded}
+                        />
+                      );
+                    }}
+                  />
+                </div>
+              ) : fileCardsOnly || audioOnly ? null : (
                 <div onCopyCapture={onBodyCopyCapture}>
                   <CollapsibleUserMessageBody
                     text={body.text}

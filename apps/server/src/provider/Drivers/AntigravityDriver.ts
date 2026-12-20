@@ -52,6 +52,7 @@ import {
 } from "@t3tools/provider-core/server/lazyAdapter";
 import { acpSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import { makeAntigravityVoiceTranscriber } from "../../fork/voiceTranscription/antigravityVoiceTranscriber.ts";
 import {
   antigravityExpandsSkillsConfigHome,
   antigravityModelOptions,
@@ -1373,6 +1374,18 @@ export const AntigravityDriver: ProviderDriver<
         ),
       ),
     });
+    const transcribeVoice = yield* makeAntigravityVoiceTranscriber({
+      instanceId,
+      profileDirectory,
+      runtimeState,
+      environment: processEnvironment,
+      withProcess: authFlow.withProcess,
+      makeRuntime: (cwd) =>
+        makeRuntime({
+          cwd,
+          mcpServers: [],
+        }),
+    });
 
     const refreshModels = Effect.fn("AntigravityDriver.refreshModels")(
       function* () {
@@ -1511,6 +1524,7 @@ export const AntigravityDriver: ProviderDriver<
             ),
       orchestrationAdapter,
       textGeneration,
+      transcribeVoice,
       auth: authFlow.controller,
       invalidateCaches: installation.invalidateUpdateCheck,
       refreshModels,

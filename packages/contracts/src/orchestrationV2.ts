@@ -58,6 +58,11 @@ import {
   WHILE_IDLE_COMPACTION_ID_PREFIX,
 } from "./fork/idleCompactionLevels.ts";
 import {
+  ThreadVoiceTranscriptApplyCommand,
+  ThreadVoiceTranscriptRetryCommand,
+  VoiceMessageTranscripts,
+} from "./fork/voiceTranscription.ts";
+import {
   ChatReplyEditCommand,
   ChatReplyEditedAtFields,
   ChatReplyPublishCommand,
@@ -1783,6 +1788,7 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   text: Schema.String,
   context: Schema.optional(OrchestrationMessageContext),
   attachments: Schema.Array(ChatAttachment),
+  voiceTranscripts: Schema.optional(VoiceMessageTranscripts),
   mediaSizes: Schema.optional(OrchestrationV2MessageMediaSizes),
   streaming: Schema.Boolean,
   createdAt: Schema.DateTimeUtc,
@@ -2263,6 +2269,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       textOmitted: DedupedBodyMarker,
       context: Schema.optional(OrchestrationMessageContext),
       attachments: Schema.Array(ChatAttachment),
+      voiceTranscripts: OrchestrationV2ConversationMessage.fields.voiceTranscripts,
       modelSwitch: Schema.optional(OrchestrationV2ModelSwitch),
     }),
     Schema.Struct({
@@ -4485,6 +4492,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
   }),
   ChatReplyPublishCommand,
   ChatReplyEditCommand,
+  ThreadVoiceTranscriptApplyCommand,
+  ThreadVoiceTranscriptRetryCommand,
 ]);
 export type OrchestrationV2InternalCommand = typeof OrchestrationV2InternalCommand.Type;
 
