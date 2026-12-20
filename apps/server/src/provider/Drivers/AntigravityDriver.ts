@@ -1328,6 +1328,7 @@ export const AntigravityDriver: ProviderDriver<
           makeRuntime: (input) => makeRuntime(input, true),
           withProcess: authFlow.withProcess,
           defaultModel,
+          models: Effect.map(provider.snapshot.getSnapshot, (snapshot) => snapshot.models),
           supportsNativeGoals,
           profileDirectory,
           runtimeState,
