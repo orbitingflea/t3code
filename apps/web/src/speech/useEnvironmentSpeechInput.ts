@@ -111,7 +111,9 @@ type HookInput = {
   /** Model support gates starting a recording. The same draft can still finish it after a switch. */
   readonly acceptsAudio?: boolean;
   readonly cancelAudio?: VoiceInputTarget["cancelRecording"];
-  readonly attachAudio?: ((wav: Uint8Array<ArrayBuffer>) => Promise<void>) | undefined;
+  readonly attachAudio?:
+    | ((wav: Uint8Array<ArrayBuffer>, signal: AbortSignal) => Promise<void>)
+    | undefined;
   /** The draft's own environment. Optional transcript cleanup runs there, never on the audio destination. */
   readonly environmentId: EnvironmentId;
   /** The draft's project: its vocabulary on that environment and its name become recognition hints. */
@@ -429,7 +431,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       ownerKey: owner,
       cancelRecording: rawAudio ? latestRef.current.input.cancelAudio : undefined,
       attachRecording: rawAudio
-        ? async (wav) => {
+        ? async (wav, signal) => {
             const current = latestRef.current.input;
             if (!live() || current.disabled || !current.attachAudio) {
               throw new VoiceTranscriptionError({
@@ -437,7 +439,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
                 ...translatableMessage(msg("This draft is no longer available.")),
               });
             }
-            await current.attachAudio(wav);
+            await current.attachAudio(wav, signal);
           }
         : null,
       label: latestRef.current.input.label ?? null,

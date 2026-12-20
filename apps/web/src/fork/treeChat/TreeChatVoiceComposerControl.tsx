@@ -12,7 +12,6 @@ import {
   type RefObject,
   useEffect,
   useRef,
-  useState,
 } from "react";
 
 import {
@@ -56,8 +55,10 @@ function isCoarsePointerDevice(): boolean {
 async function submitTreeVoiceRecording(
   environmentId: EnvironmentId,
   wav: Uint8Array<ArrayBuffer>,
+  signal: AbortSignal,
   onSubmitVoice: (voice: TreeChatVoiceAttachment) => Promise<boolean>,
 ): Promise<void> {
+  if (signal.aborted) return;
   const file = recordingFile(wav);
   const localId = `tree-voice-${randomUUID()}`;
   const attachment: ComposerFileAttachment = {
@@ -68,9 +69,13 @@ async function submitTreeVoiceRecording(
     sizeBytes: file.size,
     file,
   };
+  const abortUpload = () => releaseAttachmentUpload(localId);
+  signal.addEventListener("abort", abortUpload, { once: true });
   startAttachmentUpload({ environmentId, image: attachment });
   try {
     await awaitAttachmentUploads([localId]);
+    signal.removeEventListener("abort", abortUpload);
+    if (signal.aborted) return;
     const uploaded = getUploadedAttachments({ environmentId, images: [attachment] });
     const first = uploaded?.[0];
     if (first?.type !== "file") {
@@ -86,6 +91,7 @@ async function submitTreeVoiceRecording(
       throw new Error("Could not send voice message.");
     }
   } finally {
+    signal.removeEventListener("abort", abortUpload);
     releaseAttachmentUpload(localId);
   }
 }
@@ -200,7 +206,6 @@ function TreeChatVoiceComposerFields({
 }: TreeChatComposerFieldsProps & {
   readonly voice: TreeChatComposerVoiceConfig;
 }) {
-  const [uploading, setUploading] = useState(false);
   const latest = useRef({
     draft: rest.draft,
     onDraftChange: rest.onDraftChange,
@@ -234,7 +239,7 @@ function TreeChatVoiceComposerFields({
           (model) => model.slug === selectedModel && model.supportsAudioInput === true,
         ),
     ) === true;
-  const disabled = rest.submitting || uploading;
+  const disabled = rest.submitting;
 
   const speech = useEnvironmentSpeechInput({
     environmentId: voice.threadRef.environmentId,
@@ -260,20 +265,12 @@ function TreeChatVoiceComposerFields({
         field.setSelectionRange(selection.start, selection.end);
       });
     },
-    attachAudio: async (wav) => {
-      setUploading(true);
+    attachAudio: async (wav, signal) => {
       await submitTreeVoiceRecording(
         latest.current.environmentId,
         wav,
+        signal,
         latest.current.onSubmitVoice,
-      ).then(
-        () => {
-          setUploading(false);
-        },
-        (error) => {
-          setUploading(false);
-          throw error;
-        },
       );
     },
   });
@@ -321,8 +318,12 @@ function TreeChatVoiceComposerFields({
   return (
     <TreeChatPlainComposerFields
       {...rest}
+      onClose={() => {
+        speech.cancel();
+        rest.onClose();
+      }}
       textareaRef={textareaRef}
-      voiceBusy={uploading || voiceInputBlocksSubmission(speech.state)}
+      voiceBusy={voiceInputBlocksSubmission(speech.state)}
       voiceControl={voiceControl}
     />
   );

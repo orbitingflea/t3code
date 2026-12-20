@@ -64,7 +64,9 @@ export type VoiceRecordingContext = {
 
 export type VoiceInputTarget = {
   readonly cancelRecording?: ((wav: Uint8Array<ArrayBuffer>) => void) | undefined;
-  readonly attachRecording?: ((wav: Uint8Array<ArrayBuffer>) => Promise<void>) | null;
+  readonly attachRecording?:
+    | ((wav: Uint8Array<ArrayBuffer>, signal: AbortSignal) => Promise<void>)
+    | null;
   readonly ownerKey: string;
   /** Names the draft in the indicator shown while its editor is off screen. */
   readonly label: string | null;
@@ -268,7 +270,7 @@ export class VoiceInputSession {
             target.cancelRecording?.(wav);
             return "cancelled";
           }
-          await attach(wav);
+          await attach(wav, options.signal);
           const waiting = this.pendingSubmission && target.waitForSubmission?.(options.signal);
           if (waiting) await waiting;
           if (!options.signal.aborted && this.pendingSubmission?.ownerKey === target.ownerKey) {
