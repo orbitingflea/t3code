@@ -19,7 +19,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { hasVoiceTranscripts } from "@t3tools/shared/fork/voiceTranscription";
-import { ChatVoiceQueuedPreview } from "../../fork/voiceTranscription/ChatVoiceMessageBody";
+import { ChatVoiceMessageBody } from "../../fork/voiceTranscription/ChatVoiceMessageBody";
 import {
   parseGoalCommand,
   type ChatAttachment as ContractChatAttachment,
@@ -51,7 +51,12 @@ import { threadEnvironment } from "../../state/threads";
 import { useQuietThreadProjection, useQuietThreadShellSelector } from "../../state/entities";
 import { useEnvironment } from "../../state/environments";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { isImageAttachment, type ChatImageAttachment, type ChatMessage } from "../../types";
+import {
+  isImageAttachment,
+  type ChatFileAttachment,
+  type ChatImageAttachment,
+  type ChatMessage,
+} from "../../types";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
 import { trimMessageText } from "@t3tools/shared/model";
@@ -353,6 +358,8 @@ export function QueuedRunsControl({
             >
               <QueuedMessage
                 environmentId={props.environmentId}
+                threadId={props.threadId}
+                canOperateThread={props.canOperateThread}
                 message={item.message}
                 text={item.text}
                 thumbnails={item.thumbnails}
@@ -595,6 +602,8 @@ function formatQueuedPreviewText(text: string): string {
 /** A queued turn wears its sent form's attribution; only the dashed edge and controls differ. */
 function QueuedMessage(props: {
   readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly canOperateThread: boolean;
   readonly message: QueuedRunMessage | undefined;
   readonly text: string;
   readonly thumbnails: ReadonlyArray<ChatImageAttachment>;
@@ -719,11 +728,18 @@ function QueuedMessage(props: {
             {/* In full, like a sent turn: a queued message is read before it is sent. */}
             {props.message?.voiceTranscripts &&
             hasVoiceTranscripts(props.message.voiceTranscripts) ? (
-              <ChatVoiceQueuedPreview
+              <ChatVoiceMessageBody
+                environmentId={props.environmentId}
+                threadId={props.threadId}
+                messageId={props.message.id}
                 text={props.text}
-                attachments={props.message.attachments ?? []}
                 context={props.message.context}
                 voiceTranscripts={props.message.voiceTranscripts}
+                attachments={(props.message.attachments ?? []).filter(
+                  (attachment): attachment is ChatFileAttachment => attachment.type === "file",
+                )}
+                canRetry={props.canOperateThread}
+                bubbleVariant={false}
                 renderText={(segment) => {
                   const formatted = formatQueuedPreviewText(segment);
                   return formatted ? <QueuedMessageText text={formatted} /> : null;

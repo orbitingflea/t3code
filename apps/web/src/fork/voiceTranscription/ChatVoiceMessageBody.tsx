@@ -1,5 +1,4 @@
 import type {
-  ChatAttachment,
   EnvironmentId,
   MessageId,
   OrchestrationMessageContext,
@@ -33,15 +32,13 @@ function voiceAttachmentResource(file: ChatFileAttachment | undefined) {
 
 function VoiceTranscriptStatusLine(props: {
   readonly status: "pending" | "failed";
-  readonly failedLabel: string;
-  readonly pendingLabel: string;
   readonly action?: ReactNode;
 }) {
   if (props.status === "failed") {
     return (
       <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
         <TriangleAlertIcon className="size-3.5 shrink-0 text-destructive" aria-hidden="true" />
-        <span>{props.failedLabel}</span>
+        <span>Transcription failed</span>
         {props.action}
       </div>
     );
@@ -49,73 +46,12 @@ function VoiceTranscriptStatusLine(props: {
   return (
     <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
       <Spinner className="size-3" />
-      <span>{props.pendingLabel}</span>
+      <span>Transcribing…</span>
     </div>
   );
 }
 
-function CompletedVoiceSegment(props: {
-  readonly attachmentId: string;
-  readonly text: string;
-  readonly file: ChatFileAttachment | undefined;
-  readonly environmentId: EnvironmentId;
-  readonly onFileOpen: (file: ChatFileAttachment) => void;
-  readonly renderText: (text: string) => ReactNode;
-}) {
-  const [showAudio, setShowAudio] = useState(false);
-  const resource = voiceAttachmentResource(props.file);
-  const hasPlayableAudio = props.file !== undefined && resource !== undefined;
-
-  return (
-    <div
-      className="flex min-w-0 flex-col gap-1.5"
-      data-voice-transcript-slot={props.attachmentId}
-      data-voice-transcript-status="completed"
-    >
-      <div className="flex min-w-0 items-start gap-1.5">
-        <div className="min-w-0 flex-1">{props.renderText(props.text)}</div>
-        {hasPlayableAudio ? (
-          <SharedTooltipTrigger
-            render={
-              <Button
-                type="button"
-                size="icon-xs"
-                variant="ghost-muted"
-                aria-label={showAudio ? "Hide original voice audio" : "Play original voice audio"}
-                aria-pressed={showAudio}
-                onClick={() => setShowAudio((open) => !open)}
-              />
-            }
-            label={showAudio ? "Hide original audio" : "Voice message · play original audio"}
-          >
-            <MicIcon className="size-3.5" aria-hidden="true" />
-          </SharedTooltipTrigger>
-        ) : (
-          <span
-            className="mt-0.5 inline-flex shrink-0 items-center text-muted-foreground"
-            aria-label="Voice message"
-          >
-            <MicIcon className="size-3.5" aria-hidden="true" />
-          </span>
-        )}
-      </div>
-      {showAudio && props.file ? (
-        <div className="max-w-full" data-voice-transcript-player={props.attachmentId}>
-          <InlineAudioPreview
-            name={props.file.name}
-            voiceDuration={voiceMessageDuration(props.file)}
-            variant="chip"
-            environmentId={props.environmentId}
-            resource={resource}
-            onOpen={() => props.onFileOpen(props.file!)}
-          />
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function PendingOrFailedVoiceSegment(props: {
+function VoiceTranscriptSegment(props: {
   readonly attachmentId: string;
   readonly entry: VoiceMessageTranscriptEntry;
   readonly file: ChatFileAttachment | undefined;
@@ -124,12 +60,19 @@ function PendingOrFailedVoiceSegment(props: {
   readonly messageId: MessageId;
   readonly canRetry: boolean;
   readonly bubbleVariant: boolean;
-  readonly onFileOpen: (file: ChatFileAttachment) => void;
+  readonly onFileOpen?: ((file: ChatFileAttachment) => void) | undefined;
+  readonly renderText: (text: string) => ReactNode;
 }) {
+  const [showAudio, setShowAudio] = useState(false);
   const [retrying, setRetrying] = useState(false);
-  const resource = voiceAttachmentResource(props.file);
+
   const file = props.file;
+  const resource = voiceAttachmentResource(file);
+  const hasPlayableAudio =
+    file !== undefined && (resource !== undefined || file.previewUrl !== undefined);
+  const isCompleted = props.entry.status === "completed";
   const isFailed = props.entry.status === "failed";
+  const playerOpen = !isCompleted || showAudio;
 
   const handleRetry = async () => {
     if (!props.threadId || retrying) return;
@@ -151,91 +94,83 @@ function PendingOrFailedVoiceSegment(props: {
 
   return (
     <div
-      className="flex max-w-full flex-col gap-1"
+      className="flex min-w-0 max-w-full flex-col gap-1.5"
       data-voice-transcript-slot={props.attachmentId}
       data-voice-transcript-status={props.entry.status}
     >
-      {file ? (
-        <InlineAudioPreview
-          name={file.name}
-          voiceDuration={voiceMessageDuration(file)}
-          variant={props.bubbleVariant ? "bubble" : "chip"}
-          environmentId={props.environmentId}
-          resource={resource}
-          onOpen={file.downloadable === false ? undefined : () => props.onFileOpen(file)}
+      {isCompleted ? (
+        <div className="flex min-w-0 items-start gap-1.5">
+          <div className="min-w-0 flex-1">{props.renderText(props.entry.transcript ?? "")}</div>
+          {hasPlayableAudio ? (
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={showAudio ? "Hide original voice audio" : "Play original voice audio"}
+                  aria-pressed={showAudio}
+                  onClick={() => setShowAudio((open) => !open)}
+                />
+              }
+              label={showAudio ? "Hide original audio" : "Voice message · play original audio"}
+            >
+              <MicIcon className="size-3.5" aria-hidden="true" />
+            </SharedTooltipTrigger>
+          ) : (
+            <span
+              className="mt-0.5 inline-flex shrink-0 items-center text-muted-foreground"
+              aria-label="Voice message"
+            >
+              <MicIcon className="size-3.5" aria-hidden="true" />
+            </span>
+          )}
+        </div>
+      ) : null}
+      {playerOpen && file ? (
+        <div
+          className="max-w-full"
+          data-voice-transcript-player={props.attachmentId}
+          onPlayCapture={() => setShowAudio(true)}
+        >
+          <InlineAudioPreview
+            name={file.name}
+            voiceDuration={voiceMessageDuration(file)}
+            variant={!isCompleted && props.bubbleVariant ? "bubble" : "chip"}
+            environmentId={props.environmentId}
+            resource={resource}
+            {...(file.previewUrl !== undefined ? { src: file.previewUrl } : {})}
+            onOpen={
+              file.downloadable === false || !props.onFileOpen
+                ? undefined
+                : () => props.onFileOpen!(file)
+            }
+          />
+        </div>
+      ) : null}
+      {!isCompleted ? (
+        <VoiceTranscriptStatusLine
+          status={isFailed ? "failed" : "pending"}
+          action={
+            isFailed && props.canRetry && props.threadId ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                disabled={retrying}
+                onClick={() => void handleRetry()}
+              >
+                {retrying ? (
+                  <Spinner className="size-3" />
+                ) : (
+                  <RotateCwIcon className="size-3" aria-hidden="true" />
+                )}
+                {retrying ? "Retrying…" : "Retry"}
+              </Button>
+            ) : null
+          }
         />
       ) : null}
-      <VoiceTranscriptStatusLine
-        status={isFailed ? "failed" : "pending"}
-        failedLabel="Transcription failed"
-        pendingLabel="Transcribing…"
-        action={
-          isFailed && props.canRetry && props.threadId ? (
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              disabled={retrying}
-              onClick={() => void handleRetry()}
-            >
-              {retrying ? (
-                <Spinner className="size-3" />
-              ) : (
-                <RotateCwIcon className="size-3" aria-hidden="true" />
-              )}
-              {retrying ? "Retrying…" : "Retry"}
-            </Button>
-          ) : null
-        }
-      />
-    </div>
-  );
-}
-
-export function ChatVoiceQueuedPreview(props: {
-  readonly text: string;
-  readonly attachments: ReadonlyArray<ChatAttachment>;
-  readonly context?: OrchestrationMessageContext | undefined;
-  readonly voiceTranscripts: VoiceMessageTranscripts;
-  readonly renderText: (text: string) => ReactNode;
-}) {
-  const segments = splitVoiceMessageSegments({
-    text: props.text,
-    attachments: props.attachments,
-    context: props.context,
-    voiceTranscripts: props.voiceTranscripts,
-  });
-  return (
-    <div className="flex flex-col gap-1" data-queued-voice-preview="">
-      {segments.map((segment) => {
-        if (segment.type === "text") {
-          const rendered = props.renderText(segment.text);
-          if (!rendered) return null;
-          return <div key={`text-${segment.start}`}>{rendered}</div>;
-        }
-        if (segment.entry.status === "completed") {
-          return (
-            <p
-              key={segment.attachmentId}
-              className="flex items-start gap-1.5 whitespace-pre-wrap wrap-anywhere"
-            >
-              <MicIcon
-                className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
-                aria-hidden="true"
-              />
-              <span>{segment.entry.transcript}</span>
-            </p>
-          );
-        }
-        return (
-          <VoiceTranscriptStatusLine
-            key={segment.attachmentId}
-            status={segment.entry.status}
-            failedLabel="Voice transcription failed"
-            pendingLabel="Transcribing voice…"
-          />
-        );
-      })}
     </div>
   );
 }
@@ -250,7 +185,7 @@ export function ChatVoiceMessageBody(props: {
   readonly attachments: ReadonlyArray<ChatFileAttachment>;
   readonly canRetry: boolean;
   readonly bubbleVariant: boolean;
-  readonly onFileOpen: (file: ChatFileAttachment) => void;
+  readonly onFileOpen?: ((file: ChatFileAttachment) => void) | undefined;
   readonly renderText: (text: string) => ReactNode;
 }) {
   const segments = splitVoiceMessageSegments({
@@ -269,32 +204,19 @@ export function ChatVoiceMessageBody(props: {
           if (trimmedText.length === 0) return null;
           return <div key={`text-${segment.start}`}>{props.renderText(trimmedText)}</div>;
         }
-        const file = filesById.get(segment.attachmentId);
-        if (segment.entry.status === "completed") {
-          return (
-            <CompletedVoiceSegment
-              key={segment.attachmentId}
-              attachmentId={segment.attachmentId}
-              text={segment.entry.transcript ?? ""}
-              file={file}
-              environmentId={props.environmentId}
-              onFileOpen={props.onFileOpen}
-              renderText={props.renderText}
-            />
-          );
-        }
         return (
-          <PendingOrFailedVoiceSegment
+          <VoiceTranscriptSegment
             key={segment.attachmentId}
             attachmentId={segment.attachmentId}
             entry={segment.entry}
-            file={file}
+            file={filesById.get(segment.attachmentId)}
             environmentId={props.environmentId}
             threadId={props.threadId}
             messageId={props.messageId}
             canRetry={props.canRetry}
             bubbleVariant={props.bubbleVariant}
             onFileOpen={props.onFileOpen}
+            renderText={props.renderText}
           />
         );
       })}
