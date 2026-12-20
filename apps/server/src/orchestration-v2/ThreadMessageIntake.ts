@@ -43,7 +43,6 @@ export function dispatchWasNotAccepted(
     case "OrchestratorWorkerHistoryPrunedError":
     case "OrchestratorSteerBlockedByQuestionError":
     case "ThreadManagementProviderInstanceDisabledError":
-    case "ThreadManagementThreadArchivedError":
     case "ThreadManagementWorktreeRestoreError":
       return true;
     default:
