@@ -146,7 +146,7 @@ it("keeps active audio playback running without interruption when transcription 
   }
 });
 
-it("renders pending audio player, in-place completed transcript with mic replay toggle, and failed retry control", async () => {
+it("renders pending audio player, in-place completed transcript with waveform replay toggle, and failed retry control", async () => {
   await using screen = await render(
     <ChatVoiceMessageBody
       environmentId={environmentId}
@@ -196,13 +196,15 @@ it("renders pending audio player, in-place completed transcript with mic replay 
 
   await expect.element(page.getByText("Before:")).toBeVisible();
   await expect.element(page.getByText(transcript)).toBeVisible();
-  const micButton = page.getByRole("button", { name: "Play original voice audio" });
-  await expect.element(micButton).toBeVisible();
+  const replayButton = page.getByRole("button", { name: "Play original voice audio" });
+  await expect.element(replayButton).toBeVisible();
+  expect(screen.container.querySelector("svg.lucide-audio-lines")).not.toBeNull();
+  expect(screen.container.querySelector("svg.lucide-mic")).toBeNull();
   expect(
     screen.container.querySelector(`[data-voice-transcript-player="${voiceFile.id}"]`),
   ).toBeNull();
 
-  await userEvent.click(micButton);
+  await userEvent.click(replayButton);
   expect(
     screen.container.querySelector(`[data-voice-transcript-player="${voiceFile.id}"]`),
   ).not.toBeNull();
