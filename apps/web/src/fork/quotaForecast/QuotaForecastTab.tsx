@@ -25,9 +25,8 @@ import {
   SEVEN_DAY_HORIZON,
 } from "./quotaForecastMath";
 import {
-  readQuotaForecastPreferences,
-  saveQuotaForecastPreferences,
-  type QuotaForecastPreferences,
+  updateQuotaForecastPreferences,
+  useQuotaForecastPreferences,
 } from "./quotaForecastPreferences";
 import { useQuotaForecastHistory } from "./quotaForecastState";
 
@@ -44,10 +43,7 @@ export function QuotaForecastTab({
   const nowMs = Math.max(refreshedAt, openedAt, Date.parse(`${useNowMinute()}:00Z`));
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
 
-  const [preferences, setPreferences] = useState(readQuotaForecastPreferences);
-  const updatePreferences = (patch: Partial<QuotaForecastPreferences>) => {
-    setPreferences((current) => ({ ...current, ...patch }));
-  };
+  const preferences = useQuotaForecastPreferences();
   const activeHorizon = HORIZON_BY_LABEL[preferences.horizon];
 
   const allLimitAccounts = collectLimitAccounts(presentations);
@@ -98,20 +94,14 @@ export function QuotaForecastTab({
       ? (agyFamilies.find((f) => f.key === preferences.family)?.key ?? agyFamilies[0]?.key)
       : undefined;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps localStorage in step with the currently displayed Forecast provider, scale, and model family while mounted.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- locks the first auto-selected provider and Antigravity model family into the preferences store so later arrivals or switches keep the displayed selection.
   useEffect(() => {
-    saveQuotaForecastPreferences({
-      provider: preferences.provider ?? availableProvider ?? null,
-      horizon: preferences.horizon,
-      family: preferences.family ?? activeFamily ?? null,
-    });
-  }, [
-    activeFamily,
-    availableProvider,
-    preferences.family,
-    preferences.horizon,
-    preferences.provider,
-  ]);
+    const nextProvider = preferences.provider ?? availableProvider ?? null;
+    const nextFamily = preferences.family ?? activeFamily ?? null;
+    if (nextProvider !== preferences.provider || nextFamily !== preferences.family) {
+      updateQuotaForecastPreferences({ provider: nextProvider, family: nextFamily });
+    }
+  }, [activeFamily, availableProvider, preferences.family, preferences.provider]);
 
   const liveAccounts = extractLiveForecastAccounts(
     presentations,
@@ -151,7 +141,7 @@ export function QuotaForecastTab({
           value={[provider]}
           onValueChange={(next) => {
             const selected = FORECAST_PROVIDERS.find((item) => item.id === next[0]);
-            if (selected) updatePreferences({ provider: selected.id });
+            if (selected) updateQuotaForecastPreferences({ provider: selected.id });
           }}
         >
           {FORECAST_PROVIDERS.map((item) => (
@@ -175,7 +165,7 @@ export function QuotaForecastTab({
           variant="outline"
           title={weekly ? "Switch to 5 hours" : "Switch to weekly"}
           onClick={() =>
-            updatePreferences({
+            updateQuotaForecastPreferences({
               horizon: (weekly ? FIVE_HOUR_HORIZON : SEVEN_DAY_HORIZON).label,
             })
           }
@@ -191,7 +181,7 @@ export function QuotaForecastTab({
             value={[activeFamily]}
             onValueChange={(next) => {
               const val = next[0];
-              if (val) updatePreferences({ family: val });
+              if (val) updateQuotaForecastPreferences({ family: val });
             }}
           >
             {agyFamilies.map((fam) => (
@@ -209,7 +199,7 @@ export function QuotaForecastTab({
             value={[activeHorizon.label]}
             onValueChange={(next) => {
               const selected = windowHorizons.find((item) => item.label === next[0]);
-              if (selected) updatePreferences({ horizon: selected.label });
+              if (selected) updateQuotaForecastPreferences({ horizon: selected.label });
             }}
           >
             {windowHorizons.map((opt) => (

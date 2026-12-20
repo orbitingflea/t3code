@@ -4,7 +4,6 @@ import {
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
-  type ServerConfig,
   type ServerProvider,
   type ServerProviderUsageLimits,
 } from "@t3tools/contracts";
@@ -12,6 +11,7 @@ import { Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
+import { removeLocalStorageItem } from "../../hooks/useLocalStorage";
 import { environmentPresentations } from "../../state/presentation";
 import { QuotaForecastTab } from "./QuotaForecastTab";
 
@@ -59,7 +59,7 @@ function makeRegistry(providers: ReadonlyArray<ServerProvider>) {
   const presentation = {
     entry: { target: { _tag: "PrimaryConnectionTarget", label: "Local" } },
     connection: { phase: "connected" },
-    serverConfig: { providers, usageLimitSources: [] } as unknown as ServerConfig,
+    serverConfig: { providers, usageLimitSources: [] },
     refusedRouteIds: [],
   } as unknown as EnvironmentPresentationWithProviders;
 
@@ -114,7 +114,7 @@ const agyWindows = [
 ];
 
 describe("QuotaForecastTab persistence", () => {
-  it("persists the auto-selected provider across remounts even after Claude becomes available", async () => {
+  it("keeps the auto-selected provider when Claude arrives while mounted and across remounts", async () => {
     using _guest = visitGuestPage();
     window.localStorage.clear();
     const codex = makeProvider("codex", weeklyAndFiveHour);
@@ -122,12 +122,22 @@ describe("QuotaForecastTab persistence", () => {
 
     {
       using stack = new DisposableStack();
-      const registry = stack.adopt(makeRegistry([codex]), (value) => value.dispose());
+      const codexOnly = stack.adopt(makeRegistry([codex]), (value) => value.dispose());
+      const withClaude = stack.adopt(makeRegistry([claude, codex]), (value) => value.dispose());
       await using screen = await render(
-        <RegistryContext.Provider value={registry}>
+        <RegistryContext.Provider value={codexOnly}>
           <QuotaForecastTab now={NOW_MS} refreshRef={null} />
         </RegistryContext.Provider>,
         { router: false }, // QuotaForecastTab renders standalone without router context.
+      );
+      await expect
+        .element(screen.getByRole("button", { name: "Codex" }))
+        .toHaveAttribute("aria-pressed", "true");
+
+      await screen.rerender(
+        <RegistryContext.Provider value={withClaude}>
+          <QuotaForecastTab now={NOW_MS} refreshRef={null} />
+        </RegistryContext.Provider>,
       );
       await expect
         .element(screen.getByRole("button", { name: "Codex" }))
@@ -145,6 +155,38 @@ describe("QuotaForecastTab persistence", () => {
       );
       await expect
         .element(screen.getByRole("button", { name: "Codex" }))
+        .toHaveAttribute("aria-pressed", "true");
+    }
+    window.localStorage.clear();
+  });
+
+  it("keeps an auto-selected Antigravity model family after switching to another provider", async () => {
+    using _guest = visitGuestPage();
+    window.localStorage.clear();
+    const codex = makeProvider("codex", weeklyAndFiveHour);
+    const agyClaudeOnly = makeProvider("antigravity", [agyWindows[1]!]);
+    const agyBoth = makeProvider("antigravity", agyWindows);
+
+    {
+      using stack = new DisposableStack();
+      const initial = stack.adopt(makeRegistry([codex, agyClaudeOnly]), (value) => value.dispose());
+      const withGemini = stack.adopt(makeRegistry([codex, agyBoth]), (value) => value.dispose());
+      await using screen = await render(
+        <RegistryContext.Provider value={initial}>
+          <QuotaForecastTab now={NOW_MS} refreshRef={null} />
+        </RegistryContext.Provider>,
+        { router: false }, // QuotaForecastTab renders standalone without router context.
+      );
+      await screen.getByRole("button", { name: "Antigravity" }).click();
+      await screen.getByRole("button", { name: "Codex" }).click();
+      await screen.rerender(
+        <RegistryContext.Provider value={withGemini}>
+          <QuotaForecastTab now={NOW_MS} refreshRef={null} />
+        </RegistryContext.Provider>,
+      );
+      await screen.getByRole("button", { name: "Antigravity" }).click();
+      await expect
+        .element(screen.getByRole("button", { name: "Claude & GPT" }))
         .toHaveAttribute("aria-pressed", "true");
     }
     window.localStorage.clear();
@@ -225,6 +267,6 @@ describe("QuotaForecastTab persistence", () => {
       await screen.getByRole("button", { name: "weekly" }).click();
       await expect.element(screen.getByRole("button", { name: "5 hours" })).toBeVisible();
     }
-    window.localStorage.clear();
+    removeLocalStorageItem("t3code:quota-forecast-preferences:v1");
   });
 });
