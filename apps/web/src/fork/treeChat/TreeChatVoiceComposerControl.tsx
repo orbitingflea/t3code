@@ -303,7 +303,10 @@ function TreeChatVoiceComposerFields({
           recordingAction={speech.rawAudio ? "cancel" : "stop"}
           shortcutLabel={null}
           disabled={disabled}
-          onStart={() => void speech.start()}
+          onStart={() => {
+            textareaRef.current?.focus({ preventScroll: true });
+            void speech.start();
+          }}
           onPrewarm={speech.prewarm}
           onStop={() => void speech.stop()}
           onCancel={speech.cancel}

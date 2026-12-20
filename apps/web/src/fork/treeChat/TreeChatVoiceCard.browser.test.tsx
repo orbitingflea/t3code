@@ -384,9 +384,10 @@ it("sends raw-audio Tree Chat recordings from Send/Enter, replaces Stop with Dis
       onSubmitVoice={onSubmitVoice}
     />,
   );
-  await recordButton.click();
-  await expect.element(discardButton).toBeVisible();
   await input.click();
+  await userEvent.keyboard("{Tab}{Enter}");
+  await expect.element(discardButton).toBeVisible();
+  await expect.element(input).toHaveFocus();
   await userEvent.keyboard("{Enter}");
   await expect.element(recordButton).toBeVisible();
   expect(onSubmitVoice).toHaveBeenCalledTimes(2);
