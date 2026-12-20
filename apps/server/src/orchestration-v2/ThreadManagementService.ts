@@ -553,6 +553,13 @@ export interface ThreadManagementServiceShape {
     readonly includeSubagents: boolean;
     readonly liveCandidatesOnly?: boolean;
   }) => Effect.Effect<ReadonlyArray<ActiveThreadListEntry>, ThreadManagementError>;
+  readonly dispatchToThread: (input: ThreadManagementSendInput) => Effect.Effect<
+    {
+      readonly dispatch: Orchestrator.OrchestratorV2DispatchResult;
+      readonly mode: ThreadManagementSendMode;
+    },
+    ThreadManagementFailure
+  >;
   readonly sendToThread: (
     input: ThreadManagementSendInput,
   ) => Effect.Effect<ThreadManagementSendResult, ThreadManagementFailure>;
@@ -999,8 +1006,8 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const sendToThread: ThreadManagementServiceShape["sendToThread"] = Effect.fn(
-    "ThreadManagementService.sendToThread",
+  const dispatchToThread: ThreadManagementServiceShape["dispatchToThread"] = Effect.fn(
+    "ThreadManagementService.dispatchToThread",
   )(function* (input) {
     // A fresh send, or one that asks for a result, never joins a running turn.
     const startsNewTurn = input.freshContext === true || input.outputSchema !== undefined;
@@ -1106,6 +1113,13 @@ const make = Effect.gen(function* () {
       createdBy: input.createdBy,
       creationSource: input.creationSource,
     });
+    return { dispatch: dispatched, mode };
+  });
+
+  const sendToThread: ThreadManagementServiceShape["sendToThread"] = Effect.fn(
+    "ThreadManagementService.sendToThread",
+  )(function* (input) {
+    const { dispatch: dispatched, mode } = yield* dispatchToThread(input);
     const projection = yield* getProjectThreadRecords(input, ["runs", "messages", "turnItems"], {
       messageIds: [input.messageId],
       runForMessageId: input.messageId,
@@ -2438,6 +2452,7 @@ const make = Effect.gen(function* () {
     getThreadTitles: orchestrator.getThreadTitles,
     getThreadLinkMetadata: orchestrator.getThreadLinkMetadata,
     listProjectThreads,
+    dispatchToThread,
     sendToThread,
     steerQueuedRun,
     submitRunOutput,

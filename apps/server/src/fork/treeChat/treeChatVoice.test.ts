@@ -32,6 +32,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
@@ -659,115 +660,141 @@ it.effect(
 );
 
 it.effect(
-  "preserves the card and claimed recording when sendToThread fails after dispatch commits, and rolls back pre-commit rejections",
+  "commits cards without post-dispatch reads and rolls back aborted writes, interruptions, and rejections so retries succeed",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-tree-voice-postfail-" });
-        let postDispatchFailAttempts = 0;
-        let failMode: "post-dispatch" | "pre-commit" = "post-dispatch";
+        const interruptStarted = yield* Deferred.make<void>();
+        let blockNextPreDispatch = false;
 
         yield* Effect.gen(function* () {
           const treeChat = yield* TreeChatService.TreeChatService;
+          const sql = yield* SqlClient.SqlClient;
+          const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
           const config = yield* ServerConfig.ServerConfig;
           const projectId = ProjectId.make("project-tree-postfail");
           const threadId = ThreadId.make("thread-tree-postfail");
           yield* seedProjectAndThread(projectId, threadId, baseDir);
 
-          const acceptedVoice = makeTreeVoice(
+          const abortedVoice = makeTreeVoice(
             "pending-00000000-0000-4000-8000-000000000013-wav",
             "Voice.wav",
           );
-          yield* writeVoiceFile(acceptedVoice);
+          yield* writeVoiceFile(abortedVoice);
+          yield* sql`
+            CREATE TEMP TRIGGER abort_tree_voice_insert
+            BEFORE INSERT ON orchestration_v2_projection_messages
+            BEGIN
+              SELECT RAISE(ABORT, 'temporary write failure');
+            END
+          `.pipe(Effect.orDie);
 
-          const postDispatchFailure = yield* Effect.exit(
+          const abortedExit = yield* Effect.exit(
             treeChat.postUserNode({
               threadId,
               parentIds: [],
               text: "",
-              voice: acceptedVoice,
-              clientRequestId: "req-post-dispatch-fail",
+              voice: abortedVoice,
+              clientRequestId: "req-aborted-write",
             }),
           );
-          assert.strictEqual(postDispatchFailure._tag, "Failure");
-          assert.strictEqual(postDispatchFailAttempts, 1);
+          yield* sql`DROP TRIGGER abort_tree_voice_insert`.pipe(Effect.orDie);
+          assert.strictEqual(abortedExit._tag, "Failure");
+          assert.lengthOf((yield* treeChat.getTree(threadId)).nodes, 0);
 
-          const nodesAfterFail = (yield* treeChat.getTree(threadId)).nodes;
-          assert.lengthOf(nodesAfterFail, 1);
-          const preserved = nodesAfterFail[0]!;
-          assert.isDefined(preserved.voice);
-          const claimedPath = resolveAttachmentPath({
-            attachmentsDir: config.attachmentsDir,
-            attachment: treeVoiceToFileAttachment(preserved.voice!),
-          });
-          assert.isNotNull(claimedPath);
-          assert.isTrue(yield* fs.exists(claimedPath!));
-
-          const pendingPath = resolveAttachmentPath({
-            attachmentsDir: config.attachmentsDir,
-            attachment: treeVoiceToFileAttachment(acceptedVoice),
-          });
-          yield* fs.remove(pendingPath!, { force: true });
-
-          const retry = yield* treeChat.postUserNode({
+          yield* writeVoiceFile(abortedVoice);
+          const recovered = yield* treeChat.postUserNode({
             threadId,
             parentIds: [],
             text: "",
-            voice: acceptedVoice,
-            clientRequestId: "req-post-dispatch-fail",
+            voice: abortedVoice,
+            clientRequestId: "req-aborted-write",
           });
-          assert.strictEqual(retry.node.id, preserved.id);
-          assert.strictEqual(postDispatchFailAttempts, 1);
+          assert.isDefined(recovered.node.voice);
+          const claimedPath = resolveAttachmentPath({
+            attachmentsDir: config.attachmentsDir,
+            attachment: treeVoiceToFileAttachment(recovered.node.voice!),
+          });
+          assert.isNotNull(claimedPath);
+          assert.isTrue(yield* fs.exists(claimedPath!));
+          const recordsAfterRecover = yield* projectionStore.getThreadRecords(threadId, [
+            "messages",
+            "runs",
+          ]);
+          assert.lengthOf(recordsAfterRecover.messages, 1);
+          assert.lengthOf(recordsAfterRecover.runs, 1);
 
-          failMode = "pre-commit";
-          const rejectedVoice = makeTreeVoice(
+          const interruptedVoice = makeTreeVoice(
             "pending-00000000-0000-4000-8000-000000000014-wav",
             "Voice 2.wav",
           );
-          yield* writeVoiceFile(rejectedVoice);
-
-          const preCommitFailure = yield* Effect.exit(
+          yield* writeVoiceFile(interruptedVoice);
+          blockNextPreDispatch = true;
+          const interruptedFiber = yield* Effect.forkChild(
             treeChat.postUserNode({
               threadId,
               parentIds: [],
               text: "",
-              voice: rejectedVoice,
-              clientRequestId: "req-pre-commit-fail",
+              voice: interruptedVoice,
+              clientRequestId: "req-interrupted-send",
             }),
           );
-          assert.strictEqual(preCommitFailure._tag, "Failure");
+          yield* Deferred.await(interruptStarted);
+          yield* Fiber.interrupt(interruptedFiber);
           assert.deepStrictEqual(
             (yield* treeChat.getTree(threadId)).nodes.map((n) => n.id),
-            [preserved.id],
+            [recovered.node.id],
           );
+
+          yield* writeVoiceFile(interruptedVoice);
+          const retriedAfterInterrupt = yield* treeChat.postUserNode({
+            threadId,
+            parentIds: [],
+            text: "",
+            voice: interruptedVoice,
+            clientRequestId: "req-interrupted-send",
+          });
+          assert.notStrictEqual(retriedAfterInterrupt.node.id, recovered.node.id);
+          const recordsAfterInterruptRetry = yield* projectionStore.getThreadRecords(threadId, [
+            "messages",
+            "runs",
+          ]);
+          assert.lengthOf(recordsAfterInterruptRetry.messages, 2);
+          assert.lengthOf(recordsAfterInterruptRetry.runs, 2);
         }).pipe(
           Effect.provide(
             makeTestLayer(
               "tree-voice-postfail",
               baseDir,
-              () => Effect.succeed("Accepted before read failure"),
+              () => Effect.succeed("Accepted cleanly"),
               (real) => ({
                 ...real,
-                sendToThread: (input) => {
-                  if (failMode === "pre-commit") {
+                dispatchToThread: (input) => {
+                  if (blockNextPreDispatch) {
+                    blockNextPreDispatch = false;
+                    return Deferred.succeed(interruptStarted, undefined).pipe(
+                      Effect.andThen(Effect.never),
+                    );
+                  }
+                  return real.dispatchToThread(input);
+                },
+                getProjectThreadRecords: (input, fields, filter) => {
+                  const requestedFields: ReadonlyArray<string> = fields;
+                  if (
+                    requestedFields.includes("messages") &&
+                    requestedFields.includes("turnItems")
+                  ) {
                     return Effect.fail(
-                      new ThreadManagementService.ThreadManagementThreadArchivedError({
+                      new ThreadManagementService.ThreadManagementProjectionLoadError({
+                        projectId: input.projectId,
                         threadId: input.threadId,
+                        cause: new Error("post-dispatch read unavailable"),
                       }),
                     );
                   }
-                  postDispatchFailAttempts += 1;
-                  return real.sendToThread(input).pipe(
-                    Effect.andThen(
-                      Effect.fail(
-                        new ThreadManagementService.ThreadManagementDurableRunProjectionError({
-                          threadId: input.threadId,
-                          messageId: input.messageId,
-                        }),
-                      ),
-                    ),
-                  );
+                  return real.getProjectThreadRecords(input, fields, filter);
                 },
               }),
             ),
@@ -777,64 +804,68 @@ it.effect(
     ).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect("does not hold the write lock across slow sendToThread calls", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-tree-voice-lock-" });
-      const sendStarted = yield* Deferred.make<void>();
-      const releaseSend = yield* Deferred.make<void>();
+it.effect(
+  "isolates per-thread locks so slow dispatches on one thread do not block other threads",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-tree-voice-lock-" });
+        const sendStarted = yield* Deferred.make<void>();
+        const releaseSend = yield* Deferred.make<void>();
 
-      yield* Effect.gen(function* () {
-        const treeChat = yield* TreeChatService.TreeChatService;
-        const projectId = ProjectId.make("project-tree-lock");
-        const threadA = ThreadId.make("thread-tree-lock-a");
-        const threadB = ThreadId.make("thread-tree-lock-b");
-        yield* seedProjectAndThread(projectId, threadA, baseDir);
-        yield* seedProjectAndThread(projectId, threadB, baseDir);
+        yield* Effect.gen(function* () {
+          const treeChat = yield* TreeChatService.TreeChatService;
+          const projectId = ProjectId.make("project-tree-lock");
+          const threadA = ThreadId.make("thread-tree-lock-a");
+          const threadB = ThreadId.make("thread-tree-lock-b");
+          yield* seedProjectAndThread(projectId, threadA, baseDir);
+          yield* seedProjectAndThread(projectId, threadB, baseDir);
 
-        const slowPostFiber = yield* Effect.forkChild(
-          treeChat.postUserNode({
-            threadId: threadA,
-            parentIds: [],
-            text: "Slow send on thread A",
-            clientRequestId: "req-slow-a",
-          }),
-        );
-
-        yield* Deferred.await(sendStarted);
-
-        const otherWrite = yield* treeChat.postAssistantNode({
-          threadId: threadB,
-          parentIds: [],
-          text: "Unblocked write on thread B",
-        });
-        assert.strictEqual(otherWrite.node.text, "Unblocked write on thread B");
-
-        const snapshotEvent = yield* treeChat.subscribe(threadB).pipe(Stream.runHead);
-        assert.isTrue(Option.isSome(snapshotEvent));
-        assert.strictEqual(Option.getOrThrow(snapshotEvent).type, "snapshot");
-
-        yield* Deferred.succeed(releaseSend, undefined);
-        const postedA = yield* Fiber.join(slowPostFiber);
-        assert.strictEqual(postedA.node.text, "Slow send on thread A");
-      }).pipe(
-        Effect.provide(
-          makeTestLayer(
-            "tree-voice-lock",
-            baseDir,
-            () => Effect.succeed("unused"),
-            (real) => ({
-              ...real,
-              sendToThread: (input) =>
-                Deferred.succeed(sendStarted, undefined).pipe(
-                  Effect.andThen(Deferred.await(releaseSend)),
-                  Effect.andThen(real.sendToThread(input)),
-                ),
+          const slowPostFiber = yield* Effect.forkChild(
+            treeChat.postUserNode({
+              threadId: threadA,
+              parentIds: [],
+              text: "Slow send on thread A",
+              clientRequestId: "req-slow-a",
             }),
+          );
+
+          yield* Deferred.await(sendStarted);
+
+          const otherWrite = yield* treeChat.postAssistantNode({
+            threadId: threadB,
+            parentIds: [],
+            text: "Unblocked write on thread B",
+          });
+          assert.strictEqual(otherWrite.node.text, "Unblocked write on thread B");
+
+          const snapshotEvent = yield* treeChat.subscribe(threadB).pipe(Stream.runHead);
+          assert.isTrue(Option.isSome(snapshotEvent));
+          assert.strictEqual(Option.getOrThrow(snapshotEvent).type, "snapshot");
+
+          yield* Deferred.succeed(releaseSend, undefined);
+          const postedA = yield* Fiber.join(slowPostFiber);
+          assert.strictEqual(postedA.node.text, "Slow send on thread A");
+        }).pipe(
+          Effect.provide(
+            makeTestLayer(
+              "tree-voice-lock",
+              baseDir,
+              () => Effect.succeed("unused"),
+              (real) => ({
+                ...real,
+                dispatchToThread: (input) =>
+                  input.threadId === ThreadId.make("thread-tree-lock-a")
+                    ? Deferred.succeed(sendStarted, undefined).pipe(
+                        Effect.andThen(Deferred.await(releaseSend)),
+                        Effect.andThen(real.dispatchToThread(input)),
+                      )
+                    : real.dispatchToThread(input),
+              }),
+            ),
           ),
-        ),
-      );
-    }),
-  ).pipe(Effect.provide(NodeServices.layer)),
+        );
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
 );
