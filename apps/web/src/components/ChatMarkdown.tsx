@@ -1226,46 +1226,23 @@ function useChatMarkdownState(
       caseInsensitiveMatch()
     );
   };
-<<<<<<< origin/main
-  const threadPanelRoot = (ref: ScopedThreadRef) => {
-    const shell = readThreadShell(ref);
-    return (
-      shell?.worktreePath ??
-      projects.find(
-        (project) => project.environmentId === environmentId && project.id === shell?.projectId,
-      )?.workspaceRoot
-    );
-  };
   const openFileInPanel = (
     fileLinkMeta: MarkdownFileLinkMeta,
     panelPath: string,
     ...options: [OpenFileOptions?]
   ): OpenedSurface | Promise<OpenedSurface> => {
     if (!threadRef) return null;
-    // The panel reads relative paths from its host thread's folder. A pull request body's `cwd` is
-    // the checkout of its repository, and a side chat's can be its own folder.
-    const panelRoot = threadPanelRoot(rightPanelHostRef(threadRef));
     const openAt = (path: string) =>
       openedSync(rightPanelHostRef(threadRef), () =>
         useRightPanelStore
           .getState()
           .openFile(
             threadRef,
-            cwd && panelRoot !== undefined && cwd !== panelRoot
-              ? resolveWorkspaceFilePath(path, cwd)
-              : path,
+            resolvePanelFilePath(threadRef, path, cwd),
             fileLinkMeta.line,
             ...options,
           ),
       );
-=======
-  const openFileInPanel = (fileLinkMeta: MarkdownFileLinkMeta, panelPath: string) => {
-    if (!threadRef) return;
-    const openAt = (path: string) =>
-      useRightPanelStore
-        .getState()
-        .openFile(threadRef, resolvePanelFilePath(threadRef, path, cwd), fileLinkMeta.line);
->>>>>>> upstream/main
     if (
       fileLinkMeta.workspaceLookupPath === null ||
       !cwd ||
@@ -2519,11 +2496,7 @@ function parseOptions(
 ): MarkdownParseOptions {
   let byFlags = markdownOptions.get(extensions);
   if (!byFlags) markdownOptions.set(extensions, (byFlags = new Map()));
-<<<<<<< origin/main
-  const key = `${+flags.math}${+flags.breaks}${+flags.escapeHtml}${+flags.insights}${+!!flags.agentText}${+!!flags.boardLinks}${+!!flags.inline}`;
-=======
-  const key = `${+flags.math}${+flags.breaks}${+flags.escapeHtml}${+flags.insights}${+flags.speechOffsets}`;
->>>>>>> upstream/main
+  const key = `${+flags.math}${+flags.breaks}${+flags.escapeHtml}${+flags.insights}${+flags.speechOffsets}${+!!flags.agentText}${+!!flags.boardLinks}${+!!flags.inline}`;
   let options = byFlags.get(key);
   if (!options) byFlags.set(key, (options = { ...flags, extensions }));
   return options;

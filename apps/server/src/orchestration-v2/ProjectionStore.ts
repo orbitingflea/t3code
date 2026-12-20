@@ -267,14 +267,11 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   | "updatedAt"
   | "limitRecovery"
   | "snoozedUntil"
-<<<<<<< origin/main
-> & { readonly latestRunMessageId?: MessageId };
-=======
 > & {
+  readonly latestRunMessageId?: MessageId;
   /** Set when the latest run is a continuation the provider refused with no later reset. */
   readonly refusedContinuationOfRunId?: RunId;
 };
->>>>>>> upstream/main
 
 type LimitRecoveryRow = ProjectionLimitRecoveryCandidate & { readonly latestRunModel: string };
 
@@ -6986,12 +6983,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly run_model: string;
           readonly last_error: string | null;
         }>`
-<<<<<<< origin/main
-          SELECT t.payload_json, r.run_id, r.completed_at,
-            json_extract(r.payload_json, '$.userMessageId') AS user_message_id,
-=======
           SELECT t.payload_json, r.run_id, r.completed_at, r.requested_at,
->>>>>>> upstream/main
+            json_extract(r.payload_json, '$.userMessageId') AS user_message_id,
             json_extract(r.payload_json, '$.modelSelection.model') AS run_model,
             item.payload_json AS failure_payload_json,
             json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') AS continuation_of_run_id,
@@ -7070,18 +7063,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
                 AND (
                   ${booleanInt(options.includePendingResumes === true)}
-<<<<<<< origin/main
                   OR json_extract(t.payload_json, '$.snoozedUntil') IS NULL
                   OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${DateTime.formatIso(options.now)})
-=======
-                  OR (
-                    julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt')) <= julianday(${DateTime.formatIso(options.now)})
-                    AND (
-                      json_extract(t.payload_json, '$.snoozedUntil') IS NULL
-                      OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${DateTime.formatIso(options.now)})
-                    )
-                  )
->>>>>>> upstream/main
                 )
               )
               OR (
@@ -7095,17 +7078,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND (
                   ${booleanInt(options.autoResume)}
                   OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
-<<<<<<< origin/main
                   OR (
                     json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
                     AND json_extract(r.payload_json, '$.userMessageId') LIKE 'limit-retry:%'
-=======
+                  )
                   -- A per-thread resume of the run a refused continuation retries carries over.
                   OR (
                     ${refusedContinuation}
                     AND json_extract(t.payload_json, '$.limitRecovery.runId') IS json_extract(r.payload_json, '$.usageLimitContinuationOfRunId')
                     AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
->>>>>>> upstream/main
                   )
                 )
                 -- A subagent of a settled, archived or deleted parent is abandoned work.
@@ -7155,13 +7136,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ? {}
               : { refusedContinuationOfRunId: RunId.make(refusedSource) }),
             latestRunId: RunId.make(row.run_id),
-<<<<<<< origin/main
             latestRunMessageId: MessageId.make(row.user_message_id),
-=======
             ...(row.completed_at === null
               ? { latestRunRequestedAt: DateTime.makeUnsafe(row.requested_at) }
               : {}),
->>>>>>> upstream/main
             latestRunModel: row.run_model,
             latestRunCompletedAt:
               row.completed_at === null ? null : DateTime.makeUnsafe(row.completed_at),
@@ -13856,7 +13834,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           -- A superset of isLiveSubagentShell: the sources of its run status, pending request,
           -- and pending background work. Each source is one list for the whole read, found
           -- through its partial index, so finished threads cost no lookups.
-<<<<<<< origin/main
           (
             ${mayBeLiveSql}
             OR t.thread_id IN (
@@ -13866,13 +13843,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND task.completion_delivery_state IN ('claimed', 'pending')
             )
           ) AS may_be_live,
-          -- One list for the whole read, found through the child_thread_id index. A lookup per
-          -- thread would parse the payload of every subagent row.
-=======
-          (${mayBeLiveSql}) AS may_be_live,
           -- One list for the whole read, from the partial index alone. Pinned: SQLite otherwise
           -- picks child_thread_idx and parses every remote task's payload.
->>>>>>> upstream/main
           t.thread_id IN (
             SELECT thread_id FROM orchestration_v2_projection_subagents
               INDEXED BY orchestration_v2_projection_subagents_remote_idx

@@ -23,12 +23,8 @@ import * as AcpSchema from "./schema.ts";
 import * as AcpSchemaV1 from "./_generated/schema-v1.gen.ts";
 import { CLIENT_METHODS } from "./_generated/meta.gen.ts";
 import * as AcpError from "./errors.ts";
-<<<<<<< origin/main
 import * as OutgoingIdleClose from "./fork/outgoingIdleClose.ts";
-import { isolateNotificationHandler } from "./_internal/shared.ts";
-=======
 import { groupV2SessionUpdateVariants, isolateNotificationHandler } from "./_internal/shared.ts";
->>>>>>> upstream/main
 const isAcpError = Schema.is(AcpError.AcpError);
 
 export interface AcpProtocolLogEvent {

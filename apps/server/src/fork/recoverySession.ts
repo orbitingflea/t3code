@@ -60,7 +60,7 @@ export function updateRewound(handoffs: ReadonlyArray<Handoff>, handoff: Handoff
 }
 
 interface Records {
-  readonly handoff: Handoff;
+  readonly handoff: Handoff | undefined;
   readonly turnItem: Extract<TurnItem, { type: "handoff" }> | undefined;
   readonly events: ReadonlyArray<DomainEvent>;
 }
@@ -79,7 +79,12 @@ export function forRun<E, R>(
     const records = yield* prepare();
     const previousNativeThreadId = previous.nativeThreadRef?.nativeId;
     const nativeThreadId = replacement.nativeThreadRef?.nativeId;
-    if (!previousNativeThreadId || !nativeThreadId || previousNativeThreadId === nativeThreadId)
+    if (
+      records.handoff === undefined ||
+      !previousNativeThreadId ||
+      !nativeThreadId ||
+      previousNativeThreadId === nativeThreadId
+    )
       return records;
 
     const { turnItem, events } = records;

@@ -27,6 +27,7 @@ import {
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
@@ -1151,7 +1152,7 @@ it.layer(makeIntegrationLayer())("t3_thread_send idleOnly and silent integration
               occurredAt: now,
               payload: {
                 ...userItem,
-                id: TurnItemId.make("item:silent-steer"),
+                id: IdAllocator.derive.userTurnItem({ messageId: silentId }),
                 messageId: silentId,
                 text: "SECRET-SILENT-STEER",
                 createdBy: "agent",

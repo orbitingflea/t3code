@@ -858,25 +858,13 @@ function extractUnframedLinks(
     const hash = position ? `#L${position[1]}${position[2] ? `C${position[2]}` : ""}` : uri.hash;
     return [{ kind: "path", text: `file://${filename}${hash}`, start, end: start + text.length }];
   });
-<<<<<<< origin/main
   const urlMatches = collectMatches(line, "url", prose.matchAll(URL_PATTERN), promptMatches);
-  const isPath = (match: TerminalLinkMatch) =>
-    !nonPathRanges.some((range) => overlaps(match, range)) &&
-    !remoteTails.some((tail) => match.start >= tail.start && match.end <= tail.end);
-=======
-  const urlMatches = collectMatches(
-    line,
-    "url",
-    separatedLine.matchAll(URL_PATTERN),
-    promptMatches,
-  );
   const mergedNonPathRanges = mergeSpans(nonPathRanges);
   const isPath = (match: TerminalLinkMatch) => {
     if (findOverlappingSpan(mergedNonPathRanges, match) !== undefined) return false;
     const tail = remoteTails[firstEndingAfter(remoteTails, match.start)];
     return tail === undefined || match.start < tail.start || match.end > tail.end;
   };
->>>>>>> upstream/main
   const quoted = [...quotedPathCandidates(line)];
   // A quoted name inside an indented line keeps its own link rather than one Go frame around it.
   const goFrame = continues || quoted.length > 0 ? undefined : GO_FRAME_PATTERN.exec(line)?.indices;
@@ -963,10 +951,6 @@ function extractUnframedLinks(
       ...(pydocstyleFile ? [pydocstyleFile] : []),
       ...(docutilsFile ? [docutilsFile] : []),
       ...(checkbashismsFile ? [checkbashismsFile] : []),
-<<<<<<< origin/main
-      ...(flawfinderFile ? [flawfinderFile] : []),
-      ...prose.matchAll(FILE_PATH_PATTERN),
-=======
       ...(flawfinderFile && flawfinderFile !== spaced ? [flawfinderFile] : []),
       ...(iverilogFile ? [iverilogFile] : []),
       ...(graphvizFile ? [graphvizFile] : []),
@@ -974,8 +958,7 @@ function extractUnframedLinks(
       ...(bibtexFile ? [bibtexFile] : []),
       ...(groovyFile ? [groovyFile] : []),
       ...(gitConfigFile ? [gitConfigFile] : []),
-      ...separatedLine.matchAll(FILE_PATH_PATTERN),
->>>>>>> upstream/main
+      ...prose.matchAll(FILE_PATH_PATTERN),
     ],
     [...promptMatches, ...urlMatches, ...folderMatches],
     continues,

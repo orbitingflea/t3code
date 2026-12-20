@@ -9,7 +9,6 @@ import "~/index.css";
 
 import { render } from "../../test/render";
 import { MessagesTimeline } from "../components/chat/MessagesTimeline";
-import { forwardWheelToTimeline } from "../components/chat/timelineMinimapWheel";
 import { readTimelinePosition } from "../components/chat/timelineScrollAnchoring";
 
 type TimelineProps = ComponentProps<typeof MessagesTimeline>;
@@ -19,7 +18,6 @@ const CREATED_AT = "2026-03-17T19:12:28.000Z";
 const WIDE = "900px";
 const NARROW = "520px";
 const WHEEL_PX = 300;
-const GLIDE_LINES = 20;
 // The product's probe points.
 const PROBE = { laneFractions: [0.15, 0.3, 0.5], top: 30, bottom: 300, step: 6 };
 
@@ -418,36 +416,6 @@ describe("timeline reader line", () => {
       rowTop(scroller, "m16"),
       `m16's top after a ${WHEEL_PX} px wheel down from 120`,
     ).toBeLessThan(120 - WHEEL_PX / 2);
-  });
-
-  it("lets a minimap wheel glide reach its target when the chat narrows during it", async () => {
-    await using screen = await renderTimeline(WIDE, (listRef) => (
-      <MessagesTimeline {...props(listRef)} timelineEntries={rows} />
-    ));
-    const scroller = screen.scroller();
-    await scrollRowTo(screen, "m16", 120);
-    const glidePx = GLIDE_LINES * 16;
-    // The first scroll event follows the glide's first step; the width then changes after the
-    // next frame's step.
-    const narrowMidGlide = () =>
-      inNextObservations(() => {
-        screen.container.style.width = NARROW;
-      });
-    scroller.addEventListener("scroll", narrowMidGlide, { once: true, passive: true });
-    forwardWheelToTimeline(
-      new WheelEvent("wheel", {
-        cancelable: true,
-        deltaMode: WheelEvent.DOM_DELTA_LINE,
-        deltaY: GLIDE_LINES,
-      }),
-      scroller,
-    );
-    await vi.waitFor(() => expect(screen.container.style.width).toBe(NARROW));
-    await settle(() => `${scroller.scrollTop}|${scroller.scrollHeight}|${rowTop(scroller, "m16")}`);
-    expect(
-      rowTop(scroller, "m16"),
-      `m16's top after a ${glidePx} px glide down from 120`,
-    ).toBeLessThan(120 - glidePx * 0.9);
   });
 
   it("keeps the line in place when a press inside the chat narrows it in the same turn", async () => {

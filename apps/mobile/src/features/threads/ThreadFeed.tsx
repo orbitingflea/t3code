@@ -3,7 +3,6 @@ import { Atom } from "effect/reactivity";
 import { ChatEditedMark } from "../../fork/chatMode/ChatEditedMark";
 import {
   chatFeedDisplay,
-  EMPTY_CHAT_MESSAGE_IDS,
   resolveChatFeedRowPolicy,
 } from "../../fork/chatMode/chatFeedPresentation";
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
@@ -2657,14 +2656,10 @@ function renderFeedEntry(
     // Android does not reposition children after maxWidth clamps bubbles; definite width prevents wide-block overlap.
     const hasWideBlock = hasWideMarkdownBlock(renderedText, WIDE_MARKDOWN_BLOCK_OPTIONS);
     const showAssistantMeta =
-<<<<<<< origin/main
       message.role === "assistant" &&
       (rowPolicy.showAllAssistantMeta ||
-        (props.terminalAssistantMessageIds.has(message.id) && !assistantTurnStillInProgress)) &&
+        (entry.terminalAssistant && message.runId !== props.unsettledTurnId)) &&
       !message.streaming;
-=======
-      entry.terminalAssistant && message.runId !== props.unsettledTurnId && !message.streaming;
->>>>>>> upstream/main
 
     if (isUser && props.workflowOpening?.messageId === message.id) {
       return (
@@ -2740,24 +2735,14 @@ function renderFeedEntry(
           : null);
       const foldExpanded = foldRowId !== null && (props.expandedWorkRows[foldRowId] ?? false);
       const bubbleBodyVisible = foldRowId === null || foldExpanded;
-<<<<<<< origin/main
       const intentBadge =
-        !rowPolicy.showIntentBadge || props.userMessageGrouping.continuesSteer
+        !rowPolicy.showIntentBadge || entry.userMessageGrouping.continuesSteer
           ? null
           : resolveUserMessageIntentBadge(
               message.inputIntent,
               message.projectedItem?.item.status === "pending",
               props.m,
             );
-=======
-      const intentBadge = entry.userMessageGrouping.continuesSteer
-        ? null
-        : resolveUserMessageIntentBadge(
-            message.inputIntent,
-            message.projectedItem?.item.status === "pending",
-            props.m,
-          );
->>>>>>> upstream/main
       const referenceIds = new Set(
         collectComposerContextReferences(renderedText).map((reference) => reference.contextId),
       );
@@ -3101,12 +3086,8 @@ function renderFeedEntry(
         threadTitle={props.threadTitle}
         attachments={attachments}
         showAssistantMeta={showAssistantMeta}
-<<<<<<< origin/main
         showAssistantFork={rowPolicy.showAssistantFork}
-        failedRun={Boolean(message.runId && props.failedRunIds.has(message.runId))}
-=======
         failedRun={entry.failedRun}
->>>>>>> upstream/main
         markdownContentWidth={props.markdownContentWidth}
         markdownStyles={styles}
         markdownLinkHandlers={props.markdownLinkHandlers}
@@ -4525,27 +4506,27 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     expandedWorkGroups,
     revealedMessageId,
   );
-<<<<<<< origin/main
-  const presentedFeed = appendGuestPendingMessages(
-    appendPendingTurn(
-      basePresentedFeed,
-      { zen: props.toolCallVisibility === "zen" || props.chatPresentation === true },
-      m,
-    ),
-    guestShare,
-    m,
-=======
   // Keep these derivations separate so React Compiler can reuse extraData. A fresh
   // extraData makes LegendList recheck fixed sizes for every row, including offscreen ones.
   const presentedFeed = useMemo(
     () =>
       appendGuestPendingMessages(
-        appendPendingTurn(basePresentedFeed, { zen: props.toolCallVisibility === "zen" }, m),
+        appendPendingTurn(
+          basePresentedFeed,
+          { zen: props.toolCallVisibility === "zen" || props.chatPresentation === true },
+          m,
+        ),
         guestShare,
         m,
       ),
-    [appendPendingTurn, basePresentedFeed, props.toolCallVisibility, m, guestShare],
->>>>>>> upstream/main
+    [
+      appendPendingTurn,
+      basePresentedFeed,
+      props.toolCallVisibility,
+      props.chatPresentation,
+      m,
+      guestShare,
+    ],
   );
   const pendingFoldMessageId =
     presentedFeed.findLast((entry) => entry.type === "pending-fold")?.messageId ?? null;
@@ -4904,19 +4885,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     historyLeadingItemId,
     historyLoading,
   ]);
-<<<<<<< origin/main
-  const terminalAssistantMessageIds = (() => {
-    if (props.chatPresentation === true) return EMPTY_CHAT_MESSAGE_IDS;
-    const terminalIdsByTurn = new Map<RunId, string>();
-    for (const entry of props.feed) {
-      if (entry.type === "message" && entry.message.role === "assistant" && entry.message.runId) {
-        terminalIdsByTurn.set(entry.message.runId, entry.message.id);
-      }
-    }
-    return new Set(terminalIdsByTurn.values());
-  })();
-=======
->>>>>>> upstream/main
   // An interrupted run unfolds; a run that is no longer latest folds back.
   const [previousLatestRun, setPreviousLatestRun] = useState(props.latestRun);
   if (previousLatestRun !== props.latestRun) {
@@ -5461,15 +5429,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               if (entry.type === "pending-fold") return "run-fold";
               if (entry.type !== "message") return entry.type;
               if (isCompactionCommandFeedEntry(entry)) return "message:compaction";
-<<<<<<< origin/main
               if (
                 entry.message.role === "assistant" &&
                 props.chatPresentation !== true &&
-                !terminalAssistantMessageIds.has(entry.message.id)
+                !entry.terminalAssistant
               ) {
-=======
-              if (entry.message.role === "assistant" && !entry.terminalAssistant) {
->>>>>>> upstream/main
                 return "message:assistant-progress";
               }
               const { attribution } = resolveUserMessagePresentation(entry.message);

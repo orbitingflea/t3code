@@ -1833,8 +1833,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
 
   const attachAudio = async (wav: Uint8Array<ArrayBuffer>) => {
-    const { staged } = await stageComposerAttachments([recordingFile(wav)]);
+    const file = recordingFile(wav);
+    const { staged } = await stageComposerAttachments([file]);
     if (!staged) throw new Error(gt`Could not finish voice recording.`);
+    saveVoiceRecording(file);
   };
   const undoRemovedRecording = useRecordingUndo({
     key: attachmentTargetKey,
@@ -2439,17 +2441,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     );
   const speechInput = useEnvironmentSpeechInput({
     acceptsAudio,
-<<<<<<< origin/main
     attachAudio,
     cancelAudio: undoRemovedRecording,
-=======
-    attachAudio: async (wav) => {
-      const file = recordingFile(wav);
-      const { staged } = await stageComposerAttachments([file]);
-      if (!staged) throw new Error(gt`Could not finish voice recording.`);
-      saveVoiceRecording(file);
-    },
->>>>>>> upstream/main
     environmentId,
     projectId: activeProjectId,
     projectName,

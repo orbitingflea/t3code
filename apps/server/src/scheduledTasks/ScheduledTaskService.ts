@@ -2169,18 +2169,11 @@ export const layer = Layer.effect(
         existingTask.projectId !== input.projectId &&
         keptThreadId === existingTask.threadId;
       const threadId = threadMode === "new_thread" || movedOffThread ? null : keptThreadId;
-<<<<<<< origin/main
-      // An unchanged destination is not rechecked, so a task on an archived thread stays editable.
-      if (threadId !== null && threadId !== existingTask?.threadId) {
-        yield* requireDestinationThread(threadId, input.projectId, id);
-      }
       yield* precheckScheduledTaskSaveSeal(sql, {
         threadId,
-        enabled: input.enabled,
+        enabled,
         existingTask,
       }).pipe(Effect.mapError((message) => taskError(message, { taskId: id })));
-=======
->>>>>>> upstream/main
       // Refused on save rather than at run time; a disabled task can still be saved, so one
       // stored above the ceiling can be turned off before its mode is lowered. A task bound to a
       // thread runs in that thread's mode, which the orchestrator checks instead. Checked before

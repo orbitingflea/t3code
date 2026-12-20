@@ -387,6 +387,7 @@ it.effect(
             layerNoTaskFolders,
             FileSystem.layerNoop({ exists: () => Effect.succeed(true) }),
             Layer.mock(GitWorkflow.GitWorkflowService)({
+              repositoryRoot: () => Effect.succeed(null),
               pruneWorktrees: () => Effect.void,
               listLocalBranchNames: () => Effect.succeed([]),
               createWorktree: () => Effect.succeed({} as never),
@@ -394,10 +395,17 @@ it.effect(
             }),
             Layer.mock(ProjectService.ProjectService)({
               getById: () =>
-                Effect.succeedSome({ workspaceRoot: "/tmp/recovered-project" } as never),
+                Effect.succeedSome({
+                  workspaceRoot: "/tmp/recovered-project",
+                  trackedFolders: [],
+                } as never),
             }),
             Layer.mock(ProjectStore.ProjectStoreV2)({
-              get: () => Effect.succeedSome({ workspaceRoot: "/tmp/recovered-project" } as never),
+              get: () =>
+                Effect.succeedSome({
+                  workspaceRoot: "/tmp/recovered-project",
+                  trackedFolders: [],
+                } as never),
             }),
             Layer.mock(ProjectionStore.ProjectionStoreV2)({
               getForkSourceRunIds: () => Effect.succeed([]),
@@ -407,6 +415,7 @@ it.effect(
               getTurnStartContext: () =>
                 Effect.succeed({
                   ...projection,
+                  omittedCompletedRuns: false,
                   hasConversation: true,
                   routableSubagents: [],
                 }),

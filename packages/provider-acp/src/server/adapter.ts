@@ -5589,16 +5589,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 launch: { title: subagent.task.title, prompt: subagent.task.prompt },
                 siblings,
                 finalize,
-<<<<<<< origin/main
                 runtime: subagent.runtime,
-              }).pipe(Effect.catchCause(() => Effect.succeed({ entries: [], model: undefined })));
-=======
               }).pipe(
                 Effect.catchCause(() =>
                   Effect.succeed({ entries: [], model: undefined, modelSelection: undefined }),
                 ),
               );
->>>>>>> upstream/main
               if (stop !== undefined && (yield* Deferred.isDone(stop))) return false;
               const previous = subagent.task.modelSelection;
               const selectionChanged =
@@ -8250,12 +8246,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               detachedAwaitedEnded: false,
             };
           }
-<<<<<<< origin/main
           if ((yield* Ref.get(lastTurnRoute)) === null) {
             return {
               buffered: false,
               offerContinuation: false,
               stopProcessing: (yield* Ref.get(loadingSessionId)) !== notification.sessionId,
+              detachedAwaitedEnded: false,
             };
           }
           if (
@@ -8271,16 +8267,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               buffered: false,
               offerContinuation: false,
               stopProcessing: true,
+              detachedAwaitedEnded: false,
             };
           }
-          const projectedDetachedUnawaitedTool = yield* projectDetachedUnawaitedTool(
-            notification,
-            null,
-          );
-=======
           const { projected: projectedDetachedUnawaitedTool, detachedAwaitedEnded } =
             yield* projectDetachedUnawaitedTool(notification, null);
->>>>>>> upstream/main
           if (!acpPostSettleWakeEvidence(notification, flavor)) {
             return {
               buffered: false,
@@ -12814,10 +12805,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             turnInput.message.attachments,
           );
           const sessionSetup = yield* Ref.get(activeSessionSetup);
+          // The live value includes the agent's default; only the spec's category is named as effort.
+          const thoughtLevel = (yield* runtime.getConfigOptions).find(
+            (option) => option.type === "select" && option.category === "thought_level",
+          );
           const runtimeInstructions = buildRuntimeInstructions({
             agentFeedback: instructionState.hasT3Mcp ? (turnInput.agentFeedback ?? "off") : "off",
             harness: flavor.runtimeHarness ?? driver,
             model: turnInput.modelSelection.model,
+            reasoningEffort:
+              thoughtLevel?.type === "select" ? thoughtLevel.currentValue : undefined,
             runtimePolicy: turnInput.runtimePolicy,
             pullRequestLinking:
               sessionSetup === null ||
@@ -12847,41 +12844,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             deliveredContext,
             isNativeSlashCommand,
           );
-<<<<<<< origin/main
-          const text = t3AcpPromptWithInstructions({
-            prompt: messageText,
-            state: instructionState,
-            provider: driver,
-            ...(previousInstructionState === undefined || compactionMarker !== undefined
-              ? {}
-              : { previousState: previousInstructionState }),
-=======
           const text = isNativeSlashCommand
             ? messageText
             : t3AcpPromptWithInstructions({
                 prompt: messageText,
                 state: instructionState,
+                provider: driver,
                 ...(previousInstructionState === undefined || compactionMarker !== undefined
                   ? {}
                   : { previousState: previousInstructionState }),
               });
-          const sessionSetup = yield* Ref.get(activeSessionSetup);
-          // The live value includes the agent's default; only the spec's category is named as effort.
-          const thoughtLevel = (yield* runtime.getConfigOptions).find(
-            (option) => option.type === "select" && option.category === "thought_level",
-          );
-          const runtimeInstructions = buildRuntimeInstructions({
-            agentFeedback: instructionState.hasT3Mcp ? (turnInput.agentFeedback ?? "off") : "off",
-            harness: flavor.runtimeHarness ?? driver,
-            model: turnInput.modelSelection.model,
-            reasoningEffort:
-              thoughtLevel?.type === "select" ? thoughtLevel.currentValue : undefined,
-            runtimePolicy: turnInput.runtimePolicy,
-            pullRequestLinking:
-              sessionSetup === null ||
-              flavor.sessionCarriesPullRequestLinking?.(sessionSetup.initializeResult) !== true,
->>>>>>> upstream/main
-          });
           // The agent keeps its own history, so resend only after compaction or when the text changes.
           const sendRuntimeInstructions =
             !isNativeSlashCommand &&

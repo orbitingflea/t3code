@@ -240,6 +240,7 @@ it.effect(
         saveShell: () => Effect.void,
         loadThread: () => Effect.succeedNone,
         saveThread: (_envId, snapshot) => Ref.update(savedThreads, (list) => [...list, snapshot]),
+        saveThreadIfNewer: () => Effect.succeed(false),
         removeThread: () => Effect.void,
         loadServerConfig: () => Effect.succeedNone,
         saveServerConfig: () => Effect.void,

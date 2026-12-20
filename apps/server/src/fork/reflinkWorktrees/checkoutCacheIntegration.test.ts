@@ -20,6 +20,7 @@ import * as GitManager from "../../git/GitManager.ts";
 import * as GitWorkflowService from "../../git/GitWorkflowService.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as PendingSettleScripts from "../../orchestration-v2/PendingSettleScripts.ts";
+import * as ThreadCommandExecutor from "../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../../orchestration-v2/ProviderSessionManager.ts";
@@ -192,6 +193,7 @@ describe("checkout cache exclusion across server services", () => {
               unstarted: [],
             }),
           ),
+          Layer.provide(ThreadCommandExecutor.layer),
           Layer.provide(Layer.succeed(ServerActivation, Deferred.await(activated))),
           Layer.provide(
             Layer.mock(TaskFolders.TaskFolders)({

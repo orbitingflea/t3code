@@ -2115,31 +2115,6 @@ export const layer: Layer.Layer<
         );
         // Without telemetry a handoff's budget includes every accepted native input.
         const nativeContextEstimate = Effect.gen(function* () {
-<<<<<<< origin/main
-          return sameNativeThread
-            ? yield* projectionStore.sumTurnStartHistory(input.threadId, (item) => {
-                const acceptedNatively =
-                  item.providerThreadId === providerThread.id &&
-                  item.runId !== null &&
-                  (nativeInputRunIds.has(item.runId) ||
-                    (legacyInputRunIds.has(item.runId) &&
-                      !coveredItemIds.has(item.id) &&
-                      !legacyRecoveredRunIds.has(item.runId) &&
-                      !rolledBackRunIds.has(item.runId)));
-                if (item.runId === run.id || (!acceptedNatively && !deliveredItemIds.has(item.id)))
-                  return 0;
-                const historical = chatHistoricalMessage(item, projection.thread.id, chatThread);
-                const nativeAttachments =
-                  item.type === "user_message" && acceptedNatively
-                    ? attachmentTokenAllowance(item.attachments)
-                    : 0;
-                return (
-                  (historical === null ? 0 : estimateTextTokens(historical.text)) +
-                  nativeAttachments
-                );
-              })
-            : 0;
-=======
           if (!sameNativeThread) return 0;
           const records = yield* fullTurnRecords;
           const delivered = new Set(
@@ -2193,7 +2168,7 @@ export const layer: Layer.Layer<
                   !rolledBackRunIds.has(item.runId)));
             if (item.runId === run.id || (!acceptedNatively && !deliveredItemIds.has(item.id)))
               return 0;
-            const historical = historicalMessage(item);
+            const historical = chatHistoricalMessage(item, projection.thread.id, chatThread);
             const nativeAttachments =
               item.type === "user_message" && acceptedNatively
                 ? attachmentTokenAllowance(item.attachments)
@@ -2202,7 +2177,6 @@ export const layer: Layer.Layer<
               (historical === null ? 0 : estimateTextTokens(historical.text)) + nativeAttachments
             );
           });
->>>>>>> upstream/main
         });
         const modelContextWindow =
           knownModelWindow ??
@@ -2365,39 +2339,18 @@ export const layer: Layer.Layer<
             toProviderInstanceId: run.providerInstanceId,
             coveredRunOrdinals: { from, to },
             strategy: "full_thread_summary",
-<<<<<<< origin/main
-            runs: projection.runs,
-            ...(chatThread ? { chatMode: true } : {}),
-            items: [
-              ...(boundary === 0
-                ? yield* ContextHandoffService.readInheritedHandoffItems(
-                    projectionStore,
-                    projection.thread,
-                  )
-                : []),
-              ...historyWithPromptReference(
-                history.filter((item) =>
-                  item.runId === null ? boundary === 0 : includedRunIds.has(item.runId),
-                ),
-              ),
-            ],
-=======
             runs,
+            ...(chatThread ? { chatMode: true } : {}),
             items,
->>>>>>> upstream/main
             createdAt,
           });
           return { handoff, transferId, createdAt };
         },
       );
       const recoveryHandoff = yield* Effect.cached(prepareRecoveryHandoff());
-<<<<<<< origin/main
-      const withRecoveryHandoff = (handoff: OrchestrationV2ContextHandoff) => {
-        if (rewoundHandoff) return Recovery.updateRewound(effectiveHandoffs, handoff);
-=======
       const withRecoveryHandoff = (handoff: OrchestrationV2ContextHandoff | undefined) => {
-        if (handoff === undefined || handoff === rewoundHandoff) return effectiveHandoffs;
->>>>>>> upstream/main
+        if (handoff === undefined) return effectiveHandoffs;
+        if (rewoundHandoff) return Recovery.updateRewound(effectiveHandoffs, handoff);
         // Delivery ranks later handoffs as newer history. Pending handoffs from
         // earlier runs predate this summary; handoffs for this run (provider-switch
         // delta, merge-back) are newer and must stay last.

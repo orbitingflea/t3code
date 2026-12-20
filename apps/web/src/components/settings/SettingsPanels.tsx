@@ -14,13 +14,10 @@ import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import {
-<<<<<<< origin/main
+  AgentFeedbackMode,
   COMPACT_IDLE_CHOICES,
   compactIdleChoice,
   compactIdleChoicePatch,
-=======
-  AgentFeedbackMode,
->>>>>>> upstream/main
   type DesktopUpdateChannel,
   type CompactIdleChoice,
   ProviderDriverKind,

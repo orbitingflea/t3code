@@ -817,16 +817,13 @@ export const layer: Layer.Layer<
                 item.runId !== input.event.runId ||
                 item.status === input.event.status ||
                 (item.status !== "pending" && item.status !== "completed") ||
-<<<<<<< origin/main
                 (yield* ChatSteerOrder.shouldIgnoreSteerUpdate(
                   projections,
                   item,
                   input.event.status,
-                ))
-=======
+                )) ||
                 // A launch notice the provider dropped unread stays pending so it is requeued.
                 (input.event.status === "cancelled" && isLaunchNoticeItem(item))
->>>>>>> upstream/main
               ) {
                 return [];
               }

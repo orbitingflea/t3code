@@ -173,15 +173,12 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3 thread send",
   "t3 thread show",
   "t3 thread configure",
-<<<<<<< origin/main
-  "t3 prune-worker-threads",
-  "t3 prune-threads",
-=======
   "t3 usage",
   "t3 usage limits",
   "t3 usage tokens",
   "t3 usage cost",
->>>>>>> upstream/main
+  "t3 prune-worker-threads",
+  "t3 prune-threads",
   "t3 feedback",
   "t3 feedback list",
   "t3 workflow",

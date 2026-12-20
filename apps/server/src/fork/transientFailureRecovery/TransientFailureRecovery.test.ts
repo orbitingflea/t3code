@@ -33,6 +33,7 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -1428,7 +1429,7 @@ it.layer(layerOrchestratorTest)("a transient retry dispatched through the orches
               providerInstanceId: codex,
               occurredAt: now,
               payload: {
-                id: TurnItemId.make(`item:${started.id}:steer`),
+                id: IdAllocator.derive.userTurnItem({ messageId: steerMessageId }),
                 threadId: id,
                 runId: started.id,
                 nodeId: started.rootNodeId!,

@@ -208,27 +208,15 @@ export const make = (input: {
           ? { prepareCompaction: () => Effect.die("unexpected prepareCompaction") }
           : {}),
         events: Stream.fromQueue(events),
-<<<<<<< origin/main
         ensureThread: Effect.fn("Story.StubAdapter.ensureThread")(function* (request) {
-=======
-        ensureThread: Effect.fn("Story.StubAdapter.ensureThread")(function* ({
-          threadId,
-          forceNewNativeThread,
-        }) {
->>>>>>> upstream/main
           if (input.config.scriptEnsureThread) {
             yield* calls.suspend("ensureThread", { ...base, threadId: request.threadId });
           }
-<<<<<<< origin/main
-          return newProviderThread(
-            request.threadId,
-            now,
-            null,
-            input.config.nativeThreadId?.(request),
-          );
-=======
-          const thread = newProviderThread(threadId, now, null);
-          return forceNewNativeThread === true && thread.nativeThreadRef !== null
+          const customNativeId = input.config.nativeThreadId?.(request);
+          const thread = newProviderThread(request.threadId, now, null, customNativeId);
+          return customNativeId === undefined &&
+            request.forceNewNativeThread === true &&
+            thread.nativeThreadRef !== null
             ? {
                 ...thread,
                 nativeThreadRef: {
@@ -237,7 +225,6 @@ export const make = (input: {
                 },
               }
             : thread;
->>>>>>> upstream/main
         }),
         ...(input.config.injectHistory ? { injectHistory: input.config.injectHistory } : {}),
         resumeThread: Effect.fn("Story.StubAdapter.resumeThread")(function* ({ providerThread }) {

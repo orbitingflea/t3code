@@ -9879,7 +9879,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 context.promptPending !== true &&
                 context.turnRetryPending === undefined &&
                 context.fileChangeKindsByItem.size === 0 &&
-                context.runningCompactionItemIds.size === 0 &&
+                context.compactionStartUsage.size === 0 &&
                 context.runningWebSearchItems.size === 0 &&
                 (commands.get(context.nativeTurnId)?.size ?? 0) === 0 &&
                 (dynamicTools.get(context.nativeTurnId)?.size ?? 0) === 0,

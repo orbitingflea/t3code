@@ -11511,17 +11511,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
 
           if (input.status === "interrupted") {
-<<<<<<< origin/main
-            for (const [uuid, { messageId, text, liveQuery }] of droppedSteers) {
+            for (const [uuid, { messageId, text, requeuedIfUnread, liveQuery }] of droppedSteers) {
               // Only a CLI proven to echo prompt uuids can leave a steer unconfirmed.
               if (
                 isSilentTriggerMessageId(messageId) ||
-=======
-            for (const [uuid, { text, requeuedIfUnread, liveQuery }] of droppedSteers) {
-              // Only a CLI proven to echo prompt uuids can leave a steer unconfirmed.
-              if (
                 requeuedIfUnread ||
->>>>>>> upstream/main
                 (liveQuery.promptEchoMode !== "early" && liveQuery.promptEchoMode !== "result_only")
               ) {
                 continue;
