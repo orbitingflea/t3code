@@ -80,6 +80,7 @@ export function StopGlyph() {
 type SpeechControlsProps = {
   state: VoiceInputState;
   rawAudio?: boolean | undefined;
+  recordingAction?: "stop" | "cancel" | undefined;
   shortcutLabel?: string | null | undefined;
   disabled?: boolean | undefined;
   /** Compact matches the `xs` buttons beside text-field editors. */
@@ -93,13 +94,15 @@ type SpeechControlsProps = {
   download?: DownloadProgress | undefined;
   onStart(): void;
   onStop(): void;
+  onCancel(): void;
   /** Called when the pointer or focus reaches the idle mic, so the model loads before a press. */
   onPrewarm?: (() => void) | undefined;
 };
 
 /**
- * The one dictation control: a mic that becomes Stop while it records and a spinner while
- * dictation starts or the transcript is on its way. It never moves or grows.
+ * The one dictation control: a mic that becomes Stop (or Cancel when recording is submitted
+ * elsewhere) while it records and a spinner while dictation starts or the transcript is on its
+ * way. It never moves or grows.
  */
 function ComposerSpeechButton(props: SpeechControlsProps) {
   const gt = useGT();
@@ -113,6 +116,20 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
   // A failed transcription keeps its audio, so the next press retries it instead of recording.
   const retries =
     !props.rawAudio && phase === "error" && props.state.errorCode === "transcription-failed";
+  const recordingControl =
+    props.recordingAction === "cancel"
+      ? {
+          label: gt`Discard recording`,
+          shortcut: null,
+          icon: <XIcon />,
+          onClick: props.onCancel,
+        }
+      : {
+          label: gt`Stop voice input`,
+          shortcut: props.shortcutLabel ?? null,
+          icon: <StopGlyph />,
+          onClick: props.onStop,
+        };
   const label = idle
     ? retries
       ? gt`Retry transcription`
@@ -120,7 +137,7 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
         ? gt`Record audio`
         : gt`Start voice input`
     : recording
-      ? gt`Stop voice input`
+      ? recordingControl.label
       : phase === "transcribing" && props.rawAudio
         ? gt`Saving…`
         : (resolveSpeechPresentation(
@@ -128,9 +145,13 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
             download,
             m,
           ).status ?? "");
-  const showsShortcut = (idle || recording) && props.shortcutLabel;
+  const shortcut = idle
+    ? (props.shortcutLabel ?? null)
+    : recording
+      ? recordingControl.shortcut
+      : null;
   const onClick = () => {
-    if (recording) props.onStop();
+    if (recording) recordingControl.onClick();
     else if (idle && !props.disabled) props.onStart();
   };
 
@@ -156,7 +177,7 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
         <>
           <div>
             {label}
-            {showsShortcut ? ` (${props.shortcutLabel})` : ""}
+            {shortcut ? ` (${shortcut})` : ""}
           </div>
           {recording ? (
             <div>
@@ -166,14 +187,14 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
         </>
       }
     >
-      {idle ? <MicIcon /> : recording ? <StopGlyph /> : <Spinner aria-hidden size="sm" />}
+      {idle ? <MicIcon /> : recording ? recordingControl.icon : <Spinner aria-hidden size="sm" />}
     </SharedTooltipTrigger>
   );
 }
 
 /** Every dictation state for one editor: the mic, its error, and Skip while a transcript is cleaned up. */
 export function ComposerSpeechControls(
-  props: SpeechControlsProps & { onCancel(): void; onSkipPostProcessing(): void },
+  props: SpeechControlsProps & { onSkipPostProcessing(): void },
 ) {
   const gt = useGT();
   // With a floating status, ComposerSpeechNotice shows (and clears) the note instead.
