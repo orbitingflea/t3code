@@ -73,6 +73,9 @@ const make = Effect.gen(function* () {
         .pipe(Effect.option);
       if (Option.isNone(projection) || projection.value.thread.deletedAt !== null) return false;
 
+      const cancelledRunIds = new Set(
+        projection.value.runs.filter((run) => run.status === "cancelled").map((run) => run.id),
+      );
       const ordered = projection.value.messages.toSorted(compareChronological);
       let nextJob:
         | {
@@ -82,6 +85,13 @@ const make = Effect.gen(function* () {
         | undefined;
       for (const message of ordered) {
         if (message.role !== "user" || message.voiceTranscripts === undefined) continue;
+        if (
+          parseTreeChatVoiceNodeId(message.id) === null &&
+          message.runId !== null &&
+          cancelledRunIds.has(message.runId)
+        ) {
+          continue;
+        }
         const pendingEntry = Object.entries(message.voiceTranscripts).find(
           ([, entry]) => entry.status === "pending",
         );
@@ -104,20 +114,13 @@ const make = Effect.gen(function* () {
               Effect.orElseSucceed(() => []),
               Effect.map((nodes) => collectTreeVoiceContext(nodes, treeNodeId)),
             )
-          : (() => {
-              const cancelledRunIds = new Set(
-                projection.value.runs
-                  .filter((run) => run.status === "cancelled")
-                  .map((run) => run.id),
-              );
-              return collectChatVoiceContext(
-                ordered.filter(
-                  (candidate) => candidate.runId === null || !cancelledRunIds.has(candidate.runId),
-                ),
-                message.id,
-                projection.value.thread,
-              );
-            })();
+          : collectChatVoiceContext(
+              ordered.filter(
+                (candidate) => candidate.runId === null || !cancelledRunIds.has(candidate.runId),
+              ),
+              message.id,
+              projection.value.thread,
+            );
 
       const outcome: VoiceMessageTranscriptApplyOutcome = yield* transcribeVoiceAttachment({
         attachment: attachment?.type === "file" ? attachment : undefined,
