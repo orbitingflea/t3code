@@ -412,6 +412,13 @@ it.effect(
           );
           yield* writeVoiceFile(voice);
 
+          yield* treeChat.postUserNode({
+            threadId,
+            parentIds: [],
+            text: "Keep the thread run busy",
+            clientRequestId: "req-recover-busy",
+          });
+
           const posted = yield* treeChat.postUserNode({
             threadId,
             parentIds: [],
@@ -420,6 +427,17 @@ it.effect(
             clientRequestId: "req-recover",
           });
           assert.strictEqual(posted.node.voice?.status, "pending");
+
+          const threads = yield* ThreadManagementService.ThreadManagementService;
+          const snapshot = yield* threads.getThreadSnapshot(threadId);
+          const queuedRun = snapshot.projection.runs.find((run) => run.status === "queued");
+          assert.notStrictEqual(queuedRun, undefined);
+          yield* threads.dispatch({
+            type: "queued-run.cancel",
+            commandId: CommandId.make("cmd-cancel-tree-recover"),
+            threadId,
+            runId: queuedRun!.id,
+          });
 
           yield* Effect.gen(function* () {
             const recovered = yield* awaitTreeNodeVoiceStatus(

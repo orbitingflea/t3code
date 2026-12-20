@@ -576,6 +576,12 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
       input.voice === undefined
         ? undefined
         : yield* claimTreeVoiceAttachment(input.threadId, input.voice);
+    const releaseVoiceClaim =
+      voiceClaim === undefined || voiceClaim.claimedPaths.length === 0
+        ? Effect.void
+        : AttachmentClaims.releaseClaimedAttachments(voiceClaim.claimedPaths).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+          );
 
     const inserted = yield* writeSemaphore
       .withPermits(1)(
@@ -601,13 +607,7 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
       )
       .pipe(
         Effect.onExit((exit) =>
-          voiceClaim === undefined ||
-          voiceClaim.claimedPaths.length === 0 ||
-          (Exit.isSuccess(exit) && exit.value.created)
-            ? Effect.void
-            : AttachmentClaims.releaseClaimedAttachments(voiceClaim.claimedPaths).pipe(
-                Effect.provideService(FileSystem.FileSystem, fileSystem),
-              ),
+          Exit.isSuccess(exit) && exit.value.created ? Effect.void : releaseVoiceClaim,
         ),
       );
 
@@ -618,7 +618,6 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
     );
     const editedFromNode =
       inserted.node.editedFromId === null ? undefined : byId.get(inserted.node.editedFromId);
-
     const prompt = formatTreeChatUserTriggerPrompt({
       node: inserted.node,
       parentNodes,
@@ -1180,15 +1179,19 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
   if (orchestrator !== undefined) {
     const syncVoiceTranscriptUpdate = Effect.fn("TreeChatService.syncVoiceTranscriptUpdate")(
       function* (threadId: ThreadId, nodeId: TreeNodeId) {
-        const [nodes, latestSeq] = yield* Effect.all([
-          getTreeChatNodesByIds(sql, threadId, [nodeId]).pipe(
-            Effect.orElseSucceed(() => [] as ReadonlyArray<TreeChatNode>),
-          ),
-          getTreeChatLatestSeq(sql, threadId).pipe(Effect.orElseSucceed(() => 0)),
-        ]);
-        const node = nodes[0];
-        if (node?.voice === undefined) return;
-        yield* publishNodeUpdated(threadId, node, latestSeq);
+        yield* writeSemaphore.withPermits(1)(
+          Effect.gen(function* () {
+            const [nodes, latestSeq] = yield* Effect.all([
+              getTreeChatNodesByIds(sql, threadId, [nodeId]).pipe(
+                Effect.orElseSucceed(() => [] as ReadonlyArray<TreeChatNode>),
+              ),
+              getTreeChatLatestSeq(sql, threadId).pipe(Effect.orElseSucceed(() => 0)),
+            ]);
+            const node = nodes[0];
+            if (node?.voice === undefined) return;
+            yield* publishNodeUpdated(threadId, node, latestSeq);
+          }),
+        );
       },
     );
 
