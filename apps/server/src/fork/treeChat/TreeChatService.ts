@@ -60,10 +60,6 @@ import * as PubSub from "effect/PubSub";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
-import {
-  parseThreadSegmentFromAttachmentId,
-  toSafeThreadAttachmentSegment,
-} from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as AttachmentClaims from "../../orchestration-v2/AttachmentClaims.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
@@ -531,18 +527,10 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
       });
     }
     if (!AttachmentClaims.attachmentIsPendingUpload(requestedAttachment)) {
-      const threadSegment = toSafeThreadAttachmentSegment(threadId);
-      const attachmentSegment = parseThreadSegmentFromAttachmentId(requestedAttachment.id);
-      if (
-        threadSegment === null ||
-        attachmentSegment === null ||
-        attachmentSegment !== threadSegment
-      ) {
-        return yield* new TreeChatError({
-          code: "invalid_request",
-          message: "Tree Chat voice attachment must be a pending upload or owned by this thread.",
-        });
-      }
+      return yield* new TreeChatError({
+        code: "invalid_request",
+        message: "Tree Chat voice attachment must be a pending upload.",
+      });
     }
     const claimed = yield* AttachmentClaims.claimPendingAttachments({
       threadId,
