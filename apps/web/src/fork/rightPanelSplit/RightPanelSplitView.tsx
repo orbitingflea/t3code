@@ -52,7 +52,11 @@ import {
   useSanitizeDisabledTreeChat,
 } from "../treeChat/treeChatCapability";
 
-type RenderPanelSurface = (surface: RightPanelSurface, visible: boolean) => ReactNode;
+type RenderPanelSurface = (
+  surface: RightPanelSurface,
+  visible: boolean,
+  paneSurfaces: ReadonlyArray<RightPanelSurface>,
+) => ReactNode;
 
 export type RightPanelSplitViewProps = Omit<RightPanelTabsProps, "children"> & {
   readonly threadRef: ScopedThreadRef;
@@ -130,6 +134,7 @@ export function RightPanelSplitView(props: RightPanelSplitViewProps) {
   const visible = props.open !== false && !surfaceHidden;
   const single = props.surfaces.find((surface) => surface.id === props.activeSurfaceId) ?? null;
   const leftShown = panes ? panes.left.shown : single;
+  const leftSurfaces = panes ? panes.left.surfaces : visibleSurfaces;
   const splitGrowth = widenTarget === null || !inlineSize ? 0 : widenTarget - inlineSize.width;
   return (
     <RightPanelDragScope
@@ -163,10 +168,10 @@ export function RightPanelSplitView(props: RightPanelSplitViewProps) {
               threadRef={threadRef}
               focused={panes ? panes.focused === "left" : true}
               shown={leftShown}
-              tabs={{ ...tabs, surfaces: panes ? panes.left.surfaces : visibleSurfaces }}
+              tabs={{ ...tabs, surfaces: leftSurfaces }}
               tabMenu={tabMenu}
               layoutControls={panes ? undefined : layoutControls}
-              content={leftShown ? renderSurface(leftShown, visible) : null}
+              content={leftShown ? renderSurface(leftShown, visible, leftSurfaces) : null}
               onFocus={() => updateSplit({ type: "focus", pane: "left" })}
             />
             {panes ? (
@@ -186,7 +191,7 @@ export function RightPanelSplitView(props: RightPanelSplitViewProps) {
                 tabs={{ ...tabs, surfaces: panes.right.surfaces }}
                 tabMenu={tabMenu}
                 layoutControls={layoutControls}
-                content={renderSurface(panes.right.shown, visible)}
+                content={renderSurface(panes.right.shown, visible, panes.right.surfaces)}
                 onFocus={() => updateSplit({ type: "focus", pane: "right" })}
               />
             ) : null}

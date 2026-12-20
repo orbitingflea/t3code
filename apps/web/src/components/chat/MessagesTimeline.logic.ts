@@ -1994,7 +1994,7 @@ export function deriveMessagesTimelineRows(
     (entry.optimistic === true ||
       (entry.projectedItem?.item.status === "pending" && entry.message.runId === unsettledRunId)) &&
     timelineEntryIsSteer(entry);
-  const pendingSteers = input.timelineEntries.filter(isPendingSteer);
+  const pendingSteers = chatPolicy.active ? [] : input.timelineEntries.filter(isPendingSteer);
   if (pendingSteers.length) {
     input = {
       ...input,

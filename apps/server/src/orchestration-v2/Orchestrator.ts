@@ -810,6 +810,22 @@ export function nextLimitRetry(failedAtMs: number, resetMs: number, runMessageId
     : { atMs: resetMs, kind: "limit-resume" };
 }
 
+/** Next attempt for a recovery candidate; refused-continuation backoffs wait for `usageLimitResetAt`. */
+export function nextCandidateLimitRetry(
+  thread: Parameters<typeof upstreamLimitRecoveryCommand>[0],
+) {
+  const resetMs = Date.parse(thread.usageLimitResetAt ?? "");
+  return thread.refusedContinuationOfRunId !== undefined
+    ? { atMs: resetMs, kind: "limit-resume" }
+    : nextLimitRetry(
+        DateTime.toEpochMillis(
+          thread.latestRunCompletedAt ?? thread.latestRunRequestedAt ?? thread.updatedAt,
+        ),
+        resetMs,
+        thread.latestRunMessageId,
+      );
+}
+
 export function forkLimitRecoveryCommand(
   thread: Parameters<typeof upstreamLimitRecoveryCommand>[0],
   autoResume: boolean,
@@ -829,11 +845,7 @@ export function forkLimitRecoveryCommand(
   }
   const resetMs = Date.parse(thread.usageLimitResetAt ?? "");
   if (!Number.isFinite(resetMs)) return null;
-  const retry = nextLimitRetry(
-    DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt),
-    resetMs,
-    thread.latestRunMessageId,
-  );
+  const retry = nextCandidateLimitRetry(thread);
   if (
     retry.atMs > nowMs ||
     (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs)
@@ -8654,11 +8666,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         recovery.runId !== run.id ||
         recovery.resetAt !==
           usageLimitRecoveryResetAt(run, projection.runs, projection.turnItems) ||
-        nextLimitRetry(
-          DateTime.toEpochMillis(run.completedAt ?? run.requestedAt),
-          Date.parse(recovery.resetAt),
-          run.userMessageId,
-        ).atMs > DateTime.toEpochMillis(now) ||
+        (latestRootProviderFailure(run, projection.turnItems)?.resetAt === recovery.resetAt
+          ? nextLimitRetry(
+              DateTime.toEpochMillis(run.completedAt ?? run.requestedAt),
+              Date.parse(recovery.resetAt),
+              run.userMessageId,
+            ).atMs
+          : Date.parse(recovery.resetAt)) > DateTime.toEpochMillis(now) ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         projection.thread.settledOverride === "settled" ||

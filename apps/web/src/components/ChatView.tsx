@@ -4075,11 +4075,15 @@ export default function ChatView(props: ChatViewProps) {
     return embedded ? null : <NoActiveThreadState />;
   }
 
-  const renderRightPanelSurface = (surface: RightPanelSurface, visible: boolean) =>
+  const renderRightPanelSurface = (
+    surface: RightPanelSurface,
+    visible: boolean,
+    paneSurfaces: ReadonlyArray<RightPanelSurface>,
+  ) =>
     activeThreadRef ? (
       <RightPanelSurfaceContent
         surface={surface}
-        surfaces={renderedRightPanelSurfaces}
+        surfaces={paneSurfaces}
         activeSurfaceId={activeRightPanelSurface?.id ?? null}
         threadRef={activeThreadRef}
         serverThreadRef={routeKind === "server" ? routeThreadRef : null}

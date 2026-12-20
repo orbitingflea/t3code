@@ -66,6 +66,7 @@ function Harness(props: HarnessProps) {
         <PreviewPanelShell mode="inline" open={open} maximized={maximized} inlineSize={inlineSize}>
           <div data-testid="surface-visible">{String(open && !surfaceHidden)}</div>
           <div data-testid="close-preview">{String(closePreview)}</div>
+          <div data-testid="max-width">{String(inlineSize.maxWidth)}</div>
         </PreviewPanelShell>
       </div>
     </>
@@ -112,6 +113,10 @@ async function setup(props: Partial<HarnessProps> = {}) {
   const screen = await render(element(), { router: false });
   const host = screen.container.querySelector<HTMLElement>("[data-preview-panel-mode]")!;
   const handle = screen.container.querySelector<HTMLElement>('[role="separator"]')!;
+  // Wait for ResizeObserver to deliver the 1200px row cap (1200 - 360 = 840px).
+  await vi.waitFor(() => {
+    expect(screen.container.querySelector('[data-testid="max-width"]')?.textContent).toBe("840");
+  });
   const surfaceVisible = () =>
     screen.container.querySelector('[data-testid="surface-visible"]')?.textContent;
   const closePreview = () =>

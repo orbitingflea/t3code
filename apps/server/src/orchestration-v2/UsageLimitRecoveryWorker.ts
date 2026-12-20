@@ -14,13 +14,6 @@ import { routineSpan } from "@t3tools/shared/observability";
 
 export const limitRecoveryCommand = Orchestrator.forkLimitRecoveryCommand;
 
-const nextRetry = (thread: ProjectionStore.ProjectionLimitRecoveryCandidate) =>
-  Orchestrator.nextLimitRetry(
-    DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt),
-    Date.parse(thread.usageLimitResetAt ?? ""),
-    thread.latestRunMessageId,
-  );
-
 // Events that can make a thread a candidate or change its command; streaming items cannot.
 const affectsLimitRecovery = (event: OrchestrationV2DomainEvent) =>
   event.type.startsWith("thread.") ||
@@ -56,7 +49,7 @@ const makeSweep = Effect.gen(function* () {
     let acted = false;
     let retryAt = Infinity;
     for (const thread of candidates) {
-      const { atMs } = nextRetry(thread);
+      const { atMs } = Orchestrator.nextCandidateLimitRetry(thread);
       if (atMs > nowMs) retryAt = Math.min(retryAt, atMs);
       const command = limitRecoveryCommand(
         thread,
