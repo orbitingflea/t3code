@@ -2,7 +2,6 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
-  CHAT_THREAD_TAG,
   CommandId,
   HIDDEN_THREAD_TAG,
   IsoDateTime,
@@ -69,7 +68,6 @@ const createThreadWith = (
   threadId: ThreadId,
   options: {
     readonly createdBy: "user" | "agent";
-    readonly chat?: boolean;
     readonly hidden?: boolean;
   },
 ): CommandBuilder =>
@@ -86,7 +84,6 @@ const createThreadWith = (
     interactionMode: "default",
     branch: null,
     worktreePath: null,
-    ...(options.chat === undefined ? {} : { chat: options.chat }),
     ...(options.hidden === undefined ? {} : { hidden: options.hidden }),
   }));
 
@@ -123,18 +120,13 @@ describe("fork/sidebarHidden unit helpers", () => {
     assert.isFalse(resolveInitialThreadHidden({ createdBy: "agent", hidden: false }));
 
     assert.deepEqual(initialForkThreadTags({ createdBy: "user" }), {});
-    assert.deepEqual(initialForkThreadTags({ createdBy: "user", chat: true }), {
-      tags: [CHAT_THREAD_TAG],
+    assert.deepEqual(initialForkThreadTags({ createdBy: "user", hidden: true }), {
+      tags: [HIDDEN_THREAD_TAG],
     });
     assert.deepEqual(initialForkThreadTags({ createdBy: "agent" }), {
       tags: [HIDDEN_THREAD_TAG],
     });
-    assert.deepEqual(initialForkThreadTags({ createdBy: "agent", chat: true }), {
-      tags: [CHAT_THREAD_TAG, HIDDEN_THREAD_TAG],
-    });
-    assert.deepEqual(initialForkThreadTags({ createdBy: "agent", chat: true, hidden: false }), {
-      tags: [CHAT_THREAD_TAG],
-    });
+    assert.deepEqual(initialForkThreadTags({ createdBy: "agent", hidden: false }), {});
   });
 
   it("classifies legacy thread payloads accurately for one-time migration", () => {
@@ -147,26 +139,19 @@ describe("fork/sidebarHidden unit helpers", () => {
       lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: "t1" },
     };
 
-    // Legacy Workers (unpinned, unsnoozed non-Chat top-level) -> migrate
-    assert.isTrue(shouldMigrateLegacyThreadPayloadToHidden(base));
-    // Legacy Settled Chat -> migrate
+    assert.isFalse(shouldMigrateLegacyThreadPayloadToHidden(base));
     assert.isTrue(
       shouldMigrateLegacyThreadPayloadToHidden({
         ...base,
-        tags: [CHAT_THREAD_TAG],
         settledOverride: "settled",
       }),
     );
-    // Active Chat -> keep in Normal
-    assert.isFalse(shouldMigrateLegacyThreadPayloadToHidden({ ...base, tags: [CHAT_THREAD_TAG] }));
-    // Pinned Classic -> keep in Pinned
     assert.isFalse(
       shouldMigrateLegacyThreadPayloadToHidden({
         ...base,
         pinnedAt: "2026-12-01T00:00:00.000Z",
       }),
     );
-    // Snoozed Classic -> keep in Snoozed
     assert.isFalse(
       shouldMigrateLegacyThreadPayloadToHidden({
         ...base,
@@ -181,30 +166,35 @@ describe("fork/sidebarHidden unit helpers", () => {
     assert.isFalse(
       shouldMigrateLegacyThreadPayloadToHidden({
         ...base,
+        settledOverride: "settled",
         lineage: { ...base.lineage, relationshipToParent: "subagent" },
       }),
     );
     assert.isFalse(
       shouldMigrateLegacyThreadPayloadToHidden({
         ...base,
+        settledOverride: "settled",
         lineage: { ...base.lineage, sideChat: true },
       }),
     );
     assert.isFalse(
       shouldMigrateLegacyThreadPayloadToHidden({
         ...base,
+        settledOverride: "settled",
         lineage: { ...base.lineage, workflowStep: true },
       }),
     );
     assert.isFalse(
       shouldMigrateLegacyThreadPayloadToHidden({
         ...base,
+        settledOverride: "settled",
         archivedAt: "2026-12-01T00:00:00.000Z",
       }),
     );
     assert.isFalse(
       shouldMigrateLegacyThreadPayloadToHidden({
         ...base,
+        settledOverride: "settled",
         deletedAt: "2026-12-01T00:00:00.000Z",
       }),
     );
@@ -219,7 +209,7 @@ describe("fork/sidebarHidden unit helpers", () => {
     assert.isTrue(
       shouldBackfillMigratedHiddenThreadPayload({
         ...base,
-        tags: [CHAT_THREAD_TAG, HIDDEN_THREAD_TAG],
+        tags: ["ops", HIDDEN_THREAD_TAG],
         settledOverride: "settled",
       }),
     );
@@ -290,9 +280,9 @@ describe("fork/sidebarHidden orchestrator transitions", () => {
           assert.isFalse(isHiddenThread(p.thread));
         }),
 
-        Story.when(createThreadWith(userHidden, { createdBy: "user", chat: true, hidden: true })),
+        Story.when(createThreadWith(userHidden, { createdBy: "user", hidden: true })),
         Story.projection(userHidden, (p) => {
-          assert.deepEqual(p.thread.tags, [CHAT_THREAD_TAG, HIDDEN_THREAD_TAG]);
+          assert.deepEqual(p.thread.tags, [HIDDEN_THREAD_TAG]);
         }),
 
         // Dispatching a message and completing a turn keeps t3:hidden intact.
@@ -487,7 +477,7 @@ const createTestThread = (
   orchestrator: Orchestrator.OrchestratorV2["Service"],
   projectId: ProjectId,
   threadId: ThreadId,
-  options: { readonly chat?: boolean; readonly hidden?: boolean } = {},
+  options: { readonly hidden?: boolean } = {},
 ) =>
   orchestrator.dispatch({
     type: "thread.create",
@@ -505,7 +495,6 @@ const createTestThread = (
     worktreePath: null,
     createdBy: "user",
     creationSource: "web",
-    ...(options.chat === undefined ? {} : { chat: options.chat }),
     ...(options.hidden === undefined ? {} : { hidden: options.hidden }),
   });
 
@@ -517,23 +506,20 @@ describe("fork/sidebarHidden startup migration shell resume", () => {
         const sql = yield* SqlClient.SqlClient;
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const projectId = ProjectId.make("project:migration-resume");
-        const classicId = ThreadId.make("thread:legacy-classic");
-        const chatSettledId = ThreadId.make("thread:legacy-chat-settled");
-        const chatNormalId = ThreadId.make("thread:legacy-chat-normal");
+        const settledId = ThreadId.make("thread:legacy-settled");
+        const normalId = ThreadId.make("thread:legacy-normal");
         const pinnedId = ThreadId.make("thread:legacy-pinned");
         const snoozedId = ThreadId.make("thread:legacy-snoozed");
         const archivedId = ThreadId.make("thread:legacy-archived");
 
-        yield* createTestThread(orchestrator, projectId, classicId);
-        yield* TestClock.adjust("1 minute");
-        yield* createTestThread(orchestrator, projectId, chatSettledId, { chat: true });
+        yield* createTestThread(orchestrator, projectId, settledId);
         yield* orchestrator.dispatch({
           type: "thread.settle",
-          commandId: CommandId.make(`cmd:settle:${chatSettledId}`),
-          threadId: chatSettledId,
+          commandId: CommandId.make(`cmd:settle:${settledId}`),
+          threadId: settledId,
         });
         yield* TestClock.adjust("1 minute");
-        yield* createTestThread(orchestrator, projectId, chatNormalId, { chat: true });
+        yield* createTestThread(orchestrator, projectId, normalId);
         yield* createTestThread(orchestrator, projectId, pinnedId);
         yield* orchestrator.dispatch({
           type: "thread.pin",
@@ -555,33 +541,27 @@ describe("fork/sidebarHidden startup migration shell resume", () => {
         });
 
         const cached = yield* captureInitialShellCache;
-        const classicUpdatedAtBefore = cached.threads.get(classicId)!.updatedAt;
-        const chatSettledUpdatedAtBefore = cached.threads.get(chatSettledId)!.updatedAt;
+        const settledUpdatedAtBefore = cached.threads.get(settledId)!.updatedAt;
 
         // Advance time before startup migration to verify updatedAt is never overwritten.
         yield* TestClock.adjust("10 minutes");
         const result = yield* migrateLegacySidebarHiddenThreads();
         assert.deepEqual(result, {
           mode: "fresh",
-          candidateCount: 2,
-          migratedCount: 2,
+          candidateCount: 1,
+          migratedCount: 1,
           failedCount: 0,
         });
 
         const resumed = yield* resumeShellCache(cached);
         assert.deepEqual(resumed.httpAnswer, { resumable: true });
-        assert.isTrue(isHiddenThread(resumed.threads.get(classicId)!));
-        assert.isTrue(isHiddenThread(resumed.threads.get(chatSettledId)!));
-        assert.isFalse(isHiddenThread(resumed.threads.get(chatNormalId)!));
+        assert.isTrue(isHiddenThread(resumed.threads.get(settledId)!));
+        assert.isFalse(isHiddenThread(resumed.threads.get(normalId)!));
         assert.isFalse(isHiddenThread(resumed.threads.get(pinnedId)!));
         assert.isFalse(isHiddenThread(resumed.threads.get(snoozedId)!));
         assert.strictEqual(
-          DateTime.toEpochMillis(resumed.threads.get(classicId)!.updatedAt),
-          DateTime.toEpochMillis(classicUpdatedAtBefore),
-        );
-        assert.strictEqual(
-          DateTime.toEpochMillis(resumed.threads.get(chatSettledId)!.updatedAt),
-          DateTime.toEpochMillis(chatSettledUpdatedAtBefore),
+          DateTime.toEpochMillis(resumed.threads.get(settledId)!.updatedAt),
+          DateTime.toEpochMillis(settledUpdatedAtBefore),
         );
 
         // Both v1 and v2 markers are stamped so neither old nor new builds re-migrate.
@@ -596,8 +576,8 @@ describe("fork/sidebarHidden startup migration shell resume", () => {
         // Unhiding a migrated thread and restarting must keep it visible and skip migration.
         yield* orchestrator.dispatch({
           type: "thread.tag.set",
-          commandId: CommandId.make("cmd:unhide:legacy-classic"),
-          threadId: classicId,
+          commandId: CommandId.make("cmd:unhide:legacy-settled"),
+          threadId: settledId,
           tag: HIDDEN_THREAD_TAG,
           tagged: false,
         });
@@ -609,7 +589,7 @@ describe("fork/sidebarHidden startup migration shell resume", () => {
           failedCount: 0,
         });
         const afterRestart = yield* captureInitialShellCache;
-        assert.isFalse(isHiddenThread(afterRestart.threads.get(classicId)!));
+        assert.isFalse(isHiddenThread(afterRestart.threads.get(settledId)!));
       }).pipe(Effect.provide(makeShellMigrationTestLayer())),
   );
 
@@ -624,14 +604,14 @@ describe("fork/sidebarHidden startup migration shell resume", () => {
         const stillHiddenId = ThreadId.make("thread:v1-still-hidden");
         const unhidAfterV1Id = ThreadId.make("thread:v1-unhid");
         const snoozedHiddenId = ThreadId.make("thread:v1-snoozed-hidden");
-        const normalChatId = ThreadId.make("thread:v1-normal-chat");
+        const normalThreadId = ThreadId.make("thread:v1-normal");
 
         yield* createTestThread(orchestrator, projectId, stillHiddenId);
         yield* TestClock.adjust("2 minutes");
         yield* createTestThread(orchestrator, projectId, unhidAfterV1Id);
         yield* TestClock.adjust("2 minutes");
         yield* createTestThread(orchestrator, projectId, snoozedHiddenId);
-        yield* createTestThread(orchestrator, projectId, normalChatId, { chat: true });
+        yield* createTestThread(orchestrator, projectId, normalThreadId);
 
         // Client caches shell snapshot BEFORE the legacy v1 raw-SQLite migration ran.
         const staleClientCache = yield* captureInitialShellCache;
@@ -687,7 +667,7 @@ describe("fork/sidebarHidden startup migration shell resume", () => {
         assert.isTrue(isHiddenThread(resumed.threads.get(stillHiddenId)!));
         assert.isFalse(isHiddenThread(resumed.threads.get(unhidAfterV1Id)!));
         assert.isNotNull(resumed.threads.get(snoozedHiddenId)!.snoozedUntil);
-        assert.isFalse(isHiddenThread(resumed.threads.get(normalChatId)!));
+        assert.isFalse(isHiddenThread(resumed.threads.get(normalThreadId)!));
         assert.strictEqual(
           DateTime.toEpochMillis(resumed.threads.get(stillHiddenId)!.updatedAt),
           DateTime.toEpochMillis(stillHiddenUpdatedAtBefore),
@@ -779,6 +759,11 @@ describe("fork/sidebarHidden startup migration shell resume", () => {
       );
       for (const threadId of threadIds) {
         yield* createTestThread(orchestrator, projectId, threadId);
+        yield* orchestrator.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make(`cmd:settle:${threadId}`),
+          threadId,
+        });
       }
 
       const cached = yield* captureInitialShellCache;

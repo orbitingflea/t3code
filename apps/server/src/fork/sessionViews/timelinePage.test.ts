@@ -1,9 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
-  CHAT_REPLY_MESSAGE_ID_PREFIX,
-  CHAT_REPLY_TURN_ITEM_ID_PREFIX,
-  CHAT_THREAD_TAG,
   DELEGATED_TASK_MESSAGE_ID_PREFIX,
   EventId,
   MessageId,
@@ -429,120 +426,6 @@ it.effect(
       assert.deepStrictEqual(
         subMessages.items.map((row) => row.sourceItemId),
         [TurnItemId.make("item:sub-opener")],
-      );
-    }).pipe(Effect.provide(makeProjectionLayer())),
-);
-
-it.effect(
-  "Chat thread keeps published messages view while trace includes tool calls without reasoning",
-  () =>
-    Effect.gen(function* () {
-      const store = yield* ProjectionStore.ProjectionStoreV2;
-      const chatId = ThreadId.make("thread:sv-chat");
-      const run1 = RunId.make("run:sv-chat-1");
-
-      yield* store.apply({
-        id: nextEventId(),
-        type: "thread.created",
-        threadId: chatId,
-        occurredAt: now,
-        payload: makeThreadPayload({ id: chatId, tags: [CHAT_THREAD_TAG] }),
-      });
-
-      const userMsgId = MessageId.make("msg:chat-user-1");
-      yield* store.apply({
-        id: nextEventId(),
-        type: "turn-item.updated",
-        threadId: chatId,
-        runId: run1,
-        occurredAt: now,
-        payload: {
-          ...baseTurnItem(chatId, run1, 10, "item:chat-user-1"),
-          type: "user_message",
-          messageId: userMsgId,
-          inputIntent: "turn_start",
-          text: "Hello chat",
-          attachments: [],
-          createdBy: "user",
-          creationSource: "web",
-        },
-      });
-      yield* store.apply({
-        id: nextEventId(),
-        type: "turn-item.updated",
-        threadId: chatId,
-        runId: run1,
-        occurredAt: now,
-        payload: {
-          ...baseTurnItem(chatId, run1, 20, "item:chat-reason"),
-          type: "reasoning",
-          text: "Secret thinking",
-          streaming: false,
-        },
-      });
-      yield* store.apply({
-        id: nextEventId(),
-        type: "turn-item.updated",
-        threadId: chatId,
-        runId: run1,
-        occurredAt: now,
-        payload: {
-          ...baseTurnItem(chatId, run1, 30, "item:chat-tool"),
-          type: "dynamic_tool",
-          toolName: "chat_reply",
-          input: { text: "Hi there!", after: "m-123" },
-          output: { ok: true },
-        },
-      });
-      const rawAsstId = MessageId.make("msg:raw-private");
-      yield* store.apply({
-        id: nextEventId(),
-        type: "turn-item.updated",
-        threadId: chatId,
-        runId: run1,
-        occurredAt: now,
-        payload: {
-          ...baseTurnItem(chatId, run1, 40, "item:raw-private"),
-          type: "assistant_message",
-          messageId: rawAsstId,
-          text: "Raw internal note",
-          streaming: false,
-        },
-      });
-      const replyMsgId = MessageId.make(`${CHAT_REPLY_MESSAGE_ID_PREFIX}1`);
-      yield* store.apply({
-        id: nextEventId(),
-        type: "turn-item.updated",
-        threadId: chatId,
-        runId: run1,
-        occurredAt: now,
-        payload: {
-          ...baseTurnItem(chatId, run1, 50, `${CHAT_REPLY_TURN_ITEM_ID_PREFIX}1`),
-          type: "assistant_message",
-          messageId: replyMsgId,
-          text: "Hi there!",
-          streaming: false,
-        },
-      });
-
-      const msgPage = yield* store.getTimelinePage(chatId, { view: "messages", limit: 20 });
-      assert.deepStrictEqual(
-        msgPage.items.map((row) => row.sourceItemId),
-        [
-          TurnItemId.make("item:chat-user-1"),
-          TurnItemId.make(`${CHAT_REPLY_TURN_ITEM_ID_PREFIX}1`),
-        ],
-      );
-
-      const tracePage = yield* store.getTimelinePage(chatId, { view: "trace", limit: 20 });
-      assert.deepStrictEqual(
-        tracePage.items.map((row) => row.sourceItemId),
-        [
-          TurnItemId.make("item:chat-user-1"),
-          TurnItemId.make("item:chat-tool"),
-          TurnItemId.make("item:raw-private"),
-          TurnItemId.make(`${CHAT_REPLY_TURN_ITEM_ID_PREFIX}1`),
-        ],
       );
     }).pipe(Effect.provide(makeProjectionLayer())),
 );

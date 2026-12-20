@@ -4,7 +4,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 import {
   AuthSessionId,
-  CHAT_THREAD_TAG,
   CommandId,
   EnvironmentId,
   EventId,
@@ -78,14 +77,7 @@ import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
-import {
-  filterChatThreadProjection,
-  isChatVisibleDomainEvent,
-  isChatVisibleMessage,
-  isChatVisibleTurnItem,
-} from "../chatMode/ChatFilter.ts";
-import * as ChatFind from "../chatMode/ChatFind.ts";
-import * as ChatGuestShare from "../chatMode/ChatGuestShare.ts";
+import * as SilentGuestShare from "./silentGuestShare.ts";
 import {
   idleOnlyDispatchRefusal,
   omitSilentSteerStopNotice,
@@ -467,7 +459,7 @@ describe("threadSend options & pure helpers", () => {
     ).toBeUndefined();
   });
 
-  it("hides silent triggers in ChatFilter for messages, turn items, events, and projections", () => {
+  it("hides silent triggers in GuestShare and skips worktree restore on ineligible idleOnly targets", () => {
     const silentId = silentTriggerMessageId(MessageId.make("mcp:chat-silent"));
     const message = {
       id: silentId,
@@ -507,58 +499,12 @@ describe("threadSend options & pure helpers", () => {
       inputIntent: "turn_start" as const,
     };
 
-    expect(isChatVisibleMessage(message)).toBe(false);
-    expect(isChatVisibleTurnItem(item)).toBe(false);
-    expect(
-      isChatVisibleDomainEvent({
-        id: EventId.make("ev-1"),
-        type: "message.updated",
-        threadId: message.threadId,
-        occurredAt: baseNow,
-        payload: message,
-      }),
-    ).toBe(false);
-    expect(
-      isChatVisibleDomainEvent({
-        id: EventId.make("ev-2"),
-        type: "turn-item.updated",
-        threadId: item.threadId,
-        occurredAt: baseNow,
-        payload: item,
-      }),
-    ).toBe(false);
-
-    const filtered = filterChatThreadProjection({
-      thread: { id: message.threadId, tags: [CHAT_THREAD_TAG] } as never,
-      messages: [message],
-      turnItems: [item],
-      visibleTurnItems: [
-        {
-          position: 0,
-          visibility: "local",
-          sourceThreadId: message.threadId,
-          sourceItemId: item.id,
-          item,
-        },
-      ],
-    } as unknown as OrchestrationV2ThreadProjection);
-    expect(filtered.messages).toHaveLength(0);
-    expect(filtered.turnItems).toHaveLength(0);
-    expect(filtered.visibleTurnItems).toHaveLength(0);
-
-    // Classic and Chat in-thread Find and Guest Share hide silent triggers.
-    expect(ChatFind.shouldEmitSegments(item, false)).toBe(false);
-    expect(ChatFind.shouldEmitSegments(item, true)).toBe(false);
     const identityHelpers = {
       withoutFileText: <T>(x: T) => x,
       projectTurnItemForDetail: <T>(x: T) => x,
     };
-    expect(ChatGuestShare.projectItem({ tags: [] }, item, identityHelpers)).toBeNull();
-    expect(
-      ChatGuestShare.projectItem({ tags: [CHAT_THREAD_TAG] }, item, identityHelpers),
-    ).toBeNull();
-    expect(ChatGuestShare.visibleMessages({ tags: [] }, [message])).toHaveLength(0);
-    expect(ChatGuestShare.visibleMessages({ tags: [CHAT_THREAD_TAG] }, [message])).toHaveLength(0);
+    expect(SilentGuestShare.projectGuestItem(item, identityHelpers)).toBeNull();
+    expect(SilentGuestShare.visibleGuestMessages([message])).toHaveLength(0);
     const silentItemWithAttachment = {
       ...item,
       attachments: [
@@ -571,15 +517,7 @@ describe("threadSend options & pure helpers", () => {
         },
       ],
     };
-    expect(
-      ChatGuestShare.attachmentsFromTimelineItem({ tags: [] }, silentItemWithAttachment),
-    ).toEqual([]);
-    expect(
-      ChatGuestShare.attachmentsFromTimelineItem(
-        { tags: [CHAT_THREAD_TAG] },
-        silentItemWithAttachment,
-      ),
-    ).toEqual([]);
+    expect(SilentGuestShare.guestAttachmentsFromTimelineItem(silentItemWithAttachment)).toEqual([]);
 
     // Worktree restore is skipped on every ineligible idleOnly target.
     const okRestoreCtx = { nowMs: baseNowMs, providerEnabled: true };
@@ -766,7 +704,7 @@ const makeIntegrationLayer = () => {
   return mcpLayer;
 };
 
-const createThreadFixture = (suffix: string, options?: { readonly chat?: true }) =>
+const createThreadFixture = (suffix: string) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projects = yield* ProjectService.ProjectService;
@@ -791,7 +729,6 @@ const createThreadFixture = (suffix: string, options?: { readonly chat?: true })
       interactionMode: "default",
       branch: null,
       worktreePath: null,
-      ...(options?.chat === true ? { chat: true as const } : {}),
     });
     return { projectId, threadId };
   });
@@ -1076,29 +1013,6 @@ it.layer(makeIntegrationLayer())("t3_thread_send idleOnly and silent integration
           },
         });
       }
-    }),
-  );
-
-  it.effect("silent trigger sent to a t3:chat thread is hidden from Chat projections", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
-      const { threadId } = yield* createThreadFixture("chat-silent", { chat: true });
-
-      const sent = yield* mcp.sendToThread(externalScope, {
-        threadId,
-        message: "Silent chat wake",
-        idleOnly: true,
-        silent: true,
-      });
-      assert.strictEqual(sent.delivery, "started");
-
-      const raw = yield* orchestrator.getThreadProjection(threadId);
-      assert.lengthOf(raw.messages, 1);
-      const chatFiltered = filterChatThreadProjection(raw);
-      assert.lengthOf(chatFiltered.messages, 0);
-      assert.lengthOf(chatFiltered.turnItems, 0);
-      assert.lengthOf(chatFiltered.visibleTurnItems, 0);
     }),
   );
 

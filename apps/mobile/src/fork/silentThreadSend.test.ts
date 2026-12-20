@@ -1,6 +1,4 @@
 import {
-  CHAT_REPLY_MESSAGE_ID_PREFIX,
-  CHAT_REPLY_TURN_ITEM_ID_PREFIX,
   MessageId,
   NodeId,
   type OrchestrationV2ProjectedTurnItem,
@@ -42,7 +40,7 @@ function projected(
 }
 
 describe("silent thread send triggers on Mobile", () => {
-  it("hides silent triggers from Classic and Chat feeds while keeping assistant replies", () => {
+  it("hides silent triggers from feeds while keeping assistant replies", () => {
     const humanId = MessageId.make("msg-human-1");
     const silentId = silentTriggerMessageId(MessageId.make("mobile-trigger-1"));
     const anchoredSilentId = silentTriggerMessageId(MessageId.make("mobile-anchored-1"));
@@ -72,7 +70,7 @@ describe("silent thread send triggers on Mobile", () => {
         inputIntent: "turn_start",
       }),
       projected(1, {
-        id: TurnItemId.make(`${CHAT_REPLY_TURN_ITEM_ID_PREFIX}1`),
+        id: TurnItemId.make("item-asst-1"),
         threadId,
         runId: run1,
         nodeId: node1,
@@ -87,7 +85,7 @@ describe("silent thread send triggers on Mobile", () => {
         startedAt: ts(2),
         updatedAt: ts(2),
         completedAt: ts(2),
-        messageId: MessageId.make(`${CHAT_REPLY_MESSAGE_ID_PREFIX}1`),
+        messageId: MessageId.make("msg-asst-1"),
         text: "First answer",
         attachments: [],
         streaming: false,
@@ -116,7 +114,7 @@ describe("silent thread send triggers on Mobile", () => {
         inputIntent: "turn_start",
       }),
       projected(3, {
-        id: TurnItemId.make(`${CHAT_REPLY_TURN_ITEM_ID_PREFIX}2`),
+        id: TurnItemId.make("item-asst-2"),
         threadId,
         runId: run2,
         nodeId: node2,
@@ -131,7 +129,7 @@ describe("silent thread send triggers on Mobile", () => {
         startedAt: ts(4),
         updatedAt: ts(4),
         completedAt: ts(4),
-        messageId: MessageId.make(`${CHAT_REPLY_MESSAGE_ID_PREFIX}2`),
+        messageId: MessageId.make("msg-asst-2"),
         text: "Follow-up answer",
         attachments: [],
         streaming: false,
@@ -152,31 +150,28 @@ describe("silent thread send triggers on Mobile", () => {
       ],
     });
 
-    for (const chatPresentation of [false, true]) {
-      const presented = deriveThreadFeedPresentation(
-        rawFeed,
-        null,
-        new Set(),
-        new Set(),
-        null,
-        false,
-        undefined,
-        {
-          toolCallVisibility: "showAll",
-          revealedMessageId: null,
-          chatPresentation,
-        },
-      );
-      const messages = presented.filter(
-        (entry): entry is Extract<(typeof presented)[number], { type: "message" }> =>
-          entry.type === "message",
-      );
-      expect(messages.map((entry) => [entry.message.role, entry.message.text])).toEqual([
-        ["user", "Hello mobile"],
-        ["assistant", "First answer"],
-        ["assistant", "Follow-up answer"],
-      ]);
-    }
+    const presented = deriveThreadFeedPresentation(
+      rawFeed,
+      null,
+      new Set(),
+      new Set(),
+      null,
+      false,
+      undefined,
+      {
+        toolCallVisibility: "showAll",
+        revealedMessageId: null,
+      },
+    );
+    const messages = presented.filter(
+      (entry): entry is Extract<(typeof presented)[number], { type: "message" }> =>
+        entry.type === "message",
+    );
+    expect(messages.map((entry) => [entry.message.role, entry.message.text])).toEqual([
+      ["user", "Hello mobile"],
+      ["assistant", "First answer"],
+      ["assistant", "Follow-up answer"],
+    ]);
   });
 
   it("preserves startsResponse boundary in Classic Mobile Zen mode while a silent run is active", () => {
@@ -270,7 +265,6 @@ describe("silent thread send triggers on Mobile", () => {
       {
         toolCallVisibility: "zen",
         revealedMessageId: null,
-        chatPresentation: false,
       },
     );
 
@@ -415,7 +409,6 @@ describe("silent thread send triggers on Mobile", () => {
         {
           toolCallVisibility: "showAll",
           revealedMessageId: null,
-          chatPresentation: false,
         },
       );
       const folds = presented.filter((entry) => entry.type === "run-fold");
@@ -433,7 +426,6 @@ describe("silent thread send triggers on Mobile", () => {
         {
           toolCallVisibility: "zen",
           revealedMessageId: null,
-          chatPresentation: false,
         },
       );
       expect(

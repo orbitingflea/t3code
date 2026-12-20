@@ -84,7 +84,6 @@ import { attachmentRelativePath } from "../../attachmentStore.ts";
 import { EnvironmentToolkit } from "../../mcp/toolkits/environment/tools.ts";
 import { HtmlToolkit } from "../../mcp/toolkits/html/tools.ts";
 import { MessageToolkit } from "../../mcp/toolkits/message/tools.ts";
-import { ChatReplyToolkit } from "../../fork/chatMode/ChatReplyTools.ts";
 import { TreeChatToolkit } from "../../fork/treeChat/TreeChatTools.ts";
 import { OrchestratorToolkit } from "../../mcp/toolkits/orchestrator/tools.ts";
 import { PreviewControlsToolkit } from "../../mcp/toolkits/previewControls/tools.ts";
@@ -796,7 +795,6 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       ...Object.values(PreviewControlsToolkit.tools),
       ...Object.values(HtmlToolkit.tools),
       ...Object.values(MessageToolkit.tools),
-      ...Object.values(ChatReplyToolkit.tools),
       ...Object.values(TreeChatToolkit.tools),
     ]
       .filter((tool) => Context.get(tool.annotations, Tool.Readonly))

@@ -1,6 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
-  CHAT_THREAD_TAG,
   HIDDEN_THREAD_TAG,
   ProjectId,
   ProviderInstanceId,
@@ -69,7 +68,7 @@ function makeShell(
 describe("client-runtime fork/sidebarHidden", () => {
   it("hides optimistically while clearing pin, snooze, and active order keys", () => {
     const pinned = makeShell({
-      tags: [CHAT_THREAD_TAG],
+      tags: ["ops"],
       pinnedAt: EARLIER,
       pinOrderKey: "a0",
       activeOrderKey: "b0",
@@ -80,7 +79,7 @@ describe("client-runtime fork/sidebarHidden", () => {
 
     const hidden = applyOptimisticThreadTag(pinned, { tag: HIDDEN_THREAD_TAG, tagged: true }, NOW);
 
-    assert.deepEqual(hidden.tags, [CHAT_THREAD_TAG, HIDDEN_THREAD_TAG]);
+    assert.deepEqual(hidden.tags, ["ops", HIDDEN_THREAD_TAG]);
     assert.isNull(hidden.pinnedAt);
     assert.isNull(hidden.pinOrderKey);
     assert.isNull(hidden.activeOrderKey);
@@ -92,7 +91,7 @@ describe("client-runtime fork/sidebarHidden", () => {
 
   it("unhides optimistically and clears legacy settledOverride", () => {
     const legacySettled = makeShell({
-      tags: [CHAT_THREAD_TAG, HIDDEN_THREAD_TAG],
+      tags: ["ops", HIDDEN_THREAD_TAG],
       settledOverride: "settled",
       settledAt: EARLIER,
     });
@@ -103,18 +102,18 @@ describe("client-runtime fork/sidebarHidden", () => {
       NOW,
     );
 
-    assert.deepEqual(unhidden.tags, [CHAT_THREAD_TAG]);
+    assert.deepEqual(unhidden.tags, ["ops"]);
     assert.strictEqual(unhidden.settledOverride, "active");
     assert.isNull(unhidden.settledAt);
     assert.deepEqual(unhidden.unsettledAt, NOW);
   });
 
   it("strips t3:hidden when pinning optimistically", () => {
-    const hidden = makeShell({ tags: [CHAT_THREAD_TAG, HIDDEN_THREAD_TAG] });
+    const hidden = makeShell({ tags: ["ops", HIDDEN_THREAD_TAG] });
     const pinned = stripHiddenTagFromOptimisticPin(hidden);
-    assert.deepEqual(pinned.tags, [CHAT_THREAD_TAG]);
+    assert.deepEqual(pinned.tags, ["ops"]);
 
-    const normal = makeShell({ tags: [CHAT_THREAD_TAG] });
+    const normal = makeShell({ tags: ["ops"] });
     assert.strictEqual(stripHiddenTagFromOptimisticPin(normal), normal);
   });
 });

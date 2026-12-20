@@ -1,10 +1,4 @@
-import {
-  CHAT_THREAD_TAG,
-  EnvironmentId,
-  HIDDEN_THREAD_TAG,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, HIDDEN_THREAD_TAG, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -53,21 +47,21 @@ describe("sidebarHidden helpers", () => {
     expect(HIDDEN_SHELF_DEFAULT_ENABLED).toBe(false);
   });
 
-  it("treats both t3:hidden and legacy settledOverride as Hidden regardless of Chat tag", () => {
-    const chatNormal = threadWith({ id: "t1", tags: [CHAT_THREAD_TAG] });
-    const classicNormal = threadWith({ id: "t2" });
-    const chatHidden = threadWith({ id: "t3", tags: [CHAT_THREAD_TAG, HIDDEN_THREAD_TAG] });
-    const classicHidden = threadWith({ id: "t4", tags: [HIDDEN_THREAD_TAG] });
+  it("treats both t3:hidden and legacy settledOverride as Hidden regardless of other tags", () => {
+    const taggedNormal = threadWith({ id: "t1", tags: ["ops"] });
+    const plainNormal = threadWith({ id: "t2" });
+    const taggedHidden = threadWith({ id: "t3", tags: ["ops", HIDDEN_THREAD_TAG] });
+    const plainHidden = threadWith({ id: "t4", tags: [HIDDEN_THREAD_TAG] });
     const legacySettled = threadWith({ id: "t5", settledOverride: "settled" });
 
-    expect(isSidebarThreadHidden(chatNormal, true)).toBe(false);
-    expect(isSidebarThreadHidden(classicNormal, true)).toBe(false);
-    expect(isSidebarThreadHidden(chatHidden, true)).toBe(true);
-    expect(isSidebarThreadHidden(classicHidden, true)).toBe(true);
+    expect(isSidebarThreadHidden(taggedNormal, true)).toBe(false);
+    expect(isSidebarThreadHidden(plainNormal, true)).toBe(false);
+    expect(isSidebarThreadHidden(taggedHidden, true)).toBe(true);
+    expect(isSidebarThreadHidden(plainHidden, true)).toBe(true);
     expect(isSidebarThreadHidden(legacySettled, true)).toBe(true);
 
     // When disabled, only legacy settledOverride counts.
-    expect(isSidebarThreadHidden(classicHidden, false)).toBe(false);
+    expect(isSidebarThreadHidden(plainHidden, false)).toBe(false);
     expect(isSidebarThreadHidden(legacySettled, false)).toBe(true);
   });
 

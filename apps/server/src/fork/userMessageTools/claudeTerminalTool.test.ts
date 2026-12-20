@@ -82,10 +82,7 @@ it.effect("starts the Claude CLI with send_to_user as a terminal tool", () =>
       },
     });
     yield* session.close;
-    assert.equal(
-      cli.spawns[0]?.env.CLAUDE_CODE_TERMINAL_MCP_TOOLS,
-      "mcp__t3-code__send_to_user,mcp__t3-code__chat_reply,mcp__t3-code__chat_reply_edit",
-    );
+    assert.equal(cli.spawns[0]?.env.CLAUDE_CODE_TERMINAL_MCP_TOOLS, "mcp__t3-code__send_to_user");
   }).pipe(
     Effect.provide(ClaudeAdapter.layerQueryRunner.pipe(Layer.provide(PortScanner.layerTest))),
     Effect.provideService(
