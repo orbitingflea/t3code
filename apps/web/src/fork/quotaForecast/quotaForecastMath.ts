@@ -16,54 +16,48 @@ import {
 
 export type ForecastWindowKind = "fiveHour" | "sevenDay";
 
-export type ForecastHorizonOption = {
-  readonly windowKind: ForecastWindowKind;
-  readonly label: string;
-  readonly lookbackMs: number;
-  readonly horizonMs: number;
-  readonly stepSeconds: number;
-};
-
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
 
 export const FIVE_HOUR_DURATION_MS = 5 * HOUR_MS;
 export const SEVEN_DAY_DURATION_MS = 7 * DAY_MS;
 
-export const FIVE_HOUR_HORIZON: ForecastHorizonOption = {
+export const FIVE_HOUR_HORIZON = {
   windowKind: "fiveHour",
   label: "5h",
   lookbackMs: FIVE_HOUR_DURATION_MS,
   horizonMs: FIVE_HOUR_DURATION_MS,
   stepSeconds: 60,
-};
-export const SEVEN_DAY_HORIZON: ForecastHorizonOption = {
+} as const;
+export const SEVEN_DAY_HORIZON = {
   windowKind: "sevenDay",
   label: "7d",
   lookbackMs: 2 * DAY_MS,
   horizonMs: SEVEN_DAY_DURATION_MS,
   stepSeconds: 1_800,
-};
+} as const;
 
-export const HORIZON_OPTIONS: ReadonlyArray<ForecastHorizonOption> = [
-  FIVE_HOUR_HORIZON,
-  {
+export const HORIZON_BY_LABEL = {
+  "5h": FIVE_HOUR_HORIZON,
+  "24h": {
     windowKind: "fiveHour",
     label: "24h",
     lookbackMs: 12 * HOUR_MS,
     horizonMs: DAY_MS,
     stepSeconds: 300,
   },
-  {
+  "3d": {
     windowKind: "sevenDay",
     label: "3d",
     lookbackMs: DAY_MS,
     horizonMs: 3 * DAY_MS,
     stepSeconds: 900,
   },
-  SEVEN_DAY_HORIZON,
-  { ...SEVEN_DAY_HORIZON, label: "14d", horizonMs: 14 * DAY_MS },
-];
+  "7d": SEVEN_DAY_HORIZON,
+  "14d": { ...SEVEN_DAY_HORIZON, label: "14d", horizonMs: 14 * DAY_MS },
+} as const;
+
+export const HORIZON_OPTIONS = Object.values(HORIZON_BY_LABEL);
 
 export const FORECAST_PROVIDERS: ReadonlyArray<{
   readonly id: QuotaForecastProvider;

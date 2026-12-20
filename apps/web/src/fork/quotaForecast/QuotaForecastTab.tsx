@@ -1,8 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { QuotaForecastProvider } from "@t3tools/contracts";
 import { collectLimitAccounts } from "@t3tools/shared/usageLimits";
 import { ArrowRightLeftIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useImperativeHandle, useState, type Ref } from "react";
 
 import { ProviderInstanceIcon } from "../../components/chat/ProviderInstanceIcon";
 import { Button } from "../../components/ui/button";
@@ -19,69 +18,43 @@ import {
   FIVE_HOUR_HORIZON,
   FORECAST_PROVIDERS,
   formatRelativeDuration,
+  HORIZON_BY_LABEL,
   HORIZON_OPTIONS,
   mergeHistoryPoints,
   SEVEN_DAY_DURATION_MS,
   SEVEN_DAY_HORIZON,
 } from "./quotaForecastMath";
+import {
+  readQuotaForecastPreferences,
+  saveQuotaForecastPreferences,
+  type QuotaForecastPreferences,
+} from "./quotaForecastPreferences";
 import { useQuotaForecastHistory } from "./quotaForecastState";
 
 export const FORECAST_TAB = { value: "forecast", label: "Forecast" } as const;
 
-export interface QuotaForecastTabHandle {
-  readonly active: boolean;
-  readonly openedAt: number;
-  readonly refreshNonce: number;
-  readonly open: () => void;
-  readonly close: () => void;
-  readonly refresh: () => void;
-}
-
-export function useQuotaForecastTab(): QuotaForecastTabHandle {
-  const [active, setActive] = useState(false);
-  const [openedAt, setOpenedAt] = useState(() => Date.now());
-  const [refreshNonce, setRefreshNonce] = useState(0);
-
-  return {
-    active,
-    openedAt,
-    refreshNonce,
-    open: () => {
-      setOpenedAt(Date.now());
-      setActive(true);
-    },
-    close: () => {
-      setActive(false);
-      setRefreshNonce(0);
-    },
-    refresh: () => {
-      if (!active) return;
-      setOpenedAt(Date.now());
-      setRefreshNonce((count) => count + 1);
-    },
-  };
-}
-
 export function QuotaForecastTab({
   now: refreshedAt,
-  tab,
+  refreshRef,
 }: {
   readonly now: number;
-  readonly tab: QuotaForecastTabHandle;
+  readonly refreshRef: Ref<() => void>;
 }) {
-  const nowMs = Math.max(refreshedAt, tab.openedAt, Date.parse(`${useNowMinute()}:00Z`));
+  const [openedAt, setOpenedAt] = useState(() => Date.now());
+  const nowMs = Math.max(refreshedAt, openedAt, Date.parse(`${useNowMinute()}:00Z`));
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
 
-  const [selectedProvider, setSelectedProvider] = useState<QuotaForecastProvider | null>(null);
-  const [activeHorizon, setActiveHorizon] = useState(SEVEN_DAY_HORIZON);
-  const [selectedFamily, setSelectedFamily] = useState<string | null>(null);
+  const [preferences, setPreferences] = useState(readQuotaForecastPreferences);
+  const updatePreferences = (patch: Partial<QuotaForecastPreferences>) => {
+    setPreferences((current) => ({ ...current, ...patch }));
+  };
+  const activeHorizon = HORIZON_BY_LABEL[preferences.horizon];
 
   const allLimitAccounts = collectLimitAccounts(presentations);
-  const firstAvailableProvider =
-    FORECAST_PROVIDERS.find((item) =>
-      allLimitAccounts.some((acct) => acct.driver === item.driver && !acct.limits.unavailable),
-    )?.id ?? "claude";
-  const provider = selectedProvider ?? firstAvailableProvider;
+  const availableProvider = FORECAST_PROVIDERS.find((item) =>
+    allLimitAccounts.some((acct) => acct.driver === item.driver && !acct.limits.unavailable),
+  )?.id;
+  const provider = preferences.provider ?? availableProvider ?? "claude";
   const providerMeta =
     FORECAST_PROVIDERS.find((item) => item.id === provider) ?? FORECAST_PROVIDERS[0]!;
 
@@ -112,22 +85,33 @@ export function QuotaForecastTab({
     limit: 2_000,
   });
 
-  const triggerRefresh = useEffectEvent(() => {
+  useImperativeHandle(refreshRef, () => () => {
+    setOpenedAt(Date.now());
     historyState.refetch();
   });
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refetches quota history when the parent Usage header Refresh button is clicked
-  useEffect(() => {
-    if (tab.refreshNonce > 0) triggerRefresh();
-  }, [tab.refreshNonce]);
 
   const historySources = historyState.data?.sources ?? [];
   const agyFamilies =
     provider === "agy" ? discoverAntigravityFamilies(presentations, historySources) : [];
   const activeFamily =
     provider === "agy"
-      ? (agyFamilies.find((f) => f.key === selectedFamily)?.key ?? agyFamilies[0]?.key)
+      ? (agyFamilies.find((f) => f.key === preferences.family)?.key ?? agyFamilies[0]?.key)
       : undefined;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps localStorage in step with the currently displayed Forecast provider, scale, and model family while mounted.
+  useEffect(() => {
+    saveQuotaForecastPreferences({
+      provider: preferences.provider ?? availableProvider ?? null,
+      horizon: preferences.horizon,
+      family: preferences.family ?? activeFamily ?? null,
+    });
+  }, [
+    activeFamily,
+    availableProvider,
+    preferences.family,
+    preferences.horizon,
+    preferences.provider,
+  ]);
 
   const liveAccounts = extractLiveForecastAccounts(
     presentations,
@@ -166,8 +150,8 @@ export function QuotaForecastTab({
           variant="segmented"
           value={[provider]}
           onValueChange={(next) => {
-            const val = next[0] as QuotaForecastProvider | undefined;
-            if (val) setSelectedProvider(val);
+            const selected = FORECAST_PROVIDERS.find((item) => item.id === next[0]);
+            if (selected) updatePreferences({ provider: selected.id });
           }}
         >
           {FORECAST_PROVIDERS.map((item) => (
@@ -190,7 +174,11 @@ export function QuotaForecastTab({
           size="compact"
           variant="outline"
           title={weekly ? "Switch to 5 hours" : "Switch to weekly"}
-          onClick={() => setActiveHorizon(weekly ? FIVE_HOUR_HORIZON : SEVEN_DAY_HORIZON)}
+          onClick={() =>
+            updatePreferences({
+              horizon: (weekly ? FIVE_HOUR_HORIZON : SEVEN_DAY_HORIZON).label,
+            })
+          }
         >
           {weekly ? "weekly" : "5 hours"}
           <ArrowRightLeftIcon aria-hidden="true" />
@@ -203,7 +191,7 @@ export function QuotaForecastTab({
             value={[activeFamily]}
             onValueChange={(next) => {
               const val = next[0];
-              if (val) setSelectedFamily(val);
+              if (val) updatePreferences({ family: val });
             }}
           >
             {agyFamilies.map((fam) => (
@@ -221,7 +209,7 @@ export function QuotaForecastTab({
             value={[activeHorizon.label]}
             onValueChange={(next) => {
               const selected = windowHorizons.find((item) => item.label === next[0]);
-              if (selected) setActiveHorizon(selected);
+              if (selected) updatePreferences({ horizon: selected.label });
             }}
           >
             {windowHorizons.map((opt) => (
