@@ -46,7 +46,6 @@ import {
   toolGroupAction,
 } from "@t3tools/client-runtime/work-log/presentation";
 import {
-  assistantMessageDisplayTime,
   type AssistantCitation,
   type ChatAttachment,
   type EnvironmentId,
@@ -930,7 +929,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
             <ForkButton threadRef={threadRef} projectedItem={message.projectedItem} />
           ) : null}
           <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-            {formatMessageTime(assistantMessageDisplayTime(message))}
+            {formatMessageTime(message.updatedAt)}
           </Text>
         </View>
       ) : null}

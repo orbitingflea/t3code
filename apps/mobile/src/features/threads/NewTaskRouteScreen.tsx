@@ -49,8 +49,6 @@ import {
   getProjectScopeSelectionTarget,
   resolveNewTaskScratchOption,
 } from "./new-task-project-selection";
-import { ClassicThreadToggle } from "../../fork/chatMode/ClassicThreadToggle";
-import { useStandaloneClassicPicker } from "../../fork/chatMode/classicDraftStore";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 
 type NewTaskRouteParams = {
@@ -134,7 +132,6 @@ function NewTaskHeader(props: {
   readonly title: string;
   readonly subtitle: string | null;
   readonly canAddProject: boolean;
-  readonly onAddProject: () => void;
   readonly searchText: string;
   readonly onSearchTextChange: (text: string) => void;
 }) {
@@ -157,7 +154,7 @@ function NewTaskHeader(props: {
                 {
                   accessibilityLabel: gt`Add project`,
                   icon: "plus",
-                  onPress: props.onAddProject,
+                  onPress: () => navigation.dispatch(StackActions.push("AddProject")),
                 },
               ]
             : []
@@ -177,7 +174,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const m = useMessages();
   const projects = useProjects();
   const [searchText, setSearchText] = useState("");
-  const { classicThread, projectScopes, selectedEnvironmentId, setProject } = useNewTaskFlow();
+  const { projectScopes, selectedEnvironmentId, setProject } = useNewTaskFlow();
   const { state: catalogState } = useWorkspaceState();
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
@@ -191,14 +188,6 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const routeDraftId = Array.isArray(route.params?.draftId)
     ? route.params.draftId[0]
     : route.params?.draftId;
-  const classicPicker = useStandaloneClassicPicker({
-    navigation,
-    routeKey: (route as { readonly key?: string }).key,
-    routeDraftId,
-    flowClassicThread: classicThread,
-  });
-  const pushAddProject = () =>
-    navigation.dispatch(StackActions.push("AddProject", classicPicker.addProjectParams()));
   const incomingShareSubtitle = incomingShare
     ? incomingShare.attachments.length === 0
       ? gt`Choose a project for what you shared`
@@ -313,7 +302,6 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
           projectId: String(project.id),
           draftId,
           incomingShareId: incomingShare?.id,
-          ...classicPicker.commitSelection(draftId),
         },
       },
     });
@@ -386,7 +374,6 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
         title={screenTitle}
         subtitle={incomingShareSubtitle}
         canAddProject={catalogState.hasReadyEnvironment}
-        onAddProject={pushAddProject}
         searchText={searchText}
         onSearchTextChange={setSearchText}
       />
@@ -492,7 +479,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                       tone="primary"
                       onPress={() =>
                         catalogState.hasReadyEnvironment
-                          ? pushAddProject()
+                          ? navigation.dispatch(StackActions.push("AddProject"))
                           : navigation.navigate("ConnectionsNew")
                       }
                     />
@@ -518,7 +505,11 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
               ) : (
                 <>
                   <View className="mt-1">
-                    <Button label={gt`Add new project`} tone="primary" onPress={pushAddProject} />
+                    <Button
+                      label={gt`Add new project`}
+                      tone="primary"
+                      onPress={() => navigation.dispatch(StackActions.push("AddProject"))}
+                    />
                   </View>
                   {canStartScratch ? (
                     <View>
@@ -651,9 +642,6 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
               })}
             </View>
           )}
-          {(listScopes.length > 0 || canStartScratch) && searchText.trim().length === 0 ? (
-            <ClassicThreadToggle {...classicPicker.toggleProps} />
-          ) : null}
         </ScrollView>
       </ScreenContent>
     </View>

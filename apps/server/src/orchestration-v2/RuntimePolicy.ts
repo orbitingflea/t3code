@@ -1,5 +1,4 @@
 import {
-  isChatThread,
   isRuntimeModeAbove,
   managedRuntimeModeCeilingMessage,
   ModelSelection,
@@ -217,7 +216,6 @@ export const layerFromProjectStore: Layer.Layer<
         return ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           ...policy,
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
-          ...(isChatThread(input.thread) ? { chatMode: true } : {}),
           ...(Object.keys(environment).length === 0 ? {} : { environment }),
         });
       }),

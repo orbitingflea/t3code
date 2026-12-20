@@ -27,8 +27,6 @@ import * as Effect from "effect/Effect";
 import * as Struct from "effect/Struct";
 import { derive } from "./IdAllocator.ts";
 import { isOrchestrationV2WorkActive, latestProviderTurnForAttempt } from "@t3tools/contracts";
-import { withoutChatThreadTag } from "@t3tools/contracts";
-import { chatReplyResultOfRun } from "./fork/chatSubagentResult.ts";
 
 function trimmed(value: string | null | undefined): string | undefined {
   const result = value?.trim();
@@ -72,12 +70,10 @@ export function makeSubagentChildThread(input: {
     delegatedFrom: _delegatedFrom,
     handoff: _handoff,
     group: _group,
-    tags: parentTags,
     ...inherited
   } = input.parentThread;
   return {
     ...inherited,
-    ...withoutChatThreadTag(parentTags),
     createdBy: input.createdBy,
     creationSource: input.creationSource,
     id: input.childThreadId,
@@ -354,8 +350,6 @@ function resultOfRun(
   readonly messageId: OrchestrationV2ConversationMessage["id"] | null;
   readonly turnItemId: OrchestrationV2TurnItem["id"] | null;
 } {
-  const chatResult = chatReplyResultOfRun(projection, run);
-  if (chatResult !== null) return chatResult;
   const turnItem =
     projection.turnItems
       .filter(

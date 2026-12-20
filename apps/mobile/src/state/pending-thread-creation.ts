@@ -6,7 +6,6 @@ import { pendingThreadCreationShell as sharedPendingThreadCreationShell } from "
 import { Atom } from "effect/reactivity";
 
 import { mSource } from "gt-react-native";
-import { chatThreadInitialTags } from "../fork/chatMode/chatFeedPresentation";
 import type { MessageResolver } from "../i18n/messages";
 import { deriveUnsentThreadTitle } from "../lib/projectThreadStartTurn";
 import { scopedThreadKey } from "../lib/scopedEntities";
@@ -172,10 +171,8 @@ export function pendingThreadCreationShell(
   if (!creation || !modelSelection) {
     return null;
   }
-  const shell = sharedPendingThreadCreationShell(
+  return sharedPendingThreadCreationShell(
     { ...message, modelSelection, creation },
     deriveUnsentThreadTitle(message, resolve),
   );
-  const initialTags = chatThreadInitialTags(creation.chat);
-  return initialTags.tags ? { ...shell, source: { ...shell.source, ...initialTags } } : shell;
 }

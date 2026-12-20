@@ -17,7 +17,6 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
-import { boundedProjectionOverrides } from "../fork/chatMode/ChatProjection.ts";
 import { estimateJsonBytes, estimateSerializedBytes, jsonStringBytes } from "./LiveStreamBudget.ts";
 
 /**
@@ -1402,13 +1401,10 @@ export function buildBoundedThreadProjection(input: {
   readonly projection: OrchestrationV2ThreadProjection;
   readonly snapshotSequence: number;
   readonly policy?: ThreadHistoryPagePolicy | undefined;
-  /** Set when the caller bounded the visible rows itself: all of them stay, with this cursor. */
-  readonly window?: Pick<SelectTimelinePageResult, "nextCursor" | "hasMoreHistory"> | undefined;
   readonly pruneOffWindowMessages?: boolean | undefined;
   /** Leads the window when the window has no user turn of its own. */
   readonly detachedPrompt?: DetachedPrompt | undefined;
 }): BoundedProjectionResult {
-  const overrides = boundedProjectionOverrides(input);
   const policy = input.policy ?? THREAD_HISTORY_PAGE_POLICY;
   const threadId = input.projection.thread.id;
   const runOrdinals = new Map(input.projection.runs.map((run) => [run.id, run.ordinal]));
@@ -1428,11 +1424,9 @@ export function buildBoundedThreadProjection(input: {
   }
   const controlProjection = {
     ...input.projection,
-    plans:
-      overrides?.plans ??
-      input.projection.plans.filter(
-        (plan) => plan.status === "active" || plan.id === latestTodoList?.id,
-      ),
+    plans: input.projection.plans.filter(
+      (plan) => plan.status === "active" || plan.id === latestTodoList?.id,
+    ),
     contextHandoffs: input.projection.contextHandoffs.filter(
       (handoff) => handoff.status === "pending" || handoff.status === "ready",
     ),
@@ -1474,33 +1468,28 @@ export function buildBoundedThreadProjection(input: {
 
   const rowEncodedBytes = (row: OrchestrationV2ProjectedTurnItem) =>
     projectedRowBoundedSnapshotEncodedBytes(row, threadId);
-  const window =
-    overrides?.selectWindow?.(controlProjection.visibleTurnItems, windowPolicy) ??
-    (() => {
-      const selectRecent = (maxEncodedBytes: number) =>
-        selectRecentTimelineWindow({
-          items: controlProjection.visibleTurnItems,
-          snapshotSequence: input.snapshotSequence,
-          policy: { ...windowPolicy, maxEncodedBytes },
-          rowEncodedBytes,
-        });
-      const withPrompt = selectRecent(windowPolicy.maxEncodedBytes);
-      // The selector always admits the newest row; when that row alone leaves no room, the prompt
-      // stays behind the top cursor and the window keeps the whole budget.
-      const promptFits =
-        promptRow !== undefined &&
-        withPrompt.items.reduce((total, row) => total + rowEncodedBytes(row), 0) + promptBytes <=
-          windowBudget;
-      const recent =
-        promptFits || promptRow === undefined ? withPrompt : selectRecent(windowBudget);
-      return withDetachedPrompt(
-        recent,
-        promptFits ? input.detachedPrompt : undefined,
-        promptRow,
-        threadId,
-        input.snapshotSequence,
-      );
-    })();
+  const selectRecent = (maxEncodedBytes: number) =>
+    selectRecentTimelineWindow({
+      items: controlProjection.visibleTurnItems,
+      snapshotSequence: input.snapshotSequence,
+      policy: { ...windowPolicy, maxEncodedBytes },
+      rowEncodedBytes,
+    });
+  const withPrompt = selectRecent(windowPolicy.maxEncodedBytes);
+  // The selector always admits the newest row; when that row alone leaves no room, the prompt
+  // stays behind the top cursor and the window keeps the whole budget.
+  const promptFits =
+    promptRow !== undefined &&
+    withPrompt.items.reduce((total, row) => total + rowEncodedBytes(row), 0) + promptBytes <=
+      windowBudget;
+  const recent = promptFits || promptRow === undefined ? withPrompt : selectRecent(windowBudget);
+  const window = withDetachedPrompt(
+    recent,
+    promptFits ? input.detachedPrompt : undefined,
+    promptRow,
+    threadId,
+    input.snapshotSequence,
+  );
   const visibleTurnItems = renumberPositions(window.items);
   const windowTurnItems = localTurnItemsForVisibleWindow(controlProjection, visibleTurnItems);
   const dependencyTurnItems = retainedInterruptRequestTurnItems(
@@ -1553,7 +1542,7 @@ export function buildBoundedThreadProjection(input: {
 
   const projection = {
     ...controlProjection,
-    plans: overrides?.plans ?? plans,
+    plans,
     contextHandoffs,
     messages: messagesForBoundedProjection(
       controlProjection,
@@ -1568,9 +1557,7 @@ export function buildBoundedThreadProjection(input: {
     historyCursor: window.nextCursor,
     hasMoreHistory: window.hasMoreHistory,
     latestLocalTurnOrdinal,
-    ...("gapCursor" in window && window.gapCursor !== undefined
-      ? { historyGapCursor: window.gapCursor }
-      : {}),
+    ...(window.gapCursor === undefined ? {} : { historyGapCursor: window.gapCursor }),
   };
 }
 

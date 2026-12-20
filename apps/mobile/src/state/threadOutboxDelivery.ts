@@ -104,7 +104,6 @@ import {
 } from "./use-thread-outbox";
 import { clearThreadComposerError, setThreadComposerError } from "./thread-composer-error";
 import { workspaceConnections } from "./workspace";
-import { setClassicDraftDurable } from "../fork/chatMode/classicDraftStore";
 
 const threadOutboxDebug = createDebugLogger("thread-outbox");
 
@@ -524,11 +523,6 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
         );
       if (!queuedMessage.creation) {
         setThreadComposerError(threadKey, message, queuedMessage.messageId);
-      } else {
-        yield* storage("restore-to-draft", queuedMessage.messageId, () =>
-          setClassicDraftDurable(draftKey, queuedMessage.creation!.chat !== true),
-        );
-        if (editing()) return "deferred" as const;
       }
       stampRecoveryDraftProject(queuedMessage, draftKey);
       // The merge publishes even when persisting it fails, so the rollback is captured either way.
@@ -1261,7 +1255,6 @@ export function createThreadOutboxDelivery(): {
           ...(workspace.repositories === undefined
             ? {}
             : { worktreeRepositories: workspace.repositories }),
-          ...(creation.chat === undefined ? {} : { chat: creation.chat }),
         },
         m,
       ),

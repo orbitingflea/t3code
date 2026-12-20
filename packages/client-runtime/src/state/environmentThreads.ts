@@ -2,7 +2,6 @@ import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
   EnvironmentAuthorizationError,
-  isChatThread,
   isOrchestrationV2WorkActive,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetThreadProjectionError,
@@ -1265,7 +1264,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       (workAnchorId !== undefined || fromGap || current.history.hasMoreHistory);
     if (!hasOlderHistory && deferredTurnAnchors.length === 0) return { _tag: "noop" };
     if (workAnchorId === undefined && current.history.loading) return { _tag: "busy" };
-    const chatThread = isChatThread(current.data.value.thread);
     let requestCursor: string | null = initialCursor;
     const holdsPosition = (history: ThreadHistoryMeta, cursor: string | null) =>
       snapshotGeneration === startGeneration &&
@@ -1483,7 +1481,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               (throughStart ||
                 (jumping
                   ? !page.items.some(({ item }) => reachesTarget(item))
-                  : !chatThread && nextBudget !== null));
+                  : nextBudget !== null));
         if (keepPaging && (page.nextCursor === null || page.nextCursor === fetchCursor))
           return yield* failLoad(
             workAnchorId === undefined
