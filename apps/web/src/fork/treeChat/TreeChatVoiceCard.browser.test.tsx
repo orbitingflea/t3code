@@ -1,12 +1,19 @@
+import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   ChatAttachmentId,
   EnvironmentId,
+  ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
   TreeNodeId,
+  type OrchestrationV2ThreadShell,
   type ScopedThreadRef,
+  type ServerProvider,
   type TreeChatNode,
+  type TreeChatVoiceAttachment,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 import { useRef } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -14,6 +21,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { ComposerSpeechControls } from "../../components/chat/ComposerSpeechButton";
+import { useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
 import { serverEnvironment } from "../../state/server";
 import { environmentThreadShells } from "../../state/threads";
 import { TreeChatCard } from "./TreeChatCard";
@@ -129,6 +137,7 @@ function VoiceComposerHarness(props: {
   readonly withVoice?: boolean;
   readonly onClose: () => void;
   readonly onSubmitText: () => Promise<boolean>;
+  readonly onSubmitVoice: (voice: TreeChatVoiceAttachment) => Promise<boolean>;
 }) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   return (
@@ -148,7 +157,7 @@ function VoiceComposerHarness(props: {
           : {
               threadRef,
               ownerKey: "tree-chat-reply:test",
-              onSubmitVoice: noopAsync,
+              onSubmitVoice: props.onSubmitVoice,
             }
       }
       onDraftChange={noop}
@@ -161,6 +170,7 @@ function VoiceComposerHarness(props: {
 it("sends raw-audio Tree Chat recordings from Send/Enter, replaces Stop with Discard, and preserves Stop action for dictation", async () => {
   const providerInstanceId = ProviderInstanceId.make("provider-audio");
   const modelSlug = "audio-model";
+  const now = DateTime.makeUnsafe("2026-12-20T00:00:00.000Z");
   const previousRawAudio = window.localStorage.getItem("t3code:voice-raw-audio:v1");
   window.localStorage.setItem("t3code:voice-raw-audio:v1", "true");
 
@@ -174,6 +184,7 @@ it("sends raw-audio Tree Chat recordings from Send/Enter, replaces Stop with Dis
     [Symbol.dispose]() {
       oscillator.stop();
       void audioCtx.close();
+      useAttachmentUploadStore.setState({ uploadsByImageId: {} });
       if (previousRawAudio === null) {
         window.localStorage.removeItem("t3code:voice-raw-audio:v1");
       } else {
@@ -183,45 +194,144 @@ it("sends raw-audio Tree Chat recordings from Send/Enter, replaces Stop with Dis
   };
   using _cleanup = restoreRawAudio;
 
-  using _providers = vi.spyOn(serverEnvironment, "providersValueAtom").mockReturnValue(
-    Atom.make([
+  const audioProvider: ServerProvider = {
+    instanceId: providerInstanceId,
+    driver: ProviderDriverKind.make("codex"),
+    displayName: "Audio Provider",
+    enabled: true,
+    installed: true,
+    version: "1.0.0",
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-12-20T00:00:00.000Z",
+    models: [
       {
-        instanceId: providerInstanceId,
-        provider: "codex",
-        driver: "codex",
-        displayName: "Audio Provider",
-        status: "ready",
-        models: [
-          {
-            slug: modelSlug,
-            name: "Audio Model",
-            supportsAudioInput: true,
-          },
-        ],
+        slug: modelSlug,
+        name: "Audio Model",
+        isCustom: false,
+        supportsAudioInput: true,
+        capabilities: null,
       },
-    ]) as unknown as ReturnType<typeof serverEnvironment.providersValueAtom>,
-  );
+    ],
+    slashCommands: [],
+    skills: [],
+  };
+  const providersAtom = Atom.make<ReadonlyArray<ServerProvider> | null>([audioProvider]);
+  using _providers = vi
+    .spyOn(serverEnvironment, "providersValueAtom")
+    .mockReturnValue(providersAtom);
 
-  using _threadShell = vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockReturnValue(
-    Atom.make({
-      id: threadRef.threadId,
-      providerInstanceId,
-      modelSelection: {
-        instanceId: providerInstanceId,
-        model: modelSlug,
-      },
-    }) as unknown as ReturnType<typeof environmentThreadShells.quietThreadShellAtom>,
-  );
+  const threadSource: OrchestrationV2ThreadShell = {
+    createdBy: "user",
+    creationSource: "web",
+    id: threadRef.threadId,
+    projectId: ProjectId.make("project-tree-voice"),
+    title: "Tree voice thread",
+    providerInstanceId,
+    modelSelection: {
+      instanceId: providerInstanceId,
+      model: modelSlug,
+    },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    pullRequests: [],
+    lineage: {
+      parentThreadId: null,
+      relationshipToParent: null,
+      rootThreadId: threadRef.threadId,
+    },
+    forkedFrom: null,
+    activeProviderThreadId: null,
+    latestRunId: null,
+    latestRunRequestedAt: null,
+    latestRunStartedAt: null,
+    latestRunCompletedAt: null,
+    latestRunStopRequested: false,
+    latestRunBackgroundWake: false,
+    latestRunQuiet: false,
+    activeRunId: null,
+    activityRunStartedAt: null,
+    activityRunStatus: null,
+    blockedOnThreadWait: false,
+    status: "idle",
+    lastError: null,
+    lastErrorClass: null,
+    lastErrorCode: null,
+    usageLimitResetAt: null,
+    pendingRuntimeRequest: null,
+    pendingGuestMessageCount: 0,
+    latestVisibleMessage: null,
+    latestUserMessageAt: null,
+    latestUserAuthoredMessageAt: null,
+    hasActionableProposedPlan: false,
+    pendingBackgroundTasks: [],
+    providerInstanceHistory: [],
+    goal: null,
+    itemCount: 0,
+    visibleItemCount: 0,
+    createdAt: now,
+    updatedAt: now,
+    archivedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    unsettledAt: null,
+    snoozedUntil: null,
+    snoozedAt: null,
+    limitRecovery: null,
+    pinnedAt: null,
+    autoSettleDisabledAt: null,
+    pinOrderKey: null,
+    lastVisitedAt: null,
+    opens: null,
+    titleRegeneration: null,
+    lastTitleRegeneration: null,
+    deletedAt: null,
+  };
+  const threadShellAtom = Atom.make(presentThreadShell(threadRef.environmentId, threadSource));
+  using _threadShell = vi
+    .spyOn(environmentThreadShells, "quietThreadShellAtom")
+    .mockReturnValue(threadShellAtom);
 
   using _getUserMedia = vi
     .spyOn(navigator.mediaDevices, "getUserMedia")
     .mockImplementation(async () => destination.stream.clone());
 
+  let uploadSeq = 0;
+  using _randomValues = vi
+    .spyOn(globalThis.crypto, "getRandomValues")
+    .mockImplementation((array) => {
+      if (array instanceof Uint8Array && array.byteLength === 16) {
+        uploadSeq += 1;
+        array.fill(0);
+        array[15] = uploadSeq;
+        const uuid = `00000000-0000-4000-8000-${uploadSeq.toString(16).padStart(12, "0")}`;
+        useAttachmentUploadStore.setState((state) => ({
+          uploadsByImageId: {
+            ...state.uploadsByImageId,
+            [`tree-voice-${uuid}`]: {
+              status: "ready",
+              environmentId: threadRef.environmentId,
+              attachmentId: ChatAttachmentId.make(`uploaded-tree-voice-${uploadSeq}`),
+            },
+          },
+        }));
+      }
+      return array;
+    });
+
   const onClose = vi.fn();
   const onSubmitText = vi.fn(async () => true);
+  const onSubmitVoice = vi.fn(async (_voice: TreeChatVoiceAttachment) => true);
 
   await using screen = await render(
-    <VoiceComposerHarness draft="" onClose={onClose} onSubmitText={onSubmitText} />,
+    <VoiceComposerHarness
+      draft=""
+      onClose={onClose}
+      onSubmitText={onSubmitText}
+      onSubmitVoice={onSubmitVoice}
+    />,
   );
 
   const recordButton = screen.getByRole("button", { name: "Record audio" });
@@ -246,9 +356,6 @@ it("sends raw-audio Tree Chat recordings from Send/Enter, replaces Stop with Dis
   await input.click();
   await userEvent.keyboard("{Escape}");
   await expect.element(recordButton).toBeVisible();
-  expect(onClose).not.toHaveBeenCalled();
-
-  await userEvent.keyboard("{Escape}");
   expect(onClose).toHaveBeenCalledTimes(1);
 
   await recordButton.click();
@@ -260,23 +367,38 @@ it("sends raw-audio Tree Chat recordings from Send/Enter, replaces Stop with Dis
   await recordButton.click();
   await expect.element(discardButton).toBeVisible();
   await sendButton.click();
-  await expect.element(discardButton).not.toBeInTheDocument();
+  await expect.element(recordButton).toBeVisible();
+  expect(onSubmitVoice).toHaveBeenCalledTimes(1);
+  expect(onSubmitVoice.mock.calls[0]?.[0]).toMatchObject({
+    mimeType: "audio/wav",
+  });
+  expect(onSubmitVoice.mock.calls[0]?.[0]?.attachmentId).toMatch(/^uploaded-tree-voice-\d+$/);
+  expect(onSubmitVoice.mock.calls[0]?.[0]?.sizeBytes).toBeGreaterThan(44);
   expect(onSubmitText).not.toHaveBeenCalled();
 
-  const dismissError = screen.getByRole("button", { name: "Dismiss voice input error" });
-  await expect.element(dismissError).toBeVisible();
-  await dismissError.click();
-  await expect.element(recordButton).toBeVisible();
-
+  await screen.rerender(
+    <VoiceComposerHarness
+      draft="note with voice"
+      onClose={onClose}
+      onSubmitText={onSubmitText}
+      onSubmitVoice={onSubmitVoice}
+    />,
+  );
   await recordButton.click();
   await expect.element(discardButton).toBeVisible();
   await input.click();
   await userEvent.keyboard("{Enter}");
-  await expect.element(discardButton).not.toBeInTheDocument();
+  await expect.element(recordButton).toBeVisible();
+  expect(onSubmitVoice).toHaveBeenCalledTimes(2);
+  expect(onSubmitVoice.mock.calls[1]?.[0]).toMatchObject({
+    mimeType: "audio/wav",
+  });
+  expect(onSubmitVoice.mock.calls[1]?.[0]?.attachmentId).toMatch(/^uploaded-tree-voice-\d+$/);
+  expect(onSubmitVoice.mock.calls[1]?.[0]?.attachmentId).not.toBe(
+    onSubmitVoice.mock.calls[0]?.[0]?.attachmentId,
+  );
+  expect(onSubmitVoice.mock.calls[1]?.[0]?.sizeBytes).toBeGreaterThan(44);
   expect(onSubmitText).not.toHaveBeenCalled();
-
-  await expect.element(dismissError).toBeVisible();
-  await dismissError.click();
 
   const onStop = vi.fn();
   const onCancel = vi.fn();

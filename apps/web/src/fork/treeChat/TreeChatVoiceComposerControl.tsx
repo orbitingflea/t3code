@@ -27,10 +27,9 @@ import {
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
 import { cn, randomUUID } from "../../lib/utils";
-import { useDictationShortcut } from "../../speech/useDictationShortcut";
 import { useEnvironmentSpeechInput } from "../../speech/useEnvironmentSpeechInput";
 import { useQuietThreadShell } from "../../state/entities";
-import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
+import { serverEnvironment } from "../../state/server";
 
 // field-sizing: content ignores `rows`, so callers pair this with a min-h-[Nlh] floor;
 // round(up, 6lh, 1px) avoids fractional-pixel 1px scrollbars at exactly 6 lines.
@@ -231,7 +230,6 @@ function TreeChatVoiceComposerFields({
   const providers = useAtomValue(
     serverEnvironment.providersValueAtom(voice.threadRef.environmentId),
   );
-  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const providerInstanceId =
     threadShell?.modelSelection.instanceId ?? threadShell?.providerInstanceId ?? null;
   const selectedModel = threadShell?.modelSelection.model ?? null;
@@ -286,14 +284,6 @@ function TreeChatVoiceComposerFields({
     commitDraft,
     attachAudio,
   });
-  const shortcutLabel = useDictationShortcut({
-    keybindings,
-    speech,
-    disabled,
-    terminalOpen: false,
-    modelPickerOpen: false,
-    targetRef: textareaRef,
-  });
 
   const phase = speech.state.phase;
   const showLevel =
@@ -311,7 +301,7 @@ function TreeChatVoiceComposerFields({
           state={speech.state}
           rawAudio={speech.rawAudio}
           recordingAction={speech.rawAudio ? "cancel" : "stop"}
-          shortcutLabel={shortcutLabel}
+          shortcutLabel={null}
           disabled={disabled}
           onStart={() => void speech.start()}
           onPrewarm={speech.prewarm}
