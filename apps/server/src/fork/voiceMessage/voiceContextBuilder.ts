@@ -4,6 +4,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 
 import { isChatVisibleMessage, isHiddenInternalUserRecord } from "../chatMode/ChatFilter.ts";
 
@@ -82,8 +83,12 @@ export function buildChatTranscriptionContext(input: {
   const sourceMessages = isChatThread(input.thread)
     ? input.messages.filter(isChatVisibleMessage)
     : input.messages;
-  const targetIndex = sourceMessages.findIndex((message) => message.id === input.beforeMessageId);
-  const priorMessages = targetIndex >= 0 ? sourceMessages.slice(0, targetIndex) : sourceMessages;
+  const orderedMessages = [...sourceMessages].sort(
+    (left, right) =>
+      DateTime.toEpochMillis(left.createdAt) - DateTime.toEpochMillis(right.createdAt),
+  );
+  const targetIndex = orderedMessages.findIndex((message) => message.id === input.beforeMessageId);
+  const priorMessages = targetIndex >= 0 ? orderedMessages.slice(0, targetIndex) : orderedMessages;
 
   const visible: Array<ContextTurn> = [];
   for (const message of priorMessages) {

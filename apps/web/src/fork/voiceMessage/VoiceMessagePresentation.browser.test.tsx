@@ -9,7 +9,7 @@ import {
   type VoiceTranscriptEntry,
 } from "@t3tools/contracts";
 import {
-  restorePendingVoiceContextTokens,
+  restoreVoiceContextTokens,
   stripPendingVoiceSpans,
 } from "@t3tools/shared/fork/voiceMessageSpans";
 import { describe, expect, it } from "vite-plus/test";
@@ -69,10 +69,7 @@ describe("VoiceMessagePresentation", () => {
       },
     ];
 
-    const result = partitionUserVoiceAudio([pending, completed, failed], {
-      type: "user_message",
-      voiceTranscripts: entries,
-    });
+    const result = partitionUserVoiceAudio([pending, completed, failed], entries);
     expect(result.visibleAudio.map((file) => file.id)).toEqual([pending.id, failed.id]);
     expect(result.transcribedAudio.map((file) => file.id)).toEqual([completed.id]);
     expect(result.isAudioOnlyCandidate).toBe(false);
@@ -168,7 +165,7 @@ describe("VoiceMessagePresentation", () => {
     ];
     expect(stripPendingVoiceSpans(text, entries)).toBe("🎵 Before after");
     expect(
-      restorePendingVoiceContextTokens({
+      restoreVoiceContextTokens({
         text,
         voiceTranscripts: entries,
         context: {

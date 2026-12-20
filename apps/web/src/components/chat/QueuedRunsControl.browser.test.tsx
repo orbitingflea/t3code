@@ -1,6 +1,13 @@
 import { RegistryContext } from "@effect/atom-react";
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
-import { RunId } from "@t3tools/contracts";
+import {
+  ChatAttachmentId,
+  MessageId,
+  RunId,
+  VOICE_TRANSCRIPTION_FAILED_MARKER,
+  VOICE_TRANSCRIPTION_PENDING_MARKER,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
 import { createRef, Profiler, type ComponentProps } from "react";
@@ -98,6 +105,7 @@ const baseProps = {
   onCancelEdit: () => undefined,
   timestampFormat: "locale",
   onOpenThread: () => undefined,
+  onFileOpen: () => undefined,
   onImageExpand: () => undefined,
 } satisfies ComponentProps<typeof QueuedRunsControl>;
 
@@ -224,4 +232,150 @@ it("shows a queued code fragment with its first line's indentation", async () =>
   const bubble = page.getByText("retries: 3", { exact: false });
   await expect.element(bubble).toBeVisible();
   expect(bubble.element().textContent).toBe(fragment);
+});
+
+it("renders queued voice audio playback, retry control, and completed microphone replay toggle", async () => {
+  setup();
+  const createdAt = DateTime.makeUnsafe("2026-12-19T16:30:00.000Z");
+  const makeVoice = (id: string) => ({
+    type: "file" as const,
+    id: ChatAttachmentId.make(id),
+    name: "Voice.wav",
+    mimeType: "audio/wav",
+    sizeBytes: 32_044,
+  });
+  const pendingFile = makeVoice("att-q-pending");
+  const failedFile = makeVoice("att-q-failed");
+  const doneFile = makeVoice("att-q-done");
+
+  const baseProjection = makeThreadProjectionFixture();
+  const pendingMessage = {
+    id: MessageId.make("msg:q-pending"),
+    threadId: baseProjection.thread.id,
+    runId: RunId.make("run:q-pending"),
+    nodeId: null,
+    role: "user" as const,
+    createdBy: "user" as const,
+    creationSource: "web" as const,
+    text: VOICE_TRANSCRIPTION_PENDING_MARKER,
+    attachments: [pendingFile],
+    streaming: false,
+    createdAt,
+    updatedAt: createdAt,
+    voiceTranscripts: [
+      {
+        attachmentId: pendingFile.id,
+        fileName: pendingFile.name,
+        status: "pending" as const,
+        start: 0,
+        end: VOICE_TRANSCRIPTION_PENDING_MARKER.length,
+        updatedAt: "2026-12-19T16:30:00.000Z",
+      },
+    ],
+  };
+  const failedMessage = {
+    id: MessageId.make("msg:q-failed"),
+    threadId: baseProjection.thread.id,
+    runId: RunId.make("run:q-failed"),
+    nodeId: null,
+    role: "user" as const,
+    createdBy: "user" as const,
+    creationSource: "web" as const,
+    text: VOICE_TRANSCRIPTION_FAILED_MARKER,
+    attachments: [failedFile],
+    streaming: false,
+    createdAt,
+    updatedAt: createdAt,
+    voiceTranscripts: [
+      {
+        attachmentId: failedFile.id,
+        fileName: failedFile.name,
+        status: "failed" as const,
+        start: 0,
+        end: VOICE_TRANSCRIPTION_FAILED_MARKER.length,
+        error: "timeout",
+        updatedAt: "2026-12-19T16:30:01.000Z",
+      },
+    ],
+  };
+  const doneMessage = {
+    id: MessageId.make("msg:q-done"),
+    threadId: baseProjection.thread.id,
+    runId: RunId.make("run:q-done"),
+    nodeId: null,
+    role: "user" as const,
+    createdBy: "user" as const,
+    creationSource: "web" as const,
+    text: "Queued transcript text",
+    attachments: [doneFile],
+    streaming: false,
+    createdAt,
+    updatedAt: createdAt,
+    voiceTranscripts: [
+      {
+        attachmentId: doneFile.id,
+        fileName: doneFile.name,
+        status: "completed" as const,
+        start: 0,
+        end: "Queued transcript text".length,
+        updatedAt: "2026-12-19T16:30:02.000Z",
+      },
+    ],
+  };
+
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: false,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:q-pending"), userMessageId: pendingMessage.id },
+        message: pendingMessage,
+        text: pendingMessage.text,
+        attachments: pendingMessage.attachments,
+        stopBlocksPromotion: false,
+      },
+      {
+        run: { id: RunId.make("run:q-failed"), userMessageId: failedMessage.id },
+        message: failedMessage,
+        text: failedMessage.text,
+        attachments: failedMessage.attachments,
+        stopBlocksPromotion: false,
+      },
+      {
+        run: { id: RunId.make("run:q-done"), userMessageId: doneMessage.id },
+        message: doneMessage,
+        text: doneMessage.text,
+        attachments: doneMessage.attachments,
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+
+  const registry = AtomRegistry.make();
+  registry.set(
+    state.threadState,
+    AsyncResult.success({
+      ...EMPTY_ENVIRONMENT_THREAD_STATE,
+      data: Option.some({
+        ...baseProjection,
+        messages: [pendingMessage, failedMessage, doneMessage],
+      }),
+    }),
+  );
+
+  await using screen = await renderUi(
+    <RegistryContext.Provider value={registry}>
+      <QueuedRunsControl {...baseProps} />
+    </RegistryContext.Provider>,
+  );
+
+  await expect.element(page.getByText("Transcribing…")).toBeVisible();
+  await expect.element(page.getByText("Transcription failed")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Retry" })).toBeVisible();
+  await expect.element(page.getByText("Queued transcript text", { exact: true })).toBeVisible();
+
+  const replayToggle = page.getByRole("button", { name: "Play original voice recording" });
+  await expect.element(replayToggle).toBeVisible();
+  await replayToggle.click();
+  expect(screen.container.querySelector('[data-voice-original-audio="true"]')).not.toBeNull();
 });

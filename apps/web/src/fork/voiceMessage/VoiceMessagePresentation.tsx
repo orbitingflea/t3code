@@ -1,10 +1,4 @@
-import type {
-  EnvironmentId,
-  MessageId,
-  OrchestrationV2TurnItem,
-  ThreadId,
-  VoiceTranscriptEntry,
-} from "@t3tools/contracts";
+import type { EnvironmentId, MessageId, ThreadId, VoiceTranscriptEntry } from "@t3tools/contracts";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { MicIcon, RotateCwIcon } from "lucide-react";
 import { useState } from "react";
@@ -18,22 +12,14 @@ import { retryVoiceMessageTranscription } from "./voiceMessageState";
 export interface PartitionedUserVoiceAudio {
   readonly visibleAudio: ReadonlyArray<ChatFileAttachment>;
   readonly transcribedAudio: ReadonlyArray<ChatFileAttachment>;
-  readonly voiceTranscripts: ReadonlyArray<VoiceTranscriptEntry> | undefined;
   readonly transcriptByAttachmentId: ReadonlyMap<string, VoiceTranscriptEntry>;
   readonly isAudioOnlyCandidate: boolean;
 }
 
 export function partitionUserVoiceAudio(
   userAudio: ReadonlyArray<ChatFileAttachment>,
-  turnItem:
-    | {
-        readonly type: OrchestrationV2TurnItem["type"];
-        readonly voiceTranscripts?: ReadonlyArray<VoiceTranscriptEntry> | undefined;
-      }
-    | undefined,
+  voiceTranscripts: ReadonlyArray<VoiceTranscriptEntry> | undefined,
 ): PartitionedUserVoiceAudio {
-  const voiceTranscripts =
-    turnItem?.type === "user_message" ? turnItem.voiceTranscripts : undefined;
   const transcriptByAttachmentId = new Map<string, VoiceTranscriptEntry>();
   for (const entry of voiceTranscripts ?? []) {
     transcriptByAttachmentId.set(entry.attachmentId, entry);
@@ -53,7 +39,6 @@ export function partitionUserVoiceAudio(
   return {
     visibleAudio,
     transcribedAudio,
-    voiceTranscripts,
     transcriptByAttachmentId,
     isAudioOnlyCandidate: visibleAudio.length > 0 && transcribedAudio.length === 0,
   };
@@ -93,13 +78,13 @@ export function VoiceMessageAudioList(props: {
   readonly audioOnly: boolean;
   readonly environmentId: EnvironmentId | null;
   readonly threadId: ThreadId | null;
-  readonly messageId: MessageId;
+  readonly messageId: MessageId | null;
   readonly onFileOpen: (file: ChatFileAttachment) => void;
 }) {
   if (props.files.length === 0) return null;
 
   const handleRetry = (file: ChatFileAttachment) => {
-    if (props.environmentId === null || props.threadId === null) return;
+    if (props.environmentId === null || props.threadId === null || props.messageId === null) return;
     void retryVoiceMessageTranscription(props.environmentId, {
       threadId: props.threadId,
       messageId: props.messageId,
@@ -139,7 +124,9 @@ export function VoiceMessageAudioList(props: {
                 ) : (
                   <span>Transcription failed</span>
                 )}
-                {props.environmentId !== null && props.threadId !== null ? (
+                {props.environmentId !== null &&
+                props.threadId !== null &&
+                props.messageId !== null ? (
                   <button
                     type="button"
                     onClick={() => handleRetry(file)}

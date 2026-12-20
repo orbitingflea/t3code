@@ -138,6 +138,7 @@ const baseProps = {
   onCancelEdit: () => undefined,
   timestampFormat: "locale",
   onOpenThread: () => undefined,
+  onFileOpen: () => undefined,
   onImageExpand: () => undefined,
 } satisfies ComponentProps<typeof QueuedRunsControl>;
 

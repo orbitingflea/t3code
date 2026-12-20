@@ -29,7 +29,7 @@ import { it as effectIt } from "@effect/vitest";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import {
-  restorePendingVoiceContextTokens,
+  restoreVoiceContextTokens,
   stripPendingVoiceSpans,
   voiceMessageTextForProvider,
 } from "@t3tools/shared/fork/voiceMessageSpans";
@@ -238,9 +238,9 @@ describe("voiceMessageText", () => {
     const cps = Array.from(prepared.text);
     expect(cps.slice(slot.start, slot.end).join("")).toBe(VOICE_TRANSCRIPTION_PENDING_MARKER);
 
-    // Restoring pending tokens recovers the exact original composer text for provider dispatch and queued editing.
+    // Restoring voice tokens recovers the exact original composer text for provider dispatch and queued editing.
     expect(
-      restorePendingVoiceContextTokens({
+      restoreVoiceContextTokens({
         text: prepared.text,
         context,
         voiceTranscripts: prepared.voiceTranscripts,
@@ -396,6 +396,9 @@ describe("voiceContextBuilder", () => {
       },
       makeUserMessage(silentTriggerMessageId(MessageId.make("internal-1")), "Hidden trigger text"),
       makeUserMessage("m3", "System notice", { createdBy: "system" }),
+      makeUserMessage("m-later-steer", "PRIVATE_FUTURE", {
+        createdAt: DateTime.makeUnsafe("2026-12-19T16:30:01.000Z"),
+      }),
       makeUserMessage("m4", VOICE_TRANSCRIPTION_PENDING_MARKER),
       makeUserMessage("m5", "Later message that must not appear in m4 context"),
     ];
@@ -412,6 +415,7 @@ describe("voiceContextBuilder", () => {
     expect(context).toContain("Assistant: Sure, we can keep zoom continuous.");
     expect(context).not.toContain("Hidden trigger text");
     expect(context).not.toContain("System notice");
+    expect(context).not.toContain("PRIVATE_FUTURE");
     expect(context).not.toContain("Later message");
 
     const chatModeMessages: Array<OrchestrationV2ConversationMessage> = [

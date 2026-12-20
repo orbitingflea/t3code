@@ -17,7 +17,8 @@ import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
-import { restorePendingVoiceContextTokens } from "@t3tools/shared/fork/voiceMessageSpans";
+import { stripPendingVoiceSpans } from "@t3tools/shared/fork/voiceMessageSpans";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import {
   parseGoalCommand,
@@ -50,7 +51,17 @@ import { threadEnvironment } from "../../state/threads";
 import { useQuietThreadProjection, useQuietThreadShellSelector } from "../../state/entities";
 import { useEnvironment } from "../../state/environments";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { isImageAttachment, type ChatImageAttachment, type ChatMessage } from "../../types";
+import {
+  isImageAttachment,
+  type ChatFileAttachment,
+  type ChatImageAttachment,
+  type ChatMessage,
+} from "../../types";
+import {
+  partitionUserVoiceAudio,
+  VoiceMessageAudioList,
+  VoiceMessageTranscribedIndicator,
+} from "../../fork/voiceMessage/VoiceMessagePresentation";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
 import { trimMessageText } from "@t3tools/shared/model";
@@ -119,6 +130,7 @@ export function QueuedRunsControl({
   readonly onCancelEdit: () => void;
   readonly timestampFormat: TimestampFormat;
   readonly onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
+  readonly onFileOpen: (file: ChatFileAttachment) => void;
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
 }) {
   const gt = useGT();
@@ -336,19 +348,12 @@ export function QueuedRunsControl({
       </span>
       <ol className="flex flex-col items-end gap-3" id={queueListId}>
         {visibleItems.map(({ item, position }) => {
-          const restoredPreviewSource = restorePendingVoiceContextTokens({
-            text: item.text,
-            context: item.message?.context,
-            voiceTranscripts: item.message?.voiceTranscripts,
-          });
-          const previewText = isAttachmentOnlyBootstrapPrompt(restoredPreviewSource)
+          const previewSource = stripPendingVoiceSpans(item.text, item.message?.voiceTranscripts);
+          const previewText = isAttachmentOnlyBootstrapPrompt(previewSource)
             ? ""
             : trimMessageText(
                 composerFileLinksToPlainText(
-                  replaceComposerContextReferences(
-                    restoredPreviewSource,
-                    (reference) => reference.label,
-                  ),
+                  replaceComposerContextReferences(previewSource, (reference) => reference.label),
                 ),
               );
           const lastCollapsedRow = collapsible && !showAll && position === visibleItems.length - 1;
@@ -367,12 +372,14 @@ export function QueuedRunsControl({
             >
               <QueuedMessage
                 environmentId={props.environmentId}
+                threadId={props.threadId}
                 message={item.message}
                 previewText={previewText}
                 thumbnails={item.thumbnails}
                 isEditing={isEditing}
                 timestampFormat={props.timestampFormat}
                 onOpenThread={props.onOpenThread}
+                onFileOpen={props.onFileOpen}
                 onImageExpand={props.onImageExpand}
               >
                 {props.canOperateThread &&
@@ -599,16 +606,25 @@ function QueuedMessageText({ text }: { readonly text: string }) {
 /** A queued turn wears its sent form's attribution; only the dashed edge and controls differ. */
 function QueuedMessage(props: {
   readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
   readonly message: QueuedRunMessage | undefined;
   readonly previewText: string;
   readonly thumbnails: ReadonlyArray<ChatImageAttachment>;
   readonly isEditing: boolean;
   readonly timestampFormat: TimestampFormat;
   readonly onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
+  readonly onFileOpen: (file: ChatFileAttachment) => void;
   readonly children: ReactNode;
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
 }) {
   const gt = useGT();
+  const voiceAudio = partitionUserVoiceAudio(
+    (props.message?.attachments ?? []).filter(
+      (attachment): attachment is Extract<ContractChatAttachment, { readonly type: "file" }> =>
+        attachment.type === "file" && voiceMessageDuration(attachment) !== null,
+    ),
+    props.message?.voiceTranscripts,
+  );
   const presentation = props.message ? resolveUserMessagePresentation(props.message) : null;
   const attribution = presentation?.attribution ?? null;
   const scheduledTaskId = presentation?.scheduledTaskId;
@@ -720,7 +736,25 @@ function QueuedMessage(props: {
               </span>
             ) : null}
             {/* In full, like a sent turn: a queued message is read before it is sent. */}
+            <VoiceMessageAudioList
+              files={voiceAudio.visibleAudio}
+              transcriptByAttachmentId={voiceAudio.transcriptByAttachmentId}
+              audioOnly={
+                props.previewText.length === 0 &&
+                voiceAudio.transcribedAudio.length === 0 &&
+                props.thumbnails.length === 0
+              }
+              environmentId={props.environmentId}
+              threadId={props.threadId}
+              messageId={props.message?.id ?? null}
+              onFileOpen={props.onFileOpen}
+            />
             {props.previewText ? <QueuedMessageText text={props.previewText} /> : null}
+            <VoiceMessageTranscribedIndicator
+              files={voiceAudio.transcribedAudio}
+              environmentId={props.environmentId}
+              onFileOpen={props.onFileOpen}
+            />
           </div>
         ) : null}
       </div>

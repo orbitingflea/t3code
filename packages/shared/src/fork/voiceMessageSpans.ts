@@ -113,7 +113,7 @@ function voiceContextTokenReplacement(
 
 /**
  * Restores inline `[Voice](t3-context://v1/file/...)` references for all voice slots
- * so queued edits uniformly keep voice recordings as editable inline chips.
+ * so queued edits, rewind, and provider dispatch preserve recording references uniformly.
  */
 export function restoreVoiceContextTokens(input: {
   readonly text: string;
@@ -124,24 +124,6 @@ export function restoreVoiceContextTokens(input: {
   const recordByAttachmentId = voiceContextRecordsByAttachmentId(input.context);
   return rewriteVoiceSpans(input.text, input.voiceTranscripts, (entry) =>
     voiceContextTokenReplacement(recordByAttachmentId, entry.attachmentId),
-  );
-}
-
-/**
- * Restores inline `[Voice](t3-context://v1/file/...)` references for pending/failed voice
- * slots while keeping completed transcripts as plain text.
- */
-export function restorePendingVoiceContextTokens(input: {
-  readonly text: string;
-  readonly context?: OrchestrationMessageContext | undefined;
-  readonly voiceTranscripts?: ReadonlyArray<VoiceTranscriptEntry> | undefined;
-}): string {
-  if (!input.voiceTranscripts || input.voiceTranscripts.length === 0) return input.text;
-  const recordByAttachmentId = voiceContextRecordsByAttachmentId(input.context);
-  return rewriteVoiceSpans(input.text, input.voiceTranscripts, (entry) =>
-    entry.status === "completed"
-      ? undefined
-      : voiceContextTokenReplacement(recordByAttachmentId, entry.attachmentId),
   );
 }
 

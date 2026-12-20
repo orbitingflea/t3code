@@ -3893,6 +3893,7 @@ export default function ChatView(props: ChatViewProps) {
           onCancelEdit={queuedRunEdit.cancelEdit}
           timestampFormat={timestampFormat}
           onOpenThread={onOpenRelatedThreadStable}
+          onFileOpen={openFileAttachmentStable}
           onImageExpand={onExpandDraftImage}
         />
       </>
