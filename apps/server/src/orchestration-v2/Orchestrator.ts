@@ -208,7 +208,9 @@ import {
 } from "./RestartBackgroundNote.ts";
 import {
   isBufferedProviderNotification,
+  isCommandCompletion,
   isLaunchCompletion,
+  isRequeuedNotice,
   isUnreadSteer,
   isUndeliveredMailboxSteer,
 } from "./NotificationMailbox.ts";
@@ -4469,7 +4471,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         messageId: message.id,
         steerFollowUpOfRunId: run.id,
         steerFollowUpAfterRunOrdinal: afterRunOrdinal,
-        ...(message.followsThreadSelection === true || isLaunchCompletion(message)
+        ...(message.followsThreadSelection === true || isRequeuedNotice(message)
           ? {}
           : { modelSelection: steer?.modelSelection ?? run.modelSelection }),
         text: message.text,
@@ -8037,7 +8039,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           messageInput.providerTurnId !== null &&
           session.reportsSteerAcceptance &&
           message.delegatedCompletion === undefined &&
-          (message.notification === undefined || isLaunchCompletion(message));
+          (message.notification === undefined || isRequeuedNotice(message));
         const turnItem: OrchestrationV2TurnItem = {
           createdBy: input.createdBy,
           creationSource: input.creationSource,
@@ -8740,6 +8742,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : undefined,
     );
     const launchNotice = isLaunchCompletion(command);
+    const commandNotice = isCommandCompletion(command);
+    const requeuedNotice = launchNotice || commandNotice;
     let stoppedFollowUp = false;
     if (command.steerFollowUpOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
@@ -8753,7 +8757,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ) ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
-        (stoppedFollowUp && !launchNotice)
+        (stoppedFollowUp && !requeuedNotice)
       ) {
         yield* emit(
           events,
@@ -9421,9 +9425,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const noticeKind = command.notification?.source.kind;
     const goalNotice =
       command.creationSource === "server" &&
-      (noticeKind === "command" ||
-        (command.notification?.source.kind === "monitor" &&
-          command.notification.source.pullRequest !== undefined));
+      command.notification?.source.kind === "monitor" &&
+      command.notification.source.pullRequest !== undefined;
     if (
       !freshContext &&
       // A steer follow-up was declined by the active turn; steering it again loses it.
@@ -9435,7 +9438,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (id) =>
               projection.subagents.find((task) => task.id === id)?.completionWake === "always",
           )
-        : noticeKind === "delegated_task" || launchNotice || goalNotice)
+        : noticeKind === "delegated_task" || requeuedNotice || goalNotice)
     ) {
       const active = projection.runs.find((run) => run.status === "running");
       const providerThread = projection.providerThreads.find(
@@ -9452,7 +9455,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         activeTurn !== undefined &&
         providerThread?.providerSessionId != null &&
         (!goalNotice || providerThread.goal?.status === "active") &&
-        (!launchNotice ||
+        (!requeuedNotice ||
           unattendedSteerAllowed(
             projection,
             active.id,
