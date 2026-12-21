@@ -52,7 +52,7 @@ export interface SessionViewOutput {
   readonly error: string | null;
 }
 
-interface SessionViewReadRequest {
+export interface SessionViewReadRequest {
   readonly threadId: ThreadId;
   readonly view?: SessionViewMode | undefined;
   readonly all?: boolean | undefined;
@@ -262,7 +262,8 @@ const readFullItemText = Effect.fn("sessionViews.readFullItemText")(function* <E
     const chunk = page.items.find((candidate) => candidate.itemId === item.itemId);
     if (chunk === undefined) break;
     text += chunk.text ?? "";
-    nextTextOffset = chunk.textTruncated ? (chunk.nextTextOffset ?? null) : null;
+    const next = chunk.textTruncated ? (chunk.nextTextOffset ?? null) : null;
+    nextTextOffset = next !== null && next > nextTextOffset ? next : null;
   }
   return text;
 });

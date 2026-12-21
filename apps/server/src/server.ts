@@ -58,6 +58,7 @@ import * as BackgroundJobReactor from "./fork/backgroundJobs/BackgroundJobReacto
 import * as BackgroundJobService from "./fork/backgroundJobs/BackgroundJobService.ts";
 import * as HostMonitor from "./fork/hostMonitor/HostMonitorService.ts";
 import * as QuotaForecast from "./fork/quotaPool/QuotaForecastService.ts";
+import * as SessionViewHttp from "./fork/sessionViews/sessionViewHttp.ts";
 import * as TreeChatService from "./fork/treeChat/TreeChatService.ts";
 import * as ChatVoiceTranscriptionService from "./fork/voiceTranscription/ChatVoiceTranscriptionService.ts";
 import * as AgentScopeLive from "./process/agentScope.ts";
@@ -1076,11 +1077,13 @@ const layerMakeRoutes = Layer.mergeAll(
       ),
     ),
   ),
-  McpHttpServer.layer.pipe(
-    Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
-    Layer.provide(McpOAuth.layerMcpClientAuthenticator),
-    Layer.provide(ProjectionStoreV2.layer),
-  ),
+  Layer.merge(
+    McpHttpServer.layer.pipe(
+      Layer.provide(McpOAuth.layerMcpClientAuthenticator),
+      Layer.provide(ProjectionStoreV2.layer),
+    ),
+    SessionViewHttp.layer,
+  ).pipe(Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry)),
   // Follows delegated tasks running in linked environments, including after a restart.
   Layer.effectDiscard(
     RemoteDelegation.RemoteDelegation.pipe(Effect.flatMap((remote) => remote.start())),

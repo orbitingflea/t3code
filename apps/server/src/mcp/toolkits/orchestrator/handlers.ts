@@ -1,5 +1,6 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts";
 import { OrchestratorToolkit } from "./tools.ts";
+import { Toolkit } from "effect/ai";
 import * as Effect from "effect/Effect";
 
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
@@ -329,5 +330,11 @@ const handlers = {
       }),
   ),
 } satisfies McpToolAccess.Handlers<typeof OrchestratorToolkit.tools>;
+
+const ThreadReadToolkit = Toolkit.make(OrchestratorToolkit.tools.t3_thread_read);
+
+export const makeThreadReadHandler = McpToolAccess.toHandlers(ThreadReadToolkit, {
+  t3_thread_read: handlers.t3_thread_read,
+}).pipe(Effect.map((built) => built.t3_thread_read));
 
 export const layer = McpToolAccess.toLayer(OrchestratorToolkit, handlers);

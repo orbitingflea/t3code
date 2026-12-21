@@ -409,6 +409,16 @@ type Declarations<Handlers> = {
 
 type NotCallable = { readonly call?: never } & { readonly apply?: never };
 
+type RoutedHandlers<Tools extends Record<string, Tool.Any>> = {
+  readonly [Name in keyof Tools as Tool.RequiresHandler<Tools[Name]> extends true ? Name : never]: (
+    params: Tool.Parameters<Tools[Name]>,
+  ) => Effect.Effect<
+    Tool.Success<Tools[Name]>,
+    Tool.Failure<Tools[Name]>,
+    Tool.HandlerServices<Tools[Name]>
+  >;
+};
+
 export type Handlers<Tools extends Record<string, Tool.Any>> = Declarations<
   Toolkit.HandlersFrom<Tools>
 >;
@@ -469,11 +479,10 @@ const THREAD_ONLY = new Set<unknown>([
  * environment, which checks the rest. The handler here never sees
  * `environmentId`, so it cannot leak into what it writes.
  */
-const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record<string, Tool.Any>>(
-  toolkit: Toolkit.Toolkit<Tools>,
-  declarations: Handlers<Tools>,
-  checked: Toolkit.HandlersFrom<Tools>,
-) {
+const routed = Effect.fn("McpToolAccess.routed")(function* <
+  Tools extends Record<string, Tool.Any>,
+  Built extends Record<string, unknown>,
+>(toolkit: Toolkit.Toolkit<Tools>, declarations: Declarations<Built>, checked: Built) {
   // Optional so toolkits that never leave this environment build without it.
   const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
   const handlers: Record<string, unknown> = { ...checked };
@@ -537,8 +546,13 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         ),
       );
   }
-  return handlers as Toolkit.HandlersFrom<Tools>;
+  return handlers as Built;
 });
+
+export const toHandlers = <Tools extends Record<string, Tool.Any>>(
+  toolkit: Toolkit.Toolkit<Tools>,
+  declarations: Declarations<RoutedHandlers<Tools>>,
+) => routed(toolkit, declarations, checkedHandlers(declarations));
 
 export const toLayer = <Tools extends Record<string, Tool.Any>, EX = never, RX = never>(
   toolkit: Toolkit.Toolkit<Tools>,
