@@ -230,7 +230,7 @@ const selectLevel = (activity: VoiceInputSessionActivity) => activity.level;
 export function useEnvironmentSpeechInput(input: HookInput) {
   const m = useStableCallback(useMessages());
   const navigate = useNavigate();
-  const [rawAudioChoice, setRawAudioChoice] = useRawAudioChoice();
+  const [rawAudioChoice] = useRawAudioChoice();
   const destination = useVoiceTranscriptionDestination();
   const prepared = destination.prepared;
   const onDevice = destination.onDevice === true;
@@ -272,6 +272,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     onDevice,
     cloudProvider,
     cloudModel,
+    rawAudio: rawAudioChoice === true && input.acceptsAudio === true,
   });
   const snapshot = useVoiceInputSessionSnapshot(session);
   const owns = snapshot.target?.ownerKey === input.ownerKey;
@@ -643,18 +644,6 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       return;
     }
     if (!destinationSession) return;
-    if (rawAudioChoice === null && input.acceptsAudio) {
-      setRawAudioChoice(false);
-      toastManager.add({
-        type: "info",
-        title: m(msg("This model accepts audio. You can turn on raw audio in Voice settings.")),
-        timeout: 8000,
-        actionProps: {
-          children: m(msg("Voice settings")),
-          onClick: () => void navigate({ to: "/settings/voice", hash: "voice-raw-audio" }),
-        },
-      });
-    }
     const request = ++startRequestRef.current;
     const owner = latestRef.current.input.ownerKey;
     if (onDevice || cloudProvider) {

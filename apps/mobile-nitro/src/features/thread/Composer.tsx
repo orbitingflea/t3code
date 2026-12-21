@@ -82,7 +82,6 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useIsSplitExpanded } from "../../navigation/splitView.ts";
-import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
 
 import { openModelPicker, useModelSummary, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
@@ -130,7 +129,7 @@ import {
 import { environmentPresentations } from "../../state/environments.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
+import { preferencesAtom } from "../../state/preferences.ts";
 import { getNativeVoice } from "../../state/voice.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { declineForSend } from "../../state/threadRequests.ts";
@@ -1081,28 +1080,6 @@ export const Composer = memo(function Composer(props: {
       latestSkillExpand.current(menuTrigger, skillPath);
     return expand;
   });
-  const showingAudioHint = useRef(false);
-  const startVoiceInput = async () => {
-    if (showingAudioHint.current) return;
-    if (!acceptsAudio || rawAudioEnabled !== null) return dictation.start();
-    showingAudioHint.current = true;
-    try {
-      void savePreferences({ rawAudioEnabled: false }).catch(() => {});
-      const choice = await showAlert(
-        m(msg("Raw audio")),
-        m(msg("This model accepts audio. You can turn on raw audio in Voice settings.")),
-        [
-          { title: m(msg("Cancel")), style: "cancel" },
-          { title: m(msg("Voice settings")) },
-          { title: m(msg("Start dictation")) },
-        ],
-      );
-      if (choice === 1) openAppLink({ kind: "settings", screen: { name: "Voice" } });
-      if (choice === 2) dictation.start();
-    } finally {
-      showingAudioHint.current = false;
-    }
-  };
   const phase = dictation.state.phase;
   const recording = phase === "recording";
   const transcribing = phase === "transcribing" || phase === "post-processing";
@@ -1707,7 +1684,7 @@ export const Composer = memo(function Composer(props: {
       {dictation.isAvailable || dictating ? (
         <RoundButton
           icon={phase === "recording" ? "stop.fill" : "mic"}
-          onPress={phase === "recording" ? dictation.stop : () => void startVoiceInput()}
+          onPress={phase === "recording" ? dictation.stop : () => void dictation.start()}
           filled={false}
           large={usesLargeControls}
           enabled={!dictation.sendQueued && (recording || editable)}

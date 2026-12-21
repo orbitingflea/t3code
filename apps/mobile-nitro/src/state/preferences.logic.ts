@@ -298,7 +298,7 @@ const Preferences = Schema.Struct({
   /** apps/mobile's preferred microphone priority list. */
   microphones: Schema.Array(MicrophoneEntrySchema),
   dictationEnabled: Schema.Boolean,
-  rawAudioEnabled: Schema.NullOr(Schema.Boolean),
+  rawAudioEnabled: Schema.Boolean,
   /** Whether iOS Live Activities / Android ongoing agent activity updates are enabled. */
   liveActivitiesEnabled: Schema.Boolean,
   /** Push only approvals, questions and failures; finished turns stay quiet. */
@@ -360,7 +360,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   connectDevicesSeenThrough: {},
   microphones: [],
   dictationEnabled: true,
-  rawAudioEnabled: null,
+  rawAudioEnabled: true,
   liveActivitiesEnabled: true,
   notificationsOnlyWhenNeeded: false,
   streamingHapticsEnabled: false,
@@ -589,10 +589,7 @@ export function decodePreferences(raw: string | undefined): Preferences {
         ? record.microphones.filter(cachedSchemaIs(MicrophoneEntrySchema))
         : DEFAULT_PREFERENCES.microphones,
     dictationEnabled: boolOr(record.dictationEnabled, DEFAULT_PREFERENCES.dictationEnabled),
-    rawAudioEnabled:
-      record.rawAudioEnabled === null || typeof record.rawAudioEnabled === "boolean"
-        ? record.rawAudioEnabled
-        : null,
+    rawAudioEnabled: boolOr(record.rawAudioEnabled, DEFAULT_PREFERENCES.rawAudioEnabled),
     liveActivitiesEnabled: boolOr(
       record.liveActivitiesEnabled,
       DEFAULT_PREFERENCES.liveActivitiesEnabled,

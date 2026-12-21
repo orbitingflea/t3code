@@ -25,14 +25,14 @@ export type { AudioDestination };
 const CLEANUP_KEY = "t3code:voice-cleanup-grant:v1";
 const sameGrant = Schema.toEquivalence(Schema.NullOr(Grant));
 const RAW_AUDIO_KEY = "t3code:voice-raw-audio:v1";
-const RawAudioChoice = Schema.NullOr(Schema.Boolean);
+const RawAudioChoice = Schema.Boolean;
 
-/** Unset and false both dictate. Only unset still needs the first-use hint. */
+/** Unset defaults to raw audio when the model accepts audio; explicit false dictates. */
 export function useRawAudioChoice() {
-  return useLocalStorage(RAW_AUDIO_KEY, null, RawAudioChoice);
+  return useLocalStorage(RAW_AUDIO_KEY, true, RawAudioChoice);
 }
 export function readRawAudioChoice() {
-  return readLocalStorageValue(RAW_AUDIO_KEY, null, RawAudioChoice);
+  return readLocalStorageValue(RAW_AUDIO_KEY, true, RawAudioChoice);
 }
 const CleanupGrant = Schema.NullOr(Schema.String);
 const decodeChoice = Schema.decodeSync(Schema.fromJsonString(AudioChoice));
