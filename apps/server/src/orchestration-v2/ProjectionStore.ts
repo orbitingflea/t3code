@@ -146,12 +146,8 @@ import {
   DEFERRED_COMMAND_MESSAGE_CONDITION,
   JAVASCRIPT_TRIM_WHITESPACE,
 } from "./deferredCommandMessage.ts";
-<<<<<<< 50035fa6606a88a59adc15b20133ef538de73419
 import { cjkSearchPairs, plainSearchText, readableSearchText } from "./messageSearchIndex.ts";
-=======
-import { cjkSearchPairs, readableSearchText } from "./messageSearchIndex.ts";
 import { PULL_REQUEST_WATCH_CANDIDATE_CONDITION } from "./pullRequestWatch.ts";
->>>>>>> 2ce0dfc3ba5af72968752da5d9d6b70c230243c9
 import {
   OPEN_REMOTE_DELEGATED_TASK,
   REMOTE_DELEGATED_TASK_CONDITION,

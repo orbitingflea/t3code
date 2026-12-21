@@ -868,24 +868,16 @@ function extractUnframedLinks(
     ? [{ kind: "path", text: promptPath, start: 3, end: 3 + promptPath.length }]
     : [];
   const separatedLine = separateMarkdownLinkDestinations(line);
-<<<<<<< 50035fa6606a88a59adc15b20133ef538de73419
   const prose = blankCjkPunctuation(separatedLine);
-  const schemes = location
-    ? [{ 0: line.slice(...location), index: location[0] }]
-    : [...prose.matchAll(SCHEME_URL_PATTERN)];
-  const nonPathRanges = Array.from(
-    [...prose.matchAll(REQUEST_ROUTE_PATTERN), ...schemes],
-=======
   // Each pattern below runs only when the text holds a literal it cannot match without.
-  const hasScheme = separatedLine.includes("://");
+  const hasScheme = prose.includes("://");
   const schemes = location
     ? [{ 0: line.slice(...location), index: location[0] }]
     : hasScheme
-      ? [...separatedLine.matchAll(SCHEME_URL_PATTERN)]
+      ? [...prose.matchAll(SCHEME_URL_PATTERN)]
       : [];
   const nonPathRanges = Array.from(
-    [...(line.includes("?") ? line.matchAll(REQUEST_ROUTE_PATTERN) : []), ...schemes],
->>>>>>> 2ce0dfc3ba5af72968752da5d9d6b70c230243c9
+    [...(prose.includes("?") ? prose.matchAll(REQUEST_ROUTE_PATTERN) : []), ...schemes],
     (match) => ({ start: match.index, end: match.index + match[0].length }),
   );
   const remoteTails = line.includes("@")
@@ -909,16 +901,12 @@ function extractUnframedLinks(
     const hash = position ? `#L${position[1]}${position[2] ? `C${position[2]}` : ""}` : uri.hash;
     return [{ kind: "path", text: `file://${filename}${hash}`, start, end: start + text.length }];
   });
-<<<<<<< 50035fa6606a88a59adc15b20133ef538de73419
-  const urlMatches = collectMatches(line, "url", prose.matchAll(URL_PATTERN), promptMatches);
-=======
   const urlMatches = collectMatches(
     line,
     "url",
-    hasScheme ? separatedLine.matchAll(URL_PATTERN) : [],
+    hasScheme ? prose.matchAll(URL_PATTERN) : [],
     promptMatches,
   );
->>>>>>> 2ce0dfc3ba5af72968752da5d9d6b70c230243c9
   const mergedNonPathRanges = mergeSpans(nonPathRanges);
   const isPath = (match: TerminalLinkMatch) => {
     if (findOverlappingSpan(mergedNonPathRanges, match) !== undefined) return false;
@@ -1084,12 +1072,8 @@ function extractUnframedLinks(
       ...(bibtexFile ? [bibtexFile] : []),
       ...(groovyFile && groovyFile !== spaced ? [groovyFile] : []),
       ...(gitConfigFile ? [gitConfigFile] : []),
-<<<<<<< 50035fa6606a88a59adc15b20133ef538de73419
-      ...prose.matchAll(FILE_PATH_PATTERN),
-=======
       ...folderPaths,
-      ...separatedLine.matchAll(FILE_PATH_PATTERN),
->>>>>>> 2ce0dfc3ba5af72968752da5d9d6b70c230243c9
+      ...prose.matchAll(FILE_PATH_PATTERN),
     ],
     [...promptMatches, ...urlMatches],
     continues,

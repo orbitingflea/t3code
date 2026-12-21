@@ -565,6 +565,7 @@ describe("transientFailureRecoveryDecision", () => {
         type: "user_message",
         status: "completed",
         messageId: MessageId.make("message:1"),
+        inputIntent: "turn_start",
         ...(scheduledTaskId === undefined
           ? {}
           : { scheduledTaskId: ScheduledTaskId.make(scheduledTaskId) }),

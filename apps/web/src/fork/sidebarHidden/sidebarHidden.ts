@@ -63,7 +63,7 @@ export function applyHiddenOptimisticDrop<T extends Pick<EnvironmentThreadShell,
 
 export function wrapSidebarOverrideThreadForHidden<T extends EnvironmentThreadShell>(input: {
   readonly hiddenShelfEnabled: boolean;
-  readonly serverConfigs: ReadonlyMap<EnvironmentId, unknown>;
+  readonly serverConfigs: ReadonlySet<EnvironmentId>;
   readonly preciseNow: string;
   readonly upstream:
     | ((
