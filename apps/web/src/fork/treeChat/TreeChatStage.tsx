@@ -88,6 +88,7 @@ const TreeChatEdges = memo(function TreeChatEdges(props: {
 
 interface TreeChatStageContentProps {
   readonly threadRef: ScopedThreadRef;
+  readonly panelVisible: boolean;
   readonly cwd?: string | undefined;
   readonly layout: TreeLayoutResult;
   readonly doneById: ReadonlyMap<TreeNodeId, TreeChatNodeDoneState>;
@@ -99,7 +100,6 @@ interface TreeChatStageContentProps {
   readonly persistentUnseenIds: ReadonlySet<TreeNodeId>;
   readonly pinnedUnreadIds: ReadonlySet<TreeNodeId>;
   readonly composerByNodeId: Readonly<Record<string, TreeCardComposerMode>>;
-  readonly draftByNodeId: Readonly<Record<string, string>>;
   readonly assistantAvatar: TreeChatAssistantAvatarInfo;
   readonly onFocus: (
     nodeId: TreeNodeId,
@@ -107,7 +107,6 @@ interface TreeChatStageContentProps {
   ) => void;
   readonly onOpenComposer: (nodeId: TreeNodeId, mode: TreeCardComposerMode) => void;
   readonly onClearQuote: (nodeId: TreeNodeId) => void;
-  readonly onDraftChange: (nodeId: TreeNodeId, draft: string) => void;
   readonly onCloseComposer: (nodeId: TreeNodeId) => void;
   readonly onSubmitReply: (input: {
     readonly parentIds: ReadonlyArray<TreeNodeId>;
@@ -133,6 +132,7 @@ export const TreeChatStageContent = memo(function TreeChatStageContent(
 ) {
   const {
     threadRef,
+    panelVisible,
     cwd,
     layout,
     doneById,
@@ -144,12 +144,10 @@ export const TreeChatStageContent = memo(function TreeChatStageContent(
     persistentUnseenIds,
     pinnedUnreadIds,
     composerByNodeId,
-    draftByNodeId,
     assistantAvatar,
     onFocus,
     onOpenComposer,
     onClearQuote,
-    onDraftChange,
     onCloseComposer,
     onSubmitReply,
     onSubmitEdit,
@@ -182,6 +180,7 @@ export const TreeChatStageContent = memo(function TreeChatStageContent(
             key={placed.node.id}
             node={placed.node}
             threadRef={threadRef}
+            panelVisible={panelVisible}
             cwd={cwd}
             x={placed.x}
             y={placed.y}
@@ -194,12 +193,10 @@ export const TreeChatStageContent = memo(function TreeChatStageContent(
             resolved={resolvedNodeIds.has(placed.node.id)}
             dimResolved={hideResolved}
             composer={composerByNodeId[placed.node.id] ?? null}
-            draft={draftByNodeId[placed.node.id] ?? ""}
             assistantAvatar={assistantAvatar}
             onFocus={onFocus}
             onOpenComposer={onOpenComposer}
             onClearQuote={onClearQuote}
-            onDraftChange={onDraftChange}
             onCloseComposer={onCloseComposer}
             onSubmitReply={onSubmitReply}
             onSubmitEdit={onSubmitEdit}

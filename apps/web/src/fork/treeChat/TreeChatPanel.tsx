@@ -1,7 +1,7 @@
 import "./treeChat.css";
 
 import { useAtomValue } from "@effect/atom-react";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   collectExclusiveSubtreeIds,
   collectSubtreeReachableIds,
@@ -49,9 +49,9 @@ import {
   type TreeChatLightboxImage,
   type TreeChatRichTooltipHandle,
 } from "./TreeChatImageLightbox";
-import { TreeChatSelectionToolbar, clampTreeChatQuote } from "./TreeChatSelectionToolbar";
+import { TreeChatSelectionToolbar } from "./TreeChatSelectionToolbar";
 import { TreeChatStageContent } from "./TreeChatStage";
-import { TreeChatComposerFields } from "./TreeChatVoiceComposerControl";
+import { TreeChatComposerFields, submitTreeChatUserNode } from "./TreeChatVoiceComposerControl";
 import {
   drawTreeChatZoomCanvas,
   extractNodePreview,
@@ -71,7 +71,6 @@ import {
   dispatchTreeChatAction,
   editTreeChatUserNode,
   expandTreeChatConsolidated,
-  postTreeChatUserNode,
   reportTreeChatViewport,
   setTreeChatDoneOverride,
   setTreeChatReaction,
@@ -86,12 +85,19 @@ import {
   useTreeChatSeenState,
 } from "./treeChatUnread";
 import {
+  clearTreeChatComposerQuote,
+  closeTreeChatComposer,
+  openTreeChatComposer,
+  patchTreeChatViewState,
+  pruneRecordKeys,
+  pruneTreeChatViewNodes,
   readTreeChatViewState,
   type TreeChatCameraState,
   updateTreeChatViewCamera,
-  updateTreeChatViewDraft,
   updateTreeChatViewRootDraft,
-  writeTreeChatViewState,
+  useTreeChatComposerMap,
+  useTreeChatRootComposerOpen,
+  useTreeChatRootDraft,
 } from "./treeChatViewStore";
 import { computeTreeLayout, TREE_CARD_WIDTH, type TreeLayoutResult } from "./treeLayout";
 import { useTreeChatOffscreenCulling } from "./useTreeChatCanvasPerf";
@@ -360,20 +366,6 @@ function computeMinZoom(
   return Math.max(ABSOLUTE_MIN_ZOOM, Math.min(DEFAULT_MIN_ZOOM, fitZoom * 0.78));
 }
 
-function omitRecordKey<T>(
-  record: Readonly<Record<string, T>>,
-  key: string,
-): Readonly<Record<string, T>> {
-  if (!(key in record)) return record;
-  const next: Record<string, T> = {};
-  for (const [entryKey, value] of Object.entries(record)) {
-    if (entryKey !== key) {
-      next[entryKey] = value;
-    }
-  }
-  return next;
-}
-
 function latestCompactionTimestampMs(
   compactions: ReadonlyArray<{ readonly createdAt: string }>,
 ): number | null {
@@ -628,27 +620,6 @@ function pruneSetIds(
   return next ?? prev;
 }
 
-function pruneRecordKeys<T>(
-  record: Readonly<Record<string, T>>,
-  liveIds: ReadonlyMap<TreeNodeId, unknown>,
-): Readonly<Record<string, T>> {
-  let changed = false;
-  for (const key of Object.keys(record)) {
-    if (!liveIds.has(key as TreeNodeId)) {
-      changed = true;
-      break;
-    }
-  }
-  if (!changed) return record;
-  const next: Record<string, T> = {};
-  for (const [key, value] of Object.entries(record)) {
-    if (liveIds.has(key as TreeNodeId)) {
-      next[key] = value;
-    }
-  }
-  return next;
-}
-
 function useThreadAssistantAvatar(threadRef: ScopedThreadRef): TreeChatAssistantAvatarInfo {
   const threadShell = useQuietThreadShell(threadRef);
   const providerInstanceId =
@@ -675,26 +646,17 @@ function TreeChatRootComposer(props: {
   readonly variant?: "floating" | "empty";
   readonly threadRef: ScopedThreadRef;
   readonly visible: boolean;
-  readonly initialDraft: string;
-  readonly onDraftChange: (draft: string) => void;
   readonly onClose: () => void;
   readonly onSubmit: (
     text: string,
     voice?: TreeChatVoiceAttachment | undefined,
   ) => Promise<boolean>;
 }) {
-  const {
-    variant = "floating",
-    threadRef,
-    visible,
-    initialDraft,
-    onDraftChange,
-    onClose,
-    onSubmit,
-  } = props;
+  const { variant = "floating", threadRef, visible, onClose, onSubmit } = props;
+  const scopeKey = scopedThreadKey(threadRef);
+  const draft = useTreeChatRootDraft(scopeKey);
   const isEmptyVariant = variant === "empty";
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const [draft, setDraft] = useState(initialDraft);
   const [submitting, setSubmitting] = useState(false);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses root composer textarea with preventScroll when opened
@@ -710,8 +672,7 @@ function TreeChatRootComposer(props: {
     const succeeded = await onSubmit(trimmed, voice);
     setSubmitting(false);
     if (succeeded) {
-      setDraft("");
-      onDraftChange("");
+      updateTreeChatViewRootDraft(scopeKey, "");
       onClose();
     }
     return succeeded;
@@ -741,13 +702,11 @@ function TreeChatRootComposer(props: {
         submitting={submitting}
         voice={{
           threadRef,
-          ownerKey: `tree-chat-root-${variant}:${threadRef.threadId}`,
+          target: { kind: "root" },
+          visible,
           onSubmitVoice: handleSubmit,
         }}
-        onDraftChange={(nextValue) => {
-          setDraft(nextValue);
-          onDraftChange(nextValue);
-        }}
+        onDraftChange={(nextValue) => updateTreeChatViewRootDraft(scopeKey, nextValue)}
         onClose={onClose}
         onSubmitText={() => handleSubmit()}
       />
@@ -772,9 +731,11 @@ export function TreeChatPanel(props: {
   const cwd = threadShell?.worktreePath ?? threadProject?.workspaceRoot ?? undefined;
   const resolvedTheme = useRenderedAppearance();
 
-  const threadScopeKey = `${threadRef.environmentId}:${threadRef.threadId}`;
+  const threadScopeKey = scopedThreadKey(threadRef);
   const [activeScopeKey, setActiveScopeKey] = useState(threadScopeKey);
   const initialView = readTreeChatViewState(threadScopeKey);
+  const composerByNodeId = useTreeChatComposerMap(threadScopeKey);
+  const rootComposerOpen = useTreeChatRootComposerOpen(threadScopeKey);
 
   const [viewportEl, setViewportEl] = useState<HTMLDivElement | null>(null);
   const [zoomCanvasEl, setZoomCanvasEl] = useState<HTMLCanvasElement | null>(null);
@@ -815,13 +776,6 @@ export function TreeChatPanel(props: {
   const [animateCamera, setAnimateCamera] = useState(false);
   const [heightsById, setHeightsById] = useState<Readonly<Record<string, number>>>({});
   const [focusedNodeId, setFocusedNodeId] = useState<TreeNodeId | null>(initialView.focusedNodeId);
-  const [composerByNodeId, setComposerByNodeId] = useState<
-    Readonly<Record<string, TreeCardComposerMode>>
-  >(initialView.composerByNodeId);
-  const [draftByNodeId, setDraftByNodeId] = useState<Readonly<Record<string, string>>>(
-    initialView.draftByNodeId,
-  );
-  const [rootComposerOpen, setRootComposerOpen] = useState(initialView.rootComposerOpen);
   const [hideResolved, setHideResolved] = useState(initialView.hideResolved);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [pendingUserFocusId, setPendingUserFocusId] = useState<TreeNodeId | null>(null);
@@ -852,9 +806,6 @@ export function TreeChatPanel(props: {
     setAnimateCamera(false);
     setHeightsById({});
     setFocusedNodeId(nextView.focusedNodeId);
-    setComposerByNodeId(nextView.composerByNodeId);
-    setDraftByNodeId(nextView.draftByNodeId);
-    setRootComposerOpen(nextView.rootComposerOpen);
     setHideResolved(nextView.hideResolved);
     setErrorMessage(null);
     setPendingUserFocusId(null);
@@ -941,7 +892,7 @@ export function TreeChatPanel(props: {
       captureCardAnchor(focusedNodeId);
     }
     setFocusedNodeId(null);
-    setComposerByNodeId({});
+    patchTreeChatViewState(threadScopeKey, { composerByNodeId: {} });
     setPendingReveal(null);
   };
 
@@ -951,10 +902,10 @@ export function TreeChatPanel(props: {
       setFocusedNodeId(null);
     }
     if (Object.keys(composerByNodeId).length > 0) {
-      setComposerByNodeId({});
+      patchTreeChatViewState(threadScopeKey, { composerByNodeId: {} });
     }
     if (rootComposerOpen) {
-      setRootComposerOpen(false);
+      patchTreeChatViewState(threadScopeKey, { rootComposerOpen: false });
     }
     if (pendingReveal !== null) {
       setPendingReveal(null);
@@ -1008,33 +959,22 @@ export function TreeChatPanel(props: {
       captureCardAnchor(nodeId);
     }
     setFocusedNodeId(nodeId);
-    setComposerByNodeId((prev) => ({ ...prev, [nodeId]: mode }));
     setPendingReveal({ nodeId, kind: "composer" });
-    if (mode.kind === "edit") {
-      updateTreeChatViewDraft(threadScopeKey, nodeId, targetNode.text);
-      setDraftByNodeId((prev) => ({ ...prev, [nodeId]: targetNode.text }));
-    } else if (composerByNodeId[nodeId]?.kind === "edit") {
-      updateTreeChatViewDraft(threadScopeKey, nodeId, "");
-      setDraftByNodeId((prev) => ({ ...prev, [nodeId]: "" }));
-    }
+    const nextDraft =
+      mode.kind === "edit"
+        ? targetNode.text
+        : composerByNodeId[nodeId]?.kind === "edit"
+          ? ""
+          : undefined;
+    openTreeChatComposer(threadScopeKey, nodeId, mode, nextDraft);
   };
 
   const handleClearQuote = (nodeId: TreeNodeId) => {
-    setComposerByNodeId((prev) => {
-      const existing = prev[nodeId];
-      if (existing?.kind !== "reply" || existing.quote === null) return prev;
-      return { ...prev, [nodeId]: { kind: "reply", quote: null } };
-    });
-  };
-
-  const handleDraftChange = (nodeId: TreeNodeId, nextDraft: string) => {
-    updateTreeChatViewDraft(threadScopeKey, nodeId, nextDraft);
+    clearTreeChatComposerQuote(threadScopeKey, nodeId);
   };
 
   const handleCloseComposer = (nodeId: TreeNodeId) => {
-    updateTreeChatViewDraft(threadScopeKey, nodeId, "");
-    setComposerByNodeId((prev) => omitRecordKey(prev, nodeId));
-    setDraftByNodeId((prev) => omitRecordKey(prev, nodeId));
+    closeTreeChatComposer(threadScopeKey, nodeId);
   };
 
   const handleSubmitNode = async (input: {
@@ -1046,16 +986,7 @@ export function TreeChatPanel(props: {
     const submitScopeKey = threadScopeKey;
     const interactionVersionAtSubmit = cameraInteractionVersionRef.current;
     setErrorMessage(null);
-    const clientRequestId = randomUUID();
-    const clampedQuote = input.quote === null ? null : clampTreeChatQuote(input.quote);
-    const outcome = await postTreeChatUserNode(threadRef.environmentId, {
-      threadId: threadRef.threadId,
-      parentIds: [...input.parentIds],
-      text: input.text,
-      ...(clampedQuote === null || clampedQuote.length === 0 ? {} : { quote: clampedQuote }),
-      ...(input.voice === undefined ? {} : { voice: input.voice }),
-      clientRequestId,
-    });
+    const outcome = await submitTreeChatUserNode(threadRef, input);
     if (activeScopeRef.current !== submitScopeKey) {
       return outcome._tag === "Success";
     }
@@ -1259,7 +1190,6 @@ export function TreeChatPanel(props: {
   const stableHandleFocusNode = useStableCallback(handleFocusNode);
   const stableHandleOpenComposer = useStableCallback(handleOpenComposer);
   const stableHandleClearQuote = useStableCallback(handleClearQuote);
-  const stableHandleDraftChange = useStableCallback(handleDraftChange);
   const stableHandleCloseComposer = useStableCallback(handleCloseComposer);
   const stableHandleSubmitNode = useStableCallback(handleSubmitNode);
   const stableHandleSubmitEdit = useStableCallback(handleSubmitEdit);
@@ -1369,14 +1299,9 @@ export function TreeChatPanel(props: {
     viewportEl,
   ]);
 
-  // Persist per-thread camera, focus, open composers, and unsent drafts across tab/panel unmounts.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes per-thread UI state to in-memory store so tab switches preserve camera and unsent drafts
+  // Persist per-thread camera, focus, and filter state across tab/panel unmounts.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes per-thread camera and focus state to store so tab switches preserve view position
   useEffect(() => {
-    const stored = readTreeChatViewState(threadScopeKey);
-    const prunedDrafts =
-      snapshot !== null
-        ? pruneRecordKeys(stored.draftByNodeId, layout.nodeById)
-        : stored.draftByNodeId;
     const persistedCamera = isActiveCameraGesture(
       panRef.current,
       pinchRef.current,
@@ -1384,27 +1309,20 @@ export function TreeChatPanel(props: {
     )
       ? cameraRef.current
       : camera;
-    writeTreeChatViewState(threadScopeKey, {
+    patchTreeChatViewState(threadScopeKey, {
       camera: persistedCamera,
       framedCardWidth,
       focusedNodeId,
-      composerByNodeId,
-      draftByNodeId: prunedDrafts,
-      rootComposerOpen,
-      rootDraft: stored.rootDraft,
       hideResolved,
     });
-  }, [
-    threadScopeKey,
-    snapshot,
-    layout,
-    camera,
-    framedCardWidth,
-    focusedNodeId,
-    composerByNodeId,
-    rootComposerOpen,
-    hideResolved,
-  ]);
+  }, [threadScopeKey, camera, framedCardWidth, focusedNodeId, hideResolved]);
+
+  // Prune deleted cards from stored composers and drafts after snapshot updates.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops deleted node entries from the persistent view store after server snapshot updates
+  useEffect(() => {
+    if (snapshot === null) return;
+    pruneTreeChatViewNodes(threadScopeKey, layout.nodeById, visibleNodes.length === 0);
+  }, [threadScopeKey, snapshot, layout, visibleNodes.length]);
 
   // Observe viewport size changes (including 0x0 CSS-collapsed shell expansion).
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to viewport ResizeObserver so zero-width collapsed mounts center once expanded
@@ -1887,14 +1805,6 @@ export function TreeChatPanel(props: {
     if (pendingReveal !== null && !layout.nodeById.has(pendingReveal.nodeId)) {
       setPendingReveal(null);
     }
-    const nextComposers = pruneRecordKeys(composerByNodeId, layout.nodeById);
-    if (nextComposers !== composerByNodeId) {
-      setComposerByNodeId(nextComposers);
-    }
-    const nextDrafts = pruneRecordKeys(draftByNodeId, layout.nodeById);
-    if (nextDrafts !== draftByNodeId) {
-      setDraftByNodeId(nextDrafts);
-    }
     const nextHeights = pruneRecordKeys(heightsById, layout.nodeById);
     if (nextHeights !== heightsById) {
       setHeightsById(nextHeights);
@@ -1913,9 +1823,6 @@ export function TreeChatPanel(props: {
     if (visibleNodes.length === 0) {
       if (framedCardWidth !== null) {
         setFramedCardWidth(null);
-      }
-      if (rootComposerOpen) {
-        setRootComposerOpen(false);
       }
       if (contextMenuTarget !== null) {
         setContextMenuTarget(null);
@@ -2159,11 +2066,7 @@ export function TreeChatPanel(props: {
     ) {
       focusSinkRef.current?.focus({ preventScroll: true });
     }
-    setRootComposerOpen(false);
-  };
-
-  const handleRootDraftChange = (nextDraft: string) => {
-    updateTreeChatViewRootDraft(threadScopeKey, nextDraft);
+    patchTreeChatViewState(threadScopeKey, { rootComposerOpen: false });
   };
 
   const handleSubmitRootNode = (text: string, voice?: TreeChatVoiceAttachment) =>
@@ -2645,7 +2548,7 @@ export function TreeChatPanel(props: {
           // expansion and bottom icon bar.
           lastEmptyTapRef.current = { x: event.clientX, y: event.clientY, time: now };
           if (Object.keys(composerByNodeId).length > 0) {
-            setComposerByNodeId({});
+            patchTreeChatViewState(threadScopeKey, { composerByNodeId: {} });
           }
           closeRootComposerAndBlur();
         }
@@ -2702,7 +2605,7 @@ export function TreeChatPanel(props: {
     }
     if (Object.keys(composerByNodeId).length > 0) {
       event.preventDefault();
-      setComposerByNodeId({});
+      patchTreeChatViewState(threadScopeKey, { composerByNodeId: {} });
       return;
     }
     if (focusedNodeId !== null) {
@@ -2763,6 +2666,7 @@ export function TreeChatPanel(props: {
     >
       <TreeChatStageContent
         threadRef={threadRef}
+        panelVisible={visible}
         cwd={cwd}
         layout={layout}
         doneById={doneById}
@@ -2774,12 +2678,10 @@ export function TreeChatPanel(props: {
         persistentUnseenIds={persistentUnseenIds}
         pinnedUnreadIds={pinnedUnreadIds}
         composerByNodeId={composerByNodeId}
-        draftByNodeId={draftByNodeId}
         assistantAvatar={assistantAvatar}
         onFocus={stableHandleFocusNode}
         onOpenComposer={stableHandleOpenComposer}
         onClearQuote={stableHandleClearQuote}
-        onDraftChange={stableHandleDraftChange}
         onCloseComposer={stableHandleCloseComposer}
         onSubmitReply={stableHandleSubmitNode}
         onSubmitEdit={stableHandleSubmitEdit}
@@ -2858,8 +2760,6 @@ export function TreeChatPanel(props: {
             variant="empty"
             threadRef={threadRef}
             visible={visible && emptyTreeReady}
-            initialDraft={readTreeChatViewState(threadScopeKey).rootDraft}
-            onDraftChange={handleRootDraftChange}
             onClose={closeRootComposerAndBlur}
             onSubmit={handleSubmitRootNode}
           />
@@ -3049,7 +2949,7 @@ export function TreeChatPanel(props: {
                   if (rootComposerOpen) {
                     closeRootComposerAndBlur();
                   } else {
-                    setRootComposerOpen(true);
+                    patchTreeChatViewState(threadScopeKey, { rootComposerOpen: true });
                   }
                 }}
               >
@@ -3060,10 +2960,9 @@ export function TreeChatPanel(props: {
 
           {rootComposerOpen ? (
             <TreeChatRootComposer
+              key={threadScopeKey}
               threadRef={threadRef}
               visible={visible}
-              initialDraft={readTreeChatViewState(threadScopeKey).rootDraft}
-              onDraftChange={handleRootDraftChange}
               onClose={closeRootComposerAndBlur}
               onSubmit={handleSubmitRootNode}
             />
