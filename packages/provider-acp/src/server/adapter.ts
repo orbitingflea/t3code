@@ -2163,6 +2163,7 @@ interface PendingPromptSteer {
   readonly dispatched: Deferred.Deferred<void, never>;
   /** Dispatch signal for the current attempt; cleared when an attempt errors. */
   attemptDispatched: Deferred.Deferred<void, never> | null;
+  readonly atPromptStart: boolean;
   pendingEmitted: boolean;
   released: boolean;
 }
@@ -4881,9 +4882,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const inFlight =
               steer.attemptDispatched !== null && (yield* Deferred.isDone(steer.attemptDispatched));
             if (settledStatus === "completed" && inFlight) {
-              if (steer.pendingEmitted) {
-                yield* emitSteerStatus(context, steer.messageId, "completed");
-              }
+              yield* emitPendingSteer(context, steer);
+              yield* emitSteerStatus(context, steer.messageId, "completed");
               continue;
             }
             // Interrupted, failed, cancelled, or unaccepted: leave pending so orchestration
@@ -4913,7 +4913,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           for (const steer of ready) {
             yield* emitPendingSteer(context, steer);
             steer.released = true;
-            yield* emitSteerStatus(context, steer.messageId, "completed", true);
+            yield* emitSteerStatus(context, steer.messageId, "completed", steer.atPromptStart);
           }
         });
 
@@ -14109,15 +14109,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       // Close and mark the finished prior reply before the steer prompt launches
                       // so an immediate steer chunk cannot merge into the previous segment.
                       yield* finalizePreSteerReply(context, existingReply);
-                    } else if (decision === "defer") {
-                      pendingSteer = {
-                        messageId: turnInput.message.messageId,
-                        dispatched,
-                        attemptDispatched: null,
-                        pendingEmitted: false,
-                        released: false,
-                      };
-                      context.pendingPromptSteers.push(pendingSteer);
+                    }
+                    pendingSteer = {
+                      messageId: turnInput.message.messageId,
+                      dispatched,
+                      attemptDispatched: null,
+                      atPromptStart: decision === "defer",
+                      pendingEmitted: false,
+                      released: false,
+                    };
+                    context.pendingPromptSteers.push(pendingSteer);
+                    if (decision !== "defer") {
+                      context.completedPreSteerStep = { reply: null };
                     }
                   }
                   if (previousPromptSettled) {
@@ -14242,12 +14245,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                                       }
                                       yield* emitPendingSteer(context, trackedSteer);
                                     }
-                                  } else if (yield* Deferred.isDone(dispatched)) {
-                                    yield* emitSteerStatus(
-                                      context,
-                                      turnInput.message.messageId,
-                                      "pending",
-                                    );
                                   }
                                 }),
                               )
@@ -14653,6 +14650,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   });
                 }),
               }
+            : {}),
+          ...(steersWithPrompt && flavor.promptSteerBoundary !== undefined
+            ? { reportsSteerAcceptance: true }
             : {}),
           steerTurn: Effect.fn("AcpAdapter.steerTurn")(
             function* (turnInput) {

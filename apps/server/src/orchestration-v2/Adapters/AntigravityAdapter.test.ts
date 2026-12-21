@@ -2433,6 +2433,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     it.effect("keeps the answer to a steer final when the wakeup runs a tool before replying", () =>
       Effect.gen(function* () {
         const agy = yield* openSteerHarness();
+        assert.strictEqual(agy.harness.session.reportsSteerAcceptance, true);
         const turn = yield* agy.thread.startTurn("prompt 1");
         yield* agy.send(u.msg("I'll report when the job finishes."));
         yield* agy.send(AGY_USAGE);
@@ -2449,6 +2450,14 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         yield* agy.send(AGY_USAGE);
         const secondSteerId = MessageId.make("steer-2");
         yield* turn.steer("And which port does it use?", { messageId: secondSteerId });
+        yield* agy.harness.awaitEventOf(
+          "steer.updated",
+          (e) => e.messageId === secondSteerId && e.status === "pending",
+        );
+        assert.deepStrictEqual(
+          steerEvents(agy.harness.events()).filter(([id]) => id === secondSteerId),
+          [[secondSteerId, "pending", false]],
+        );
         const secondSteerAnswer = "It listens on port 8080.";
         yield* agy.send(u.msg(secondSteerAnswer));
         yield* agy.send(AGY_USAGE);
@@ -2473,7 +2482,41 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         assert.include(finals, secondSteerAnswer);
         assert.deepStrictEqual(
           steerEvents(agy.harness.events()).filter(([id]) => id === secondSteerId),
-          [],
+          [
+            [secondSteerId, "pending", false],
+            [secondSteerId, "completed", false],
+          ],
+        );
+      }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect("leaves a post-reply steer pending on Stop before the model emits a response", () =>
+      Effect.gen(function* () {
+        const agy = yield* openSteerHarness();
+        const steerId = MessageId.make("message-antigravity-post-reply-stop-steer");
+        const turn = yield* agy.thread.startTurn("prompt 1");
+        yield* agy.send(u.msg("First answer."));
+        yield* agy.send(AGY_USAGE);
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+
+        yield* turn.steer("Background command finished", { messageId: steerId });
+        yield* agy.harness.awaitEventOf(
+          "steer.updated",
+          (e) => e.messageId === steerId && e.status === "pending",
+        );
+        const stopFiber = yield* turn
+          .interrupt({ requestRuntimeRestart: true })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* agy.releaseSteer;
+        yield* Fiber.join(stopFiber);
+        yield* turn.awaitTerminal();
+
+        assert.deepStrictEqual(
+          steerEvents(agy.harness.events()).filter(([id]) => id === steerId),
+          [[steerId, "pending", false]],
         );
       }).pipe(Effect.provide(layerSession)),
     );
