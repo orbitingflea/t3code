@@ -3,7 +3,9 @@ import { assert, it } from "@effect/vitest";
 import {
   EnvironmentId,
   MessageId,
+  NodeId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   RunId,
   ThreadId,
@@ -120,6 +122,32 @@ it("unwraps nested proxy tool calls, preserves delegation briefs and heredocs, a
     formatTraceTurnItemText(fileChange, () => null),
     "src/app.ts (+5 -2)",
   );
+  const fileChangeActivityMeta = sessionViewItemMetadata(fileChange, undefined, "activity");
+  assert.deepStrictEqual(fileChangeActivityMeta.args, {
+    fileName: "src/app.ts",
+    additions: 5,
+    deletions: 2,
+  });
+  assert.strictEqual(fileChangeActivityMeta.output, undefined);
+
+  const subagentItem: OrchestrationV2TurnItem = {
+    ...baseTurnItem(threadId, runId, 35, "item:sub-1"),
+    type: "subagent",
+    subagentId: NodeId.make("sub-1"),
+    origin: "app_owned",
+    driver: ProviderDriverKind.make("codex"),
+    childThreadId: ThreadId.make("thread:child-1"),
+    providerInstanceId: instanceId,
+    prompt: "Check build",
+    result: "all green",
+  };
+  const subagentActivityMeta = sessionViewItemMetadata(subagentItem, undefined, "activity");
+  assert.deepStrictEqual(subagentActivityMeta.args, {
+    prompt: "Check build",
+    childThreadId: ThreadId.make("thread:child-1"),
+    providerInstanceId: instanceId,
+  });
+  assert.strictEqual(subagentActivityMeta.output, undefined);
 
   const searchItem: OrchestrationV2TurnItem = {
     ...baseTurnItem(threadId, runId, 4, "item:fs-1"),

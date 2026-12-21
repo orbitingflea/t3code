@@ -398,12 +398,8 @@ export function sessionViewItemMetadata(
         proxyName: unwrapped.proxyName,
         callId,
         isError,
-        ...(view === "trace"
-          ? {
-              args: compactValue(unwrapped.args, null),
-              output: isError ? errorText : null,
-            }
-          : {}),
+        args: view === "trace" ? compactValue(unwrapped.args, null) : unwrapped.args,
+        ...(view === "trace" ? { output: isError ? errorText : null } : {}),
       };
     }
     case "command_execution":
@@ -413,12 +409,8 @@ export function sessionViewItemMetadata(
         proxyName: null,
         callId,
         isError,
-        ...(view === "trace"
-          ? {
-              args: { command: withoutWebhookUrlToken(item.input) },
-              output: isError ? errorText : null,
-            }
-          : {}),
+        args: { command: withoutWebhookUrlToken(item.input) },
+        ...(view === "trace" ? { output: isError ? errorText : null } : {}),
       };
     case "file_change":
       return {
@@ -427,17 +419,13 @@ export function sessionViewItemMetadata(
         proxyName: null,
         callId,
         isError,
-        ...(view === "trace"
-          ? {
-              args: {
-                fileName: item.fileName,
-                ...(item.additions === undefined ? {} : { additions: item.additions }),
-                ...(item.deletions === undefined ? {} : { deletions: item.deletions }),
-                ...(item.changes === undefined ? {} : { changes: item.changes }),
-              },
-              output: isError ? errorText : null,
-            }
-          : {}),
+        args: {
+          fileName: item.fileName,
+          ...(item.additions === undefined ? {} : { additions: item.additions }),
+          ...(item.deletions === undefined ? {} : { deletions: item.deletions }),
+          ...(item.changes === undefined ? {} : { changes: item.changes }),
+        },
+        ...(view === "trace" ? { output: isError ? errorText : null } : {}),
       };
     case "file_search":
       return {
@@ -446,12 +434,8 @@ export function sessionViewItemMetadata(
         proxyName: null,
         callId,
         isError,
-        ...(view === "trace"
-          ? {
-              args: { pattern: item.pattern ?? null },
-              output: isError ? errorText : null,
-            }
-          : {}),
+        args: { pattern: item.pattern ?? null },
+        ...(view === "trace" ? { output: isError ? errorText : null } : {}),
       };
     case "web_search":
       return {
@@ -460,12 +444,8 @@ export function sessionViewItemMetadata(
         proxyName: null,
         callId,
         isError,
-        ...(view === "trace"
-          ? {
-              args: { patterns: item.patterns ?? [] },
-              output: isError ? errorText : null,
-            }
-          : {}),
+        args: { patterns: item.patterns ?? [] },
+        ...(view === "trace" ? { output: isError ? errorText : null } : {}),
       };
     case "subagent":
       return {
@@ -474,16 +454,12 @@ export function sessionViewItemMetadata(
         proxyName: null,
         callId,
         isError,
-        ...(view === "trace"
-          ? {
-              args: {
-                prompt: withoutWebhookUrlToken(item.prompt),
-                ...(item.childThreadId === null ? {} : { childThreadId: item.childThreadId }),
-                providerInstanceId: item.providerInstanceId,
-              },
-              output: isError ? errorText : null,
-            }
-          : {}),
+        args: {
+          prompt: withoutWebhookUrlToken(item.prompt),
+          ...(item.childThreadId === null ? {} : { childThreadId: item.childThreadId }),
+          providerInstanceId: item.providerInstanceId,
+        },
+        ...(view === "trace" ? { output: isError ? errorText : null } : {}),
       };
     case "error":
       return { kind, isError: true };
