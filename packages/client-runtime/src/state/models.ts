@@ -3,22 +3,23 @@ import {
   backgroundWorkNeedsUserAction,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { isThreadPullRequestDismissed, threadPullRequestsOf } from "../threadPullRequests.ts";
-import type {
-  ThreadLinkedPullRequest,
-  EnvironmentId,
-  MessageId,
-  OrchestrationProjectShell,
-  OrchestrationV2ProviderGoal,
-  OrchestrationV2RunStatus,
-  OrchestrationV2ProviderFailureClass,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2ThreadShell,
-  PlanId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
+import {
+  isOrchestrationV2TerminalRunStatus,
+  type ThreadLinkedPullRequest,
+  type EnvironmentId,
+  type MessageId,
+  type OrchestrationProjectShell,
+  type OrchestrationV2ProviderGoal,
+  type OrchestrationV2RunStatus,
+  type OrchestrationV2ProviderFailureClass,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShell,
+  type PlanId,
+  type ProjectId,
+  type ProviderDriverKind,
+  type ProviderInstanceId,
+  type RunId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { mSource, msg, type Msg } from "gt-i18n";
@@ -276,16 +277,6 @@ function nullableIso(value: DateTime.Utc | null): string | null {
   return value === null ? null : iso(value);
 }
 
-function terminalRunStatus(status: OrchestrationV2RunStatus): boolean {
-  return (
-    status === "completed" ||
-    status === "interrupted" ||
-    status === "failed" ||
-    status === "cancelled" ||
-    status === "rolled_back"
-  );
-}
-
 /** Whether a delegated child's thread is at work now, read the way its own row reads. */
 export function delegatedChildIsWorking(thread: OrchestrationV2ThreadShell): boolean {
   return threadRuntimeIsActive(shellRuntime(thread)) && thread.blockedOnThreadWait !== true;
@@ -346,7 +337,7 @@ export function presentThreadShell(
           startedAt: nullableIso(thread.latestRunStartedAt ?? null),
           completedAt:
             thread.latestRunCompletedAt === undefined
-              ? thread.status === "idle" || terminalRunStatus(thread.status)
+              ? thread.status === "idle" || isOrchestrationV2TerminalRunStatus(thread.status)
                 ? updatedAt
                 : null
               : nullableIso(thread.latestRunCompletedAt),

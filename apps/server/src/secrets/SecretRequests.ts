@@ -4,6 +4,7 @@
 // A secret the user pasted in chat goes straight to such a file, with no card.
 import {
   CommandId,
+  isOrchestrationV2TerminalRunStatus,
   SecretRef,
   SecretRequestError,
   type OrchestrationV2TurnItem,
@@ -177,7 +178,7 @@ const make = Effect.gen(function* () {
       return yield* new SecretRequestError({ reason: "already_answered" });
     }
     const run = records.runs.find((candidate) => candidate.id === item.runId);
-    if (run === undefined || ThreadManagementService.isTerminalRunStatus(run.status)) {
+    if (run === undefined || isOrchestrationV2TerminalRunStatus(run.status)) {
       return yield* new SecretRequestError({ reason: "agent_stopped" });
     }
     // Overwrite before recording under answerLock so retries replace stale values from failed attempts.

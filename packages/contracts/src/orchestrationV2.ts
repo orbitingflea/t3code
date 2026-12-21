@@ -871,6 +871,27 @@ export const ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES = [
   "waiting",
 ] as const satisfies ReadonlyArray<OrchestrationV2RunStatus>;
 
+export const ORCHESTRATION_V2_TERMINAL_RUN_STATUSES = [
+  "completed",
+  "interrupted",
+  "failed",
+  "cancelled",
+  "rolled_back",
+] as const satisfies ReadonlyArray<OrchestrationV2RunStatus>;
+
+export type OrchestrationV2TerminalRunStatus =
+  (typeof ORCHESTRATION_V2_TERMINAL_RUN_STATUSES)[number];
+
+const ORCHESTRATION_V2_TERMINAL_RUN_STATUS_SET: ReadonlySet<OrchestrationV2RunStatus> = new Set(
+  ORCHESTRATION_V2_TERMINAL_RUN_STATUSES,
+);
+
+export function isOrchestrationV2TerminalRunStatus(
+  status: OrchestrationV2RunStatus,
+): status is OrchestrationV2TerminalRunStatus {
+  return ORCHESTRATION_V2_TERMINAL_RUN_STATUS_SET.has(status);
+}
+
 export const OrchestrationV2DelegatedCompletionTaskDeliveryState = Schema.Literals([
   "pending",
   "claimed",
