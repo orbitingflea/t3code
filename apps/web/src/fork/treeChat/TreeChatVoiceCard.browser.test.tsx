@@ -525,14 +525,18 @@ it("keeps Tree Chat recordings alive across unmounts and tab switches, and posts
   expect(readTreeChatViewState(scopeKey).draftByNodeId[parentNodeId]).toBeUndefined();
   expect(page.getByText("This draft is no longer available.").query()).toBeNull();
 
-  // Root composer: hiding panel (visible=false) reveals indicator; off-screen stop posts root card.
+  // Root composer: hiding panel or closing composer reveals indicator; clicking pill reopens it.
   patchTreeChatViewState(scopeKey, { rootComposerOpen: true, rootDraft: "off-thread root note" });
   await screen.rerender(renderComposer({ kind: "root" }, "off-thread root note", true));
   await screen.getByRole("button", { name: "Record audio" }).click();
   await screen.rerender(renderComposer({ kind: "root" }, "off-thread root note", false));
   await expect.element(page.getByRole("button", { name: "Stop voice input" })).toBeVisible();
 
+  patchTreeChatViewState(scopeKey, { rootComposerOpen: false });
   await screen.rerender(<GlobalVoiceInputIndicator />);
+  await page.getByRole("button", { name: "Tree voice thread" }).click();
+  expect(readTreeChatViewState(scopeKey).rootComposerOpen).toBe(true);
+
   await page.getByRole("button", { name: "Stop voice input" }).click();
   await vi.waitFor(() => expect(postedInputs).toHaveLength(2));
   expect(postedInputs[1]).toMatchObject({

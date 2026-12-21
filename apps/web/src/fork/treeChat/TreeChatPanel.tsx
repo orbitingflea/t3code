@@ -648,6 +648,7 @@ function TreeChatRootComposer(props: {
   readonly visible: boolean;
   readonly onClose: () => void;
   readonly onSubmit: (
+    threadRef: ScopedThreadRef,
     text: string,
     voice?: TreeChatVoiceAttachment | undefined,
   ) => Promise<boolean>;
@@ -669,11 +670,13 @@ function TreeChatRootComposer(props: {
     const trimmed = draft.trim();
     if ((trimmed.length === 0 && voice === undefined) || submitting) return false;
     setSubmitting(true);
-    const succeeded = await onSubmit(trimmed, voice);
+    const succeeded = await onSubmit(threadRef, trimmed, voice);
     setSubmitting(false);
     if (succeeded) {
-      updateTreeChatViewRootDraft(scopeKey, "");
-      onClose();
+      patchTreeChatViewState(scopeKey, { rootComposerOpen: false, rootDraft: "" });
+      if (textareaRef.current?.isConnected) {
+        onClose();
+      }
     }
     return succeeded;
   };
@@ -978,15 +981,18 @@ export function TreeChatPanel(props: {
   };
 
   const handleSubmitNode = async (input: {
+    readonly threadRef: ScopedThreadRef;
     readonly parentIds: ReadonlyArray<TreeNodeId>;
     readonly text: string;
     readonly quote: string | null;
     readonly voice?: TreeChatVoiceAttachment | undefined;
   }): Promise<boolean> => {
-    const submitScopeKey = threadScopeKey;
+    const submitScopeKey = scopedThreadKey(input.threadRef);
     const interactionVersionAtSubmit = cameraInteractionVersionRef.current;
-    setErrorMessage(null);
-    const outcome = await submitTreeChatUserNode(threadRef, input);
+    if (activeScopeRef.current === submitScopeKey) {
+      setErrorMessage(null);
+    }
+    const outcome = await submitTreeChatUserNode(input.threadRef, input);
     if (activeScopeRef.current !== submitScopeKey) {
       return outcome._tag === "Success";
     }
@@ -2069,8 +2075,13 @@ export function TreeChatPanel(props: {
     patchTreeChatViewState(threadScopeKey, { rootComposerOpen: false });
   };
 
-  const handleSubmitRootNode = (text: string, voice?: TreeChatVoiceAttachment) =>
+  const handleSubmitRootNode = (
+    targetThreadRef: ScopedThreadRef,
+    text: string,
+    voice?: TreeChatVoiceAttachment,
+  ) =>
     stableHandleSubmitNode({
+      threadRef: targetThreadRef,
       parentIds: [],
       text,
       quote: null,

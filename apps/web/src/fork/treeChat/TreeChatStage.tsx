@@ -109,6 +109,7 @@ interface TreeChatStageContentProps {
   readonly onClearQuote: (nodeId: TreeNodeId) => void;
   readonly onCloseComposer: (nodeId: TreeNodeId) => void;
   readonly onSubmitReply: (input: {
+    readonly threadRef: ScopedThreadRef;
     readonly parentIds: ReadonlyArray<TreeNodeId>;
     readonly text: string;
     readonly quote: string | null;

@@ -47,7 +47,11 @@ import {
   type TreeChatNodeDoneState,
 } from "./treeChatDone";
 import { partitionTreeChatMarkdown } from "./treeChatRichBlocks";
-import { updateTreeChatViewDraft, useTreeChatNodeDraft } from "./treeChatViewStore";
+import {
+  closeTreeChatComposer,
+  updateTreeChatViewDraft,
+  useTreeChatNodeDraft,
+} from "./treeChatViewStore";
 
 // Landscape resting card geometry (~1.68:1 at 420px wide, between sqrt(2):1 and golden ratio).
 const TREE_CARD_COLLAPSED_MAX_HEIGHT = 224;
@@ -108,6 +112,7 @@ export interface TreeChatCardProps {
   readonly onClearQuote: (nodeId: TreeNodeId) => void;
   readonly onCloseComposer: (nodeId: TreeNodeId) => void;
   readonly onSubmitReply: (input: {
+    readonly threadRef: ScopedThreadRef;
     readonly parentIds: ReadonlyArray<TreeNodeId>;
     readonly text: string;
     readonly quote: string | null;
@@ -200,6 +205,7 @@ interface TreeChatInlineComposerProps {
   readonly onClearQuote: (nodeId: TreeNodeId) => void;
   readonly onCloseComposer: (nodeId: TreeNodeId) => void;
   readonly onSubmitReply: (input: {
+    readonly threadRef: ScopedThreadRef;
     readonly parentIds: ReadonlyArray<TreeNodeId>;
     readonly text: string;
     readonly quote: string | null;
@@ -265,6 +271,7 @@ function TreeChatInlineComposer(props: TreeChatInlineComposerProps) {
     }
     setSubmitting(true);
     const succeeded = await props.onSubmitReply({
+      threadRef,
       parentIds: [nodeId],
       text: trimmed,
       quote: composer.quote,
@@ -272,7 +279,10 @@ function TreeChatInlineComposer(props: TreeChatInlineComposerProps) {
     });
     setSubmitting(false);
     if (succeeded) {
-      closeComposerAndBlur();
+      closeTreeChatComposer(scopeKey, nodeId);
+      if (containerRef.current?.isConnected) {
+        closeComposerAndBlur();
+      }
     }
     return succeeded;
   };

@@ -376,6 +376,9 @@ function TreeChatVoiceComposerFields({
           return true;
         }),
       open: () => {
+        if (target.kind === "root") {
+          patchTreeChatViewState(scopeKey, { rootComposerOpen: true });
+        }
         useRightPanelStore.getState().open(threadRef, "tree-chat");
         void navigate({
           to: "/$environmentId/$threadId",
