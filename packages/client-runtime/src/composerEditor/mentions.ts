@@ -141,18 +141,14 @@ export function collectComposerPromptInlineTokens(
 ) {
   const inlineTokens = withPastedSecretFiles(
     text,
-<<<<<<< 77cf5b21f1044269c6d989341bb3f9a93654e6b0
     withWhiteboardComposerTokens(
       text,
-      collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
+      collectComposerInlineTokens(text, {
+        findMath: markdownMathRanges,
+        contextReferences: references,
+      }),
       markdownMathRanges,
     ),
-=======
-    collectComposerInlineTokens(text, {
-      findMath: markdownMathRanges,
-      contextReferences: references,
-    }),
->>>>>>> 2ce0dfc3ba5af72968752da5d9d6b70c230243c9
   );
   const models = collectModelTokens(text, inlineTokens, references);
   const tokens =

@@ -3042,27 +3042,18 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
               : joinPrompt(outcome.fiber),
           ),
         ),
-<<<<<<< 77cf5b21f1044269c6d989341bb3f9a93654e6b0
-    // A cancel that waits for its prompt holds the dispatch permit, so a next prompt cannot reach
-    // the agent ahead of it and take the cancel meant for the prompt before.
-    cancel:
-      options.cancelBehavior === "wait-for-prompt" || options.interruptPromptOnCancel === false
-        ? promptDispatchSemaphore.withPermit(cancel)
-        : cancel,
+    // Cancel holds the dispatch permit so a replacement prompt cannot reach the agent ahead of
+    // it and take the cancel meant for the prompt before.
+    cancel: promptDispatchSemaphore.withPermit(cancel),
     ...gracefulShutdown.makeGracefulShutdown({
       timeout: options.gracefulStdinEofExitTimeout,
       stoppingRef,
       terminationErrorRef,
-      activePromptRef,
+      inFlightPromptsRef,
       startStateRef,
       endOutgoingIfIdle: acp.endOutgoingIfIdle,
       child,
     }),
-=======
-    // Cancel holds the dispatch permit so a replacement prompt cannot reach the agent ahead of
-    // it and take the cancel meant for the prompt before.
-    cancel: promptDispatchSemaphore.withPermit(cancel),
->>>>>>> 2ce0dfc3ba5af72968752da5d9d6b70c230243c9
     ...(options.ownDetachedProcessGroup === true ? { terminateProcessGroup } : {}),
     containAfterClose: makeAcpRuntimeContainment({
       child,

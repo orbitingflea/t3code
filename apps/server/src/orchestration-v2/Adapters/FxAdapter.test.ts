@@ -92,6 +92,7 @@ const initialize = [
     agentCapabilities: {
       loadSession: true,
       promptCapabilities: { image: true, audio: false, embeddedContext: true },
+      sessionCapabilities: { close: {} },
     },
     agentInfo: { name: "fx", title: "fx", version: "0.0.13" },
     authMethods: [],
@@ -128,7 +129,11 @@ const openFxSession = Effect.fn("openFxSession")(function* (input: {
     AcpScript.transcript({
       provider: FX_DRIVER_KIND,
       scenario: input.scenario,
-      entries: input.frames,
+      entries: [
+        ...input.frames,
+        AcpScript.outbound("session/close", { sessionId: SESSION_ID }),
+        AcpScript.answer("session/close", {}),
+      ],
     }),
     FX_DRIVER_KIND,
   );

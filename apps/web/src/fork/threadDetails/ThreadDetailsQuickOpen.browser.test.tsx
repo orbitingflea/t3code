@@ -172,6 +172,7 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
           },
         ],
       ])) as never,
+    useServerConfigEnvironmentIds: () => new Set([EnvironmentId.make("env-1")]),
   };
 });
 
