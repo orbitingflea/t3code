@@ -1568,13 +1568,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         : { backgroundTasksEndWithProcess: initialRuntime.backgroundTasksEndWithProcess }),
       ...(initialRuntime.reportsSteerAcceptance === undefined
         ? {}
-        : {
-            get reportsSteerAcceptance() {
-              return (
-                currentRuntime?.reportsSteerAcceptance ?? initialRuntime.reportsSteerAcceptance
-              );
-            },
-          }),
+        : { reportsSteerAcceptance: initialRuntime.reportsSteerAcceptance }),
       events,
       hasPendingBackgroundWork: Effect.gen(function* () {
         if (activeTurn !== null && activeTurn.rolloverState !== "idle") return true;

@@ -2521,6 +2521,73 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
     );
 
+    it.effect(
+      "keeps a cancelled superseded post-reply steer pending when a later steer settles",
+      () =>
+        Effect.gen(function* () {
+          const cancelFirstSteer = yield* Deferred.make<void>();
+          const releaseSecondSteer = yield* Deferred.make<void>();
+          const agy = yield* openRunningCommand(
+            { WaitMsBeforeAsync: 500 },
+            {
+              agentVersion: "1.5.11",
+              holdsFirstPrompt: true,
+              initialToolCalls: [],
+              skipInitialReply: true,
+              skipInitialUsage: true,
+              onFollowUpPrompt: ({ attempt, send }) =>
+                Effect.gen(function* () {
+                  if (attempt === 1) {
+                    yield* Deferred.await(cancelFirstSteer);
+                    return { stopReason: "cancelled" as const };
+                  }
+                  yield* Deferred.await(releaseSecondSteer);
+                  yield* send(u.msg("Handled second steer."));
+                  yield* send(AGY_USAGE);
+                  return { stopReason: "end_turn" as const };
+                }),
+            },
+          );
+          const firstSteerId = MessageId.make("message-antigravity-cancelled-superseded-1");
+          const secondSteerId = MessageId.make("message-antigravity-cancelled-superseded-2");
+          const turn = yield* agy.thread.startTurn("prompt 1");
+          yield* agy.send(u.msg("First answer."));
+          yield* agy.send(AGY_USAGE);
+          yield* agy.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) => e.turnItem.type === "assistant_message",
+          );
+
+          yield* turn.steer("First background command", { messageId: firstSteerId });
+          yield* agy.harness.awaitEventOf(
+            "steer.updated",
+            (e) => e.messageId === firstSteerId && e.status === "pending",
+          );
+          yield* turn.steer("Second background command", { messageId: secondSteerId });
+          yield* agy.harness.awaitEventOf(
+            "steer.updated",
+            (e) => e.messageId === secondSteerId && e.status === "pending",
+          );
+
+          yield* Deferred.succeed(cancelFirstSteer, undefined);
+          yield* Queue.take(agy.promptCallbacks);
+          yield* Deferred.succeed(releaseSecondSteer, undefined);
+          yield* turn.awaitTerminal();
+
+          assert.deepStrictEqual(
+            steerEvents(agy.harness.events()).filter(([id]) => id === firstSteerId),
+            [[firstSteerId, "pending", false]],
+          );
+          assert.deepStrictEqual(
+            steerEvents(agy.harness.events()).filter(([id]) => id === secondSteerId),
+            [
+              [secondSteerId, "pending", false],
+              [secondSteerId, "completed", true],
+            ],
+          );
+        }).pipe(Effect.provide(layerSession)),
+    );
+
     it.effect("marks a steer read at the next model step when no assistant text preceded it", () =>
       Effect.gen(function* () {
         const agy = yield* openSteerHarness();

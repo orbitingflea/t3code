@@ -14179,6 +14179,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         ),
                       );
                   });
+                  const revertSupersededSteer =
+                    trackedSteer === undefined
+                      ? Effect.void
+                      : runRuntimeCallbackAtGeneration(
+                          generation,
+                          Effect.gen(function* () {
+                            if (context.finalized) return;
+                            const idx = context.pendingPromptSteers.indexOf(trackedSteer);
+                            if (idx !== -1) context.pendingPromptSteers.splice(idx, 1);
+                            if (yield* Deferred.isDone(trackedSteer.dispatched)) {
+                              if (trackedSteer.released) {
+                                trackedSteer.released = false;
+                                trackedSteer.pendingEmitted = false;
+                              }
+                              yield* emitPendingSteer(context, trackedSteer);
+                            }
+                          }),
+                        );
                   yield* followPrompt(
                     context,
                     (superseded) =>
@@ -14229,27 +14247,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                           ),
                         superseded,
                       ).pipe(
-                        Effect.tapError(() =>
-                          trackSteer && context.steerBoundary !== undefined && superseded()
-                            ? runRuntimeCallbackAtGeneration(
-                                generation,
-                                Effect.gen(function* () {
-                                  if (context.finalized) return;
-                                  if (trackedSteer !== undefined) {
-                                    const idx = context.pendingPromptSteers.indexOf(trackedSteer);
-                                    if (idx !== -1) context.pendingPromptSteers.splice(idx, 1);
-                                    if (yield* Deferred.isDone(trackedSteer.dispatched)) {
-                                      if (trackedSteer.released) {
-                                        trackedSteer.released = false;
-                                        trackedSteer.pendingEmitted = false;
-                                      }
-                                      yield* emitPendingSteer(context, trackedSteer);
-                                    }
-                                  }
-                                }),
-                              )
+                        Effect.tap((result) =>
+                          superseded() &&
+                          (result.stopReason === "cancelled" ||
+                            result.stopReason === "refusal" ||
+                            result.stopReason === "error")
+                            ? revertSupersededSteer
                             : Effect.void,
                         ),
+                        Effect.tapError(() => (superseded() ? revertSupersededSteer : Effect.void)),
                       ),
                     {
                       generation,
