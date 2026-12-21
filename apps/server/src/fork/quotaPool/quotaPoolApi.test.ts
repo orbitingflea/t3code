@@ -28,6 +28,8 @@ const SAMPLE_USAGE_PAYLOAD = {
       email: "alpha@example.test",
       org: "org_alpha",
       plan: "max_20x",
+      weight_5h: null,
+      weight_7d: 2.9,
       reset_credits: {
         available_count: 2,
         next_expires_at: NOW_S + 86_400,
@@ -248,6 +250,7 @@ describe("quotaPoolApi", () => {
       const claude = result.accounts[0]!;
       expect(claude.driver).toBe("claudeAgent");
       expect(claude.plan).toBe("Max 20x");
+      expect(claude.quotaWeights).toEqual({ sevenDay: 2.9 });
       expect(claude.workspaceId).toBe("org_alpha");
       expect(claude.usageLimits.windows.map((w) => [w.id, w.usedPercent])).toEqual([
         ["five_hour", 42],

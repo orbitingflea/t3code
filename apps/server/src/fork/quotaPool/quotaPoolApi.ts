@@ -81,6 +81,8 @@ const PoolAccountSchema = Schema.Struct({
   email: Schema.optional(Schema.NullOr(Schema.String)),
   org: Schema.optional(Schema.NullOr(Schema.String)),
   plan: Schema.optional(Schema.NullOr(Schema.String)),
+  weight_5h: Schema.optional(Schema.NullOr(Schema.Number)),
+  weight_7d: Schema.optional(Schema.NullOr(Schema.Number)),
   reset_credits: Schema.optional(Schema.NullOr(PoolResetCreditsSchema)),
   windows: Schema.optional(Schema.NullOr(PoolWindowsSchema)),
   families: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, PoolWindowsSchema))),
@@ -653,6 +655,10 @@ export const makeQuotaPoolApi = Effect.gen(function* () {
         ...(label ? { label } : {}),
         ...(email ? { email } : {}),
         ...(plan ? { plan } : {}),
+        quotaWeights: {
+          ...(raw.weight_5h ? { fiveHour: raw.weight_5h } : {}),
+          ...(raw.weight_7d ? { sevenDay: raw.weight_7d } : {}),
+        },
         ...(workspaceId ? { workspaceId } : {}),
         usageLimits,
       });

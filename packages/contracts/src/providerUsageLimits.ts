@@ -76,6 +76,12 @@ export const ProviderUsageLimitsUpdate = Schema.Struct({
 });
 export type ProviderUsageLimitsUpdate = typeof ProviderUsageLimitsUpdate.Type;
 
+const UsageLimitQuotaWeights = Schema.Struct({
+  fiveHour: Schema.optional(Schema.Number),
+  sevenDay: Schema.optional(Schema.Number),
+});
+export type UsageLimitQuotaWeights = typeof UsageLimitQuotaWeights.Type;
+
 export const UsageLimitSourceAccount = Schema.Struct({
   id: TrimmedNonEmptyString,
   driver: ProviderDriverKind,
@@ -85,6 +91,8 @@ export const UsageLimitSourceAccount = Schema.Struct({
   workspaceId: Schema.optional(TrimmedNonEmptyString),
   /** The models the hub routes to this account. */
   models: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  /** Quota size relative to the source's other accounts; an absent weight counts as 1. */
+  quotaWeights: Schema.optional(UsageLimitQuotaWeights),
   usageLimits: ServerProviderUsageLimits,
 });
 export type UsageLimitSourceAccount = typeof UsageLimitSourceAccount.Type;

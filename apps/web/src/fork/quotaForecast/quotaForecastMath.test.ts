@@ -122,11 +122,13 @@ describe("quotaForecastMath", () => {
       windowKind: "fiveHour",
       family: undefined,
       historyPoints: history,
+      historyWeights: new Map(),
       liveAccounts: [
         {
           id: "a1",
           label: "Claude One",
           plan: "Max 20x",
+          weight: 1,
           usedFraction: 0.6,
           resetsAtMs: NOW_MS + 2 * HOUR_MS,
         },
@@ -134,6 +136,7 @@ describe("quotaForecastMath", () => {
           id: "a2",
           label: "Claude Two",
           plan: "Max 20x",
+          weight: 1,
           usedFraction: 0.2,
           resetsAtMs: NOW_MS + 3.5 * HOUR_MS,
         },
@@ -203,11 +206,13 @@ describe("quotaForecastMath", () => {
       windowKind: "sevenDay",
       family: undefined,
       historyPoints: history,
+      historyWeights: new Map(),
       liveAccounts: [
         {
           id: "c1",
           label: "Codex Main",
           plan: "ChatGPT Pro 200 Subscription",
+          weight: 1,
           usedFraction: 0.75,
           resetsAtMs: NOW_MS + 5 * 24 * HOUR_MS,
         },
@@ -258,11 +263,13 @@ describe("quotaForecastMath", () => {
       windowKind: "fiveHour",
       family: "gemini",
       historyPoints: history,
+      historyWeights: new Map(),
       liveAccounts: [
         {
           id: "g1",
           label: "AGY One",
           plan: "AI Ultra",
+          weight: 1,
           usedFraction: 0.4,
           resetsAtMs: NOW_MS + 2 * HOUR_MS,
         },
@@ -276,6 +283,70 @@ describe("quotaForecastMath", () => {
     expect(gemini.forecastPoints[gemini.forecastPoints.length - 1]?.remainingPct).toBeCloseTo(
       100,
       1,
+    );
+  });
+
+  it("projects one weight-3 account like three identical accounts", () => {
+    const drained = (id: string, before: number, after: number, resetHours: number) => ({
+      id,
+      label: id,
+      plan: undefined,
+      before,
+      after,
+      resetsAtMs: NOW_MS + resetHours * HOUR_MS,
+    });
+    const small = drained("small", 0.8, 0.92, 34);
+    const big = (id: string) => drained(id, 0.5, 0.59, 94);
+    const forecast = (accounts: ReadonlyArray<ReturnType<typeof drained> & { weight: number }>) =>
+      buildForecastSeries({
+        nowMs: NOW_MS,
+        lookbackMs: 24 * HOUR_MS,
+        horizonMs: SEVEN_DAY_DURATION_MS,
+        windowDurationMs: SEVEN_DAY_DURATION_MS,
+        provider: "claude",
+        windowKind: "sevenDay",
+        family: undefined,
+        historyPoints: [
+          { hoursAgo: 5, reading: "before" as const },
+          { hoursAgo: 0, reading: "after" as const },
+        ].map(({ hoursAgo, reading }) => ({
+          ts: (NOW_MS - hoursAgo * HOUR_MS) / 1000,
+          accounts: accounts.map((account) => ({
+            id: account.id,
+            provider: "claude",
+            health: "healthy",
+            disabled: false,
+            windows: {
+              sevenDay: {
+                usedFraction: account[reading],
+                resetsAt: new Date(account.resetsAtMs).toISOString(),
+              },
+            },
+            families: {},
+          })),
+        })),
+        historyWeights: new Map(accounts.map(({ id, weight }) => [id, weight])),
+        liveAccounts: accounts.map((account) => ({ ...account, usedFraction: account.after })),
+      });
+
+    const weighted = forecast([
+      { ...small, weight: 1 },
+      { ...big("big"), weight: 3 },
+    ]);
+    const split = forecast(
+      [small, big("big-1"), big("big-2"), big("big-3")].map((account) => ({
+        ...account,
+        weight: 1,
+      })),
+    );
+
+    expect(weighted.currentRemainingPct).toBeCloseTo(32.75, 6);
+    expect(weighted.drainRatePctPerHour).toBeCloseTo(split.drainRatePctPerHour, 6);
+    expect(weighted.firstDepletionAtMs).toBeCloseTo(split.firstDepletionAtMs!, 0);
+    expect(weighted.nextRefill?.gainPct).toBeCloseTo(split.nextRefill!.gainPct, 6);
+    expect(weighted.historyPoints[0]?.remainingPct).toBeCloseTo(
+      split.historyPoints[0]!.remainingPct,
+      6,
     );
   });
 
