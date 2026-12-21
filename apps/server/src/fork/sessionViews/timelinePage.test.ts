@@ -5,6 +5,7 @@ import {
   EventId,
   MessageId,
   NodeId,
+  PlanId,
   ProjectId,
   ProviderInstanceId,
   RunId,
@@ -426,6 +427,135 @@ it.effect(
       assert.deepStrictEqual(
         subMessages.items.map((row) => row.sourceItemId),
         [TurnItemId.make("item:sub-opener")],
+      );
+    }).pipe(Effect.provide(makeProjectionLayer())),
+);
+
+it.effect(
+  "trace view omits todo_list items while preserving activity view and unified positions",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const tid = ThreadId.make("thread:sv-todo-omitted");
+      const run1 = RunId.make("run:sv-todo-1");
+
+      yield* store.apply({
+        id: nextEventId(),
+        type: "thread.created",
+        threadId: tid,
+        occurredAt: now,
+        payload: makeThreadPayload({ id: tid }),
+      });
+
+      const userMsgId = MessageId.make("msg:sv-todo-user");
+      yield* store.apply({
+        id: nextEventId(),
+        type: "message.updated",
+        threadId: tid,
+        runId: run1,
+        occurredAt: now,
+        payload: {
+          id: userMsgId,
+          threadId: tid,
+          runId: run1,
+          nodeId: null,
+          role: "user",
+          text: "Do the checklist",
+          attachments: [],
+          streaming: false,
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      yield* store.apply({
+        id: nextEventId(),
+        type: "turn-item.updated",
+        threadId: tid,
+        runId: run1,
+        occurredAt: now,
+        payload: {
+          ...baseTurnItem(tid, run1, 10, "item:todo-user"),
+          type: "user_message",
+          messageId: userMsgId,
+          inputIntent: "turn_start",
+          text: "Do the checklist",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+        },
+      });
+      yield* store.apply({
+        id: nextEventId(),
+        type: "turn-item.updated",
+        threadId: tid,
+        runId: run1,
+        occurredAt: now,
+        payload: {
+          ...baseTurnItem(tid, run1, 20, "item:todo-running"),
+          status: "running",
+          completedAt: null,
+          type: "todo_list",
+          planId: PlanId.make("plan:sv-todo-1"),
+          steps: [{ id: "step-1", text: "Pending step", status: "running" }],
+        },
+      });
+      const asstMsgId = MessageId.make("msg:sv-todo-asst");
+      yield* store.apply({
+        id: nextEventId(),
+        type: "message.updated",
+        threadId: tid,
+        runId: run1,
+        occurredAt: now,
+        payload: {
+          id: asstMsgId,
+          threadId: tid,
+          runId: run1,
+          nodeId: null,
+          role: "assistant",
+          text: "Done.",
+          attachments: [],
+          streaming: false,
+          createdBy: "agent",
+          creationSource: "provider",
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      yield* store.apply({
+        id: nextEventId(),
+        type: "turn-item.updated",
+        threadId: tid,
+        runId: run1,
+        occurredAt: now,
+        payload: {
+          ...baseTurnItem(tid, run1, 30, "item:todo-asst"),
+          type: "assistant_message",
+          messageId: asstMsgId,
+          text: "Done.",
+          streaming: false,
+        },
+      });
+
+      const tracePage = yield* store.getTimelinePage(tid, { view: "trace", limit: 20 });
+      assert.strictEqual(tracePage.totalItems, 3);
+      assert.deepStrictEqual(
+        tracePage.items.map((row) => [row.sourceItemId, row.position]),
+        [
+          [TurnItemId.make("item:todo-user"), 0],
+          [TurnItemId.make("item:todo-asst"), 2],
+        ],
+      );
+
+      const activityPage = yield* store.getTimelinePage(tid, { view: "activity", limit: 20 });
+      assert.deepStrictEqual(
+        activityPage.items.map((row) => [row.sourceItemId, row.position]),
+        [
+          [TurnItemId.make("item:todo-user"), 0],
+          [TurnItemId.make("item:todo-running"), 1],
+          [TurnItemId.make("item:todo-asst"), 2],
+        ],
       );
     }).pipe(Effect.provide(makeProjectionLayer())),
 );

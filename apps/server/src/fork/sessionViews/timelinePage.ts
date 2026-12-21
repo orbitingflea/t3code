@@ -38,7 +38,7 @@ export interface SessionTimelineIndexRow {
 
 const BATCH_MAX_SIZE = 128;
 const CLASSIC_MESSAGE_TYPES = new Set(["user_message", "assistant_message", "proposed_plan"]);
-const TRACE_OMITTED_TYPES = new Set(["reasoning", "checkpoint"]);
+const TRACE_OMITTED_TYPES = new Set(["reasoning", "checkpoint", "todo_list"]);
 
 const decodeTurnItem = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2TurnItemJson),
