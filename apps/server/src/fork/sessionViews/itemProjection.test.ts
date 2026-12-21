@@ -159,6 +159,15 @@ it("unwraps nested proxy tool calls, preserves delegation briefs and heredocs, a
     formatTraceTurnItemText(searchItem, () => null),
     "file_search(*.ts)",
   );
+  const webSearchWithToken: OrchestrationV2TurnItem = {
+    ...baseTurnItem(threadId, runId, 45, "item:ws-1"),
+    type: "web_search",
+    patterns: ["https://example.invalid/api/hooks/hook-1/secret-token"],
+    results: [],
+  };
+  assert.deepStrictEqual(sessionViewItemMetadata(webSearchWithToken, undefined, "activity").args, {
+    patterns: ["https://example.invalid/api/hooks/hook-1/[withheld]"],
+  });
 
   const agentMsg: OrchestrationV2TurnItem = {
     ...baseTurnItem(threadId, runId, 5, "item:agent-msg"),
