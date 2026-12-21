@@ -45,6 +45,10 @@ export interface QuotaPoolSourceTarget {
   readonly bearerKey: string;
 }
 
+const PoolWeightSchema = Schema.optional(
+  Schema.NullOr(Schema.Number.check(Schema.isGreaterThan(0))),
+);
+
 const PoolWindowSchema = Schema.Struct({
   used_fraction: Schema.Number,
   reset_at: Schema.optional(Schema.NullOr(Schema.Number)),
@@ -81,6 +85,8 @@ const PoolAccountSchema = Schema.Struct({
   email: Schema.optional(Schema.NullOr(Schema.String)),
   org: Schema.optional(Schema.NullOr(Schema.String)),
   plan: Schema.optional(Schema.NullOr(Schema.String)),
+  weight_5h: PoolWeightSchema,
+  weight_7d: PoolWeightSchema,
   reset_credits: Schema.optional(Schema.NullOr(PoolResetCreditsSchema)),
   windows: Schema.optional(Schema.NullOr(PoolWindowsSchema)),
   families: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, PoolWindowsSchema))),
@@ -653,6 +659,10 @@ export const makeQuotaPoolApi = Effect.gen(function* () {
         ...(label ? { label } : {}),
         ...(email ? { email } : {}),
         ...(plan ? { plan } : {}),
+        quotaWeights: {
+          ...(raw.weight_5h ? { fiveHour: raw.weight_5h } : {}),
+          ...(raw.weight_7d ? { sevenDay: raw.weight_7d } : {}),
+        },
         ...(workspaceId ? { workspaceId } : {}),
         usageLimits,
       });

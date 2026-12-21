@@ -12,6 +12,7 @@ import { environmentPresentations } from "../../state/presentation";
 import { QuotaForecastChart } from "./QuotaForecastChart";
 import {
   buildForecastSeries,
+  collectHistoryWeights,
   discoverAntigravityFamilies,
   extractLiveForecastAccounts,
   FIVE_HOUR_DURATION_MS,
@@ -111,6 +112,10 @@ export function QuotaForecastTab({
     nowMs,
   );
   const mergedHistory = mergeHistoryPoints(historySources);
+  const liveSources =
+    queryEnvId === null
+      ? []
+      : (presentations.get(queryEnvId)?.serverConfig?.usageLimitSources ?? []);
   const series = buildForecastSeries({
     nowMs,
     lookbackMs: activeHorizon.lookbackMs,
@@ -118,6 +123,7 @@ export function QuotaForecastTab({
     windowDurationMs,
     liveAccounts,
     historyPoints: mergedHistory,
+    historyWeights: collectHistoryWeights(liveSources, windowKind),
     provider,
     windowKind,
     family: activeFamily,

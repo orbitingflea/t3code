@@ -13,6 +13,7 @@ import {
   type ServerProvider,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
+  type UsageLimitQuotaWeights,
   type UsageLimitSourceAccount,
   type UsageLimitSourceSnapshot,
   type UsageLimitSourceSnapshots,
@@ -388,6 +389,7 @@ export interface LimitAccount {
   readonly displayName: string | null;
   readonly email: string | undefined;
   readonly plan: string | undefined;
+  readonly quotaWeights?: UsageLimitQuotaWeights | undefined;
   readonly accentColor: string | undefined;
   readonly environments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
@@ -491,6 +493,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       displayName: hubEmail && isDriverName(displayName) ? null : displayName,
       email: previous.email ?? next.email,
       plan: planSources.get(key)?.plan ?? previous.plan ?? next.plan,
+      quotaWeights: previous.quotaWeights ?? next.quotaWeights,
       accentColor: previous.accentColor ?? next.accentColor,
       environments,
       sourceLabel: environments.length > 0 ? null : (previous.sourceLabel ?? next.sourceLabel),
@@ -545,6 +548,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
           displayName: account.email ? null : hubAccountName(account),
           email: account.email,
           plan: account.plan,
+          quotaWeights: account.quotaWeights,
           accentColor: undefined,
           environments: [],
           sourceLabel,

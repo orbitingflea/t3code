@@ -6,6 +6,7 @@ import {
   type QuotaForecastWindows,
   type ServerProvider,
   type ServerProviderUsageWindow,
+  type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
 import {
   antigravityWindowGroup,
@@ -89,6 +90,7 @@ export interface LiveForecastAccount {
   readonly id: string;
   readonly label: string;
   readonly plan: string | undefined;
+  readonly weight: number;
   readonly usedFraction: number;
   readonly resetsAtMs: number | null;
 }
@@ -223,6 +225,7 @@ export function extractLiveForecastAccounts(
       id: account.key,
       label: accountDisplayName(account),
       plan: account.plan,
+      weight: account.quotaWeights?.[windowKind] ?? 1,
       usedFraction,
       resetsAtMs: expired ? null : resetsAtMs,
     });
@@ -281,7 +284,7 @@ export function mergeHistoryPoints(
         byTs.set(bucketTs, accountsMap);
       }
       for (const acct of point.accounts) {
-        const key = `${source.sourceId}:${acct.provider}:${acct.id}`;
+        const key = `${source.sourceId}:${acct.id}`;
         accountsMap.set(key, { ...acct, id: key });
       }
     }
@@ -292,6 +295,21 @@ export function mergeHistoryPoints(
       ts,
       accounts: [...accountsMap.values()],
     }));
+}
+
+/** Weights by the account id that `mergeHistoryPoints` assigns. */
+export function collectHistoryWeights(
+  sources: UsageLimitSourceSnapshots,
+  windowKind: ForecastWindowKind,
+): ReadonlyMap<string, number> {
+  return new Map(
+    sources.flatMap((source) =>
+      source.accounts.map((account) => [
+        `${source.id}:${account.id}`,
+        account.quotaWeights?.[windowKind] ?? 1,
+      ]),
+    ),
+  );
 }
 
 function historyWindowForAccount(
@@ -322,12 +340,15 @@ function historyWindowForAccount(
   };
 }
 
+interface HistoryAccountReading {
+  readonly weight: number;
+  readonly usedFraction: number;
+  readonly resetsAtMs: number | null;
+}
+
 interface HistorySample {
   readonly tsMs: number;
-  readonly accounts: ReadonlyMap<
-    string,
-    { readonly usedFraction: number; readonly resetsAtMs: number | null }
-  >;
+  readonly accounts: ReadonlyMap<string, HistoryAccountReading>;
 }
 
 /**
@@ -336,8 +357,8 @@ interface HistorySample {
  */
 function computeDrainRatePctPerHour(samples: ReadonlyArray<HistorySample>): number {
   if (samples.length < 2) return 0;
-  let totalConsumedFraction = 0;
-  let totalAccountHours = 0;
+  let totalConsumed = 0;
+  let totalWeightHours = 0;
 
   for (let i = 1; i < samples.length; i += 1) {
     const prev = samples[i - 1]!;
@@ -345,11 +366,11 @@ function computeDrainRatePctPerHour(samples: ReadonlyArray<HistorySample>): numb
     const dtHours = (curr.tsMs - prev.tsMs) / HOUR_MS;
     if (dtHours <= 0 || dtHours > 6) continue;
 
-    let overlapCount = 0;
+    let overlapWeight = 0;
     for (const [id, currWin] of curr.accounts) {
       const prevWin = prev.accounts.get(id);
       if (!prevWin) continue;
-      overlapCount += 1;
+      overlapWeight += currWin.weight;
 
       const resetAdvanced =
         currWin.resetsAtMs !== null &&
@@ -358,25 +379,24 @@ function computeDrainRatePctPerHour(samples: ReadonlyArray<HistorySample>): numb
 
       if (resetAdvanced) {
         if (currWin.usedFraction > 0) {
-          totalConsumedFraction += currWin.usedFraction;
+          totalConsumed += currWin.weight * currWin.usedFraction;
         }
       } else if (currWin.usedFraction > prevWin.usedFraction) {
-        totalConsumedFraction += currWin.usedFraction - prevWin.usedFraction;
+        totalConsumed += currWin.weight * (currWin.usedFraction - prevWin.usedFraction);
       }
     }
 
-    if (overlapCount > 0) {
-      totalAccountHours += overlapCount * dtHours;
-    }
+    totalWeightHours += overlapWeight * dtHours;
   }
 
-  if (totalAccountHours <= 0) return 0;
-  return (totalConsumedFraction / totalAccountHours) * 100;
+  if (totalWeightHours <= 0) return 0;
+  return (totalConsumed / totalWeightHours) * 100;
 }
 
 interface SimAccount {
   readonly id: string;
   readonly label: string;
+  readonly weight: number;
   remaining: number;
   nextResetAtMs: number | null;
 }
@@ -391,7 +411,7 @@ function drainSimAccounts(
   for (let pass = 0; pass < accounts.length + 1 && leftover > 1e-9; pass += 1) {
     const active = accounts.filter((a) => a.remaining > 1e-9);
     if (active.length === 0) break;
-    const share = leftover / active.length;
+    const share = leftover / sumWeights(active);
     let drainedThisPass = 0;
     for (const acct of active) {
       const take = Math.min(acct.remaining, share);
@@ -401,7 +421,7 @@ function drainSimAccounts(
         }
         acct.remaining -= take;
         if (acct.remaining < 1e-9) acct.remaining = 0;
-        drainedThisPass += take;
+        drainedThisPass += acct.weight * take;
       }
     }
     leftover -= drainedThisPass;
@@ -409,11 +429,20 @@ function drainSimAccounts(
   }
 }
 
-function poolRemainingPct(accounts: ReadonlyArray<SimAccount>): number {
-  if (accounts.length === 0) return 0;
-  let total = 0;
-  for (const acct of accounts) total += acct.remaining;
-  return Math.max(0, Math.min(100, (total / accounts.length) * 100));
+function sumWeights(accounts: ReadonlyArray<{ readonly weight: number }>): number {
+  return accounts.reduce((sum, acct) => sum + acct.weight, 0);
+}
+
+function sumRemaining(
+  accounts: ReadonlyArray<{ readonly weight: number; readonly remaining: number }>,
+): number {
+  return accounts.reduce((sum, acct) => sum + acct.weight * acct.remaining, 0);
+}
+
+function poolRemainingPct(
+  accounts: ReadonlyArray<{ readonly weight: number; readonly remaining: number }>,
+): number {
+  return Math.max(0, Math.min(100, (sumRemaining(accounts) / sumWeights(accounts)) * 100));
 }
 
 export function buildForecastSeries(input: {
@@ -423,6 +452,7 @@ export function buildForecastSeries(input: {
   readonly windowDurationMs: number;
   readonly liveAccounts: ReadonlyArray<LiveForecastAccount>;
   readonly historyPoints: ReadonlyArray<QuotaForecastHistoryPoint>;
+  readonly historyWeights: ReadonlyMap<string, number>;
   readonly provider: QuotaForecastProvider;
   readonly windowKind: ForecastWindowKind;
   readonly family: string | undefined;
@@ -434,6 +464,7 @@ export function buildForecastSeries(input: {
     windowDurationMs,
     liveAccounts,
     historyPoints,
+    historyWeights,
     provider,
     windowKind,
     family,
@@ -446,10 +477,7 @@ export function buildForecastSeries(input: {
   for (const point of historyPoints) {
     const tsMs = point.ts * 1000;
     if (tsMs < startMs || tsMs > nowMs + 60_000) continue;
-    const map = new Map<
-      string,
-      { readonly usedFraction: number; readonly resetsAtMs: number | null }
-    >();
+    const map = new Map<string, HistoryAccountReading>();
     for (const acct of point.accounts) {
       if (acct.provider !== provider || acct.disabled) continue;
       if (acct.health === "error" || acct.health === "needs_login") continue;
@@ -457,6 +485,7 @@ export function buildForecastSeries(input: {
       if (!win) continue;
       const expired = win.resetsAtMs !== null && win.resetsAtMs <= tsMs;
       map.set(acct.id, {
+        weight: historyWeights.get(acct.id) ?? 1,
         usedFraction: expired ? 0 : win.usedFraction,
         resetsAtMs: expired ? null : win.resetsAtMs,
       });
@@ -466,18 +495,17 @@ export function buildForecastSeries(input: {
     }
   }
 
-  const historyTimeline: ForecastTimelinePoint[] = samples.map((sample) => {
-    let sumRemaining = 0;
-    for (const win of sample.accounts.values()) {
-      sumRemaining += 1 - win.usedFraction;
-    }
-    return {
-      tsMs: sample.tsMs,
-      remainingPct: (sumRemaining / sample.accounts.size) * 100,
-      accountCount: sample.accounts.size,
-      phase: "history",
-    };
-  });
+  const historyTimeline: ForecastTimelinePoint[] = samples.map((sample) => ({
+    tsMs: sample.tsMs,
+    remainingPct: poolRemainingPct(
+      [...sample.accounts.values()].map(({ weight, usedFraction }) => ({
+        weight,
+        remaining: 1 - usedFraction,
+      })),
+    ),
+    accountCount: sample.accounts.size,
+    phase: "history",
+  }));
 
   const drainRatePctPerHour = computeDrainRatePctPerHour(samples);
 
@@ -501,6 +529,7 @@ export function buildForecastSeries(input: {
   const sim: SimAccount[] = liveAccounts.map((acct) => ({
     id: acct.id,
     label: acct.label,
+    weight: acct.weight,
     remaining: clamp01(1 - acct.usedFraction),
     nextResetAtMs:
       acct.resetsAtMs !== null && acct.resetsAtMs > nowMs && acct.usedFraction > 0
@@ -509,8 +538,8 @@ export function buildForecastSeries(input: {
   }));
 
   const currentRemainingPct = poolRemainingPct(sim);
-  let equivalentAccounts = 0;
-  for (const acct of sim) equivalentAccounts += acct.remaining;
+  const equivalentAccounts = (currentRemainingPct / 100) * sim.length;
+  const totalWeight = sumWeights(sim);
 
   // Bridge recorded history cleanly into the current live reading at nowMs.
   const bridgedHistory: ForecastTimelinePoint[] =
@@ -535,7 +564,7 @@ export function buildForecastSeries(input: {
     },
   ];
 
-  const poolDrainPerMs = (drainRatePctPerHour / 100) * (sim.length / HOUR_MS);
+  const poolDrainPerMs = (drainRatePctPerHour / 100) * (totalWeight / HOUR_MS);
   let t = nowMs;
   let firstDepletionAtMs: number | null = currentRemainingPct <= 0.05 ? nowMs : null;
   let nextRefill: NextRefillInfo | null = null;
@@ -560,7 +589,7 @@ export function buildForecastSeries(input: {
       }
     }
 
-    const totalRem = sim.reduce((sum, acct) => sum + acct.remaining, 0);
+    const totalRem = sumRemaining(sim);
     const timeToEmptyMs =
       poolDrainPerMs > 0 && totalRem > 1e-9 ? totalRem / poolDrainPerMs : Number.POSITIVE_INFINITY;
     const emptyAt = t + timeToEmptyMs;
@@ -592,7 +621,7 @@ export function buildForecastSeries(input: {
       const events: ResetStepEvent[] = [];
       let runningBefore = pctBeforeReset;
       for (const acct of resetting) {
-        const gainPct = ((1 - acct.remaining) / sim.length) * 100;
+        const gainPct = ((acct.weight * (1 - acct.remaining)) / totalWeight) * 100;
         acct.remaining = 1;
         acct.nextResetAtMs = null;
         if (gainPct > 0.05) {

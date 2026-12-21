@@ -290,6 +290,7 @@ describe("pools", () => {
                     driver: claude,
                     email: "same@example.com",
                     plan: "Claude Subscription",
+                    quotaWeights: { sevenDay: 2.9 },
                     usageLimits: { checkedAt, windows: [{ ...window, usedPercent: 10 }] },
                   },
                 ],
@@ -304,6 +305,7 @@ describe("pools", () => {
     expect(accounts[0]).toMatchObject({
       key: "env-a:claude",
       displayName: "Work",
+      quotaWeights: { sevenDay: 2.9 },
       sourceLabel: null,
       redeem: { environmentId: "env-b", input: { instanceId: "claude" } },
       environments: [
