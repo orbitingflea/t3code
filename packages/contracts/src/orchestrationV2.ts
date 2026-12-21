@@ -882,12 +882,11 @@ export const ORCHESTRATION_V2_TERMINAL_RUN_STATUSES = [
 export type OrchestrationV2TerminalRunStatus =
   (typeof ORCHESTRATION_V2_TERMINAL_RUN_STATUSES)[number];
 
-const ORCHESTRATION_V2_TERMINAL_RUN_STATUS_SET: ReadonlySet<OrchestrationV2RunStatus> = new Set(
-  ORCHESTRATION_V2_TERMINAL_RUN_STATUSES,
-);
+const ORCHESTRATION_V2_TERMINAL_RUN_STATUS_SET: ReadonlySet<OrchestrationV2RunStatus | "idle"> =
+  new Set(ORCHESTRATION_V2_TERMINAL_RUN_STATUSES);
 
 export function isOrchestrationV2TerminalRunStatus(
-  status: OrchestrationV2RunStatus,
+  status: OrchestrationV2RunStatus | "idle",
 ): status is OrchestrationV2TerminalRunStatus {
   return ORCHESTRATION_V2_TERMINAL_RUN_STATUS_SET.has(status);
 }
