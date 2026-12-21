@@ -1,4 +1,4 @@
-import { ThreadId } from "@t3tools/contracts";
+import { ORCHESTRATION_V2_TERMINAL_RUN_STATUSES, ThreadId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -22,7 +22,7 @@ import {
 
 export const PROJECTION_RECOVERY_PREDICATES = {
   activeRunStatuses: ["preparing", "starting", "running", "waiting"] as const,
-  terminalRunStatuses: ["completed", "interrupted", "failed", "cancelled", "rolled_back"] as const,
+  terminalRunStatuses: ORCHESTRATION_V2_TERMINAL_RUN_STATUSES,
   unreadSteerRunStatuses: ["completed", "interrupted", "failed", "cancelled"] as const,
   unreadSteerInputIntents: ["steer", "promoted_queued_to_steer"] as const,
   activeBackgroundTurnItemTypes: ["command_execution", "dynamic_tool", "subagent"] as const,

@@ -16,6 +16,7 @@ import {
   isCompactionCommandMessage,
   isDelegatedAppThread,
   isListedThreadLineage,
+  isOrchestrationV2TerminalRunStatus,
   isOrchestrationV2WorkActive,
   MessageId,
   type OrchestrationV2ProjectedTurnItem,
@@ -34,6 +35,7 @@ import {
   type OrchestrationV2CreationSource,
   type OrchestrationV2LinkedSender,
   type OrchestrationV2Run,
+  type OrchestrationV2TerminalRunStatus,
   type OrchestrationV2ThreadShellSnapshot,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadTranscript,
@@ -180,11 +182,6 @@ function existingThreadIdsForCommand(
   }
 }
 
-export type ThreadManagementTerminalRunStatus = Extract<
-  OrchestrationV2Run["status"],
-  "completed" | "failed" | "cancelled" | "interrupted" | "rolled_back"
->;
-
 export interface ThreadManagementSendInput {
   readonly projectId: ProjectId;
   readonly commandId: CommandId;
@@ -266,7 +263,7 @@ export type ThreadManagementInterruptResult =
   | { readonly type: "no_active_run" }
   | {
       readonly type: "already_terminal";
-      readonly run: OrchestrationV2Run & { readonly status: ThreadManagementTerminalRunStatus };
+      readonly run: OrchestrationV2Run & { readonly status: OrchestrationV2TerminalRunStatus };
     };
 
 export class ThreadManagementThreadNotFoundError extends Schema.TaggedError<ThreadManagementThreadNotFoundError>()(
@@ -666,18 +663,6 @@ export const ACTIVE_RUN_STATUSES = [
 
 export function isActiveRun(run: OrchestrationV2Run): boolean {
   return (ACTIVE_RUN_STATUSES as ReadonlyArray<OrchestrationV2Run["status"]>).includes(run.status);
-}
-
-export function isTerminalRunStatus(
-  status: OrchestrationV2Run["status"],
-): status is ThreadManagementTerminalRunStatus {
-  return (
-    status === "completed" ||
-    status === "failed" ||
-    status === "cancelled" ||
-    status === "interrupted" ||
-    status === "rolled_back"
-  );
 }
 
 function latestRun(
@@ -1370,7 +1355,8 @@ const make = Effect.gen(function* () {
       targetRunId = current.id;
       const run = latestRestartContinuation(runs, current);
       const pending =
-        isTerminalRunStatus(run.status) && (yield* orchestrator.restartContinuationPending(run));
+        isOrchestrationV2TerminalRunStatus(run.status) &&
+        (yield* orchestrator.restartContinuationPending(run));
       if (pending) watchContinuation(run);
       const owesOutput =
         input.untilOutput === true &&
@@ -1380,7 +1366,7 @@ const make = Effect.gen(function* () {
       return {
         run,
         settled:
-          (isTerminalRunStatus(run.status) && !pending && !owesOutput) ||
+          (isOrchestrationV2TerminalRunStatus(run.status) && !pending && !owesOutput) ||
           (input.untilStarted === true && run.status !== "queued"),
       };
     });
@@ -1456,7 +1442,7 @@ const make = Effect.gen(function* () {
       // A thread rolled back past all its work, with nothing left running, has no answer to wait for.
       if (
         progress.resultRun === undefined &&
-        records.runs.every((run) => isTerminalRunStatus(run.status))
+        records.runs.every((run) => isOrchestrationV2TerminalRunStatus(run.status))
       ) {
         return { resultRun: latestRun(records), runs: records.runs };
       }
@@ -1482,7 +1468,7 @@ const make = Effect.gen(function* () {
       runs: ReadonlyArray<OrchestrationV2Run>,
     ) {
       const active = runs.filter(
-        (run) => !isTerminalRunStatus(run.status) && run.status !== "queued",
+        (run) => !isOrchestrationV2TerminalRunStatus(run.status) && run.status !== "queued",
       );
       if (active.length === 0) return [];
       const { runtimeRequests } = yield* getProjectThreadRecords(input, ["runtimeRequests"], {
@@ -1687,7 +1673,9 @@ const make = Effect.gen(function* () {
         }
         if (
           following.some(
-            (candidate) => candidate.status !== "queued" && !isTerminalRunStatus(candidate.status),
+            (candidate) =>
+              candidate.status !== "queued" &&
+              !isOrchestrationV2TerminalRunStatus(candidate.status),
           )
         )
           return false;
@@ -1782,7 +1770,7 @@ const make = Effect.gen(function* () {
       if (result.dispatch !== undefined) {
         return { type: "interrupt_requested", run: result.run, dispatch: result.dispatch } as const;
       }
-      if (!isTerminalRunStatus(result.run.status)) {
+      if (!isOrchestrationV2TerminalRunStatus(result.run.status)) {
         return yield* new ThreadManagementThreadNotInterruptibleError({
           threadId: input.threadId,
           runId: result.run.id,
@@ -1793,11 +1781,11 @@ const make = Effect.gen(function* () {
         run: { ...result.run, status: result.run.status },
       } as const;
     }
-    if (explicitRun !== undefined && isTerminalRunStatus(explicitRun.status)) {
+    if (explicitRun !== undefined && isOrchestrationV2TerminalRunStatus(explicitRun.status)) {
       return {
         type: "already_terminal",
         run: explicitRun as OrchestrationV2Run & {
-          readonly status: ThreadManagementTerminalRunStatus;
+          readonly status: OrchestrationV2TerminalRunStatus;
         },
       } as const;
     }

@@ -5,6 +5,7 @@ import {
   ProviderDriverKind,
   type RunId,
   idleCompactionOf,
+  isOrchestrationV2TerminalRunStatus,
   isProviderAvailable,
   MessageId,
   type ModelSelection,
@@ -723,7 +724,7 @@ function hasPendingChildRuns(
 ): boolean {
   return childProjection.runs.some(
     (run) =>
-      !ThreadManagementService.isTerminalRunStatus(run.status) &&
+      !isOrchestrationV2TerminalRunStatus(run.status) &&
       !(run.status === "queued" && run.queueHeld === true) &&
       (delegatedRun === undefined || run.ordinal > delegatedRun.ordinal),
   );
@@ -759,7 +760,7 @@ function pendingTaskApproval(
     child.runs
       .filter(
         (run) =>
-          !ThreadManagementService.isTerminalRunStatus(run.status) &&
+          !isOrchestrationV2TerminalRunStatus(run.status) &&
           (run.delegatedTaskId === taskId ||
             // Legacy tasks own only their original run, not later turns in the child thread.
             (run.delegatedTaskId === undefined && run.id === originalRun?.id)),
@@ -923,7 +924,7 @@ function latestTerminalResultRun(
   supersede(awaitingContinuationRun?.id);
   for (const run of projection.runs) {
     if (
-      !ThreadManagementService.isTerminalRunStatus(run.status) ||
+      !isOrchestrationV2TerminalRunStatus(run.status) ||
       (run.status !== "rolled_back" && run.startedAt !== null)
     )
       supersede(run.restartContinuationOfRunId);
@@ -931,7 +932,7 @@ function latestTerminalResultRun(
   return projection.runs
     .filter(
       (run) =>
-        ThreadManagementService.isTerminalRunStatus(run.status) &&
+        isOrchestrationV2TerminalRunStatus(run.status) &&
         !monitorRunIds.has(run.id) &&
         !supersededRunIds.has(run.id) &&
         run.status !== "rolled_back" &&
@@ -3132,15 +3133,12 @@ const make = Effect.gen(function* () {
                   return { kind: "answered" as const, status: item.secretStatus };
                 }
                 return current !== undefined &&
-                  !ThreadManagementService.isTerminalRunStatus(current.status) &&
+                  !isOrchestrationV2TerminalRunStatus(current.status) &&
                   current.rootNodeId === nodeId
                   ? { kind: "cancelled_in_run" as const }
                   : { kind: "cancelled" as const };
               }
-              if (
-                current === undefined ||
-                ThreadManagementService.isTerminalRunStatus(current.status)
-              ) {
+              if (current === undefined || isOrchestrationV2TerminalRunStatus(current.status)) {
                 yield* record("cancelled");
                 return { kind: "cancelled" as const };
               }

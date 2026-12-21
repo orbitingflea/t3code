@@ -1,6 +1,7 @@
 import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 
 import {
+  isOrchestrationV2TerminalRunStatus,
   ModelSelection,
   NonNegativeInt,
   OrchestratorMcpFailure,
@@ -17,7 +18,6 @@ import {
   TrimmedNonEmptyString,
   type OrchestratorMcpThreadDetail,
   type OrchestratorMcpThreadListItem,
-  type OrchestratorMcpThreadRun,
   type OrchestratorMcpThreadStatus,
   type OrchestratorMcpThreadTimelineItem,
 } from "@t3tools/contracts";
@@ -66,13 +66,6 @@ import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 const WAIT_SLICE_MS = 15_000;
 const WAKE_GRACE_MS = 10_000;
 const WAKE_POLL_MS = 500;
-const TERMINAL_RUN_STATUSES = new Set<OrchestratorMcpThreadRun["status"]>([
-  "completed",
-  "failed",
-  "cancelled",
-  "interrupted",
-  "rolled_back",
-]);
 const READ_PAGE_LIMIT = 100;
 const READ_ITEM_MAX_CHARS = 20_000;
 const TITLE_MAX_CHARS = 80;
@@ -739,7 +732,7 @@ const latestRunError = Effect.fn("cli.thread.latestRunError")(function* (
 ) {
   const { status, latestRunId } = thread;
   if (latestRunId === null || status === "idle" || status === "completed") return null;
-  if (!TERMINAL_RUN_STATUSES.has(status)) return null;
+  if (!isOrchestrationV2TerminalRunStatus(status)) return null;
   return yield* runResultText(tools, thread.threadId, latestRunId, "error");
 });
 
@@ -878,7 +871,7 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
         } satisfies WaitOutcome;
       }
       if (!workOutlivedRun) return settled;
-      if (after.later.some((run) => !TERMINAL_RUN_STATUSES.has(run.status))) continue;
+      if (after.later.some((run) => !isOrchestrationV2TerminalRunStatus(run.status))) continue;
       if (after.later.length === 0 && (yield* wakeRunRecorded)) continue;
       return settled;
     }

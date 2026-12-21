@@ -1,5 +1,6 @@
 import {
   CommandId,
+  isOrchestrationV2TerminalRunStatus,
   MessageId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ProjectId,
@@ -1202,7 +1203,7 @@ export const layer = Layer.effect(
         const queued = current.status === "queued";
         // A run that already ended is recorded below in one write, so it never reads as
         // succeeded with Queued cleared in between.
-        if (!ThreadManagementService.isTerminalRunStatus(current.status)) {
+        if (!isOrchestrationV2TerminalRunStatus(current.status)) {
           const changed = yield* markQueued(queued);
           if ((!queued && (yield* clearHeldWarning)) || changed) yield* notifyChanged;
         }
@@ -1217,7 +1218,7 @@ export const layer = Layer.effect(
             .pipe(Effect.map(({ run }) => run)),
           movedToNewRun,
         );
-        if (run === null || queued || !ThreadManagementService.isTerminalRunStatus(run.status)) {
+        if (run === null || queued || !isOrchestrationV2TerminalRunStatus(run.status)) {
           continue;
         }
         if ((yield* readMessageRunId) !== runId) continue;
