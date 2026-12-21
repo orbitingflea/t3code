@@ -398,7 +398,7 @@ export function sessionViewItemMetadata(
         proxyName: unwrapped.proxyName,
         callId,
         isError,
-        args: view === "trace" ? compactValue(unwrapped.args, null) : unwrapped.args,
+        args: compactValue(unwrapped.args, null),
         ...(view === "trace" ? { output: isError ? errorText : null } : {}),
       };
     }
@@ -434,7 +434,9 @@ export function sessionViewItemMetadata(
         proxyName: null,
         callId,
         isError,
-        args: { pattern: item.pattern ?? null },
+        args: {
+          pattern: item.pattern === undefined ? null : withoutWebhookUrlToken(item.pattern),
+        },
         ...(view === "trace" ? { output: isError ? errorText : null } : {}),
       };
     case "web_search":
@@ -444,7 +446,7 @@ export function sessionViewItemMetadata(
         proxyName: null,
         callId,
         isError,
-        args: { patterns: item.patterns ?? [] },
+        args: { patterns: (item.patterns ?? []).map(withoutWebhookUrlToken) },
         ...(view === "trace" ? { output: isError ? errorText : null } : {}),
       };
     case "subagent":
