@@ -208,8 +208,6 @@ import {
 } from "./RestartBackgroundNote.ts";
 import {
   isBufferedProviderNotification,
-  isCommandCompletion,
-  isLaunchCompletion,
   isRequeuedNotice,
   isUnreadSteer,
   isUndeliveredMailboxSteer,
@@ -8741,9 +8739,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : undefined,
     );
-    const launchNotice = isLaunchCompletion(command);
-    const commandNotice = isCommandCompletion(command);
-    const requeuedNotice = launchNotice || commandNotice;
+    const requeuedNotice = isRequeuedNotice(command);
     let stoppedFollowUp = false;
     if (command.steerFollowUpOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
@@ -9471,8 +9467,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           Option.isSome(session) &&
           session.value.providerSession.capabilities.turns.supportsActiveSteering &&
           session.value.providerSession.capabilities.turns.activeSteeringInterruptsTools !== true &&
-          // Only a steer receipt proves the model read a launch notice; elsewhere it queues.
-          (!launchNotice || session.value.reportsSteerAcceptance) &&
+          // Only a steer receipt proves the model read a requeued notice; elsewhere it queues.
+          (!requeuedNotice || session.value.reportsSteerAcceptance) &&
           !(yield* stopReachedRun(command, command.threadId, active.id))
         ) {
           dispatchMode = { type: "steer_active", targetRunId: active.id };

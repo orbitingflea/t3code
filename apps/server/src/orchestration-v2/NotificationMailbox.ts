@@ -60,7 +60,7 @@ export function withMessageReferences<Message extends PromptMessage>(
   return text.length < message.text.length ? { ...message, text } : message;
 }
 
-export function isLaunchCompletion(
+function isLaunchCompletion(
   message: Pick<OrchestrationV2ConversationMessage, "creationSource" | "notification">,
 ) {
   return (
@@ -70,7 +70,7 @@ export function isLaunchCompletion(
   );
 }
 
-export function isCommandCompletion(
+function isCommandCompletion(
   message: Pick<OrchestrationV2ConversationMessage, "creationSource" | "notification">,
 ) {
   return message.creationSource === "server" && message.notification?.source.kind === "command";

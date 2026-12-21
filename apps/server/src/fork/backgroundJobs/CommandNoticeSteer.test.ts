@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { Provider, Story, Thread } from "../../../testkit/story/Story.ts";
 
 describe("Command completion notice steering", () => {
-  const activeSteer = Story.make({ name: "command-notice-active-steer" });
+  const noReceipts = Story.make({ name: "command-notice-no-receipts" });
   const receipts = Story.make({
     name: "command-notice-receipts",
     providers: { codex: { driver: "codex", reportsSteerAcceptance: true } },
@@ -12,6 +12,7 @@ describe("Command completion notice steering", () => {
     providers: {
       cursor: {
         driver: "cursor",
+        reportsSteerAcceptance: true,
         capabilities: {
           turns: { supportsActiveSteering: true, activeSteeringInterruptsTools: true },
         },
@@ -34,7 +35,7 @@ describe("Command completion notice steering", () => {
   it.effect(
     "steers a background command notice into a running turn without starting a new run",
     () =>
-      activeSteer(
+      receipts(
         Story.runningTurn(thread, "investigate"),
         Story.when(commandNotice()),
         Story.call(Provider.steerTurn, {
@@ -43,13 +44,14 @@ describe("Command completion notice steering", () => {
           requeuedIfUnread: true,
         }),
         Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(thread, { status: "completed" })),
         Story.emit(Provider.turnCompleted(thread)),
         Story.runs(thread, ["completed"]),
       ),
   );
 
   it.effect("starts a new turn when a background command notice arrives after the turn ends", () =>
-    activeSteer(
+    receipts(
       Story.runningTurn(thread, "investigate"),
       Story.emit(Provider.turnCompleted(thread)),
       Story.when(commandNotice()),
@@ -60,7 +62,7 @@ describe("Command completion notice steering", () => {
   );
 
   it.effect("queues a background command notice while waiting on a pending runtime request", () =>
-    activeSteer(
+    receipts(
       Story.runningTurn(thread, "investigate"),
       Story.emit(Provider.approvalRequest(thread, { id: "req-approval-1" })),
       Story.when(commandNotice()),
@@ -70,6 +72,14 @@ describe("Command completion notice steering", () => {
 
   it.effect("queues a background command notice when active steering interrupts tools", () =>
     interruptingSteer(
+      Story.runningTurn(thread, "investigate"),
+      Story.when(commandNotice()),
+      Story.runs(thread, ["running", "queued"]),
+    ),
+  );
+
+  it.effect("queues a background command notice when the provider lacks steer receipts", () =>
+    noReceipts(
       Story.runningTurn(thread, "investigate"),
       Story.when(commandNotice()),
       Story.runs(thread, ["running", "queued"]),
