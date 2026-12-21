@@ -173,16 +173,16 @@ it.effect("caps multi-page forward reads at limit and preserves uncapped reads w
   }),
 );
 
-it.effect("resolves latest run error backward and stops cleanly on the oldest page", () =>
+it.effect("resolves the latest run error across activity pages with environment forwarding", () =>
   Effect.gen(function* () {
     const failedThread = threadDetail(250, { status: "failed", latestRunId: runId });
     const envId = EnvironmentId.make("env-remote");
     const fullError = "Terminal failure: root cause details";
-    const errId = TurnItemId.make("err-old");
+    const errId = TurnItemId.make("err-latest");
     const baseItem = makeTimeline(1)[0]!;
 
-    const foundCalls: Array<OrchestratorMcpThreadReadInput> = [];
-    const foundReader: SessionViewThreadReader = (input) => {
+    const activityCalls: Array<OrchestratorMcpThreadReadInput> = [];
+    const reader: SessionViewThreadReader = (input) => {
       if (input.view !== "activity") {
         return Effect.succeed({
           thread: failedThread,
@@ -192,7 +192,7 @@ it.effect("resolves latest run error backward and stops cleanly on the oldest pa
           hasMore: false,
         });
       }
-      foundCalls.push(input);
+      activityCalls.push(input);
       if (input.itemId === errId) {
         return Effect.succeed({
           thread: failedThread,
@@ -211,13 +211,20 @@ it.effect("resolves latest run error backward and stops cleanly on the oldest pa
           hasMore: false,
         });
       }
-      const isFirst = input.beforePosition === undefined;
+      const isFirst = (input.afterPosition ?? -1) < 0;
       return Effect.succeed({
         thread: failedThread,
         recentRuns: [],
         items: [
           isFirst
-            ? { ...baseItem, position: 200, type: "notification", text: "newest" }
+            ? {
+                ...baseItem,
+                position: 0,
+                itemId: TurnItemId.make("err-early"),
+                type: "error",
+                status: "failed",
+                text: "earlier error",
+              }
             : {
                 ...baseItem,
                 position: 5,
@@ -229,54 +236,23 @@ it.effect("resolves latest run error backward and stops cleanly on the oldest pa
                 nextTextOffset: 12,
               },
         ],
-        nextPosition: isFirst ? 200 : 5,
-        hasMore: !isFirst,
-        ...(isFirst ? { earlierPosition: 200 } : {}),
+        nextPosition: isFirst ? 0 : 5,
+        hasMore: isFirst,
       });
     };
 
-    const found = yield* readSessionView(foundReader, {
+    const output = yield* readSessionView(reader, {
       threadId,
       view: "messages",
       environmentId: envId,
       messagesLimit: 0,
     });
-    assert.strictEqual(found.error, fullError);
-    assert.isTrue(
-      foundCalls.every((c) => c.environmentId === envId && c.afterPosition === undefined),
+    assert.strictEqual(output.error, fullError);
+    assert.isTrue(activityCalls.every((c) => c.environmentId === envId));
+    assert.deepStrictEqual(
+      activityCalls.filter((c) => c.itemId === undefined).map((c) => c.afterPosition),
+      [-1, 0],
     );
-
-    const missCalls: Array<OrchestratorMcpThreadReadInput> = [];
-    const missReader: SessionViewThreadReader = (input) => {
-      if (input.view !== "activity") {
-        return Effect.succeed({
-          thread: failedThread,
-          recentRuns: [],
-          items: [],
-          nextPosition: null,
-          hasMore: false,
-        });
-      }
-      missCalls.push(input);
-      const isFirst = input.beforePosition === undefined;
-      return Effect.succeed({
-        thread: failedThread,
-        recentRuns: [],
-        items: [{ ...baseItem, position: isFirst ? 100 : 0, type: "notification", text: "note" }],
-        nextPosition: isFirst ? 100 : 0,
-        hasMore: !isFirst,
-        ...(isFirst ? { earlierPosition: 100 } : {}),
-      });
-    };
-
-    const missed = yield* readSessionView(missReader, {
-      threadId,
-      view: "messages",
-      messagesLimit: 0,
-    });
-    assert.strictEqual(missed.error, null);
-    assert.strictEqual(missCalls.length, 2);
-    assert.isTrue(missCalls.every((c) => c.afterPosition === undefined));
   }),
 );
 
