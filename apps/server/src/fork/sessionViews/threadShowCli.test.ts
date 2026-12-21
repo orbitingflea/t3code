@@ -4,11 +4,8 @@ import { assert, it } from "@effect/vitest";
 import {
   AuthSessionId,
   ProjectId,
-  ProviderInstanceId,
   RunId,
   ThreadId,
-  TurnItemId,
-  type OrchestratorMcpThreadDetail,
   type OrchestratorMcpThreadTimelineItem,
 } from "@t3tools/contracts";
 import * as NetService from "@t3tools/shared/Net";
@@ -28,6 +25,7 @@ import {
 } from "../../serverRuntimeState.ts";
 import { threadCommand, ThreadToolSessionConnector } from "../../cli/thread.ts";
 import type { SessionViewOutput } from "./sessionViewReader.ts";
+import { makeSessionViewThreadDetail, makeSessionViewTimelineItem } from "./sessionView.testkit.ts";
 
 vi.mock("../../auth/EnvironmentAuth.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../auth/EnvironmentAuth.ts")>();
@@ -49,36 +47,14 @@ const threadId = ThreadId.make("thread:show-cli");
 const projectId = ProjectId.make("project:show-cli");
 const runId = RunId.make("run:show-cli-1");
 
-const threadDetail = (itemCount: number): OrchestratorMcpThreadDetail => ({
-  threadId,
-  projectId,
-  title: "Session views CLI",
-  createdBy: "user",
-  creationSource: "web",
-  status: "completed",
-  latestRunId: runId,
-  activeRunId: null,
-  providerInstanceId: ProviderInstanceId.make("codex"),
-  model: "gpt-5.4",
-  runtimeMode: "full-access",
-  interactionMode: "default",
-  linkedPullRequest: null,
-  titleRegeneration: null,
-  branch: null,
-  worktreePath: null,
-  parentThreadId: null,
-  relationshipToParent: null,
-  runCount: 1,
-  itemCount,
-  pendingRequestCount: 0,
-  archived: false,
-  settled: false,
-  settledAt: null,
-  snoozed: false,
-  snoozedUntil: null,
-  createdAt: "2026-08-04T12:00:00.000Z",
-  updatedAt: "2026-08-04T12:00:10.000Z",
-});
+const threadDetail = (itemCount: number) =>
+  makeSessionViewThreadDetail({
+    threadId,
+    projectId,
+    title: "Session views CLI",
+    latestRunId: runId,
+    itemCount,
+  });
 
 const makeItem = (
   overrides: Omit<Partial<OrchestratorMcpThreadTimelineItem>, "itemId"> & {
@@ -86,22 +62,7 @@ const makeItem = (
     readonly itemId: string;
     readonly type: string;
   },
-): OrchestratorMcpThreadTimelineItem => ({
-  visibility: "local",
-  sourceThreadId: threadId,
-  runId,
-  messageId: null,
-  createdBy: "user",
-  creationSource: "web",
-  status: "completed",
-  title: null,
-  text: "",
-  textTruncated: false,
-  nextTextOffset: null,
-  updatedAt: "2026-08-04T12:00:01.000Z",
-  ...overrides,
-  itemId: TurnItemId.make(overrides.itemId),
-});
+) => makeSessionViewTimelineItem({ sourceThreadId: threadId, runId, ...overrides });
 
 const runShow = (baseDir: string, argv: ReadonlyArray<string>, call: McpToolSession["call"]) =>
   Effect.gen(function* () {

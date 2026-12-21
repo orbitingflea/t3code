@@ -2,7 +2,6 @@ import { assert, it } from "@effect/vitest";
 import {
   EnvironmentId,
   ProjectId,
-  ProviderInstanceId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -13,6 +12,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
+import { makeSessionViewThreadDetail, makeSessionViewTimelineItem } from "./sessionView.testkit.ts";
 import { threadShowForkFlagError } from "./sessionViewCli.ts";
 import { readSessionView, type SessionViewThreadReader } from "./sessionViewReader.ts";
 
@@ -23,57 +23,29 @@ const runId = RunId.make("run:show-limit-1");
 const threadDetail = (
   itemCount: number,
   overrides: Partial<OrchestratorMcpThreadDetail> = {},
-): OrchestratorMcpThreadDetail => ({
-  threadId,
-  projectId,
-  title: "Forward limit CLI",
-  createdBy: "user",
-  creationSource: "web",
-  status: "completed",
-  latestRunId: runId,
-  activeRunId: null,
-  providerInstanceId: ProviderInstanceId.make("codex"),
-  model: "gpt-5.4",
-  runtimeMode: "full-access",
-  interactionMode: "default",
-  linkedPullRequest: null,
-  titleRegeneration: null,
-  branch: null,
-  worktreePath: null,
-  parentThreadId: null,
-  relationshipToParent: null,
-  runCount: 1,
-  itemCount,
-  pendingRequestCount: 0,
-  archived: false,
-  settled: false,
-  settledAt: null,
-  snoozed: false,
-  snoozedUntil: null,
-  createdAt: "2026-08-04T12:00:00.000Z",
-  updatedAt: "2026-08-04T12:00:10.000Z",
-  ...overrides,
-});
+): OrchestratorMcpThreadDetail =>
+  makeSessionViewThreadDetail({
+    threadId,
+    projectId,
+    title: "Forward limit CLI",
+    latestRunId: runId,
+    itemCount,
+    ...overrides,
+  });
 
 const makeTimeline = (count: number): ReadonlyArray<OrchestratorMcpThreadTimelineItem> =>
-  Array.from({ length: count }, (_, position) => ({
-    position,
-    itemId: TurnItemId.make(`item-${position}`),
-    visibility: "local",
-    sourceThreadId: threadId,
-    runId,
-    messageId: null,
-    type: position % 2 === 0 ? "user_message" : "assistant_message",
-    createdBy: position % 2 === 0 ? "user" : "agent",
-    creationSource: "web",
-    status: "completed",
-    title: null,
-    text: `entry-${position}`,
-    textTruncated: false,
-    nextTextOffset: null,
-    updatedAt: "2026-08-04T12:00:01.000Z",
-    finalized: position !== 1,
-  }));
+  Array.from({ length: count }, (_, position) =>
+    makeSessionViewTimelineItem({
+      position,
+      itemId: `item-${position}`,
+      sourceThreadId: threadId,
+      runId,
+      type: position % 2 === 0 ? "user_message" : "assistant_message",
+      createdBy: position % 2 === 0 ? "user" : "agent",
+      text: `entry-${position}`,
+      finalized: position !== 1,
+    }),
+  );
 
 const makeForwardReader = (
   timeline: ReadonlyArray<OrchestratorMcpThreadTimelineItem>,
