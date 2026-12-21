@@ -52,18 +52,14 @@ import {
   splitNullSeparatedGitStdoutPaths,
 } from "./GitVcsDriverCore.ts";
 import * as CheckpointCaptureIndex from "./checkpointCaptureIndex.ts";
-<<<<<<< origin/main
 import * as ReflinkCloner from "../fork/reflinkWorktrees/reflinkCloner.ts";
 import type { CheckoutCacheRetention } from "../fork/reflinkWorktrees/fastCheckoutSetting.ts";
-import { indexHasFlaggedEntries } from "./gitIndexStat.ts";
-=======
 import {
   IN_PROCESS_INDEX_DIFF_MAX_BYTES,
   IN_PROCESS_INDEX_MAX_BYTES,
   indexHasAdditionalEntries,
   indexHasFlaggedEntries,
 } from "./gitIndexStat.ts";
->>>>>>> upstream/main
 import * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 

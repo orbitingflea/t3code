@@ -19,7 +19,7 @@ export const makeAcpGracefulShutdownController = Effect.gen(function* () {
     readonly timeout: Duration.Input | undefined;
     readonly stoppingRef: Ref.Ref<boolean>;
     readonly terminationErrorRef: Ref.Ref<Option.Option<TError>>;
-    readonly activePromptRef: Ref.Ref<Option.Option<TPrompt>>;
+    readonly inFlightPromptsRef: Ref.Ref<ReadonlySet<TPrompt>>;
     readonly startStateRef: Ref.Ref<TStart>;
     readonly endOutgoingIfIdle: Effect.Effect<boolean>;
     readonly child: Pick<ChildProcessSpawner.ChildProcessHandle, "exitCode">;
@@ -34,7 +34,7 @@ export const makeAcpGracefulShutdownController = Effect.gen(function* () {
           if (
             (yield* Ref.get(input.stoppingRef)) ||
             Option.isSome(yield* Ref.get(input.terminationErrorRef)) ||
-            Option.isSome(yield* Ref.get(input.activePromptRef)) ||
+            (yield* Ref.get(input.inFlightPromptsRef)).size > 0 ||
             (yield* Ref.get(input.startStateRef))._tag !== "Started"
           ) {
             return;

@@ -1567,15 +1567,11 @@ export const layer = Layer.effect(
               Effect.gen(function* () {
                 const locked = yield* markRunning(active.id, startedAtIso, webhook.deliveryId);
                 // Recovery must distinguish this delivery from other windows waiting on the same task.
-<<<<<<< origin/main
-                yield* sql`UPDATE scheduled_task_webhook_pending SET state = 'running' WHERE delivery_id = ${webhook.deliveryId}`;
-                return locked;
-=======
                 const pending =
                   yield* sql`UPDATE scheduled_task_webhook_pending SET state = 'running'
                   WHERE delivery_id = ${webhook.deliveryId} RETURNING delivery_id`;
                 persistedWebhook = pending.length > 0;
->>>>>>> upstream/main
+                return locked;
               }),
             )
             .pipe(

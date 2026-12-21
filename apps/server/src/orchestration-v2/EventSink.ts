@@ -299,13 +299,10 @@ export interface EventSinkV2Shape {
     readonly throughSequence?: number;
     /** Bound RPC subscribers; internal workers must not drop their subscription under load. */
     readonly bounded?: boolean;
-<<<<<<< origin/main
     /** Optional predicate evaluated before wire projection and live buffer charging. */
     readonly predicate?: (stored: OrchestrationV2StoredEvent) => boolean;
-=======
     /** Skips streaming progress that background reactors never read. */
     readonly reactor?: ReactorEventStream;
->>>>>>> upstream/main
   }) => Stream.Stream<OrchestrationV2StoredEvent, EventSinkV2Error>;
   readonly latestSequence: (input?: {
     readonly threadId?: ThreadId;
@@ -1516,11 +1513,8 @@ const layerBase: Layer.Layer<
       const matches = (stored: OrchestrationV2StoredEvent) =>
         (input?.threadId === undefined || stored.event.threadId === input.threadId) &&
         (input?.eventType === undefined || stored.event.type === input.eventType) &&
-<<<<<<< origin/main
-        (input?.predicate === undefined || input.predicate(stored));
-=======
+        (input?.predicate === undefined || input.predicate(stored)) &&
         (reactor === undefined || reactorEventStreamIncludes(reactor, stored));
->>>>>>> upstream/main
       const replay = (throughSequence: number) =>
         catchUp({
           afterSequence,
@@ -1571,7 +1565,9 @@ const layerBase: Layer.Layer<
           );
           // Unscoped subscriptions read a channel that already holds exactly what they match.
           const live =
-            input?.threadId === undefined && input?.eventType === undefined
+            input?.threadId === undefined &&
+            input?.eventType === undefined &&
+            input?.predicate === undefined
               ? fresh
               : fresh.pipe(Stream.filter(matches));
           return Stream.concat(replay(highWater), live);

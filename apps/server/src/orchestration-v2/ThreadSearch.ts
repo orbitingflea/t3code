@@ -556,13 +556,9 @@ export const messageHitsQuery = (
           CROSS JOIN orchestration_v2_projection_messages AS messages
             ON messages.rowid = fts_hits.rowid
           INNER JOIN eligible ON eligible.thread_id = messages.thread_id
-<<<<<<< origin/main
-          WHERE ${nonPlaceholderMessageCondition(sql)}
-            AND ${silentTriggerIndexedMessageGuardSql(sql)}
-=======
           WHERE ${deferToEligible ? sql`CASE WHEN eligible.thread_id IS NOT NULL AND` : sql``}
             ${nonPlaceholderMessageCondition(sql)}
->>>>>>> upstream/main
+            AND ${silentTriggerIndexedMessageGuardSql(sql)}
         `
     }
       -- Answers to an agent's question show inside its question card, where

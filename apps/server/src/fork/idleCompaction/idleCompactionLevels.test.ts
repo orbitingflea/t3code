@@ -287,7 +287,7 @@ const idleCompactions = (options: {
         Layer.mock(Orchestrator.OrchestratorV2)({
           awaitLatestRunCapture: () => Effect.succeed(false),
           hasUnsettledCheckpointCapture: () => Effect.succeed(false),
-          streamDomainEvents: Stream.fromQueue(events),
+          streamReactorEvents: () => Stream.fromQueue(events),
           dispatch: (command) =>
             Effect.sync(() => {
               if (command.type === "message.dispatch") {
@@ -975,7 +975,7 @@ describe("Antigravity auto-compact window", () => {
           Layer.mock(Orchestrator.OrchestratorV2)({
             awaitLatestRunCapture: () => Effect.succeed(false),
             hasUnsettledCheckpointCapture: () => Effect.succeed(false),
-            streamDomainEvents: Stream.make({ ...event, payload: data.runs[0]! }),
+            streamReactorEvents: () => Stream.make({ ...event, payload: data.runs[0]! }),
             dispatch: (command) =>
               Effect.sync(() => {
                 if (command.type === "message.dispatch") {

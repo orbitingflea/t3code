@@ -174,11 +174,8 @@ import {
   type ResolvedMcpServer,
   type ThreadId,
   resolveIdleCompaction,
-<<<<<<< origin/main
   isDelegatedAppThread,
   isSilentTriggerMessageId,
-=======
->>>>>>> upstream/main
 } from "@t3tools/contracts";
 
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";

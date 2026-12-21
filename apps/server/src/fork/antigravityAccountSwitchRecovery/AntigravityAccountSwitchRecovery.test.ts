@@ -543,6 +543,7 @@ describe("antigravityAccountSwitchRecoveryDecision", () => {
               type: "user_message",
               status: "completed",
               messageId: MessageId.make("message:1"),
+              inputIntent: "turn_start",
               scheduledTaskId: ScheduledTaskId.make("task:1"),
               createdBy: "agent",
               creationSource: "server",
