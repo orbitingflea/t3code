@@ -182,6 +182,7 @@ export interface Preferences {
   readonly language?: string;
   readonly microphones?: ReadonlyArray<MicrophoneEntry>;
   readonly dictationEnabled?: boolean;
+  /** Unset means on: attach a recording when the model supports audio unless turned off. */
   readonly rawAudioEnabled?: boolean;
   readonly projectGroupingEnabled?: boolean;
   readonly projectGroupingMode?: SidebarProjectGroupingMode;

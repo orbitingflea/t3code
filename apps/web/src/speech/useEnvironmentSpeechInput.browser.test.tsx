@@ -960,3 +960,30 @@ it("stops a persistent raw recording from the global indicator while viewing ano
     localStorage.removeItem(key);
   }
 });
+
+it("defaults to raw audio when unset on audio-capable models and respects an explicit false", async () => {
+  setup();
+  const key = "t3code:voice-raw-audio:v1";
+  localStorage.removeItem(key);
+  try {
+    using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array(160).buffer));
+    await using screen = await render(<Probe acceptsAudio />);
+    expect(mocks.voice.rawAudio).toBe(true);
+    expect(mocks.voice.available).toBe(true);
+    await act(() => mocks.voice.start());
+    expect(mocks.voice.state.phase).toBe("recording");
+    await act(() => mocks.voice.stop());
+    await vi.waitFor(() => expect(mocks.committed).toHaveBeenCalledOnce());
+    expect(mocks.transcribeCalls).toEqual([]);
+
+    setDestination("env-a");
+    localStorage.setItem(key, "false");
+    await screen.rerender(<Probe acceptsAudio />);
+    expect(mocks.voice.rawAudio).toBe(false);
+    await act(() => mocks.voice.start());
+    await act(() => mocks.voice.stop());
+    await vi.waitFor(() => expect(mocks.transcribeCalls).toEqual(["env-a"]));
+  } finally {
+    localStorage.removeItem(key);
+  }
+});

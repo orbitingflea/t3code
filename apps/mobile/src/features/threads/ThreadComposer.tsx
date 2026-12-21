@@ -8,7 +8,6 @@ import { AsyncResult } from "effect/reactivity";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { saveMobilePreferences } from "../../state/preferences";
 import { useAtomValue } from "@effect/atom-react";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import { pastedTextDisposition, replaceTextSelection } from "@t3tools/client-runtime/text-paste";
@@ -32,15 +31,7 @@ import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/native";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import type { ComponentProps, ReactNode } from "react";
-import {
-  use,
-  useCallback,
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useState,
-  type RefObject,
-} from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { Keyboard, Platform, View } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
@@ -151,7 +142,6 @@ import {
   ComposerDictationError,
   ComposerDictationLevelPill,
 } from "../voice-input/ComposerDictationControl";
-import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import { rawAudioChoiceAtom } from "../voice-input/VoiceInputProvider";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { attachVoiceRecording } from "../voice-input/rawAudio";
@@ -534,9 +524,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     ...(canAddSecret ? { onAddSecret: openAddSecret } : {}),
   });
   const rawAudioEnabled = useAtomValue(rawAudioChoiceAtom);
-  const showingAudioHint = useRef(false);
-  const closeInspectorSheet = use(InspectorSheetContext);
-  const savePreferences = useAtomCommand(saveMobilePreferences);
   const maxAudioBytes =
     props.serverConfig?.environment.capabilities.fileAttachments?.maxUploadBytes;
   const acceptsAudio =
@@ -580,39 +567,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     },
     onChangeSelection: composerMenu.onSelectionChange,
   });
-  const startVoiceInput = () => {
-    if (showingAudioHint.current) return;
-    if (!acceptsAudio || rawAudioEnabled !== undefined) return voiceInput.start();
-    showingAudioHint.current = true;
-    const dismiss = () => {
-      showingAudioHint.current = false;
-    };
-    void savePreferences({ rawAudioEnabled: false });
-    Dialog.alert(
-      gt`Raw audio`,
-      gt`This model accepts audio. You can turn on raw audio in Voice settings.`,
-      [
-        { text: gt`Cancel`, style: "cancel", onPress: dismiss },
-        {
-          text: gt`Voice settings`,
-          onPress: () => {
-            dismiss();
-            const openVoice = () => navigation.navigate("SettingsVoice");
-            if (closeInspectorSheet) closeInspectorSheet(openVoice);
-            else openVoice();
-          },
-        },
-        {
-          text: gt`Start dictation`,
-          onPress: () => {
-            dismiss();
-            voiceInput.start();
-          },
-        },
-      ],
-      { onDismiss: dismiss },
-    );
-  };
   const isEditorLocked = composerLocked || voiceInput.freezesEditor;
   const isSubmissionLocked = composerLocked || voiceInput.blocksSubmission;
   const voicePresentation = resolveVoiceComposerPresentation(
@@ -1353,7 +1307,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   rawAudio={acceptsAudio && rawAudioEnabled === true}
                   isAvailable={voiceInput.isAvailable}
                   disabled={isSubmissionLocked}
-                  onStart={startVoiceInput}
+                  onStart={voiceInput.start}
                   onStop={voiceInput.stop}
                   onCancel={voiceInput.cancel}
                 />

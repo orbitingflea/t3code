@@ -83,9 +83,11 @@ export const localVoiceTranscriberAtom = makePermissionStatusAtom<
 
 export const rawAudioChoiceAtom = Atom.make((get) => {
   const preferences = get(mobilePreferencesAtom);
-  return AsyncResult.isSuccess(preferences) && preferences.value.dictationEnabled !== false
-    ? preferences.value.rawAudioEnabled
-    : false;
+  return (
+    AsyncResult.isSuccess(preferences) &&
+    preferences.value.dictationEnabled !== false &&
+    preferences.value.rawAudioEnabled !== false
+  );
 });
 
 const dictationEnabledAtom = Atom.make((get) => {
