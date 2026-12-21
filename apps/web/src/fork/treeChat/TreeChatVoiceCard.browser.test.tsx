@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   ChatAttachmentId,
@@ -11,9 +12,11 @@ import {
   type ScopedThreadRef,
   type ServerProvider,
   type TreeChatNode,
+  type TreeChatPostUserNodeInput,
   type TreeChatVoiceAttachment,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
 import { useRef } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -21,11 +24,21 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { ComposerSpeechControls } from "../../components/chat/ComposerSpeechButton";
+import { GlobalVoiceInputIndicator } from "../../components/chat/GlobalVoiceInputIndicator";
 import { useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
+import { useRightPanelStore } from "../../rightPanelStore";
 import { serverEnvironment } from "../../state/server";
 import { environmentThreadShells } from "../../state/threads";
 import { TreeChatCard } from "./TreeChatCard";
-import { TreeChatComposerFields } from "./TreeChatVoiceComposerControl";
+import { TreeChatComposerFields, type TreeChatVoiceTarget } from "./TreeChatVoiceComposerControl";
+import { postTreeChatUserNodeCommand } from "./treeChatState";
+import {
+  openTreeChatComposer,
+  patchTreeChatViewState,
+  readTreeChatViewState,
+  resetTreeChatViewStore,
+  updateTreeChatViewDraft,
+} from "./treeChatViewStore";
 
 const threadRef: ScopedThreadRef = {
   environmentId: EnvironmentId.make("env-tree-voice"),
@@ -78,11 +91,9 @@ it("renders pending, completed replay toggle, and failed retry controls on Tree 
       resolved={false}
       dimResolved={false}
       composer={null}
-      draft=""
       onFocus={noop}
       onOpenComposer={noop}
       onClearQuote={noop}
-      onDraftChange={noop}
       onCloseComposer={noop}
       onSubmitReply={noopAsync}
       onSubmitEdit={noopAsync}
@@ -135,6 +146,8 @@ function VoiceComposerHarness(props: {
   readonly draft: string;
   readonly submitting?: boolean;
   readonly withVoice?: boolean;
+  readonly visible?: boolean;
+  readonly target?: TreeChatVoiceTarget;
   readonly onClose: () => void;
   readonly onSubmitText: () => Promise<boolean>;
   readonly onSubmitVoice: (voice: TreeChatVoiceAttachment) => Promise<boolean>;
@@ -156,7 +169,8 @@ function VoiceComposerHarness(props: {
           ? undefined
           : {
               threadRef,
-              ownerKey: "tree-chat-reply:test",
+              target: props.target ?? { kind: "reply", nodeId: TreeNodeId.make("tc-parent") },
+              visible: props.visible ?? true,
               onSubmitVoice: props.onSubmitVoice,
             }
       }
@@ -167,12 +181,15 @@ function VoiceComposerHarness(props: {
   );
 }
 
-it("sends raw-audio Tree Chat recordings from Send/Enter, replaces Stop with Discard, and preserves Stop action for dictation", async () => {
+function setupTreeVoiceTestEnvironment(attachmentPrefix: string): Disposable {
+  const stack = new DisposableStack();
   const providerInstanceId = ProviderInstanceId.make("provider-audio");
   const modelSlug = "audio-model";
   const now = DateTime.makeUnsafe("2026-12-20T00:00:00.000Z");
   const previousRawAudio = window.localStorage.getItem("t3code:voice-raw-audio:v1");
   window.localStorage.setItem("t3code:voice-raw-audio:v1", "true");
+  resetTreeChatViewStore();
+  useRightPanelStore.getState().removeThread(threadRef);
 
   const audioCtx = new AudioContext();
   const oscillator = audioCtx.createOscillator();
@@ -180,19 +197,18 @@ it("sends raw-audio Tree Chat recordings from Send/Enter, replaces Stop with Dis
   oscillator.connect(destination);
   oscillator.start();
 
-  const restoreRawAudio = {
-    [Symbol.dispose]() {
-      oscillator.stop();
-      void audioCtx.close();
-      useAttachmentUploadStore.setState({ uploadsByImageId: {} });
-      if (previousRawAudio === null) {
-        window.localStorage.removeItem("t3code:voice-raw-audio:v1");
-      } else {
-        window.localStorage.setItem("t3code:voice-raw-audio:v1", previousRawAudio);
-      }
-    },
-  };
-  using _cleanup = restoreRawAudio;
+  stack.defer(() => {
+    oscillator.stop();
+    void audioCtx.close();
+    resetTreeChatViewStore();
+    useRightPanelStore.getState().removeThread(threadRef);
+    useAttachmentUploadStore.setState({ uploadsByImageId: {} });
+    if (previousRawAudio === null) {
+      window.localStorage.removeItem("t3code:voice-raw-audio:v1");
+    } else {
+      window.localStorage.setItem("t3code:voice-raw-audio:v1", previousRawAudio);
+    }
+  });
 
   const audioProvider: ServerProvider = {
     instanceId: providerInstanceId,
@@ -217,9 +233,7 @@ it("sends raw-audio Tree Chat recordings from Send/Enter, replaces Stop with Dis
     skills: [],
   };
   const providersAtom = Atom.make<ReadonlyArray<ServerProvider> | null>([audioProvider]);
-  using _providers = vi
-    .spyOn(serverEnvironment, "providersValueAtom")
-    .mockReturnValue(providersAtom);
+  stack.use(vi.spyOn(serverEnvironment, "providersValueAtom").mockReturnValue(providersAtom));
 
   const threadSource: OrchestrationV2ThreadShell = {
     createdBy: "user",
@@ -290,18 +304,18 @@ it("sends raw-audio Tree Chat recordings from Send/Enter, replaces Stop with Dis
     deletedAt: null,
   };
   const threadShellAtom = Atom.make(presentThreadShell(threadRef.environmentId, threadSource));
-  using _threadShell = vi
-    .spyOn(environmentThreadShells, "quietThreadShellAtom")
-    .mockReturnValue(threadShellAtom);
-
-  using _getUserMedia = vi
-    .spyOn(navigator.mediaDevices, "getUserMedia")
-    .mockImplementation(async () => destination.stream.clone());
+  stack.use(
+    vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockReturnValue(threadShellAtom),
+  );
+  stack.use(
+    vi
+      .spyOn(navigator.mediaDevices, "getUserMedia")
+      .mockImplementation(async () => destination.stream.clone()),
+  );
 
   let uploadSeq = 0;
-  using _randomValues = vi
-    .spyOn(globalThis.crypto, "getRandomValues")
-    .mockImplementation((array) => {
+  stack.use(
+    vi.spyOn(globalThis.crypto, "getRandomValues").mockImplementation((array) => {
       if (array instanceof Uint8Array && array.byteLength === 16) {
         uploadSeq += 1;
         array.fill(0);
@@ -313,13 +327,20 @@ it("sends raw-audio Tree Chat recordings from Send/Enter, replaces Stop with Dis
             [`tree-voice-${uuid}`]: {
               status: "ready",
               environmentId: threadRef.environmentId,
-              attachmentId: ChatAttachmentId.make(`uploaded-tree-voice-${uploadSeq}`),
+              attachmentId: ChatAttachmentId.make(`${attachmentPrefix}-${uploadSeq}`),
             },
           },
         }));
       }
       return array;
-    });
+    }),
+  );
+
+  return stack;
+}
+
+it("sends raw-audio Tree Chat recordings from Send/Enter, replaces Stop with Discard, and preserves Stop action for dictation", async () => {
+  using _env = setupTreeVoiceTestEnvironment("uploaded-tree-voice");
 
   const onClose = vi.fn();
   const onSubmitText = vi.fn(async () => true);
@@ -418,4 +439,112 @@ it("sends raw-audio Tree Chat recordings from Send/Enter, replaces Stop with Dis
   await stopButton.click();
   expect(onStop).toHaveBeenCalledTimes(1);
   expect(onCancel).not.toHaveBeenCalled();
+});
+
+it("keeps Tree Chat recordings alive across unmounts and tab switches, and posts from the global indicator", async () => {
+  using _env = setupTreeVoiceTestEnvironment("uploaded-tree-cross");
+
+  const postedInputs: TreeChatPostUserNodeInput[] = [];
+  using _postNode = vi
+    .spyOn(postTreeChatUserNodeCommand, "run")
+    .mockImplementation((_registry, payload) => {
+      postedInputs.push(payload.input);
+      const node: TreeChatNode = {
+        ...makeVoiceNode(
+          {
+            attachmentId: ChatAttachmentId.make(`tc-voice-${postedInputs.length}`),
+            fileName: "Voice.wav",
+            mimeType: "audio/wav",
+            sizeBytes: 128,
+            status: "pending",
+            updatedAt: "2026-12-20T00:00:00.000Z",
+          },
+          payload.input.text,
+        ),
+        id: TreeNodeId.make(`tc-posted-${postedInputs.length}`),
+        parents: payload.input.parentIds,
+        quote: payload.input.quote ?? null,
+        seq: postedInputs.length,
+      };
+      return Effect.succeed({ node, latestSeq: postedInputs.length });
+    });
+
+  const scopeKey = scopedThreadKey(threadRef);
+  const parentNodeId = TreeNodeId.make("tc-parent-cross");
+  openTreeChatComposer(scopeKey, parentNodeId, { kind: "reply", quote: "quoted line" });
+  updateTreeChatViewDraft(scopeKey, parentNodeId, "off-thread reply note");
+  const onSubmitVoice = vi.fn(async () => true);
+  const renderComposer = (target: TreeChatVoiceTarget, draft: string, visible = true) => (
+    <>
+      <GlobalVoiceInputIndicator />
+      <VoiceComposerHarness
+        draft={draft}
+        target={target}
+        visible={visible}
+        onClose={noop}
+        onSubmitText={noopAsync}
+        onSubmitVoice={onSubmitVoice}
+      />
+    </>
+  );
+
+  await using screen = await render(
+    renderComposer({ kind: "reply", nodeId: parentNodeId }, "off-thread reply note"),
+  );
+  await screen.getByRole("button", { name: "Record audio" }).click();
+  await expect.element(screen.getByRole("button", { name: "Discard recording" })).toBeVisible();
+
+  // Unmount composer: indicator appears, clicking it reopens Tree Chat, remount + Send succeeds.
+  await screen.rerender(<GlobalVoiceInputIndicator />);
+  await page.getByRole("button", { name: "Tree voice thread" }).click();
+  expect(useRightPanelStore.getState().byThreadKey[scopeKey]).toMatchObject({
+    isOpen: true,
+    activeSurfaceId: "tree-chat",
+  });
+  await screen.rerender(
+    renderComposer({ kind: "reply", nodeId: parentNodeId }, "off-thread reply note"),
+  );
+  await expect.element(screen.getByRole("button", { name: "Discard recording" })).toBeVisible();
+  await screen.getByRole("button", { name: "Send" }).click();
+  await expect.element(screen.getByRole("button", { name: "Record audio" })).toBeVisible();
+  expect(onSubmitVoice).toHaveBeenCalledTimes(1);
+
+  // Off-screen stop posts inline reply with text + quote and clears stored composer/draft.
+  await screen.getByRole("button", { name: "Record audio" }).click();
+  await screen.rerender(<GlobalVoiceInputIndicator />);
+  await page.getByRole("button", { name: "Stop voice input" }).click();
+  await vi.waitFor(() => expect(postedInputs).toHaveLength(1));
+  expect(postedInputs[0]).toMatchObject({
+    threadId: threadRef.threadId,
+    parentIds: [parentNodeId],
+    text: "off-thread reply note",
+    quote: "quoted line",
+    voice: { mimeType: "audio/wav" },
+  });
+  expect(readTreeChatViewState(scopeKey).composerByNodeId[parentNodeId]).toBeUndefined();
+  expect(readTreeChatViewState(scopeKey).draftByNodeId[parentNodeId]).toBeUndefined();
+  expect(page.getByText("This draft is no longer available.").query()).toBeNull();
+
+  // Root composer: hiding panel or closing composer reveals indicator; clicking pill reopens it.
+  patchTreeChatViewState(scopeKey, { rootComposerOpen: true, rootDraft: "off-thread root note" });
+  await screen.rerender(renderComposer({ kind: "root" }, "off-thread root note", true));
+  await screen.getByRole("button", { name: "Record audio" }).click();
+  await screen.rerender(renderComposer({ kind: "root" }, "off-thread root note", false));
+  await expect.element(page.getByRole("button", { name: "Stop voice input" })).toBeVisible();
+
+  patchTreeChatViewState(scopeKey, { rootComposerOpen: false });
+  await screen.rerender(<GlobalVoiceInputIndicator />);
+  await page.getByRole("button", { name: "Tree voice thread" }).click();
+  expect(readTreeChatViewState(scopeKey).rootComposerOpen).toBe(true);
+
+  await page.getByRole("button", { name: "Stop voice input" }).click();
+  await vi.waitFor(() => expect(postedInputs).toHaveLength(2));
+  expect(postedInputs[1]).toMatchObject({
+    threadId: threadRef.threadId,
+    parentIds: [],
+    text: "off-thread root note",
+    voice: { mimeType: "audio/wav" },
+  });
+  expect(readTreeChatViewState(scopeKey).rootComposerOpen).toBe(false);
+  expect(readTreeChatViewState(scopeKey).rootDraft).toBe("");
 });

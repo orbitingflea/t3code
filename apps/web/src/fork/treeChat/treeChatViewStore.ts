@@ -1,4 +1,5 @@
 import type { TreeNodeId } from "@t3tools/contracts";
+import { create } from "zustand";
 
 import type { TreeCardComposerMode } from "./TreeChatCard";
 
@@ -20,64 +21,184 @@ export interface TreeChatThreadViewState {
 }
 
 const DEFAULT_TREE_CHAT_CAMERA: TreeChatCameraState = { x: 0, y: 0, zoom: 1 };
+const EMPTY_COMPOSERS: Readonly<Record<string, TreeCardComposerMode>> = {};
 
 const EMPTY_TREE_CHAT_VIEW_STATE: TreeChatThreadViewState = {
   camera: DEFAULT_TREE_CHAT_CAMERA,
   framedCardWidth: null,
   focusedNodeId: null,
-  composerByNodeId: {},
+  composerByNodeId: EMPTY_COMPOSERS,
   draftByNodeId: {},
   rootComposerOpen: false,
   rootDraft: "",
   hideResolved: false,
 };
 
-const viewStateByThreadScope = new Map<string, TreeChatThreadViewState>();
+const useTreeChatViewStore = create<{
+  readonly byScope: Readonly<Record<string, TreeChatThreadViewState>>;
+}>(() => ({ byScope: {} }));
 
-export function readTreeChatViewState(scopeKey: string): TreeChatThreadViewState {
-  return viewStateByThreadScope.get(scopeKey) ?? EMPTY_TREE_CHAT_VIEW_STATE;
+function omitRecordKey<T>(
+  record: Readonly<Record<string, T>>,
+  key: string,
+): Readonly<Record<string, T>> {
+  if (!(key in record)) return record;
+  const next: Record<string, T> = {};
+  for (const [entryKey, value] of Object.entries(record)) {
+    if (entryKey !== key) next[entryKey] = value;
+  }
+  return next;
 }
 
-export function writeTreeChatViewState(scopeKey: string, state: TreeChatThreadViewState): void {
-  viewStateByThreadScope.set(scopeKey, state);
+export function pruneRecordKeys<T>(
+  record: Readonly<Record<string, T>>,
+  liveIds: ReadonlyMap<TreeNodeId, unknown>,
+): Readonly<Record<string, T>> {
+  let changed = false;
+  const next: Record<string, T> = {};
+  for (const [key, value] of Object.entries(record)) {
+    if (liveIds.has(key as TreeNodeId)) next[key] = value;
+    else changed = true;
+  }
+  return changed ? next : record;
+}
+
+function updateScopeState(
+  scopeKey: string,
+  updater: (current: TreeChatThreadViewState) => TreeChatThreadViewState,
+): void {
+  useTreeChatViewStore.setState((state) => {
+    const current = state.byScope[scopeKey] ?? EMPTY_TREE_CHAT_VIEW_STATE;
+    const next = updater(current);
+    return next === current ? state : { byScope: { ...state.byScope, [scopeKey]: next } };
+  });
+}
+
+function applyDraftValue(
+  draftByNodeId: Readonly<Record<string, string>>,
+  nodeId: string,
+  draft: string,
+): Readonly<Record<string, string>> {
+  if (draft.length === 0) return omitRecordKey(draftByNodeId, nodeId);
+  return draftByNodeId[nodeId] === draft ? draftByNodeId : { ...draftByNodeId, [nodeId]: draft };
+}
+
+export function readTreeChatViewState(scopeKey: string): TreeChatThreadViewState {
+  return useTreeChatViewStore.getState().byScope[scopeKey] ?? EMPTY_TREE_CHAT_VIEW_STATE;
+}
+
+export function patchTreeChatViewState(
+  scopeKey: string,
+  patch: Partial<TreeChatThreadViewState>,
+): void {
+  updateScopeState(scopeKey, (current) => {
+    const composerByNodeId =
+      patch.composerByNodeId === undefined
+        ? current.composerByNodeId
+        : Object.keys(patch.composerByNodeId).length === 0
+          ? EMPTY_COMPOSERS
+          : patch.composerByNodeId;
+    const next: TreeChatThreadViewState = { ...current, ...patch, composerByNodeId };
+    const same =
+      next.camera.x === current.camera.x &&
+      next.camera.y === current.camera.y &&
+      next.camera.zoom === current.camera.zoom &&
+      next.framedCardWidth === current.framedCardWidth &&
+      next.focusedNodeId === current.focusedNodeId &&
+      next.composerByNodeId === current.composerByNodeId &&
+      next.draftByNodeId === current.draftByNodeId &&
+      next.rootComposerOpen === current.rootComposerOpen &&
+      next.rootDraft === current.rootDraft &&
+      next.hideResolved === current.hideResolved;
+    return same ? current : next;
+  });
 }
 
 export function updateTreeChatViewCamera(scopeKey: string, camera: TreeChatCameraState): void {
-  const existing = viewStateByThreadScope.get(scopeKey) ?? EMPTY_TREE_CHAT_VIEW_STATE;
-  if (
-    existing.camera.x === camera.x &&
-    existing.camera.y === camera.y &&
-    existing.camera.zoom === camera.zoom
-  ) {
-    return;
-  }
-  viewStateByThreadScope.set(scopeKey, { ...existing, camera });
+  patchTreeChatViewState(scopeKey, { camera });
+}
+
+export function openTreeChatComposer(
+  scopeKey: string,
+  nodeId: TreeNodeId,
+  mode: TreeCardComposerMode,
+  nextDraft?: string,
+): void {
+  updateScopeState(scopeKey, (current) => ({
+    ...current,
+    composerByNodeId: { ...current.composerByNodeId, [nodeId]: mode },
+    draftByNodeId:
+      nextDraft === undefined
+        ? current.draftByNodeId
+        : applyDraftValue(current.draftByNodeId, nodeId, nextDraft),
+  }));
+}
+
+export function clearTreeChatComposerQuote(scopeKey: string, nodeId: TreeNodeId): void {
+  updateScopeState(scopeKey, (current) => {
+    const existing = current.composerByNodeId[nodeId];
+    if (existing?.kind !== "reply" || existing.quote === null) return current;
+    return {
+      ...current,
+      composerByNodeId: { ...current.composerByNodeId, [nodeId]: { kind: "reply", quote: null } },
+    };
+  });
+}
+
+export function closeTreeChatComposer(scopeKey: string, nodeId: TreeNodeId): void {
+  updateScopeState(scopeKey, (current) => {
+    const composerByNodeId = omitRecordKey(current.composerByNodeId, nodeId);
+    const draftByNodeId = omitRecordKey(current.draftByNodeId, nodeId);
+    if (composerByNodeId === current.composerByNodeId && draftByNodeId === current.draftByNodeId) {
+      return current;
+    }
+    return { ...current, composerByNodeId, draftByNodeId };
+  });
 }
 
 export function updateTreeChatViewDraft(scopeKey: string, nodeId: string, draft: string): void {
-  const existing = viewStateByThreadScope.get(scopeKey) ?? EMPTY_TREE_CHAT_VIEW_STATE;
-  if (draft.length === 0) {
-    if (!(nodeId in existing.draftByNodeId)) return;
-    const nextDrafts: Record<string, string> = {};
-    for (const [key, value] of Object.entries(existing.draftByNodeId)) {
-      if (key !== nodeId) nextDrafts[key] = value;
-    }
-    viewStateByThreadScope.set(scopeKey, { ...existing, draftByNodeId: nextDrafts });
-    return;
-  }
-  if (existing.draftByNodeId[nodeId] === draft) return;
-  viewStateByThreadScope.set(scopeKey, {
-    ...existing,
-    draftByNodeId: { ...existing.draftByNodeId, [nodeId]: draft },
+  updateScopeState(scopeKey, (current) => {
+    const draftByNodeId = applyDraftValue(current.draftByNodeId, nodeId, draft);
+    return draftByNodeId === current.draftByNodeId ? current : { ...current, draftByNodeId };
   });
 }
 
 export function updateTreeChatViewRootDraft(scopeKey: string, rootDraft: string): void {
-  const existing = viewStateByThreadScope.get(scopeKey) ?? EMPTY_TREE_CHAT_VIEW_STATE;
-  if (existing.rootDraft === rootDraft) return;
-  viewStateByThreadScope.set(scopeKey, { ...existing, rootDraft });
+  patchTreeChatViewState(scopeKey, { rootDraft });
 }
 
+export function pruneTreeChatViewNodes(
+  scopeKey: string,
+  validNodes: ReadonlyMap<TreeNodeId, unknown>,
+  closeRootComposer: boolean,
+): void {
+  updateScopeState(scopeKey, (current) => {
+    const composerByNodeId = pruneRecordKeys(current.composerByNodeId, validNodes);
+    const draftByNodeId = pruneRecordKeys(current.draftByNodeId, validNodes);
+    const rootComposerOpen = closeRootComposer ? false : current.rootComposerOpen;
+    if (
+      composerByNodeId === current.composerByNodeId &&
+      draftByNodeId === current.draftByNodeId &&
+      rootComposerOpen === current.rootComposerOpen
+    ) {
+      return current;
+    }
+    return { ...current, composerByNodeId, draftByNodeId, rootComposerOpen };
+  });
+}
+
+export const useTreeChatComposerMap = (scopeKey: string) =>
+  useTreeChatViewStore((state) => state.byScope[scopeKey]?.composerByNodeId ?? EMPTY_COMPOSERS);
+
+export const useTreeChatNodeDraft = (scopeKey: string, nodeId: string) =>
+  useTreeChatViewStore((state) => state.byScope[scopeKey]?.draftByNodeId[nodeId] ?? "");
+
+export const useTreeChatRootComposerOpen = (scopeKey: string) =>
+  useTreeChatViewStore((state) => state.byScope[scopeKey]?.rootComposerOpen ?? false);
+
+export const useTreeChatRootDraft = (scopeKey: string) =>
+  useTreeChatViewStore((state) => state.byScope[scopeKey]?.rootDraft ?? "");
+
 export function resetTreeChatViewStore(): void {
-  viewStateByThreadScope.clear();
+  useTreeChatViewStore.setState({ byScope: {} });
 }

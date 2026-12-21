@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   getTreeNodeConsolidatedFromIds,
   type ProviderDriverKind,
@@ -46,6 +47,11 @@ import {
   type TreeChatNodeDoneState,
 } from "./treeChatDone";
 import { partitionTreeChatMarkdown } from "./treeChatRichBlocks";
+import {
+  closeTreeChatComposer,
+  updateTreeChatViewDraft,
+  useTreeChatNodeDraft,
+} from "./treeChatViewStore";
 
 // Landscape resting card geometry (~1.68:1 at 420px wide, between sqrt(2):1 and golden ratio).
 const TREE_CARD_COLLAPSED_MAX_HEIGHT = 224;
@@ -83,7 +89,8 @@ function hasNonCollapsedSelectionInside(container: HTMLElement | null): boolean 
 
 export interface TreeChatCardProps {
   readonly node: TreeChatNode;
-  readonly threadRef?: ScopedThreadRef | undefined;
+  readonly threadRef: ScopedThreadRef;
+  readonly panelVisible?: boolean | undefined;
   readonly cwd?: string | undefined;
   readonly x: number;
   readonly y: number;
@@ -96,7 +103,6 @@ export interface TreeChatCardProps {
   readonly resolved: boolean;
   readonly dimResolved: boolean;
   readonly composer: TreeCardComposerMode | null;
-  readonly draft: string;
   readonly assistantAvatar?: TreeChatAssistantAvatarInfo | undefined;
   readonly onFocus: (
     nodeId: TreeNodeId,
@@ -104,9 +110,9 @@ export interface TreeChatCardProps {
   ) => void;
   readonly onOpenComposer: (nodeId: TreeNodeId, mode: TreeCardComposerMode) => void;
   readonly onClearQuote: (nodeId: TreeNodeId) => void;
-  readonly onDraftChange: (nodeId: TreeNodeId, draft: string) => void;
   readonly onCloseComposer: (nodeId: TreeNodeId) => void;
   readonly onSubmitReply: (input: {
+    readonly threadRef: ScopedThreadRef;
     readonly parentIds: ReadonlyArray<TreeNodeId>;
     readonly text: string;
     readonly quote: string | null;
@@ -188,18 +194,18 @@ function TreeChatSpeakerAvatar(props: {
 interface TreeChatInlineComposerProps {
   readonly nodeId: TreeNodeId;
   readonly nodeText: string;
-  readonly threadRef?: ScopedThreadRef | undefined;
+  readonly threadRef: ScopedThreadRef;
+  readonly panelVisible: boolean;
   readonly focused: boolean;
   readonly composer: TreeCardComposerMode;
-  readonly initialDraft: string;
   readonly onFocus: (
     nodeId: TreeNodeId,
     options?: { readonly reveal?: "article" | "composer" | "none" },
   ) => void;
   readonly onClearQuote: (nodeId: TreeNodeId) => void;
-  readonly onDraftChange: (nodeId: TreeNodeId, draft: string) => void;
   readonly onCloseComposer: (nodeId: TreeNodeId) => void;
   readonly onSubmitReply: (input: {
+    readonly threadRef: ScopedThreadRef;
     readonly parentIds: ReadonlyArray<TreeNodeId>;
     readonly text: string;
     readonly quote: string | null;
@@ -212,11 +218,12 @@ interface TreeChatInlineComposerProps {
 }
 
 function TreeChatInlineComposer(props: TreeChatInlineComposerProps) {
-  const { nodeId, nodeText, focused, composer, initialDraft } = props;
+  const { nodeId, nodeText, threadRef, panelVisible, focused, composer } = props;
+  const scopeKey = scopedThreadKey(threadRef);
+  const draft = useTreeChatNodeDraft(scopeKey, nodeId);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [shouldAutoFocus] = useState(focused);
-  const [draft, setDraft] = useState(initialDraft);
   const [submitting, setSubmitting] = useState(false);
 
   // Focus inline composer without letting the browser scroll the clipped canvas viewport.
@@ -251,8 +258,6 @@ function TreeChatInlineComposer(props: TreeChatInlineComposerProps) {
     if ((trimmed.length === 0 && voice === undefined) || submitting) return false;
     if (composer.kind === "edit") {
       if (trimmed === nodeText.trim()) {
-        setDraft("");
-        props.onDraftChange(nodeId, "");
         closeComposerAndBlur();
         return true;
       }
@@ -260,14 +265,13 @@ function TreeChatInlineComposer(props: TreeChatInlineComposerProps) {
       const succeeded = await props.onSubmitEdit({ nodeId, text: trimmed });
       setSubmitting(false);
       if (succeeded) {
-        setDraft("");
-        props.onDraftChange(nodeId, "");
         closeComposerAndBlur();
       }
       return succeeded;
     }
     setSubmitting(true);
     const succeeded = await props.onSubmitReply({
+      threadRef,
       parentIds: [nodeId],
       text: trimmed,
       quote: composer.quote,
@@ -275,18 +279,20 @@ function TreeChatInlineComposer(props: TreeChatInlineComposerProps) {
     });
     setSubmitting(false);
     if (succeeded) {
-      setDraft("");
-      props.onDraftChange(nodeId, "");
-      closeComposerAndBlur();
+      closeTreeChatComposer(scopeKey, nodeId);
+      if (containerRef.current?.isConnected) {
+        closeComposerAndBlur();
+      }
     }
     return succeeded;
   };
 
   const voiceConfig =
-    composer.kind === "reply" && props.threadRef !== undefined
+    composer.kind === "reply"
       ? {
-          threadRef: props.threadRef,
-          ownerKey: `tree-chat-reply:${props.threadRef.threadId}:${nodeId}`,
+          threadRef,
+          target: { kind: "reply", nodeId } as const,
+          visible: panelVisible,
           onSubmitVoice: handleSubmit,
         }
       : undefined;
@@ -341,10 +347,7 @@ function TreeChatInlineComposer(props: TreeChatInlineComposerProps) {
             props.onFocus(nodeId, { reveal: "composer" });
           }
         }}
-        onDraftChange={(nextValue) => {
-          setDraft(nextValue);
-          props.onDraftChange(nodeId, nextValue);
-        }}
+        onDraftChange={(nextValue) => updateTreeChatViewDraft(scopeKey, nodeId, nextValue)}
         onClose={closeComposerAndBlur}
         onSubmitText={() => handleSubmit()}
       />
@@ -353,7 +356,7 @@ function TreeChatInlineComposer(props: TreeChatInlineComposerProps) {
 }
 
 export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps) {
-  const { node, focused, doneState, composer, draft, onHeightChange } = props;
+  const { node, focused, doneState, composer, onHeightChange } = props;
   const cardRef = useRef<HTMLDivElement | null>(null);
   const articleRef = useRef<HTMLElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
@@ -869,12 +872,11 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
           nodeId={node.id}
           nodeText={node.text}
           threadRef={props.threadRef}
+          panelVisible={props.panelVisible ?? true}
           focused={focused}
           composer={composer}
-          initialDraft={draft}
           onFocus={props.onFocus}
           onClearQuote={props.onClearQuote}
-          onDraftChange={props.onDraftChange}
           onCloseComposer={props.onCloseComposer}
           onSubmitReply={props.onSubmitReply}
           onSubmitEdit={props.onSubmitEdit}

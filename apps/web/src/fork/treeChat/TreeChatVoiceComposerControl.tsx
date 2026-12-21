@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   voiceInputBlocksSubmission,
   type VoiceInputState,
@@ -7,7 +8,9 @@ import {
   type EnvironmentId,
   type ScopedThreadRef,
   type TreeChatVoiceAttachment,
+  type TreeNodeId,
 } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import { SendHorizontal } from "lucide-react";
 import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 
@@ -27,9 +30,20 @@ import {
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
 import { cn, randomUUID } from "../../lib/utils";
+import { useRightPanelStore } from "../../rightPanelStore";
 import { useEnvironmentSpeechInput } from "../../speech/useEnvironmentSpeechInput";
 import { useQuietThreadShell } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
+import { buildThreadRouteParams } from "../../threadRoutes";
+import { clampTreeChatQuote } from "./TreeChatSelectionToolbar";
+import { postTreeChatUserNode } from "./treeChatState";
+import {
+  closeTreeChatComposer,
+  patchTreeChatViewState,
+  readTreeChatViewState,
+  updateTreeChatViewDraft,
+  updateTreeChatViewRootDraft,
+} from "./treeChatViewStore";
 
 // field-sizing: content ignores `rows`, so callers pair this with a min-h-[Nlh] floor;
 // round(up, 6lh, 1px) avoids fractional-pixel 1px scrollbars at exactly 6 lines.
@@ -94,9 +108,34 @@ async function submitTreeVoiceRecording(
   }
 }
 
+export function submitTreeChatUserNode(
+  threadRef: ScopedThreadRef,
+  input: {
+    readonly parentIds: ReadonlyArray<TreeNodeId>;
+    readonly text: string;
+    readonly quote: string | null;
+    readonly voice?: TreeChatVoiceAttachment | undefined;
+  },
+) {
+  const clampedQuote = input.quote === null ? null : clampTreeChatQuote(input.quote);
+  return postTreeChatUserNode(threadRef.environmentId, {
+    threadId: threadRef.threadId,
+    parentIds: [...input.parentIds],
+    text: input.text,
+    ...(clampedQuote === null || clampedQuote.length === 0 ? {} : { quote: clampedQuote }),
+    ...(input.voice === undefined ? {} : { voice: input.voice }),
+    clientRequestId: randomUUID(),
+  });
+}
+
+export type TreeChatVoiceTarget =
+  | { readonly kind: "reply"; readonly nodeId: TreeNodeId }
+  | { readonly kind: "root" };
+
 export interface TreeChatComposerVoiceConfig {
   readonly threadRef: ScopedThreadRef;
-  readonly ownerKey: string;
+  readonly target: TreeChatVoiceTarget;
+  readonly visible: boolean;
   readonly onSubmitVoice: (voice: TreeChatVoiceAttachment) => Promise<boolean>;
 }
 
@@ -226,10 +265,16 @@ function TreeChatVoiceComposerFields({
   readonly voice: TreeChatComposerVoiceConfig;
 }) {
   const { textareaRef } = rest;
+  const navigate = useNavigate();
   const threadShell = useQuietThreadShell(voice.threadRef);
   const providers = useAtomValue(
     serverEnvironment.providersValueAtom(voice.threadRef.environmentId),
   );
+  const scopeKey = scopedThreadKey(voice.threadRef);
+  const ownerKey =
+    voice.target.kind === "reply"
+      ? `tree-chat-reply:${scopeKey}:${voice.target.nodeId}`
+      : `tree-chat-root:${scopeKey}`;
   const providerInstanceId =
     threadShell?.modelSelection.instanceId ?? threadShell?.providerInstanceId ?? null;
   const selectedModel = threadShell?.modelSelection.model ?? null;
@@ -272,14 +317,75 @@ function TreeChatVoiceComposerFields({
       await submitTreeVoiceRecording(voice.threadRef.environmentId, wav, signal, submitVoice);
     },
   );
+  const { target, threadRef } = voice;
 
   const speech = useEnvironmentSpeechInput({
-    environmentId: voice.threadRef.environmentId,
+    environmentId: threadRef.environmentId,
+    projectId: threadShell?.projectId ?? null,
     acceptsAudio,
-    ownerKey: voice.ownerKey,
+    ownerKey,
+    label: threadShell?.title ?? null,
+    presented: voice.visible,
     disabled,
     offerSetup: false,
     readsActivity: false,
+    persistentDraft: {
+      readStoredText: () => {
+        const view = readTreeChatViewState(scopeKey);
+        if (target.kind === "reply") {
+          return view.composerByNodeId[target.nodeId]?.kind === "reply"
+            ? (view.draftByNodeId[target.nodeId] ?? "")
+            : null;
+        }
+        return view.rootDraft;
+      },
+      commitStoredText: (text) => {
+        if (target.kind === "reply") {
+          if (readTreeChatViewState(scopeKey).composerByNodeId[target.nodeId]?.kind !== "reply") {
+            return;
+          }
+          updateTreeChatViewDraft(scopeKey, target.nodeId, text);
+          return;
+        }
+        updateTreeChatViewRootDraft(scopeKey, text);
+      },
+      attachStoredAudio: (wav, signal) =>
+        submitTreeVoiceRecording(threadRef.environmentId, wav, signal, async (attachment) => {
+          const view = readTreeChatViewState(scopeKey);
+          if (target.kind === "reply") {
+            const mode = view.composerByNodeId[target.nodeId];
+            if (mode?.kind !== "reply") return false;
+            const outcome = await submitTreeChatUserNode(threadRef, {
+              parentIds: [target.nodeId],
+              text: (view.draftByNodeId[target.nodeId] ?? "").trim(),
+              quote: mode.quote,
+              voice: attachment,
+            });
+            if (outcome._tag !== "Success") return false;
+            closeTreeChatComposer(scopeKey, target.nodeId);
+            return true;
+          }
+          const outcome = await submitTreeChatUserNode(threadRef, {
+            parentIds: [],
+            text: view.rootDraft.trim(),
+            quote: null,
+            voice: attachment,
+          });
+          if (outcome._tag !== "Success") return false;
+          patchTreeChatViewState(scopeKey, { rootComposerOpen: false, rootDraft: "" });
+          return true;
+        }),
+      open: () => {
+        if (target.kind === "root") {
+          patchTreeChatViewState(scopeKey, { rootComposerOpen: true });
+        }
+        useRightPanelStore.getState().open(threadRef, "tree-chat");
+        void navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(threadRef),
+        });
+      },
+    },
     readDraft,
     commitDraft,
     attachAudio,
@@ -293,7 +399,7 @@ function TreeChatVoiceComposerFields({
       <div className="flex items-center gap-1.5" data-slot="tree-chat-voice-controls">
         {showLevel ? (
           <div className="w-16">
-            <ComposerDictationLevel ownerKey={voice.ownerKey} live={phase === "recording"} />
+            <ComposerDictationLevel ownerKey={ownerKey} live={phase === "recording"} />
           </div>
         ) : null}
         <ComposerSpeechControls
