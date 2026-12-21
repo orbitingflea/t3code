@@ -416,6 +416,7 @@ function makeFakeInnerFactory(input: {
   readonly instanceId: ProviderInstanceId;
   readonly providerSessionId: ProviderSessionId;
   readonly supportsResumeTurn: boolean;
+  readonly reportsSteerAcceptance?: boolean;
   readonly timeline: Array<string>;
   readonly onCreated?: (handle: FakeInnerRuntimeHandle) => void;
 }) {
@@ -470,6 +471,9 @@ function makeFakeInnerFactory(input: {
         driver: input.driver,
         providerSessionId: input.providerSessionId,
         providerSession: sessionSnapshot,
+        ...(input.reportsSteerAcceptance === undefined
+          ? {}
+          : { reportsSteerAcceptance: input.reportsSteerAcceptance }),
         events: Stream.fromQueue(events),
         hasPendingBackgroundWork: Effect.sync(() => handle.pendingBg),
         isRolloverSafe: Effect.sync(() => handle.safe),
@@ -5582,5 +5586,39 @@ rl.on("close", () => process.exit(0));
           }
         }),
       ),
+  );
+
+  it.effect("forwards reportsSteerAcceptance from the inner session runtime when present", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("inst-steer-receipt");
+      const providerSessionId = ProviderSessionId.make("psess-steer-receipt");
+      const threadId = ThreadId.make("thread-steer-receipt");
+      const driver = ProviderDriverKind.make("claudeAgent");
+
+      for (const expected of [true, undefined] as const) {
+        const rig = makeFakeCoordinatorRig();
+        const factory = makeFakeInnerFactory({
+          driver,
+          instanceId,
+          providerSessionId,
+          supportsResumeTurn: true,
+          timeline: rig.timeline,
+          ...(expected === undefined ? {} : { reportsSteerAcceptance: expected }),
+        });
+        const sessionScope = yield* Scope.make();
+        const proxy = yield* openSessionWithLaunchHookRollover({
+          launchHook: rig.coordinator,
+          sessionScope,
+          providerSessionId,
+          threadId,
+          driver,
+          modelSelection: { instanceId, model: "claude-sonnet" },
+          cwd: "/tmp/workspace",
+          openInnerSession: factory.openInnerSession,
+        });
+        assert.strictEqual(proxy.reportsSteerAcceptance, expected);
+        yield* Scope.close(sessionScope, Exit.void);
+      }
+    }),
   );
 });
