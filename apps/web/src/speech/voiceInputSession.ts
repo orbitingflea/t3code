@@ -258,23 +258,24 @@ export class VoiceInputSession {
       recorder: platform.recorder,
       canStart: () => !this.target?.attachRecording || readRawAudioChoice() === true,
       getRecordingHandler: () => {
-        const target = this.target;
-        const attach = target?.attachRecording;
-        if (!target || !attach) return null;
+        if (!this.target?.attachRecording) return null;
         return async (uri, options) => {
           const response = await fetch(uri, { signal: options.signal });
           const samples = new Float32Array(await response.arrayBuffer());
           options.signal.throwIfAborted();
           const wav = encodeSpeechWav(samples);
+          const target = this.target;
+          if (!target?.attachRecording) throw new Error();
           if (this.pendingAction === "undo") {
             target.cancelRecording?.(wav);
             return "cancelled";
           }
-          await attach(wav, options.signal);
-          const waiting = this.pendingSubmission && target.waitForSubmission?.(options.signal);
+          await target.attachRecording(wav, options.signal);
+          const waiting =
+            this.pendingSubmission && this.target?.waitForSubmission?.(options.signal);
           if (waiting) await waiting;
           if (!options.signal.aborted && this.pendingSubmission?.ownerKey === target.ownerKey) {
-            const draft = target.readDraft();
+            const draft = this.target?.readDraft();
             if (draft) this.pendingSubmission.text = draft.text;
           }
         };
