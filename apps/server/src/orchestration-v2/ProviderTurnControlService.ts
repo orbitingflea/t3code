@@ -23,7 +23,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import { makeSteerInterruptGuard } from "../fork/steerInterruptGuard.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
-import { isLaunchCompletion, withMessageReferences } from "./NotificationMailbox.ts";
+import { isRequeuedNotice, withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
@@ -451,7 +451,7 @@ export const layer: Layer.Layer<
                 ? {}
                 : { modelSelection: input.modelSelection }),
               ...(appContext.length === 0 ? {} : { appContext }),
-              ...(isLaunchCompletion(storedMessage) ? { requeuedIfUnread: true } : {}),
+              ...(isRequeuedNotice(storedMessage) ? { requeuedIfUnread: true } : {}),
               message: {
                 messageId: message.id,
                 text: withMessageSenderNote(

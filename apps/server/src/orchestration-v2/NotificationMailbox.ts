@@ -60,7 +60,7 @@ export function withMessageReferences<Message extends PromptMessage>(
   return text.length < message.text.length ? { ...message, text } : message;
 }
 
-export function isLaunchCompletion(
+function isLaunchCompletion(
   message: Pick<OrchestrationV2ConversationMessage, "creationSource" | "notification">,
 ) {
   return (
@@ -70,17 +70,29 @@ export function isLaunchCompletion(
   );
 }
 
-export function isLaunchNoticeItem(item: OrchestrationV2TurnItem) {
+function isCommandCompletion(
+  message: Pick<OrchestrationV2ConversationMessage, "creationSource" | "notification">,
+) {
+  return message.creationSource === "server" && message.notification?.source.kind === "command";
+}
+
+export function isRequeuedNotice(
+  message: Pick<OrchestrationV2ConversationMessage, "creationSource" | "notification">,
+) {
+  return isLaunchCompletion(message) || isCommandCompletion(message);
+}
+
+export function isRequeuedNoticeItem(item: OrchestrationV2TurnItem) {
   return (
     item.type === "notification" &&
-    item.source.kind === "system" &&
-    item.source.launchedThreadId !== undefined
+    ((item.source.kind === "system" && item.source.launchedThreadId !== undefined) ||
+      item.source.kind === "command")
   );
 }
 
 export function isUnreadSteer(item: OrchestrationV2TurnItem) {
   if (item.type === "notification") {
-    return isLaunchNoticeItem(item) && item.status === "pending";
+    return isRequeuedNoticeItem(item) && item.status === "pending";
   }
   return (
     item.type === "user_message" &&
