@@ -1,25 +1,29 @@
 import { assert, it } from "@effect/vitest";
 import {
+  EnvironmentId,
   ProjectId,
   ProviderInstanceId,
   RunId,
   ThreadId,
   TurnItemId,
   type OrchestratorMcpThreadDetail,
+  type OrchestratorMcpThreadReadInput,
   type OrchestratorMcpThreadTimelineItem,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 
-import type { ThreadTools } from "../../cli/thread.ts";
-import { buildThreadShowViewOutput, threadShowForkFlagError } from "./threadShowCli.ts";
+import { threadShowForkFlagError } from "./sessionViewCli.ts";
+import { readSessionView, type SessionViewThreadReader } from "./sessionViewReader.ts";
 
 const threadId = ThreadId.make("thread:show-limit");
 const projectId = ProjectId.make("project:show-limit");
 const runId = RunId.make("run:show-limit-1");
 
-const threadDetail = (itemCount: number): OrchestratorMcpThreadDetail => ({
+const threadDetail = (
+  itemCount: number,
+  overrides: Partial<OrchestratorMcpThreadDetail> = {},
+): OrchestratorMcpThreadDetail => ({
   threadId,
   projectId,
   title: "Forward limit CLI",
@@ -48,6 +52,7 @@ const threadDetail = (itemCount: number): OrchestratorMcpThreadDetail => ({
   snoozedUntil: null,
   createdAt: "2026-08-04T12:00:00.000Z",
   updatedAt: "2026-08-04T12:00:10.000Z",
+  ...overrides,
 });
 
 const makeTimeline = (count: number): ReadonlyArray<OrchestratorMcpThreadTimelineItem> =>
@@ -70,50 +75,38 @@ const makeTimeline = (count: number): ReadonlyArray<OrchestratorMcpThreadTimelin
     finalized: position !== 1,
   }));
 
-const makeStubTools = (
+const makeForwardReader = (
   timeline: ReadonlyArray<OrchestratorMcpThreadTimelineItem>,
-  calls: Array<Readonly<Record<string, unknown>>>,
-): ThreadTools => ({
-  call: <S extends Schema.Decoder<unknown>>(
-    _tool: string,
-    args: Readonly<Record<string, unknown>>,
-    schema: S,
-  ) =>
-    Effect.gen(function* () {
-      calls.push(args);
-      const afterPosition = typeof args.afterPosition === "number" ? args.afterPosition : -1;
-      const limit = typeof args.limit === "number" ? args.limit : 100;
-      const matching = timeline.filter((item) => item.position > afterPosition);
-      const page = matching.slice(0, limit);
-      const hasMore = matching.length > page.length;
-      const payload: unknown = {
-        thread: threadDetail(timeline.length),
-        recentRuns: [],
-        items: page,
-        nextPosition: page.at(-1)?.position ?? null,
-        hasMore,
-        earlierPosition: null,
-      };
-      return yield* Schema.decodeUnknownEffect(schema)(payload).pipe(Effect.orDie);
-    }),
-});
+  calls: Array<OrchestratorMcpThreadReadInput>,
+): SessionViewThreadReader => {
+  return (input) => {
+    calls.push(input);
+    const afterPosition = input.afterPosition ?? -1;
+    const limit = input.limit ?? 100;
+    const matching = timeline.filter((item) => item.position > afterPosition);
+    const page = matching.slice(0, limit);
+    return Effect.succeed({
+      thread: threadDetail(timeline.length),
+      recentRuns: [],
+      items: page,
+      nextPosition: page.at(-1)?.position ?? null,
+      hasMore: matching.length > page.length,
+      earlierPosition: null,
+    });
+  };
+};
 
-it.effect("paginates forward with --after-position and --limit without skipping early items", () =>
+it.effect("paginates forward with afterPosition and limit without skipping early items", () =>
   Effect.gen(function* () {
     const timeline = makeTimeline(5);
-    const calls: Array<Readonly<Record<string, unknown>>> = [];
-    const tools = makeStubTools(timeline, calls);
+    const calls: Array<OrchestratorMcpThreadReadInput> = [];
+    const reader = makeForwardReader(timeline, calls);
 
-    const p1 = yield* buildThreadShowViewOutput(tools, {
+    const p1 = yield* readSessionView(reader, {
       threadId,
-      view: Option.some("trace"),
-      all: false,
-      afterPosition: Option.some(-1),
-      limit: Option.some(2),
-      itemId: undefined,
-      environment: Option.none(),
-      messagesLimit: 10,
-      resolveError: () => Effect.succeed(null),
+      view: "trace",
+      afterPosition: -1,
+      limit: 2,
     });
     assert.deepStrictEqual(
       p1.items.map((i) => i.position),
@@ -122,16 +115,11 @@ it.effect("paginates forward with --after-position and --limit without skipping 
     assert.strictEqual(p1.items[1]?.finalized, false);
     assert.strictEqual(p1.hasMore, true);
 
-    const p2 = yield* buildThreadShowViewOutput(tools, {
+    const p2 = yield* readSessionView(reader, {
       threadId,
-      view: Option.some("trace"),
-      all: false,
-      afterPosition: Option.some(1),
-      limit: Option.some(2),
-      itemId: undefined,
-      environment: Option.none(),
-      messagesLimit: 10,
-      resolveError: () => Effect.succeed(null),
+      view: "trace",
+      afterPosition: 1,
+      limit: 2,
     });
     assert.deepStrictEqual(
       p2.items.map((i) => i.position),
@@ -139,16 +127,11 @@ it.effect("paginates forward with --after-position and --limit without skipping 
     );
     assert.strictEqual(p2.hasMore, true);
 
-    const p3 = yield* buildThreadShowViewOutput(tools, {
+    const p3 = yield* readSessionView(reader, {
       threadId,
-      view: Option.some("trace"),
-      all: false,
-      afterPosition: Option.some(3),
-      limit: Option.some(2),
-      itemId: undefined,
-      environment: Option.none(),
-      messagesLimit: 10,
-      resolveError: () => Effect.succeed(null),
+      view: "trace",
+      afterPosition: 3,
+      limit: 2,
     });
     assert.deepStrictEqual(
       p3.items.map((i) => i.position),
@@ -159,48 +142,142 @@ it.effect("paginates forward with --after-position and --limit without skipping 
   }),
 );
 
-it.effect(
-  "caps multi-page forward reads at --limit and preserves uncapped reads when omitted",
-  () =>
-    Effect.gen(function* () {
-      const timeline = makeTimeline(230);
-      const cappedCalls: Array<Readonly<Record<string, unknown>>> = [];
-      const capped = yield* buildThreadShowViewOutput(makeStubTools(timeline, cappedCalls), {
-        threadId,
-        view: Option.some("trace"),
-        all: false,
-        afterPosition: Option.some(-1),
-        limit: Option.some(150),
-        itemId: undefined,
-        environment: Option.none(),
-        messagesLimit: 10,
-        resolveError: () => Effect.succeed(null),
-      });
-      assert.strictEqual(capped.items.length, 150);
-      assert.strictEqual(capped.items[0]?.position, 0);
-      assert.strictEqual(capped.items.at(-1)?.position, 149);
-      assert.strictEqual(capped.hasMore, true);
-      assert.deepStrictEqual(
-        cappedCalls.map((c) => c.limit),
-        [100, 50],
-      );
+it.effect("caps multi-page forward reads at limit and preserves uncapped reads when omitted", () =>
+  Effect.gen(function* () {
+    const timeline = makeTimeline(230);
+    const cappedCalls: Array<OrchestratorMcpThreadReadInput> = [];
+    const capped = yield* readSessionView(makeForwardReader(timeline, cappedCalls), {
+      threadId,
+      view: "trace",
+      afterPosition: -1,
+      limit: 150,
+    });
+    assert.strictEqual(capped.items.length, 150);
+    assert.strictEqual(capped.items[0]?.position, 0);
+    assert.strictEqual(capped.items.at(-1)?.position, 149);
+    assert.strictEqual(capped.hasMore, true);
+    assert.deepStrictEqual(
+      cappedCalls.map((c) => c.limit),
+      [100, 50],
+    );
 
-      const uncappedCalls: Array<Readonly<Record<string, unknown>>> = [];
-      const uncapped = yield* buildThreadShowViewOutput(makeStubTools(timeline, uncappedCalls), {
-        threadId,
-        view: Option.some("trace"),
-        all: false,
-        afterPosition: Option.some(-1),
-        limit: Option.none(),
-        itemId: undefined,
-        environment: Option.none(),
-        messagesLimit: 10,
-        resolveError: () => Effect.succeed(null),
+    const uncappedCalls: Array<OrchestratorMcpThreadReadInput> = [];
+    const uncapped = yield* readSessionView(makeForwardReader(timeline, uncappedCalls), {
+      threadId,
+      view: "trace",
+      afterPosition: -1,
+    });
+    assert.strictEqual(uncapped.items.length, 230);
+    assert.strictEqual(uncapped.hasMore, false);
+    assert.strictEqual(uncappedCalls.length, 3);
+  }),
+);
+
+it.effect("resolves latest run error backward and stops cleanly on the oldest page", () =>
+  Effect.gen(function* () {
+    const failedThread = threadDetail(250, { status: "failed", latestRunId: runId });
+    const envId = EnvironmentId.make("env-remote");
+    const fullError = "Terminal failure: root cause details";
+    const errId = TurnItemId.make("err-old");
+    const baseItem = makeTimeline(1)[0]!;
+
+    const foundCalls: Array<OrchestratorMcpThreadReadInput> = [];
+    const foundReader: SessionViewThreadReader = (input) => {
+      if (input.view !== "activity") {
+        return Effect.succeed({
+          thread: failedThread,
+          recentRuns: [],
+          items: [],
+          nextPosition: null,
+          hasMore: false,
+        });
+      }
+      foundCalls.push(input);
+      if (input.itemId === errId) {
+        return Effect.succeed({
+          thread: failedThread,
+          recentRuns: [],
+          items: [
+            {
+              ...baseItem,
+              position: 5,
+              itemId: errId,
+              type: "error",
+              status: "failed",
+              text: fullError.slice(input.textOffset ?? 0),
+            },
+          ],
+          nextPosition: 5,
+          hasMore: false,
+        });
+      }
+      const isFirst = input.beforePosition === undefined;
+      return Effect.succeed({
+        thread: failedThread,
+        recentRuns: [],
+        items: [
+          isFirst
+            ? { ...baseItem, position: 200, type: "notification", text: "newest" }
+            : {
+                ...baseItem,
+                position: 5,
+                itemId: errId,
+                type: "error",
+                status: "failed",
+                text: fullError.slice(0, 12),
+                textTruncated: true,
+                nextTextOffset: 12,
+              },
+        ],
+        nextPosition: isFirst ? 200 : 5,
+        hasMore: !isFirst,
+        ...(isFirst ? { earlierPosition: 200 } : {}),
       });
-      assert.strictEqual(uncapped.items.length, 230);
-      assert.strictEqual(uncapped.hasMore, false);
-      assert.strictEqual(uncappedCalls.length, 3);
-    }),
+    };
+
+    const found = yield* readSessionView(foundReader, {
+      threadId,
+      view: "messages",
+      environmentId: envId,
+      messagesLimit: 0,
+    });
+    assert.strictEqual(found.error, fullError);
+    assert.isTrue(
+      foundCalls.every((c) => c.environmentId === envId && c.afterPosition === undefined),
+    );
+
+    const missCalls: Array<OrchestratorMcpThreadReadInput> = [];
+    const missReader: SessionViewThreadReader = (input) => {
+      if (input.view !== "activity") {
+        return Effect.succeed({
+          thread: failedThread,
+          recentRuns: [],
+          items: [],
+          nextPosition: null,
+          hasMore: false,
+        });
+      }
+      missCalls.push(input);
+      const isFirst = input.beforePosition === undefined;
+      return Effect.succeed({
+        thread: failedThread,
+        recentRuns: [],
+        items: [{ ...baseItem, position: isFirst ? 100 : 0, type: "notification", text: "note" }],
+        nextPosition: isFirst ? 100 : 0,
+        hasMore: !isFirst,
+        ...(isFirst ? { earlierPosition: 100 } : {}),
+      });
+    };
+
+    const missed = yield* readSessionView(missReader, {
+      threadId,
+      view: "messages",
+      messagesLimit: 0,
+    });
+    assert.strictEqual(missed.error, null);
+    assert.strictEqual(missCalls.length, 2);
+    assert.isTrue(missCalls.every((c) => c.afterPosition === undefined));
+  }),
 );
 
 it("validates --limit flag combinations cleanly", () => {

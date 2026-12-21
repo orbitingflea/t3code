@@ -1,53 +1,27 @@
 import {
-  OrchestratorMcpThreadReadResult,
-  SessionViewMode,
+  isOrchestrationV2TerminalRunStatus,
+  type EnvironmentId,
   type OrchestratorMcpThreadDetail,
+  type OrchestratorMcpThreadReadInput,
+  type OrchestratorMcpThreadReadResult,
   type OrchestratorMcpThreadTimelineItem,
   type SessionViewItemKind,
+  type SessionViewMode,
   type ThreadId,
+  type TurnItemId,
 } from "@t3tools/contracts";
-import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
-import { Flag } from "effect/cli";
 
-import type { ThreadTools } from "../../cli/thread.ts";
 import { unwrapProxyToolCall } from "./itemProjection.ts";
 
 const READ_PAGE_LIMIT = 100;
 const READ_ITEM_MAX_CHARS = 20_000;
 
-export const threadShowForkFlags = {
-  view: Flag.Literals("view", SessionViewMode.literals).pipe(
-    Flag.withDescription("Timeline view: messages, trace, or activity."),
-    Flag.optional,
-  ),
-  all: Flag.Boolean("all").pipe(
-    Flag.withDescription("Read the entire thread instead of only the latest items."),
-    Flag.withDefault(false),
-  ),
-  afterPosition: Flag.Int("after-position").pipe(
-    Flag.withSchema(Schema.Int.check(Schema.isGreaterThanOrEqualTo(-1))),
-    Flag.withDescription("Read items strictly after this timeline position (-1 reads from start)."),
-    Flag.optional,
-  ),
-  limit: Flag.Int("limit").pipe(
-    Flag.withSchema(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
-    Flag.withDescription("Maximum number of forward items to read with --after-position."),
-    Flag.optional,
-  ),
-  itemId: Flag.String("item-id").pipe(
-    Flag.withDescription("Read a single timeline item by itemId."),
-    Flag.optional,
-  ),
-  environment: Flag.String("environment").pipe(
-    Flag.withDescription("Linked environment id to read the thread from."),
-    Flag.optional,
-  ),
-};
+export type SessionViewThreadReader<E = never> = (
+  input: OrchestratorMcpThreadReadInput,
+) => Effect.Effect<OrchestratorMcpThreadReadResult, E>;
 
-export interface ThreadShowNormalizedItem {
+interface SessionViewNormalizedItem {
   readonly position: number;
   readonly itemId: string;
   readonly runId: string | null;
@@ -65,7 +39,7 @@ export interface ThreadShowNormalizedItem {
   readonly fromVoice?: boolean;
 }
 
-export interface ThreadShowViewJsonOutput {
+export interface SessionViewOutput {
   readonly thread: OrchestratorMcpThreadDetail;
   readonly view: SessionViewMode;
   readonly messages: ReadonlyArray<{
@@ -73,9 +47,20 @@ export interface ThreadShowViewJsonOutput {
     readonly runId: string | null;
     readonly text: string;
   }>;
-  readonly items: ReadonlyArray<ThreadShowNormalizedItem>;
+  readonly items: ReadonlyArray<SessionViewNormalizedItem>;
   readonly hasMore: boolean;
   readonly error: string | null;
+}
+
+interface SessionViewReadRequest {
+  readonly threadId: ThreadId;
+  readonly view?: SessionViewMode | undefined;
+  readonly all?: boolean | undefined;
+  readonly afterPosition?: number | undefined;
+  readonly limit?: number | undefined;
+  readonly itemId?: TurnItemId | undefined;
+  readonly environmentId?: EnvironmentId | undefined;
+  readonly messagesLimit?: number | undefined;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -169,7 +154,7 @@ function normalizeTimelineItem(
   item: OrchestratorMcpThreadTimelineItem,
   fullText: string,
   view: SessionViewMode,
-): ThreadShowNormalizedItem {
+): SessionViewNormalizedItem {
   const kind = item.kind ?? fallbackKind(item);
   let toolName = item.toolName ?? null;
   let proxyName = item.proxyName ?? null;
@@ -255,29 +240,25 @@ function normalizeTimelineItem(
   };
 }
 
-const readFullItemText = Effect.fn("cli.threadShow.readFullItemText")(function* (
-  tools: ThreadTools,
+const readFullItemText = Effect.fn("sessionViews.readFullItemText")(function* <E>(
+  readThread: SessionViewThreadReader<E>,
   threadId: ThreadId,
   view: SessionViewMode,
   item: OrchestratorMcpThreadTimelineItem,
-  environmentId?: string,
+  environmentId?: EnvironmentId,
 ) {
   let text = item.text ?? "";
   let nextTextOffset = item.textTruncated ? (item.nextTextOffset ?? null) : null;
   while (nextTextOffset !== null) {
-    const page = yield* tools.call(
-      "t3_thread_read",
-      {
-        ...(environmentId === undefined ? {} : { environmentId }),
-        threadId,
-        view,
-        itemId: item.itemId,
-        textOffset: nextTextOffset,
-        runLimit: 1,
-        maxCharsPerItem: READ_ITEM_MAX_CHARS,
-      },
-      OrchestratorMcpThreadReadResult,
-    );
+    const page = yield* readThread({
+      ...(environmentId === undefined ? {} : { environmentId }),
+      threadId,
+      view,
+      itemId: item.itemId,
+      textOffset: nextTextOffset,
+      runLimit: 1,
+      maxCharsPerItem: READ_ITEM_MAX_CHARS,
+    });
     const chunk = page.items.find((candidate) => candidate.itemId === item.itemId);
     if (chunk === undefined) break;
     text += chunk.text ?? "";
@@ -286,83 +267,96 @@ const readFullItemText = Effect.fn("cli.threadShow.readFullItemText")(function* 
   return text;
 });
 
-const readAllViewItems = Effect.fn("cli.threadShow.readAllViewItems")(function* (
-  tools: ThreadTools,
-  threadId: ThreadId,
-  view: SessionViewMode,
-  environmentId?: string,
-  startAfterPosition = -1,
-  limit?: number,
+const paginateBackward = Effect.fn("sessionViews.paginateBackward")(function* <E>(
+  readPage: (
+    beforePosition: number | undefined,
+  ) => Effect.Effect<OrchestratorMcpThreadReadResult, E>,
+  onPage: (page: OrchestratorMcpThreadReadResult) => boolean,
 ) {
-  const items: Array<OrchestratorMcpThreadTimelineItem> = [];
-  let afterPosition: number | null = startAfterPosition;
-  let thread: OrchestratorMcpThreadDetail | undefined;
-  let hasMore = false;
-  do {
-    const pageLimit =
-      limit === undefined ? READ_PAGE_LIMIT : Math.min(limit - items.length, READ_PAGE_LIMIT);
-    const page = yield* tools.call(
-      "t3_thread_read",
-      {
-        ...(environmentId === undefined ? {} : { environmentId }),
-        threadId,
-        view,
-        limit: pageLimit,
-        maxCharsPerItem: READ_ITEM_MAX_CHARS,
-        runLimit: 1,
-        afterPosition,
-      },
-      OrchestratorMcpThreadReadResult,
-    );
-    thread = thread === undefined ? page.thread : Object.assign({}, thread, page.thread);
-    items.push(...page.items);
-    afterPosition = page.nextPosition;
-    hasMore = page.hasMore && afterPosition !== null;
-  } while (hasMore && (limit === undefined || items.length < limit));
-  return { thread: thread!, items, hasMore };
+  let beforePosition: number | undefined;
+  while (true) {
+    const page = yield* readPage(beforePosition);
+    if (!onPage(page)) return;
+    const earlier = page.earlierPosition ?? null;
+    if (
+      earlier === null ||
+      page.items.length === 0 ||
+      (beforePosition !== undefined && earlier >= beforePosition)
+    ) {
+      return;
+    }
+    beforePosition = earlier;
+  }
 });
 
-const readSingleViewItem = Effect.fn("cli.threadShow.readSingleViewItem")(function* (
-  tools: ThreadTools,
+const readForwardViewItems = Effect.fn("sessionViews.readForwardViewItems")(function* <E>(
+  readThread: SessionViewThreadReader<E>,
   threadId: ThreadId,
   view: SessionViewMode,
-  itemId: string,
-  environmentId?: string,
+  environmentId: EnvironmentId | undefined,
+  startAfterPosition: number,
+  limit: number | undefined,
 ) {
-  const page = yield* tools.call(
-    "t3_thread_read",
-    {
+  const items: Array<OrchestratorMcpThreadTimelineItem> = [];
+  let afterPosition = startAfterPosition;
+  let thread: OrchestratorMcpThreadDetail | undefined;
+  let hasMore = false;
+  while (true) {
+    const page = yield* readThread({
       ...(environmentId === undefined ? {} : { environmentId }),
       threadId,
       view,
-      itemId,
-      runLimit: 1,
+      limit:
+        limit === undefined ? READ_PAGE_LIMIT : Math.min(limit - items.length, READ_PAGE_LIMIT),
       maxCharsPerItem: READ_ITEM_MAX_CHARS,
-    },
-    OrchestratorMcpThreadReadResult,
-  );
+      runLimit: 1,
+      afterPosition,
+    });
+    thread = thread === undefined ? page.thread : Object.assign({}, thread, page.thread);
+    items.push(...page.items);
+    const nextPosition = page.nextPosition;
+    hasMore = page.hasMore && nextPosition !== null && nextPosition > afterPosition;
+    if (!hasMore || nextPosition === null || (limit !== undefined && items.length >= limit)) {
+      break;
+    }
+    afterPosition = nextPosition;
+  }
+  return { thread: thread!, items, hasMore };
+});
+
+const readSingleViewItem = Effect.fn("sessionViews.readSingleViewItem")(function* <E>(
+  readThread: SessionViewThreadReader<E>,
+  threadId: ThreadId,
+  view: SessionViewMode,
+  itemId: TurnItemId,
+  environmentId?: EnvironmentId,
+) {
+  const page = yield* readThread({
+    ...(environmentId === undefined ? {} : { environmentId }),
+    threadId,
+    view,
+    itemId,
+    runLimit: 1,
+    maxCharsPerItem: READ_ITEM_MAX_CHARS,
+  });
   return { thread: page.thread, items: page.items, hasMore: false };
 });
 
-const readLatestViewItems = Effect.fn("cli.threadShow.readLatestViewItems")(function* (
-  tools: ThreadTools,
+const readLatestViewItems = Effect.fn("sessionViews.readLatestViewItems")(function* <E>(
+  readThread: SessionViewThreadReader<E>,
   threadId: ThreadId,
   view: SessionViewMode,
   count: number,
-  environmentId?: string,
+  environmentId?: EnvironmentId,
 ) {
   if (count <= 0) {
-    const first = yield* tools.call(
-      "t3_thread_read",
-      {
-        ...(environmentId === undefined ? {} : { environmentId }),
-        threadId,
-        view,
-        limit: 1,
-        runLimit: 1,
-      },
-      OrchestratorMcpThreadReadResult,
-    );
+    const first = yield* readThread({
+      ...(environmentId === undefined ? {} : { environmentId }),
+      threadId,
+      view,
+      limit: 1,
+      runLimit: 1,
+    });
     return {
       thread: first.thread,
       items: [] as Array<OrchestratorMcpThreadTimelineItem>,
@@ -370,29 +364,24 @@ const readLatestViewItems = Effect.fn("cli.threadShow.readLatestViewItems")(func
     };
   }
   let collected: Array<OrchestratorMcpThreadTimelineItem> = [];
-  let beforePosition: number | undefined;
   let thread: OrchestratorMcpThreadDetail | undefined;
-  while (collected.length < count) {
-    const remaining = count - collected.length;
-    const page: OrchestratorMcpThreadReadResult = yield* tools.call(
-      "t3_thread_read",
-      {
+  yield* paginateBackward(
+    (beforePosition) =>
+      readThread({
         ...(environmentId === undefined ? {} : { environmentId }),
         threadId,
         view,
-        limit: Math.min(remaining, READ_PAGE_LIMIT),
+        limit: Math.min(count - collected.length, READ_PAGE_LIMIT),
         maxCharsPerItem: READ_ITEM_MAX_CHARS,
         runLimit: 1,
         ...(beforePosition === undefined ? {} : { beforePosition }),
-      },
-      OrchestratorMcpThreadReadResult,
-    );
-    thread = thread === undefined ? page.thread : Object.assign({}, thread, page.thread);
-    collected = page.items.concat(collected);
-    const earlier = page.earlierPosition ?? null;
-    if (earlier === null || page.items.length === 0) break;
-    beforePosition = earlier;
-  }
+      }),
+    (page) => {
+      thread = thread === undefined ? page.thread : Object.assign({}, thread, page.thread);
+      collected = page.items.concat(collected);
+      return collected.length < count;
+    },
+  );
   return {
     thread: thread!,
     items: collected.slice(Math.max(0, collected.length - count)),
@@ -400,80 +389,74 @@ const readLatestViewItems = Effect.fn("cli.threadShow.readLatestViewItems")(func
   };
 });
 
-export function threadShowForkFlagError(flags: {
-  readonly all: boolean;
-  readonly afterPosition: Option.Option<number>;
-  readonly limit: Option.Option<number>;
-  readonly itemId: string | undefined;
-}): string | null {
-  if (flags.itemId !== undefined && (flags.all || Option.isSome(flags.afterPosition))) {
-    return "--item-id cannot be combined with --all or --after-position.";
-  }
-  if (Option.isSome(flags.limit)) {
-    if (flags.all || flags.itemId !== undefined) {
-      return "--limit cannot be combined with --all or --item-id.";
-    }
-    if (Option.isNone(flags.afterPosition)) {
-      return "--limit requires --after-position.";
-    }
-  }
-  return null;
-}
-
-export function usesSessionViewMode(flags: {
-  readonly view: Option.Option<SessionViewMode>;
-  readonly all: boolean;
-  readonly afterPosition: Option.Option<number>;
-  readonly itemId: Option.Option<string>;
-  readonly environment: Option.Option<string>;
-}): boolean {
-  return (
-    Option.isSome(flags.view) ||
-    flags.all ||
-    Option.isSome(flags.afterPosition) ||
-    Option.isSome(flags.itemId) ||
-    Option.isSome(flags.environment)
-  );
-}
-
-export const buildThreadShowViewOutput = Effect.fn("cli.threadShow.buildViewOutput")(function* (
-  tools: ThreadTools,
-  input: {
-    readonly threadId: ThreadId;
-    readonly view: Option.Option<SessionViewMode>;
-    readonly all: boolean;
-    readonly afterPosition: Option.Option<number>;
-    readonly limit: Option.Option<number>;
-    readonly itemId: string | undefined;
-    readonly environment: Option.Option<string>;
-    readonly messagesLimit: number;
-    readonly resolveError: (
-      thread: OrchestratorMcpThreadDetail,
-    ) => Effect.Effect<string | null, never>;
-  },
+export const readLatestRunError = Effect.fn("sessionViews.readLatestRunError")(function* <E>(
+  readThread: SessionViewThreadReader<E>,
+  thread: Pick<OrchestratorMcpThreadDetail, "threadId" | "status" | "latestRunId">,
+  environmentId?: EnvironmentId,
 ) {
-  const view: SessionViewMode = Option.getOrElse(input.view, () => "messages" as const);
-  const environmentId = Option.getOrUndefined(input.environment)?.trim() || undefined;
-  const afterPosition = Option.getOrUndefined(input.afterPosition);
-  const limit = Option.getOrUndefined(input.limit);
+  const { status, latestRunId } = thread;
+  if (
+    latestRunId === null ||
+    status === "idle" ||
+    status === "completed" ||
+    !isOrchestrationV2TerminalRunStatus(status)
+  ) {
+    return null;
+  }
+
+  let match: OrchestratorMcpThreadTimelineItem | undefined;
+  yield* paginateBackward(
+    (beforePosition) =>
+      readThread({
+        ...(environmentId === undefined ? {} : { environmentId }),
+        threadId: thread.threadId,
+        view: "activity",
+        limit: READ_PAGE_LIMIT,
+        maxCharsPerItem: READ_ITEM_MAX_CHARS,
+        runLimit: 1,
+        ...(beforePosition === undefined ? {} : { beforePosition }),
+      }),
+    (page) => {
+      match = page.items.findLast((item) => item.runId === latestRunId && item.type === "error");
+      return match === undefined;
+    },
+  );
+
+  return match === undefined
+    ? null
+    : yield* readFullItemText(readThread, thread.threadId, "activity", match, environmentId);
+});
+
+export const readSessionView = Effect.fn("sessionViews.readSessionView")(function* <E>(
+  readThread: SessionViewThreadReader<E>,
+  request: SessionViewReadRequest,
+): Effect.fn.Return<SessionViewOutput, E> {
+  const view: SessionViewMode = request.view ?? "messages";
+  const environmentId = request.environmentId;
   const {
     thread,
     items: rawItems,
     hasMore,
-  } = input.itemId !== undefined
-    ? yield* readSingleViewItem(tools, input.threadId, view, input.itemId, environmentId)
-    : input.all || afterPosition !== undefined
-      ? yield* readAllViewItems(
-          tools,
-          input.threadId,
+  } = request.itemId !== undefined
+    ? yield* readSingleViewItem(readThread, request.threadId, view, request.itemId, environmentId)
+    : request.all === true || request.afterPosition !== undefined
+      ? yield* readForwardViewItems(
+          readThread,
+          request.threadId,
           view,
           environmentId,
-          afterPosition ?? -1,
-          limit,
+          request.afterPosition ?? -1,
+          request.limit,
         )
-      : yield* readLatestViewItems(tools, input.threadId, view, input.messagesLimit, environmentId);
+      : yield* readLatestViewItems(
+          readThread,
+          request.threadId,
+          view,
+          request.messagesLimit ?? 10,
+          environmentId,
+        );
 
-  const items: Array<ThreadShowNormalizedItem> = [];
+  const items: Array<SessionViewNormalizedItem> = [];
   const messages: Array<{
     readonly role: "user" | "assistant" | "system";
     readonly runId: string | null;
@@ -481,7 +464,13 @@ export const buildThreadShowViewOutput = Effect.fn("cli.threadShow.buildViewOutp
   }> = [];
 
   for (const rawItem of rawItems) {
-    const fullText = yield* readFullItemText(tools, input.threadId, view, rawItem, environmentId);
+    const fullText = yield* readFullItemText(
+      readThread,
+      request.threadId,
+      view,
+      rawItem,
+      environmentId,
+    );
     items.push(normalizeTimelineItem(rawItem, fullText, view));
     if (rawItem.type === "user_message" || rawItem.type === "assistant_message") {
       messages.push({
@@ -497,7 +486,10 @@ export const buildThreadShowViewOutput = Effect.fn("cli.threadShow.buildViewOutp
     }
   }
 
-  const error = yield* input.resolveError(thread);
+  const error = yield* readLatestRunError(readThread, thread, environmentId).pipe(
+    Effect.orElseSucceed(() => null),
+  );
+
   return {
     thread,
     view,
@@ -505,28 +497,5 @@ export const buildThreadShowViewOutput = Effect.fn("cli.threadShow.buildViewOutp
     items,
     hasMore,
     error,
-  } satisfies ThreadShowViewJsonOutput;
-});
-
-export const printThreadShowViewText = Effect.fn("cli.threadShow.printViewText")(function* (
-  output: ThreadShowViewJsonOutput,
-) {
-  const { thread, error, items } = output;
-  yield* Console.log(thread.title);
-  yield* Console.log(
-    [thread.threadId, thread.status, `${thread.providerInstanceId}/${thread.model}`].join("  "),
-  );
-  if (thread.worktreePath !== null) {
-    yield* Console.log(`${thread.branch ?? "(no branch)"}  ${thread.worktreePath}`);
-  }
-  if (thread.pendingRequestCount > 0) {
-    yield* Console.log(`Waiting for ${thread.pendingRequestCount} answer(s).`);
-  }
-  if (error !== null) {
-    yield* Console.log(`Error: ${error}`);
-  }
-  for (const item of items) {
-    const label = item.toolName !== null ? `${item.kind}:${item.toolName}` : item.kind;
-    yield* Console.log(`\n[${label}]\n${item.text}`);
-  }
+  } satisfies SessionViewOutput;
 });
