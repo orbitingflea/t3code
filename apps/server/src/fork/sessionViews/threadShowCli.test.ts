@@ -27,7 +27,7 @@ import {
   persistServerRuntimeState,
 } from "../../serverRuntimeState.ts";
 import { threadCommand, ThreadToolSessionConnector } from "../../cli/thread.ts";
-import type { ThreadShowViewJsonOutput } from "./threadShowCli.ts";
+import type { SessionViewOutput } from "./sessionViewReader.ts";
 
 vi.mock("../../auth/EnvironmentAuth.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../auth/EnvironmentAuth.ts")>();
@@ -239,7 +239,7 @@ it.effect(
         ["--view", "trace", "--all", "--json", threadId],
         call,
       );
-      const traceParsed = JSON.parse(traceLines.at(-1) ?? "{}") as ThreadShowViewJsonOutput;
+      const traceParsed = JSON.parse(traceLines.at(-1) ?? "{}") as SessionViewOutput;
       assert.strictEqual(traceParsed.view, "trace");
       assert.lengthOf(traceParsed.items, 3);
       assert.strictEqual(traceParsed.items[0]?.kind, "user");
@@ -342,7 +342,7 @@ it.effect(
         ],
         call,
       );
-      const parsed = JSON.parse(lines.at(-1) ?? "{}") as ThreadShowViewJsonOutput;
+      const parsed = JSON.parse(lines.at(-1) ?? "{}") as SessionViewOutput;
       assert.strictEqual(parsed.view, "activity");
       assert.deepStrictEqual(seenEnvs, ["env-remote", "env-remote"]);
       assert.deepStrictEqual(
@@ -406,7 +406,7 @@ it.effect(
         ["--view", "messages", "--all", "--json", threadId],
         call,
       );
-      const parsed = JSON.parse(lines.at(-1) ?? "{}") as ThreadShowViewJsonOutput;
+      const parsed = JSON.parse(lines.at(-1) ?? "{}") as SessionViewOutput;
       assert.lengthOf(parsed.items, 2);
       assert.strictEqual(parsed.items[0]?.status, "completed");
       assert.strictEqual(parsed.items[0]?.finalized, true);
@@ -512,7 +512,7 @@ it.effect("t3 thread show supports --after-position incremental reads and --item
       ["--view", "trace", "--after-position", "0", "--json", threadId],
       call,
     );
-    const incParsed = JSON.parse(incLines.at(-1) ?? "{}") as ThreadShowViewJsonOutput;
+    const incParsed = JSON.parse(incLines.at(-1) ?? "{}") as SessionViewOutput;
     assert.deepStrictEqual(
       incParsed.items.map((item) => ({
         position: item.position,
@@ -531,7 +531,7 @@ it.effect("t3 thread show supports --after-position incremental reads and --item
       ["--view", "trace", "--after-position", "2", "--json", threadId],
       call,
     );
-    const emptyParsed = JSON.parse(emptyLines.at(-1) ?? "{}") as ThreadShowViewJsonOutput;
+    const emptyParsed = JSON.parse(emptyLines.at(-1) ?? "{}") as SessionViewOutput;
     assert.deepStrictEqual(emptyParsed.items, []);
 
     const singleLines = yield* runShow(
@@ -539,7 +539,7 @@ it.effect("t3 thread show supports --after-position incremental reads and --item
       ["--view", "trace", "--item-id", "inc-1", "--json", threadId],
       call,
     );
-    const singleParsed = JSON.parse(singleLines.at(-1) ?? "{}") as ThreadShowViewJsonOutput;
+    const singleParsed = JSON.parse(singleLines.at(-1) ?? "{}") as SessionViewOutput;
     assert.lengthOf(singleParsed.items, 1);
     assert.strictEqual(singleParsed.items[0]?.position, 1);
     assert.strictEqual(singleParsed.items[0]?.itemId, "inc-1");
@@ -550,7 +550,7 @@ it.effect("t3 thread show supports --after-position incremental reads and --item
       ["--view", "trace", "--item-id", "missing-id", "--json", threadId],
       call,
     );
-    const missingParsed = JSON.parse(missingLines.at(-1) ?? "{}") as ThreadShowViewJsonOutput;
+    const missingParsed = JSON.parse(missingLines.at(-1) ?? "{}") as SessionViewOutput;
     assert.deepStrictEqual(missingParsed.items, []);
 
     const conflictExit = yield* Effect.exit(

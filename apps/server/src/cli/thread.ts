@@ -1,6 +1,7 @@
 import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 
 import {
+  EnvironmentId,
   isOrchestrationV2TerminalRunStatus,
   ModelSelection,
   NonNegativeInt,
@@ -16,8 +17,9 @@ import {
   RuntimeRequestId,
   ThreadId,
   TrimmedNonEmptyString,
-  type OrchestratorMcpThreadDetail,
+  TurnItemId,
   type OrchestratorMcpThreadListItem,
+  type OrchestratorMcpThreadReadInput,
   type OrchestratorMcpThreadStatus,
   type OrchestratorMcpThreadTimelineItem,
 } from "@t3tools/contracts";
@@ -49,13 +51,13 @@ import {
   threadSendForkArgs,
   threadSendForkFlags,
 } from "../fork/threadSend/threadSendCli.ts";
+import { readLatestRunError, readSessionView } from "../fork/sessionViews/sessionViewReader.ts";
 import {
-  buildThreadShowViewOutput,
   printThreadShowViewText,
   threadShowForkFlagError,
   threadShowForkFlags,
   usesSessionViewMode,
-} from "../fork/sessionViews/threadShowCli.ts";
+} from "../fork/sessionViews/sessionViewCli.ts";
 import { unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 
@@ -725,17 +727,6 @@ const runResultText = Effect.fn("cli.thread.runResultText")(function* (
   return item === undefined ? null : yield* readFullText(tools, threadId, item);
 });
 
-/** The latest run's last error once it ended without completing, else null. */
-const latestRunError = Effect.fn("cli.thread.latestRunError")(function* (
-  tools: ThreadTools,
-  thread: Pick<OrchestratorMcpThreadDetail, "threadId" | "status" | "latestRunId">,
-) {
-  const { status, latestRunId } = thread;
-  if (latestRunId === null || status === "idle" || status === "completed") return null;
-  if (!isOrchestrationV2TerminalRunStatus(status)) return null;
-  return yield* runResultText(tools, thread.threadId, latestRunId, "error");
-});
-
 type WaitOutcome =
   | {
       readonly type: "ended";
@@ -1385,18 +1376,19 @@ const threadShowCommand = Command.make("show", {
       yield* withThreadTools(
         flags,
         Effect.fn("cli.thread.show")(function* (tools) {
+          const readThread = (input: OrchestratorMcpThreadReadInput) =>
+            tools.call("t3_thread_read", input, OrchestratorMcpThreadReadResult);
           if (usesSessionViewMode(flags)) {
-            const output = yield* buildThreadShowViewOutput(tools, {
+            const rawEnvironment = Option.getOrUndefined(flags.environment)?.trim();
+            const output = yield* readSessionView(readThread, {
               threadId,
-              view: flags.view,
+              view: Option.getOrUndefined(flags.view),
               all: flags.all,
-              afterPosition: flags.afterPosition,
-              limit: flags.limit,
-              itemId,
-              environment: flags.environment,
+              afterPosition: Option.getOrUndefined(flags.afterPosition),
+              limit: Option.getOrUndefined(flags.limit),
+              itemId: itemId === undefined ? undefined : TurnItemId.make(itemId),
+              environmentId: rawEnvironment ? EnvironmentId.make(rawEnvironment) : undefined,
               messagesLimit: flags.messages,
-              resolveError: (thread) =>
-                latestRunError(tools, thread).pipe(Effect.orElseSucceed(() => null)),
             });
             return yield* flags.json ? printJson(output) : printThreadShowViewText(output);
           }
@@ -1419,7 +1411,7 @@ const threadShowCommand = Command.make("show", {
               })),
             ),
           );
-          const error = yield* latestRunError(tools, thread);
+          const error = yield* readLatestRunError(readThread, thread);
           if (flags.json) {
             return yield* printJson({
               thread: yield* withAllPullRequests(tools, thread),
