@@ -4038,6 +4038,8 @@ export const layerWithOptions = (
                         providerSessionId: input.providerSessionId,
                         modelSelection: input.modelSelection,
                         runtimePolicy: input.runtimePolicy,
+                        initialTurnAllowsPromptSuggestions:
+                          input.initialTurnAllowsPromptSuggestions === true,
                         promptSuggestions: promptSuggestionsEnabled,
                         backgroundCompaction: backgroundCompactionEnabled,
                         ...(input.resumeFromSession === undefined
@@ -4066,28 +4068,7 @@ export const layerWithOptions = (
                 closeInnerScope: (innerScope, reason) =>
                   closeScopeWithin(innerScope, {
                     providerSessionId: input.providerSessionId,
-<<<<<<< origin/main
                     reason,
-=======
-                    modelSelection: input.modelSelection,
-                    runtimePolicy: input.runtimePolicy,
-                    initialTurnAllowsPromptSuggestions:
-                      input.initialTurnAllowsPromptSuggestions === true,
-                    promptSuggestions: promptSuggestionsEnabled,
-                    backgroundCompaction: backgroundCompactionEnabled,
-                    ...(input.resumeFromSession === undefined
-                      ? {}
-                      : { resumeFromSession: input.resumeFromSession }),
-                    ...(input.initialNativeThreadId === undefined
-                      ? {}
-                      : { initialNativeThreadId: input.initialNativeThreadId }),
-                    ...(input.initialProviderItemIdentityVersion === undefined
-                      ? {}
-                      : {
-                          initialProviderItemIdentityVersion:
-                            input.initialProviderItemIdentityVersion,
-                        }),
->>>>>>> upstream/main
                   }),
               }).pipe(
                 // Bound scope close after cleanup; a wedged finalizer must not hold the open lock or interrupter.

@@ -4854,41 +4854,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const emitEvent = emit(input.events, input.command);
     const wakeTaskIds = input.interruptedWakeTaskIds;
-<<<<<<< origin/main
     const deliveryRun =
       input.cancelQueuedDelivery === false
         ? undefined
         : completionDeliveryRun(input.projection, cohort?.delivery);
-    const keptTaskIds = new Set([
-      ...(wakeTaskIds !== undefined && cohort?.disposition === "open"
-        ? tasks
-            .filter(
-              (task) =>
-                !wakeTaskIds.includes(task.id) &&
-                task.completionDelivery?.state !== "acknowledged" &&
-                task.completionDelivery?.state !== "delivered" &&
-                task.completionDelivery?.state !== "disposed",
-            )
-            .map((task) => task.id)
-        : []),
-      ...(input.keepQueuedDelivery === true &&
-      cohort?.disposition === "open" &&
-      cohort.delivery != null &&
-      (deliveryRun === undefined ||
-        deliveryRun.status === "queued" ||
-        deliveryRun.userMessageId !== cohort.delivery.messageId)
-        ? cohort.delivery.taskIds
-        : []),
-    ]);
-    const nextCohort =
-      keptTaskIds.size > 0
-        ? cohort!
-        : ({
-            disposition: cohort?.disposition === "disposed" ? "disposed" : input.disposition,
-            nextGeneration: cohort?.nextGeneration ?? 1,
-            delivery: null,
-          } as const);
-=======
     const keptTaskIds = new Set<NodeId>();
     if (wakeTaskIds !== undefined && cohort?.disposition === "open") {
       const interrupted = new Set(wakeTaskIds);
@@ -4937,6 +4906,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
     }
+    if (
+      input.keepQueuedDelivery === true &&
+      cohort?.disposition === "open" &&
+      cohort.delivery != null &&
+      (deliveryRun === undefined ||
+        deliveryRun.status === "queued" ||
+        deliveryRun.userMessageId !== cohort.delivery.messageId)
+    ) {
+      for (const taskId of cohort.delivery.taskIds) {
+        keptTaskIds.add(taskId);
+      }
+    }
     const keepOpen = keptTaskIds.size > 0;
     const nextCohort = keepOpen
       ? cohort!
@@ -4945,7 +4926,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           nextGeneration: cohort?.nextGeneration ?? 1,
           delivery: null,
         } as const);
->>>>>>> upstream/main
     yield* emitEvent({
       type: "run.updated",
       threadId: parentRun.threadId,
@@ -4985,12 +4965,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
       });
     }
-<<<<<<< origin/main
-    if (keptTaskIds.size > 0 || input.cancelQueuedDelivery === false) return;
-=======
     if (keepOpen || input.cancelQueuedDelivery === false) return;
-    const deliveryRun = completionDeliveryRun(input.projection, cohort?.delivery);
->>>>>>> upstream/main
     if (deliveryRun?.status === "queued") {
       yield* emitQueuedRunCancellation({
         command: input.command,
