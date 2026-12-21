@@ -34,6 +34,7 @@ import {
   composerFileAttachmentMimeType,
   composerFilesHaveSameBytes,
   composerImageSourceKey,
+  createComposerFileAttachment,
   readComposerImageBytes,
   normalizeComposerImageFileMimeType,
   rememberComposerImageSource,
@@ -222,22 +223,6 @@ export function useComposerAttachmentIntake(input: {
     const attachmentLimitError = m(
       msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`,
     );
-    const fileAttachment = (file: File): ComposerFileAttachment => {
-      const mimeType = composerFileAttachmentMimeType(file);
-      const attachmentFile =
-        file.type === mimeType
-          ? file
-          : new File([file], file.name, { type: mimeType, lastModified: file.lastModified });
-      return {
-        type: "file",
-        id: randomUUID(),
-        name: attachmentFile.name.trim() ? attachmentFile.name : "file",
-        mimeType,
-        sizeBytes: attachmentFile.size,
-        file: attachmentFile,
-        ...(options?.source ? { source: options.source } : {}),
-      };
-    };
     for (const file of files) {
       const attachmentKind = classifyComposerAttachmentFile(file);
       const fileMimeType =
@@ -323,7 +308,7 @@ export function useComposerAttachmentIntake(input: {
           error = unstageableError;
           continue;
         }
-        acceptedFiles.push(fileAttachment(file));
+        acceptedFiles.push(createComposerFileAttachment(file, options?.source));
       }
       if (!matchingReattachMarker) {
         reservedCount += 1;
@@ -434,7 +419,7 @@ export function useComposerAttachmentIntake(input: {
             failure = attachmentLimitError;
           } else {
             reservedNow += 1;
-            uploads.push(fileAttachment(entry.file));
+            uploads.push(createComposerFileAttachment(entry.file, options?.source));
           }
         }
         if (uploads.length > 0 && fallbackResult.draftLeft) {

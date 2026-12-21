@@ -173,6 +173,7 @@ import {
   attachmentsToReleaseOnUploadCapabilityLoss,
   classifyComposerAttachmentFile,
   composerOtherFilesForPresentation,
+  createComposerFileAttachment,
   fileAttachmentCapabilityBlockReason,
   fileAttachmentStagingLimit,
   fileFitsUploadLimit,
@@ -1830,12 +1831,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onRestoreQueuedAttachment: onRestoreEditingQueuedAttachment,
   });
 
-  const attachAudio = async (wav: Uint8Array<ArrayBuffer>) => {
+  const attachRecordedAudio = async (
+    wav: Uint8Array<ArrayBuffer>,
+    stage: (file: File) => Promise<boolean> | boolean,
+  ) => {
     const file = recordingFile(wav);
-    const { staged } = await stageComposerAttachments([file]);
-    if (!staged) throw new Error(gt`Could not finish voice recording.`);
+    if (!(await stage(file))) throw new Error(gt`Could not finish voice recording.`);
     saveVoiceRecording(file);
   };
+  const attachAudio = (wav: Uint8Array<ArrayBuffer>) =>
+    attachRecordedAudio(wav, async (file) => (await stageComposerAttachments([file])).staged > 0);
   const undoRemovedRecording = useRecordingUndo({
     key: attachmentTargetKey,
     environmentId,
@@ -2460,6 +2465,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             const live = resolveLiveComposerDraftTarget(composerDraftTarget);
             if (live !== null) setComposerDraftPrompt(live, text);
           },
+          attachStoredAudio: (wav) =>
+            attachRecordedAudio(wav, (file) => {
+              const live = resolveLiveComposerDraftTarget(composerDraftTarget);
+              return (
+                live !== null &&
+                addComposerDraftFiles(live, [createComposerFileAttachment(file)], {
+                  appendReference: true,
+                  allowDuplicates: true,
+                }).committedIds.length > 0
+              );
+            }),
           // The route, not the draft target: a queued-message edit has a draft id but no route.
           open: openDraftRoute,
         },

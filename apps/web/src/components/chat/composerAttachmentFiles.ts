@@ -17,6 +17,7 @@ import { mSource, msg } from "gt-react";
 import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
 import type { MessageResolver } from "../../i18n/messages";
 import { isHeicImageFile } from "../../lib/imageCompression";
+import { randomUUID } from "../../lib/utils";
 import { isVideoAttachment, videoMimeType } from "../../types";
 import { imageMimeType, isSvgAttachment } from "@t3tools/shared/image";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
@@ -177,6 +178,26 @@ export function composerFileAttachmentMimeType(file: Pick<File, "name" | "type">
     videoMimeType({ name: file.name, mimeType: file.type }) ??
     (file.type || "application/octet-stream")
   );
+}
+
+export function createComposerFileAttachment(
+  file: File,
+  source?: ComposerFileAttachment["source"],
+): ComposerFileAttachment {
+  const mimeType = composerFileAttachmentMimeType(file);
+  const attachmentFile =
+    file.type === mimeType
+      ? file
+      : new File([file], file.name, { type: mimeType, lastModified: file.lastModified });
+  return {
+    type: "file",
+    id: randomUUID(),
+    name: attachmentFile.name.trim() ? attachmentFile.name : "file",
+    mimeType,
+    sizeBytes: attachmentFile.size,
+    file: attachmentFile,
+    ...(source ? { source } : {}),
+  };
 }
 
 export function classifyComposerAttachmentFile(

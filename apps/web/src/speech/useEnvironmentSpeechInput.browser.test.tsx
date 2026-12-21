@@ -58,6 +58,7 @@ const mocks = vi.hoisted(() => ({
   projectWords: {} as Record<string, SpeechCustomWords>,
   transcripts: [] as Array<string | Error>,
   committed: vi.fn(),
+  storedAudio: vi.fn(),
   toast: vi.fn(),
   draft: "",
   appleSpeech: false,
@@ -279,6 +280,7 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.projectWords = {};
   mocks.transcripts = [];
   mocks.committed.mockClear();
+  mocks.storedAudio.mockClear();
   mocks.toast.mockClear();
   mocks.draft = "";
   mocks.appleSpeech = false;
@@ -321,6 +323,9 @@ function Probe(props: {
           readStoredText: () => mocks.storedDraft,
           commitStoredText: (text) => {
             mocks.storedDraft = text;
+          },
+          attachStoredAudio: async (wav, signal) => {
+            mocks.storedAudio(wav, signal);
           },
           open: () => {},
         }
@@ -883,6 +888,74 @@ it("restores cancelled audio after a draft promotes to a thread", async () => {
     );
     await act(() => undo());
     expect(mocks.committed).toHaveBeenCalledOnce();
+  } finally {
+    localStorage.removeItem(key);
+  }
+});
+
+it("attaches a raw recording after unmounting and remounting its owner", async () => {
+  setup({ destination: "env-a" });
+  const key = "t3code:voice-raw-audio:v1";
+  localStorage.setItem(key, "true");
+  try {
+    using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array(160).buffer));
+    await using screen = await render(
+      <>
+        <GlobalVoiceInputIndicator />
+        <Probe key="mount-1" ownerKey="thread-a" persistent acceptsAudio />
+      </>,
+    );
+    await act(() => mocks.voice.start());
+    expect(mocks.voice.state.phase).toBe("recording");
+    await screen.rerender(
+      <>
+        <GlobalVoiceInputIndicator />
+        <Probe key="mount-2" ownerKey="thread-b" persistent acceptsAudio />
+      </>,
+    );
+    await screen.rerender(
+      <>
+        <GlobalVoiceInputIndicator />
+        <Probe key="mount-3" ownerKey="thread-a" persistent acceptsAudio />
+      </>,
+    );
+    expect(mocks.voice.state.phase).toBe("recording");
+    await act(() => mocks.voice.stop());
+    await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("idle"));
+    expect(mocks.committed).toHaveBeenCalledOnce();
+    expect(mocks.storedAudio).not.toHaveBeenCalled();
+  } finally {
+    localStorage.removeItem(key);
+  }
+});
+
+it("stops a persistent raw recording from the global indicator while viewing another owner", async () => {
+  setup({ destination: "env-a" });
+  const key = "t3code:voice-raw-audio:v1";
+  localStorage.setItem(key, "true");
+  try {
+    using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array(160).buffer));
+    await using screen = await render(
+      <>
+        <GlobalVoiceInputIndicator />
+        <Probe ownerKey="thread-a" persistent acceptsAudio />
+      </>,
+    );
+    await act(() => mocks.voice.start());
+    expect(mocks.voice.state.phase).toBe("recording");
+    await screen.rerender(
+      <>
+        <GlobalVoiceInputIndicator />
+        <Probe ownerKey="thread-b" persistent acceptsAudio />
+      </>,
+    );
+    await expect.element(page.getByRole("button", { name: "Stop voice input" })).toBeVisible();
+    await page.getByRole("button", { name: "Stop voice input" }).click();
+    await vi.waitFor(() => expect(mocks.storedAudio).toHaveBeenCalledOnce());
+    expect(mocks.committed).not.toHaveBeenCalled();
+    await expect
+      .element(page.getByText("This draft is no longer available."))
+      .not.toBeInTheDocument();
   } finally {
     localStorage.removeItem(key);
   }
