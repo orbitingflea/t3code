@@ -975,6 +975,22 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           }
           expect(positions).toEqual(rows.map((row) => row.position));
 
+          const fullPage = yield* service.readThread(
+            makeScope(),
+            {
+              threadId: parentThreadId,
+              view: "activity",
+              limit: 100,
+              maxCharsPerItem: 1_500,
+              afterPosition: -1,
+            },
+            { maxResultBytes: Number.POSITIVE_INFINITY },
+          );
+          expect(fullPage.hasMore).toBe(false);
+          expect(fullPage.items.map((item) => item.position)).toEqual(
+            rows.map((row) => row.position),
+          );
+
           const redacted = input.replace("token", "[withheld]");
           const pages: Array<string> = [];
           const inputs: string[] = [];
