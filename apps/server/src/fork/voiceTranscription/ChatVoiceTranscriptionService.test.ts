@@ -44,6 +44,8 @@ import * as ThreadForkService from "../../orchestration-v2/ThreadForkService.ts"
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
+import { buildAntigravityModelsFromSession } from "../../provider/AntigravityProvider.ts";
+import { antigravityModelSupportsAudioInput } from "./antigravityAudioModels.ts";
 import * as ChatVoiceTranscriptionService from "./ChatVoiceTranscriptionService.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
@@ -695,4 +697,43 @@ it.effect(
         assert.strictEqual(cancelledMsg?.voiceTranscripts?.[cancelledAtt.id]?.status, "pending");
       }).pipe(Effect.provide(baseLayer));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("marks only audio-capable Antigravity Gemini models as supportsAudioInput", () =>
+  Effect.sync(() => {
+    assert.isTrue(antigravityModelSupportsAudioInput("gemini-3.8-flash"));
+    assert.isTrue(antigravityModelSupportsAudioInput("gemini-pro-agent"));
+    assert.isFalse(antigravityModelSupportsAudioInput("gemini-4-carbon"));
+    assert.isFalse(antigravityModelSupportsAudioInput("gemini-pro-orchestrator"));
+    assert.isFalse(antigravityModelSupportsAudioInput("claude-opus-5-5"));
+
+    const models = buildAntigravityModelsFromSession(
+      {
+        configOptions: [
+          {
+            id: "model",
+            name: "Model",
+            category: "model",
+            type: "select",
+            currentValue: "gemini-3.8-flash",
+            options: [
+              { value: "gemini-3.8-flash", name: "Gemini 3.8 Flash" },
+              { value: "gemini-4-carbon", name: "Gemini 4 Carbon" },
+              { value: "claude-opus-5-5", name: "Claude Opus 5.5" },
+            ],
+          },
+        ],
+      },
+      undefined,
+      { supportsAudioInput: true },
+    );
+    assert.deepStrictEqual(
+      models.map((m) => [m.slug, m.supportsAudioInput === true]),
+      [
+        ["gemini-3.8-flash", true],
+        ["gemini-4-carbon", false],
+        ["claude-opus-5-5", false],
+      ],
+    );
+  }),
 );
