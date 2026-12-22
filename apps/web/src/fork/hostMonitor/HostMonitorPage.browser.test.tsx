@@ -1,14 +1,27 @@
 import "~/index.css";
 
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   EnvironmentId,
   type HostMonitorProcess,
   type HostMonitorSnapshot,
+  ProjectId,
 } from "@t3tools/contracts";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+  type AnyRouter,
+} from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../../test/render";
+import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import { startMainAppLocationTracking } from "../../components/sidebar/mainAppLocation";
 import { dismissContextMenu } from "../../contextMenuFallback";
 import type { HostMonitorView } from "./hostMonitorState";
 
@@ -240,6 +253,42 @@ async function useViewport(width: number, height: number) {
   return { [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height) };
 }
 
+function createSystemTestRouter(initialPath: string) {
+  const rootRoute = createRootRoute({ component: () => <Outlet /> });
+  const threadRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "$environmentId/$threadId",
+  });
+  const draftRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "draft/$draftId",
+  });
+  const systemRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "system",
+    component: HostMonitorPage,
+  });
+  return createRouter({
+    routeTree: rootRoute.addChildren([threadRoute, draftRoute, systemRoute]),
+    history: createMemoryHistory({ initialEntries: [initialPath] }),
+    disableGlobalCatchBoundary: true,
+  });
+}
+
+function trackMainAppLocation(router: AnyRouter): Disposable {
+  const stop = startMainAppLocationTracking(router);
+  return {
+    [Symbol.dispose]() {
+      stop();
+      const emptyRouter = createRouter({
+        routeTree: createRootRoute({}),
+        history: createMemoryHistory({ initialEntries: ["/"] }),
+      });
+      startMainAppLocationTracking(emptyRouter)();
+    },
+  };
+}
+
 describe("HostMonitorPage", () => {
   it("shows the collecting state while the server warms up", async () => {
     reset({ status: "warmingUp", stale: false });
@@ -293,6 +342,74 @@ describe("HostMonitorPage", () => {
     await page.getByRole("option", { name: "Build box" }).click();
     await expect.element(picker).toHaveTextContent("Build box");
     expect(mockState.viewTargets.at(-1)).toBe("env-host-monitor");
+  });
+
+  it("defaults to the active server thread environment and still allows manual switching", async () => {
+    reset(ready());
+    mockState.primary = BUILD_BOX;
+    mockState.environments = [BUILD_BOX, REMOTE_BOX];
+    await using _viewport = await useViewport(1280, 800);
+    const router = createSystemTestRouter(`/${REMOTE_BOX.environmentId}/thread-1`);
+    using _tracking = trackMainAppLocation(router);
+    await router.load();
+    // Real routes record the return thread target that the default test router omits.
+    await using _screen = await render(<RouterProvider router={router} />, { router: false });
+    await act(() => router.navigate({ to: "/system" }));
+
+    const picker = dialog().getByRole("combobox", { name: "Environment" });
+    await expect.element(picker).toHaveTextContent("Remote box");
+    expect(mockState.viewTargets.at(-1)).toBe("env-remote");
+
+    await picker.click();
+    await page.getByRole("option", { name: "Build box" }).click();
+    await expect.element(picker).toHaveTextContent("Build box");
+    expect(mockState.viewTargets.at(-1)).toBe("env-host-monitor");
+  });
+
+  it("defaults to the active draft thread environment and falls back when unavailable", async () => {
+    reset(ready());
+    mockState.primary = BUILD_BOX;
+    mockState.environments = [BUILD_BOX, REMOTE_BOX];
+    const draftId = DraftId.make("draft-remote-monitor");
+    const previousDraftThreads = useComposerDraftStore.getState().draftThreadsByThreadKey;
+    useComposerDraftStore
+      .getState()
+      .setProjectDraftThreadId(
+        scopeProjectRef(REMOTE_BOX.environmentId, ProjectId.make("proj-remote")),
+        draftId,
+      );
+    using _restoreDrafts = {
+      [Symbol.dispose]() {
+        useComposerDraftStore.setState({ draftThreadsByThreadKey: previousDraftThreads });
+      },
+    };
+    await using _viewport = await useViewport(1280, 800);
+
+    {
+      const router = createSystemTestRouter(`/draft/${draftId}`);
+      using _tracking = trackMainAppLocation(router);
+      await router.load();
+      // Real routes record the return draft target that the default test router omits.
+      await using _screen = await render(<RouterProvider router={router} />, { router: false });
+      await act(() => router.navigate({ to: "/system" }));
+
+      const picker = dialog().getByRole("combobox", { name: "Environment" });
+      await expect.element(picker).toHaveTextContent("Remote box");
+      expect(mockState.viewTargets.at(-1)).toBe("env-remote");
+    }
+
+    {
+      const router = createSystemTestRouter("/env-missing/thread-2");
+      using _tracking = trackMainAppLocation(router);
+      await router.load();
+      // Real routes record the return thread target that the default test router omits.
+      await using _screen = await render(<RouterProvider router={router} />, { router: false });
+      await act(() => router.navigate({ to: "/system" }));
+
+      const picker = dialog().getByRole("combobox", { name: "Environment" });
+      await expect.element(picker).toHaveTextContent("Build box");
+      expect(mockState.viewTargets.at(-1)).toBe("env-host-monitor");
+    }
   });
 
   it("shows the host and its picker on a phone", async () => {
