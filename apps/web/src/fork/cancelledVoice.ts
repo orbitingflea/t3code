@@ -6,7 +6,9 @@ import { useStableCallback } from "../hooks/useStableCallback";
 import { getMessages, msg } from "gt-react";
 import { toastManager } from "../components/ui/toast";
 
-type Recording = Uint8Array<ArrayBuffer> | ComposerFileAttachment | ChatFileAttachment;
+export const RAW_AUDIO_ESCAPE_HINT = "Esc saves the recording to your draft";
+
+type Recording = ComposerFileAttachment | ChatFileAttachment;
 
 type RecordingOwner = {
   readonly key: string;

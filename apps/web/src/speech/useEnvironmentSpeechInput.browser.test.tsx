@@ -19,8 +19,8 @@ import { act, render, stubGlobal } from "../../test/render";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import { VoiceInputSetup } from "../components/chat/VoiceInputSetup";
 import type { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
-import { useRecordingUndo } from "../fork/cancelledVoice";
 import { useEnvironmentSpeechInput } from "./useEnvironmentSpeechInput";
+import { backgroundVoiceInput } from "./voiceInputSession";
 import {
   chooseAudioDestination,
   chooseTranscriptCleanup,
@@ -300,17 +300,11 @@ function Probe(props: {
   readonly showWizard?: boolean;
   readonly ownerKey?: string;
   readonly persistent?: boolean;
-  readonly resolveOwnerKey?: () => string | null;
   readonly acceptsAudio?: boolean;
+  readonly attachAudioOnCancel?: boolean;
 }) {
-  const cancelAudio = useRecordingUndo({
-    key: props.ownerKey ?? "draft",
-    environmentId: THREAD_ENV as EnvironmentId,
-    resolveKey: props.resolveOwnerKey,
-    restore: mocks.committed,
-  });
   const value = useEnvironmentSpeechInput({
-    cancelAudio,
+    attachAudioOnCancel: props.attachAudioOnCancel,
     environmentId: THREAD_ENV as EnvironmentId,
     projectId: props.projectId as ProjectId | undefined,
     projectName: props.projectName,
@@ -833,61 +827,75 @@ it("keeps a raw recording in its thread draft while a question prompt takes the 
   }
 });
 
-it("keeps cancelled audio out of the draft until Undo and never attaches it to another owner", async () => {
+it("attaches unfinished raw audio to the draft on cancel without showing an undo toast or submitting", async () => {
   setup({ destination: "env-a" });
   const key = "t3code:voice-raw-audio:v1";
   localStorage.setItem(key, "true");
   try {
-    await using screen = await render(<Probe ownerKey="original" acceptsAudio />);
+    await using _screen = await render(
+      <Probe ownerKey="original" acceptsAudio attachAudioOnCancel />,
+    );
     using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array([0.5]).buffer));
+    const submit = vi.fn();
     await act(() => mocks.voice.start());
-    await act(() => mocks.voice.cancel());
+    await act(() => {
+      mocks.voice.cancel();
+      mocks.voice.cancel();
+      mocks.voice.submitAfterDictation(submit);
+    });
     await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("idle"));
-    const undo = mocks.toast.mock.lastCall?.[0].actionProps.onClick;
-    expect(mocks.committed).not.toHaveBeenCalled();
-    await screen.rerender(<Probe key="other" ownerKey="other" acceptsAudio />);
-    await act(() => undo());
-    expect(mocks.committed).not.toHaveBeenCalled();
-    await screen.rerender(<Probe key="remounted" ownerKey="original" acceptsAudio />);
-    await act(() => undo());
     expect(mocks.committed).toHaveBeenCalledOnce();
     const wav = mocks.committed.mock.calls[0]?.[0];
     expect(new DataView(wav.buffer).getInt16(44, true)).toBe(16384);
+    expect(mocks.toast).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
   } finally {
     localStorage.removeItem(key);
   }
 });
 
-it("restores cancelled audio after a draft promotes to a thread", async () => {
+it("attaches a persistent raw recording to its stored draft on background cancel", async () => {
   setup({ destination: "env-a" });
   const key = "t3code:voice-raw-audio:v1";
   localStorage.setItem(key, "true");
   try {
-    let liveOwnerKey: string | null = "draft:1";
-    await using screen = await render(
-      <Probe ownerKey="draft:1" persistent resolveOwnerKey={() => liveOwnerKey} acceptsAudio />,
-    );
     using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array([0.25]).buffer));
+    await using screen = await render(
+      <>
+        <GlobalVoiceInputIndicator />
+        <Probe ownerKey="thread-a" persistent acceptsAudio attachAudioOnCancel />
+      </>,
+    );
+    await act(() => mocks.voice.start());
+    await screen.rerender(
+      <>
+        <GlobalVoiceInputIndicator />
+        <Probe ownerKey="thread-b" persistent acceptsAudio attachAudioOnCancel />
+      </>,
+    );
+    await act(() => backgroundVoiceInput()?.cancel());
+    await vi.waitFor(() => expect(mocks.storedAudio).toHaveBeenCalledOnce());
+    const wav = mocks.storedAudio.mock.calls[0]?.[0];
+    expect(new DataView(wav.buffer).getInt16(44, true)).toBe(8192);
+    expect(mocks.committed).not.toHaveBeenCalled();
+    expect(mocks.toast).not.toHaveBeenCalled();
+  } finally {
+    localStorage.removeItem(key);
+  }
+});
+
+it("discards raw audio on cancel when attachAudioOnCancel is disabled", async () => {
+  setup({ destination: "env-a" });
+  const key = "t3code:voice-raw-audio:v1";
+  localStorage.setItem(key, "true");
+  try {
+    await using _screen = await render(<Probe ownerKey="tree-card" acceptsAudio />);
+    using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array([0.5]).buffer));
     await act(() => mocks.voice.start());
     await act(() => mocks.voice.cancel());
     await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("idle"));
-    const undo = mocks.toast.mock.lastCall?.[0].actionProps.onClick;
-    liveOwnerKey = "env:thread-1";
-    await screen.rerender(
-      <Probe ownerKey="other" persistent resolveOwnerKey={() => liveOwnerKey} acceptsAudio />,
-    );
-    await act(() => undo());
     expect(mocks.committed).not.toHaveBeenCalled();
-    await screen.rerender(
-      <Probe
-        ownerKey="env:thread-1"
-        persistent
-        resolveOwnerKey={() => liveOwnerKey}
-        acceptsAudio
-      />,
-    );
-    await act(() => undo());
-    expect(mocks.committed).toHaveBeenCalledOnce();
+    expect(mocks.toast).not.toHaveBeenCalled();
   } finally {
     localStorage.removeItem(key);
   }

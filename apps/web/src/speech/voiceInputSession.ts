@@ -58,7 +58,7 @@ export type VoiceRecordingContext = {
 };
 
 export type VoiceInputTarget = {
-  readonly cancelRecording?: ((wav: Uint8Array<ArrayBuffer>) => void) | undefined;
+  readonly attachOnCancel?: boolean | undefined;
   readonly attachRecording?:
     | ((wav: Uint8Array<ArrayBuffer>, signal: AbortSignal) => Promise<void>)
     | null;
@@ -126,7 +126,7 @@ export class VoiceInputSession {
   private readonly controller: VoiceInputController;
   private target: VoiceInputTarget | null = null;
   private pendingAction:
-    | "undo"
+    | "attach-draft"
     | {
         readonly ownerKey: string;
         readonly submit: (text: string) => void;
@@ -261,10 +261,6 @@ export class VoiceInputSession {
           const wav = encodeSpeechWav(samples);
           const target = this.target;
           if (!target?.attachRecording) throw new Error();
-          if (this.pendingAction === "undo") {
-            target.cancelRecording?.(wav);
-            return "cancelled";
-          }
           await target.attachRecording(wav, options.signal);
           const waiting =
             this.pendingSubmission && this.target?.waitForSubmission?.(options.signal);
@@ -340,7 +336,7 @@ export class VoiceInputSession {
   }
 
   private get pendingSubmission() {
-    return this.pendingAction === "undo" ? null : this.pendingAction;
+    return this.pendingAction === "attach-draft" ? null : this.pendingAction;
   }
 
   get state(): VoiceInputState {
@@ -406,7 +402,7 @@ export class VoiceInputSession {
   queueSubmission(ownerKey: string, submit: (text: string) => void): boolean {
     if (
       this.disposed ||
-      this.pendingAction === "undo" ||
+      this.pendingAction === "attach-draft" ||
       this.target?.ownerKey !== ownerKey ||
       !voiceInputBlocksSubmission(this.controller.currentState)
     ) {
@@ -425,9 +421,13 @@ export class VoiceInputSession {
   }
 
   cancel(): void {
-    if (this.pendingAction === "undo") return;
-    if (this.target?.cancelRecording && this.state.phase === "recording") {
-      this.pendingAction = "undo";
+    if (this.pendingAction === "attach-draft") return;
+    if (
+      this.target?.attachOnCancel &&
+      this.target.attachRecording &&
+      this.state.phase === "recording"
+    ) {
+      this.pendingAction = "attach-draft";
       void this.controller.stop();
     } else {
       this.abandon();
