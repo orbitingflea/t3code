@@ -40,6 +40,8 @@ let nextGotoBehavior:
   | null = null;
 
 vi.mock("../preview/ServerBrowserContexts.ts", () => ({
+  grantPreviewPermissions: async () => {},
+  pagePainting: async () => undefined,
   presentAsChrome: async () => {},
   ServerBrowserContexts: class {
     async contextFor() {

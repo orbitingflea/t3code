@@ -8,23 +8,23 @@ import type { PreviewBrowserRelease } from "../preview/PreviewBrowser.ts";
 // macOS keeps the shell: the Chrome app bundle holds symlinks the installer will not unpack.
 // Pin from each chrome zip in known-good-versions-with-downloads.json, at PreviewBrowser.VERSION:
 // the browser's --user-agent names that version in both modes.
-const VERSION = "158.0.8127.88";
+const VERSION = "159.0.8154.112";
 const ARCHIVES: Partial<Record<string, { readonly bytes: number; readonly sha256: string }>> = {
   linux64: {
-    bytes: 208_082_347,
-    sha256: "59e3b43f8b3aaa292238fbdcfb36a93127debd53e212510dcdc2cc8812b4b57e",
+    bytes: 209_036_698,
+    sha256: "6b10f4a9d82f26bff4c2ad4884f3ff955245de7cd8c9ec0745eee485fdd2f4eb",
   },
   "linux-arm64": {
-    bytes: 205_794_810,
-    sha256: "91669b5de79af808d498037dd974e4b09461776a1b5240b3bb656abd17e5d3ab",
+    bytes: 207_265_436,
+    sha256: "e843c235a8544e90d5db31d8113d49b3cffc40e57e3701280791a455c2994b5d",
   },
   win32: {
-    bytes: 196_213_788,
-    sha256: "b994ff42d7b4b6c90bf66e13d7f4653ee4bb88dd5677e08241c2f3f01a61e877",
+    bytes: 188_857_715,
+    sha256: "4b85a4c0fec21bafff337ccc9dc79d8d1a1daedc6a7c761ffb5d8fe5b5f9d0f1",
   },
   win64: {
-    bytes: 214_931_627,
-    sha256: "fda73ca9ffc7f02c5c85165cb472152540a76a7cecd8ec11314ea781e4454109",
+    bytes: 218_390_088,
+    sha256: "15213afbf51b58d415731ad42d53fac7e2151b534c4325c2b14c5899e9ca9f31",
   },
 };
 

@@ -1307,11 +1307,8 @@ const make = Effect.gen(function* () {
     if (adopted?.page.isClosed()) throw new Error("The popup closed before it opened.");
     const page = adopted?.page ?? desktop?.page ?? (await context.newPage());
     if (!desktop) opened.push(() => page.close());
-<<<<<<< origin/main
-    if (!desktop) await loopbackRouter.install(context, page);
-=======
     if (!desktop) await contextsProvider.grantPreviewPermissions(context, page);
->>>>>>> upstream/main
+    if (!desktop) await loopbackRouter.install(context, page);
     const cdp = await context.newCDPSession(page);
     // Tried on Linux only. A page that does not draw again after a stop is lost to everyone.
     const setPainting = desktop || host.platform !== "linux" ? undefined : await pagePainting(page);

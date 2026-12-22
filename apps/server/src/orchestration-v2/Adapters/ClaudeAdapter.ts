@@ -2199,13 +2199,6 @@ export const makeClaudeQueryRunner = (
                   );
                   const onStartupPhase = input.onStartupPhase ?? (() => Effect.void);
                   yield* onStartupPhase("mcp");
-<<<<<<< origin/main
-                  yield* registerClaudeMcpServers(queryRuntime, mcpServers, input).pipe(
-                    Effect.catchIf(
-                      () => processExited,
-                      () => Effect.void,
-                    ),
-=======
                   const foreground = { ...mcpServers };
                   if (initialized?.mcp_servers_applied) {
                     for (const [name] of background) delete foreground[name];
@@ -2213,14 +2206,11 @@ export const makeClaudeQueryRunner = (
                     // A wrapper or downgrade can replace the CLI without changing its path.
                     input.forgetMcpTimeouts?.();
                   }
-                  // Errors and mcp_status can echo headers; log only server names.
-                  const failed = yield* Effect.tryPromise({
-                    try: () => queryRuntime.setMcpServers(foreground),
-                    catch: (cause) => queryRunnerError(cause, "setMcpServers"),
-                  }).pipe(
-                    Effect.map((result) => Object.keys(result.errors)),
-                    Effect.orElseSucceed(() => Object.keys(foreground)),
->>>>>>> upstream/main
+                  yield* registerClaudeMcpServers(queryRuntime, foreground, input).pipe(
+                    Effect.catchIf(
+                      () => processExited,
+                      () => Effect.void,
+                    ),
                     Effect.timeoutOrElse({
                       duration: CLAUDE_MCP_REGISTRATION_TIMEOUT,
                       orElse: timedOut("setMcpServers"),
@@ -2228,21 +2218,12 @@ export const makeClaudeQueryRunner = (
                     // A timed-out registration reopens the CLI, which boots before it registers again.
                     Effect.ensuring(Effect.suspend(() => onStartupPhase(undefined))),
                   );
-<<<<<<< origin/main
-=======
                   if (stdio?.late && !processExited) {
                     // User commands normally connect without holding up the first turn.
                     void queryRuntime
                       .setMcpServers({ ...foreground, ...stdio.late })
                       .catch(() => {});
                   }
-                  if (failed.length > 0) {
-                    yield* Effect.logWarning("orchestration-v2.claude-mcp-servers-unavailable", {
-                      threadId: input.threadId,
-                      servers: failed,
-                    });
-                  }
->>>>>>> upstream/main
                 }
                 yield* logProtocolEvent({
                   direction: "outgoing",
@@ -16289,9 +16270,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   threadId: turnInput.threadId,
                   providerSessionId: input.providerSessionId,
                   options: queryOptions,
-<<<<<<< origin/main
                   shellPolicy: mcpOverrides.shellPolicy,
-=======
                   mcpSession,
                   ...(canRetryMcp &&
                     stalledMcpServers.size > 0 && {
@@ -16299,7 +16278,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       retryMcpInBackground: (name) =>
                         stalledMcpServers.has(startupKey(queryOptions, program, name)),
                     }),
->>>>>>> upstream/main
                   ...(turnInput.resume ? { resume: true } : {}),
                   onStartupPhase: (phase) => reportStartupPhase(phase ?? openPhase),
                 })

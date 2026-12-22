@@ -6,13 +6,9 @@ Dictate into the composer, citation comments, diff/file annotations, PR comments
 
 **Settings → Voice → Raw audio** is on by default on this device to record a message for a model that accepts audio. Press **Send** while recording to stop and send in one step. To review the recording first, press **Stop**. You can remove it or keep typing. When you send, your text and recording go directly to the thread’s model without waiting for transcription. When an enabled Antigravity provider is available, T3 Code also transcribes the sent recording in the background (with recent visible conversation context) and shows the transcript in place with a button to replay the original audio. Once sent, the recording stays in the thread for playback.
 
-<<<<<<< origin/main
 On web and desktop, press `Esc` to cancel a recording or click **×** next to the waveform to remove it. Choose **Undo** in the 10-second notice to put the recording back in your draft. You can play it before sending. A recording cancelled with `Esc` stays on this device unless you choose **Undo**.
 
-Dictation applies when **Raw audio** is off, in other editors, and for models that don’t advertise audio support. You can also attach an existing `.wav` file.
-=======
-Dictation is the default. It still applies to other editors and models that don’t advertise audio support. You can also attach an existing `.wav` or `.m4a` file.
->>>>>>> upstream/main
+Dictation applies when **Raw audio** is off, in other editors, and for models that don’t advertise audio support. You can also attach an existing `.wav` or `.m4a` file.
 
 - With a ChatGPT sharing connection, Codex uses dictation even when **Raw audio** is on. With a Codex CLI connection, you can send recordings to models that support audio.
 - [Antigravity](./providers-antigravity.md#skills-and-attachments) supports WAV and other audio formats up to 20 MiB per file.

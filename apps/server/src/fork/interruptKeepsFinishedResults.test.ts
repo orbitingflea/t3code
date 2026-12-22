@@ -837,7 +837,8 @@ it.effect.each(["pending", "in-flight-fail", "in-flight-ok"] as const)(
         assert.equal(steerCalls, steerTiming === "pending" ? 0 : 1);
         assert.equal(started.length, 2);
         assert.equal(started[1]?.message.messageId, steeredMessage!.id);
-        assert.include(started[1]?.message.text ?? "", String(task.id));
+        assert.include(started[1]?.message.text ?? "", String(task.childThreadId));
+        assert.include(started[1]?.message.text ?? "", `…${String(task.id).slice(-4)}`);
       }).pipe(
         Effect.provide(
           ProviderReplayHarness.layerWithRegistry(

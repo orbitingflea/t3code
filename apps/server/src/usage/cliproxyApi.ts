@@ -31,7 +31,7 @@ import {
   makeUnavailableUsageLimits,
   makeUsageLimits,
 } from "@t3tools/provider-core/server/usageLimits";
-import { withAccountReadAt } from "../fork/usageReadAt/usageReadAt.ts";
+import { usageReadAt, withAccountReadAt } from "../fork/usageReadAt/usageReadAt.ts";
 import * as ClaudeHub from "../fork/claudeUsageSource/claudeHub.ts";
 import { hubProvidersWithAntigravity } from "../fork/antigravityUsageSource/antigravityHub.ts";
 
@@ -299,20 +299,13 @@ const CODEX_HUB: HubProvider = {
       : {}),
   }),
   read: Effect.fnUntraced(function* ({ account, call, checkedAt }) {
-<<<<<<< origin/main
-    const [{ body, usage }, available] = yield* Effect.all(
+    const [[{ body, usage }, receivedAtMs], available] = yield* Effect.all(
       [
         call(`${CODEX_BASE}/usage`).pipe(
           Effect.flatMap((body) =>
             decodeCodexUsage(body).pipe(Effect.map((usage) => ({ body, usage }))),
           ),
-=======
-    const [[usage, receivedAtMs], available] = yield* Effect.all(
-      [
-        call(`${CODEX_BASE}/usage`).pipe(
-          Effect.flatMap(decodeCodexUsage),
           Effect.zip(Clock.currentTimeMillis),
->>>>>>> upstream/main
         ),
         credits(call).pipe(
           Effect.timeoutOption(OPTIONAL_HUB_CALL_TIMEOUT),
@@ -322,6 +315,8 @@ const CODEX_HUB: HubProvider = {
       ],
       { concurrency: 2 },
     );
+    const readAt = usageReadAt(body);
+    const resetBaseMs = readAt === undefined ? receivedAtMs : Date.parse(readAt);
     const toWindow = (window: typeof CodexWindow.Type | null | undefined) =>
       window
         ? {
@@ -329,7 +324,7 @@ const CODEX_HUB: HubProvider = {
             resetsAt:
               window.reset_at ??
               (isResetDelay(window.reset_after_seconds)
-                ? receivedAtMs / 1000 + window.reset_after_seconds
+                ? resetBaseMs / 1000 + window.reset_after_seconds
                 : null),
             ...(window.limit_window_seconds === undefined
               ? {}

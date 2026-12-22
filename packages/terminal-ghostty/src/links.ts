@@ -1,10 +1,7 @@
-<<<<<<< origin/main
-import { blankCjkPunctuation, nonCjkScriptPunctuationStop } from "@t3tools/shared/fork/cjkLinkEnd";
-=======
 // AGENTS, STOP ADDING A FRICKING REGEX FOR EVERY CLI THAT PRINTS A FILE PATH.
 // IF YOUR FIX NEEDS TO KNOW WHICH TOOL PRINTED THE LINE, DON'T ADD IT HERE.
 
->>>>>>> upstream/main
+import { blankCjkPunctuation, nonCjkScriptPunctuationStop } from "@t3tools/shared/fork/cjkLinkEnd";
 import { scriptPunctuationAfterAscii } from "@t3tools/shared/markdownLinks";
 import { parseFileUrlHref, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
@@ -947,15 +944,15 @@ function extractUnframedLinks(
   // Bound speculative parsing on wrapped output. Ordinary paths and URLs have no such limit.
   const scanDiagnostics = line.length <= 4096;
   const diagnosticOffset = scanDiagnostics ? (PIPE_PREFIX.exec(line)?.[0].length ?? 0) : 0;
-  const diagnosticRow = line.slice(diagnosticOffset);
+  const diagnosticRow = prose.slice(diagnosticOffset);
   const firstLocation = scanDiagnostics ? LOCATION.exec(diagnosticRow) : null;
   const firstMatch = scanDiagnostics
     ? diagnosticPath(diagnosticRow, continues, firstLocation)
     : undefined;
   const first = firstMatch && { ...firstMatch, index: diagnosticOffset + firstMatch.index };
   const diagnostics = first ? [first] : [];
-  if (scanDiagnostics && !continues && line.includes(" line ")) {
-    for (const later of laterLineDiagnostics(line)) {
+  if (scanDiagnostics && !continues && prose.includes(" line ")) {
+    for (const later of laterLineDiagnostics(prose)) {
       if (!first || later.index >= first.index + first[0].length) diagnostics.push(later);
     }
   }
@@ -982,7 +979,7 @@ function extractUnframedLinks(
   ).filter((match) => !mayIncludeProse(match) || isPath(match));
   const candidates: LinkCandidate[] = [...folderPaths];
   candidates.push(...diagnostics.filter((diagnostic) => !spaced.includes(diagnostic)));
-  for (const match of separatedLine.matchAll(FILE_PATH_PATTERN)) {
+  for (const match of prose.matchAll(FILE_PATH_PATTERN)) {
     // The first location needs diagnostic context. Later references can be just `name.ext:line: `.
     if (
       match.groups?.reference &&
@@ -994,41 +991,7 @@ function extractUnframedLinks(
   const bareMatches = collectMatches(
     line,
     "path",
-<<<<<<< origin/main
-    [
-      ...(goConfigFile ? [goConfigFile] : []),
-      ...(dashScript && dashScript !== spaced ? [dashScript] : []),
-      ...(swiftFile ? [swiftFile] : []),
-      ...(rakuFile ? [rakuFile] : []),
-      ...(phpFile && !phpInFolder ? [phpFile] : []),
-      ...(includeFile ? [includeFile] : []),
-      ...(gdbFrameFile ? [gdbFrameFile] : []),
-      ...(valgrindFrameFile ? [valgrindFrameFile] : []),
-      ...(psqlFile ? [psqlFile] : []),
-      ...(xmllintFile ? [xmllintFile] : []),
-      ...(xsltprocFile ? [xsltprocFile] : []),
-      ...(hadolintFile && hadolintFile !== spaced ? [hadolintFile] : []),
-      ...(codespellFile ? [codespellFile] : []),
-      ...(roffFile && roffFile !== spaced ? [roffFile] : []),
-      ...(chktexFile ? [chktexFile] : []),
-      ...(cpplintFile && cpplintFile !== spaced ? [cpplintFile] : []),
-      ...(cSourceFile ? [cSourceFile] : []),
-      ...(pydocstyleFile && pydocstyleFile !== spaced ? [pydocstyleFile] : []),
-      ...(docutilsFile && docutilsFile !== spaced ? [docutilsFile] : []),
-      ...(checkbashismsFile && checkbashismsFile !== spaced ? [checkbashismsFile] : []),
-      ...(flawfinderFile && flawfinderFile !== spaced ? [flawfinderFile] : []),
-      ...(iverilogFile ? [iverilogFile] : []),
-      ...(graphvizFile ? [graphvizFile] : []),
-      ...(swigFile && swigFile !== spaced ? [swigFile] : []),
-      ...(bibtexFile ? [bibtexFile] : []),
-      ...(groovyFile && groovyFile !== spaced ? [groovyFile] : []),
-      ...(gitConfigFile ? [gitConfigFile] : []),
-      ...folderPaths,
-      ...prose.matchAll(FILE_PATH_PATTERN),
-    ],
-=======
     candidates,
->>>>>>> upstream/main
     [...promptMatches, ...urlMatches],
     continues,
     diagnosticOffset,

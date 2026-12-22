@@ -44,17 +44,13 @@ import type { usageCommand } from "./cli/usage.ts";
 import type { workflowCommand } from "./cli/workflow.ts";
 import { isServerRunning } from "./cli/serverStop.ts";
 import { hasCloudPublicConfig } from "./cloud/hasCloudPublicConfig.ts";
-<<<<<<< origin/main
-import { extendConnectionAttemptTimeout, keepOutboundFetchOnHttp1 } from "./outboundHttp.ts";
-import type { pruneWorkerThreadsCommand } from "./fork/workerThreadPrune/pruneWorkerThreadsCommand.ts";
-import type { pruneThreadsCommand } from "./fork/topLevelThreadPrune/pruneThreadsCommand.ts";
-=======
 import {
   extendConnectionAttemptTimeout,
   keepOutboundFetchOnHttp1,
   trustSystemCertificates,
 } from "./outboundHttp.ts";
->>>>>>> upstream/main
+import type { pruneWorkerThreadsCommand } from "./fork/workerThreadPrune/pruneWorkerThreadsCommand.ts";
+import type { pruneThreadsCommand } from "./fork/topLevelThreadPrune/pruneThreadsCommand.ts";
 
 const layerCliRuntime = Layer.mergeAll(
   NodeServices.layer,

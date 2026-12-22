@@ -305,11 +305,8 @@ describe("pools", () => {
     expect(accounts[0]).toMatchObject({
       key: "env-a:claude",
       displayName: "Work",
-<<<<<<< origin/main
-      quotaWeights: { sevenDay: 2.9 },
-=======
       namedBy: { environmentId: "env-b", instanceId: "claude" },
->>>>>>> upstream/main
+      quotaWeights: { sevenDay: 2.9 },
       sourceLabel: null,
       redeem: { environmentId: "env-b", input: { instanceId: "claude" } },
       environments: [

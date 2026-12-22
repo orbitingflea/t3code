@@ -2490,7 +2490,6 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
     );
 
-<<<<<<< origin/main
     it.effect("leaves a post-reply steer pending on Stop before the model emits a response", () =>
       Effect.gen(function* () {
         const agy = yield* openSteerHarness();
@@ -2589,7 +2588,6 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         }).pipe(Effect.provide(layerSession)),
     );
 
-=======
     it.effect("keeps a long reply final when a background wakeup runs tools before replying", () =>
       Effect.gen(function* () {
         const encode = {
@@ -2642,8 +2640,6 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         assert.notInclude(finals, narration);
       }).pipe(Effect.provide(layerSession)),
     );
-
->>>>>>> upstream/main
     it.effect("marks a steer read at the next model step when no assistant text preceded it", () =>
       Effect.gen(function* () {
         const agy = yield* openSteerHarness();

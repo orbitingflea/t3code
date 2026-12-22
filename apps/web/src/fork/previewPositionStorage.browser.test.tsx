@@ -78,6 +78,8 @@ vi.mock(import("~/components/files/projectFilesQueryState"), async (original) =>
     readError: null,
     isNotFile: false,
     isFile: true,
+    changedOnDisk: false,
+    isOverwriting: false,
     refresh: vi.fn(),
   }),
   getOptimisticProjectFileQueryData: () => null,

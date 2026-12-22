@@ -495,11 +495,8 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     accounts.set(key, {
       ...previous,
       displayName: hubEmail && isDriverName(displayName) ? null : displayName,
-<<<<<<< origin/main
       email: previous.email ?? next.email,
-=======
       namedBy,
->>>>>>> upstream/main
       plan: planSources.get(key)?.plan ?? previous.plan ?? next.plan,
       quotaWeights: { ...next.quotaWeights, ...previous.quotaWeights },
       accentColor: previous.accentColor ?? next.accentColor,

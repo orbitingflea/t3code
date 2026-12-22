@@ -4371,14 +4371,12 @@ const make = Effect.gen(function* () {
                     ),
           ),
         );
-<<<<<<< origin/main
       if (result.delivery === "skipped") return result;
-=======
       // The key alone names the send, so a replay under it would drop a different message unseen.
       // Compare with what the first send stored, not the message a user may since have edited;
       // with its events pruned, the replay stands.
       const sent = result.dispatch.storedEvents.find(
-        ({ event }) => event.type === "message.updated" && event.payload.id === messageId,
+        ({ event }) => event.type === "message.updated" && event.payload.id === prepared.messageId,
       )?.event;
       if (
         result.dispatch.replayed === true &&
@@ -4390,7 +4388,6 @@ const make = Effect.gen(function* () {
           `clientRequestId ${input.clientRequestId} was already used for a different message, so this message was not sent. Use a new clientRequestId.`,
         );
       }
->>>>>>> upstream/main
       return {
         threadId: input.threadId,
         link: threadLinkFor(scope, input.threadId, target.thread.title),
