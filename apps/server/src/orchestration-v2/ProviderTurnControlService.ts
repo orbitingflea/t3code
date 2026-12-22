@@ -1,4 +1,5 @@
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import { appendLiveVoicePromptContext } from "@t3tools/shared/fork/liveVoicePrompt";
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import {
   MessageId,
@@ -25,9 +26,11 @@ import { prepareVoiceMessageForDelivery } from "../fork/voiceTranscription/Voice
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as EventSink from "./EventSink.ts";
+import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
 import { isRequeuedNotice, withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import { isProviderCommand } from "./runOutput.ts";
 
 const INTERRUPT_CONFIRMATION_TIMEOUT = "2 seconds";
 
@@ -488,10 +491,18 @@ export const layer: Layer.Layer<
                 messageId: message.id,
                 text: withMessageSenderNote(
                   message,
-                  projectComposerContextForProvider({
-                    text: message.text,
-                    records: message.context?.records ?? [],
-                  }),
+                  isProviderCommand(message) || isSlashCommandMessage(message)
+                    ? projectComposerContextForProvider({
+                        text: message.text,
+                        records: message.context?.records ?? [],
+                      })
+                    : appendLiveVoicePromptContext(
+                        projectComposerContextForProvider({
+                          text: message.text,
+                          records: message.context?.records ?? [],
+                        }),
+                        message.context,
+                      ),
                 ),
                 attachments: message.attachments,
                 createdBy: message.createdBy,

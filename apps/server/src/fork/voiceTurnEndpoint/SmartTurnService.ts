@@ -7,6 +7,7 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -21,6 +22,14 @@ export const SMART_TURN_V3_MODEL: SpeechModelStore.ModelFile = {
   filename: "smart-turn-v3.2-cpu.onnx",
   size: 8_679_182,
   sha256: "2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f",
+};
+
+const SILERO_VAD_ONNX_MODEL: SpeechModelStore.ModelFile = {
+  id: "onnx-community/silero-vad",
+  revision: "e71cae966052b992a7eca6b17738916ce0eca4ec",
+  filename: "onnx/model.onnx",
+  size: 2_243_022,
+  sha256: "a4a068cd6cf1ea8355b84327595838ca748ec29a25bc91fc82e6c299ccdc5808",
 };
 
 const DOWNLOAD_TIMEOUT = Duration.seconds(120);
@@ -38,10 +47,15 @@ export class SmartTurnInvalidAudioError extends Schema.TaggedError<SmartTurnInva
 
 export class SmartTurnModelDownloadError extends Schema.TaggedError<SmartTurnModelDownloadError>()(
   "SmartTurnModelDownloadError",
-  { cause: Schema.Defect() },
+  {
+    model: Schema.optional(Schema.Literals(["smart-turn-v3", "silero-vad"])),
+    cause: Schema.Defect(),
+  },
 ) {
   override get message(): string {
-    return "Failed to download the Smart Turn v3 model.";
+    return this.model === "silero-vad"
+      ? "Failed to download the Silero VAD model."
+      : "Failed to download the Smart Turn v3 model.";
   }
 }
 
@@ -65,6 +79,7 @@ export class SmartTurnService extends Context.Service<
   SmartTurnService,
   {
     readonly prepare: Effect.Effect<void, SmartTurnModelDownloadError | SmartTurnInferenceError>;
+    readonly readVadModel: Effect.Effect<Uint8Array, SmartTurnModelDownloadError>;
     readonly detectEndOfTurn: (
       audio: Float32Array,
     ) => Effect.Effect<VoiceTurnEndpointResult, SmartTurnError>;
@@ -74,6 +89,7 @@ export class SmartTurnService extends Context.Service<
 
 interface SmartTurnServiceOptions {
   readonly model?: SpeechModelStore.ModelFile;
+  readonly vadModel?: SpeechModelStore.ModelFile;
   readonly baseUrl?: string;
   readonly downloadTimeout?: Duration.Input;
 }
@@ -85,10 +101,13 @@ const makeWithOptions = Effect.fn("SmartTurnService.make")(function* (
   options: SmartTurnServiceOptions = {},
 ) {
   const store = yield* SpeechModelStore.SpeechModelStore;
+  const fs = yield* FileSystem.FileSystem;
   const model = options.model ?? SMART_TURN_V3_MODEL;
+  const vadModel = options.vadModel ?? SILERO_VAD_ONNX_MODEL;
   const baseUrl = options.baseUrl ?? import.meta.url;
   const downloadTimeout = options.downloadTimeout ?? DOWNLOAD_TIMEOUT;
   const lock = yield* Semaphore.make(1);
+  const vadLock = yield* Semaphore.make(1);
 
   let generation = 0;
   let releaseSignal = yield* Deferred.make<void>();
@@ -223,7 +242,23 @@ const makeWithOptions = Effect.fn("SmartTurnService.make")(function* (
     );
   });
 
-  return SmartTurnService.of({ prepare, detectEndOfTurn, release });
+  const readVadModel: SmartTurnService["Service"]["readVadModel"] = vadLock
+    .withPermit(
+      Effect.gen(function* () {
+        const vadPath = yield* store.download(vadModel).pipe(
+          Effect.timeoutOrElse({
+            duration: downloadTimeout,
+            orElse: () => Effect.fail("Silero VAD model download timed out."),
+          }),
+        );
+        return yield* fs.readFile(vadPath);
+      }).pipe(
+        Effect.mapError((cause) => new SmartTurnModelDownloadError({ model: "silero-vad", cause })),
+      ),
+    )
+    .pipe(Effect.withSpan("SmartTurnService.readVadModel"));
+
+  return SmartTurnService.of({ prepare, readVadModel, detectEndOfTurn, release });
 });
 
 export const makeLayer = (options?: SmartTurnServiceOptions) =>

@@ -3,6 +3,7 @@ import {
   VOICE_TURN_ENDPOINT_HTTP_PATH,
   VOICE_TURN_ENDPOINT_MAX_BODY_BYTES,
   VOICE_TURN_ENDPOINT_PREPARE_HTTP_PATH,
+  VOICE_VAD_MODEL_HTTP_PATH,
   type VoiceTurnEndpointErrorResponse,
   type VoiceTurnEndpointPrepareResult,
 } from "@t3tools/contracts";
@@ -17,6 +18,10 @@ import { decodeTurnEndpointAudio } from "./audioInput.ts";
 import * as SmartTurnService from "./SmartTurnService.ts";
 
 const NO_STORE = { "cache-control": "no-store" } as const;
+const VAD_MODEL_HEADERS = {
+  "cache-control": "private, max-age=86400, immutable",
+  "content-type": "application/octet-stream",
+} as const;
 
 const errorResponse = (
   status: number,
@@ -37,7 +42,12 @@ const mapSmartTurnErrors = <R>(
           }),
         ),
       SmartTurnModelDownloadError: (error) =>
-        Effect.logWarning("Smart Turn model download failed", { cause: error.cause }).pipe(
+        Effect.logWarning(
+          error.model === "silero-vad"
+            ? "Silero VAD model download failed"
+            : "Smart Turn model download failed",
+          { cause: error.cause },
+        ).pipe(
           Effect.as(
             (() => {
               const detail = SpeechModelStore.describeSpeechModelDownloadFailure(error.cause);
@@ -119,6 +129,18 @@ export const layer = Layer.unwrap(
               const payload: VoiceTurnEndpointPrepareResult = { ready: true };
               return HttpServerResponse.jsonUnsafe(payload, { status: 200, headers: NO_STORE });
             }),
+            mapSmartTurnErrors,
+          ),
+        ),
+      ),
+      HttpRouter.add(
+        "GET",
+        VOICE_VAD_MODEL_HTTP_PATH,
+        withAuthenticatedRawRoute(AuthOrchestrationOperateScope, () =>
+          smartTurn.readVadModel.pipe(
+            Effect.map((bytes) =>
+              HttpServerResponse.uint8Array(bytes, { status: 200, headers: VAD_MODEL_HEADERS }),
+            ),
             mapSmartTurnErrors,
           ),
         ),
