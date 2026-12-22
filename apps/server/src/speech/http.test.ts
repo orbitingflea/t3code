@@ -8,6 +8,7 @@ import { expect, vi } from "vite-plus/test";
 import {
   AuthSessionId,
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   type AuthEnvironmentScope,
@@ -58,6 +59,9 @@ import { speechHttpApiLayer } from "./http.ts";
 import * as MathSpeech from "./MathSpeech.ts";
 import * as OpenRouterSignIn from "./OpenRouterSignIn.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ChatVoiceTranscriptionService from "../fork/voiceTranscription/ChatVoiceTranscriptionService.ts";
+import { ServerModelDictationError } from "@t3tools/contracts";
+import { encodeServerModelDictationRequest } from "@t3tools/shared/fork/voiceTranscription";
 
 const decodeSessionId = Schema.decodeUnknownSync(AuthSessionId);
 const decodeInternalError = Schema.decodeUnknownEffect(EnvironmentInternalError);
@@ -730,5 +734,88 @@ effectIt.effect(
       expect(rawDecoded.message).toBe(
         "The environment failed to answer this request (internal_error).",
       );
+    }),
+);
+
+effectIt.effect(
+  "routes /api/voice/server-model/transcribe and returns 422 on ServerModelDictationError",
+  () =>
+    Effect.gen(function* () {
+      let nextOutcome: "ok" | "fail" = "ok";
+      const voiceService = Layer.succeed(
+        ChatVoiceTranscriptionService.ChatVoiceTranscriptionService,
+        ChatVoiceTranscriptionService.ChatVoiceTranscriptionService.of({
+          retryMessage: () => Effect.succeed({ retried: false }),
+          transcribeDictation: () =>
+            nextOutcome === "ok"
+              ? Effect.succeed("server model transcript")
+              : Effect.fail(
+                  new ServerModelDictationError({
+                    message: "The configured voice transcription model is unavailable.",
+                  }),
+                ),
+        }),
+      );
+      const { handler, dispose } = HttpRouter.toWebHandler(
+        makeVoiceRoutes({
+          auth: principalWith(new Set([AuthOrchestrationOperateScope, AuthOrchestrationReadScope])),
+        }).pipe(
+          Layer.provide(voiceService),
+          Layer.provide(HttpServer.layerServices),
+          Layer.provide(NodeServices.layer),
+        ),
+        { disableLogger: true },
+      );
+      yield* Effect.addFinalizer(() => Effect.promise(dispose));
+      const context = yield* Layer.build(NodeServices.layer);
+      const body = encodeServerModelDictationRequest(
+        { s16le: new Uint8Array([0, 0, 1, 0]) },
+        DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+      );
+      const post = () =>
+        Effect.promise(() =>
+          handler(
+            new Request("http://localhost/api/voice/server-model/transcribe", {
+              method: "POST",
+              headers: { "content-type": "application/octet-stream" },
+              body,
+            }),
+            context,
+          ),
+        );
+
+      const okRes = yield* post();
+      expect(okRes.status).toBe(200);
+      expect(yield* Effect.promise(() => okRes.json())).toEqual({
+        text: "server model transcript",
+      });
+
+      nextOutcome = "fail";
+      const errRes = yield* post();
+      expect(errRes.status).toBe(422);
+      expect(yield* Effect.promise(() => errRes.json())).toMatchObject({
+        message: "The configured voice transcription model is unavailable.",
+      });
+
+      const operateOnly = HttpRouter.toWebHandler(
+        makeVoiceRoutes({ auth: principal(AuthOrchestrationOperateScope) }).pipe(
+          Layer.provide(voiceService),
+          Layer.provide(HttpServer.layerServices),
+          Layer.provide(NodeServices.layer),
+        ),
+        { disableLogger: true },
+      );
+      yield* Effect.addFinalizer(() => Effect.promise(operateOnly.dispose));
+      const denied = yield* Effect.promise(() =>
+        operateOnly.handler(
+          new Request("http://localhost/api/voice/server-model/transcribe", {
+            method: "POST",
+            headers: { "content-type": "application/octet-stream" },
+            body,
+          }),
+          context,
+        ),
+      );
+      expect(denied.status).toBe(403);
     }),
 );

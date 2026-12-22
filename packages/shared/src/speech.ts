@@ -332,17 +332,13 @@ export type SpeechUpload = SpeechPcm | { readonly m4a: Uint8Array };
 const M4A_FLAG = 0x4000_0000;
 const PCM16_FLAG = 0x8000_0000;
 
-/**
- * The high bits of the JSON length mark PCM16 or M4A. Older hosts reject unknown encodings
- * as oversized metadata instead of interpreting compressed data as samples.
- */
-export function encodeSpeechPcmRequest(
+export function encodeSpeechUploadFrame(
   pcm: SpeechUpload,
-  options: SpeechTranscriptionOptions,
+  metadataJson: string,
+  maxMetadataBytes = SPEECH_MAX_OPTIONS_BYTES,
 ): Uint8Array<ArrayBuffer> {
-  const metadata = textEncoder.encode(encodeOptions(options));
-  if (metadata.byteLength > SPEECH_MAX_OPTIONS_BYTES)
-    throw new Error("Speech options are too large.");
+  const metadata = textEncoder.encode(metadataJson);
+  if (metadata.byteLength > maxMetadataBytes) throw new Error("Speech options are too large.");
   const flag = "m4a" in pcm ? M4A_FLAG : "s16le" in pcm ? PCM16_FLAG : 0;
   const audio = "m4a" in pcm ? pcm.m4a : "s16le" in pcm ? pcm.s16le : pcm;
   const body = new Uint8Array(4 + metadata.byteLength + audio.byteLength);
@@ -352,20 +348,39 @@ export function encodeSpeechPcmRequest(
   return body;
 }
 
-/** Splits the framed request without widening PCM16, so WAV/PCM16 consumers avoid extra copies. */
-export function decodeSpeechUpload(body: Uint8Array) {
+export function decodeSpeechUploadFrame(
+  body: Uint8Array,
+  maxMetadataBytes = SPEECH_MAX_OPTIONS_BYTES,
+) {
   if (body.byteLength < 4) throw new Error("Missing speech options.");
   const header = new DataView(body.buffer, body.byteOffset, body.byteLength).getUint32(0, true);
   const pcm16 = header >= PCM16_FLAG;
-  const m4a = !pcm16 && header >= 0x4000_0000;
-  const length = header - (pcm16 ? PCM16_FLAG : m4a ? 0x4000_0000 : 0);
-  if (length > SPEECH_MAX_OPTIONS_BYTES || 4 + length >= body.byteLength)
+  const m4a = !pcm16 && header >= M4A_FLAG;
+  const length = header - (pcm16 ? PCM16_FLAG : m4a ? M4A_FLAG : 0);
+  if (length > maxMetadataBytes || 4 + length >= body.byteLength)
     throw new Error("Invalid speech options length.");
-  const options = decodeOptions(textDecoder.decode(body.subarray(4, 4 + length)));
+  const metadataJson = textDecoder.decode(body.subarray(4, 4 + length));
   const audio = body.subarray(4 + length);
   if (pcm16 && audio.byteLength % 2 !== 0) throw new Error("Invalid 16-bit PCM audio length.");
   const encoding: SpeechAudioEncoding | "m4a" = m4a ? "m4a" : pcm16 ? "pcm16" : "float32";
-  return { audio, encoding, options };
+  return { audio, encoding, metadataJson };
+}
+
+/**
+ * The high bits of the JSON length mark PCM16 or M4A. Older hosts reject unknown encodings
+ * as oversized metadata instead of interpreting compressed data as samples.
+ */
+export function encodeSpeechPcmRequest(
+  pcm: SpeechUpload,
+  options: SpeechTranscriptionOptions,
+): Uint8Array<ArrayBuffer> {
+  return encodeSpeechUploadFrame(pcm, encodeOptions(options));
+}
+
+/** Splits the framed request without widening PCM16, so WAV/PCM16 consumers avoid extra copies. */
+export function decodeSpeechUpload(body: Uint8Array) {
+  const { audio, encoding, metadataJson } = decodeSpeechUploadFrame(body);
+  return { audio, encoding, options: decodeOptions(metadataJson) };
 }
 
 /** Returns Float32 PCM for an uncompressed request. */

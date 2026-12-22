@@ -6,9 +6,11 @@ import {
   CommandId,
   IsoDateTime,
   MessageId,
+  ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "../baseSchemas.ts";
+import { SpeechTranscriptionOptions } from "../speech.ts";
 
 export const VOICE_TRANSCRIPTION_PENDING_MARKER = "[Voice message: transcription pending]" as const;
 export const VOICE_TRANSCRIPTION_FAILED_MARKER = "[Voice message: transcription failed]" as const;
@@ -100,3 +102,32 @@ export const VOICE_TRANSCRIPTION_GUARDED_RPC_SCOPES = {
 export const VOICE_TRANSCRIPTION_RPC_AGGREGATES = {
   [VOICE_TRANSCRIPTION_WS_METHODS.retryChatMessage]: "voiceTranscription",
 } as const;
+
+export const SERVER_MODEL_DICTATION_MAX_QUOTED_TEXT_CHARS = 2_000;
+export const SERVER_MODEL_DICTATION_MAX_METADATA_BYTES = 320_000;
+export const SERVER_MODEL_DICTATION_MAX_AUDIO_BYTES = 20 * 1024 * 1024;
+
+export const ServerModelDictationContext = Schema.Struct({
+  threadId: Schema.optionalKey(ThreadId),
+  projectId: Schema.optionalKey(ProjectId),
+  messageId: Schema.optionalKey(MessageId),
+  treeParentNodeId: Schema.optionalKey(TrimmedNonEmptyString),
+  quotedText: Schema.optionalKey(
+    Schema.String.check(Schema.isMaxLength(SERVER_MODEL_DICTATION_MAX_QUOTED_TEXT_CHARS)),
+  ),
+});
+export type ServerModelDictationContext = typeof ServerModelDictationContext.Type;
+
+export const ServerModelDictationMetadata = Schema.Struct({
+  options: SpeechTranscriptionOptions,
+  context: Schema.optionalKey(ServerModelDictationContext),
+});
+export type ServerModelDictationMetadata = typeof ServerModelDictationMetadata.Type;
+
+export class ServerModelDictationError extends Schema.TaggedError<ServerModelDictationError>()(
+  "ServerModelDictationError",
+  {
+    message: Schema.String,
+  },
+  { httpApiStatus: 422 },
+) {}

@@ -2,6 +2,9 @@ import {
   isProviderAvailable,
   isProviderVoiceTranscriptionCapable,
   MessageId,
+  SERVER_MODEL_DICTATION_MAX_METADATA_BYTES,
+  SERVER_MODEL_DICTATION_MAX_QUOTED_TEXT_CHARS,
+  ServerModelDictationMetadata,
   SILENT_TRIGGER_MESSAGE_ID_PREFIX,
   TreeNodeId,
   VOICE_TRANSCRIPTION_FAILED_MARKER,
@@ -12,21 +15,30 @@ import {
   type OrchestrationMessageContext,
   type ProjectId,
   type ProviderInstanceId,
+  type ServerModelDictationContext,
   type ServerProvider,
   type ServerSettings,
+  type SpeechAudioEncoding,
+  type SpeechTranscriptionOptions,
   type TreeChatNodeVoice,
   type TreeChatVoiceAttachment,
   type VoiceMessageTranscriptApplyOutcome,
   type VoiceMessageTranscriptEntry,
   type VoiceMessageTranscripts,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 
 import {
   collectComposerContextReferences,
   isAttachmentOnlyBootstrapPrompt,
   stripAttachmentOnlyBootstrapPrompt,
 } from "../composerContextReferences.ts";
-import { voiceMessageDuration } from "../speech.ts";
+import {
+  decodeSpeechUploadFrame,
+  encodeSpeechUploadFrame,
+  voiceMessageDuration,
+  type SpeechUpload,
+} from "../speech.ts";
 
 export function isChatVoiceAttachment(
   attachment: ChatAttachment,
@@ -598,4 +610,64 @@ export function rewriteVoiceMessageForNonAudioModel(input: {
     attachments: remainingAttachments,
     ...(remainingContext === undefined ? {} : { context: remainingContext }),
   };
+}
+
+const decodeServerModelDictationMetadata = Schema.decodeUnknownSync(
+  Schema.fromJsonString(ServerModelDictationMetadata),
+);
+const encodeServerModelDictationMetadata = Schema.encodeSync(
+  Schema.fromJsonString(ServerModelDictationMetadata),
+);
+
+function normalizeServerModelDictationContext(
+  context: ServerModelDictationContext | undefined,
+): ServerModelDictationContext | undefined {
+  if (context === undefined) return undefined;
+  const quoted = context.quotedText?.replace(/\r\n?/g, "\n").trim();
+  const quotedText =
+    quoted && quoted.length > 0
+      ? quoted.length <= SERVER_MODEL_DICTATION_MAX_QUOTED_TEXT_CHARS
+        ? quoted
+        : `${quoted.slice(0, SERVER_MODEL_DICTATION_MAX_QUOTED_TEXT_CHARS - 1).trimEnd()}…`
+      : undefined;
+  const normalized: ServerModelDictationContext = {
+    ...(context.threadId !== undefined ? { threadId: context.threadId } : {}),
+    ...(context.projectId !== undefined ? { projectId: context.projectId } : {}),
+    ...(context.messageId !== undefined ? { messageId: context.messageId } : {}),
+    ...(context.treeParentNodeId !== undefined
+      ? { treeParentNodeId: context.treeParentNodeId }
+      : {}),
+    ...(quotedText !== undefined ? { quotedText } : {}),
+  };
+  return Object.keys(normalized).length > 0 ? normalized : undefined;
+}
+
+export function encodeServerModelDictationRequest(
+  pcm: SpeechUpload,
+  options: SpeechTranscriptionOptions,
+  context?: ServerModelDictationContext,
+): Uint8Array<ArrayBuffer> {
+  const normalizedContext = normalizeServerModelDictationContext(context);
+  return encodeSpeechUploadFrame(
+    pcm,
+    encodeServerModelDictationMetadata({
+      options,
+      ...(normalizedContext !== undefined ? { context: normalizedContext } : {}),
+    }),
+    SERVER_MODEL_DICTATION_MAX_METADATA_BYTES,
+  );
+}
+
+export function decodeServerModelDictationRequest(body: Uint8Array): {
+  readonly audio: Uint8Array;
+  readonly encoding: SpeechAudioEncoding | "m4a";
+  readonly options: SpeechTranscriptionOptions;
+  readonly context: ServerModelDictationContext | undefined;
+} {
+  const { audio, encoding, metadataJson } = decodeSpeechUploadFrame(
+    body,
+    SERVER_MODEL_DICTATION_MAX_METADATA_BYTES,
+  );
+  const metadata = decodeServerModelDictationMetadata(metadataJson);
+  return { audio, encoding, options: metadata.options, context: metadata.context };
 }

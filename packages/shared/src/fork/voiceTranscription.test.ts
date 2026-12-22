@@ -1,12 +1,15 @@
 import {
   type ChatFileAttachment,
   type ComposerContextId,
+  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
   MessageId,
   type OrchestrationMessageContext,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  SERVER_MODEL_DICTATION_MAX_QUOTED_TEXT_CHARS,
   type ServerProvider,
+  ThreadId,
   TreeNodeId,
   VOICE_TRANSCRIPTION_FAILED_MARKER,
   VOICE_TRANSCRIPTION_PENDING_MARKER,
@@ -20,7 +23,9 @@ import {
   buildInitialVoiceTranscripts,
   buildVoiceTranscriptionChoiceRows,
   canRecordRawAudioForModel,
+  decodeServerModelDictationRequest,
   defaultVoiceTranscriptionModelOptions,
+  encodeServerModelDictationRequest,
   filterVoiceTranscriptionProviders,
   isChatVoiceAttachment,
   modelSupportsNativeAudioInput,
@@ -456,5 +461,29 @@ describe("voiceTranscription shared helpers", () => {
         .slice(1)
         .map((row) => row.description),
     ).toEqual(["Antigravity (antigravity)", "Antigravity (antigravity-work)"]);
+  });
+
+  it("encodes and decodes server-model dictation payloads", () => {
+    const pcm16 = new Uint8Array([1, 2, 3, 4]);
+    const longQuote = `  ${"x".repeat(SERVER_MODEL_DICTATION_MAX_QUOTED_TEXT_CHARS + 50)}  `;
+    const decoded = decodeServerModelDictationRequest(
+      encodeServerModelDictationRequest({ s16le: pcm16 }, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, {
+        threadId: ThreadId.make("thread-1"),
+        messageId: MessageId.make("msg-1"),
+        quotedText: longQuote,
+      }),
+    );
+    expect(decoded.encoding).toBe("pcm16");
+    expect(decoded.audio).toEqual(pcm16);
+    expect(decoded.context?.threadId).toBe("thread-1");
+    expect(decoded.context?.messageId).toBe("msg-1");
+    expect(decoded.context?.quotedText?.length).toBe(SERVER_MODEL_DICTATION_MAX_QUOTED_TEXT_CHARS);
+
+    const m4a = new Uint8Array([0, 0, 0, 20, 0x66, 0x74, 0x79, 0x70]);
+    const decodedM4a = decodeServerModelDictationRequest(
+      encodeServerModelDictationRequest({ m4a }, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS),
+    );
+    expect(decodedM4a.encoding).toBe("m4a");
+    expect(decodedM4a.context).toBeUndefined();
   });
 });

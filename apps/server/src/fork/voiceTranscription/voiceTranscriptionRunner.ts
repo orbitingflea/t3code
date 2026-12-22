@@ -15,9 +15,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
-import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import type * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import type * as ServerSettings from "../../serverSettings.ts";
 import {
@@ -44,22 +44,30 @@ function summarizeVoiceTranscriptionError(detail: string): string {
     : `${trimmed.slice(0, MAX_ERROR_MESSAGE_CHARS - 1).trimEnd()}…`;
 }
 
-export const transcribeVoiceAttachment = Effect.fn("voiceTranscription.transcribeAttachment")(
+type VoiceTranscriptionInstance = Pick<
+  ProviderInstance,
+  "instanceId" | "driverKind" | "enabled" | "transcribeVoice"
+>;
+
+export type VoiceTranscriptionInstanceRegistry = {
+  readonly listInstances: Effect.Effect<ReadonlyArray<VoiceTranscriptionInstance>>;
+};
+
+export const transcribeVoiceAudioBytes = Effect.fn("voiceTranscription.transcribeAudioBytes")(
   function* (input: {
-    readonly attachment: ChatAttachment | undefined;
-    readonly context: ReadonlyArray<VoiceTranscriptionContextTurn>;
+    readonly audioBytes: Uint8Array;
+    readonly mimeType: string;
+    readonly prompt: string;
     readonly logContext: Readonly<Record<string, unknown>>;
-    readonly instances: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"];
-    readonly config: ServerConfig.ServerConfig["Service"];
-    readonly fileSystem: FileSystem.FileSystem;
+    readonly instances: VoiceTranscriptionInstanceRegistry;
     readonly hostEnv: NodeJS.ProcessEnv;
     readonly projectId?: ProjectId | null | undefined;
-    readonly providerRegistry?: Option.Option<
-      Pick<ProviderRegistry.ProviderRegistry["Service"], "getProviders">
-    >;
-    readonly serverSettings?: Option.Option<
-      Pick<ServerSettings.ServerSettingsService["Service"], "getSettings">
-    >;
+    readonly providerRegistry?:
+      | Option.Option<Pick<ProviderRegistry.ProviderRegistry["Service"], "getProviders">>
+      | undefined;
+    readonly serverSettings?:
+      | Option.Option<Pick<ServerSettings.ServerSettingsService["Service"], "getSettings">>
+      | undefined;
   }): Effect.fn.Return<VoiceMessageTranscriptApplyOutcome> {
     const defaultModel =
       input.hostEnv.T3_VOICE_TRANSCRIPTION_MODEL?.trim() || DEFAULT_VOICE_TRANSCRIPTION_MODEL;
@@ -68,29 +76,6 @@ export const transcribeVoiceAttachment = Effect.fn("voiceTranscription.transcrib
       DEFAULT_VOICE_TRANSCRIPTION_THOUGHT_LEVEL;
 
     return yield* Effect.gen(function* () {
-      if (input.attachment === undefined) {
-        return yield* new VoiceTranscriptionStepError({
-          detail: "Voice recording attachment is missing.",
-        });
-      }
-      const filePath = resolveAttachmentPath({
-        attachmentsDir: input.config.attachmentsDir,
-        attachment: input.attachment,
-      });
-      if (filePath === null) {
-        return yield* new VoiceTranscriptionStepError({
-          detail: "Voice recording path could not be resolved.",
-        });
-      }
-      const audioBytes = yield* input.fileSystem.readFile(filePath).pipe(
-        Effect.mapError(
-          (cause) =>
-            new VoiceTranscriptionStepError({
-              detail: "Could not read voice recording file.",
-              cause,
-            }),
-        ),
-      );
       const settings =
         input.serverSettings !== undefined && Option.isSome(input.serverSettings)
           ? yield* input.serverSettings.value.getSettings.pipe(Effect.orElseSucceed(() => null))
@@ -180,9 +165,9 @@ export const transcribeVoiceAttachment = Effect.fn("voiceTranscription.transcrib
       }
       const transcript = yield* target
         .transcribeVoice({
-          audioBytes,
-          mimeType: input.attachment.mimeType,
-          prompt: buildVoiceTranscriptionPrompt(input.context),
+          audioBytes: input.audioBytes,
+          mimeType: input.mimeType,
+          prompt: input.prompt,
           model,
           thoughtLevel,
         })
@@ -210,5 +195,52 @@ export const transcribeVoiceAttachment = Effect.fn("voiceTranscription.transcrib
           ),
       }),
     );
+  },
+);
+
+export const transcribeVoiceAttachment = Effect.fn("voiceTranscription.transcribeAttachment")(
+  function* (input: {
+    readonly attachment: ChatAttachment | undefined;
+    readonly context: ReadonlyArray<VoiceTranscriptionContextTurn>;
+    readonly logContext: Readonly<Record<string, unknown>>;
+    readonly instances: VoiceTranscriptionInstanceRegistry;
+    readonly config: ServerConfig.ServerConfig["Service"];
+    readonly fileSystem: FileSystem.FileSystem;
+    readonly hostEnv: NodeJS.ProcessEnv;
+    readonly projectId?: ProjectId | null | undefined;
+    readonly providerRegistry?:
+      | Option.Option<Pick<ProviderRegistry.ProviderRegistry["Service"], "getProviders">>
+      | undefined;
+    readonly serverSettings?:
+      | Option.Option<Pick<ServerSettings.ServerSettingsService["Service"], "getSettings">>
+      | undefined;
+  }): Effect.fn.Return<VoiceMessageTranscriptApplyOutcome> {
+    const fail = (detail: string) =>
+      Effect.logWarning("Voice transcription failed", { ...input.logContext, detail }).pipe(
+        Effect.as({
+          status: "failed" as const,
+          error: summarizeVoiceTranscriptionError(detail),
+        }),
+      );
+    if (input.attachment === undefined)
+      return yield* fail("Voice recording attachment is missing.");
+    const filePath = resolveAttachmentPath({
+      attachmentsDir: input.config.attachmentsDir,
+      attachment: input.attachment,
+    });
+    if (filePath === null) return yield* fail("Voice recording path could not be resolved.");
+    const audioBytes = yield* input.fileSystem.readFile(filePath).pipe(Effect.option);
+    if (Option.isNone(audioBytes)) return yield* fail("Could not read voice recording file.");
+    return yield* transcribeVoiceAudioBytes({
+      audioBytes: audioBytes.value,
+      mimeType: input.attachment.mimeType,
+      prompt: buildVoiceTranscriptionPrompt(input.context),
+      logContext: input.logContext,
+      instances: input.instances,
+      hostEnv: input.hostEnv,
+      projectId: input.projectId,
+      providerRegistry: input.providerRegistry,
+      serverSettings: input.serverSettings,
+    });
   },
 );

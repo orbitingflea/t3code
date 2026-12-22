@@ -1,6 +1,7 @@
 import {
   CommandId,
   MessageId,
+  ServerModelDictationError,
   VOICE_TRANSCRIPTION_FAILED_ERROR_CODE,
   VOICE_TRANSCRIPTION_WS_METHODS,
   VoiceTranscriptionRpcError,
@@ -43,6 +44,10 @@ import { forkParked } from "../../serverActivation.ts";
 import { listTreeChatNodes } from "../treeChat/TreeChatStore.ts";
 import { collectChatVoiceContext, collectTreeVoiceContext } from "./voiceTranscriptionModel.ts";
 import { transcribeVoiceAttachment } from "./voiceTranscriptionRunner.ts";
+import {
+  ServerModelDictationInvalidAudioError,
+  transcribeServerModelDictation,
+} from "./serverModelDictation.ts";
 
 export class ChatVoiceTranscriptionService extends Context.Service<
   ChatVoiceTranscriptionService,
@@ -50,6 +55,9 @@ export class ChatVoiceTranscriptionService extends Context.Service<
     readonly retryMessage: (
       input: RetryChatVoiceTranscriptionInput,
     ) => Effect.Effect<RetryChatVoiceTranscriptionResult, VoiceTranscriptionRpcError>;
+    readonly transcribeDictation: (
+      payload: Uint8Array,
+    ) => Effect.Effect<string, ServerModelDictationInvalidAudioError | ServerModelDictationError>;
   }
 >()("t3/fork/voiceTranscription/ChatVoiceTranscriptionService") {}
 
@@ -325,12 +333,26 @@ const make = Effect.gen(function* () {
       ? Queue.offer(pendingThreads, event.threadId).pipe(Effect.asVoid)
       : Effect.void;
 
+  const transcribeDictation: ChatVoiceTranscriptionService["Service"]["transcribeDictation"] = (
+    payload,
+  ) =>
+    transcribeServerModelDictation({
+      payload,
+      sql,
+      projections,
+      instances,
+      hostEnv,
+      providerRegistry,
+      serverSettings,
+    });
+
   yield* forkParked(Stream.runForEach(orchestrator.streamDomainEvents, onDomainEvent));
   yield* forkParked(worker);
   yield* forkParked(recoverPending);
 
   return ChatVoiceTranscriptionService.of({
     retryMessage,
+    transcribeDictation,
   });
 });
 
@@ -340,9 +362,16 @@ const unavailableError = new VoiceTranscriptionRpcError({
   message: "Voice transcription service is unavailable.",
 });
 
+const unavailableDictationError = new ServerModelDictationError({
+  message: "Voice transcription service is unavailable.",
+});
+
 const unavailableService = ChatVoiceTranscriptionService.of({
   retryMessage: Effect.fn("ChatVoiceTranscriptionService.retryMessage")(function* () {
     return yield* unavailableError;
+  }),
+  transcribeDictation: Effect.fn("ChatVoiceTranscriptionService.transcribeDictation")(function* () {
+    return yield* unavailableDictationError;
   }),
 });
 
