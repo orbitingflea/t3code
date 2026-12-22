@@ -67,6 +67,7 @@
     "jszip": "catalog:",
     "katex": "^0.18.2",
     "lucide-react": "^0.564.0",
+    "onnxruntime-web": "1.31.1",
     "parse5": "8.0.1",
     "pdfjs-dist": "6.4.299",
     "pele": "catalog:",
