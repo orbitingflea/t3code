@@ -816,6 +816,19 @@
       "noticeFile": "third-party-licenses/onnxruntime-node-1.31.1.txt"
     },
     {
+      "name": "onnxruntime-web",
+      "noticeFile": "third-party-licenses/onnxruntime-node-1.31.1.txt"
+    },
+    {
+      "name": "guid-typescript",
+      "license": "ISC",
+      "sourceUrl": "https://github.com/NicolasDeveloper/guid-typescript",
+      "generatedNotice": {
+        "licenseId": "ISC",
+        "copyrights": ["Copyright (c) NicolasDeveloper"]
+      }
+    },
+    {
       "name": "onnxruntime-common",
       "generatedNotices": [
         {

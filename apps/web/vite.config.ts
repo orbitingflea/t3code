@@ -158,6 +158,7 @@ const browserTestProject = {
       "entities",
       "dompurify",
       "jszip",
+      "onnxruntime-web/wasm",
       "pdfjs-dist",
       "sql.js",
       "tiff",
