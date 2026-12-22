@@ -273,6 +273,7 @@ export interface OrchestratorMcpServiceShape {
   readonly readThread: (
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadReadInput,
+    options?: { readonly maxResultBytes?: number },
   ) => Effect.Effect<OrchestratorMcpThreadReadResult, OrchestratorMcpFailure>;
   readonly sendToThread: {
     (
@@ -1592,11 +1593,15 @@ function timelineItemsWithinBudget(
   envelope: Omit<OrchestratorMcpThreadReadResult, "items">,
   inputs: ReadonlyArray<Parameters<typeof timelineItem>[0]>,
   newestFirst: boolean,
+  maxResultBytes = THREAD_RESULT_MAX_BYTES,
 ): { readonly items: Array<OrchestratorMcpThreadTimelineItem>; readonly start: number } {
+  if (!Number.isFinite(maxResultBytes)) {
+    return { items: inputs.map(timelineItem), start: 0 };
+  }
   // An oversized envelope (say, a huge thread title) must not starve items to one char per read.
   const budget = Math.max(
-    THREAD_RESULT_MAX_BYTES - jsonBytes({ ...envelope, items: [] }),
-    THREAD_RESULT_MAX_BYTES / 2,
+    maxResultBytes - jsonBytes({ ...envelope, items: [] }),
+    maxResultBytes / 2,
   );
   const items: Array<OrchestratorMcpThreadTimelineItem> = [];
   let bytes = 0;
@@ -4155,7 +4160,7 @@ const make = Effect.gen(function* () {
         total,
       } satisfies OrchestratorMcpThreadListResult;
     }),
-    readThread: Effect.fn("OrchestratorMcpService.readThread")(function* (scope, input) {
+    readThread: Effect.fn("OrchestratorMcpService.readThread")(function* (scope, input, options) {
       const requestedRunLimit =
         input.runLimit ??
         (input.itemId !== undefined || input.afterPosition !== undefined
@@ -4236,6 +4241,7 @@ const make = Effect.gen(function* () {
           ...(input.itemId === undefined ? {} : { textOffset: input.textOffset ?? 0 }),
         })),
         newestFirst,
+        options?.maxResultBytes,
       );
       const page = timeline.items.slice(start, start + items.length);
       const returnedRunIds = new Set(

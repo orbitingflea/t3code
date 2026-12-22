@@ -111,7 +111,7 @@ export const layerRoutes = Layer.unwrap(
     const linkedEnvironments =
       managedCapabilityDenial(serverSettings.managedPolicy, "linkedEnvironments") === undefined;
     const orchestratorMcp = yield* OrchestratorMcpService.OrchestratorMcpService;
-    const readThread = yield* OrchestratorHandlers.makeThreadReadHandler;
+    const readThread = yield* OrchestratorHandlers.makeSessionViewThreadReadHandler;
 
     return HttpRouter.add(
       "GET",

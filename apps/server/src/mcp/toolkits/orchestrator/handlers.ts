@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure, type OrchestratorMcpThreadReadInput } from "@t3tools/contracts";
 import { OrchestratorToolkit } from "./tools.ts";
 import { Toolkit } from "effect/ai";
 import * as Effect from "effect/Effect";
@@ -21,6 +21,21 @@ const groupsHidden = Effect.map(
   (scope) => scope.threadGroups !== true,
 );
 const withoutGroup = <T extends { readonly group?: unknown }>({ group: _, ...thread }: T) => thread;
+
+const makeThreadRead = (options?: { readonly maxResultBytes?: number }) =>
+  McpToolAccess.afterForwarding(
+    McpToolAccess.readsHistory((input: OrchestratorMcpThreadReadInput) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        return yield* service.readThread(scope, input, options);
+      }),
+    ),
+    (_input, _environmentId, read) =>
+      Effect.map(groupsHidden, (hidden) =>
+        hidden ? { ...read, thread: withoutGroup(read.thread) } : read,
+      ),
+  );
 
 const UNMATCHED_WAIT_CODES = {
   finished: "task_not_found_finished",
@@ -197,19 +212,7 @@ const handlers = {
         hidden ? { ...listed, threads: listed.threads.map(withoutGroup) } : listed,
       ),
   ),
-  t3_thread_read: McpToolAccess.afterForwarding(
-    McpToolAccess.readsHistory((input) =>
-      Effect.gen(function* () {
-        const scope = yield* McpInvocationContext.McpInvocationContext;
-        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        return yield* service.readThread(scope, input);
-      }),
-    ),
-    (_input, _environmentId, read) =>
-      Effect.map(groupsHidden, (hidden) =>
-        hidden ? { ...read, thread: withoutGroup(read.thread) } : read,
-      ),
-  ),
+  t3_thread_read: makeThreadRead(),
   t3_thread_update: McpToolAccess.writesThreads(
     (input) => [input.threadId],
     (input) =>
@@ -335,6 +338,10 @@ const ThreadReadToolkit = Toolkit.make(OrchestratorToolkit.tools.t3_thread_read)
 
 export const makeThreadReadHandler = McpToolAccess.toHandlers(ThreadReadToolkit, {
   t3_thread_read: handlers.t3_thread_read,
+}).pipe(Effect.map((built) => built.t3_thread_read));
+
+export const makeSessionViewThreadReadHandler = McpToolAccess.toHandlers(ThreadReadToolkit, {
+  t3_thread_read: makeThreadRead({ maxResultBytes: Number.POSITIVE_INFINITY }),
 }).pipe(Effect.map((built) => built.t3_thread_read));
 
 export const layer = McpToolAccess.toLayer(OrchestratorToolkit, handlers);

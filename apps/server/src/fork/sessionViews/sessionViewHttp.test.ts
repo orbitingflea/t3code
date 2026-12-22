@@ -93,7 +93,7 @@ const layerOrchestratorMcp = Layer.effect(
   Effect.map(OrchestratorMcpService.OrchestratorMcpService, (real) =>
     OrchestratorMcpService.OrchestratorMcpService.of({
       ...real,
-      readThread: (scope, input) => readThreadImpl(scope, input),
+      readThread: (scope, input, options) => readThreadImpl(scope, input, options),
     }),
   ),
 ).pipe(Layer.provide(OrchestratorMcpService.layer), Layer.provide(baseSupport));
@@ -135,14 +135,17 @@ const issueBearer = (scope: typeof AuthOrchestrationReadScope | typeof AuthFiles
 it.layer(harnessLayer)("session view HTTP route", (it) => {
   it.effect("enforces auth, scope, DPoP challenge, no-store, validation, and local reads", () =>
     Effect.gen(function* () {
-      readThreadImpl = (_scope, input) =>
-        Effect.succeed(
+      let observedMaxResultBytes: number | undefined;
+      readThreadImpl = (_scope, input, options) => {
+        observedMaxResultBytes = options?.maxResultBytes;
+        return Effect.succeed(
           makeReadResult(
             [makeItem(0, "hello"), makeItem(1, "world")].filter(
               (item) => input.afterPosition === undefined || item.position > input.afterPosition,
             ),
           ),
         );
+      };
       const readerAuth = yield* issueBearer(AuthOrchestrationReadScope);
       const fsAuth = yield* issueBearer(AuthFilesystemReadScope);
 
@@ -189,6 +192,7 @@ it.layer(harnessLayer)("session view HTTP route", (it) => {
         body.items.map((item) => item.position),
         [0, 1],
       );
+      assert.strictEqual(observedMaxResultBytes, Number.POSITIVE_INFINITY);
     }),
   );
 
