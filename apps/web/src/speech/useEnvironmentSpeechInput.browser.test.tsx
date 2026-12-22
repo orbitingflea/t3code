@@ -4,6 +4,7 @@ import { page } from "vite-plus/test/browser";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
 import {
   DEFAULT_CLIENT_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
@@ -302,9 +303,11 @@ function Probe(props: {
   readonly persistent?: boolean;
   readonly acceptsAudio?: boolean;
   readonly attachAudioOnCancel?: boolean;
+  readonly retryFailedAudio?: boolean;
 }) {
   const value = useEnvironmentSpeechInput({
     attachAudioOnCancel: props.attachAudioOnCancel,
+    retryFailedAudio: props.retryFailedAudio,
     environmentId: THREAD_ENV as EnvironmentId,
     projectId: props.projectId as ProjectId | undefined,
     projectName: props.projectName,
@@ -991,6 +994,77 @@ it("defaults to raw audio when unset on audio-capable models and respects an exp
     await act(() => mocks.voice.start());
     await act(() => mocks.voice.stop());
     await vi.waitFor(() => expect(mocks.transcribeCalls).toEqual(["env-a"]));
+  } finally {
+    localStorage.removeItem(key);
+  }
+});
+
+it("retries a retained raw recording across a transcription connection change without re-recording", async () => {
+  setup({ destination: "env-a" });
+  const key = "t3code:voice-raw-audio:v1";
+  localStorage.setItem(key, "true");
+  let shouldFail = true;
+  mocks.committed.mockImplementation(async () => {
+    if (shouldFail) {
+      throw new VoiceTranscriptionError({
+        code: "unavailable",
+        message: "You can attach up to 100 files per message.",
+      });
+    }
+  });
+  try {
+    using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array([0.5]).buffer));
+    await using screen = await render(
+      <Probe ownerKey="thread-a" persistent acceptsAudio attachAudioOnCancel retryFailedAudio />,
+    );
+    await act(() => mocks.voice.start());
+    await act(() => mocks.voice.cancel());
+    await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("error"));
+    expect(mocks.voice.state.retainsRecording).toBe(true);
+    expect(mocks.microphoneRequests).toHaveLength(1);
+
+    setDestination("env-b");
+    await screen.rerender(
+      <Probe ownerKey="thread-a" persistent acceptsAudio attachAudioOnCancel retryFailedAudio />,
+    );
+    expect(mocks.voice.state).toMatchObject({
+      phase: "error",
+      retainsRecording: true,
+    });
+
+    shouldFail = false;
+    await act(() => mocks.voice.start());
+    await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("idle"));
+    expect(mocks.microphoneRequests).toHaveLength(1);
+    expect(mocks.committed).toHaveBeenCalledTimes(2);
+    expect(mocks.transcribeCalls).toEqual([]);
+  } finally {
+    localStorage.removeItem(key);
+  }
+});
+
+it("records again instead of reusing failed raw audio when retryFailedAudio is disabled", async () => {
+  setup({ destination: "env-a" });
+  const key = "t3code:voice-raw-audio:v1";
+  localStorage.setItem(key, "true");
+  let shouldFail = true;
+  mocks.committed.mockImplementation(async () => {
+    if (shouldFail) throw new Error("Could not send voice message.");
+  });
+  try {
+    using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array([0.5]).buffer));
+    await using _screen = await render(<Probe ownerKey="tree-card" acceptsAudio />);
+    await act(() => mocks.voice.start());
+    await act(() => mocks.voice.stop());
+    await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("error"));
+    expect(mocks.voice.state.retainsRecording).toBeUndefined();
+    expect(mocks.microphoneRequests).toHaveLength(1);
+
+    shouldFail = false;
+    await act(() => mocks.voice.start());
+    expect(mocks.voice.state.phase).toBe("recording");
+    expect(mocks.microphoneRequests).toHaveLength(2);
+    expect(mocks.committed).toHaveBeenCalledTimes(1);
   } finally {
     localStorage.removeItem(key);
   }

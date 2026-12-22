@@ -67,6 +67,7 @@ export type VoiceInputState = {
   readonly i18nMessage?: MarkedText;
   readonly errorAction: "retry" | "settings" | null;
   readonly errorCode?: VoiceInputErrorCode;
+  readonly retainsRecording?: boolean;
 };
 
 export type VoiceInputFailure = ReturnType<typeof messageFromError> & {
@@ -118,6 +119,8 @@ export type VoiceInputControllerDependencies = {
   readonly recordingDurationMillis?: () => number | undefined;
   /** Chosen once per recording. A file attachment bypasses all transcription services. */
   readonly getRecordingHandler?: () => VoiceRecordingHandler | null;
+  /** Chosen once per recording. Keeps a recording whose handler failed for retry on the next start. */
+  readonly retryFailedRecordingHandler?: () => boolean;
   readonly canStart?: () => boolean;
   readonly getTranscriber: () => VoiceTranscriber | null;
   readonly requestPermission: () => Promise<{
@@ -393,6 +396,7 @@ export class VoiceInputController {
   private sessionToken: VoiceInputSession | null = null;
   private transcription: PreparedVoiceTranscription | null = null;
   private recordingHandler: VoiceRecordingHandler | null = null;
+  private retainFailedRecordingHandler = false;
   private liveTranscription: Promise<{ text: string | null } | { error: unknown }> | null = null;
   private transcriptionAbortController: AbortController | null = null;
   private postProcessingAbortController: AbortController | null = null;
@@ -450,9 +454,13 @@ export class VoiceInputController {
       this.transcriptionAbortController = abortController;
 
       this.recordingHandler = this.dependencies.getRecordingHandler?.() ?? null;
+      this.retainFailedRecordingHandler =
+        this.recordingHandler !== null &&
+        this.dependencies.retryFailedRecordingHandler?.() === true;
       if (
         this.retryRecording &&
         (Boolean(this.recordingHandler) !== (this.retryRecording.transcription === null) ||
+          (this.retryRecording.transcription === null && !this.retainFailedRecordingHandler) ||
           this.retryRecording.ownerKey !== initiatingDraft.ownerKey)
       ) {
         this.retryRecording = null;
@@ -800,7 +808,7 @@ export class VoiceInputController {
     } catch (error) {
       if (this.isCurrent(operationToken)) {
         if (this.recordingHandler) {
-          if (this.dependencies.retryFailedRecording && this.recordingUri && this.capturedDraft) {
+          if (this.retainFailedRecordingHandler && this.recordingUri && this.capturedDraft) {
             this.retryRecording = {
               uri: this.recordingUri,
               ownerKey: this.capturedDraft.ownerKey,
@@ -851,6 +859,7 @@ export class VoiceInputController {
     this.capturedDraft = null;
     this.transcription = null;
     this.recordingHandler = null;
+    this.retainFailedRecordingHandler = false;
     this.transcriptionAbortController = null;
     this.postProcessingAbortController = null;
     this.skipPostProcessingRequested = false;
@@ -912,8 +921,12 @@ export class VoiceInputController {
     if ((state.phase === "idle" || state.phase === "error") && this.sessionToken) {
       this.sessionToken.abandoned = true;
     }
-    this.state = state;
-    this.dependencies.onStateChange(state);
+    const nextState =
+      state.phase === "error" && this.retryRecording !== null
+        ? { ...state, retainsRecording: true }
+        : state;
+    this.state = nextState;
+    this.dependencies.onStateChange(nextState);
   }
 }
 

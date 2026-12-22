@@ -61,6 +61,8 @@ import * as QuotaForecast from "./fork/quotaPool/QuotaForecastService.ts";
 import * as SessionViewHttp from "./fork/sessionViews/sessionViewHttp.ts";
 import * as TreeChatService from "./fork/treeChat/TreeChatService.ts";
 import * as ChatVoiceTranscriptionService from "./fork/voiceTranscription/ChatVoiceTranscriptionService.ts";
+import * as SmartTurnService from "./fork/voiceTurnEndpoint/SmartTurnService.ts";
+import * as VoiceTurnEndpointHttp from "./fork/voiceTurnEndpoint/http.ts";
 import * as AgentScopeLive from "./process/agentScope.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as AsarSafeFileSystem from "./AsarSafeFileSystem.ts";
@@ -1064,6 +1066,7 @@ const layerMakeRoutes = Layer.mergeAll(
     Ws.layer,
     speechStreamRouteLayer,
     SpeechSynthesisStreams.speechSynthesisAudioRouteLayer,
+    VoiceTurnEndpointHttp.layer,
   ),
   McpGatewayHttp.layer.pipe(
     Layer.provide(
@@ -1140,6 +1143,7 @@ const layerMakeRoutes = Layer.mergeAll(
           ),
           SpeechAligner.layer.pipe(Layer.provideMerge(LocalSpeechSynthesis.layer)),
           MathSpeech.layer,
+          SmartTurnService.layer,
         ).pipe(Layer.provide(SpeechModelStore.layer)),
       ),
     ),

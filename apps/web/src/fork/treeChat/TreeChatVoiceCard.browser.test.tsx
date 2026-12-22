@@ -548,3 +548,53 @@ it("keeps Tree Chat recordings alive across unmounts and tab switches, and posts
   expect(readTreeChatViewState(scopeKey).rootComposerOpen).toBe(false);
   expect(readTreeChatViewState(scopeKey).rootDraft).toBe("");
 });
+
+it("records again instead of resending after a failed Tree Chat voice send, and labels retained retries honestly", async () => {
+  using _env = setupTreeVoiceTestEnvironment("uploaded-tree-retry");
+
+  let shouldFail = true;
+  const onSubmitVoice = vi.fn(async () => !shouldFail);
+  await using screen = await render(
+    <VoiceComposerHarness
+      draft=""
+      target={{ kind: "root" }}
+      visible
+      onClose={noop}
+      onSubmitText={noopAsync}
+      onSubmitVoice={onSubmitVoice}
+    />,
+  );
+
+  await screen.getByRole("button", { name: "Record audio" }).click();
+  await screen.getByRole("button", { name: "Send" }).click();
+  await vi.waitFor(() => expect(onSubmitVoice).toHaveBeenCalledTimes(1));
+
+  const recordAgainButton = screen.getByRole("button", { name: "Record again" });
+  await expect.element(recordAgainButton).toBeVisible();
+
+  shouldFail = false;
+  await recordAgainButton.click();
+  await expect.element(screen.getByRole("button", { name: "Discard recording" })).toBeVisible();
+  expect(onSubmitVoice).toHaveBeenCalledTimes(1);
+
+  await screen.getByRole("button", { name: "Discard recording" }).click();
+
+  await using controlsScreen = await render(
+    <ComposerSpeechControls
+      size="compact"
+      rawAudio
+      state={{
+        phase: "error",
+        error: "You can attach up to 100 files per message.",
+        errorAction: "retry",
+        retainsRecording: true,
+      }}
+      onStart={noop}
+      onStop={noop}
+      onCancel={noop}
+      onSkipPostProcessing={noop}
+    />,
+  );
+  await expect.element(controlsScreen.getByRole("button", { name: "Retry" })).toBeVisible();
+  expect(controlsScreen.getByRole("button", { name: "Record again" }).query()).toBeNull();
+});

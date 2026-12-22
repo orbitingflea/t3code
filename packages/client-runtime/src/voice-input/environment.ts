@@ -4,6 +4,7 @@ import {
   speechPcm16ToFloat32,
   type SpeechUpload,
 } from "@t3tools/shared/speech";
+import { encodeServerModelDictationRequest } from "@t3tools/shared/fork/voiceTranscription";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
@@ -12,6 +13,7 @@ import {
   EnvironmentInternalError,
   EnvironmentRequestInvalidError,
   OpenRouterSignInError,
+  ServerModelDictationError,
   SPEECH_STREAM_PATH,
   SPEECH_SYNTHESIS_AUDIO_PATH,
   SpeechSynthesisError,
@@ -20,6 +22,7 @@ import type {
   CloudSpeechModelId,
   CloudSpeechProvider,
   EnvironmentSpeechModelDownload,
+  ServerModelDictationContext,
   SettingsSecretValue,
   SpeechAcceleration,
   SpeechModelUnloadTimeout,
@@ -41,6 +44,7 @@ const INFERENCE_OR_DOWNLOAD_TIMEOUT_MS = 30 * 60_000;
 const isEnvironmentInternalError = Schema.is(EnvironmentInternalError);
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 const isCloudSpeechError = Schema.is(CloudSpeechError);
+const isServerModelDictationError = Schema.is(ServerModelDictationError);
 const isSpeechSynthesisError = Schema.is(SpeechSynthesisError);
 const isOpenRouterSignInError = Schema.is(OpenRouterSignInError);
 type EnvironmentApiClient<G extends "voice" | "auth"> = Effect.Success<
@@ -237,6 +241,40 @@ export const transcribeCloudPcm = (
     ),
   );
 };
+
+export const transcribeServerModelPcm = (
+  prepared: PreparedConnection,
+  pcm: SpeechUpload,
+  options: SpeechTranscriptionOptions,
+  canSend: () => boolean,
+  context?: ServerModelDictationContext,
+) =>
+  request({
+    group: "voice",
+    prepared,
+    method: "POST",
+    canSend,
+    timeoutMs: 130_000,
+    path: (urls) => urls.transcribeServerModel(),
+    run: ({ client, headers }) =>
+      client.transcribeServerModel({
+        headers,
+        payload: encodeServerModelDictationRequest(
+          uploadableAudio(prepared, pcm),
+          options,
+          context,
+        ),
+      }),
+  }).pipe(
+    Effect.mapError((error) =>
+      error._tag === "RemoteEnvironmentAuthFetchError" && isServerModelDictationError(error.cause)
+        ? new VoiceTranscriptionError({
+            code: "transcription-failed",
+            message: error.cause.message,
+          })
+        : error,
+    ),
+  );
 
 export const getEnvironmentSpeechStreamUrl = (prepared: PreparedConnection) => {
   let endpoint = prepared.httpBaseUrl;
