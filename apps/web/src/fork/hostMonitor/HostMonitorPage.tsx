@@ -8,6 +8,7 @@ import {
 import { type ReactNode, useState, useSyncExternalStore } from "react";
 
 import { AppRouteModal, AppRouteModalClose } from "../../components/AppRouteModal";
+import { getAppModalReturnThreadTarget } from "../../components/sidebar/mainAppLocation";
 import { Button } from "../../components/ui/button";
 import {
   Select,
@@ -17,6 +18,7 @@ import {
   SelectValue,
 } from "../../components/ui/select";
 import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
+import { useComposerDraftStore } from "../../composerDraftStore";
 import { useEnvironments, usePrimaryEnvironment } from "../../state/environments";
 import { useEnvironmentScopeDenied } from "../../state/session";
 import { HostMonitorCards } from "./HostMonitorCards";
@@ -36,10 +38,23 @@ const EMPTY_CGROUPS: ReadonlyArray<HostMonitorCgroup> = [];
 export function HostMonitorPage() {
   const { environments } = useEnvironments();
   const primary = usePrimaryEnvironment();
+  const returnThreadTarget = getAppModalReturnThreadTarget();
+  const serverThreadEnvironmentId =
+    returnThreadTarget?.kind === "server" ? returnThreadTarget.threadRef.environmentId : null;
+  const draftId = returnThreadTarget?.kind === "draft" ? returnThreadTarget.draftId : null;
+  const draftEnvironmentId = useComposerDraftStore((store) =>
+    draftId === null
+      ? null
+      : (store.getDraftSession(draftId)?.environmentId ??
+        store.getPromotedDraftRedirect(draftId)?.environmentId ??
+        null),
+  );
+  const threadEnvironmentId = serverThreadEnvironmentId ?? draftEnvironmentId;
   const [selectedId, setSelectedId] = useState<EnvironmentId | null>(null);
   // A hosted web app has connected environments but no primary one.
   const environment =
     environments.find((entry) => entry.environmentId === selectedId) ??
+    environments.find((entry) => entry.environmentId === threadEnvironmentId) ??
     primary ??
     environments.find((entry) => entry.connection.phase === "connected") ??
     environments[0] ??
