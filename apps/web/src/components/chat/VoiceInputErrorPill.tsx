@@ -29,6 +29,7 @@ export function VoiceInputErrorPill(props: {
   error: string | null;
   errorAction: "retry" | "settings" | null;
   errorCode?: VoiceInputErrorCode | undefined;
+  retainsRecording?: boolean | undefined;
   disabled?: boolean;
   cancelShortcutLabel?: string | null;
   size?: "default" | "compact" | undefined;
@@ -42,12 +43,14 @@ export function VoiceInputErrorPill(props: {
   const openSettings = props.errorAction === "settings";
   const compact = props.size === "compact";
   const errorLabel = props.errorCode ? VOICE_ERROR_LABELS[props.errorCode] : undefined;
+  const retries = props.retainsRecording === true;
+  const retryText = gt({ context: "verb, retries transcription" })`Retry`;
   const action = openSettings
     ? { label: gt`Open voice settings`, text: gt`Settings` }
-    : props.errorCode === "transcription-failed"
+    : retries
       ? {
-          label: gt`Retry transcription`,
-          text: gt({ context: "verb, retries transcription" })`Retry`,
+          label: props.errorCode === "transcription-failed" ? gt`Retry transcription` : retryText,
+          text: retryText,
         }
       : { label: gt`Record again`, text: gt`Record again` };
   return (

@@ -59,6 +59,7 @@ export type VoiceRecordingContext = {
 
 export type VoiceInputTarget = {
   readonly attachOnCancel?: boolean | undefined;
+  readonly retryFailedRecording?: boolean | undefined;
   readonly attachRecording?:
     | ((wav: Uint8Array<ArrayBuffer>, signal: AbortSignal) => Promise<void>)
     | null;
@@ -250,6 +251,7 @@ export class VoiceInputSession {
     };
     this.controller = new VoiceInputController({
       retryFailedRecording: true,
+      retryFailedRecordingHandler: () => this.target?.retryFailedRecording === true,
       recorder: platform.recorder,
       canStart: () => !this.target?.attachRecording || readRawAudioChoice() === true,
       getRecordingHandler: () => {

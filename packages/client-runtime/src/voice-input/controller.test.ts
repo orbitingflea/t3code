@@ -605,11 +605,12 @@ describe("VoiceInputController", () => {
     expect(harness.deleted).toEqual(["file:///voice.m4a", "file:///reset-empty.m4a"]);
   });
 
-  it("retains a failed raw recording for retry without re-recording and deletes it after success or dismiss", async () => {
+  it("retains a failed raw recording only when the handler opts in, and deletes it after success or dismiss", async () => {
     let shouldFail = true;
     const handled: string[] = [];
     const harness = createHarness({
       retryFailedRecording: true,
+      retryFailedRecordingHandler: () => true,
       getRecordingHandler: () => async (uri) => {
         handled.push(uri);
         if (shouldFail) {
@@ -627,6 +628,7 @@ describe("VoiceInputController", () => {
       phase: "error",
       error: "You can attach up to 100 files per message.",
       errorAction: "retry",
+      retainsRecording: true,
     });
     expect(harness.deleted).toEqual([]);
     expect(harness.recorder.record).toHaveBeenCalledTimes(1);
@@ -634,6 +636,7 @@ describe("VoiceInputController", () => {
     shouldFail = false;
     await harness.controller.start();
     expect(harness.controller.currentState.phase).toBe("idle");
+    expect(harness.controller.currentState.retainsRecording).toBeUndefined();
     expect(harness.recorder.record).toHaveBeenCalledTimes(1);
     expect(handled).toEqual(["file:///voice.m4a", "file:///voice.m4a"]);
     expect(harness.deleted).toEqual(["file:///voice.m4a"]);
@@ -641,10 +644,42 @@ describe("VoiceInputController", () => {
     shouldFail = true;
     await harness.controller.start();
     await harness.controller.stop();
-    expect(harness.controller.currentState.phase).toBe("error");
+    expect(harness.controller.currentState).toMatchObject({
+      phase: "error",
+      retainsRecording: true,
+    });
     expect(harness.deleted).toEqual(["file:///voice.m4a"]);
     harness.controller.cancel();
     expect(harness.controller.currentState.phase).toBe("idle");
     expect(harness.deleted).toEqual(["file:///voice.m4a", "file:///voice.m4a"]);
+  });
+
+  it("does not retain failed raw recordings for handlers that do not opt in", async () => {
+    let shouldFail = true;
+    const handled: string[] = [];
+    const harness = createHarness({
+      retryFailedRecording: true,
+      getRecordingHandler: () => async (uri) => {
+        handled.push(uri);
+        if (shouldFail) throw new Error("Could not send voice message.");
+      },
+    });
+    await harness.controller.start();
+    await harness.controller.stop();
+
+    expect(harness.controller.currentState).toMatchObject({
+      phase: "error",
+      errorCode: "finish-failed",
+      errorAction: "retry",
+    });
+    expect(harness.controller.currentState.retainsRecording).toBeUndefined();
+    expect(harness.deleted).toEqual(["file:///voice.m4a"]);
+    expect(harness.recorder.record).toHaveBeenCalledTimes(1);
+
+    shouldFail = false;
+    await harness.controller.start();
+    expect(harness.controller.currentState.phase).toBe("recording");
+    expect(harness.recorder.record).toHaveBeenCalledTimes(2);
+    expect(handled).toEqual(["file:///voice.m4a"]);
   });
 });
