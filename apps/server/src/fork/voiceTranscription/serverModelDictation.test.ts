@@ -275,5 +275,56 @@ it.effect(
       );
       assert.strictEqual(unavailable._tag, "ServerModelDictationError");
       assert.isTrue(unavailable.message.includes("unavailable"));
+
+      const activeProjectId = ProjectId.make("project-active");
+      const disabledActiveSettings = yield* ServerSettings.ServerSettingsService.pipe(
+        Effect.provide(
+          ServerSettings.ServerSettingsService.layerTest({
+            ...DEFAULT_SERVER_SETTINGS,
+            projectSettingsOverrides: {
+              [activeProjectId]: {
+                providerInstances: { [agyInstanceId]: { enabled: false } },
+              },
+            },
+          }),
+        ),
+      );
+      const crossProjectBlocked = yield* Effect.flip(
+        run(
+          encodeServerModelDictationRequest(
+            { s16le: pcm16Samples },
+            DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+            { threadId, projectId: activeProjectId, messageId: msg2.id, quotedText: "excerpt" },
+          ),
+          Option.some(disabledActiveSettings),
+        ),
+      );
+      assert.strictEqual(crossProjectBlocked._tag, "ServerModelDictationError");
+
+      const disabledSourceSettings = yield* ServerSettings.ServerSettingsService.pipe(
+        Effect.provide(
+          ServerSettings.ServerSettingsService.layerTest({
+            ...DEFAULT_SERVER_SETTINGS,
+            projectSettingsOverrides: {
+              [projectId]: {
+                providerInstances: { [agyInstanceId]: { enabled: false } },
+              },
+            },
+          }),
+        ),
+      );
+      assert.strictEqual(
+        yield* run(
+          encodeServerModelDictationRequest(
+            { s16le: pcm16Samples },
+            DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+            { threadId, projectId: activeProjectId, messageId: msg2.id, quotedText: "excerpt" },
+          ),
+          Option.some(disabledSourceSettings),
+        ),
+        "cleaned heelium transcript",
+      );
+      assert.isTrue(calls.at(-1)?.prompt.includes("excerpt"));
+      assert.isFalse(calls.at(-1)?.prompt.includes("Recent conversation context"));
     }).pipe(Effect.provide(Layer.mergeAll(SqlitePersistence.layerMemory, NodeServices.layer))),
 );

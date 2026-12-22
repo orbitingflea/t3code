@@ -28,10 +28,21 @@ export function confirmServerModelEnvironment(
 ) {
   Dialog.confirm({
     title: `Send audio and context to ${environment.label}?`,
-    message: `Finished recordings and recent conversation context will be sent to ${environment.displayUrl ?? environment.label} for transcription. You can switch back to This device at any time.`,
+    message: `Finished recordings and recent conversation context will be sent to ${environment.displayUrl ?? environment.label} and forwarded to its Antigravity provider for transcription. You can switch back to This device at any time.`,
     confirmText: "Use server model",
     onConfirm,
   });
+}
+
+export function chooseServerModelOrCloud(
+  environment: EnvironmentPresentation,
+  onServerModel: () => void,
+  onCloud: () => void,
+) {
+  void Dialog.choose(environment.label, [
+    { text: "Server model (context-aware)", onPress: onServerModel },
+    { text: "Cloud provider", onPress: onCloud },
+  ]);
 }
 
 export function ServerModelDictationStatus(props: {
@@ -58,6 +69,7 @@ export function ServerModelDictationChoice(props: {
   readonly onSelect: () => void;
 }) {
   const { usable, status } = useServerModelState(props.environment);
+  const ready = usable && status?.available === true;
   return (
     <SettingsSection title="Server model">
       <ListChoiceRow
@@ -70,7 +82,7 @@ export function ServerModelDictationChoice(props: {
               : (status?.reason ?? "Uses the server's Voice transcription model.")
         }
         selected={props.selected}
-        disabled={!usable}
+        disabled={!ready}
         onPress={props.onSelect}
       />
     </SettingsSection>

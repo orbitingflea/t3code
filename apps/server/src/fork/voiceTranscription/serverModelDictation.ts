@@ -108,7 +108,11 @@ export const transcribeServerModelDictation = Effect.fn("voiceTranscription.tran
               messageRoles: ["user", "assistant"],
             })
       ).pipe(Effect.option);
-      if (Option.isSome(projection) && projection.value.thread.deletedAt === null) {
+      if (
+        Option.isSome(projection) &&
+        projection.value.thread.deletedAt === null &&
+        (projectId === null || projection.value.thread.projectId === projectId)
+      ) {
         projectId = projection.value.thread.projectId;
         if (context.treeParentNodeId !== undefined) {
           turns = yield* listTreeChatNodes(input.sql, context.threadId).pipe(
