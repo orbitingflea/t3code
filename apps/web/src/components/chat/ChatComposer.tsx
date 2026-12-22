@@ -215,6 +215,10 @@ import {
   ComposerSpeechNotice,
 } from "./ComposerSpeechButton";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
+import {
+  type AssistantCitationOccurrence,
+  assistantCitationRecordingOffset,
+} from "./assistantCitationCommentDismissal";
 import { shortcutLabelForCommand, type ShortcutMatchContext } from "../../keybindings";
 import {
   type TerminalContextDraft,
@@ -261,6 +265,7 @@ import {
   terminalContextRecord,
   threadContextReference,
   environmentContextReference,
+  fileContextReference,
 } from "~/lib/composerContextRecords";
 import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachments";
 import { useThreadContextDrop, threadContextDropTargetProps } from "./threadContextDrag";
@@ -1717,11 +1722,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const addComposerFilesToDraft = (
     files: ComposerFileAttachment[],
-    options?: { readonly allowDuplicates?: boolean },
+    options?: { readonly allowDuplicates?: boolean; readonly appendReference?: boolean },
   ) =>
     addComposerDraftFiles(attachmentDraftTarget, files, {
-      ...options,
       appendReference: questionAttachmentTarget === null,
+      ...options,
     });
 
   const removeComposerImageFromDraft = (imageId: string) => {
@@ -1898,10 +1903,51 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (!(await stage(file))) throw new Error(gt`Could not finish voice recording.`);
     saveVoiceRecording(file);
   };
-  const attachAudio = (wav: Uint8Array<ArrayBuffer>) =>
+  /** Puts the recording beside `citation`, or at the caret without one. */
+  const attachLiveAudio = (
+    wav: Uint8Array<ArrayBuffer>,
+    citation: AssistantCitationOccurrence | null,
+  ) =>
     attachRecordedAudio(wav, async (file) => {
       assertAttachmentCapacity();
-      return (await stageComposerAttachments([file])).staged > 0;
+      const offset =
+        citation &&
+        assistantCitationRecordingOffset(
+          readComposerSnapshot().value,
+          citation,
+          composerContextRecords,
+        );
+      const insertion =
+        offset === null ? undefined : composerEditorRef.current?.captureAttachmentInsertion(offset);
+      const { staged } = await stageComposerAttachments([file], { insertion }).finally(() =>
+        insertion?.dispose(),
+      );
+      return staged > 0;
+    });
+  /** The same for the stored draft, while the composer shows another one; its end is the caret. */
+  const attachStoredAudio = (
+    wav: Uint8Array<ArrayBuffer>,
+    citation: AssistantCitationOccurrence | null,
+  ) =>
+    attachRecordedAudio(wav, (file) => {
+      const live = resolveLiveComposerDraftTarget(composerDraftTarget);
+      if (live === null) return false;
+      const attachment = createComposerFileAttachment(file);
+      const { committedIds } = addComposerDraftFiles(live, [attachment], { allowDuplicates: true });
+      const draft = getComposerDraft(live);
+      if (committedIds.length === 0 || !draft) return false;
+      const offset =
+        citation &&
+        assistantCitationRecordingOffset(draft.prompt, citation, composerContextRecords);
+      setComposerDraftPrompt(
+        live,
+        insertInlineContextReference(
+          draft.prompt,
+          offset ?? draft.prompt.length,
+          fileContextReference(attachment),
+        ).prompt,
+      );
+      return true;
     });
   const undoRemovedRecording = useRecordingUndo({
     key: attachmentTargetKey,
@@ -2500,7 +2546,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     );
   const speechInput = useEnvironmentSpeechInput({
     acceptsAudio,
-    attachAudio,
+    attachAudio: (wav) => attachLiveAudio(wav, null),
     attachAudioOnCancel: true,
     retryFailedAudio: true,
     environmentId,
@@ -2522,17 +2568,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             const live = resolveLiveComposerDraftTarget(composerDraftTarget);
             if (live !== null) setComposerDraftPrompt(live, text);
           },
-          attachStoredAudio: (wav) =>
-            attachRecordedAudio(wav, (file) => {
-              const live = resolveLiveComposerDraftTarget(composerDraftTarget);
-              return (
-                live !== null &&
-                addComposerDraftFiles(live, [createComposerFileAttachment(file)], {
-                  appendReference: true,
-                  allowDuplicates: true,
-                }).committedIds.length > 0
-              );
-            }),
+          attachStoredAudio: (wav) => attachStoredAudio(wav, null),
           // The route, not the draft target: a queued-message edit has a draft id but no route.
           open: openDraftRoute,
         },
@@ -5442,6 +5478,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onCitationSubmitAndSend={submitCitationAndSendStable}
                     onCitationDraftSave={saveCitationDraftToPromptStable}
                     citationVoiceDraft={citationVoiceDraft}
+                    citationRecordings={
+                      questionAttachmentTarget
+                        ? undefined
+                        : {
+                            accepted: acceptsAudio,
+                            attach: attachLiveAudio,
+                            attachStored: attachStoredAudio,
+                          }
+                    }
                     onPaste={onComposerPasteStable}
                     placeholder={
                       isComposerApprovalState

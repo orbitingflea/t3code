@@ -8,6 +8,8 @@ Dictate into the composer, citation comments, diff/file annotations, PR comments
 
 On web and desktop, press `Esc` while recording to attach the unfinished recording to your draft without sending, so you can play, remove, or send it. Click **×** next to a drafted waveform (or delete it in the composer) to remove it, and choose **Undo** in the 10-second notice to put it back.
 
+In a citation comment on web and desktop, the microphone also records audio. The recording goes right after that citation in the composer, so one message can hold a recording for each passage you cite.
+
 Dictation applies when **Raw audio** is off, in other editors, and when neither the thread's model supports audio nor a server transcription provider is available. You can also attach an existing `.wav` or `.m4a` file.
 
 - With a ChatGPT sharing connection, Codex uses dictation even when **Raw audio** is on. With a Codex CLI connection, you can send recordings to models that support audio.

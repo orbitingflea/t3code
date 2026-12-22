@@ -352,6 +352,12 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     grantedPressRef.current = null;
     press.settle();
   };
+  const dropPendingStart = () => {
+    dropGrantedPress();
+    if (rawAudio) return;
+    startRequestRef.current += 1;
+    setSetup(INITIAL_SETUP);
+  };
   const latestSetupRef = useRef(setup);
   const latest = {
     input,
@@ -908,12 +914,13 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       };
     }),
     cancel: useStableCallback(() => {
-      dropGrantedPress();
-      if (!rawAudio) {
-        startRequestRef.current += 1;
-        setSetup(INITIAL_SETUP);
-      }
+      dropPendingStart();
       if (owns) session?.cancel();
+    }),
+    /** Drops the recording even where `cancel` keeps it. */
+    abandon: useStableCallback(() => {
+      dropPendingStart();
+      if (owns) session?.abandon();
     }),
     skipPostProcessing: useStableCallback(() => {
       if (owns) session?.skipPostProcessing();

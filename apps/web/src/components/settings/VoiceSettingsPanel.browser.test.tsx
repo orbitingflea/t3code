@@ -335,6 +335,7 @@ it("tests the selected model after download and preserves its transcript across 
           prewarm: () => {},
           bindRecording: () => ({ stop: async () => {}, cancel: () => {} }),
           cancel: () => {},
+          abandon: () => {},
           skipPostProcessing: () => {},
         }),
         async () => {
@@ -497,6 +498,7 @@ it("treats a silent model test as a quiet note, not an error to retry", async ()
             prewarm: () => {},
             bindRecording: () => ({ stop: async () => {}, cancel: () => {} }),
             cancel: () => setState(idle),
+            abandon: () => {},
             skipPostProcessing: () => {},
           };
         },

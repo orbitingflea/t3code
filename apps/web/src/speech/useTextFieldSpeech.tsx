@@ -8,6 +8,7 @@ import {
   ComposerSpeechControls,
 } from "~/components/chat/ComposerSpeechButton";
 import { VoiceInputSetup } from "~/components/chat/VoiceInputSetup";
+import { RAW_AUDIO_ESCAPE_HINT } from "~/fork/cancelledVoice";
 import { cn } from "~/lib/utils";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { useDictationShortcut } from "./useDictationShortcut";
@@ -16,8 +17,15 @@ import {
   type VoiceInputPersistentDraft,
 } from "./useEnvironmentSpeechInput";
 
-/** Binds dictation to a plain textarea draft; the shortcut targets it only while it has focus. */
+/** Lets a text field whose draft holds attachments keep the recording instead of a transcript. */
+export type TextFieldRawAudio = Pick<
+  Parameters<typeof useEnvironmentSpeechInput>[0],
+  "acceptsAudio" | "attachAudio"
+>;
+
+/** Binds voice input to a plain textarea draft; the shortcut targets it only while it has focus. */
 export function useTextFieldSpeech(input: {
+  readonly rawAudio?: TextFieldRawAudio | undefined;
   readonly environmentId: EnvironmentId;
   readonly projectId?: ProjectId | null | undefined;
   readonly ownerKey: string;
@@ -35,6 +43,9 @@ export function useTextFieldSpeech(input: {
   });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const speech = useEnvironmentSpeechInput({
+    ...input.rawAudio,
+    attachAudioOnCancel: true,
+    retryFailedAudio: true,
     environmentId: input.environmentId,
     projectId: input.projectId,
     ownerKey: input.ownerKey,
@@ -86,6 +97,8 @@ export function TextFieldSpeechControls({
       {speech.available || speech.state.phase !== "idle" ? (
         <ComposerSpeechControls
           size="compact"
+          rawAudio={speech.rawAudio}
+          recordingEscapeHint={speech.rawAudio ? RAW_AUDIO_ESCAPE_HINT : undefined}
           state={speech.state}
           shortcutLabel={speech.shortcutLabel}
           disabled={disabled}
