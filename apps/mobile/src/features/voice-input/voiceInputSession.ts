@@ -1,3 +1,4 @@
+import type { EnvironmentId, ServerModelDictationContext } from "@t3tools/contracts";
 import {
   VoiceInputController,
   voiceInputBlocksSubmission,
@@ -27,6 +28,12 @@ export type VoiceInputTarget = {
   readonly readResetGeneration?: (() => number) | undefined;
   readonly commitDraft: VoiceInputControllerDependencies["commitDraft"];
   readonly recordingHandler?: VoiceRecordingHandler | null;
+  readonly dictationContext?:
+    | {
+        readonly environmentId: EnvironmentId;
+        readonly context: ServerModelDictationContext;
+      }
+    | undefined;
 };
 
 export type VoiceInputSnapshot = {
@@ -193,6 +200,10 @@ export class VoiceInputSession {
 
   get label(): string | null {
     return this.target?.label ?? null;
+  }
+
+  get dictationContext(): VoiceInputTarget["dictationContext"] {
+    return this.target?.dictationContext;
   }
 
   openDraft(): void {

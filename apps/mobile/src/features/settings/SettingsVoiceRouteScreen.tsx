@@ -54,6 +54,12 @@ import {
   localVoiceTranscriberAtom,
 } from "../voice-input/VoiceInputProvider";
 import { VoiceTranscriptionModelSection } from "../../fork/voiceTranscription/VoiceTranscriptionModelSection";
+import {
+  confirmServerModelEnvironment,
+  ServerModelDictationChoice,
+  ServerModelDictationStatus,
+  useServerModelEnvironmentReady,
+} from "../../fork/voiceTranscription/ServerModelDictationSection";
 
 type MicrophonePermission = "checking" | "granted" | "ask" | "denied";
 
@@ -130,9 +136,9 @@ const UNAVAILABLE_EXPLANATION =
         "Dictation on this device needs iOS 26 or later, a supported device, and a supported language. Your keyboard’s dictation is separate.",
       );
 
-function saveDestination(id: EnvironmentId | null, m: M) {
+function saveDestination(id: EnvironmentId | null, m: M, mode?: "server-model") {
   try {
-    chooseVoiceDestination(id);
+    chooseVoiceDestination(id, mode);
   } catch {
     Dialog.alert(
       m(msg("Could not save transcription choice")),
@@ -159,7 +165,8 @@ function EnvironmentChoice({
   const gt = useGT();
   const local = useAtomValue(voiceConnectionAtom(environment.environmentId)) !== null;
   const cloud = useAtomValue(cloudVoiceConnectionAtom(environment.environmentId)) !== null;
-  const usable = local || cloud;
+  const serverModelReady = useServerModelEnvironmentReady(environment);
+  const usable = local || cloud || serverModelReady;
   return (
     <ListChoiceRow
       label={environment.label}
@@ -175,7 +182,13 @@ function EnvironmentChoice({
       separated
       onPress={() => {
         if (selected) return;
-        if (!local) return onCloudOnly();
+        if (!local) {
+          if (cloud) return onCloudOnly();
+          confirmServerModelEnvironment(environment, () =>
+            saveDestination(environment.environmentId, m, "server-model"),
+          );
+          return;
+        }
         Dialog.confirm({
           title: gt`Send microphone audio to ${{ environment: environment.label }}?`,
           message: gt`Finished recordings will be sent to ${{ destination: environment.displayUrl ?? environment.label }} for transcription. You can switch back to This device at any time.`,
@@ -200,6 +213,9 @@ function EnvironmentMethodSections({
   const [cloudOpen, setCloudOpen] = useState(false);
   const id = environment.environmentId;
   const destination = grant?.destination.environmentId === id ? grant.destination : null;
+  const serverModelCapable =
+    environment.serverConfig?.environment.capabilities.serverModelVoiceTranscription === true ||
+    destination?.kind === "server-model";
   const cloudCapable =
     environment.serverConfig?.environment.capabilities.cloudVoiceTranscription === true ||
     destination?.kind === "cloud";
@@ -215,6 +231,13 @@ function EnvironmentMethodSections({
         />
       </SettingsSection>
       <ModelMemorySection environmentId={id} label={environment.label} />
+      {serverModelCapable ? (
+        <ServerModelDictationChoice
+          environment={environment}
+          selected={destination?.kind === "server-model"}
+          onSelect={() => saveDestination(id, m, "server-model")}
+        />
+      ) : null}
       {cloudCapable ? (
         <SettingsSection title={gt`Cloud provider`}>
           <CloudVoiceChoice
@@ -270,7 +293,10 @@ export function SettingsVoiceRouteScreen() {
             : gt`Ready`
       }
     />
-  ) : !hasEnvironmentVoiceCapture || !grantEnvironment ? null : destination.kind === "cloud" ? (
+  ) : !hasEnvironmentVoiceCapture || !grantEnvironment ? null : destination.kind ===
+    "server-model" ? (
+    <ServerModelDictationStatus environment={grantEnvironment} />
+  ) : destination.kind === "cloud" ? (
     <CloudVoiceStatus environment={grantEnvironment} active={destination} />
   ) : (
     <EnvironmentVoiceStatus

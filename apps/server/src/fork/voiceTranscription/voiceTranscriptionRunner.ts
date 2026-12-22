@@ -8,7 +8,7 @@ import {
   DEFAULT_VOICE_TRANSCRIPTION_THOUGHT_LEVEL,
   isProviderDisabledForProject,
   isProviderEnabledForVoiceTranscription,
-  modelSupportsNativeAudioInput,
+  isVoiceTranscriptionModelAvailable,
 } from "@t3tools/shared/fork/voiceTranscription";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -24,7 +24,6 @@ import {
   buildVoiceTranscriptionPrompt,
   type VoiceTranscriptionContextTurn,
 } from "./voiceTranscriptionModel.ts";
-import { antigravityModelSupportsAudioInput } from "./antigravityAudioModels.ts";
 
 const MAX_ERROR_MESSAGE_CHARS = 300;
 
@@ -117,9 +116,7 @@ export const transcribeVoiceAudioBytes = Effect.fn("voiceTranscription.transcrib
               if (instance.instanceId !== configured.instanceId) return false;
               if (snapshots === undefined) return true;
               if (configuredSnapshot === undefined) return false;
-              return configuredSnapshot.models.length === 0
-                ? antigravityModelSupportsAudioInput(configured.model)
-                : modelSupportsNativeAudioInput([configuredSnapshot], configured);
+              return isVoiceTranscriptionModelAvailable(configuredSnapshot, configured.model);
             });
       if (configured !== null && configuredTarget === undefined) {
         return yield* new VoiceTranscriptionStepError({

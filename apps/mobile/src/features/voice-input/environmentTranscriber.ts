@@ -10,6 +10,7 @@ import type { SpeechUpload } from "@t3tools/shared/speech";
 
 export function createEnvironmentTranscriber(input: {
   readonly canSend: () => boolean;
+  readonly checkReady?: (() => void) | undefined;
   readonly prepare: (signal: AbortSignal) => Promise<string>;
   readonly readM4a?: ((path: string) => Promise<Uint8Array>) | undefined;
   readonly decode: (uri: string) => Promise<Uint8Array>;
@@ -27,6 +28,7 @@ export function createEnvironmentTranscriber(input: {
   return {
     async prepare({ signal }) {
       check(signal);
+      input.checkReady?.();
       let locale = "auto";
       const ready = input.prepare(signal).then((resolved) => {
         check(signal);

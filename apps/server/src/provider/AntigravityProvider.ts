@@ -53,7 +53,7 @@ import {
 } from "@t3tools/provider-core/server/usageLimits";
 
 import { antigravityThinkingConfig } from "./acp/AntigravityConfig.ts";
-import { antigravityModelSupportsAudioInput } from "../fork/voiceTranscription/antigravityAudioModels.ts";
+import { antigravityModelSupportsAudioInput } from "@t3tools/shared/fork/voiceTranscription";
 
 const EMPTY_MODEL_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
 const MAX_WORKSPACE_SNAPSHOTS = 32;

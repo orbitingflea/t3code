@@ -50,7 +50,7 @@ import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegist
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import { buildAntigravityModelsFromSession } from "../../provider/AntigravityProvider.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
-import { antigravityModelSupportsAudioInput } from "./antigravityAudioModels.ts";
+import { antigravityModelSupportsAudioInput } from "@t3tools/shared/fork/voiceTranscription";
 import { transcribeVoiceAttachment } from "./voiceTranscriptionRunner.ts";
 import * as ChatVoiceTranscriptionService from "./ChatVoiceTranscriptionService.ts";
 import {

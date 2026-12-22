@@ -1,4 +1,12 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+  ThreadId,
+} from "@t3tools/contracts";
+import { decodeServerModelDictationRequest } from "@t3tools/shared/fork/voiceTranscription";
 import { Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -12,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   markerWrite: vi.fn<(id: string) => void>(),
   probe: vi.fn(),
   fetch: vi.fn<typeof fetch>(),
+  providers: [] as Array<ServerProvider>,
 }));
 vi.mock("expo", () => ({
   requireOptionalNativeModule: () => ({ decodeRecording: async () => new Uint8Array([0, 0]) }),
@@ -48,11 +57,24 @@ vi.mock("../../state/presentation", () => ({
         connection: { phase: id === "offline" ? "offline" : "connected" },
         serverConfig: {
           environment: {
-            capabilities: { voiceTranscription: true, cloudVoiceTranscription: true },
+            capabilities: {
+              voiceTranscription: true,
+              cloudVoiceTranscription: true,
+              serverModelVoiceTranscription: true,
+            },
+          },
+          settings: {
+            voiceTranscriptionModelSelection: null,
+            projectSettingsOverrides: {},
           },
         },
       });
     }),
+  },
+}));
+vi.mock("../../state/server", () => ({
+  serverEnvironment: {
+    providersValueAtom: Atom.family(() => Atom.make(() => mocks.providers)),
   },
 }));
 vi.mock("../../state/session", async () => {
@@ -130,12 +152,12 @@ it("keeps local as the default and never reuses consent for an offline or resele
     expect(appAtomRegistry.get(voiceRouteAtom)).toEqual({ transcriber: null });
     const host = EnvironmentId.make("my-server");
     chooseVoiceDestination(host);
-    const first = appAtomRegistry.get(voiceRouteAtom)?.transcriber;
+    const first = appAtomRegistry.get(voiceRouteAtom)?.transcriber?.();
     expect(first).toBeTruthy();
     chooseVoiceDestination(null);
     expect(appAtomRegistry.get(voiceRouteAtom)).toBeNull();
     chooseVoiceDestination(host);
-    const current = appAtomRegistry.get(voiceRouteAtom)?.transcriber;
+    const current = appAtomRegistry.get(voiceRouteAtom)?.transcriber?.();
     await expect(first!.prepare({ signal: new AbortController().signal })).rejects.toThrow(
       "Your transcription choice changed.",
     );
@@ -165,7 +187,7 @@ it("keeps local as the default and never reuses consent for an offline or resele
       ["https://my-server.test/api/voice/transcribe", "error"],
     ]);
     chooseVoiceDestination(host, "openai");
-    const cloud = appAtomRegistry.get(voiceRouteAtom)!.transcriber!;
+    const cloud = appAtomRegistry.get(voiceRouteAtom)!.transcriber!();
     mocks.fetch.mockResolvedValueOnce(Response.json({ openai: false, xai: true }));
     const missingKey = await cloud.prepare(options);
     await expect(missingKey.start?.("file:///voice.m4a", options)).rejects.toMatchObject({
@@ -181,7 +203,7 @@ it("keeps local as the default and never reuses consent for an offline or resele
     mocks.fetch
       .mockResolvedValueOnce(Response.json({ openai: true, xai: true }))
       .mockResolvedValueOnce(Response.json({ text: "cloud" }));
-    const next = await appAtomRegistry.get(voiceRouteAtom)!.transcriber!.prepare(options);
+    const next = await appAtomRegistry.get(voiceRouteAtom)!.transcriber!().prepare(options);
     await expect(next.transcribe("file:///voice.m4a", options)).resolves.toBe("cloud");
     mocks.fetch.mockResolvedValueOnce(
       Response.json(
@@ -212,7 +234,7 @@ it("keeps local as the default and never reuses consent for an offline or resele
     mocks.fetch
       .mockResolvedValueOnce(Response.json({ openai: true, xai: true, openrouter: true }))
       .mockResolvedValueOnce(Response.json({ text: "routed" }));
-    const routed = await appAtomRegistry.get(voiceRouteAtom)!.transcriber!.prepare(options);
+    const routed = await appAtomRegistry.get(voiceRouteAtom)!.transcriber!().prepare(options);
     await expect(routed.transcribe("file:///voice.m4a", options)).resolves.toBe("routed");
     const upload = new URL(String(mocks.fetch.mock.lastCall![0]));
     expect(upload.pathname).toBe("/api/voice/cloud/openrouter/transcribe");
@@ -226,6 +248,82 @@ it("keeps local as the default and never reuses consent for an offline or resele
     expect(appAtomRegistry.get(voiceGrantAtom)).toBeNull();
     await expect(current!.prepare(options)).rejects.toThrow("Your transcription choice changed.");
   } finally {
+    unmount();
+    appAtomRegistry.reset();
+  }
+});
+
+it("routes server-model dictation with same-environment context and blocks unavailable models", async () => {
+  const unmount = appAtomRegistry.mount(voiceRouteAtom);
+  const host = EnvironmentId.make("my-server");
+  const otherHost = EnvironmentId.make("other-server");
+  const options = { signal: new AbortController().signal };
+  try {
+    mocks.providers.splice(0);
+    chooseVoiceDestination(host, "server-model");
+    const unavailable = appAtomRegistry.get(voiceRouteAtom)?.transcriber?.();
+    expect(unavailable).toBeTruthy();
+    await expect(unavailable!.prepare(options)).rejects.toMatchObject({
+      _tag: "VoiceTranscriptionError",
+      code: "unavailable",
+    });
+
+    mocks.providers.push({
+      instanceId: ProviderInstanceId.make("antigravity"),
+      driver: ProviderDriverKind.make("antigravity"),
+      enabled: true,
+      installed: true,
+      version: "1.0.0",
+      status: "ready",
+      auth: { status: "authenticated" },
+      supportsVoiceTranscription: true,
+      checkedAt: "2026-12-22T00:00:00.000Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+    });
+
+    const route = appAtomRegistry.get(voiceRouteAtom)!;
+    mocks.fetch.mockResolvedValueOnce(Response.json({ text: "contextual" }));
+    const sameEnv = await route.transcriber!({
+      environmentId: host,
+      context: { threadId: ThreadId.make("t-1"), projectId: ProjectId.make("p-1") },
+    }).prepare(options);
+    await expect(sameEnv.transcribe("file:///voice.m4a", options)).resolves.toBe("contextual");
+    const firstCall = mocks.fetch.mock.lastCall!;
+    expect(new URL(String(firstCall[0])).pathname).toBe("/api/voice/server-model/transcribe");
+    const firstDecoded = decodeServerModelDictationRequest(firstCall[1]!.body as Uint8Array);
+    expect(firstDecoded.context).toEqual({ threadId: "t-1", projectId: "p-1" });
+
+    mocks.fetch.mockResolvedValueOnce(Response.json({ text: "stripped" }));
+    const crossEnv = await route.transcriber!({
+      environmentId: otherHost,
+      context: { threadId: ThreadId.make("t-2"), quotedText: "secret" },
+    }).prepare(options);
+    await expect(crossEnv.transcribe("file:///voice.m4a", options)).resolves.toBe("stripped");
+    const secondDecoded = decodeServerModelDictationRequest(
+      mocks.fetch.mock.lastCall![1]!.body as Uint8Array,
+    );
+    expect(secondDecoded.context).toBeUndefined();
+
+    mocks.fetch.mockResolvedValueOnce(
+      Response.json(
+        {
+          _tag: "ServerModelDictationError",
+          reason: "unavailable",
+          message: "Voice transcription model is unavailable.",
+        },
+        { status: 422 },
+      ),
+    );
+    await expect(sameEnv.transcribe("file:///voice.m4a", options)).rejects.toMatchObject({
+      _tag: "VoiceTranscriptionError",
+      code: "transcription-failed",
+      message: "Voice transcription model is unavailable.",
+    });
+  } finally {
+    mocks.providers.splice(0);
+    mocks.fetch.mockReset();
     unmount();
     appAtomRegistry.reset();
   }
