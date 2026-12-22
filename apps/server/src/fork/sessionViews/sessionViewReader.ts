@@ -1,5 +1,4 @@
 import {
-  isOrchestrationV2TerminalRunStatus,
   type EnvironmentId,
   type OrchestratorMcpThreadDetail,
   type OrchestratorMcpThreadReadInput,
@@ -412,12 +411,7 @@ export const readLatestRunError = Effect.fn("sessionViews.readLatestRunError")(f
   environmentId?: EnvironmentId,
 ) {
   const { status, latestRunId } = thread;
-  if (
-    latestRunId === null ||
-    status === "idle" ||
-    status === "completed" ||
-    !isOrchestrationV2TerminalRunStatus(status)
-  ) {
+  if (latestRunId === null || status !== "failed") {
     return null;
   }
 

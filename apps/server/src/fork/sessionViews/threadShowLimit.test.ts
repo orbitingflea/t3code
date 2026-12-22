@@ -237,60 +237,78 @@ it.effect("resolves the latest run error backward across pages with environment 
   }),
 );
 
-it.effect("stops latest run error scan at prior runs and skips it on non-final forward pages", () =>
-  Effect.gen(function* () {
-    const olderRun = RunId.make("run:show-limit-0");
-    const interruptedThread = threadDetail(300, { status: "interrupted", latestRunId: runId });
-    const baseItem = makeTimeline(1)[0]!;
-    const calls: Array<OrchestratorMcpThreadReadInput> = [];
+it.effect(
+  "stops latest run error scan at prior runs, skips it on non-final pages, and skips non-failed runs",
+  () =>
+    Effect.gen(function* () {
+      const olderRun = RunId.make("run:show-limit-0");
+      const failedThread = threadDetail(300, { status: "failed", latestRunId: runId });
+      const interruptedThread = threadDetail(300, { status: "interrupted", latestRunId: runId });
+      const baseItem = makeTimeline(1)[0]!;
+      const calls: Array<OrchestratorMcpThreadReadInput> = [];
 
-    const reader: SessionViewThreadReader = (input) => {
-      calls.push(input);
-      if (input.afterPosition !== undefined) {
-        const isFirst = input.afterPosition < 0;
-        return Effect.succeed({
-          thread: interruptedThread,
-          recentRuns: [],
-          items: [{ ...baseItem, position: isFirst ? 0 : 1, runId: isFirst ? olderRun : runId }],
-          nextPosition: isFirst ? 0 : 1,
-          hasMore: isFirst,
-          earlierPosition: null,
-        });
-      }
-      return Effect.succeed({
-        thread: interruptedThread,
-        recentRuns: [],
-        items: [
-          { ...baseItem, position: 298, itemId: TurnItemId.make("old-item"), runId: olderRun },
-          { ...baseItem, position: 299, itemId: TurnItemId.make("new-item"), runId },
-        ],
-        nextPosition: 299,
-        earlierPosition: 298,
-        hasMore: false,
+      const makeReader =
+        (detail: OrchestratorMcpThreadDetail): SessionViewThreadReader =>
+        (input) => {
+          calls.push(input);
+          if (input.afterPosition !== undefined) {
+            const isFirst = input.afterPosition < 0;
+            return Effect.succeed({
+              thread: detail,
+              recentRuns: [],
+              items: [
+                { ...baseItem, position: isFirst ? 0 : 1, runId: isFirst ? olderRun : runId },
+              ],
+              nextPosition: isFirst ? 0 : 1,
+              hasMore: isFirst,
+              earlierPosition: null,
+            });
+          }
+          return Effect.succeed({
+            thread: detail,
+            recentRuns: [],
+            items: [
+              { ...baseItem, position: 298, itemId: TurnItemId.make("old-item"), runId: olderRun },
+              { ...baseItem, position: 299, itemId: TurnItemId.make("new-item"), runId },
+            ],
+            nextPosition: 299,
+            earlierPosition: 298,
+            hasMore: false,
+          });
+        };
+
+      const midPage = yield* readSessionView(makeReader(failedThread), {
+        threadId,
+        view: "activity",
+        afterPosition: -1,
+        limit: 1,
       });
-    };
+      assert.strictEqual(midPage.hasMore, true);
+      assert.strictEqual(midPage.error, null);
+      assert.strictEqual(calls.length, 1);
 
-    const midPage = yield* readSessionView(reader, {
-      threadId,
-      view: "activity",
-      afterPosition: -1,
-      limit: 1,
-    });
-    assert.strictEqual(midPage.hasMore, true);
-    assert.strictEqual(midPage.error, null);
-    assert.strictEqual(calls.length, 1);
+      const endPage = yield* readSessionView(makeReader(failedThread), {
+        threadId,
+        view: "activity",
+        afterPosition: 0,
+        limit: 1,
+      });
+      assert.strictEqual(endPage.hasMore, false);
+      assert.strictEqual(endPage.error, null);
+      assert.strictEqual(calls.length, 3);
+      assert.strictEqual(calls[2]?.beforePosition, undefined);
 
-    const endPage = yield* readSessionView(reader, {
-      threadId,
-      view: "activity",
-      afterPosition: 0,
-      limit: 1,
-    });
-    assert.strictEqual(endPage.hasMore, false);
-    assert.strictEqual(endPage.error, null);
-    assert.strictEqual(calls.length, 3);
-    assert.strictEqual(calls[2]?.beforePosition, undefined);
-  }),
+      calls.length = 0;
+      const interruptedEnd = yield* readSessionView(makeReader(interruptedThread), {
+        threadId,
+        view: "trace",
+        afterPosition: 0,
+        limit: 1,
+      });
+      assert.strictEqual(interruptedEnd.hasMore, false);
+      assert.strictEqual(interruptedEnd.error, null);
+      assert.strictEqual(calls.length, 1);
+    }),
 );
 
 it.effect("reads latest run error across forward-only peers omitting earlierPosition", () =>
