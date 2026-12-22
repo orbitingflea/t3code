@@ -11,6 +11,7 @@ import {
   VOICE_TRANSCRIPTION_PENDING_MARKER,
   type ChatAttachment,
   type ChatFileAttachment,
+  type EnvironmentId,
   type ModelSelection,
   type OrchestrationMessageContext,
   type ProjectId,
@@ -670,4 +671,67 @@ export function decodeServerModelDictationRequest(body: Uint8Array): {
   );
   const metadata = decodeServerModelDictationMetadata(metadataJson);
   return { audio, encoding, options: metadata.options, context: metadata.context };
+}
+
+export function scopeServerModelDictationContext(input: {
+  readonly destinationEnvironmentId: EnvironmentId;
+  readonly draftEnvironmentId: EnvironmentId;
+  readonly context: ServerModelDictationContext | undefined;
+}): ServerModelDictationContext | undefined {
+  if (input.context === undefined || input.destinationEnvironmentId !== input.draftEnvironmentId) {
+    return undefined;
+  }
+  return input.context;
+}
+
+type ServerModelDictationStatus =
+  | {
+      readonly available: true;
+      readonly modelLabel: string;
+      readonly selection: ModelSelection;
+      readonly isDefault: boolean;
+    }
+  | {
+      readonly available: false;
+      readonly reason: string;
+      readonly configuredModel?: string | undefined;
+    };
+
+export function resolveServerModelDictationStatus(
+  settings: Pick<ServerSettings, "voiceTranscriptionModelSelection" | "projectSettingsOverrides">,
+  providers: ReadonlyArray<ServerProvider> | null | undefined,
+  projectId?: ProjectId | null,
+): ServerModelDictationStatus {
+  const { voiceProviders, selection, savedAvailable } = resolveVoiceTranscriptionPickerState(
+    settings,
+    providers,
+    projectId,
+  );
+  const saved = settings.voiceTranscriptionModelSelection;
+  if (saved !== null && !savedAvailable) {
+    return {
+      available: false,
+      reason:
+        "The configured voice transcription model is unavailable or does not support audio input.",
+      configuredModel: saved.model,
+    };
+  }
+  if (selection === null) {
+    return {
+      available: false,
+      reason: "No ready Antigravity provider instance is available for voice transcription.",
+    };
+  }
+  const modelName =
+    voiceProviders
+      .find((provider) => provider.instanceId === selection.instanceId)
+      ?.models.find(
+        (model) => model.slug === selection.model || model.aliases?.includes(selection.model),
+      )?.name ?? selection.model;
+  return {
+    available: true,
+    modelLabel: saved === null ? `Default (${modelName})` : modelName,
+    selection,
+    isDefault: saved === null,
+  };
 }

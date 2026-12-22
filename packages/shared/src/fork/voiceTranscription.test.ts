@@ -2,6 +2,7 @@ import {
   type ChatFileAttachment,
   type ComposerContextId,
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+  EnvironmentId,
   MessageId,
   type OrchestrationMessageContext,
   ProjectId,
@@ -30,9 +31,11 @@ import {
   isChatVoiceAttachment,
   modelSupportsNativeAudioInput,
   renderVoiceMessageText,
+  resolveServerModelDictationStatus,
   resolveVoiceTranscriptionPickerState,
   retryVoiceTranscripts,
   rewriteVoiceMessageForNonAudioModel,
+  scopeServerModelDictationContext,
   splitVoiceMessageSegments,
   treeChatVoiceMessageId,
 } from "./voiceTranscription.ts";
@@ -485,5 +488,64 @@ describe("voiceTranscription shared helpers", () => {
     );
     expect(decodedM4a.encoding).toBe("m4a");
     expect(decodedM4a.context).toBeUndefined();
+
+    const envA = EnvironmentId.make("env-a");
+    const envB = EnvironmentId.make("env-b");
+    const ctx = { threadId: ThreadId.make("t-1"), quotedText: "excerpt" };
+    expect(
+      scopeServerModelDictationContext({
+        destinationEnvironmentId: envA,
+        draftEnvironmentId: envA,
+        context: ctx,
+      }),
+    ).toEqual(ctx);
+    expect(
+      scopeServerModelDictationContext({
+        destinationEnvironmentId: envB,
+        draftEnvironmentId: envA,
+        context: ctx,
+      }),
+    ).toBeUndefined();
+
+    const agy = ProviderInstanceId.make("antigravity");
+    const providers: ReadonlyArray<ServerProvider> = [
+      {
+        instanceId: agy,
+        driver: ProviderDriverKind.make("antigravity"),
+        enabled: true,
+        installed: true,
+        version: "1.0.0",
+        status: "ready",
+        auth: { status: "authenticated" },
+        supportsVoiceTranscription: true,
+        checkedAt: "2026-12-22T00:00:00.000Z",
+        models: [
+          {
+            slug: "gemini-helium",
+            name: "Gemini Helium",
+            isCustom: false,
+            supportsAudioInput: true,
+            capabilities: null,
+          },
+        ],
+        slashCommands: [],
+        skills: [],
+      },
+    ];
+    expect(
+      resolveServerModelDictationStatus(
+        { voiceTranscriptionModelSelection: null, projectSettingsOverrides: {} },
+        providers,
+      ),
+    ).toMatchObject({ available: true, modelLabel: "Default (Gemini Helium)" });
+    expect(
+      resolveServerModelDictationStatus(
+        {
+          voiceTranscriptionModelSelection: { instanceId: agy, model: "missing" },
+          projectSettingsOverrides: {},
+        },
+        providers,
+      ),
+    ).toMatchObject({ available: false, configuredModel: "missing" });
   });
 });

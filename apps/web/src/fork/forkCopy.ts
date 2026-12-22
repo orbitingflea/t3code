@@ -83,3 +83,18 @@ export const PREVIEW_RENDER_MODE_COPY = {
   dom: "Live page",
   stream: "Video stream",
 };
+
+export const SERVER_MODEL_DICTATION_COPY = {
+  label: "Server model",
+  groupLabel: "Server model (context-aware)",
+  viaEnvironment: (environment: string) => `Server model via ${environment}`,
+  description:
+    "Sends finished recordings to the environment's Voice transcription model (default Gemini Helium, Medium) with recent conversation and citation context.",
+  silenceHandled: "The server model handles silence itself.",
+  languageDescription: "The server model detects mixed languages automatically.",
+  testButton: "Test model",
+  testHint: "Say a sentence. Tests pure-audio server-model dictation with no conversation context.",
+  unavailableOnEnvironment: (environment: string) =>
+    `${environment} does not support server-model dictation. Choose another destination.`,
+  unavailableModel: "No ready server voice transcription model.",
+};

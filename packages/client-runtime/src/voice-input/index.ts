@@ -25,6 +25,7 @@ export {
   finishOpenRouterSignIn,
   getOpenRouterSignInStatus,
   transcribeCloudPcm,
+  transcribeServerModelPcm,
   getEnvironmentSpeechStatus,
   getEnvironmentSpeechStreamUrl,
   getSpeechModelDownloadOutcome,

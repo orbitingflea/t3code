@@ -427,6 +427,7 @@ export type VoiceMicrophoneEntry = typeof VoiceMicrophoneEntry.Type;
  */
 export const VoiceTranscriptionDestination = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("environment"), environmentId: EnvironmentId }),
+  Schema.Struct({ kind: Schema.Literal("server-model"), environmentId: EnvironmentId }),
   Schema.Struct({
     kind: Schema.Literal("cloud"),
     environmentId: EnvironmentId,
