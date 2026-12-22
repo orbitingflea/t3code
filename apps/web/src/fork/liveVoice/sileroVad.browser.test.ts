@@ -49,40 +49,61 @@ function valueInfoTensor(name: string, elemType: number, dims: ReadonlyArray<num
 }
 
 /**
- * Minimal valid ONNX v7 / opset 13 model matching Silero VAD v5's tensor contract:
+ * Minimal valid ONNX v7 / opset 13 model matching Silero VAD v5's tensor contract with stateful carry-over:
  * inputs:  input [1, 576] float32, state [2, 1, 128] float32, sr [] int64
- * outputs: output [1, 1] float32 = ReduceMean(Abs(input)), stateN [2, 1, 128] float32 = Identity(state)
+ * outputs: output [1, 1] float32 = ReduceMean(Abs(input)) + ReduceMean(state)
+ *          stateN [2, 1, 128] float32 = state + ReduceMean(Abs(input))
  */
 function buildSyntheticSileroContractOnnx(): Uint8Array {
   const FLOAT = 1;
   const INT64 = 7;
 
+  const keepdimsOneAttr = concatBytes([
+    fieldString(1, "keepdims"),
+    fieldVarint(3, 1),
+    fieldVarint(20, 2), // AttributeProto.INT
+  ]);
+  const keepdimsZeroAttr = concatBytes([
+    fieldString(1, "keepdims"),
+    fieldVarint(3, 0),
+    fieldVarint(20, 2), // AttributeProto.INT
+  ]);
   const absNode = concatBytes([
     fieldString(1, "input"),
     fieldString(2, "abs_in"),
     fieldString(4, "Abs"),
   ]);
-  const keepdimsAttr = concatBytes([
-    fieldString(1, "keepdims"),
-    fieldVarint(3, 1),
-    fieldVarint(20, 2), // AttributeProto.INT
-  ]);
-  const reduceMeanNode = concatBytes([
+  const inputMeanNode = concatBytes([
     fieldString(1, "abs_in"),
-    fieldString(2, "output"),
+    fieldString(2, "input_mean"),
     fieldString(4, "ReduceMean"),
-    fieldBytes(5, keepdimsAttr),
+    fieldBytes(5, keepdimsOneAttr),
   ]);
-  const identityNode = concatBytes([
+  const stateMeanNode = concatBytes([
     fieldString(1, "state"),
+    fieldString(2, "state_mean"),
+    fieldString(4, "ReduceMean"),
+    fieldBytes(5, keepdimsZeroAttr),
+  ]);
+  const outputAddNode = concatBytes([
+    fieldString(1, "input_mean"),
+    fieldString(1, "state_mean"),
+    fieldString(2, "output"),
+    fieldString(4, "Add"),
+  ]);
+  const stateAddNode = concatBytes([
+    fieldString(1, "state"),
+    fieldString(1, "input_mean"),
     fieldString(2, "stateN"),
-    fieldString(4, "Identity"),
+    fieldString(4, "Add"),
   ]);
 
   const graph = concatBytes([
     fieldBytes(1, absNode),
-    fieldBytes(1, reduceMeanNode),
-    fieldBytes(1, identityNode),
+    fieldBytes(1, inputMeanNode),
+    fieldBytes(1, stateMeanNode),
+    fieldBytes(1, outputAddNode),
+    fieldBytes(1, stateAddNode),
     fieldString(2, "synthetic_silero_vad"),
     fieldBytes(11, valueInfoTensor("input", FLOAT, [1, 576])),
     fieldBytes(11, valueInfoTensor("state", FLOAT, [2, 1, 128])),
@@ -106,7 +127,7 @@ function filled(length: number, value: number): Float32Array {
 }
 
 describe("sileroVadClient (browser worker + onnxruntime-web WASM)", () => {
-  it("frames arbitrary PCM chunks into 512-sample windows with 64-sample context carry-over and reset", async () => {
+  it("frames PCM into 512-sample windows, carries context + RNN state, and drops pre-reset frames", async () => {
     const received: SileroVadFrame[] = [];
     const errors: string[] = [];
 
@@ -129,27 +150,31 @@ describe("sileroVadClient (browser worker + onnxruntime-web WASM)", () => {
       // Partial chunk (< 512 samples) buffers cleanly without emitting.
       client.feedPcm(filled(300, 0));
 
-      // Remainder of frame 1 (212 zeros) + frame 2 (512 samples of 0.8) emits 2 frames.
+      // Remainder of frame 1 (212 zeros) + frame 2 (512 samples of 0.2) emits 2 frames.
       const chunk2 = new Float32Array(212 + 512);
-      chunk2.fill(0.8, 212);
+      chunk2.fill(0.2, 212);
       client.feedPcm(chunk2);
       await waitForCount(2);
 
+      const coldMean = (512 * 0.2) / 576;
       expect(received[0]!.pcm.length).toBe(512);
       expect(received[0]!.speechProbability).toBeCloseTo(0, 5);
-      // Frame 2 has 64 context zeros + 512 samples of 0.8 -> mean = (512 * 0.8) / 576.
-      expect(received[1]!.speechProbability).toBeCloseTo((512 * 0.8) / 576, 4);
+      // Frame 2: 64 zero context + 512 samples of 0.2, initial state=0 -> coldMean.
+      expect(received[1]!.speechProbability).toBeCloseTo(coldMean, 4);
 
-      // Frame 3 carries 64 samples of 0.8 in context -> full window mean = 0.8.
-      client.feedPcm(filled(512, 0.8));
+      // Frame 3 carries 64-sample context (0.2) AND previous state (coldMean) -> 0.2 + coldMean.
+      client.feedPcm(filled(512, 0.2));
       await waitForCount(3);
-      expect(received[2]!.speechProbability).toBeCloseTo(0.8, 4);
+      expect(received[2]!.speechProbability).toBeCloseTo(0.2 + coldMean, 4);
 
-      // Reset clears context back to zero -> mean drops back to (512 * 0.8) / 576.
+      // Queued audio before reset() must not leak into post-reset results.
+      client.feedPcm(filled(512, 0.9));
       client.reset();
-      client.feedPcm(filled(512, 0.8));
+      client.feedPcm(filled(512, 0.2));
       await waitForCount(4);
-      expect(received[3]!.speechProbability).toBeCloseTo((512 * 0.8) / 576, 4);
+      expect(received).toHaveLength(4);
+      expect(received[3]!.pcm[0]).toBeCloseTo(0.2, 5);
+      expect(received[3]!.speechProbability).toBeCloseTo(coldMean, 4);
       expect(errors).toEqual([]);
     } finally {
       client.dispose();

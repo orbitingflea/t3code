@@ -30,6 +30,7 @@ export async function createSileroVadClient(
     type: "module",
   });
   const requestId = nextRequestId++;
+  let generation = 0;
   let disposed = false;
   let initialized = false;
 
@@ -38,12 +39,6 @@ export async function createSileroVadClient(
       return;
     }
     disposed = true;
-    try {
-      const request: SileroVadWorkerRequest = { type: "dispose" };
-      worker.postMessage(request, []);
-    } catch {
-      // Worker may already be terminated.
-    }
     worker.terminate();
   };
 
@@ -72,6 +67,9 @@ export async function createSileroVadClient(
         return;
       }
       if (response.type === "frames") {
+        if (response.generation !== generation) {
+          return;
+        }
         const frames: SileroVadFrame[] = response.frames.map((frame) => ({
           pcm: new Float32Array(frame.pcm),
           speechProbability: frame.speechProbability,
@@ -117,14 +115,19 @@ export async function createSileroVadClient(
         return;
       }
       const copy = pcm.slice();
-      const request: SileroVadWorkerRequest = { type: "process", pcm: copy.buffer };
+      const request: SileroVadWorkerRequest = {
+        type: "process",
+        generation,
+        pcm: copy.buffer,
+      };
       worker.postMessage(request, [copy.buffer]);
     },
     reset: () => {
       if (disposed) {
         return;
       }
-      const request: SileroVadWorkerRequest = { type: "reset" };
+      generation += 1;
+      const request: SileroVadWorkerRequest = { type: "reset", generation };
       worker.postMessage(request, []);
     },
     dispose,

@@ -17,14 +17,17 @@ export interface SileroVadProcessedFrame {
 
 export type SileroVadWorkerRequest =
   | { readonly type: "init"; readonly requestId: number; readonly modelBytes: ArrayBuffer }
-  | { readonly type: "process"; readonly pcm: ArrayBuffer }
-  | { readonly type: "reset" }
-  | { readonly type: "dispose" };
+  | { readonly type: "process"; readonly generation: number; readonly pcm: ArrayBuffer }
+  | { readonly type: "reset"; readonly generation: number };
 
 export type SileroVadWorkerResponse =
   | { readonly type: "ready"; readonly requestId: number }
   | { readonly type: "error"; readonly requestId: number | null; readonly message: string }
-  | { readonly type: "frames"; readonly frames: ReadonlyArray<SileroVadProcessedFrame> };
+  | {
+      readonly type: "frames";
+      readonly generation: number;
+      readonly frames: ReadonlyArray<SileroVadProcessedFrame>;
+    };
 
 ort.env.wasm.numThreads = 1;
 ort.env.wasm.proxy = false;
@@ -34,6 +37,7 @@ ort.env.wasm.wasmPaths = {
 };
 
 let session: ort.InferenceSession | null = null;
+let currentGeneration = 0;
 let stateData = new Float32Array(SILERO_STATE_SIZE);
 let contextData = new Float32Array(SILERO_CONTEXT_SAMPLES);
 let pendingPcm = new Float32Array(0);
@@ -59,6 +63,7 @@ async function handleInit(requestId: number, modelBytes: ArrayBuffer): Promise<v
     await session.release();
     session = null;
   }
+  currentGeneration = 0;
   resetBuffers();
   try {
     session = await ort.InferenceSession.create(new Uint8Array(modelBytes), {
@@ -78,9 +83,9 @@ async function handleInit(requestId: number, modelBytes: ArrayBuffer): Promise<v
   }
 }
 
-async function handleProcess(pcmBuffer: ArrayBuffer): Promise<void> {
+async function handleProcess(generation: number, pcmBuffer: ArrayBuffer): Promise<void> {
   const activeSession = session;
-  if (!activeSession) {
+  if (!activeSession || generation !== currentGeneration) {
     return;
   }
 
@@ -122,37 +127,38 @@ async function handleProcess(pcmBuffer: ArrayBuffer): Promise<void> {
 
       const probTensor = outputs.output;
       const nextStateTensor = outputs.stateN;
-      const rawProbability =
-        probTensor && probTensor.data.length > 0 ? Number(probTensor.data[0]) : 0;
-      const speechProbability = Number.isFinite(rawProbability)
-        ? Math.max(0, Math.min(1, rawProbability))
-        : 0;
-
-      if (nextStateTensor && nextStateTensor.data.length === SILERO_STATE_SIZE) {
-        stateData.set(nextStateTensor.data as Float32Array);
+      if (!probTensor || probTensor.data.length === 0) {
+        throw new Error("Silero VAD model returned no speech probability output.");
       }
+      const rawProbability = Number(probTensor.data[0]);
+      if (!Number.isFinite(rawProbability)) {
+        throw new Error("Silero VAD model returned a non-finite speech probability.");
+      }
+      if (
+        !nextStateTensor ||
+        !(nextStateTensor.data instanceof Float32Array) ||
+        nextStateTensor.data.length !== SILERO_STATE_SIZE
+      ) {
+        throw new Error("Silero VAD model returned an unexpected state tensor.");
+      }
+
+      const speechProbability = Math.max(0, Math.min(1, rawProbability));
+      stateData.set(nextStateTensor.data);
       contextData.set(frame.subarray(SILERO_FRAME_SAMPLES - SILERO_CONTEXT_SAMPLES));
 
       frames.push({ pcm: frame.buffer, speechProbability });
       transfer.push(frame.buffer);
     }
 
-    postResponse({ type: "frames", frames }, transfer);
+    if (generation === currentGeneration) {
+      postResponse({ type: "frames", generation, frames }, transfer);
+    }
   } catch (error) {
     postResponse({
       type: "error",
       requestId: null,
       message: `Silero VAD inference failed: ${errorMessage(error)}`,
     });
-  }
-}
-
-async function handleDispose(): Promise<void> {
-  const activeSession = session;
-  session = null;
-  resetBuffers();
-  if (activeSession) {
-    await activeSession.release();
   }
 }
 
@@ -165,13 +171,11 @@ self.addEventListener("message", (event: MessageEvent<SileroVadWorkerRequest>) =
           await handleInit(request.requestId, request.modelBytes);
           return;
         case "process":
-          await handleProcess(request.pcm);
+          await handleProcess(request.generation, request.pcm);
           return;
         case "reset":
+          currentGeneration = request.generation;
           resetBuffers();
-          return;
-        case "dispose":
-          await handleDispose();
           return;
       }
     })
