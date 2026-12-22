@@ -85,15 +85,15 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
     const promptMessages = [...carriedSteers, providerMessage];
     const promptText = promptMessages
       .map((part, index) => {
+        const projected = projectComposerContextForProvider({
+          text: part.text,
+          records: part.context?.records ?? [],
+        });
         const text = withMessageSenderNote(
           part,
-          appendLiveVoicePromptContext(
-            projectComposerContextForProvider({
-              text: part.text,
-              records: part.context?.records ?? [],
-            }),
-            part.context,
-          ),
+          isProviderCommand(part) || isSlashCommandMessage({ role: "user", text: part.text })
+            ? projected
+            : appendLiveVoicePromptContext(projected, part.context),
         );
         return part.createdBy === "user" && promptMessages[index - 1]?.createdBy === "agent"
           ? `User message:\n${text}`

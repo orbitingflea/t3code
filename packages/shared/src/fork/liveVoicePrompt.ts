@@ -51,7 +51,6 @@ export function extractLiveVoiceContext(
     if (record.kind !== LIVE_VOICE_CONTEXT_KIND || !("payload" in record)) continue;
     const decoded = decodePayload(record.payload);
     if (decoded._tag === "Some") return decoded.value;
-    return {};
   }
   return null;
 }

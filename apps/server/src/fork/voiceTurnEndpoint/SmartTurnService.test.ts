@@ -82,7 +82,10 @@ const makeHarness = Effect.fn("SmartTurnServiceTest.makeHarness")(function* (
       : { model };
   return {
     requests,
-    layer: SmartTurnService.makeLayer(serviceOptions).pipe(Layer.provideMerge(layerStore)),
+    layer: SmartTurnService.makeLayer(serviceOptions).pipe(
+      Layer.provideMerge(layerStore),
+      Layer.provide(baseDeps),
+    ),
   };
 });
 

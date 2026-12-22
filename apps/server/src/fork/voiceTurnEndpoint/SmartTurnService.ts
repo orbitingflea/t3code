@@ -47,10 +47,15 @@ export class SmartTurnInvalidAudioError extends Schema.TaggedError<SmartTurnInva
 
 export class SmartTurnModelDownloadError extends Schema.TaggedError<SmartTurnModelDownloadError>()(
   "SmartTurnModelDownloadError",
-  { cause: Schema.Defect() },
+  {
+    model: Schema.optional(Schema.Literals(["smart-turn-v3", "silero-vad"])),
+    cause: Schema.Defect(),
+  },
 ) {
   override get message(): string {
-    return "Failed to download the Smart Turn v3 model.";
+    return this.model === "silero-vad"
+      ? "Failed to download the Silero VAD model."
+      : "Failed to download the Smart Turn v3 model.";
   }
 }
 
@@ -74,7 +79,7 @@ export class SmartTurnService extends Context.Service<
   SmartTurnService,
   {
     readonly prepare: Effect.Effect<void, SmartTurnModelDownloadError | SmartTurnInferenceError>;
-    readonly readVadModel: Effect.Effect<Uint8Array<ArrayBuffer>, SmartTurnModelDownloadError>;
+    readonly readVadModel: Effect.Effect<Uint8Array, SmartTurnModelDownloadError>;
     readonly detectEndOfTurn: (
       audio: Float32Array,
     ) => Effect.Effect<VoiceTurnEndpointResult, SmartTurnError>;
@@ -246,11 +251,10 @@ const makeWithOptions = Effect.fn("SmartTurnService.make")(function* (
             orElse: () => Effect.fail("Silero VAD model download timed out."),
           }),
         );
-        const raw = yield* fs.readFile(vadPath);
-        const copy = new Uint8Array(raw.byteLength);
-        copy.set(raw);
-        return copy;
-      }).pipe(Effect.mapError((cause) => new SmartTurnModelDownloadError({ cause }))),
+        return yield* fs.readFile(vadPath);
+      }).pipe(
+        Effect.mapError((cause) => new SmartTurnModelDownloadError({ model: "silero-vad", cause })),
+      ),
     )
     .pipe(Effect.withSpan("SmartTurnService.readVadModel"));
 

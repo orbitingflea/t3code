@@ -42,7 +42,12 @@ const mapSmartTurnErrors = <R>(
           }),
         ),
       SmartTurnModelDownloadError: (error) =>
-        Effect.logWarning("Smart Turn model download failed", { cause: error.cause }).pipe(
+        Effect.logWarning(
+          error.model === "silero-vad"
+            ? "Silero VAD model download failed"
+            : "Smart Turn model download failed",
+          { cause: error.cause },
+        ).pipe(
           Effect.as(
             (() => {
               const detail = SpeechModelStore.describeSpeechModelDownloadFailure(error.cause);

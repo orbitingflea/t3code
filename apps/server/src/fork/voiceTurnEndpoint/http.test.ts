@@ -104,6 +104,7 @@ const makeHttpHarness = Effect.fn("VoiceTurnEndpointHttpTest.makeHttpHarness")(f
   );
   const layerService = SmartTurnService.makeLayer({ model, vadModel }).pipe(
     Layer.provideMerge(layerStore),
+    Layer.provide(NodeServices.layer),
   );
   const layerHttp = HttpRouter.serve(VoiceTurnEndpointHttp.layer, {
     disableListenLog: true,
@@ -277,7 +278,9 @@ it.live("maps low probability, download failures (503), and load failures (500)"
         ),
       );
       expect(vadFail.status).toBe(503);
-      expect((yield* decodeError(yield* vadFail.json)).code).toBe("model_download_failed");
+      const vadFailBody = yield* decodeError(yield* vadFail.json);
+      expect(vadFailBody.code).toBe("model_download_failed");
+      expect(vadFailBody.message).toContain("Silero VAD");
     }).pipe(Effect.provide(failing.layerHttp));
 
     const corrupt = yield* makeHttpHarness({ bytes: Uint8Array.from([1, 2, 3, 4]) });

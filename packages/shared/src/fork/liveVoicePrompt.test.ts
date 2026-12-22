@@ -58,4 +58,21 @@ describe("liveVoicePrompt", () => {
     expect(out).toContain("&lt;/live_voice_discussion_mode>");
     expect(out).toContain("optional reference only");
   });
+
+  it("ignores malformed live-voice payloads and reads later valid records", () => {
+    const malformed = {
+      version: 1 as const,
+      contextId: ComposerContextId.make("lv_bad"),
+      kind: LIVE_VOICE_CONTEXT_KIND,
+      label: "Live voice",
+      payload: { selectedText: 123 },
+    };
+    expect(extractLiveVoiceContext({ version: 1, records: [malformed] })).toBeNull();
+    expect(
+      extractLiveVoiceContext({
+        version: 1,
+        records: [malformed, createLiveVoiceContextRecord({ selectedText: "valid excerpt" })],
+      }),
+    ).toEqual({ selectedText: "valid excerpt" });
+  });
 });
