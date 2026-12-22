@@ -24,7 +24,7 @@ export const SMART_TURN_V3_MODEL: SpeechModelStore.ModelFile = {
   sha256: "2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f",
 };
 
-export const SILERO_VAD_ONNX_MODEL: SpeechModelStore.ModelFile = {
+const SILERO_VAD_ONNX_MODEL: SpeechModelStore.ModelFile = {
   id: "onnx-community/silero-vad",
   revision: "e71cae966052b992a7eca6b17738916ce0eca4ec",
   filename: "onnx/model.onnx",
