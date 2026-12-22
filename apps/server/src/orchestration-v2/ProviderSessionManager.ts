@@ -636,24 +636,14 @@ export const layerWithOptions = (
             const settings = yield* serverSettings.value.getSettings;
             settingsRead = settings;
             const thread = yield* projectionStore.getThread(threadId);
-<<<<<<< origin/main
             const bash =
               driver !== undefined &&
               canOfferBash(driver, instanceId, thread, hostEnvironment) &&
               (yield* agentScope.supportsBashLimits ?? Effect.succeed(false));
-            const mcpProject = {
-              id: thread.projectId,
-              servers: new Set(
-                Object.entries(
-                  settings.projectSettingsOverrides[thread.projectId]?.mcpServers ?? {},
-                ).flatMap(([name, config]) => (config.transport ? [name] : [])),
-              ),
-=======
             const mcp = {
               mcpProject: mcpProjectFor(settings, thread),
               mcpGatewayEnabled: settings.mcpGatewayEnabled,
               tools: resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
->>>>>>> f40ecbe89c
             };
             const entries = Object.values(settings.projectSettingsOverrides);
             const browserOverridden = entries.some(
@@ -668,13 +658,9 @@ export const layerWithOptions = (
                 : Option.none();
               if (Option.isNone(project))
                 return {
-<<<<<<< origin/main
                   bash,
-                  mcpProject,
-=======
                   // Tool settings are keyed by id, so they apply without the project.
                   ...mcp,
->>>>>>> f40ecbe89c
                   browser: browserOverridden ? false : settings.enableAgentBrowserAccess,
                   device:
                     settings.enableDeviceSupport &&
@@ -684,12 +670,8 @@ export const layerWithOptions = (
             }
             const effective = resolveProjectSettings(settings, thread.projectId).settings;
             return {
-<<<<<<< origin/main
               bash,
-              mcpProject,
-=======
               ...mcp,
->>>>>>> f40ecbe89c
               browser: effective.enableAgentBrowserAccess,
               device: settings.enableDeviceSupport && effective.enableAgentDeviceAccess,
             };
@@ -916,26 +898,19 @@ export const layerWithOptions = (
             const adapter = yield* registry.get(providerInstanceId).pipe(Effect.option);
             const {
               mcpProject,
-<<<<<<< origin/main
+              mcpGatewayEnabled,
               bash,
               browser: browserToolsAvailable,
               device: deviceToolsAvailable,
-              tools,
+              tools: configured,
             } = yield* agentAccessSettings(
               threadId,
               providerInstanceId,
               Option.getOrUndefined(adapter)?.driver,
             );
-=======
-              mcpGatewayEnabled,
-              browser: browserToolsAvailable,
-              device: deviceToolsAvailable,
-              tools: configured,
-            } = yield* agentAccessSettings(threadId);
             // Switching the gateway on must route even an unchanged server list.
             const routedFingerprint = mcpGatewayEnabled ? configured.fingerprint : undefined;
             const tools = yield* withEnvironmentReferences(threadId, configured);
->>>>>>> f40ecbe89c
             const capabilities = new Set<import("../mcp/McpInvocationContext.ts").McpCapability>([
               "orchestration",
               "worktree",

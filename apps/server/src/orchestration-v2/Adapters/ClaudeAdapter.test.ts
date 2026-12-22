@@ -1413,6 +1413,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
             }
             const tools = state === "empty" ? [] : [{ name: "bash" }];
             const replies: Record<string, object> = {
+              initialize: { mcp_servers_applied: true },
               mcp_set_servers: {
                 added: ["t3-code"],
                 removed: [],
@@ -1431,13 +1432,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
                 response: {
                   subtype: "success",
                   request_id: frame.request_id,
-<<<<<<< origin/main
                   response: replies[frame.request.subtype] ?? {},
-=======
-                  response: setServers
-                    ? { added: [], removed: [], errors: {} }
-                    : { mcp_servers_applied: true },
->>>>>>> f40ecbe89c
                 },
               })}\n`,
             );
@@ -1460,13 +1455,9 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
         env: { KEY: "dummy-tracker-key" },
       };
       const runner = yield* ClaudeAdapter.ClaudeAgentSdkQueryRunner;
-<<<<<<< origin/main
       const open = runner.open({
         shellPolicy: "t3",
-=======
-      const session = yield* runner.open({
         retryMcpInBackground: (name) => name === "tracker",
->>>>>>> f40ecbe89c
         threadId: ThreadId.make("thread-claude-mcp-channel"),
         providerSessionId: ProviderSessionId.make("provider-session-claude-mcp-channel"),
         options: {

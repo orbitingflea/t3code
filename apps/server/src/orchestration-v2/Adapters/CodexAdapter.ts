@@ -1950,12 +1950,8 @@ function codexThreadRuntimeParams(input: {
   readonly model?: string;
   readonly config: Readonly<Record<string, Schema.Json>>;
 } {
-<<<<<<< origin/main
-  const { mcpSession } = input;
-  const bash = usesBash(mcpSession, input.runtimePolicy);
-=======
   const { mcpSession, threadId } = input;
->>>>>>> f40ecbe89c
+  const bash = usesBash(mcpSession, input.runtimePolicy);
   const t3Server =
     mcpSession === undefined
       ? undefined

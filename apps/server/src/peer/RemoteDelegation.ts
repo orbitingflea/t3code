@@ -386,19 +386,12 @@ const make = Effect.gen(function* () {
           ...(runtimeMode === undefined ? {} : { runtimeMode }),
           ...(interactionMode === undefined ? {} : { interactionMode }),
           // A remote worktree branches from the peer project's default branch, fetching only its configured remote.
-<<<<<<< origin/main
-          ...(input.isolation === "worktree"
-            ? { workspaceStrategy: { type: "worktree" as const, startFromOrigin: true } }
-            : {}),
-          message: remoteMessage,
-=======
           // Shared is explicit so the peer's own new-thread default (possibly worktree) does not apply.
           workspaceStrategy:
             input.isolation === "worktree"
               ? { type: "worktree" as const, startFromOrigin: true }
               : { type: "root" as const },
-          message: task,
->>>>>>> f40ecbe89c
+          message: remoteMessage,
           clientRequestId: `delegate:${scope.thread.threadId}:${key}`,
           // The thread there shows it is this thread's subagent, with a way back.
           delegatedFrom: {

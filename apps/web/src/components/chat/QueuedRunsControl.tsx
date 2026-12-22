@@ -752,7 +752,6 @@ function QueuedMessage(props: {
               </span>
             ) : null}
             {/* In full, like a sent turn: a queued message is read before it is sent. */}
-<<<<<<< origin/main
             {props.message?.voiceTranscripts &&
             hasVoiceTranscripts(props.message.voiceTranscripts) ? (
               <ChatVoiceMessageBody
@@ -769,15 +768,13 @@ function QueuedMessage(props: {
                 bubbleVariant={false}
                 renderText={(segment) => {
                   const formatted = formatQueuedPreviewText(segment);
-                  return formatted ? <QueuedMessageText text={formatted} /> : null;
+                  return formatted ? (
+                    <QueuedMessageText text={formatted} environmentId={props.environmentId} />
+                  ) : null;
                 }}
               />
             ) : previewText ? (
-              <QueuedMessageText text={previewText} />
-=======
-            {props.previewText ? (
-              <QueuedMessageText text={props.previewText} environmentId={props.environmentId} />
->>>>>>> f40ecbe89c
+              <QueuedMessageText text={previewText} environmentId={props.environmentId} />
             ) : null}
           </div>
         ) : null}

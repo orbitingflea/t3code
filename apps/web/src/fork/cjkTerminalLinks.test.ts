@@ -46,6 +46,7 @@ describe("extractTerminalLinks with CJK punctuation", () => {
     ["see https://example.com/docs。", [["url", "https://example.com/docs"]]],
     ["see /tmp/a.txt:12，然后", [["path", "/tmp/a.txt:12"]]],
     ["see https://example.com/文档。", [["url", "https://example.com/文档"]]],
+    ["报错：main.ts:12:3", [["path", "main.ts:12:3"]]],
   ] as const)("ends links at CJK punctuation in %j", (line, links) => {
     expect(extractTerminalLinks(line)).toEqual(linksIn(line, ...links));
   });

@@ -29,6 +29,8 @@ import { ServerSettingsService } from "../serverSettings.ts";
 const contexts: Array<ReturnType<typeof makeContext>> = [];
 
 vi.mock("../preview/ServerBrowserContexts.ts", () => ({
+  grantPreviewPermissions: async () => {},
+  pagePainting: async () => undefined,
   presentAsChrome: async () => {},
   ServerBrowserContexts: class {
     async contextFor() {

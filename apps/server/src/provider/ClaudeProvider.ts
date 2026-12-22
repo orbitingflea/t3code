@@ -821,15 +821,12 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     });
   }
 
-<<<<<<< origin/main
   const launchHookEnabled = isLaunchHookEnabled(resolvedEnvironment);
-=======
   // Started alongside `--version`; the scope interrupts it on the early returns below.
-  const probeFiber = resolveCapabilities
-    ? yield* resolveCapabilities(claudeSettings).pipe(Effect.result, Effect.forkScoped)
-    : undefined;
-
->>>>>>> f40ecbe89c
+  const probeFiber =
+    !launchHookEnabled && resolveCapabilities
+      ? yield* resolveCapabilities(claudeSettings).pipe(Effect.result, Effect.forkScoped)
+      : undefined;
   const versionProbe = yield* runClaudeCommand(
     launchHookEnabled ? { ...claudeSettings, homePath: "" } : claudeSettings,
     ["--version"],
@@ -909,7 +906,6 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   const updateRequiredModels = resolveClaudeUpdateRequiredModels(modelCatalog, parsedVersion);
   const versionUpgradeMessage = formatClaudeVersionUpgradeMessage(modelCatalog, parsedVersion);
 
-<<<<<<< origin/main
   if (launchHookEnabled) {
     const models = capClaudeCatalogEffort(
       modelCatalog,
@@ -938,12 +934,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     return { ...provider, modelsIncomplete: true };
   }
 
-  const probeResult = resolveCapabilities
-    ? yield* resolveCapabilities(claudeSettings).pipe(Effect.result)
-    : undefined;
-=======
   const probeResult = probeFiber ? yield* Fiber.join(probeFiber) : undefined;
->>>>>>> f40ecbe89c
   const capabilities =
     probeResult && Result.isSuccess(probeResult) ? probeResult.success : undefined;
   const probeFailure =
