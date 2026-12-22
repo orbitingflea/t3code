@@ -1,22 +1,72 @@
 import { request } from "@t3tools/client-runtime/rpc";
-import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
+import {
+  persistQuery,
+  type QueryPersistence,
+} from "@t3tools/client-runtime/state/query-persistence";
+import { createEnvironmentQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
 import {
   type EnvironmentId,
-  type GetQuotaForecastHistoryInput,
-  type GetQuotaForecastHistoryResult,
+  GetQuotaForecastHistoryResult,
   QUOTA_FORECAST_WS_METHODS,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { useEnvironmentQuery } from "../../state/query";
 
-const quotaForecastHistoryAtom = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+const QUOTA_FORECAST_HISTORY_STALE_TIME_MS = 60_000;
+const QUOTA_FORECAST_HISTORY_IDLE_TTL_MS = 30 * 60_000;
+const QUOTA_FORECAST_HISTORY_REFRESH_INTERVAL_MS = 5 * 60_000;
+const QUOTA_FORECAST_HISTORY_PERSIST_MAX_AGE_SECONDS = 30 * 60;
+const QUOTA_FORECAST_HISTORY_LIMIT = 2_000;
+
+interface QuotaForecastHistoryQueryKey {
+  readonly lookbackSeconds: number;
+  readonly stepSeconds: number;
+}
+
+const baseQuotaForecastHistoryPersistence = persistQuery(GetQuotaForecastHistoryResult);
+
+const quotaForecastHistoryPersistence: QueryPersistence<GetQuotaForecastHistoryResult> = {
+  load: Effect.fn("quotaForecastHistoryPersistence.load")(function* (environmentId, key) {
+    const stored = yield* baseQuotaForecastHistoryPersistence.load(environmentId, key);
+    if (Option.isNone(stored)) return Option.none();
+    const nowSeconds = (yield* Clock.currentTimeMillis) / 1000;
+    const ageSeconds = nowSeconds - stored.value.now;
+    if (
+      !Number.isFinite(ageSeconds) ||
+      Math.abs(ageSeconds) > QUOTA_FORECAST_HISTORY_PERSIST_MAX_AGE_SECONDS
+    ) {
+      return Option.none();
+    }
+    return stored;
+  }),
+  save: (environmentId, key, value) =>
+    value.sources.some((source) => source.error !== undefined) ||
+    !value.sources.some((source) => source.points.length > 0)
+      ? Effect.void
+      : baseQuotaForecastHistoryPersistence.save(environmentId, key, value),
+};
+
+export const quotaForecastHistoryAtom = createEnvironmentQueryAtomFamily(connectionAtomRuntime, {
   label: "environment-data:quota-forecast:history",
-  tag: QUOTA_FORECAST_WS_METHODS.getHistory,
-  staleTimeMs: 30_000,
-  idleTtlMs: 60_000,
-  execute: (input: GetQuotaForecastHistoryInput) =>
-    request(QUOTA_FORECAST_WS_METHODS.getHistory, input),
+  persistence: quotaForecastHistoryPersistence,
+  staleTimeMs: QUOTA_FORECAST_HISTORY_STALE_TIME_MS,
+  idleTtlMs: QUOTA_FORECAST_HISTORY_IDLE_TTL_MS,
+  refreshIntervalMs: QUOTA_FORECAST_HISTORY_REFRESH_INTERVAL_MS,
+  execute: Effect.fn("quotaForecastHistory.execute")(function* (
+    input: QuotaForecastHistoryQueryKey,
+  ) {
+    const nowSeconds = Math.floor((yield* Clock.currentTimeMillis) / 1000);
+    return yield* request(QUOTA_FORECAST_WS_METHODS.getHistory, {
+      since: nowSeconds - input.lookbackSeconds,
+      until: nowSeconds + 60,
+      stepSeconds: input.stepSeconds,
+      limit: QUOTA_FORECAST_HISTORY_LIMIT,
+    });
+  }),
 });
 
 export interface QuotaForecastHistoryQueryState {
@@ -28,7 +78,7 @@ export interface QuotaForecastHistoryQueryState {
 
 export function useQuotaForecastHistory(
   environmentId: EnvironmentId | null,
-  input: GetQuotaForecastHistoryInput,
+  input: QuotaForecastHistoryQueryKey,
 ): QuotaForecastHistoryQueryState {
   const query = useEnvironmentQuery(
     environmentId === null ? null : quotaForecastHistoryAtom({ environmentId, input }),
