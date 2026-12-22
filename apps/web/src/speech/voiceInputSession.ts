@@ -15,6 +15,7 @@ import type {
   ClientSettings,
   EnvironmentId,
   EnvironmentSpeechStatus,
+  ServerModelDictationContext,
   SpeechCustomWords,
   SpeechPostProcessingOptions,
   SpeechStreamText,
@@ -55,6 +56,8 @@ export type VoiceRecordingContext = {
   readonly cleanupPrepared: PreparedConnection | null;
   /** False when the editor shows no live transcript, so the stream skips partial text. */
   readonly partialText: boolean;
+  readonly dictationContext?: ServerModelDictationContext | undefined;
+  readonly checkServerModelReady?: (() => string | null) | undefined;
 };
 
 export type VoiceInputTarget = {
@@ -96,6 +99,7 @@ type SessionKey = {
   /** Apple Speech and attachment-only sessions don't need an environment. */
   readonly prepared: PreparedConnection | null;
   readonly grantId: string | null;
+  readonly serverModel: boolean | undefined;
   readonly cloudProvider: CloudSpeechProvider | undefined;
   readonly cloudModel: CloudSpeechModelId | undefined;
 };
@@ -214,6 +218,9 @@ export class VoiceInputSession {
       ? createBrowserVoiceInputPlatform({
           ...platformInput,
           prepared: key.prepared,
+          serverModel: key.serverModel,
+          getDictationContext: () => this.target?.readContext().dictationContext,
+          checkServerModelReady: () => this.target?.readContext().checkServerModelReady?.() ?? null,
           cloudProvider: key.cloudProvider,
           cloudModel: key.cloudModel,
           onText: (preview) => {
@@ -503,6 +510,7 @@ function sameKey(session: VoiceInputSession, key: SessionKey): boolean {
   return (
     session.key.prepared === key.prepared &&
     session.key.grantId === key.grantId &&
+    Boolean(session.key.serverModel) === Boolean(key.serverModel) &&
     session.key.cloudProvider === key.cloudProvider &&
     session.key.cloudModel === key.cloudModel
   );
@@ -551,6 +559,7 @@ export function useRetainedVoiceInputSession(input: {
   readonly prepared: PreparedConnection | null;
   readonly grantId: string | null;
   readonly onDevice?: boolean | undefined;
+  readonly serverModel?: boolean | undefined;
   readonly cloudProvider?: CloudSpeechProvider | undefined;
   readonly cloudModel?: CloudSpeechModelId | undefined;
   readonly rawAudio?: boolean | undefined;
@@ -558,17 +567,17 @@ export function useRetainedVoiceInputSession(input: {
   const recording = useSyncExternalStore(subscribeRegistry, activeRecording);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retain raw capture independently of changes to the transcription destination
   useEffect(() => (recording ? retainVoiceInputSession(recording.key) : undefined), [recording]);
-  const { cloudProvider, cloudModel } = input;
+  const { serverModel, cloudProvider, cloudModel } = input;
   const prepared = input.onDevice ? null : input.prepared;
   const grantId = input.onDevice || prepared ? input.grantId : null;
   const ready = grantId !== null || input.rawAudio === true;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retains the shared recording session for this destination while mounted
   useEffect(() => {
     if (!ready || typeof navigator === "undefined") return;
-    return retainVoiceInputSession({ prepared, grantId, cloudProvider, cloudModel });
-  }, [ready, prepared, grantId, cloudProvider, cloudModel]);
+    return retainVoiceInputSession({ prepared, grantId, serverModel, cloudProvider, cloudModel });
+  }, [ready, prepared, grantId, serverModel, cloudProvider, cloudModel]);
   const destinationSession = useSyncExternalStore(subscribeRegistry, () =>
-    ready ? findSession({ prepared, grantId, cloudProvider, cloudModel }) : null,
+    ready ? findSession({ prepared, grantId, serverModel, cloudProvider, cloudModel }) : null,
   );
   return { session: recording ?? destinationSession, destinationSession };
 }

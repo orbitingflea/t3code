@@ -80,7 +80,7 @@ export function VoiceTranscriptionModelSetting() {
       serverScoped
       settingKeys={["voiceTranscriptionModelSelection"]}
       {...setting("voice-transcription-model")}
-      description="Server model used to transcribe voice messages, including automatic fallback for models without native audio input. Defaults to Gemini Helium (Medium)."
+      description="Server model used to transcribe voice messages and server-model dictation, including automatic fallback for models without native audio input. Defaults to Gemini Helium (Medium)."
       resetAction={
         connectedEnvironments.length > 0 && (saved !== null || mixed) ? (
           <SettingResetButton

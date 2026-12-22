@@ -651,7 +651,7 @@ function EnvironmentMethodSections(props: {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly cloudCapable: boolean;
-  readonly activeKind: "environment" | "cloud" | null;
+  readonly activeKind: "environment" | "server-model" | "cloud" | null;
   readonly activeCloud: {
     readonly provider: CloudSpeechProvider;
     readonly model?: CloudSpeechModelId;

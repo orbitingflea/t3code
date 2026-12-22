@@ -103,6 +103,8 @@ import {
   APPLE_SPEECH_LABEL,
   useVoiceTranscriptionDestination,
 } from "../../speech/useEnvironmentSpeechInput";
+import { SERVER_MODEL_DICTATION_COPY } from "../../fork/forkCopy";
+import { ServerModelDictationSummary } from "../../fork/voiceTranscription/ServerModelDictationSummary";
 import { VoiceTranscriptionModelSetting } from "../../fork/voiceTranscription/VoiceTranscriptionModelSetting";
 import { ComposerSpeechControls } from "../chat/ComposerSpeechButton";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
@@ -1458,9 +1460,10 @@ export function VoiceSettingsPanel() {
   const localDefaultPrepared = Option.getOrNull(
     usePreparedConnection(destination.localDefaultEnvironmentId ?? null),
   );
-  const prepared = destination.cloudProvider
-    ? null
-    : (destination.prepared ?? localDefaultPrepared);
+  const prepared =
+    destination.cloudProvider || destination.serverModel
+      ? null
+      : (destination.prepared ?? localDefaultPrepared);
   const catalog = useVoiceModels(prepared);
 
   const microphoneRefreshId = useRef(0);
@@ -1499,6 +1502,15 @@ export function VoiceSettingsPanel() {
     environment,
     value: JSON.stringify(["environment", environment.environmentId]),
   }));
+  const serverModelChoices = environments
+    .filter(
+      (environment) =>
+        environment.serverConfig?.environment.capabilities.serverModelVoiceTranscription,
+    )
+    .map((environment) => ({
+      environment,
+      value: JSON.stringify(["server-model", environment.environmentId]),
+    }));
   const cloudGroups = environments
     .filter(
       (environment) => environment.serverConfig?.environment.capabilities.cloudVoiceTranscription,
@@ -1514,13 +1526,15 @@ export function VoiceSettingsPanel() {
   const cloudChoices = cloudGroups.flatMap((group) => group.choices);
   const destinationValue = destination.device
     ? DEVICE
-    : destination.cloudProvider
-      ? JSON.stringify(["cloud", destination.environmentId, destination.cloudProvider])
-      : destination.environmentId
-        ? JSON.stringify(["environment", destination.environmentId])
-        : destination.offerFirstRunSetup
-          ? UNSET
-          : OFF;
+    : destination.serverModel
+      ? JSON.stringify(["server-model", destination.environmentId])
+      : destination.cloudProvider
+        ? JSON.stringify(["cloud", destination.environmentId, destination.cloudProvider])
+        : destination.environmentId
+          ? JSON.stringify(["environment", destination.environmentId])
+          : destination.offerFirstRunSetup
+            ? UNSET
+            : OFF;
   const cloudEnvironment = environments.find(
     (env) => env.environmentId === pendingCloud?.environmentId,
   );
@@ -1531,7 +1545,10 @@ export function VoiceSettingsPanel() {
   const chosenUnsupported =
     !destination.cloudProvider &&
     chosenEnvironment?.serverConfig != null &&
-    chosenEnvironment.serverConfig.environment.capabilities.voiceTranscription !== true;
+    (destination.serverModel
+      ? chosenEnvironment.serverConfig.environment.capabilities.serverModelVoiceTranscription !==
+        true
+      : chosenEnvironment.serverConfig.environment.capabilities.voiceTranscription !== true);
   const localDefaultEnvironment = environments.find(
     (environment) => environment.environmentId === destination.localDefaultEnvironmentId,
   );
@@ -1557,7 +1574,7 @@ export function VoiceSettingsPanel() {
     <SettingsPageContainer
       searchTargetFallbacks={{
         "speech-language":
-          model || destination.cloudProvider || destination.device
+          model || destination.cloudProvider || destination.serverModel || destination.device
             ? undefined
             : "voice-transcription-destination",
         "speech-models": prepared ? undefined : "voice-transcription-destination",
@@ -1580,7 +1597,9 @@ export function VoiceSettingsPanel() {
           title={gt`Transcribe with`}
           description={
             destination.environmentId && chosenUnsupported
-              ? gt`${{ label: chosenEnvironment.label }} can’t transcribe audio locally. Choose another destination.`
+              ? destination.serverModel
+                ? SERVER_MODEL_DICTATION_COPY.unavailableOnEnvironment(chosenEnvironment.label)
+                : gt`${{ label: chosenEnvironment.label }} can’t transcribe audio locally. Choose another destination.`
               : destinationValue === UNSET && localDefaultEnvironment
                 ? gt`Your first dictation uses ${{ label: localDefaultEnvironment.label }}, so audio stays on this computer.`
                 : gt`Where your speech is turned into text.`
@@ -1600,6 +1619,16 @@ export function VoiceSettingsPanel() {
                     return;
                   }
                   setPendingCloud(null);
+                  const serverModelChoice = serverModelChoices.find(
+                    (choice) => choice.value === value,
+                  );
+                  if (serverModelChoice) {
+                    chooseAudioDestination({
+                      kind: "server-model",
+                      environmentId: serverModelChoice.environment.environmentId,
+                    });
+                    return;
+                  }
                   const chosen = environmentChoices.find((choice) => choice.value === value);
                   if (value === OFF) chooseAudioDestination(null);
                   else if (value === DEVICE) chooseAudioDestination({ kind: "device" });
@@ -1619,6 +1648,8 @@ export function VoiceSettingsPanel() {
                     <span className="flex min-w-0 items-center gap-2">
                       {destination.device ? (
                         <LaptopIcon aria-hidden className="size-4" />
+                      ) : destination.serverModel ? (
+                        <AudioLinesIcon aria-hidden className="size-4" />
                       ) : destination.cloudProvider ? (
                         <CloudSpeechLogo provider={destination.cloudProvider} />
                       ) : destination.environmentId ||
@@ -1630,6 +1661,10 @@ export function VoiceSettingsPanel() {
                       <span className="truncate">
                         {destination.device ? (
                           appleSpeechLabel
+                        ) : destination.serverModel ? (
+                          SERVER_MODEL_DICTATION_COPY.viaEnvironment(
+                            chosenEnvironment?.label ?? gt`unavailable environment`,
+                          )
                         ) : destination.cloudProvider ? (
                           <T>
                             <Var>{CLOUD_SPEECH_LABELS[destination.cloudProvider]}</Var>
@@ -1687,6 +1722,23 @@ export function VoiceSettingsPanel() {
                       ))}
                     </SelectGroup>
                   )}
+                  {serverModelChoices.length > 0 && (
+                    <SelectGroup>
+                      <SelectGroupLabel>{SERVER_MODEL_DICTATION_COPY.groupLabel}</SelectGroupLabel>
+                      {serverModelChoices.map(({ environment, value }) => (
+                        <SelectItem
+                          key={value}
+                          value={value}
+                          aria-label={SERVER_MODEL_DICTATION_COPY.viaEnvironment(environment.label)}
+                        >
+                          <span className="flex items-center gap-2">
+                            <AudioLinesIcon aria-hidden className="size-4" />
+                            {environment.label}
+                          </span>
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  )}
                   {cloudGroups.map(({ environment, choices }) => (
                     <SelectGroup key={environment.environmentId}>
                       <SelectGroupLabel>
@@ -1711,7 +1763,9 @@ export function VoiceSettingsPanel() {
                   {destination.environmentId &&
                   (!chosenEnvironment ||
                     (destination.cloudProvider &&
-                      !cloudChoices.some((option) => option.value === destinationValue))) ? (
+                      !cloudChoices.some((option) => option.value === destinationValue)) ||
+                    (destination.serverModel &&
+                      !serverModelChoices.some((option) => option.value === destinationValue))) ? (
                     <SelectItem value={destinationValue}>
                       <T>Chosen environment (unavailable)</T>
                     </SelectItem>
@@ -1770,6 +1824,14 @@ export function VoiceSettingsPanel() {
             }
           />
         )}
+        {destination.serverModel && destination.environmentId && !chosenUnsupported ? (
+          <ServerModelDictationSummary
+            key={destination.environmentId}
+            environmentId={destination.environmentId}
+            projectId={project?.id ?? null}
+            projectName={project?.title ?? null}
+          />
+        ) : null}
         {prepared ? (
           <SpeechModelSummaryRow
             prepared={prepared}
@@ -1777,14 +1839,17 @@ export function VoiceSettingsPanel() {
             catalog={catalog}
           />
         ) : null}
-        {!destination.cloudProvider && !destination.device && catalog.loading ? (
+        {!destination.cloudProvider &&
+        !destination.serverModel &&
+        !destination.device &&
+        catalog.loading ? (
           <SettingsRow
             title={gt`Language`}
             description={gt`Checking which languages the model supports…`}
             control={<Skeleton shape="card" className="h-8 w-40 sm:h-7" />}
           />
         ) : null}
-        {(model || destination.cloudProvider || destination.device) && (
+        {(model || destination.cloudProvider || destination.serverModel || destination.device) && (
           <SettingsRow
             {...setting("speech-language")}
             devicePreference
@@ -1792,13 +1857,15 @@ export function VoiceSettingsPanel() {
             description={
               destination.device
                 ? gt`Automatic uses your Mac’s language. The first use of a language downloads it.`
-                : destination.cloudProvider
-                  ? gt`The provider detects your language automatically.`
-                  : model?.supportsLanguageDetection
-                    ? gt`${{ model: model.model }} detects the language automatically.`
-                    : model
-                      ? gt`${{ model: model.model }} uses one fixed language.`
-                      : gt`This model uses one fixed language.`
+                : destination.serverModel
+                  ? SERVER_MODEL_DICTATION_COPY.languageDescription
+                  : destination.cloudProvider
+                    ? gt`The provider detects your language automatically.`
+                    : model?.supportsLanguageDetection
+                      ? gt`${{ model: model.model }} detects the language automatically.`
+                      : model
+                        ? gt`${{ model: model.model }} uses one fixed language.`
+                        : gt`This model uses one fixed language.`
             }
             control={
               <SpeechLanguageSelect
@@ -1810,7 +1877,7 @@ export function VoiceSettingsPanel() {
                 model={
                   destination.device
                     ? { languages: appleSpeechLanguages, supportsLanguageDetection: true }
-                    : destination.cloudProvider
+                    : destination.cloudProvider || destination.serverModel
                       ? cloudSpeechLanguages
                       : model
                 }
@@ -1956,14 +2023,20 @@ export function VoiceSettingsPanel() {
               description={
                 destination.device
                   ? gt`Apple Speech handles silence itself.`
-                  : destination.cloudProvider === "openai"
-                    ? gt`OpenAI handles silence itself.`
-                    : gt`Skip silence and background noise before transcribing.`
+                  : destination.serverModel
+                    ? SERVER_MODEL_DICTATION_COPY.silenceHandled
+                    : destination.cloudProvider === "openai"
+                      ? gt`OpenAI handles silence itself.`
+                      : gt`Skip silence and background noise before transcribing.`
               }
               control={
                 <Switch
                   aria-label={gt`Silence filtering`}
-                  disabled={destination.device || destination.cloudProvider === "openai"}
+                  disabled={
+                    destination.device ||
+                    destination.serverModel ||
+                    destination.cloudProvider === "openai"
+                  }
                   checked={settings.speechSilenceFiltering}
                   onCheckedChange={(checked) =>
                     void updateClientSettings({ speechSilenceFiltering: checked })

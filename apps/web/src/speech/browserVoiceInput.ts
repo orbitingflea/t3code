@@ -11,17 +11,20 @@ import {
   openSpeechStream,
   throwIfVoiceTranscriptionAborted,
   transcribeEnvironmentPcm,
+  transcribeServerModelPcm,
   type VoiceInputFailure,
   VoiceTranscriptionError,
   type VoiceTranscriptionOptions,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import type {
-  SpeechTranscriptionOptions,
-  SpeechStreamText,
+  CloudSpeechModelId,
+  CloudSpeechProvider,
   EnvironmentSpeechStatus,
+  ServerModelDictationContext,
+  SpeechStreamText,
+  SpeechTranscriptionOptions,
 } from "@t3tools/contracts";
-import type { CloudSpeechModelId, CloudSpeechProvider } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { readAppleSpeechLocales, resolveAppleSpeechLocale } from "./appleSpeech";
@@ -34,6 +37,9 @@ const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
 
 export function createBrowserVoiceInputPlatform(input: {
   readonly prepared: PreparedConnection;
+  readonly serverModel?: boolean | undefined;
+  readonly getDictationContext?: () => ServerModelDictationContext | undefined;
+  readonly checkServerModelReady?: () => string | null;
   readonly cloudProvider?: CloudSpeechProvider | undefined;
   /** The exact OpenRouter model the grant names; required with that provider. */
   readonly cloudModel?: CloudSpeechModelId | undefined;
@@ -64,21 +70,29 @@ export function createBrowserVoiceInputPlatform(input: {
           ? { s16le: encodeSpeechPcm16(new Float32Array(recording)) }
           : new Uint8Array(recording);
         const result = await runEnvironmentSpeech(
-          input.cloudProvider
-            ? transcribeCloudPcm(
+          input.serverModel
+            ? transcribeServerModelPcm(
                 input.prepared,
-                input.cloudProvider,
                 pcm,
                 recordingOptions,
                 input.hasAudioConsent,
-                input.cloudModel,
+                input.getDictationContext?.(),
               )
-            : transcribeEnvironmentPcm(
-                input.prepared,
-                pcm,
-                recordingOptions,
-                input.hasAudioConsent,
-              ),
+            : input.cloudProvider
+              ? transcribeCloudPcm(
+                  input.prepared,
+                  input.cloudProvider,
+                  pcm,
+                  recordingOptions,
+                  input.hasAudioConsent,
+                  input.cloudModel,
+                )
+              : transcribeEnvironmentPcm(
+                  input.prepared,
+                  pcm,
+                  recordingOptions,
+                  input.hasAudioConsent,
+                ),
           { signal: transcriptionSignal },
         );
         throwIfVoiceTranscriptionAborted(transcriptionSignal);
@@ -95,6 +109,17 @@ export function createBrowserVoiceInputPlatform(input: {
         });
       }
     };
+    if (input.serverModel) {
+      const unavailableReason = input.checkServerModelReady?.();
+      if (unavailableReason) {
+        throw new VoiceTranscriptionError({ code: "unavailable", message: unavailableReason });
+      }
+      throwIfVoiceTranscriptionAborted(options.signal);
+      return {
+        locale: effectiveSpeechLanguage(cloudSpeechLanguages, recordingOptions.speechLanguage),
+        transcribe: transcribeRecording,
+      };
+    }
     if (input.cloudProvider) {
       if (input.cloudProvider === "openrouter" && !input.cloudModel)
         throw new VoiceTranscriptionError({
