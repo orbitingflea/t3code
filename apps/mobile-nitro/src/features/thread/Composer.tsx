@@ -59,6 +59,7 @@ import {
   parseSideChatCommand,
   replaceTextRange,
 } from "@t3tools/shared/composerTrigger";
+import { canRecordRawAudioForModel } from "@t3tools/shared/fork/voiceTranscription";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { trimMessageText } from "@t3tools/shared/model";
@@ -85,11 +86,7 @@ import { useIsSplitExpanded } from "../../navigation/splitView.ts";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
 
 import { openModelPicker, useModelSummary, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
-import {
-  buildModelOptions,
-  findModelOption,
-  isModelSelectionUnavailable,
-} from "../modelPicker/modelOptions.ts";
+import { isModelSelectionUnavailable } from "../modelPicker/modelOptions.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import type { DetailRoutes } from "../../routes.ts";
 import {
@@ -958,16 +955,23 @@ export const Composer = memo(function Composer(props: {
 
   const keptAttachments = queuedEdit === null ? [] : keptQueuedEditAttachments(queuedEdit, draft);
   const maxAudioBytes = picks.config?.environment.capabilities.fileAttachments?.maxUploadBytes;
-  const audioModel =
+  const audioModelSelection =
     queuedEdit && !queuedEdit.followsThreadSelection
-      ? findModelOption(
-          picks.config,
-          buildModelOptions(picks.config, queuedEdit.modelSelection, picks.projectId),
-          queuedEdit.modelSelection,
-        )
-      : picks.current;
+      ? queuedEdit.modelSelection
+      : (picks.current?.selection ?? null);
+  const audioDriver =
+    audioModelSelection === null
+      ? undefined
+      : picks.config?.providers.find(
+          (provider) => provider.instanceId === audioModelSelection.instanceId,
+        )?.driver;
   const acceptsAudio =
-    dictationEnabled && maxAudioBytes !== undefined && audioModel?.supportsAudioInput === true;
+    dictationEnabled &&
+    maxAudioBytes !== undefined &&
+    canRecordRawAudioForModel(picks.config?.providers, audioModelSelection, {
+      settings: picks.config?.settings,
+      projectId: picks.projectId,
+    });
   const canEdit = !uploading && !savingEdit && !handingOff;
   const dictation = useDictation({
     disabled: !canEdit,
@@ -979,7 +983,7 @@ export const Composer = memo(function Composer(props: {
               key: composerDraftKey(props.threadRef),
               environmentId,
               path,
-              driver: audioModel?.driver,
+              driver: audioDriver,
               durationMillis,
               capabilities: picks.config?.environment.capabilities,
               selectableModels: picks.options,

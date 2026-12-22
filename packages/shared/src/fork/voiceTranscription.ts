@@ -1,4 +1,6 @@
 import {
+  isProviderAvailable,
+  isProviderVoiceTranscriptionCapable,
   MessageId,
   SILENT_TRIGGER_MESSAGE_ID_PREFIX,
   TreeNodeId,
@@ -7,8 +9,10 @@ import {
   type ChatAttachment,
   type ChatFileAttachment,
   type OrchestrationMessageContext,
+  type ProjectId,
   type ProviderInstanceId,
   type ServerProvider,
+  type ServerSettings,
   type TreeChatNodeVoice,
   type TreeChatVoiceAttachment,
   type VoiceMessageTranscriptApplyOutcome,
@@ -28,7 +32,7 @@ export function isChatVoiceAttachment(
 ): attachment is ChatFileAttachment {
   return (
     attachment.type === "file" &&
-    attachment.mimeType === "audio/wav" &&
+    (attachment.mimeType === "audio/wav" || attachment.mimeType === "audio/mp4") &&
     voiceMessageDuration(attachment) !== null
   );
 }
@@ -49,6 +53,57 @@ export function modelSupportsNativeAudioInput(
       candidate.slug === selection.model || candidate.aliases?.includes(selection.model) === true,
   );
   return model?.supportsAudioInput === true;
+}
+
+export type VoiceTranscriptionProviderScope = {
+  readonly settings?: Pick<ServerSettings, "projectSettingsOverrides"> | null | undefined;
+  readonly projectId?: ProjectId | null | undefined;
+};
+
+export function isProviderDisabledForProject(
+  instanceId: ProviderInstanceId,
+  scope?: VoiceTranscriptionProviderScope,
+): boolean {
+  if (scope?.projectId == null || scope.settings == null) return false;
+  return (
+    scope.settings.projectSettingsOverrides[scope.projectId]?.providerInstances?.[instanceId]
+      ?.enabled === false
+  );
+}
+
+export function isProviderEnabledForVoiceTranscription(
+  provider: ServerProvider,
+  scope?: VoiceTranscriptionProviderScope,
+): boolean {
+  return (
+    provider.enabled &&
+    !isProviderDisabledForProject(provider.instanceId, scope) &&
+    provider.installed &&
+    provider.status === "ready" &&
+    isProviderAvailable(provider) &&
+    isProviderVoiceTranscriptionCapable(provider)
+  );
+}
+
+function hasVoiceTranscriptionProvider(
+  providers: ReadonlyArray<ServerProvider> | null | undefined,
+  scope?: VoiceTranscriptionProviderScope,
+): boolean {
+  return (
+    providers?.some((provider) => isProviderEnabledForVoiceTranscription(provider, scope)) === true
+  );
+}
+
+export function canRecordRawAudioForModel(
+  providers: ReadonlyArray<ServerProvider> | null | undefined,
+  selection: { readonly instanceId: ProviderInstanceId; readonly model: string } | null | undefined,
+  scope?: VoiceTranscriptionProviderScope,
+): boolean {
+  if (selection == null) return false;
+  return (
+    modelSupportsNativeAudioInput(providers, selection) ||
+    hasVoiceTranscriptionProvider(providers, scope)
+  );
 }
 
 export function hasVoiceTranscripts(

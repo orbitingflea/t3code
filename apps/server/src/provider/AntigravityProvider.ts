@@ -337,6 +337,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     setup: { canAuthenticate: true, canInstall: options.canInstall ?? true },
     supportsConversationRollback: true,
     supportsTextGeneration: false,
+    supportsVoiceTranscription: false,
     workspaceSnapshots: [],
   } satisfies ServerProviderDraft;
   const metadata = yield* SubscriptionRef.make<AntigravityProviderState>({
@@ -529,6 +530,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const previousVersion =
         initialized?.invalidatedVersion === draft.version ? null : draft.version;
       const authenticated = draft.auth.status === "authenticated";
+      const probeSupportsAudio = initialized?.agentCapabilities?.promptCapabilities?.audio === true;
       const keepModelsIncomplete =
         !missingInstallation &&
         (previousModelsIncomplete === true ||
@@ -542,6 +544,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             : authUncheckedMessage);
       return {
         ...state,
+        supportsAudioInput:
+          initialized !== undefined
+            ? probeSupportsAudio
+            : missingInstallation
+              ? false
+              : state.supportsAudioInput,
         draft: {
           ...draft,
           auth: {
@@ -569,12 +577,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
                 skills: [],
                 workspaceSnapshots: [],
                 supportsTextGeneration: false,
+                supportsVoiceTranscription: false,
               }
             : {}),
           ...(initialized !== undefined
             ? {
                 supportsTextGeneration:
                   supportsTextGeneration && draft.auth.status !== "unauthenticated",
+                supportsVoiceTranscription: authenticated && probeSupportsAudio,
               }
             : {}),
           ...(message ? { message } : {}),
@@ -706,6 +716,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             : {}),
           supportedRuntimeModes,
           supportsTextGeneration,
+          supportsVoiceTranscription:
+            (options.externalAuth ? options.externalAuth.status === "authenticated" : true) &&
+            supportsAudioInput,
           ...(isOtherAccount(draft, email) ? { usageLimits: undefined } : {}),
           ...(cwd
             ? {
@@ -859,6 +872,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             workspaceSnapshots: [],
             supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO,
             supportsTextGeneration: false,
+            supportsVoiceTranscription: false,
             usageLimits: undefined,
           },
         } satisfies AntigravityProviderState,

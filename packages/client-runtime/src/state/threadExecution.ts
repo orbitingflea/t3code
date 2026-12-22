@@ -26,6 +26,7 @@ import {
   type OrchestrationV2LimitRecovery,
   type OrchestrationV2ThreadProjection,
   orchestrationV2RunWorkStartedAt,
+  VOICE_TRANSCRIPTION_FAILED_ERROR_CODE,
   WORKSPACE_MISSING_ERROR_CODE,
   type RunId,
   type ThreadId,
@@ -471,7 +472,8 @@ export function deriveResumableRunId(
     (run?.status === "failed" &&
       ((runtime?.lastErrorClass === "usage_limit" && failure?.class === "usage_limit") ||
         // The provider never saw the message; once the folder is restored or moved, resend it.
-        failure?.code === WORKSPACE_MISSING_ERROR_CODE));
+        failure?.code === WORKSPACE_MISSING_ERROR_CODE ||
+        failure?.code === VOICE_TRANSCRIPTION_FAILED_ERROR_CODE));
   if (!resumable) return null;
   // Without native resume the server can only resend a message the provider never received.
   if (
