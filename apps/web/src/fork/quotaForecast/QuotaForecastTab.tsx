@@ -35,8 +35,9 @@ import { useQuotaForecastHistory } from "./quotaForecastState";
 
 export const FORECAST_TAB = { value: "forecast", label: "Forecast" } as const;
 
-function serverConfigHasPoolSources(
-  serverConfig: {
+function poolEnvironmentPriority(presentation: {
+  readonly connection: { readonly phase: string };
+  readonly serverConfig: {
     readonly usageLimitSources?: ReadonlyArray<{ readonly kind: string }> | undefined;
     readonly settings?:
       | {
@@ -45,13 +46,20 @@ function serverConfigHasPoolSources(
             | undefined;
         }
       | undefined;
-  } | null,
-): boolean {
-  if (serverConfig === null) return false;
-  if (serverConfig.usageLimitSources?.some((source) => source.kind === "pool")) return true;
-  return Object.values(serverConfig.settings?.usageLimitSources ?? {}).some(
-    (source) => source.enabled && source.kind === "pool",
-  );
+  } | null;
+}): number {
+  const { serverConfig } = presentation;
+  if (serverConfig === null) return 0;
+  const hasLivePool =
+    serverConfig.usageLimitSources?.some((source) => source.kind === "pool") ?? false;
+  const hasConfiguredPool =
+    hasLivePool ||
+    Object.values(serverConfig.settings?.usageLimitSources ?? {}).some(
+      (source) => source.enabled && source.kind === "pool",
+    );
+  if (!hasConfiguredPool) return 0;
+  if (presentation.connection.phase !== "connected") return 1;
+  return hasLivePool ? 3 : 2;
 }
 
 export function QuotaForecastTab({
@@ -82,10 +90,13 @@ export function QuotaForecastTab({
   const windowHorizons = HORIZON_OPTIONS.filter((item) => item.windowKind === windowKind);
 
   let queryEnvId: EnvironmentId | null = null;
+  let queryEnvPriority = 0;
   for (const [envId, presentation] of presentations) {
-    if (serverConfigHasPoolSources(presentation.serverConfig)) {
+    const priority = poolEnvironmentPriority(presentation);
+    if (priority > queryEnvPriority) {
       queryEnvId = envId;
-      break;
+      queryEnvPriority = priority;
+      if (priority === 3) break;
     }
   }
   const hasPoolSources = queryEnvId !== null;

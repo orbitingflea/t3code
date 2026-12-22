@@ -536,4 +536,90 @@ describe("QuotaForecastTab loading and shared history cache", () => {
     expect(screen.container.querySelector('[role="status"]')).toBeNull();
     window.localStorage.clear();
   });
+
+  it("prefers a connected pool environment over an offline environment with cached pool settings", async () => {
+    using _guest = visitGuestPage();
+    window.localStorage.clear();
+    const claude = makeProvider("claudeAgent", forecastWindows);
+    const offlineEnvId = EnvironmentId.make("env-offline");
+    const connectedEnvId = EnvironmentId.make("env-connected");
+
+    const offlinePresentation = {
+      entry: { target: { _tag: "PrimaryConnectionTarget", label: "Offline" } },
+      connection: { phase: "offline" },
+      serverConfig: {
+        providers: [],
+        usageLimitSources: [],
+        settings: {
+          usageLimitSources: {
+            "cached-pool": { kind: "pool", enabled: true },
+          },
+        },
+      },
+      refusedRouteIds: [],
+    } as unknown as EnvironmentPresentationWithProviders;
+
+    const connectedPresentation = {
+      entry: { target: { _tag: "PrimaryConnectionTarget", label: "Connected" } },
+      connection: { phase: "connected" },
+      serverConfig: {
+        providers: [claude],
+        usageLimitSources: [
+          {
+            id: UsageLimitSourceId.make("live-pool"),
+            kind: "pool",
+            label: "Live Pool",
+            checkedAt: CHECKED_AT,
+            accounts: [],
+          },
+        ],
+      },
+      refusedRouteIds: [],
+    } as unknown as EnvironmentPresentationWithProviders;
+
+    const offlineHistoryAtom = quotaForecastHistoryAtom({
+      environmentId: offlineEnvId,
+      input: SEVEN_DAY_QUERY_INPUT,
+    });
+    const connectedHistoryAtom = quotaForecastHistoryAtom({
+      environmentId: connectedEnvId,
+      input: SEVEN_DAY_QUERY_INPUT,
+    });
+
+    using stack = new DisposableStack();
+    const registry = stack.adopt(
+      AtomRegistry.make({
+        initialValues: [
+          Atom.initialValue(
+            environmentPresentations.presentationsWithProvidersAtom,
+            new Map<EnvironmentId, EnvironmentPresentationWithProviders>([
+              [offlineEnvId, offlinePresentation],
+              [connectedEnvId, connectedPresentation],
+            ]),
+          ),
+          Atom.initialValue(
+            offlineHistoryAtom,
+            AsyncResult.failure(Cause.fail(new Error("Offline environment"))),
+          ),
+          Atom.initialValue(connectedHistoryAtom, AsyncResult.success(multiProviderHistory)),
+        ],
+      }),
+      (value) => value.dispose(),
+    );
+    registry.mount(environmentPresentations.presentationsWithProvidersAtom);
+    registry.mount(offlineHistoryAtom);
+    registry.mount(connectedHistoryAtom);
+
+    await using screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <QuotaForecastTab now={FORECAST_NOW_MS} refreshRef={null} />
+      </RegistryContext.Provider>,
+      { router: false }, // QuotaForecastTab renders standalone without router context.
+    );
+
+    await expect.element(screen.getByText("10.0%/h")).toBeVisible();
+    await expect.element(screen.getByText("Measured from history")).toBeVisible();
+    expect(screen.container.textContent).not.toContain("Offline environment");
+    window.localStorage.clear();
+  });
 });
