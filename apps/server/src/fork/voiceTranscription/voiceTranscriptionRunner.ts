@@ -1,11 +1,22 @@
-import type { ChatAttachment, VoiceMessageTranscriptApplyOutcome } from "@t3tools/contracts";
+import type {
+  ChatAttachment,
+  ProjectId,
+  VoiceMessageTranscriptApplyOutcome,
+} from "@t3tools/contracts";
+import {
+  isProviderDisabledForProject,
+  isProviderEnabledForVoiceTranscription,
+} from "@t3tools/shared/fork/voiceTranscription";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
+import type * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
+import type * as ServerSettings from "../../serverSettings.ts";
 import {
   buildVoiceTranscriptionPrompt,
   type VoiceTranscriptionContextTurn,
@@ -40,6 +51,13 @@ export const transcribeVoiceAttachment = Effect.fn("voiceTranscription.transcrib
     readonly config: ServerConfig.ServerConfig["Service"];
     readonly fileSystem: FileSystem.FileSystem;
     readonly hostEnv: NodeJS.ProcessEnv;
+    readonly projectId?: ProjectId | null | undefined;
+    readonly providerRegistry?: Option.Option<
+      Pick<ProviderRegistry.ProviderRegistry["Service"], "getProviders">
+    >;
+    readonly serverSettings?: Option.Option<
+      Pick<ServerSettings.ServerSettingsService["Service"], "getSettings">
+    >;
   }): Effect.fn.Return<VoiceMessageTranscriptApplyOutcome> {
     const model = input.hostEnv.T3_VOICE_TRANSCRIPTION_MODEL?.trim() || DEFAULT_MODEL;
     const thoughtLevel =
@@ -69,16 +87,46 @@ export const transcribeVoiceAttachment = Effect.fn("voiceTranscription.transcrib
             }),
         ),
       );
+      const settings =
+        input.serverSettings !== undefined && Option.isSome(input.serverSettings)
+          ? yield* input.serverSettings.value.getSettings.pipe(Effect.orElseSucceed(() => null))
+          : null;
+      const snapshots =
+        input.providerRegistry !== undefined && Option.isSome(input.providerRegistry)
+          ? yield* input.providerRegistry.value.getProviders
+          : undefined;
       const active = yield* input.instances.listInstances;
-      const target = active.find(
-        (instance) =>
-          instance.driverKind === "antigravity" &&
-          instance.enabled &&
-          instance.transcribeVoice !== undefined,
-      );
+      const target = active.find((instance) => {
+        if (
+          instance.driverKind !== "antigravity" ||
+          !instance.enabled ||
+          instance.transcribeVoice === undefined
+        ) {
+          return false;
+        }
+        if (snapshots !== undefined) {
+          const snapshot = snapshots.find(
+            (candidate) => candidate.instanceId === instance.instanceId,
+          );
+          return (
+            snapshot !== undefined &&
+            isProviderEnabledForVoiceTranscription(snapshot, {
+              settings,
+              projectId: input.projectId ?? null,
+            })
+          );
+        }
+        if (settings !== null) {
+          return !isProviderDisabledForProject(instance.instanceId, {
+            settings,
+            projectId: input.projectId ?? null,
+          });
+        }
+        return true;
+      });
       if (target?.transcribeVoice === undefined) {
         return yield* new VoiceTranscriptionStepError({
-          detail: "No enabled Antigravity provider instance is available for voice transcription.",
+          detail: "No ready Antigravity provider instance is available for voice transcription.",
         });
       }
       const transcript = yield* target

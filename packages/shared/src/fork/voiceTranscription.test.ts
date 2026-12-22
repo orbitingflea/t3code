@@ -3,6 +3,7 @@ import {
   type ComposerContextId,
   MessageId,
   type OrchestrationMessageContext,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
@@ -17,6 +18,8 @@ import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "../composerContextReferences.t
 import {
   applyVoiceTranscriptOutcome,
   buildInitialVoiceTranscripts,
+  canRecordRawAudioForModel,
+  isChatVoiceAttachment,
   modelSupportsNativeAudioInput,
   renderVoiceMessageText,
   retryVoiceTranscripts,
@@ -287,5 +290,67 @@ describe("voiceTranscription shared helpers", () => {
     });
     expect(treeRewritten.text).toBe("Context:\nship this");
     expect(treeRewritten.attachments).toEqual([]);
+
+    expect(
+      isChatVoiceAttachment({
+        type: "file",
+        id: "att-m4a",
+        name: "recording-1734300000000-51408ms.m4a",
+        mimeType: "audio/mp4",
+        sizeBytes: 12_345,
+      }),
+    ).toBe(true);
+    expect(
+      canRecordRawAudioForModel(providers, { instanceId: agy, model: "gemini-3.8-flash" }),
+    ).toBe(true);
+    expect(
+      canRecordRawAudioForModel(providers, { instanceId: agy, model: "gemini-4-carbon" }),
+    ).toBe(false);
+    expect(
+      canRecordRawAudioForModel(
+        providers.map((provider) => ({ ...provider, supportsVoiceTranscription: true })),
+        { instanceId: agy, model: "gemini-4-carbon" },
+      ),
+    ).toBe(true);
+    expect(
+      canRecordRawAudioForModel(
+        providers.map((provider) => ({
+          ...provider,
+          enabled: false,
+          supportsVoiceTranscription: true,
+        })),
+        { instanceId: agy, model: "gemini-4-carbon" },
+      ),
+    ).toBe(false);
+    expect(
+      canRecordRawAudioForModel(
+        providers.map((provider) => ({
+          ...provider,
+          status: "warning" as const,
+          supportsVoiceTranscription: true,
+        })),
+        { instanceId: agy, model: "gemini-4-carbon" },
+      ),
+    ).toBe(false);
+    const projectId = ProjectId.make("project-override");
+    expect(
+      canRecordRawAudioForModel(
+        providers.map((provider) => ({ ...provider, supportsVoiceTranscription: true })),
+        { instanceId: agy, model: "gemini-4-carbon" },
+        {
+          projectId,
+          settings: {
+            projectSettingsOverrides: {
+              [projectId]: {
+                providerInstances: {
+                  [agy]: { enabled: false },
+                },
+              },
+            },
+          },
+        },
+      ),
+    ).toBe(false);
+    expect(canRecordRawAudioForModel(providers, null)).toBe(false);
   });
 });

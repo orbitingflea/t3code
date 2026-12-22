@@ -15,6 +15,7 @@ import {
   modelSupportsNativeAudioInput,
   rewriteVoiceMessageForNonAudioModel,
 } from "@t3tools/shared/fork/voiceTranscription";
+import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -201,6 +202,13 @@ export const waitForPendingVoiceTranscriptsBeforeLease = Effect.fn(
   if (nativeAudio) return;
 
   const messageIds = new Set<MessageId>([run.userMessageId]);
+  if (run.manualContinuationOfRunId !== undefined) {
+    const continuation = yield* input.projectionStore
+      .getThreadRecords(input.threadId, ["runs", "attempts", "providerTurns"])
+      .pipe(Effect.orElseSucceed(() => ({ runs: [], attempts: [], providerTurns: [] })));
+    const source = unsentManualContinuationSource(run, continuation);
+    if (source !== undefined) messageIds.add(source.userMessageId);
+  }
   for (const item of turnItems) {
     if (item.type === "user_message" && hasChatVoiceAttachments(item.attachments)) {
       messageIds.add(item.messageId);

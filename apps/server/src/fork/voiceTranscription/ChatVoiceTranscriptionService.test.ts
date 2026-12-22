@@ -9,11 +9,14 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
+  TurnItemId,
+  VOICE_TRANSCRIPTION_FAILED_ERROR_CODE,
   type ChatFileAttachment,
   type ComposerContextId,
   type OrchestrationMessageContext,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -859,4 +862,222 @@ it.effect(
         }
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+const failVoiceRun = (threadId: ThreadId, run: OrchestrationV2Run, idPrefix: string) =>
+  Effect.gen(function* () {
+    const eventSink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const rootNodeId = run.rootNodeId!;
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make(`evt:${idPrefix}-error-item`),
+          threadId,
+          runId: run.id,
+          nodeId: rootNodeId,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+          type: "turn-item.updated",
+          payload: {
+            id: TurnItemId.make(`item:${idPrefix}-error`),
+            threadId,
+            runId: run.id,
+            nodeId: rootNodeId,
+            providerThreadId: run.providerThreadId,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 2,
+            type: "error",
+            title: "Voice transcription failed",
+            failure: {
+              class: "provider_error",
+              code: VOICE_TRANSCRIPTION_FAILED_ERROR_CODE,
+              message: "temporary failure",
+              retryable: true,
+            },
+            status: "failed",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+          },
+        },
+        {
+          id: EventId.make(`evt:${idPrefix}-run-failed`),
+          threadId,
+          runId: run.id,
+          nodeId: rootNodeId,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+          type: "run.updated",
+          payload: { ...run, status: "failed", completedAt: now },
+        },
+      ],
+    });
+  });
+
+it.effect(
+  "auto-resumes a run failed on voice transcription once retry transcription completes",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-resume-" });
+      const threadId = ThreadId.make("thread-voice-resume");
+      const projectId = ProjectId.make("project-voice-resume");
+      const att = makeVoiceAttachment("thread-voice-resume-att", "Voice.wav");
+      let attempt = 0;
+
+      const layer = makeTestLayer("voice-resume", baseDir, () => {
+        attempt += 1;
+        if (attempt === 1) {
+          return Effect.fail(
+            new ProviderDriverError({
+              driver: ProviderDriverKind.make("antigravity"),
+              instanceId: antigravityInstanceId,
+              detail: "temporary failure",
+            }),
+          );
+        }
+        return Effect.succeed("Resumed after retry");
+      });
+
+      yield* Effect.gen(function* () {
+        yield* seedProjectAndThread(projectId, threadId, baseDir);
+        yield* writeVoiceAttachmentFile(att);
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const chatVoice = yield* ChatVoiceTranscriptionService.ChatVoiceTranscriptionService;
+        const messageId = MessageId.make("msg-voice-resume");
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:voice-resume"),
+          threadId,
+          messageId,
+          text: "[Voice](t3-context://v1/file/file_res)",
+          attachments: [att],
+          context: makeVoiceContext([{ contextId: "file_res", attachment: att }]),
+          dispatchMode: { type: "start_immediately" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        yield* waitForVoiceMessage(
+          threadId,
+          messageId,
+          (message) => message.voiceTranscripts?.[att.id]?.status === "failed",
+        );
+
+        const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
+        const initialRun = runs[0]!;
+        yield* failVoiceRun(threadId, initialRun, "voice-resume");
+
+        const continuationWaiter = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (
+              event,
+            ): event is Extract<OrchestrationV2DomainEvent, { readonly type: "run.created" }> =>
+              event.type === "run.created" &&
+              event.threadId === threadId &&
+              event.payload.manualContinuationOfRunId === initialRun.id,
+          ),
+          Stream.map((event) => event.payload),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        yield* Effect.yieldNow;
+
+        const retried = yield* chatVoice.retryMessage({ threadId, messageId });
+        assert.isTrue(retried.retried);
+
+        const resumedRun = yield* Fiber.join(continuationWaiter);
+        assert.isTrue(Option.isSome(resumedRun));
+        if (Option.isSome(resumedRun)) {
+          assert.strictEqual(resumedRun.value.manualContinuationOfRunId, initialRun.id);
+        }
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("re-queues failed voice transcripts when manually resuming a voice-failed run", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-manual-resume-" });
+    const threadId = ThreadId.make("thread-voice-manual-resume");
+    const projectId = ProjectId.make("project-voice-manual-resume");
+    const att = makeVoiceAttachment("thread-voice-manual-resume-att", "Voice.wav");
+    let attempt = 0;
+
+    const layer = makeTestLayer("voice-manual-resume", baseDir, () => {
+      attempt += 1;
+      if (attempt === 1) {
+        return Effect.fail(
+          new ProviderDriverError({
+            driver: ProviderDriverKind.make("antigravity"),
+            instanceId: antigravityInstanceId,
+            detail: "temporary failure",
+          }),
+        );
+      }
+      return Effect.succeed("Transcribed via manual resume");
+    });
+
+    yield* Effect.gen(function* () {
+      yield* seedProjectAndThread(projectId, threadId, baseDir);
+      yield* writeVoiceAttachmentFile(att);
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const messageId = MessageId.make("msg-voice-manual-resume");
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("cmd:voice-manual-resume"),
+        threadId,
+        messageId,
+        text: "[Voice](t3-context://v1/file/file_mres)",
+        attachments: [att],
+        context: makeVoiceContext([{ contextId: "file_mres", attachment: att }]),
+        dispatchMode: { type: "start_immediately" },
+        modelSelection,
+        createdBy: "user",
+        creationSource: "web",
+      });
+
+      yield* waitForVoiceMessage(
+        threadId,
+        messageId,
+        (message) => message.voiceTranscripts?.[att.id]?.status === "failed",
+      );
+
+      const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
+      const initialRun = runs[0]!;
+      yield* failVoiceRun(threadId, initialRun, "voice-mres");
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("cmd:voice-manual-resume-continue"),
+        threadId,
+        messageId: MessageId.make("msg-voice-manual-resume-continue"),
+        text: "",
+        attachments: [],
+        manualContinuationOfRunId: initialRun.id,
+        dispatchMode: { type: "start_immediately" },
+        modelSelection,
+        createdBy: "user",
+        creationSource: "web",
+      });
+
+      const updated = yield* waitForVoiceMessage(
+        threadId,
+        messageId,
+        (message) => message.voiceTranscripts?.[att.id]?.status === "completed",
+      );
+      assert.strictEqual(
+        updated.voiceTranscripts?.[att.id]?.transcript,
+        "Transcribed via manual resume",
+      );
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

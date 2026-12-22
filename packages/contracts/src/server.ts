@@ -300,6 +300,7 @@ export const ServerProvider = Schema.Struct({
   supportedRuntimeModes: Schema.optional(ForwardCompatibleArray(RuntimeMode)),
   supportsConversationRollback: Schema.optional(Schema.Boolean),
   supportsTextGeneration: Schema.optional(Schema.Boolean),
+  supportsVoiceTranscription: Schema.optional(Schema.Boolean),
   /** Its text generation can read a checkout, which review guides need. */
   investigatesCheckout: Schema.optional(Schema.Boolean),
   setup: Schema.optional(
@@ -753,6 +754,9 @@ export const isProviderAvailable = (snapshot: ServerProvider): boolean =>
 /** Legacy producers omit this field and support text generation. */
 export const isProviderTextGenerationCapable = (snapshot: ServerProvider): boolean =>
   snapshot.supportsTextGeneration !== false;
+
+export const isProviderVoiceTranscriptionCapable = (snapshot: ServerProvider): boolean =>
+  snapshot.supportsVoiceTranscription === true;
 
 /** Legacy servers omit this field; keep existing behavior until the server reports it. */
 export const isProviderCheckoutInvestigationCapable = (snapshot: ServerProvider): boolean =>

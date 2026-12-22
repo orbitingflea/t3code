@@ -97,6 +97,7 @@ import {
   ThreadId,
   TurnItemId,
   TrimmedNonEmptyString,
+  VOICE_TRANSCRIPTION_FAILED_ERROR_CODE,
   WORKSPACE_MISSING_ERROR_CODE,
   managedRuntimeModeCeilingMessage,
 } from "@t3tools/contracts";
@@ -8805,7 +8806,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         source === undefined ||
         (source.status !== "interrupted" &&
           failure?.class !== "usage_limit" &&
-          failure?.code !== WORKSPACE_MISSING_ERROR_CODE) ||
+          failure?.code !== WORKSPACE_MISSING_ERROR_CODE &&
+          failure?.code !== VOICE_TRANSCRIPTION_FAILED_ERROR_CODE) ||
         latestExecutedRun(projection.runs)?.id !== source.id ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
@@ -10519,6 +10521,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           payload: legacyImportHandoff,
         });
       }
+      if (command.manualContinuationOfRunId !== undefined) {
+        yield* ChatVoiceTranscriptCommands.retryVoiceFailedManualContinuation({
+          threadId: command.threadId,
+          manualContinuationOfRunId: command.manualContinuationOfRunId,
+          projection,
+          now,
+          emit: emitEvent,
+        });
+      }
       yield* emitEvent({
         type: "run.created",
         threadId: command.threadId,
@@ -11621,6 +11632,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           updatedAt: now,
           consumedAt: now,
         },
+      });
+    }
+    if (command.manualContinuationOfRunId !== undefined) {
+      yield* ChatVoiceTranscriptCommands.retryVoiceFailedManualContinuation({
+        threadId: command.threadId,
+        manualContinuationOfRunId: command.manualContinuationOfRunId,
+        projection,
+        now,
+        emit: emitEvent,
       });
     }
     yield* emitEvent({

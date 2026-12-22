@@ -27,6 +27,7 @@ import {
   isUsageLimitsCommand,
 } from "@t3tools/shared/usageLimits";
 import { isForkComposerCommand } from "@t3tools/shared/composerTrigger";
+import { canRecordRawAudioForModel } from "@t3tools/shared/fork/voiceTranscription";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/native";
 import { msg, T, useGT, useMessages } from "gt-react-native";
@@ -111,7 +112,6 @@ import {
 import { composerAttachmentUploadKey } from "../../lib/composerAttachmentUploadQueue";
 import {
   buildModelOptions,
-  findSelectedModel,
   isModelSelectionUnavailable,
   serverConfigForCwd,
 } from "../../lib/modelOptions";
@@ -538,8 +538,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const acceptsAudio =
     hasEnvironmentVoiceCapture &&
     maxAudioBytes !== undefined &&
-    findSelectedModel(selectedProviderStatus ?? undefined, currentModelSelection.model)
-      ?.supportsAudioInput === true;
+    canRecordRawAudioForModel(props.serverConfig?.providers, currentModelSelection, {
+      settings: props.serverConfig?.settings,
+      projectId: props.selectedThread.projectId,
+    });
   const composerLocked = props.interactionLocked === true || queuedEdit?.saving === true;
   const voiceInput = useVoiceInputController({
     disabled: composerLocked,

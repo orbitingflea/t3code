@@ -2,6 +2,7 @@ import type {
   NodeId,
   OrchestrationV2ConversationMessage,
   OrchestrationV2InternalCommand,
+  OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
   ProviderInstanceId,
   RunId,
@@ -12,6 +13,7 @@ import {
   hasVoiceTranscripts,
   retryVoiceTranscripts,
 } from "@t3tools/shared/fork/voiceTranscription";
+import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
@@ -120,3 +122,61 @@ export const dispatchChatVoiceTranscriptCommand = Effect.fn("ChatVoiceTranscript
     }
   },
 );
+
+export const retryVoiceFailedManualContinuation = Effect.fn(
+  "ChatVoiceTranscriptCommands.retryVoiceFailedManualContinuation",
+)(function* <EEmit>(input: {
+  readonly threadId: ThreadId;
+  readonly manualContinuationOfRunId: RunId;
+  readonly projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "runs" | "attempts" | "providerTurns" | "messages" | "turnItems"
+  >;
+  readonly now: DateTime.Utc;
+  readonly emit: EmitEvent<EEmit>;
+}) {
+  const source = unsentManualContinuationSource(
+    { manualContinuationOfRunId: input.manualContinuationOfRunId },
+    input.projection,
+  );
+  if (source === undefined) return;
+  const message = input.projection.messages.find(
+    (candidate) => candidate.id === source.userMessageId && candidate.role === "user",
+  );
+  if (message === undefined || !hasVoiceTranscripts(message.voiceTranscripts)) return;
+  const updated = retryVoiceTranscripts({
+    voiceTranscripts: message.voiceTranscripts,
+    nowIso: DateTime.formatIso(input.now),
+  });
+  if (updated === null) return;
+
+  yield* input.emit({
+    type: "message.updated",
+    threadId: input.threadId,
+    ...(message.runId === null ? {} : { runId: message.runId }),
+    ...(message.nodeId === null ? {} : { nodeId: message.nodeId }),
+    occurredAt: input.now,
+    payload: {
+      ...message,
+      voiceTranscripts: updated,
+    },
+  });
+
+  const userTurnItem = input.projection.turnItems.find(
+    (candidate): candidate is Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> =>
+      candidate.type === "user_message" && candidate.messageId === message.id,
+  );
+  if (userTurnItem !== undefined) {
+    yield* input.emit({
+      type: "turn-item.updated",
+      threadId: input.threadId,
+      ...(userTurnItem.runId === null ? {} : { runId: userTurnItem.runId }),
+      ...(userTurnItem.nodeId === null ? {} : { nodeId: userTurnItem.nodeId }),
+      occurredAt: input.now,
+      payload: {
+        ...userTurnItem,
+        voiceTranscripts: updated,
+      },
+    });
+  }
+});

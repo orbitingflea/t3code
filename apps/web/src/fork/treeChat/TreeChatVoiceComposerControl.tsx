@@ -10,6 +10,7 @@ import {
   type TreeChatVoiceAttachment,
   type TreeNodeId,
 } from "@t3tools/contracts";
+import { canRecordRawAudioForModel } from "@t3tools/shared/fork/voiceTranscription";
 import { useNavigate } from "@tanstack/react-router";
 import { SendHorizontal } from "lucide-react";
 import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
@@ -270,6 +271,7 @@ function TreeChatVoiceComposerFields({
   const providers = useAtomValue(
     serverEnvironment.providersValueAtom(voice.threadRef.environmentId),
   );
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(voice.threadRef.environmentId));
   const scopeKey = scopedThreadKey(voice.threadRef);
   const ownerKey =
     voice.target.kind === "reply"
@@ -281,13 +283,14 @@ function TreeChatVoiceComposerFields({
   const acceptsAudio =
     providerInstanceId !== null &&
     selectedModel !== null &&
-    providers?.some(
-      (provider) =>
-        provider.instanceId === providerInstanceId &&
-        provider.models.some(
-          (model) => model.slug === selectedModel && model.supportsAudioInput === true,
-        ),
-    ) === true;
+    canRecordRawAudioForModel(
+      providers,
+      {
+        instanceId: providerInstanceId,
+        model: selectedModel,
+      },
+      { settings, projectId: threadShell?.projectId ?? null },
+    );
   const disabled = rest.submitting;
 
   const submitVoice = useStableCallback((attachment: TreeChatVoiceAttachment) =>

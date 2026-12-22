@@ -1,5 +1,6 @@
 import { copySnapshot } from "./copySnapshot";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
+import { canRecordRawAudioForModel } from "@t3tools/shared/fork/voiceTranscription";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useRecordingUndo } from "../../fork/cancelledVoice";
 import { recordingFile } from "../files/voiceWaveform";
@@ -2483,8 +2484,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     fileStagingLimit !== null &&
     multipleModelSelections === null &&
     selectedProviderStatus !== null &&
-    selectedProviderStatus.models.some(
-      (model) => model.slug === selectedModel && model.supportsAudioInput === true,
+    canRecordRawAudioForModel(
+      providerInstanceEntries.map((entry) => entry.snapshot),
+      { instanceId: selectedProviderStatus.instanceId, model: selectedModel },
+      { settings, projectId: activeProjectId },
     );
   const speechInput = useEnvironmentSpeechInput({
     acceptsAudio,
