@@ -557,5 +557,39 @@ it.effect(
           [TurnItemId.make("item:todo-asst"), 2],
         ],
       );
+
+      const quietProbe = yield* store.getTimelinePage(tid, {
+        view: "trace",
+        afterPosition: 2,
+        limit: 1,
+      });
+      assert.deepStrictEqual(quietProbe.items, []);
+      assert.strictEqual(quietProbe.totalItems, 3);
+      assert.strictEqual(quietProbe.hasMore, false);
+      assert.strictEqual(quietProbe.hasEarlier, true);
+
+      const afterUser = yield* store.getTimelinePage(tid, {
+        view: "trace",
+        afterPosition: 0,
+        limit: 1,
+      });
+      assert.deepStrictEqual(
+        afterUser.items.map((row) => [row.sourceItemId, row.position]),
+        [[TurnItemId.make("item:todo-asst"), 2]],
+      );
+      assert.strictEqual(afterUser.hasMore, false);
+      assert.strictEqual(afterUser.hasEarlier, true);
+
+      const beforeAsst = yield* store.getTimelinePage(tid, {
+        view: "trace",
+        beforePosition: 2,
+        limit: 1,
+      });
+      assert.deepStrictEqual(
+        beforeAsst.items.map((row) => [row.sourceItemId, row.position]),
+        [[TurnItemId.make("item:todo-user"), 0]],
+      );
+      assert.strictEqual(beforeAsst.hasMore, true);
+      assert.strictEqual(beforeAsst.hasEarlier, false);
     }).pipe(Effect.provide(makeProjectionLayer())),
 );

@@ -268,18 +268,25 @@ const readFullItemText = Effect.fn("sessionViews.readFullItemText")(function* <E
   return text;
 });
 
-const paginateForward = Effect.fn("sessionViews.paginateForward")(function* <E>(
-  readPage: (afterPosition: number) => Effect.Effect<OrchestratorMcpThreadReadResult, E>,
-  startAfterPosition: number,
-  onPage: (page: OrchestratorMcpThreadReadResult, hasMore: boolean) => boolean,
+const paginateBackward = Effect.fn("sessionViews.paginateBackward")(function* <E>(
+  readPage: (
+    beforePosition: number | undefined,
+  ) => Effect.Effect<OrchestratorMcpThreadReadResult, E>,
+  onPage: (page: OrchestratorMcpThreadReadResult) => boolean,
 ) {
-  let afterPosition = startAfterPosition;
+  let beforePosition: number | undefined;
   while (true) {
-    const page = yield* readPage(afterPosition);
-    const nextPosition = page.nextPosition;
-    const hasMore = page.hasMore && nextPosition !== null && nextPosition > afterPosition;
-    if (!onPage(page, hasMore) || !hasMore || nextPosition === null) return;
-    afterPosition = nextPosition;
+    const page = yield* readPage(beforePosition);
+    if (!onPage(page)) return;
+    const earlier = page.earlierPosition ?? null;
+    if (
+      earlier === null ||
+      page.items.length === 0 ||
+      (beforePosition !== undefined && earlier >= beforePosition)
+    ) {
+      return;
+    }
+    beforePosition = earlier;
   }
 });
 
@@ -294,26 +301,27 @@ const readForwardViewItems = Effect.fn("sessionViews.readForwardViewItems")(func
   const items: Array<OrchestratorMcpThreadTimelineItem> = [];
   let thread: OrchestratorMcpThreadDetail | undefined;
   let hasMore = false;
-  yield* paginateForward(
-    (afterPosition) =>
-      readThread({
-        ...(environmentId === undefined ? {} : { environmentId }),
-        threadId,
-        view,
-        limit:
-          limit === undefined ? READ_PAGE_LIMIT : Math.min(limit - items.length, READ_PAGE_LIMIT),
-        maxCharsPerItem: READ_ITEM_MAX_CHARS,
-        runLimit: 1,
-        afterPosition,
-      }),
-    startAfterPosition,
-    (page, pageHasMore) => {
-      thread = thread === undefined ? page.thread : Object.assign({}, thread, page.thread);
-      items.push(...page.items);
-      hasMore = pageHasMore;
-      return limit === undefined || items.length < limit;
-    },
-  );
+  let afterPosition = startAfterPosition;
+  while (true) {
+    const page = yield* readThread({
+      ...(environmentId === undefined ? {} : { environmentId }),
+      threadId,
+      view,
+      limit:
+        limit === undefined ? READ_PAGE_LIMIT : Math.min(limit - items.length, READ_PAGE_LIMIT),
+      maxCharsPerItem: READ_ITEM_MAX_CHARS,
+      runLimit: 1,
+      afterPosition,
+    });
+    thread = thread === undefined ? page.thread : Object.assign({}, thread, page.thread);
+    items.push(...page.items);
+    const nextPosition = page.nextPosition;
+    hasMore = page.hasMore && nextPosition !== null && nextPosition > afterPosition;
+    if (!hasMore || nextPosition === null || (limit !== undefined && items.length >= limit)) {
+      break;
+    }
+    afterPosition = nextPosition;
+  }
   return { thread: thread!, items, hasMore };
 });
 
@@ -357,30 +365,24 @@ const readLatestViewItems = Effect.fn("sessionViews.readLatestViewItems")(functi
     };
   }
   let collected: Array<OrchestratorMcpThreadTimelineItem> = [];
-  let beforePosition: number | undefined;
   let thread: OrchestratorMcpThreadDetail | undefined;
-  while (collected.length < count) {
-    const page = yield* readThread({
-      ...(environmentId === undefined ? {} : { environmentId }),
-      threadId,
-      view,
-      limit: Math.min(count - collected.length, READ_PAGE_LIMIT),
-      maxCharsPerItem: READ_ITEM_MAX_CHARS,
-      runLimit: 1,
-      ...(beforePosition === undefined ? {} : { beforePosition }),
-    });
-    thread = thread === undefined ? page.thread : Object.assign({}, thread, page.thread);
-    collected = page.items.concat(collected);
-    const earlier = page.earlierPosition ?? null;
-    if (
-      earlier === null ||
-      page.items.length === 0 ||
-      (beforePosition !== undefined && earlier >= beforePosition)
-    ) {
-      break;
-    }
-    beforePosition = earlier;
-  }
+  yield* paginateBackward(
+    (beforePosition) =>
+      readThread({
+        ...(environmentId === undefined ? {} : { environmentId }),
+        threadId,
+        view,
+        limit: Math.min(count - collected.length, READ_PAGE_LIMIT),
+        maxCharsPerItem: READ_ITEM_MAX_CHARS,
+        runLimit: 1,
+        ...(beforePosition === undefined ? {} : { beforePosition }),
+      }),
+    (page) => {
+      thread = thread === undefined ? page.thread : Object.assign({}, thread, page.thread);
+      collected = page.items.concat(collected);
+      return collected.length < count;
+    },
+  );
   return {
     thread: thread!,
     items: collected.slice(Math.max(0, collected.length - count)),
@@ -404,8 +406,8 @@ export const readLatestRunError = Effect.fn("sessionViews.readLatestRunError")(f
   }
 
   let match: OrchestratorMcpThreadTimelineItem | undefined;
-  yield* paginateForward(
-    (afterPosition) =>
+  yield* paginateBackward(
+    (beforePosition) =>
       readThread({
         ...(environmentId === undefined ? {} : { environmentId }),
         threadId: thread.threadId,
@@ -413,13 +415,12 @@ export const readLatestRunError = Effect.fn("sessionViews.readLatestRunError")(f
         limit: READ_PAGE_LIMIT,
         maxCharsPerItem: READ_ITEM_MAX_CHARS,
         runLimit: 1,
-        afterPosition,
+        ...(beforePosition === undefined ? {} : { beforePosition }),
       }),
-    -1,
     (page) => {
-      match =
-        page.items.findLast((item) => item.runId === latestRunId && item.type === "error") ?? match;
-      return true;
+      match = page.items.findLast((item) => item.runId === latestRunId && item.type === "error");
+      if (match !== undefined) return false;
+      return !page.items.some((item) => item.runId !== null && item.runId !== latestRunId);
     },
   );
 
@@ -487,9 +488,11 @@ export const readSessionView = Effect.fn("sessionViews.readSessionView")(functio
     }
   }
 
-  const error = yield* readLatestRunError(readThread, thread, environmentId).pipe(
-    Effect.orElseSucceed(() => null),
-  );
+  const error = hasMore
+    ? null
+    : yield* readLatestRunError(readThread, thread, environmentId).pipe(
+        Effect.orElseSucceed(() => null),
+      );
 
   return {
     thread,
