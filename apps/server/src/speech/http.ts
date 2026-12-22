@@ -4,6 +4,7 @@ import { decodeSpeechUpload } from "@t3tools/shared/speech";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
   type AuthEnvironmentScope,
   EnvironmentAuthenticatedPrincipal,
@@ -39,6 +40,7 @@ import * as SpeechModelStore from "./SpeechModelStore.ts";
 import * as SpeechService from "./SpeechService.ts";
 import * as MathSpeech from "./MathSpeech.ts";
 import * as SpeechSynthesisStreams from "./synthesisStreams.ts";
+import * as ChatVoiceTranscriptionService from "../fork/voiceTranscription/ChatVoiceTranscriptionService.ts";
 import { rawAsset } from "../rawAsset.ts";
 
 const parseAudio = Option.liftThrowable(decodeSpeechUpload);
@@ -184,6 +186,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
           }),
         );
     const postProcessing = yield* SpeechPostProcessing.SpeechPostProcessing;
+    const voiceTranscription = yield* ChatVoiceTranscriptionService.orUnavailable;
     const guard = Effect.fnUntraced(function* (
       endpoint: string,
       scope: AuthEnvironmentScope = AuthOrchestrationOperateScope,
@@ -413,6 +416,20 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
                 SpeechInvalidAudioError: () => failEnvironmentInvalidRequest("invalid_audio"),
               }),
             );
+          return { text };
+        }),
+      )
+      .handle(
+        "transcribeServerModel",
+        Effect.fn("environment.voice.transcribeServerModel")(function* (args) {
+          yield* guard(args.endpoint.identifier);
+          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          const text = yield* voiceTranscription.transcribeDictation(args.payload).pipe(
+            Effect.catchTags({
+              ServerModelDictationInvalidAudioError: () =>
+                failEnvironmentInvalidRequest("invalid_audio"),
+            }),
+          );
           return { text };
         }),
       )
