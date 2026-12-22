@@ -56,6 +56,13 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/server.ts";
 import { VoiceTranscriptionModelSection } from "../../fork/voiceTranscription/VoiceTranscriptionModelSection.tsx";
 import {
+  chooseServerModelOrCloud,
+  confirmServerModelEnvironment,
+  ServerModelDictationChoice,
+  ServerModelDictationStatus,
+  useServerModelEnvironmentReady,
+} from "../../fork/voiceTranscription/ServerModelDictationSection.tsx";
+import {
   cancelVoiceModelDownload,
   chooseVoiceDestination,
   cloudVoiceConnectionAtom,
@@ -156,9 +163,10 @@ function readMicPermission(): string {
 async function saveVoiceDestination(
   environmentId: EnvironmentId | null,
   m: ReturnType<typeof useMessages>,
+  mode?: "server-model",
 ) {
   try {
-    await chooseVoiceDestination(environmentId);
+    await chooseVoiceDestination(environmentId, mode);
   } catch {
     alert(
       m(msg("Could not save transcription choice")),
@@ -182,7 +190,8 @@ function EnvironmentDestinationRow(props: {
   const m = useMessages();
   const local = useAtomValue(voiceConnectionAtom(props.environmentId)) !== null;
   const cloud = useAtomValue(cloudVoiceConnectionAtom(props.environmentId)) !== null;
-  const usable = local || cloud;
+  const serverModelReady = useServerModelEnvironmentReady(props.environmentId);
+  const usable = local || cloud || serverModelReady;
 
   return (
     <ChoiceRow
@@ -199,7 +208,22 @@ function EnvironmentDestinationRow(props: {
       onPress={() => {
         if (props.selected) return;
         if (!local) {
-          props.onOpenCloud();
+          const confirmServerModel = () =>
+            void confirmServerModelEnvironment(props.label, props.displayUrl).then((confirmed) => {
+              if (confirmed) void saveVoiceDestination(props.environmentId, m, "server-model");
+            });
+          if (cloud && serverModelReady) {
+            void chooseServerModelOrCloud(props.label).then((choice) => {
+              if (choice === "cloud") props.onOpenCloud();
+              else if (choice === "server-model") confirmServerModel();
+            });
+            return;
+          }
+          if (cloud) {
+            props.onOpenCloud();
+            return;
+          }
+          confirmServerModel();
           return;
         }
         void confirmAlert({
@@ -650,6 +674,7 @@ function CloudVoiceStatus(props: {
 function EnvironmentMethodSections(props: {
   readonly environmentId: EnvironmentId;
   readonly label: string;
+  readonly serverModelCapable: boolean;
   readonly cloudCapable: boolean;
   readonly activeKind: "environment" | "server-model" | "cloud" | null;
   readonly activeCloud: {
@@ -657,6 +682,7 @@ function EnvironmentMethodSections(props: {
     readonly model?: CloudSpeechModelId;
   } | null;
   readonly onSelectLocal: () => void;
+  readonly onSelectServerModel: () => void;
   readonly onOpenModels: () => void;
   readonly onOpenCloud: () => void;
 }) {
@@ -676,6 +702,13 @@ function EnvironmentMethodSections(props: {
         />
       </GroupedSection>
       <ModelMemorySection environmentId={props.environmentId} />
+      {props.serverModelCapable ? (
+        <ServerModelDictationChoice
+          environmentId={props.environmentId}
+          selected={props.activeKind === "server-model"}
+          onSelect={props.onSelectServerModel}
+        />
+      ) : null}
       {props.cloudCapable ? (
         <GroupedSection title={m(msg("Cloud provider"))}>
           <GroupedRow
@@ -810,7 +843,11 @@ export function VoiceScreen() {
             }
           />
         </GroupedSection>
-      ) : grantEnvironmentId === null ? null : destination.kind === "cloud" ? (
+      ) : grantEnvironmentId === null ? null : destination.kind === "server-model" ? (
+        <GroupedSection>
+          <ServerModelDictationStatus environmentId={grantEnvironmentId} label={grantLabel} />
+        </GroupedSection>
+      ) : destination.kind === "cloud" ? (
         <GroupedSection>
           <CloudVoiceStatus destination={destination} label={grantLabel} />
         </GroupedSection>
@@ -933,6 +970,11 @@ export function VoiceAdvancedScreen() {
 
   const activeCloudDestination = grant?.destination.kind === "cloud" ? grant.destination : null;
   const grantEnvironmentId = grantEnvironment?.entry.target.environmentId ?? null;
+  const grantServerModelCapable =
+    grantEnvironment !== undefined &&
+    (grantEnvironment.serverConfig?.environment.capabilities.serverModelVoiceTranscription ===
+      true ||
+      grant?.destination.kind === "server-model");
   const grantCloudCapable =
     grantEnvironment !== undefined &&
     (grantEnvironment.serverConfig?.environment.capabilities.cloudVoiceTranscription === true ||
@@ -944,6 +986,7 @@ export function VoiceAdvancedScreen() {
         <EnvironmentMethodSections
           environmentId={grantEnvironmentId}
           label={grantEnvironment.entry.target.label}
+          serverModelCapable={grantServerModelCapable}
           cloudCapable={grantCloudCapable}
           activeKind={grant?.destination.kind ?? null}
           activeCloud={
@@ -952,6 +995,15 @@ export function VoiceAdvancedScreen() {
               : null
           }
           onSelectLocal={() => void saveVoiceDestination(grantEnvironmentId, m)}
+          onSelectServerModel={() => {
+            if (grant?.destination.kind === "server-model") return;
+            void confirmServerModelEnvironment(
+              grantEnvironment.entry.target.label,
+              connectionCatalogDisplayUrl(grantEnvironment.entry),
+            ).then((confirmed) => {
+              if (confirmed) void saveVoiceDestination(grantEnvironmentId, m, "server-model");
+            });
+          }}
           onOpenModels={() => navigation.push("VoiceModels", { environmentId: grantEnvironmentId })}
           onOpenCloud={() => navigation.push("CloudVoice", { environmentId: grantEnvironmentId })}
         />

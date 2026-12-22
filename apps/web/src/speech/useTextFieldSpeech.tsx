@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ServerModelDictationContext } from "@t3tools/contracts";
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 
 import {
@@ -28,6 +28,7 @@ export function useTextFieldSpeech(input: {
   readonly rawAudio?: TextFieldRawAudio | undefined;
   readonly environmentId: EnvironmentId;
   readonly projectId?: ProjectId | null | undefined;
+  readonly dictationContext?: ServerModelDictationContext | undefined;
   readonly ownerKey: string;
   readonly label?: string | null | undefined;
   readonly persistentDraft?: VoiceInputPersistentDraft | undefined;
@@ -48,6 +49,7 @@ export function useTextFieldSpeech(input: {
     retryFailedAudio: true,
     environmentId: input.environmentId,
     projectId: input.projectId,
+    dictationContext: input.dictationContext,
     ownerKey: input.ownerKey,
     label: input.label,
     persistentDraft: input.persistentDraft,
