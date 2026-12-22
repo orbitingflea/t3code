@@ -2502,6 +2502,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     acceptsAudio,
     attachAudio,
     attachAudioOnCancel: true,
+    retryFailedAudio: true,
     environmentId,
     projectId: activeProjectId,
     projectName,

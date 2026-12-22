@@ -128,6 +128,7 @@ type HookInput = {
   /** Model support gates starting a recording. The same draft can still finish it after a switch. */
   readonly acceptsAudio?: boolean;
   readonly attachAudioOnCancel?: boolean | undefined;
+  readonly retryFailedAudio?: boolean | undefined;
   readonly attachAudio?:
     | ((wav: Uint8Array<ArrayBuffer>, signal: AbortSignal) => Promise<void>)
     | undefined;
@@ -325,14 +326,18 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     input.ownerKey,
     selectLevel,
   );
-  const state = owns ? snapshot.state : IDLE_VOICE_STATE;
+  const ownsState = owns ? snapshot.state : IDLE_VOICE_STATE;
   const retryingDictation =
-    state.phase === "error" &&
-    state.errorCode === "transcription-failed" &&
+    ownsState.phase === "error" &&
+    ownsState.retainsRecording === true &&
     !snapshot.target?.attachRecording;
-  const rawAudio = voiceInputBlocksSubmission(state)
+  const rawAudio = voiceInputBlocksSubmission(ownsState)
     ? Boolean(snapshot.target?.attachRecording)
     : !retryingDictation && rawAudioChoice === true && input.acceptsAudio === true;
+  const state =
+    ownsState.retainsRecording && Boolean(snapshot.target?.attachRecording) !== rawAudio
+      ? { ...ownsState, retainsRecording: false }
+      : ownsState;
   // One microphone: another draft's recording leaves this editor without voice input until it ends.
   const busyElsewhere = !owns && voiceInputBlocksSubmission(snapshot.state);
 
@@ -505,6 +510,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     return {
       ownerKey: owner,
       attachOnCancel: rawAudio && latestRef.current.input.attachAudioOnCancel === true,
+      retryFailedRecording: rawAudio && latestRef.current.input.retryFailedAudio === true,
       attachRecording: rawAudio
         ? async (wav, signal) => {
             const attach = live()
@@ -683,6 +689,15 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const start = useStableCallback(async () => {
     if (latestRef.current.input.disabled || (session && voiceInputBlocksSubmission(session.state)))
       return;
+    const retryingRecording =
+      rawAudio &&
+      owns &&
+      session?.state.phase === "error" &&
+      session.state.retainsRecording === true;
+    if (retryingRecording) {
+      await session.start(createTarget());
+      return;
+    }
     if (session !== destinationSession && session?.state.phase === "error") session.cancel();
     if (rawAudio) {
       if (destinationSession) await destinationSession.start(createTarget());
