@@ -2,7 +2,7 @@ import { copySnapshot } from "./copySnapshot";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
 import { canRecordRawAudioForModel } from "@t3tools/shared/fork/voiceTranscription";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
-import { useRecordingUndo } from "../../fork/cancelledVoice";
+import { RAW_AUDIO_ESCAPE_HINT, useRecordingUndo } from "../../fork/cancelledVoice";
 import { recordingFile } from "../files/voiceWaveform";
 import { readVoiceRecording, saveVoiceRecording } from "../../lib/voiceRecordingStore";
 import { VoiceInputSetup } from "./VoiceInputSetup";
@@ -1900,9 +1900,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       const queued = activeEditingQueuedAttachments ?? [];
       if (
-        !(file instanceof Uint8Array) &&
-        (composerFiles.some((entry) => entry.id === file.id) ||
-          queued.some((entry) => entry.attachment.id === file.id))
+        composerFiles.some((entry) => entry.id === file.id) ||
+        queued.some((entry) => entry.attachment.id === file.id)
       )
         return;
       if (countReservedAttachments() + queued.length >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
@@ -1912,7 +1911,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           ),
         );
       }
-      if (file instanceof Uint8Array) return attachAudio(file);
       if ("file" in file) {
         const { committedIds } = addComposerFilesToDraft([file], { allowDuplicates: true });
         if (!committedIds.includes(file.id)) throw new Error(gt`Could not finish voice recording.`);
@@ -2492,7 +2490,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const speechInput = useEnvironmentSpeechInput({
     acceptsAudio,
     attachAudio,
-    cancelAudio: undoRemovedRecording,
+    attachAudioOnCancel: true,
     environmentId,
     projectId: activeProjectId,
     projectName,
@@ -2685,6 +2683,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             state={speechInput.state}
             shortcutLabel={dictationShortcutLabel}
             rawAudio={speechInput.rawAudio}
+            recordingEscapeHint={speechInput.rawAudio ? RAW_AUDIO_ESCAPE_HINT : undefined}
             disabled={dictationDisabled || speechInput.busyElsewhere}
             onStart={() => void speechInput.start()}
             onPrewarm={speechInput.prewarm}

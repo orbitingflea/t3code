@@ -113,7 +113,7 @@ export type VoiceInputPersistentDraft = {
 type HookInput = {
   /** Model support gates starting a recording. The same draft can still finish it after a switch. */
   readonly acceptsAudio?: boolean;
-  readonly cancelAudio?: VoiceInputTarget["cancelRecording"];
+  readonly attachAudioOnCancel?: boolean | undefined;
   readonly attachAudio?:
     | ((wav: Uint8Array<ArrayBuffer>, signal: AbortSignal) => Promise<void>)
     | undefined;
@@ -433,7 +433,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     const live = () => mountedRef.current && latestRef.current.input.ownerKey === owner;
     return {
       ownerKey: owner,
-      cancelRecording: rawAudio ? latestRef.current.input.cancelAudio : undefined,
+      attachOnCancel: rawAudio && latestRef.current.input.attachAudioOnCancel === true,
       attachRecording: rawAudio
         ? async (wav, signal) => {
             const attach = live()

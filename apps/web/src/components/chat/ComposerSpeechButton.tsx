@@ -81,6 +81,7 @@ type SpeechControlsProps = {
   state: VoiceInputState;
   rawAudio?: boolean | undefined;
   recordingAction?: "stop" | "cancel" | undefined;
+  recordingEscapeHint?: string | undefined;
   shortcutLabel?: string | null | undefined;
   disabled?: boolean | undefined;
   /** Compact matches the `xs` buttons beside text-field editors. */
@@ -181,7 +182,8 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
           </div>
           {recording ? (
             <div>
-              {props.rawAudio ? gt`Esc cancels the recording` : gt`Esc discards the recording`}
+              {props.recordingEscapeHint ??
+                (props.rawAudio ? gt`Esc cancels the recording` : gt`Esc discards the recording`)}
             </div>
           ) : null}
         </>
