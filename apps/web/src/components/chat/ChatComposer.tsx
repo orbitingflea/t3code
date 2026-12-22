@@ -2535,6 +2535,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         })
       : undefined;
   const acceptsAudio =
+    !isComposerApprovalState &&
     !activePendingProgress &&
     fileStagingLimit !== null &&
     multipleModelSelections === null &&
