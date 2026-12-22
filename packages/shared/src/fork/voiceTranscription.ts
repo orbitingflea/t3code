@@ -94,6 +94,9 @@ function hasVoiceTranscriptionProvider(
   );
 }
 
+export const DEFAULT_VOICE_TRANSCRIPTION_MODEL = "gemini-helium";
+export const DEFAULT_VOICE_TRANSCRIPTION_THOUGHT_LEVEL = "medium";
+
 export function canRecordRawAudioForModel(
   providers: ReadonlyArray<ServerProvider> | null | undefined,
   selection: { readonly instanceId: ProviderInstanceId; readonly model: string } | null | undefined,

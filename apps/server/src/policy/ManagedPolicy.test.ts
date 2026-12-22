@@ -484,6 +484,22 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
         }).speechPostProcessingModelSelection,
         allowed,
       );
+      assert.isNull(
+        policy.providers.applyLimits({
+          ...DEFAULT_SERVER_SETTINGS,
+          voiceTranscriptionModelSelection: {
+            instanceId: ProviderInstanceId.make("antigravity"),
+            model: "gemini-helium",
+          },
+        }).voiceTranscriptionModelSelection,
+      );
+      assert.deepEqual(
+        policy.providers.applyLimits({
+          ...DEFAULT_SERVER_SETTINGS,
+          voiceTranscriptionModelSelection: allowed,
+        }).voiceTranscriptionModelSelection,
+        allowed,
+      );
     }),
   );
 

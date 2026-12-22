@@ -424,6 +424,12 @@ export function makeManagedProviders(
       )
         ? settings.speechPostProcessingModelSelection
         : null,
+      voiceTranscriptionModelSelection: allowedSelection(
+        settings,
+        settings.voiceTranscriptionModelSelection,
+      )
+        ? settings.voiceTranscriptionModelSelection
+        : null,
     };
     cache.set(settings, result);
     return result;
