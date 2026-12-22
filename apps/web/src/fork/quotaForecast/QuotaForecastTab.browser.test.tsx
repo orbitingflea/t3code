@@ -2,22 +2,32 @@ import { RegistryContext } from "@effect/atom-react";
 import type { EnvironmentPresentationWithProviders } from "@t3tools/client-runtime/state/presentation";
 import {
   EnvironmentId,
+  type GetQuotaForecastHistoryResult,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
   type ServerProviderUsageLimits,
+  UsageLimitSourceId,
 } from "@t3tools/contracts";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Cause from "effect/Cause";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
 import { removeLocalStorageItem } from "../../hooks/useLocalStorage";
 import { environmentPresentations } from "../../state/presentation";
 import { QuotaForecastTab } from "./QuotaForecastTab";
+import { SEVEN_DAY_HORIZON } from "./quotaForecastMath";
+import { quotaForecastHistoryAtom } from "./quotaForecastState";
 
 const NOW_MS = Date.parse("2026-12-20T12:00:00.000Z");
+const FORECAST_NOW_MS = Date.parse("2030-06-15T12:00:00.000Z");
 const CHECKED_AT = "2026-12-20T11:59:00.000Z";
 const ENV_ID = EnvironmentId.make("env-1");
+const SEVEN_DAY_QUERY_INPUT = {
+  lookbackSeconds: Math.round(SEVEN_DAY_HORIZON.lookbackMs / 1000),
+  stepSeconds: SEVEN_DAY_HORIZON.stepSeconds,
+} as const;
 
 function makeProvider(
   driver: "claudeAgent" | "codex" | "antigravity",
@@ -55,23 +65,62 @@ function visitGuestPage(): Disposable {
   };
 }
 
-function makeRegistry(providers: ReadonlyArray<ServerProvider>) {
+interface RegistryOptions {
+  readonly usageLimitSources?: ReadonlyArray<{ readonly kind: string; readonly id?: string }>;
+  readonly settingsUsageLimitSources?: Readonly<
+    Record<string, { readonly kind: string; readonly enabled: boolean }>
+  >;
+  readonly historyResult?: AsyncResult.AsyncResult<GetQuotaForecastHistoryResult, unknown>;
+}
+
+function makeRegistry(providers: ReadonlyArray<ServerProvider>, options?: RegistryOptions) {
   const presentation = {
     entry: { target: { _tag: "PrimaryConnectionTarget", label: "Local" } },
     connection: { phase: "connected" },
-    serverConfig: { providers, usageLimitSources: [] },
+    serverConfig: {
+      providers,
+      usageLimitSources: (options?.usageLimitSources ?? []).map((source, index) => ({
+        id: UsageLimitSourceId.make(source.id ?? `source-${index}`),
+        kind: source.kind,
+        label: "Pool",
+        checkedAt: CHECKED_AT,
+        accounts: [],
+      })),
+      ...(options?.settingsUsageLimitSources
+        ? { settings: { usageLimitSources: options.settingsUsageLimitSources } }
+        : {}),
+    },
     refusedRouteIds: [],
   } as unknown as EnvironmentPresentationWithProviders;
 
   const presentations = new Map<EnvironmentId, EnvironmentPresentationWithProviders>([
     [ENV_ID, presentation],
   ]);
+  const historyAtom = quotaForecastHistoryAtom({
+    environmentId: ENV_ID,
+    input: SEVEN_DAY_QUERY_INPUT,
+  });
   const registry = AtomRegistry.make({
-    initialValues: [
-      Atom.initialValue(environmentPresentations.presentationsWithProvidersAtom, presentations),
-    ],
+    initialValues:
+      options?.historyResult !== undefined
+        ? [
+            Atom.initialValue(
+              environmentPresentations.presentationsWithProvidersAtom,
+              presentations,
+            ),
+            Atom.initialValue(historyAtom, options.historyResult),
+          ]
+        : [
+            Atom.initialValue(
+              environmentPresentations.presentationsWithProvidersAtom,
+              presentations,
+            ),
+          ],
   });
   registry.mount(environmentPresentations.presentationsWithProvidersAtom);
+  if (options?.historyResult !== undefined) {
+    registry.mount(historyAtom);
+  }
   return registry;
 }
 
@@ -268,5 +317,309 @@ describe("QuotaForecastTab persistence", () => {
       await expect.element(screen.getByRole("button", { name: "5 hours" })).toBeVisible();
     }
     removeLocalStorageItem("t3code:quota-forecast-preferences:v1");
+  });
+});
+
+describe("QuotaForecastTab loading and shared history cache", () => {
+  const forecastWindows = [
+    {
+      id: "seven_day",
+      kind: "weekly" as const,
+      label: "Weekly",
+      usedPercent: 30,
+      windowDurationMins: 10_080,
+      resetsAt: "2030-06-18T12:00:00.000Z",
+    },
+    {
+      id: "five_hour",
+      kind: "session" as const,
+      label: "Session",
+      usedPercent: 20,
+      windowDurationMins: 300,
+      resetsAt: "2030-06-15T15:00:00.000Z",
+    },
+  ];
+
+  const multiProviderHistory: GetQuotaForecastHistoryResult = {
+    now: FORECAST_NOW_MS / 1000,
+    sources: [
+      {
+        sourceId: UsageLimitSourceId.make("pool-1"),
+        label: "Local Pool",
+        truncated: false,
+        points: [
+          {
+            ts: FORECAST_NOW_MS / 1000 - 3_600,
+            accounts: [
+              {
+                id: "claude-1",
+                provider: "claude",
+                health: "healthy",
+                disabled: false,
+                windows: {
+                  sevenDay: { usedFraction: 0.2, resetsAt: "2030-06-18T12:00:00.000Z" },
+                },
+                families: {},
+              },
+              {
+                id: "codex-1",
+                provider: "codex",
+                health: "healthy",
+                disabled: false,
+                windows: {
+                  sevenDay: { usedFraction: 0.1, resetsAt: "2030-06-18T12:00:00.000Z" },
+                },
+                families: {},
+              },
+            ],
+          },
+          {
+            ts: FORECAST_NOW_MS / 1000,
+            accounts: [
+              {
+                id: "claude-1",
+                provider: "claude",
+                health: "healthy",
+                disabled: false,
+                windows: {
+                  sevenDay: { usedFraction: 0.3, resetsAt: "2030-06-18T12:00:00.000Z" },
+                },
+                families: {},
+              },
+              {
+                id: "codex-1",
+                provider: "codex",
+                health: "healthy",
+                disabled: false,
+                windows: {
+                  sevenDay: { usedFraction: 0.15, resetsAt: "2030-06-18T12:00:00.000Z" },
+                },
+                families: {},
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  it("renders skeletons instead of a fabricated 0-drain chart while pool history is loading", async () => {
+    using _guest = visitGuestPage();
+    window.localStorage.clear();
+    const claude = makeProvider("claudeAgent", forecastWindows);
+
+    for (const poolSourceConfig of [
+      { usageLimitSources: [{ id: "pool-1", kind: "pool" }] },
+      { settingsUsageLimitSources: { "pool-1": { kind: "pool", enabled: true } } },
+    ]) {
+      using stack = new DisposableStack();
+      const registry = stack.adopt(
+        makeRegistry([claude], {
+          ...poolSourceConfig,
+          historyResult: AsyncResult.initial(true),
+        }),
+        (value) => value.dispose(),
+      );
+      await using screen = await render(
+        <RegistryContext.Provider value={registry}>
+          <QuotaForecastTab now={FORECAST_NOW_MS} refreshRef={null} />
+        </RegistryContext.Provider>,
+        { router: false }, // QuotaForecastTab renders standalone without router context.
+      );
+
+      await expect.element(screen.getByText("Pool remaining")).toBeVisible();
+      await expect.element(screen.getByText("70%").first()).toBeVisible();
+      await expect.element(screen.getByText("Accounts in this pool")).toBeVisible();
+      await expect
+        .element(screen.getByRole("status", { name: "Loading Claude quota forecast" }))
+        .toBeInTheDocument();
+      expect(screen.container.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
+      expect(screen.container.querySelector('svg[role="img"]')).toBeNull();
+      expect(screen.container.textContent).not.toContain("Awaiting history");
+      expect(screen.container.textContent).not.toContain("Idle");
+    }
+    window.localStorage.clear();
+  });
+
+  it("reuses one shared history cache across provider switches, 7d/14d switches, and remounts", async () => {
+    using _guest = visitGuestPage();
+    window.localStorage.clear();
+    const claude = makeProvider("claudeAgent", forecastWindows);
+    const codex = makeProvider("codex", forecastWindows);
+
+    using stack = new DisposableStack();
+    const registry = stack.adopt(
+      makeRegistry([claude, codex], {
+        usageLimitSources: [{ id: "pool-1", kind: "pool" }],
+        historyResult: AsyncResult.success(multiProviderHistory),
+      }),
+      (value) => value.dispose(),
+    );
+
+    {
+      await using screen = await render(
+        <RegistryContext.Provider value={registry}>
+          <QuotaForecastTab now={FORECAST_NOW_MS} refreshRef={null} />
+        </RegistryContext.Provider>,
+        { router: false }, // QuotaForecastTab renders standalone without router context.
+      );
+
+      await expect.element(screen.getByText("10.0%/h")).toBeVisible();
+      await expect.element(screen.getByText("Measured from history")).toBeVisible();
+      await expect
+        .element(
+          screen.getByRole("img", { name: "Claude pooled quota history and sawtooth forecast" }),
+        )
+        .toBeVisible();
+
+      await screen.getByRole("button", { name: "Codex" }).click();
+      await expect.element(screen.getByText("5.0%/h")).toBeVisible();
+      await expect
+        .element(
+          screen.getByRole("img", { name: "Codex pooled quota history and sawtooth forecast" }),
+        )
+        .toBeVisible();
+
+      await screen.getByRole("button", { name: "14d" }).click();
+      await expect.element(screen.getByText("5.0%/h")).toBeVisible();
+      expect(screen.container.querySelector('[role="status"]')).toBeNull();
+    }
+
+    {
+      await using screen = await render(
+        <RegistryContext.Provider value={registry}>
+          <QuotaForecastTab now={FORECAST_NOW_MS} refreshRef={null} />
+        </RegistryContext.Provider>,
+        { router: false }, // QuotaForecastTab renders standalone without router context.
+      );
+
+      await expect.element(screen.getByText("5.0%/h")).toBeVisible();
+      await expect
+        .element(
+          screen.getByRole("img", { name: "Codex pooled quota history and sawtooth forecast" }),
+        )
+        .toBeVisible();
+      expect(screen.container.querySelector('[role="status"]')).toBeNull();
+    }
+    window.localStorage.clear();
+  });
+
+  it("exits loading skeletons and shows the error when history loading fails", async () => {
+    using _guest = visitGuestPage();
+    window.localStorage.clear();
+    const claude = makeProvider("claudeAgent", forecastWindows);
+
+    using stack = new DisposableStack();
+    const registry = stack.adopt(
+      makeRegistry([claude], {
+        usageLimitSources: [{ id: "pool-1", kind: "pool" }],
+        historyResult: AsyncResult.failure(Cause.fail(new Error("Pool unavailable")), {
+          waiting: true,
+        }),
+      }),
+      (value) => value.dispose(),
+    );
+
+    await using screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <QuotaForecastTab now={FORECAST_NOW_MS} refreshRef={null} />
+      </RegistryContext.Provider>,
+      { router: false }, // QuotaForecastTab renders standalone without router context.
+    );
+
+    await expect.element(screen.getByText("Pool unavailable")).toBeVisible();
+    await expect
+      .element(
+        screen.getByRole("img", { name: "Claude pooled quota history and sawtooth forecast" }),
+      )
+      .toBeVisible();
+    expect(screen.container.querySelector('[role="status"]')).toBeNull();
+    window.localStorage.clear();
+  });
+
+  it("prefers a connected pool environment over an offline environment with cached pool settings", async () => {
+    using _guest = visitGuestPage();
+    window.localStorage.clear();
+    const claude = makeProvider("claudeAgent", forecastWindows);
+    const offlineEnvId = EnvironmentId.make("env-offline");
+    const connectedEnvId = EnvironmentId.make("env-connected");
+
+    const offlinePresentation = {
+      entry: { target: { _tag: "PrimaryConnectionTarget", label: "Offline" } },
+      connection: { phase: "offline" },
+      serverConfig: {
+        providers: [],
+        usageLimitSources: [],
+        settings: {
+          usageLimitSources: {
+            "cached-pool": { kind: "pool", enabled: true },
+          },
+        },
+      },
+      refusedRouteIds: [],
+    } as unknown as EnvironmentPresentationWithProviders;
+
+    const connectedPresentation = {
+      entry: { target: { _tag: "PrimaryConnectionTarget", label: "Connected" } },
+      connection: { phase: "connected" },
+      serverConfig: {
+        providers: [claude],
+        usageLimitSources: [
+          {
+            id: UsageLimitSourceId.make("live-pool"),
+            kind: "pool",
+            label: "Live Pool",
+            checkedAt: CHECKED_AT,
+            accounts: [],
+          },
+        ],
+      },
+      refusedRouteIds: [],
+    } as unknown as EnvironmentPresentationWithProviders;
+
+    const offlineHistoryAtom = quotaForecastHistoryAtom({
+      environmentId: offlineEnvId,
+      input: SEVEN_DAY_QUERY_INPUT,
+    });
+    const connectedHistoryAtom = quotaForecastHistoryAtom({
+      environmentId: connectedEnvId,
+      input: SEVEN_DAY_QUERY_INPUT,
+    });
+
+    using stack = new DisposableStack();
+    const registry = stack.adopt(
+      AtomRegistry.make({
+        initialValues: [
+          Atom.initialValue(
+            environmentPresentations.presentationsWithProvidersAtom,
+            new Map<EnvironmentId, EnvironmentPresentationWithProviders>([
+              [offlineEnvId, offlinePresentation],
+              [connectedEnvId, connectedPresentation],
+            ]),
+          ),
+          Atom.initialValue(
+            offlineHistoryAtom,
+            AsyncResult.failure(Cause.fail(new Error("Offline environment"))),
+          ),
+          Atom.initialValue(connectedHistoryAtom, AsyncResult.success(multiProviderHistory)),
+        ],
+      }),
+      (value) => value.dispose(),
+    );
+    registry.mount(environmentPresentations.presentationsWithProvidersAtom);
+    registry.mount(offlineHistoryAtom);
+    registry.mount(connectedHistoryAtom);
+
+    await using screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <QuotaForecastTab now={FORECAST_NOW_MS} refreshRef={null} />
+      </RegistryContext.Provider>,
+      { router: false }, // QuotaForecastTab renders standalone without router context.
+    );
+
+    await expect.element(screen.getByText("10.0%/h")).toBeVisible();
+    await expect.element(screen.getByText("Measured from history")).toBeVisible();
+    expect(screen.container.textContent).not.toContain("Offline environment");
+    window.localStorage.clear();
   });
 });

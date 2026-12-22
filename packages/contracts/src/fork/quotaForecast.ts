@@ -59,7 +59,7 @@ const GetQuotaForecastHistoryInput = Schema.Struct({
 });
 export type GetQuotaForecastHistoryInput = typeof GetQuotaForecastHistoryInput.Type;
 
-const GetQuotaForecastHistoryResult = Schema.Struct({
+export const GetQuotaForecastHistoryResult = Schema.Struct({
   now: Schema.Number,
   sources: Schema.Array(QuotaForecastHistorySource),
 });

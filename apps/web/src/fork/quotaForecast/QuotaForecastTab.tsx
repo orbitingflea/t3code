@@ -1,10 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { collectLimitAccounts } from "@t3tools/shared/usageLimits";
 import { ArrowRightLeftIcon } from "lucide-react";
 import { useEffect, useImperativeHandle, useState, type Ref } from "react";
 
 import { ProviderInstanceIcon } from "../../components/chat/ProviderInstanceIcon";
 import { Button } from "../../components/ui/button";
+import { Skeleton } from "../../components/ui/skeleton";
 import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
@@ -33,6 +35,33 @@ import { useQuotaForecastHistory } from "./quotaForecastState";
 
 export const FORECAST_TAB = { value: "forecast", label: "Forecast" } as const;
 
+function poolEnvironmentPriority(presentation: {
+  readonly connection: { readonly phase: string };
+  readonly serverConfig: {
+    readonly usageLimitSources?: ReadonlyArray<{ readonly kind: string }> | undefined;
+    readonly settings?:
+      | {
+          readonly usageLimitSources?:
+            | Readonly<Record<string, { readonly enabled: boolean; readonly kind: string }>>
+            | undefined;
+        }
+      | undefined;
+  } | null;
+}): number {
+  const { serverConfig } = presentation;
+  if (serverConfig === null) return 0;
+  const hasLivePool =
+    serverConfig.usageLimitSources?.some((source) => source.kind === "pool") ?? false;
+  const hasConfiguredPool =
+    hasLivePool ||
+    Object.values(serverConfig.settings?.usageLimitSources ?? {}).some(
+      (source) => source.enabled && source.kind === "pool",
+    );
+  if (!hasConfiguredPool) return 0;
+  if (presentation.connection.phase !== "connected") return 1;
+  return hasLivePool ? 3 : 2;
+}
+
 export function QuotaForecastTab({
   now: refreshedAt,
   refreshRef,
@@ -60,26 +89,22 @@ export function QuotaForecastTab({
   const windowDurationMs = weekly ? SEVEN_DAY_DURATION_MS : FIVE_HOUR_DURATION_MS;
   const windowHorizons = HORIZON_OPTIONS.filter((item) => item.windowKind === windowKind);
 
-  // Pick the first connected environment that has a pool source, else the first connected environment.
-  let queryEnvId = null;
+  let queryEnvId: EnvironmentId | null = null;
+  let queryEnvPriority = 0;
   for (const [envId, presentation] of presentations) {
-    if (presentation.serverConfig === null) continue;
-    if (queryEnvId === null) queryEnvId = envId;
-    if (presentation.serverConfig.usageLimitSources?.some((s) => s.kind === "pool")) {
+    const priority = poolEnvironmentPriority(presentation);
+    if (priority > queryEnvPriority) {
       queryEnvId = envId;
-      break;
+      queryEnvPriority = priority;
+      if (priority === 3) break;
     }
   }
+  const hasPoolSources = queryEnvId !== null;
 
-  // Round query window to whole minutes so the RPC query key stays stable between renders.
-  const roundedNowSec = Math.floor(nowMs / 60_000) * 60;
-  const lookbackSec = Math.round(activeHorizon.lookbackMs / 1000);
+  const lookbackSeconds = Math.round(activeHorizon.lookbackMs / 1000);
   const historyState = useQuotaForecastHistory(queryEnvId, {
-    since: roundedNowSec - lookbackSec,
-    until: roundedNowSec + 60,
-    provider,
+    lookbackSeconds,
     stepSeconds: activeHorizon.stepSeconds,
-    limit: 2_000,
   });
 
   useImperativeHandle(refreshRef, () => () => {
@@ -134,9 +159,8 @@ export function QuotaForecastTab({
     .map((source) => `${source.label}: ${source.error}`);
   const showPlans = series.accounts.some((acct) => acct.plan !== series.accounts[0]?.plan);
   const hasHistory = series.historyPoints.length > 0;
-  const hasPoolSources = [...presentations.values()].some((p) =>
-    p.serverConfig?.usageLimitSources?.some((s) => s.kind === "pool"),
-  );
+  const waitingForHistory =
+    hasPoolSources && historyState.data === null && historyState.error === null;
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -238,61 +262,114 @@ export function QuotaForecastTab({
 
             <div className="flex min-w-0 flex-col gap-0.5">
               <span className="text-xs text-muted-foreground">Drain rate</span>
-              <span className="text-2xl font-semibold text-foreground tabular-nums">
-                {series.drainRatePctPerHour >= 0.05
-                  ? `${series.drainRatePctPerHour.toFixed(1)}%/h`
-                  : "Idle"}
-              </span>
-              <span className="text-xs text-muted-foreground">
-                {hasHistory ? "Measured from history" : "Awaiting history"}
-              </span>
+              {waitingForHistory ? (
+                <>
+                  <span className="flex h-8 items-center">
+                    <Skeleton className="h-6 w-20" />
+                  </span>
+                  <span className="flex h-4 items-center">
+                    <Skeleton className="h-3 w-28" />
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="text-2xl font-semibold text-foreground tabular-nums">
+                    {series.drainRatePctPerHour >= 0.05
+                      ? `${series.drainRatePctPerHour.toFixed(1)}%/h`
+                      : "Idle"}
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    {hasHistory ? "Measured from history" : "Awaiting history"}
+                  </span>
+                </>
+              )}
             </div>
 
             <div className="flex min-w-0 flex-col gap-0.5">
               <span className="text-xs text-muted-foreground">First empty</span>
-              <span
-                className={cn(
-                  "text-2xl font-semibold tabular-nums",
-                  series.firstDepletionAtMs !== null ? "text-destructive" : "text-foreground",
-                )}
-              >
-                {series.firstDepletionAtMs === null
-                  ? "None"
-                  : series.firstDepletionAtMs <= nowMs
-                    ? "Now"
-                    : formatRelativeDuration(series.firstDepletionAtMs - nowMs)}
-              </span>
-              <span className="text-xs text-muted-foreground">
-                {series.firstDepletionAtMs !== null
-                  ? "At current drain rate"
-                  : `Within ${activeHorizon.label}`}
-              </span>
+              {waitingForHistory ? (
+                <>
+                  <span className="flex h-8 items-center">
+                    <Skeleton className="h-6 w-16" />
+                  </span>
+                  <span className="flex h-4 items-center">
+                    <Skeleton className="h-3 w-24" />
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span
+                    className={cn(
+                      "text-2xl font-semibold tabular-nums",
+                      series.firstDepletionAtMs !== null ? "text-destructive" : "text-foreground",
+                    )}
+                  >
+                    {series.firstDepletionAtMs === null
+                      ? "None"
+                      : series.firstDepletionAtMs <= nowMs
+                        ? "Now"
+                        : formatRelativeDuration(series.firstDepletionAtMs - nowMs)}
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    {series.firstDepletionAtMs !== null
+                      ? "At current drain rate"
+                      : `Within ${activeHorizon.label}`}
+                  </span>
+                </>
+              )}
             </div>
 
             <div className="flex min-w-0 flex-col gap-0.5">
               <span className="text-xs text-muted-foreground">Next refill</span>
-              <span className="text-2xl font-semibold text-foreground tabular-nums">
-                {series.nextRefill ? `+${Math.round(series.nextRefill.gainPct)}%` : "Full"}
-              </span>
-              <span className="truncate text-xs text-muted-foreground tabular-nums">
-                {series.nextRefill
-                  ? `In ${formatRelativeDuration(series.nextRefill.atMs - nowMs)}`
-                  : "No pending reset"}
-              </span>
+              {waitingForHistory ? (
+                <>
+                  <span className="flex h-8 items-center">
+                    <Skeleton className="h-6 w-16" />
+                  </span>
+                  <span className="flex h-4 items-center">
+                    <Skeleton className="h-3 w-24" />
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="text-2xl font-semibold text-foreground tabular-nums">
+                    {series.nextRefill ? `+${Math.round(series.nextRefill.gainPct)}%` : "Full"}
+                  </span>
+                  <span className="truncate text-xs text-muted-foreground tabular-nums">
+                    {series.nextRefill
+                      ? `In ${formatRelativeDuration(series.nextRefill.atMs - nowMs)}`
+                      : "No pending reset"}
+                  </span>
+                </>
+              )}
             </div>
           </div>
 
-          <QuotaForecastChart
-            series={series}
-            color={providerMeta.color}
-            providerLabel={providerMeta.label}
-          />
+          {waitingForHistory ? (
+            <div
+              role="status"
+              aria-label={`Loading ${providerMeta.label} quota forecast`}
+              className="flex min-w-0 flex-col gap-2"
+            >
+              <Skeleton shape="card" className="h-56 w-full sm:h-[264px]" />
+              <div className="flex items-center gap-4 ps-10">
+                <Skeleton className="h-4 w-16" />
+                <Skeleton className="h-4 w-16" />
+              </div>
+            </div>
+          ) : (
+            <QuotaForecastChart
+              series={series}
+              color={providerMeta.color}
+              providerLabel={providerMeta.label}
+            />
+          )}
 
           {historyState.error ? (
             <p className="text-xs text-warning-foreground">{historyState.error}</p>
           ) : sourceErrors.length > 0 ? (
             <p className="text-xs text-warning-foreground">{sourceErrors.join(" · ")}</p>
-          ) : !hasHistory && !historyState.loading ? (
+          ) : !hasHistory && !waitingForHistory ? (
             <p className="text-xs text-muted-foreground">
               {hasPoolSources
                 ? "No recorded history snapshots in this window yet. Showing live projection."
