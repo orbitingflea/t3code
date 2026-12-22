@@ -214,7 +214,7 @@ export interface ComposerPromptEditorHandle {
   focusAtEnd: () => void;
   pasteAtCodeBlockEnd: (text: string) => boolean;
   readSelectionRange: () => { start: number; end: number };
-  captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
+  captureAttachmentInsertion: (markdownOffset?: number) => ComposerAttachmentInsertion | undefined;
   waitForComposition: (signal: AbortSignal) => Promise<void> | undefined;
   requestSelectionRange: (value: string, range: { start: number; end: number }) => void;
   requestCitationComment: (request: ComposerCitationCommentRequest) => void;
@@ -276,6 +276,8 @@ export interface ComposerPromptEditorProps {
   onCitationDraftSave?: (replacedValue: string, savedValue: string, draftKey: string) => void;
   /** Stored draft accessors so citation-comment dictation survives switching threads. */
   citationVoiceDraft?: ComposerCitationVoiceDraft | undefined;
+  /** Keeps recordings beside their citation. Absent where the draft takes no inline attachments. */
+  citationRecordings?: ComposerCitationRecordings | undefined;
   onPaste: (
     event: React.ClipboardEvent<HTMLElement>,
     readClipboard: (plainTextOnly: boolean) => PastedComposerClipboard,
@@ -299,6 +301,18 @@ type ComposerCitationVoiceDraft = {
   readonly open: () => void;
 };
 
+export type ComposerCitationRecordings = {
+  readonly accepted: boolean;
+  readonly attach: CitationRecordingAttach;
+  /** Attaches to the stored prompt while the composer shows another draft. */
+  readonly attachStored: CitationRecordingAttach;
+};
+
+type CitationRecordingAttach = (
+  wav: Uint8Array<ArrayBuffer>,
+  occurrence: AssistantCitationOccurrence,
+) => Promise<void>;
+
 type CitationInsertedSpaces = { before: boolean; after: boolean };
 
 type OpenCitationComment = {
@@ -311,6 +325,7 @@ type OpenCitationComment = {
 const ComposerCitationCommentContext = createContext<{
   draftKey: string;
   citationVoiceDraft?: ComposerCitationVoiceDraft | undefined;
+  citationRecordings?: ComposerCitationRecordings | undefined;
   openComment: OpenCitationComment | null;
   onOpenChange: (
     citeKey: string,
@@ -318,12 +333,14 @@ const ComposerCitationCommentContext = createContext<{
     voiceIdentity?: AssistantCitationOccurrence | undefined,
   ) => void;
   onDraftChange: (citeKey: string, comment: string) => void;
+  onRecordingAttached: (citeKey: string) => void;
   onSubmitAndSend: () => boolean;
 }>({
   draftKey: "",
   openComment: null,
   onOpenChange: () => {},
   onDraftChange: () => {},
+  onRecordingAttached: () => {},
   onSubmitAndSend: () => false,
 });
 
@@ -639,6 +656,7 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
   const commentTarget =
     commentContext.openComment?.key === citeKey ? commentContext.openComment : null;
   const citationVoiceDraft = commentContext.citationVoiceDraft;
+  const recordings = commentContext.citationRecordings;
   const voiceIdentity = commentTarget?.voiceIdentity;
   const speechTarget: AssistantCitationSpeechTarget | undefined =
     voiceIdentity && citationVoiceDraft
@@ -676,8 +694,20 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
                 citationVoiceDraft.commitPrompt(nextPrompt);
               }
             },
+            attachStoredAudio: recordings
+              ? (wav) => recordings.attachStored(wav, voiceIdentity)
+              : undefined,
             open: citationVoiceDraft.open,
           },
+          rawAudio: recordings
+            ? {
+                acceptsAudio: recordings.accepted,
+                attachAudio: async (wav) => {
+                  await recordings.attach(wav, voiceIdentity);
+                  commentContext.onRecordingAttached(citeKey);
+                },
+              }
+            : undefined,
         }
       : undefined;
 
@@ -733,12 +763,14 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
       return;
     }
     // Cite ends the text with a space after the chip; typing before it glues the words to the citation.
-    // Mid-text, skipping the space would glue them to the next word instead.
+    // Mid-text, skipping the space would glue them to the next word instead. A caret before the
+    // citation's recordings would let the next citation come between them.
     const end = pos + current.nodeSize;
     const { doc } = editor.state;
-    const trailingSpace =
-      doc.textBetween(end, end + 1) === " " && doc.resolve(end).end() === end + 1;
-    const caret = trailingSpace ? end + 1 : end;
+    const rest = doc.textBetween(end, doc.resolve(end).end(), null, (leaf) =>
+      leaf.type.name === "composer-context-reference" ? "\ufffd" : "\ufffc",
+    );
+    const caret = end + (/^(?: *\ufffd)*(?: +$)?/.exec(rest)?.[0].length ?? 0);
     // The send's controlled rewrite may still be pending; emitting this caret move would restore the old prompt.
     editor.chain().setMeta(SILENT_SELECTION_META, sent).focus(caret).run();
   };
@@ -1411,6 +1443,7 @@ function ComposerPromptEditorTiptapInner(
     onCitationSubmitAndSend,
     onCitationDraftSave,
     citationVoiceDraft,
+    citationRecordings,
     onPaste,
     editorRef,
     restoreFocusRef,
@@ -1475,6 +1508,7 @@ function ComposerPromptEditorTiptapInner(
   const citationCommentActions = {
     draftKey,
     citationVoiceDraft,
+    citationRecordings,
     openComment: openCitation,
     onOpenChange: (
       nodeKey: string,
@@ -1493,6 +1527,13 @@ function ComposerPromptEditorTiptapInner(
     onDraftChange: (nodeKey: string, comment: string) => {
       citationDraftRef.current = { key: nodeKey, comment };
     },
+    // Cancel then only closes the comment: removing the citation would strand its recording.
+    onRecordingAttached: (nodeKey: string) =>
+      setOpenCitation((current) => {
+        if (current?.key !== nodeKey) return current;
+        const { removeOnCancel: _, ...kept } = current;
+        return kept;
+      }),
     onSubmitAndSend: onCitationSubmitAndSend ?? (() => false),
   };
 
@@ -2630,9 +2671,13 @@ function ComposerPromptEditorTiptapInner(
         readSnapshot();
         return selectionRangeRef.current;
       },
-      captureAttachmentInsertion: () =>
+      captureAttachmentInsertion: (markdownOffset) =>
         editor
-          ? captureComposerAttachmentInsertion(editor, () => appliedDraftKeyRef.current)
+          ? captureComposerAttachmentInsertion(
+              editor,
+              () => appliedDraftKeyRef.current,
+              markdownOffset,
+            )
           : undefined,
       waitForComposition: (signal) => {
         if (!editor || editor.isDestroyed || !editor.view.composing || signal.aborted) return;

@@ -5,6 +5,11 @@ import {
   serializeAssistantCitation,
   withAssistantCitationComment,
 } from "@t3tools/shared/assistantCitations";
+import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
+
+import type { ComposerFileAttachment } from "~/composerDraftStore";
+import { fileContextReference } from "~/lib/composerContextRecords";
 
 type AssistantCitationCommentDismissal =
   | { kind: "commit"; comment: string }
@@ -94,4 +99,27 @@ export function writeStoredAssistantCitationComment(
   }
   if (next.comment === match.citation.comment) return prompt;
   return `${prompt.slice(0, match.start)}${serializeAssistantCitation(next)}${prompt.slice(match.end)}`;
+}
+
+/** The offset after `occurrence` and the recordings already beside it, or null once it is gone. */
+export function assistantCitationRecordingOffset(
+  prompt: string,
+  occurrence: AssistantCitationOccurrence,
+  files: ReadonlyArray<ComposerFileAttachment>,
+): number | null {
+  const match = locateAssistantCitationOccurrence(prompt, occurrence);
+  if (!match) return null;
+  const recordingIds = new Set(
+    files
+      .filter((file) => voiceMessageDuration(file) !== null)
+      .map((file) => fileContextReference(file).contextId),
+  );
+  let end = match.end;
+  for (const reference of collectComposerContextReferences(prompt)) {
+    if (reference.start < end) continue;
+    if (!recordingIds.has(reference.contextId)) break;
+    if (!/^ *$/.test(prompt.slice(end, reference.start))) break;
+    end = reference.end;
+  }
+  return end;
 }

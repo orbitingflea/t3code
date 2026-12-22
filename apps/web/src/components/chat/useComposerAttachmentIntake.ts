@@ -110,7 +110,7 @@ export function useComposerAttachmentIntake(input: {
   /** Added ids get inline chips; committed ids also count files that replaced reattach markers. */
   readonly addComposerFilesToDraft: (
     files: ComposerFileAttachment[],
-    options?: { readonly allowDuplicates?: boolean },
+    options?: { readonly allowDuplicates?: boolean; readonly appendReference?: boolean },
   ) => {
     readonly addedIds: ReadonlyArray<string>;
     readonly committedIds: ReadonlyArray<string>;
@@ -178,6 +178,8 @@ export function useComposerAttachmentIntake(input: {
     options?: {
       readonly source?: ChatFileAttachment["source"];
       readonly selection?: { start: number; end: number };
+      /** Where the references go instead of the caret. The caller disposes it. */
+      readonly insertion?: ComposerAttachmentInsertion | undefined;
       readonly skipImageInlineChip?: boolean;
       readonly focus?: boolean;
     },
@@ -331,7 +333,11 @@ export function useComposerAttachmentIntake(input: {
       selection: { start: number; end: number } | undefined,
       addOptions?: { readonly allowDuplicates?: boolean },
     ) => {
-      const { addedIds, committedIds } = addComposerFilesToDraft(files, addOptions);
+      // A chip appended here would render during the insertion below and rewrite the whole editor.
+      const { addedIds, committedIds } = addComposerFilesToDraft(files, {
+        ...addOptions,
+        appendReference: false,
+      });
       const storedIds = new Set(addedIds);
       const storedFiles = files.filter((file) => storedIds.has(file.id));
       stagedCount += committedIds.length;
@@ -340,7 +346,7 @@ export function useComposerAttachmentIntake(input: {
           insertAttachmentReferences(
             storedFiles.map(fileContextReference),
             selection,
-            undefined,
+            options?.insertion,
             options?.focus,
           ) || insertedAny;
       }
@@ -482,7 +488,7 @@ export function useComposerAttachmentIntake(input: {
     // and drop it if a fallback insert mutates promptRef before the editor flushes.
     let pendingInsertion =
       imageAttachmentsGetChips && !insertedAny
-        ? composerEditorRef.current?.captureAttachmentInsertion()
+        ? (options?.insertion ?? composerEditorRef.current?.captureAttachmentInsertion())
         : undefined;
     await keepDistinctFiles(applyLocalPathFallbacks());
     if (insertedAny) {

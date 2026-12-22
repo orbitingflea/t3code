@@ -18,10 +18,19 @@ import { markAsClipboardEdit } from "./undoGrouping.ts";
 const INSERTION_ORDER_META = "composerAttachmentInsertionOrder";
 let nextInsertionOrder = 0;
 
-export function captureComposerAttachmentInsertion(editor: Editor, readDraftKey: () => string) {
+/** Holds the selection, or the caret position at `markdownOffset`, until the attachment is ready. */
+export function captureComposerAttachmentInsertion(
+  editor: Editor,
+  readDraftKey: () => string,
+  markdownOffset?: number,
+) {
   const order = nextInsertionOrder++;
   const draftKey = readDraftKey();
   let { from, to } = editor.state.selection;
+  if (markdownOffset !== undefined) {
+    const map = serializeEditorDoc(editor.state.doc);
+    from = to = flatToPm(map, markdownToFlat(map, markdownOffset));
+  }
   let lost = false;
   let doc = editor.state.doc;
   // Switching threads swaps the draft without a transaction, so positions follow only this

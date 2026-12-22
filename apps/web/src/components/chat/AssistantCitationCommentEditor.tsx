@@ -16,6 +16,7 @@ import { isMacPlatform } from "~/lib/utils";
 import type { VoiceInputPersistentDraft } from "~/speech/useEnvironmentSpeechInput";
 import {
   TextFieldDictationCover,
+  type TextFieldRawAudio,
   TextFieldSpeechControls,
   useTextFieldSpeech,
 } from "~/speech/useTextFieldSpeech";
@@ -41,6 +42,7 @@ export type AssistantCitationSpeechTarget = {
   readonly ownerKey: string;
   readonly label?: string | null | undefined;
   readonly persistentDraft?: VoiceInputPersistentDraft | undefined;
+  readonly rawAudio?: TextFieldRawAudio | undefined;
 };
 
 export function AssistantCitationCommentEditor({
@@ -99,6 +101,7 @@ export function AssistantCitationCommentEditor({
       ]),
     label: speechTarget?.label,
     persistentDraft: speechTarget?.persistentDraft,
+    rawAudio: speechTarget?.rawAudio,
     text: comment,
     textareaRef,
     onTextChange: updateComment,
