@@ -3,10 +3,12 @@ import { msg } from "gt-react-native";
 
 import {
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   type CloudSpeechModelId,
   type CloudSpeechProvider,
   type EnvironmentId,
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+  type ServerModelDictationContext,
   type VoiceTranscriptionDestination,
 } from "@t3tools/contracts";
 import {
@@ -15,6 +17,7 @@ import {
   getCloudSpeechModels,
   requireCloudSpeechKey,
   transcribeCloudPcm,
+  transcribeServerModelPcm,
   getEnvironmentSpeechStatus,
   prewarmEnvironmentSpeech,
   transcribeEnvironmentPcm,
@@ -22,6 +25,10 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 import { FetchHttpClient, type HttpClient } from "effect/http";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import {
+  resolveServerModelDictationStatus,
+  scopeServerModelDictationContext,
+} from "@t3tools/shared/fork/voiceTranscription";
 import { voiceM4aMode, effectiveSpeechLanguage } from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -32,6 +39,7 @@ import { fetch as expoFetch } from "expo/fetch";
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPresentations } from "../../state/presentation";
+import { serverEnvironment } from "../../state/server";
 import { environmentSession, sessionHasScope } from "../../state/session";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { uuidv4 } from "../../lib/uuid";
@@ -62,7 +70,7 @@ function cloudVoiceDestination(
 
 export function chooseVoiceDestination(
   environmentId: EnvironmentId | null,
-  provider?: CloudSpeechProvider,
+  mode?: CloudSpeechProvider | "server-model",
   model?: CloudSpeechModelId,
 ) {
   choiceRevision++;
@@ -71,9 +79,11 @@ export function chooseVoiceDestination(
   const destination: VoiceTranscriptionDestination | null =
     environmentId === null
       ? null
-      : provider
-        ? cloudVoiceDestination(environmentId, provider, model)
-        : { kind: "environment", environmentId };
+      : mode === "server-model"
+        ? { kind: "server-model", environmentId }
+        : mode
+          ? cloudVoiceDestination(environmentId, mode, model)
+          : { kind: "environment", environmentId };
   const grant: VoiceGrant | null = destination && { id: uuidv4(), destination };
   writeVoiceGrant(grant);
   appAtomRegistry.set(choice, grant);
@@ -104,18 +114,20 @@ export function decodeRecording(uri: string) {
   return native.decodeRecording(uri);
 }
 
-const voiceConnections = (capability: "voiceTranscription" | "cloudVoiceTranscription") =>
+const voiceConnections = (
+  capability: "voiceTranscription" | "cloudVoiceTranscription" | "serverModelVoiceTranscription",
+) =>
   Atom.family((id: EnvironmentId) =>
     Atom.make((get) => {
       const environment = get(environmentPresentations.presentationAtom(id));
+      const sessionState = get(environmentSession.sessionStateAtom(id));
       if (
         !hasEnvironmentVoiceCapture ||
         environment?.connection.phase !== "connected" ||
         !environment.serverConfig?.environment.capabilities[capability] ||
-        !sessionHasScope(
-          get(environmentSession.sessionStateAtom(id)),
-          AuthOrchestrationOperateScope,
-        )
+        !sessionHasScope(sessionState, AuthOrchestrationOperateScope) ||
+        (capability === "serverModelVoiceTranscription" &&
+          !sessionHasScope(sessionState, AuthOrchestrationReadScope))
       )
         return null;
       return Option.getOrNull(get(environmentSession.preparedConnectionValueAtom(id)));
@@ -123,6 +135,7 @@ const voiceConnections = (capability: "voiceTranscription" | "cloudVoiceTranscri
   );
 export const voiceConnectionAtom = voiceConnections("voiceTranscription");
 export const cloudVoiceConnectionAtom = voiceConnections("cloudVoiceTranscription");
+export const serverModelVoiceConnectionAtom = voiceConnections("serverModelVoiceTranscription");
 
 // React Native's XMLHttpRequest fetch follows redirects. Expo's native transport honors redirect: "error".
 export function runSpeech<A, E>(
@@ -171,14 +184,29 @@ function environmentTranscriber(
   prepared: PreparedConnection,
   canSend: () => boolean,
   cloud?: CloudDestination,
+  serverModel?: {
+    readonly context?: ServerModelDictationContext | undefined;
+    readonly checkReady: () => string | null;
+  },
 ) {
   const provider = cloud?.provider;
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
   const mode = voiceM4aMode(prepared.descriptor?.capabilities);
-  const useM4a = mode === "decode" || (mode === "passthrough" && provider !== undefined);
+  const useM4a =
+    mode === "decode" ||
+    (mode === "passthrough" && (provider !== undefined || serverModel !== undefined));
   return createEnvironmentTranscriber({
     canSend,
+    checkReady: serverModel
+      ? () => {
+          const unavailableReason = serverModel.checkReady();
+          if (unavailableReason) {
+            throw new VoiceTranscriptionError({ code: "unavailable", message: unavailableReason });
+          }
+        }
+      : undefined,
     prepare: async (signal) => {
+      if (serverModel) return "auto";
       if (provider) {
         await runSpeech(requireCloudSpeechKey(prepared, provider), signal, canSend);
         return "auto";
@@ -210,21 +238,29 @@ function environmentTranscriber(
     upload: async (pcm, signal) =>
       (
         await runSpeech(
-          provider
-            ? transcribeCloudPcm(
+          serverModel
+            ? transcribeServerModelPcm(
                 prepared,
-                provider,
                 pcm,
                 DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
                 canSend,
-                model,
+                serverModel.context,
               )
-            : transcribeEnvironmentPcm(
-                prepared,
-                pcm,
-                DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-                canSend,
-              ),
+            : provider
+              ? transcribeCloudPcm(
+                  prepared,
+                  provider,
+                  pcm,
+                  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+                  canSend,
+                  model,
+                )
+              : transcribeEnvironmentPcm(
+                  prepared,
+                  pcm,
+                  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+                  canSend,
+                ),
           signal,
           canSend,
         )
@@ -274,19 +310,54 @@ export const voiceSpeechBenchmarksAtom = Atom.family((id: EnvironmentId) =>
 export const voiceRouteAtom = Atom.make((get) => {
   const grant = get(voiceGrantAtom);
   if (!grant) return null;
+  const serverModel = grant.destination.kind === "server-model";
   const cloud = grant.destination.kind === "cloud" ? grant.destination : undefined;
-  const connectionAtom = (cloud ? cloudVoiceConnectionAtom : voiceConnectionAtom)(
-    grant.destination.environmentId,
-  );
+  const connectionAtom = (
+    serverModel
+      ? serverModelVoiceConnectionAtom
+      : cloud
+        ? cloudVoiceConnectionAtom
+        : voiceConnectionAtom
+  )(grant.destination.environmentId);
   const connection = get(connectionAtom);
   const registry = get.registry;
+  const canSend = () =>
+    registry.get(voiceGrantAtom) === grant && registry.get(connectionAtom) === connection;
+  const checkReady = (context?: ServerModelDictationContext) => {
+    const config = registry.get(
+      environmentPresentations.presentationAtom(grant.destination.environmentId),
+    )?.serverConfig;
+    if (!config) return null;
+    const providers = registry.get(
+      serverEnvironment.providersValueAtom(grant.destination.environmentId),
+    );
+    const status = resolveServerModelDictationStatus(
+      config.settings,
+      providers,
+      context?.projectId ?? null,
+    );
+    return status.available ? null : status.reason;
+  };
   return {
     transcriber:
       connection &&
-      environmentTranscriber(
-        connection,
-        () => registry.get(voiceGrantAtom) === grant && registry.get(connectionAtom) === connection,
-        cloud,
-      ),
+      ((draft?: {
+        readonly environmentId: EnvironmentId;
+        readonly context: ServerModelDictationContext;
+      }) => {
+        const scoped = draft
+          ? scopeServerModelDictationContext({
+              destinationEnvironmentId: grant.destination.environmentId,
+              draftEnvironmentId: draft.environmentId,
+              context: draft.context,
+            })
+          : undefined;
+        return environmentTranscriber(
+          connection,
+          canSend,
+          cloud,
+          serverModel ? { context: scoped, checkReady: () => checkReady(scoped) } : undefined,
+        );
+      }),
   };
 });

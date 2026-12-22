@@ -96,6 +96,7 @@ const dictationEnabledAtom = Atom.make((get) => {
     return false;
   const destination = get(voiceGrantAtom)?.destination;
   if (!destination) return true;
+  if (destination.kind === "server-model") return true;
   if (destination.kind === "cloud") {
     const keysAtom = cloudVoiceKeysAtom(destination.environmentId);
     const keys = get(keysAtom);
@@ -175,7 +176,7 @@ export const voiceInputAtom = Atom.make((get) => {
       rawAudio ? registry.get(rawAudioChoiceAtom) === true : registry.get(voiceInputAvailableAtom),
     getTranscriber: () => {
       const route = registry.get(voiceRouteAtom);
-      if (route) return route.transcriber;
+      if (route) return route.transcriber?.(session.dictationContext) ?? null;
       const transcriber = registry.get(localVoiceTranscriberAtom);
       return transcriber === "checking" ? null : transcriber;
     },

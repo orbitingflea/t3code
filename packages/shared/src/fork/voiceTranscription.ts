@@ -697,41 +697,92 @@ type ServerModelDictationStatus =
       readonly configuredModel?: string | undefined;
     };
 
+const NON_AUDIO_GEMINI_PATTERNS = [/(?:^|-)carbon(?:$|-)/, /(?:^|-)orchestrator(?:$|-)/];
+
+/** Only Gemini models outside Carbon and Orchestrator accept inline audio on Antigravity. */
+export function antigravityModelSupportsAudioInput(slug: string): boolean {
+  const normalized = slug.trim().toLowerCase();
+  return (
+    normalized.startsWith("gemini-") &&
+    !NON_AUDIO_GEMINI_PATTERNS.some((pattern) => pattern.test(normalized))
+  );
+}
+
+/** Whether `provider` can transcribe audio with `model`, including before its model catalog loads. */
+export function isVoiceTranscriptionModelAvailable(
+  provider: ServerProvider,
+  model: string,
+): boolean {
+  if (provider.models.length === 0) return antigravityModelSupportsAudioInput(model);
+  return provider.models.some(
+    (candidate) =>
+      candidate.supportsAudioInput === true &&
+      (candidate.slug === model || candidate.aliases?.includes(model) === true),
+  );
+}
+
 export function resolveServerModelDictationStatus(
   settings: Pick<ServerSettings, "voiceTranscriptionModelSelection" | "projectSettingsOverrides">,
   providers: ReadonlyArray<ServerProvider> | null | undefined,
   projectId?: ProjectId | null,
 ): ServerModelDictationStatus {
-  const { voiceProviders, selection, savedAvailable } = resolveVoiceTranscriptionPickerState(
-    settings,
-    providers,
-    projectId,
+  const scope = { settings, projectId: projectId ?? null };
+  const enabledProviders = (providers ?? []).filter((provider) =>
+    isProviderEnabledForVoiceTranscription(provider, scope),
   );
   const saved = settings.voiceTranscriptionModelSelection;
-  if (saved !== null && !savedAvailable) {
+  if (saved !== null) {
+    const provider = enabledProviders.find(
+      (candidate) =>
+        candidate.instanceId === saved.instanceId &&
+        isVoiceTranscriptionModelAvailable(candidate, saved.model),
+    );
+    if (provider === undefined) {
+      return {
+        available: false,
+        reason:
+          "The configured voice transcription model is unavailable or does not support audio input.",
+        configuredModel: saved.model,
+      };
+    }
+    const modelName =
+      provider.models.find(
+        (candidate) =>
+          candidate.slug === saved.model || candidate.aliases?.includes(saved.model) === true,
+      )?.name ?? saved.model;
     return {
-      available: false,
-      reason:
-        "The configured voice transcription model is unavailable or does not support audio input.",
-      configuredModel: saved.model,
+      available: true,
+      modelLabel: modelName,
+      selection: saved,
+      isDefault: false,
     };
   }
-  if (selection === null) {
+  const provider = enabledProviders.find(
+    (candidate) =>
+      candidate.models.length === 0 ||
+      candidate.models.some((model) => model.supportsAudioInput === true),
+  );
+  if (provider === undefined) {
     return {
       available: false,
       reason: "No ready Antigravity provider instance is available for voice transcription.",
     };
   }
-  const modelName =
-    voiceProviders
-      .find((provider) => provider.instanceId === selection.instanceId)
-      ?.models.find(
-        (model) => model.slug === selection.model || model.aliases?.includes(selection.model),
-      )?.name ?? selection.model;
+  const audioModels = provider.models.filter((model) => model.supportsAudioInput === true);
+  const defaultModel =
+    audioModels.find(
+      (model) =>
+        model.slug === DEFAULT_VOICE_TRANSCRIPTION_MODEL ||
+        model.aliases?.includes(DEFAULT_VOICE_TRANSCRIPTION_MODEL) === true,
+    ) ?? audioModels[0];
+  const modelSlug = defaultModel?.slug ?? DEFAULT_VOICE_TRANSCRIPTION_MODEL;
   return {
     available: true,
-    modelLabel: saved === null ? `Default (${modelName})` : modelName,
-    selection,
-    isDefault: saved === null,
+    modelLabel: `Default (${defaultModel?.name ?? modelSlug})`,
+    selection: {
+      instanceId: provider.instanceId,
+      model: modelSlug,
+    },
+    isDefault: true,
   };
 }

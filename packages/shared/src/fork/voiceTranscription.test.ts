@@ -547,5 +547,31 @@ describe("voiceTranscription shared helpers", () => {
         providers,
       ),
     ).toMatchObject({ available: false, configuredModel: "missing" });
+
+    const emptyCatalogProviders: ReadonlyArray<ServerProvider> = [{ ...providers[0]!, models: [] }];
+    expect(
+      resolveServerModelDictationStatus(
+        { voiceTranscriptionModelSelection: null, projectSettingsOverrides: {} },
+        emptyCatalogProviders,
+      ),
+    ).toMatchObject({ available: true, modelLabel: "Default (gemini-helium)" });
+    expect(
+      resolveServerModelDictationStatus(
+        {
+          voiceTranscriptionModelSelection: { instanceId: agy, model: "gemini-helium" },
+          projectSettingsOverrides: {},
+        },
+        emptyCatalogProviders,
+      ),
+    ).toMatchObject({ available: true, modelLabel: "gemini-helium" });
+    expect(
+      resolveServerModelDictationStatus(
+        {
+          voiceTranscriptionModelSelection: { instanceId: agy, model: "gemini-carbon" },
+          projectSettingsOverrides: {},
+        },
+        emptyCatalogProviders,
+      ),
+    ).toMatchObject({ available: false, configuredModel: "gemini-carbon" });
   });
 });
