@@ -121,6 +121,7 @@ export function useComposerContextImport(input: {
   };
   readonly removedQueuedAttachments?: ReadonlyArray<QueuedAttachmentContextBinding> | undefined;
   readonly onRestoreQueuedAttachment?: ((attachment: ChatAttachment) => void) | undefined;
+  readonly queuedAttachmentCount?: number | undefined;
 }) {
   const m = useStableCallback(useMessages());
   const {
@@ -139,6 +140,7 @@ export function useComposerContextImport(input: {
     addComposerFilesToDraft,
     removedQueuedAttachments,
     onRestoreQueuedAttachment,
+    queuedAttachmentCount = 0,
   } = input;
   const getComposerDraft = useComposerDraftStore((store) => store.getComposerDraft);
   const addComposerDraftImages = useComposerDraftStore((store) => store.addImages);
@@ -178,7 +180,8 @@ export function useComposerContextImport(input: {
       (draft?.files.length ?? 0) +
       countPreparingComposerImages(attachmentTargetKey) +
       (pendingThreadImportsRef.current.get(attachmentTargetKey) ?? 0) +
-      countQuestionAttachments(otherQuestionKeys)
+      countQuestionAttachments(otherQuestionKeys) +
+      queuedAttachmentCount
     );
   };
   const countReservedAttachmentsStable = useStableCallback(countReservedAttachments);

@@ -405,7 +405,7 @@ export class VoiceInputController {
   private retryRecording: {
     uri: string;
     ownerKey: string;
-    transcription: PreparedVoiceTranscription;
+    transcription: PreparedVoiceTranscription | null;
   } | null = null;
 
   constructor(dependencies: VoiceInputControllerDependencies) {
@@ -452,7 +452,8 @@ export class VoiceInputController {
       this.recordingHandler = this.dependencies.getRecordingHandler?.() ?? null;
       if (
         this.retryRecording &&
-        (this.recordingHandler || this.retryRecording.ownerKey !== initiatingDraft.ownerKey)
+        (Boolean(this.recordingHandler) !== (this.retryRecording.transcription === null) ||
+          this.retryRecording.ownerKey !== initiatingDraft.ownerKey)
       ) {
         this.retryRecording = null;
         this.deleteOwnedRecordings();
@@ -798,9 +799,18 @@ export class VoiceInputController {
       this.setState(IDLE_STATE);
     } catch (error) {
       if (this.isCurrent(operationToken)) {
-        if (this.recordingHandler && isVoiceTranscriptionError(error)) {
-          this.setFailure(transcriptionFailure(error), "retry");
-          return;
+        if (this.recordingHandler) {
+          if (this.dependencies.retryFailedRecording && this.recordingUri && this.capturedDraft) {
+            this.retryRecording = {
+              uri: this.recordingUri,
+              ownerKey: this.capturedDraft.ownerKey,
+              transcription: null,
+            };
+          }
+          if (isVoiceTranscriptionError(error)) {
+            this.setFailure(transcriptionFailure(error), "retry");
+            return;
+          }
         }
         this.setError(msg("Could not finish voice recording."), "retry", "finish-failed");
       }
