@@ -2,9 +2,12 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { VOICE_TURN_ENDPOINT_DEFAULT_THRESHOLD, VoiceTurnEndpointResult } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
@@ -78,7 +81,14 @@ const failError = <A, E>(exit: Exit.Exit<A, E>): E | undefined =>
     : undefined;
 
 const makeHarness = Effect.fn("SmartTurnServiceTest.makeHarness")(function* (
-  options: { readonly bytes?: Uint8Array; readonly bias?: number; readonly status?: number } = {},
+  options: {
+    readonly bytes?: Uint8Array;
+    readonly bias?: number;
+    readonly status?: number;
+    readonly gate?: Deferred.Deferred<void>;
+    readonly started?: Deferred.Deferred<void>;
+    readonly downloadTimeout?: Duration.Input;
+  } = {},
 ) {
   const modelBytes = options.bytes ?? buildSyntheticSmartTurnOnnx(options.bias ?? 3);
   const sha256 = Hex.encode(
@@ -93,8 +103,12 @@ const makeHarness = Effect.fn("SmartTurnServiceTest.makeHarness")(function* (
   };
   const requests: string[] = [];
   const client = HttpClient.make((request) =>
-    Effect.sync(() => {
+    Effect.gen(function* () {
       requests.push(request.url);
+      if (options.started !== undefined) {
+        yield* Deferred.succeed(options.started, undefined).pipe(Effect.ignore);
+      }
+      if (options.gate !== undefined) yield* Deferred.await(options.gate);
       return HttpClientResponse.fromWeb(
         request,
         options.status !== undefined
@@ -114,9 +128,13 @@ const makeHarness = Effect.fn("SmartTurnServiceTest.makeHarness")(function* (
     Layer.provide(ServerConfig.layerTest(tempDir, tempDir)),
     Layer.provide(baseDeps),
   );
+  const serviceOptions =
+    options.downloadTimeout !== undefined
+      ? { model, downloadTimeout: options.downloadTimeout }
+      : { model };
   return {
     requests,
-    layer: SmartTurnService.makeLayer({ model }).pipe(Layer.provideMerge(layerStore)),
+    layer: SmartTurnService.makeLayer(serviceOptions).pipe(Layer.provideMerge(layerStore)),
   };
 });
 
@@ -147,6 +165,10 @@ it.live("acquires, caches, single-flights, detects turns, and recovers after rel
 
         const err = failError(yield* Effect.exit(service.detectEndOfTurn(new Float32Array(0))));
         expect(err).toBeInstanceOf(SmartTurnService.SmartTurnInvalidAudioError);
+        const nanErr = failError(
+          yield* Effect.exit(service.detectEndOfTurn(Float32Array.from([0.1, Number.NaN]))),
+        );
+        expect(nanErr).toBeInstanceOf(SmartTurnService.SmartTurnInvalidAudioError);
       }),
     );
   }).pipe(Effect.scoped, Effect.provide(baseDeps)),
@@ -169,5 +191,30 @@ it.live(
       const loadErr = failError(yield* Effect.exit(withService(corrupt.layer, (s) => s.prepare)));
       expect(isInferenceError(loadErr)).toBe(true);
       if (isInferenceError(loadErr)) expect(loadErr.stage).toBe("load");
+
+      const gate = yield* Deferred.make<void>();
+      const started = yield* Deferred.make<void>();
+      const stalled = yield* makeHarness({ gate, started });
+      yield* withService(stalled.layer, (service) =>
+        Effect.gen(function* () {
+          const first = yield* Effect.forkChild(Effect.exit(service.prepare));
+          yield* Deferred.await(started);
+          const queued = yield* Effect.forkChild(Effect.exit(service.prepare));
+          yield* Effect.yieldNow;
+          yield* service.release;
+          expect(isInferenceError(failError(yield* Fiber.join(first)))).toBe(true);
+          expect(isInferenceError(failError(yield* Fiber.join(queued)))).toBe(true);
+          expect(stalled.requests).toHaveLength(1);
+        }),
+      );
+
+      const timedOut = yield* makeHarness({
+        gate: yield* Deferred.make<void>(),
+        downloadTimeout: Duration.millis(25),
+      });
+      const timeoutErr = failError(
+        yield* Effect.exit(withService(timedOut.layer, (s) => s.prepare)),
+      );
+      expect(timeoutErr).toBeInstanceOf(SmartTurnService.SmartTurnModelDownloadError);
     }).pipe(Effect.scoped, Effect.provide(baseDeps)),
 );

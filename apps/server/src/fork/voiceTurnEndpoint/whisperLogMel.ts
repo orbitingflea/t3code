@@ -161,7 +161,20 @@ export function truncateOrLeftPadAudio(audio: Float32Array): Float32Array {
   return output;
 }
 
-export function computeWhisperLogMelFeatures(audio: Float32Array): Float32Array {
+interface LogMelState {
+  readonly padded: Float64Array;
+  readonly re16: Float64Array;
+  readonly im16: Float64Array;
+  readonly twiddledRe: Float64Array;
+  readonly twiddledIm: Float64Array;
+  readonly power: Float64Array;
+  readonly logSpec: Float64Array;
+  maxLog: number;
+}
+
+const ASYNC_FRAME_CHUNK = 50;
+
+function prepareLogMelState(audio: Float32Array): LogMelState {
   const normalized = truncateOrLeftPadAudio(audio);
 
   let sum = 0;
@@ -191,15 +204,23 @@ export function computeWhisperLogMelFeatures(audio: Float32Array): Float32Array 
       normalized[SMART_TURN_TARGET_SAMPLES - 2 - i]!;
   }
 
-  const re16 = new Float64Array(FFT_N1);
-  const im16 = new Float64Array(FFT_N1);
-  const twiddledRe = new Float64Array(FFT_N1 * FFT_N2);
-  const twiddledIm = new Float64Array(FFT_N1 * FFT_N2);
-  const power = new Float64Array(NUM_FREQ_BINS);
-  const logSpec = new Float64Array(SMART_TURN_NUM_MELS * SMART_TURN_NUM_FRAMES);
-  let maxLog = -Infinity;
+  return {
+    padded,
+    re16: new Float64Array(FFT_N1),
+    im16: new Float64Array(FFT_N1),
+    twiddledRe: new Float64Array(FFT_N1 * FFT_N2),
+    twiddledIm: new Float64Array(FFT_N1 * FFT_N2),
+    power: new Float64Array(NUM_FREQ_BINS),
+    logSpec: new Float64Array(SMART_TURN_NUM_MELS * SMART_TURN_NUM_FRAMES),
+    maxLog: -Infinity,
+  };
+}
 
-  for (let frame = 0; frame < SMART_TURN_NUM_FRAMES; frame += 1) {
+function computeLogMelFrames(state: LogMelState, startFrame: number, endFrame: number): void {
+  const { padded, re16, im16, twiddledRe, twiddledIm, power, logSpec } = state;
+  let { maxLog } = state;
+
+  for (let frame = startFrame; frame < endFrame; frame += 1) {
     const base = frame * HOP_LENGTH;
 
     for (let n2 = 0; n2 < FFT_N2; n2 += 1) {
@@ -250,12 +271,36 @@ export function computeWhisperLogMelFeatures(audio: Float32Array): Float32Array 
       logSpec[m * SMART_TURN_NUM_FRAMES + frame] = value;
     }
   }
+  state.maxLog = maxLog;
+}
 
-  const floor = maxLog - 8;
+function finalizeLogMelFeatures(state: LogMelState): Float32Array {
+  const floor = state.maxLog - 8;
   const features = new Float32Array(SMART_TURN_NUM_MELS * SMART_TURN_NUM_FRAMES);
   for (let i = 0; i < features.length; i += 1) {
-    const clamped = logSpec[i]! > floor ? logSpec[i]! : floor;
+    const clamped = state.logSpec[i]! > floor ? state.logSpec[i]! : floor;
     features[i] = (clamped + 4) / 4;
   }
   return features;
+}
+
+export function computeWhisperLogMelFeatures(audio: Float32Array): Float32Array {
+  const state = prepareLogMelState(audio);
+  computeLogMelFrames(state, 0, SMART_TURN_NUM_FRAMES);
+  return finalizeLogMelFeatures(state);
+}
+
+export async function computeWhisperLogMelFeaturesAsync(
+  audio: Float32Array,
+  signal?: AbortSignal,
+): Promise<Float32Array> {
+  const state = prepareLogMelState(audio);
+  for (let start = 0; start < SMART_TURN_NUM_FRAMES; start += ASYNC_FRAME_CHUNK) {
+    if (signal?.aborted) throw new Error("Feature extraction aborted.");
+    computeLogMelFrames(state, start, Math.min(start + ASYNC_FRAME_CHUNK, SMART_TURN_NUM_FRAMES));
+    if (start + ASYNC_FRAME_CHUNK < SMART_TURN_NUM_FRAMES) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+  }
+  return finalizeLogMelFeatures(state);
 }

@@ -4,6 +4,7 @@ import {
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -12,7 +13,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as SpeechModelStore from "../../speech/SpeechModelStore.ts";
 import { loadSmartTurnRuntime, type SmartTurnRuntime } from "./smartTurnRuntime.ts";
-import { computeWhisperLogMelFeatures } from "./whisperLogMel.ts";
+import { computeWhisperLogMelFeaturesAsync } from "./whisperLogMel.ts";
 
 export const SMART_TURN_V3_MODEL: SpeechModelStore.ModelFile = {
   id: "pipecat-ai/smart-turn-v3",
@@ -22,6 +23,7 @@ export const SMART_TURN_V3_MODEL: SpeechModelStore.ModelFile = {
   sha256: "2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f",
 };
 
+const DOWNLOAD_TIMEOUT = Duration.seconds(120);
 const LOAD_TIMEOUT = Duration.seconds(30);
 const INFERENCE_TIMEOUT = Duration.seconds(10);
 
@@ -73,6 +75,7 @@ export class SmartTurnService extends Context.Service<
 interface SmartTurnServiceOptions {
   readonly model?: SpeechModelStore.ModelFile;
   readonly baseUrl?: string;
+  readonly downloadTimeout?: Duration.Input;
 }
 
 const loadError = (cause: unknown) => new SmartTurnInferenceError({ stage: "load", cause });
@@ -84,9 +87,11 @@ const makeWithOptions = Effect.fn("SmartTurnService.make")(function* (
   const store = yield* SpeechModelStore.SpeechModelStore;
   const model = options.model ?? SMART_TURN_V3_MODEL;
   const baseUrl = options.baseUrl ?? import.meta.url;
+  const downloadTimeout = options.downloadTimeout ?? DOWNLOAD_TIMEOUT;
   const lock = yield* Semaphore.make(1);
 
   let generation = 0;
+  let releaseSignal = yield* Deferred.make<void>();
   let runtime: SmartTurnRuntime | undefined;
 
   const disposeRuntime = (target: SmartTurnRuntime | undefined) =>
@@ -96,40 +101,61 @@ const makeWithOptions = Effect.fn("SmartTurnService.make")(function* (
 
   const release: SmartTurnService["Service"]["release"] = Effect.gen(function* () {
     generation += 1;
+    const previousSignal = releaseSignal;
+    releaseSignal = yield* Deferred.make<void>();
     const current = runtime;
     runtime = undefined;
+    yield* Deferred.succeed(previousSignal, undefined).pipe(Effect.ignore);
     yield* disposeRuntime(current);
   }).pipe(Effect.withSpan("SmartTurnService.release"));
 
   yield* Effect.addFinalizer(() => release);
 
-  const ensureRuntimeLocked = Effect.fnUntraced(function* () {
+  const ensureRuntimeLocked = Effect.fnUntraced(function* (
+    requestGeneration: number,
+    requestReleaseSignal: Deferred.Deferred<void>,
+  ) {
+    if (requestGeneration !== generation) {
+      return yield* loadError("Smart Turn runtime was released.");
+    }
     if (runtime !== undefined) return runtime;
-    const currentGeneration = generation;
-    const modelPath = yield* store
-      .download(model)
-      .pipe(Effect.mapError((cause) => new SmartTurnModelDownloadError({ cause })));
-    if (currentGeneration !== generation) {
+    const abortOnRelease = Deferred.await(requestReleaseSignal).pipe(
+      Effect.andThen(Effect.fail(loadError("Smart Turn runtime was released."))),
+    );
+    const modelPath = yield* Effect.raceFirst(
+      store.download(model).pipe(
+        Effect.timeoutOrElse({
+          duration: downloadTimeout,
+          orElse: () => Effect.fail("Smart Turn model download timed out."),
+        }),
+        Effect.mapError((cause) => new SmartTurnModelDownloadError({ cause })),
+      ),
+      abortOnRelease,
+    );
+    if (requestGeneration !== generation) {
       return yield* loadError("Smart Turn runtime was released during model acquisition.");
     }
     let candidate: SmartTurnRuntime | undefined;
-    const loaded = yield* Effect.tryPromise({
-      try: (signal) =>
-        loadSmartTurnRuntime(modelPath, baseUrl, {
-          signal,
-          onExit: () => {
-            if (candidate !== undefined && runtime === candidate) runtime = undefined;
-          },
+    const loaded = yield* Effect.raceFirst(
+      Effect.tryPromise({
+        try: (signal) =>
+          loadSmartTurnRuntime(modelPath, baseUrl, {
+            signal,
+            onExit: () => {
+              if (candidate !== undefined && runtime === candidate) runtime = undefined;
+            },
+          }),
+        catch: loadError,
+      }).pipe(
+        Effect.timeoutOrElse({
+          duration: LOAD_TIMEOUT,
+          orElse: () => Effect.fail(loadError("Smart Turn runtime startup timed out.")),
         }),
-      catch: loadError,
-    }).pipe(
-      Effect.timeoutOrElse({
-        duration: LOAD_TIMEOUT,
-        orElse: () => Effect.fail(loadError("Smart Turn runtime startup timed out.")),
-      }),
+      ),
+      abortOnRelease,
     );
     candidate = loaded;
-    if (currentGeneration !== generation) {
+    if (requestGeneration !== generation) {
       yield* disposeRuntime(loaded);
       return yield* loadError("Smart Turn runtime was released while loading.");
     }
@@ -137,22 +163,41 @@ const makeWithOptions = Effect.fn("SmartTurnService.make")(function* (
     return loaded;
   });
 
-  const prepare: SmartTurnService["Service"]["prepare"] = lock
-    .withPermit(ensureRuntimeLocked().pipe(Effect.asVoid))
-    .pipe(Effect.withSpan("SmartTurnService.prepare"));
+  const prepare: SmartTurnService["Service"]["prepare"] = Effect.suspend(() => {
+    const requestGeneration = generation;
+    const requestReleaseSignal = releaseSignal;
+    return lock.withPermit(
+      ensureRuntimeLocked(requestGeneration, requestReleaseSignal).pipe(Effect.asVoid),
+    );
+  }).pipe(Effect.withSpan("SmartTurnService.prepare"));
 
   const detectEndOfTurn: SmartTurnService["Service"]["detectEndOfTurn"] = Effect.fn(
     "SmartTurnService.detectEndOfTurn",
   )(function* (audio) {
     if (audio.length === 0) {
-      return yield* new SmartTurnInvalidAudioError({
-        reason: "Audio payload must not be empty.",
-      });
+      return yield* new SmartTurnInvalidAudioError({ reason: "Audio payload must not be empty." });
     }
-    const features = computeWhisperLogMelFeatures(audio);
+    for (let i = 0; i < audio.length; i += 1) {
+      if (!Number.isFinite(audio[i])) {
+        return yield* new SmartTurnInvalidAudioError({
+          reason: "Audio payload contains non-finite samples.",
+        });
+      }
+    }
+    const requestGeneration = generation;
+    const requestReleaseSignal = releaseSignal;
     return yield* lock.withPermit(
       Effect.gen(function* () {
-        const active = yield* ensureRuntimeLocked();
+        const active = yield* ensureRuntimeLocked(requestGeneration, requestReleaseSignal);
+        const features = yield* Effect.raceFirst(
+          Effect.tryPromise({
+            try: (signal) => computeWhisperLogMelFeaturesAsync(audio, signal),
+            catch: inferError,
+          }),
+          Deferred.await(requestReleaseSignal).pipe(
+            Effect.andThen(Effect.fail(inferError("Smart Turn runtime was released."))),
+          ),
+        );
         const startedAt = yield* Clock.monotonicTimeNanos;
         const probability = yield* Effect.tryPromise({
           try: () => active.predict(features),
@@ -161,14 +206,10 @@ const makeWithOptions = Effect.fn("SmartTurnService.make")(function* (
           Effect.timeoutOrElse({
             duration: INFERENCE_TIMEOUT,
             orElse: () =>
-              disposeRuntime(active).pipe(
-                Effect.tap(() =>
-                  Effect.sync(() => {
-                    if (runtime === active) runtime = undefined;
-                  }),
-                ),
-                Effect.andThen(Effect.fail(inferError("Smart Turn inference timed out."))),
-              ),
+              Effect.sync(() => {
+                if (runtime === active) runtime = undefined;
+                void active.dispose().catch(() => undefined);
+              }).pipe(Effect.andThen(Effect.fail(inferError("Smart Turn inference timed out.")))),
           }),
         );
         const finishedAt = yield* Clock.monotonicTimeNanos;
