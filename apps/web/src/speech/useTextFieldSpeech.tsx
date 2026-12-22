@@ -45,6 +45,7 @@ export function useTextFieldSpeech(input: {
   const speech = useEnvironmentSpeechInput({
     ...input.rawAudio,
     attachAudioOnCancel: true,
+    retryFailedAudio: true,
     environmentId: input.environmentId,
     projectId: input.projectId,
     ownerKey: input.ownerKey,
