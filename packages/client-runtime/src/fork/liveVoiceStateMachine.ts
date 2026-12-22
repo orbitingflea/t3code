@@ -230,6 +230,7 @@ export class LiveVoiceStateMachine {
 
     if (this.trailingSilenceSamples >= this.pauseCheckDelaySamples && !this.checkedCurrentPause) {
       if (this.voicedSamples < this.minSpeechSamples) {
+        this.preserveSilencePreRoll();
         this.clearUtterance();
         this.phase = "listening";
         return [];
@@ -300,10 +301,12 @@ export class LiveVoiceStateMachine {
   }
 
   cancelToDraft(): ReadonlyArray<LiveVoiceSegmenterAction> {
-    if (
-      (this.phase !== "speaking" && this.phase !== "checking_pause") ||
-      this.voicedSamples < this.minSpeechSamples
-    ) {
+    if (this.phase !== "speaking" && this.phase !== "checking_pause") {
+      return [];
+    }
+    if (this.voicedSamples < this.minSpeechSamples) {
+      this.clearUtterance();
+      this.phase = "listening";
       return [];
     }
 
@@ -321,13 +324,20 @@ export class LiveVoiceStateMachine {
     const shouldSend =
       (this.phase === "speaking" || this.phase === "checking_pause") &&
       this.voicedSamples >= this.minSpeechSamples;
+    const preserveTail = reason === "turn_complete" || reason === "silence_fallback";
     if (!shouldSend) {
+      if (preserveTail) {
+        this.preserveSilencePreRoll();
+      }
       this.clearUtterance();
       this.phase = "listening";
       return [];
     }
 
     const { pcm, durationMs } = this.extractTrimmedUtterance();
+    if (preserveTail) {
+      this.preserveSilencePreRoll();
+    }
     this.clearUtterance();
     this.phase = "listening";
     return [{ type: "send", reason, pcm, durationMs }];
@@ -335,12 +345,25 @@ export class LiveVoiceStateMachine {
 
   private extractTrimmedUtterance(): { readonly pcm: Float32Array; readonly durationMs: number } {
     const excessSilence = Math.max(0, this.trailingSilenceSamples - this.maxTrailingSilenceSamples);
-    const keepSamples = Math.max(0, this.totalUtteranceSamples - excessSilence);
+    const keepSamples = Math.min(
+      this.maxUtteranceSamples,
+      Math.max(0, this.totalUtteranceSamples - excessSilence),
+    );
     const pcm = flattenPrefix(this.utteranceChunks, keepSamples);
     return {
       pcm,
       durationMs: samplesToMs(keepSamples, this.config.sampleRate),
     };
+  }
+
+  private preserveSilencePreRoll(): void {
+    const tailSilenceSamples = Math.min(this.trailingSilenceSamples, this.preRollMaxSamples);
+    if (tailSilenceSamples <= 0) {
+      return;
+    }
+    const tail = sliceTail(this.utteranceChunks, this.totalUtteranceSamples, tailSilenceSamples);
+    this.preRollChunks = [tail];
+    this.preRollSamples = tail.length;
   }
 
   private appendPreRoll(frame: Float32Array): void {

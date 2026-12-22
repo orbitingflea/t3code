@@ -27,16 +27,35 @@ describe("LiveVoiceStateMachine", () => {
   it("discards brief noise under 0.5 s without triggering turn-endpoint detection", () => {
     const fsm = new LiveVoiceStateMachine();
 
-    // 10 frames = 320 ms voiced noise (< 500 ms) does not expose buffered speech or draft on Esc.
+    // 10 frames = 320 ms voiced noise (< 500 ms) does not expose buffered speech.
     expect(pushMany(fsm, 10, 0.9, 0.5)).toEqual([]);
     expect(fsm.getSnapshot().phase).toBe("speaking");
     expect(fsm.getSnapshot().hasBufferedSpeech).toBe(false);
-    expect(fsm.cancelToDraft()).toEqual([]);
 
-    const actions = pushMany(fsm, 14, 0.05, 0);
+    const actions = pushMany(fsm, 14, 0.05, 0.09);
     expect(actions).toEqual([]);
     expect(fsm.getSnapshot().phase).toBe("listening");
     expect(fsm.getSnapshot().hasBufferedSpeech).toBe(false);
+
+    // Next immediate speech keeps the 320 ms trailing silence pre-roll rather than starting dry.
+    expect(pushMany(fsm, 20, 0.9, 0.4)).toEqual([]);
+    const hangUp = fsm.hangUp();
+    expect(hangUp).toHaveLength(1);
+    if (hangUp[0]!.type === "send") {
+      expect(hangUp[0]!.pcm[0]).toBeCloseTo(0.09, 5);
+    }
+
+    // Explicit cancelToDraft before 500 ms clears the active utterance so audio never leaks forward.
+    expect(pushMany(fsm, 8, 0.9, 0.8)).toEqual([]);
+    expect(fsm.cancelToDraft()).toEqual([]);
+    expect(fsm.getSnapshot().phase).toBe("listening");
+    expect(pushMany(fsm, 20, 0.9, 0.25)).toEqual([]);
+    const nextSend = fsm.hangUp();
+    expect(nextSend).toHaveLength(1);
+    if (nextSend[0]!.type === "send") {
+      expect(nextSend[0]!.pcm.length).toBe(20 * FRAME_SAMPLES);
+      expect(nextSend[0]!.pcm[0]).toBeCloseTo(0.25, 5);
+    }
   });
 
   it("includes pre-roll, checks trailing <= 8 s on pause, and sends full utterance on turn_complete", () => {
@@ -149,12 +168,14 @@ describe("LiveVoiceStateMachine", () => {
     expect(pushMany(fsm, 31, 0.9, 0.5)).toEqual([]);
     expect(fsm.getSnapshot().phase).toBe("speaking");
 
-    // 32nd frame crosses 1000 ms -> force-send with max_duration.
+    // 32nd frame crosses 1000 ms -> force-send clamped to exact maxUtteranceMs (16,000 samples).
     const actions = pushMany(fsm, 1, 0.9, 0.5);
     expect(actions).toHaveLength(1);
     expect(actions[0]!.type).toBe("send");
     if (actions[0]!.type === "send") {
       expect(actions[0]!.reason).toBe("max_duration");
+      expect(actions[0]!.pcm.length).toBe(16_000);
+      expect(actions[0]!.durationMs).toBe(1_000);
     }
     expect(fsm.getSnapshot().phase).toBe("listening");
   });
