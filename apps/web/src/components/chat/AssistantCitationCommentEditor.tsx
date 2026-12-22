@@ -86,9 +86,18 @@ export function AssistantCitationCommentEditor({
     setComment(text);
     onDraftChange?.(text);
   };
+  const speechEnvironmentId = environmentId ?? citation.environmentId;
   const speech = useTextFieldSpeech({
-    environmentId: environmentId ?? citation.environmentId,
+    environmentId: speechEnvironmentId,
     projectId,
+    dictationContext:
+      citation.environmentId === speechEnvironmentId
+        ? {
+            threadId: citation.threadId,
+            messageId: citation.messageId,
+            quotedText: citation.text,
+          }
+        : undefined,
     ownerKey:
       speechTarget?.ownerKey ??
       JSON.stringify([

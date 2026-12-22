@@ -13,6 +13,7 @@ import {
   type VoiceRecorder,
   type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
+import type { EnvironmentId, ServerModelDictationContext } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
@@ -130,6 +131,12 @@ export type VoiceInputTarget = {
   readonly readDraft: () => VoiceDraftSnapshot | null;
   readonly commitDraft: (text: string, selection: VoiceDraftSnapshot["selection"]) => void;
   readonly recordingHandler: VoiceRecordingHandler | null;
+  readonly dictationContext?:
+    | {
+        readonly environmentId: EnvironmentId;
+        readonly context: ServerModelDictationContext;
+      }
+    | undefined;
 };
 
 export type VoiceInputSnapshot = {
@@ -310,7 +317,7 @@ class GlobalVoiceSession {
       getRecordingHandler: () => this.target?.recordingHandler ?? null,
       getTranscriber: () => {
         const route = appAtomRegistry.get(voiceRouteAtom);
-        if (route !== null) return route.transcriber;
+        if (route !== null) return route.transcriber?.(this.target?.dictationContext) ?? null;
         return isLocalAppleSpeechAvailable() ? appleTranscriber : null;
       },
       requestPermission: async () => {
