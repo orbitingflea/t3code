@@ -9,6 +9,10 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { isCompactionCommandMessage, withMessageSenderNote } from "@t3tools/contracts";
+import {
+  hasCompletedVoiceTranscripts,
+  rewriteVoiceMessageForNonAudioModel,
+} from "@t3tools/shared/fork/voiceTranscription";
 
 import * as Config from "effect/Config";
 
@@ -159,9 +163,19 @@ export function historicalMessage(
 ): OrchestrationV2HistoricalMessage | null {
   let text: string;
   switch (item.type) {
-    case "user_message":
-      text = withMessageSenderNote(item, item.text);
+    case "user_message": {
+      const rendered = hasCompletedVoiceTranscripts(item.voiceTranscripts)
+        ? rewriteVoiceMessageForNonAudioModel({
+            messageId: item.messageId,
+            text: item.text,
+            attachments: item.attachments,
+            context: item.context,
+            voiceTranscripts: item.voiceTranscripts!,
+          }).text
+        : item.text;
+      text = withMessageSenderNote(item, rendered);
       break;
+    }
     case "assistant_message":
       text = item.text;
       break;

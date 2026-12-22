@@ -1,7 +1,12 @@
 import {
   type ChatFileAttachment,
   type ComposerContextId,
+  MessageId,
   type OrchestrationMessageContext,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+  TreeNodeId,
   VOICE_TRANSCRIPTION_FAILED_MARKER,
   VOICE_TRANSCRIPTION_PENDING_MARKER,
 } from "@t3tools/contracts";
@@ -12,9 +17,12 @@ import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "../composerContextReferences.t
 import {
   applyVoiceTranscriptOutcome,
   buildInitialVoiceTranscripts,
+  modelSupportsNativeAudioInput,
   renderVoiceMessageText,
   retryVoiceTranscripts,
+  rewriteVoiceMessageForNonAudioModel,
   splitVoiceMessageSegments,
+  treeChatVoiceMessageId,
 } from "./voiceTranscription.ts";
 
 function voiceAttachment(id: string, name = "Voice.wav"): ChatFileAttachment {
@@ -185,5 +193,99 @@ describe("voiceTranscription shared helpers", () => {
         mode: "completed-only",
       }),
     ).toBe("Hi Done + ");
+  });
+
+  it("checks native audio capability and rewrites voice messages for non-audio models", () => {
+    const agy = ProviderInstanceId.make("antigravity");
+    const providers: ReadonlyArray<ServerProvider> = [
+      {
+        instanceId: agy,
+        driver: ProviderDriverKind.make("antigravity"),
+        enabled: true,
+        installed: true,
+        version: "1.0.0",
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-12-22T00:00:00.000Z",
+        models: [
+          {
+            slug: "gemini-3.8-flash",
+            name: "Gemini 3.8 Flash",
+            isCustom: false,
+            aliases: ["default"],
+            supportsAudioInput: true,
+            capabilities: null,
+          },
+          { slug: "gemini-4-carbon", name: "Gemini 4 Carbon", isCustom: false, capabilities: null },
+        ],
+        slashCommands: [],
+        skills: [],
+      },
+    ];
+    expect(
+      modelSupportsNativeAudioInput(providers, { instanceId: agy, model: "gemini-3.8-flash" }),
+    ).toBe(true);
+    expect(modelSupportsNativeAudioInput(providers, { instanceId: agy, model: "default" })).toBe(
+      true,
+    );
+    expect(
+      modelSupportsNativeAudioInput(providers, { instanceId: agy, model: "gemini-4-carbon" }),
+    ).toBe(false);
+
+    const voice = voiceAttachment("att-v1", "Voice.wav");
+    const image: ChatFileAttachment = {
+      type: "file",
+      id: "att-txt",
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 12,
+    };
+    const ctx: OrchestrationMessageContext = {
+      version: 1,
+      records: [
+        ...voiceContext([{ contextId: "file_v1", attachment: voice }]).records,
+        {
+          version: 1,
+          kind: "file",
+          contextId: "file_txt" as ComposerContextId,
+          label: "notes.txt",
+          attachmentId: image.id,
+          name: image.name,
+          mimeType: image.mimeType,
+          sizeBytes: image.sizeBytes,
+        },
+      ],
+    };
+    const rewritten = rewriteVoiceMessageForNonAudioModel({
+      messageId: MessageId.make("msg-1"),
+      text: "Please check [Voice](t3-context://v1/file/file_v1)",
+      attachments: [voice, image],
+      context: ctx,
+      voiceTranscripts: {
+        "att-v1": {
+          status: "completed",
+          transcript: "the login bug",
+          updatedAt: "2026-12-22T00:00:00.000Z",
+        },
+      },
+    });
+    expect(rewritten.text).toBe("Please check the login bug");
+    expect(rewritten.attachments).toEqual([image]);
+    expect(rewritten.context?.records.map((r) => r.contextId)).toEqual(["file_txt"]);
+
+    const treeRewritten = rewriteVoiceMessageForNonAudioModel({
+      messageId: treeChatVoiceMessageId(TreeNodeId.make("node-1")),
+      text: "Context:\n[Voice recording attached, listen to the attached audio file.]",
+      attachments: [voice],
+      voiceTranscripts: {
+        "att-v1": {
+          status: "completed",
+          transcript: "ship this",
+          updatedAt: "2026-12-22T00:00:00.000Z",
+        },
+      },
+    });
+    expect(treeRewritten.text).toBe("Context:\nship this");
+    expect(treeRewritten.attachments).toEqual([]);
   });
 });

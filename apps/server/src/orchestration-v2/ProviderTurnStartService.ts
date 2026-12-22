@@ -1,4 +1,8 @@
-import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@t3tools/contracts";
+import {
+  VOICE_TRANSCRIPTION_FAILED_ERROR_CODE,
+  WORKSPACE_MISSING_ERROR_CODE,
+  missingWorkspaceMessage,
+} from "@t3tools/contracts";
 import {
   classifyCodexManagedError,
   isCodexRejectedAudioInput,
@@ -52,6 +56,11 @@ import {
 } from "../fork/launchHook/launchHook.ts";
 import { trackDelivery } from "../fork/recoveryHandoff.ts";
 import * as Recovery from "../fork/recoverySession.ts";
+import {
+  prepareVoiceMessageForDelivery,
+  stripChatVoiceAttachments,
+  waitForPendingVoiceTranscriptsBeforeLease,
+} from "../fork/voiceTranscription/VoiceTurnDelivery.ts";
 import * as ServerConfig from "../config.ts";
 import {
   CLAUDE_PROVIDER,
@@ -1198,7 +1207,7 @@ export const layer: Layer.Layer<
         resumeSource !== undefined
           ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
           : undefined;
-      const providerMessage = unsentResumeMessage ?? message;
+      const rawProviderMessage = unsentResumeMessage ?? message;
       const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
         function* (failed: {
           readonly signal: string;
@@ -1230,6 +1239,37 @@ export const layer: Layer.Layer<
           });
         },
       );
+      const isStartingAttemptActive = projectionStore.getRun(input.threadId, run.id).pipe(
+        Effect.map(
+          (current) => current?.activeAttemptId === attempt.id && current.status === "starting",
+        ),
+        Effect.orElseSucceed(() => true),
+      );
+      const voiceResolution = yield* prepareVoiceMessageForDelivery({
+        threadId: input.threadId,
+        runId: run.id,
+        message: rawProviderMessage,
+        modelSelections: [run.modelSelection],
+        providerRegistry,
+        eventSink,
+        projectionStore,
+        isActive: isStartingAttemptActive,
+      });
+      if (voiceResolution._tag === "cancelled") {
+        return;
+      }
+      if (voiceResolution._tag === "failed") {
+        yield* settleStartFailure({
+          signal: "voice-transcription-failed",
+          title: "Voice transcription failed",
+          error: new Error(voiceResolution.error),
+          code: VOICE_TRANSCRIPTION_FAILED_ERROR_CODE,
+          message: voiceResolution.error,
+        });
+        return;
+      }
+      const providerMessage = voiceResolution.message;
+      const targetSupportsNativeAudio = voiceResolution.nativeAudio;
       if (
         expandAssistantCitationsForProvider(providerMessage.text).length >
         PROVIDER_SEND_TURN_MAX_INPUT_CHARS
@@ -1256,6 +1296,7 @@ export const layer: Layer.Layer<
         return;
       }
       if (
+        rawProviderMessage.attachments.length === 0 &&
         providerMessage.attachments.length === 0 &&
         providerMessage.text.trimStart().startsWith("/")
       ) {
@@ -1908,13 +1949,28 @@ export const layer: Layer.Layer<
                 ? { ...item, text: promptMessage.text }
                 : item,
             );
-      const { promptText, promptAttachments, carriedSteerMessageIds } = yield* restartSteerPrompt({
+      const restartPrompt = yield* restartSteerPrompt({
         attempt,
         attempts: projection.attempts,
         providerMessage: promptMessage,
         manualResume,
         session,
+        nativeAudio: targetSupportsNativeAudio,
+        eventSink,
+        isActive: isStartingAttemptActive,
       }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
+      if (restartPrompt._tag === "cancelled") return;
+      if (restartPrompt._tag === "failed") {
+        yield* settleStartFailure({
+          signal: "voice-transcription-failed",
+          title: "Voice transcription failed",
+          error: new Error(restartPrompt.error),
+          code: VOICE_TRANSCRIPTION_FAILED_ERROR_CODE,
+          message: restartPrompt.error,
+        });
+        return;
+      }
+      const { promptText, promptAttachments, carriedSteerMessageIds } = restartPrompt;
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const baseUserText =
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
@@ -3403,7 +3459,10 @@ export const layer: Layer.Layer<
           const missedAttachments =
             compact || slashCommand
               ? []
-              : pendingAttachments(retryHandoff).filter(
+              : (targetSupportsNativeAudio
+                  ? pendingAttachments(retryHandoff)
+                  : stripChatVoiceAttachments(pendingAttachments(retryHandoff))
+                ).filter(
                   (missed) =>
                     !turnInput.message.attachments.some((current) => current.id === missed.id),
                 );
@@ -3783,6 +3842,13 @@ export const layer: Layer.Layer<
             }
           }
           const admissionValid = admission?.valid;
+          yield* waitForPendingVoiceTranscriptsBeforeLease({
+            threadId: input.threadId,
+            runId: input.runId,
+            providerRegistry,
+            eventSink,
+            projectionStore,
+          });
           let policyPaths: ReadonlyArray<string> = [];
           const withLease = Effect.gen(function* () {
             const project =

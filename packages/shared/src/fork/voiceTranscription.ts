@@ -7,6 +7,8 @@ import {
   type ChatAttachment,
   type ChatFileAttachment,
   type OrchestrationMessageContext,
+  type ProviderInstanceId,
+  type ServerProvider,
   type TreeChatNodeVoice,
   type TreeChatVoiceAttachment,
   type VoiceMessageTranscriptApplyOutcome,
@@ -21,12 +23,32 @@ import {
 } from "../composerContextReferences.ts";
 import { voiceMessageDuration } from "../speech.ts";
 
-function isChatVoiceAttachment(attachment: ChatAttachment): attachment is ChatFileAttachment {
+export function isChatVoiceAttachment(
+  attachment: ChatAttachment,
+): attachment is ChatFileAttachment {
   return (
     attachment.type === "file" &&
     attachment.mimeType === "audio/wav" &&
     voiceMessageDuration(attachment) !== null
   );
+}
+
+export function hasChatVoiceAttachments(attachments: ReadonlyArray<ChatAttachment>): boolean {
+  return attachments.some(isChatVoiceAttachment);
+}
+
+export function modelSupportsNativeAudioInput(
+  providers: ReadonlyArray<ServerProvider> | null | undefined,
+  selection: { readonly instanceId: ProviderInstanceId; readonly model: string } | null | undefined,
+): boolean {
+  if (providers == null || selection == null) return false;
+  const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
+  if (provider === undefined) return false;
+  const model = provider.models.find(
+    (candidate) =>
+      candidate.slug === selection.model || candidate.aliases?.includes(selection.model) === true,
+  );
+  return model?.supportsAudioInput === true;
 }
 
 export function hasVoiceTranscripts(
@@ -271,4 +293,71 @@ export function formatTreeChatNodeText(
   if (typed.length === 0) return voiceText;
   if (voiceText.length === 0) return typed;
   return `${typed}\n\n${voiceText}`;
+}
+
+const TREE_CHAT_VOICE_PLACEHOLDERS = [
+  "[Voice recording attached, listen to the attached audio file.]",
+  "[Voice message attached, listen to the attached audio file.]",
+] as const;
+
+export function rewriteVoiceMessageForNonAudioModel(input: {
+  readonly messageId: MessageId;
+  readonly text: string;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly context?: OrchestrationMessageContext | undefined;
+  readonly voiceTranscripts: VoiceMessageTranscripts;
+}): {
+  readonly text: string;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly context?: OrchestrationMessageContext | undefined;
+} {
+  const voiceAttachmentIds = new Set(
+    input.attachments.filter(isChatVoiceAttachment).map((attachment) => attachment.id),
+  );
+  const remainingAttachments = input.attachments.filter(
+    (attachment) => !voiceAttachmentIds.has(attachment.id),
+  );
+  const remainingRecords = input.context?.records.filter(
+    (record) =>
+      !(
+        record.kind === "file" &&
+        "attachmentId" in record &&
+        voiceAttachmentIds.has(record.attachmentId)
+      ),
+  );
+  const remainingContext =
+    input.context === undefined || remainingRecords === undefined || remainingRecords.length === 0
+      ? undefined
+      : { ...input.context, records: remainingRecords };
+
+  if (parseTreeChatVoiceNodeId(input.messageId) !== null) {
+    const transcript = [...voiceAttachmentIds]
+      .map((id) => input.voiceTranscripts[id]?.transcript?.trim() ?? "")
+      .filter((part) => part.length > 0)
+      .join("\n\n");
+    let text = input.text;
+    const placeholder = TREE_CHAT_VOICE_PLACEHOLDERS.find((entry) => text.includes(entry));
+    if (placeholder !== undefined) {
+      text = text.replace(placeholder, () => transcript);
+    } else if (transcript.length > 0) {
+      text = text.length > 0 ? `${text}\n\n${transcript}` : transcript;
+    }
+    return {
+      text,
+      attachments: remainingAttachments,
+      ...(remainingContext === undefined ? {} : { context: remainingContext }),
+    };
+  }
+
+  return {
+    text: renderVoiceMessageText({
+      text: input.text,
+      attachments: input.attachments,
+      context: input.context,
+      voiceTranscripts: input.voiceTranscripts,
+      mode: "completed-only",
+    }),
+    attachments: remainingAttachments,
+    ...(remainingContext === undefined ? {} : { context: remainingContext }),
+  };
 }
