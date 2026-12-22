@@ -54,6 +54,7 @@ import {
 } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/server.ts";
+import { VoiceTranscriptionModelSection } from "../../fork/voiceTranscription/VoiceTranscriptionModelSection.tsx";
 import {
   cancelVoiceModelDownload,
   chooseVoiceDestination,
@@ -868,6 +869,8 @@ export function VoiceScreen() {
           onChange={(value) => void saveToggle("rawAudioEnabled", value)}
         />
       </GroupedSection>
+
+      <VoiceTranscriptionModelSection />
 
       <GroupedSection>
         <GroupedRow

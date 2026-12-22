@@ -53,6 +53,7 @@ import {
   deviceMicrophoneOrder,
   localVoiceTranscriberAtom,
 } from "../voice-input/VoiceInputProvider";
+import { VoiceTranscriptionModelSection } from "../../fork/voiceTranscription/VoiceTranscriptionModelSection";
 
 type MicrophonePermission = "checking" | "granted" | "ask" | "denied";
 
@@ -380,6 +381,7 @@ export function SettingsVoiceRouteScreen() {
             />
           </SettingsSection>
         ) : null}
+        <VoiceTranscriptionModelSection />
         <SettingsSection>
           <ListRow
             icon="slider.horizontal.3"

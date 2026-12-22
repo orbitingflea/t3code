@@ -8,6 +8,7 @@ import {
   VOICE_TRANSCRIPTION_PENDING_MARKER,
   type ChatAttachment,
   type ChatFileAttachment,
+  type ModelSelection,
   type OrchestrationMessageContext,
   type ProjectId,
   type ProviderInstanceId,
@@ -96,6 +97,185 @@ function hasVoiceTranscriptionProvider(
 
 export const DEFAULT_VOICE_TRANSCRIPTION_MODEL = "gemini-helium";
 export const DEFAULT_VOICE_TRANSCRIPTION_THOUGHT_LEVEL = "medium";
+
+function voiceTranscriptionReasoningDescriptor(model: ServerProvider["models"][number]) {
+  const descriptor = model.capabilities?.optionDescriptors?.find(
+    (entry) =>
+      entry.type === "select" &&
+      (entry.role === "reasoning" || entry.id === "thought_level" || entry.id === "thinking_level"),
+  );
+  return descriptor?.type === "select" ? descriptor : null;
+}
+
+export function defaultVoiceTranscriptionModelOptions(
+  model: ServerProvider["models"][number],
+): ModelSelection["options"] {
+  const reasoning = voiceTranscriptionReasoningDescriptor(model);
+  const value =
+    reasoning?.options.find((option) => option.id === DEFAULT_VOICE_TRANSCRIPTION_THOUGHT_LEVEL)
+      ?.id ?? reasoning?.options[0]?.id;
+  return reasoning && value ? [{ id: reasoning.id, value }] : undefined;
+}
+
+export function filterVoiceTranscriptionProviders(
+  providers: ReadonlyArray<ServerProvider> | null | undefined,
+): ReadonlyArray<ServerProvider> {
+  if (providers == null) return [];
+  return providers
+    .filter(isProviderVoiceTranscriptionCapable)
+    .map((provider) => ({
+      ...provider,
+      models: provider.models.filter((model) => model.supportsAudioInput === true),
+    }))
+    .filter((provider) => provider.models.length > 0);
+}
+
+export function resolveVoiceTranscriptionPickerState(
+  settings: Pick<ServerSettings, "voiceTranscriptionModelSelection" | "projectSettingsOverrides">,
+  providers: ReadonlyArray<ServerProvider> | null | undefined,
+  projectId?: ProjectId | null,
+): {
+  readonly voiceProviders: ReadonlyArray<ServerProvider>;
+  readonly selection: ModelSelection | null;
+  readonly savedAvailable: boolean;
+  readonly defaultOptions: ModelSelection["options"];
+} {
+  const voiceProviders = filterVoiceTranscriptionProviders(providers);
+  const scope = { settings, projectId: projectId ?? null };
+  const enabledProviders = voiceProviders.filter((provider) =>
+    isProviderEnabledForVoiceTranscription(provider, scope),
+  );
+  const saved = settings.voiceTranscriptionModelSelection;
+  if (saved !== null) {
+    const match = enabledProviders
+      .find((provider) => provider.instanceId === saved.instanceId)
+      ?.models.find(
+        (model) => model.slug === saved.model || model.aliases?.includes(saved.model) === true,
+      );
+    return {
+      voiceProviders,
+      selection: saved,
+      savedAvailable: match !== undefined,
+      defaultOptions: match ? defaultVoiceTranscriptionModelOptions(match) : undefined,
+    };
+  }
+  const defaultProvider = enabledProviders[0];
+  const defaultModel =
+    defaultProvider?.models.find(
+      (model) =>
+        model.slug === DEFAULT_VOICE_TRANSCRIPTION_MODEL ||
+        model.aliases?.includes(DEFAULT_VOICE_TRANSCRIPTION_MODEL) === true,
+    ) ?? defaultProvider?.models[0];
+  const defaultOptions = defaultModel
+    ? defaultVoiceTranscriptionModelOptions(defaultModel)
+    : undefined;
+  return {
+    voiceProviders,
+    selection:
+      defaultProvider && defaultModel
+        ? {
+            instanceId: defaultProvider.instanceId,
+            model: defaultModel.slug,
+            ...(defaultOptions ? { options: defaultOptions } : {}),
+          }
+        : null,
+    savedAvailable: true,
+    defaultOptions,
+  };
+}
+
+export interface VoiceTranscriptionChoiceRow {
+  readonly key: string;
+  readonly label: string;
+  readonly description?: string;
+  readonly selected: boolean;
+  readonly selection: ModelSelection | null;
+}
+
+export function buildVoiceTranscriptionChoiceRows(
+  providers: ReadonlyArray<ServerProvider> | null | undefined,
+  saved: ModelSelection | null,
+): ReadonlyArray<VoiceTranscriptionChoiceRow> {
+  const voiceProviders = filterVoiceTranscriptionProviders(providers).filter((provider) =>
+    isProviderEnabledForVoiceTranscription(provider),
+  );
+  if (voiceProviders.length === 0 && saved === null) return [];
+  const rows: Array<VoiceTranscriptionChoiceRow> = [
+    {
+      key: "default",
+      label: "Default (Gemini Helium · Medium)",
+      selected: saved === null,
+      selection: null,
+    },
+  ];
+  let selectedModel: ServerProvider["models"][number] | undefined;
+  const displayNameCounts = new Map<string, number>();
+  for (const provider of voiceProviders) {
+    const label = provider.displayName?.trim() || provider.instanceId;
+    displayNameCounts.set(label, (displayNameCounts.get(label) ?? 0) + 1);
+  }
+  for (const provider of voiceProviders) {
+    const baseLabel = provider.displayName?.trim() || provider.instanceId;
+    const providerDescription =
+      voiceProviders.length <= 1
+        ? undefined
+        : (displayNameCounts.get(baseLabel) ?? 0) > 1 && baseLabel !== provider.instanceId
+          ? `${baseLabel} (${provider.instanceId})`
+          : baseLabel;
+    for (const model of provider.models) {
+      const selected =
+        saved?.instanceId === provider.instanceId &&
+        (saved.model === model.slug || model.aliases?.includes(saved.model) === true);
+      if (selected) selectedModel = model;
+      const options = defaultVoiceTranscriptionModelOptions(model);
+      rows.push({
+        key: `${provider.instanceId}:${model.slug}`,
+        label: model.name,
+        ...(providerDescription ? { description: providerDescription } : {}),
+        selected,
+        selection:
+          selected && saved !== null
+            ? saved
+            : {
+                instanceId: provider.instanceId,
+                model: model.slug,
+                ...(options ? { options } : {}),
+              },
+      });
+    }
+  }
+  if (saved !== null && selectedModel === undefined) {
+    rows.push({
+      key: `unavailable:${saved.instanceId}:${saved.model}`,
+      label: `${saved.model} (unavailable)`,
+      selected: true,
+      selection: saved,
+    });
+  }
+  const reasoning = selectedModel ? voiceTranscriptionReasoningDescriptor(selectedModel) : null;
+  if (saved !== null && reasoning !== null) {
+    const active =
+      saved.options?.find(
+        (option) =>
+          option.id === reasoning.id ||
+          option.id === "thought_level" ||
+          option.id === "thinking_level",
+      )?.value ?? DEFAULT_VOICE_TRANSCRIPTION_THOUGHT_LEVEL;
+    for (const option of reasoning.options) {
+      rows.push({
+        key: `thought:${option.id}`,
+        label: `Thinking: ${option.label}`,
+        selected: active === option.id,
+        selection: {
+          instanceId: saved.instanceId,
+          model: saved.model,
+          options: [{ id: reasoning.id, value: option.id }],
+        },
+      });
+    }
+  }
+  return rows;
+}
 
 export function canRecordRawAudioForModel(
   providers: ReadonlyArray<ServerProvider> | null | undefined,
