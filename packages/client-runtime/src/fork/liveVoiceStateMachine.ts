@@ -25,7 +25,7 @@ export interface LiveVoiceSegmenterConfig {
   readonly smartTurnWindowSeconds: number;
 }
 
-export const DEFAULT_LIVE_VOICE_SEGMENTER_CONFIG: LiveVoiceSegmenterConfig = {
+const DEFAULT_LIVE_VOICE_SEGMENTER_CONFIG: LiveVoiceSegmenterConfig = {
   sampleRate: VOICE_TURN_ENDPOINT_SAMPLE_RATE,
   speechStartThreshold: 0.5,
   speechEndThreshold: 0.35,
