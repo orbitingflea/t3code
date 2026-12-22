@@ -154,8 +154,13 @@ export class VoiceInputSession {
   private disposed = false;
   private onSpeechStatus: ((status: EnvironmentSpeechStatus) => void) | undefined;
   private releaseMicrophone: (() => void) | null = null;
+  private startSerial = 0;
+  private pendingStartTarget: VoiceInputTarget | null = null;
   private readonly micOwner: VoiceMicrophoneOwner = {
-    stop: () => (this.state.phase === "recording" ? this.stop() : this.abandon()),
+    stop: () => {
+      if (this.state.phase === "recording") return this.stop();
+      if (this.state.phase === "preparing") this.abandon();
+    },
   };
 
   constructor(key: SessionKey) {
@@ -335,17 +340,17 @@ export class VoiceInputSession {
         }
         if (state.phase !== "recording" && state.phase !== "transcribing")
           this.publishActivity(SILENT_ACTIVITY);
-        if (state.phase === "error") {
-          this.pendingAction = null;
+        if (state.phase !== "preparing" && state.phase !== "recording") {
           this.releaseMicrophone?.();
           this.releaseMicrophone = null;
+        }
+        if (state.phase === "error") {
+          this.pendingAction = null;
           return;
         }
         if (state.phase === "idle") {
           const pending = this.pendingSubmission;
           this.pendingAction = null;
-          this.releaseMicrophone?.();
-          this.releaseMicrophone = null;
           if (pending?.text !== undefined) pending.submit(pending.text);
         }
       },
@@ -398,11 +403,15 @@ export class VoiceInputSession {
       this.target?.ownerKey !== target.ownerKey;
     if (isBusyElsewhere()) return Promise.resolve();
 
+    const serial = ++this.startSerial;
+    this.pendingStartTarget = target;
     const beginStart = (release: () => void): Promise<void> => {
-      if (this.disposed || isBusyElsewhere()) {
+      if (this.pendingStartTarget === target) this.pendingStartTarget = null;
+      if (this.disposed || serial !== this.startSerial || isBusyElsewhere()) {
         release();
         return Promise.resolve();
       }
+      this.releaseMicrophone?.();
       this.releaseMicrophone = release;
       this.pendingAction = null;
       this.target = target;
@@ -417,7 +426,11 @@ export class VoiceInputSession {
 
     const claim = claimVoiceMicrophone(this.micOwner);
     if (typeof claim === "function") return beginStart(claim);
-    return claim.then((release) => (release ? beginStart(release) : undefined));
+    return claim.then((release) => {
+      if (release) return beginStart(release);
+      if (this.pendingStartTarget === target) this.pendingStartTarget = null;
+      return undefined;
+    });
   }
 
   /** A newly mounted editor for the recording's draft replaces the target that started it. */
@@ -464,6 +477,8 @@ export class VoiceInputSession {
   }
 
   abandon(): void {
+    this.startSerial += 1;
+    this.pendingStartTarget = null;
     this.pendingAction = null;
     this.controller.cancel();
   }
@@ -474,6 +489,13 @@ export class VoiceInputSession {
 
   /** The editor for `ownerKey` now shows another draft; only a persistent target whose stored draft still exists keeps going. */
   ownerChanged(ownerKey: string): void {
+    const pendingTarget = this.pendingStartTarget;
+    if (pendingTarget?.ownerKey === ownerKey) {
+      if (!pendingTarget.persistent || pendingTarget.readDraft() === null) {
+        this.startSerial += 1;
+        this.pendingStartTarget = null;
+      }
+    }
     if (this.target?.ownerKey !== ownerKey) return;
     if (this.target.persistent && this.target.readDraft() !== null) return;
     this.pendingAction = null;
@@ -482,6 +504,8 @@ export class VoiceInputSession {
 
   dispose(): void {
     this.disposed = true;
+    this.startSerial += 1;
+    this.pendingStartTarget = null;
     this.pendingAction = null;
     this.releaseMicrophone?.();
     this.releaseMicrophone = null;
@@ -651,7 +675,10 @@ export interface VoiceMicrophoneOwner {
   readonly stop: () => Promise<void> | void;
 }
 
-let activeVoiceMicrophoneOwner: VoiceMicrophoneOwner | null = null;
+let activeVoiceMicrophoneClaim: {
+  readonly id: number;
+  readonly owner: VoiceMicrophoneOwner;
+} | null = null;
 let pendingMicrophoneRelease: Promise<void> | null = null;
 let voiceMicrophoneClaimSerial = 0;
 
@@ -662,15 +689,15 @@ let voiceMicrophoneClaimSerial = 0;
 export function claimVoiceMicrophone(
   owner: VoiceMicrophoneOwner,
 ): (() => void) | Promise<(() => void) | null> {
-  const previous = activeVoiceMicrophoneOwner;
+  const claimId = ++voiceMicrophoneClaimSerial;
+  const previous = activeVoiceMicrophoneClaim?.owner ?? null;
   if (pendingMicrophoneRelease === null && (previous === null || previous === owner)) {
-    activeVoiceMicrophoneOwner = owner;
+    activeVoiceMicrophoneClaim = { id: claimId, owner };
     return () => {
-      if (activeVoiceMicrophoneOwner === owner) activeVoiceMicrophoneOwner = null;
+      if (activeVoiceMicrophoneClaim?.id === claimId) activeVoiceMicrophoneClaim = null;
     };
   }
-  const claimId = ++voiceMicrophoneClaimSerial;
-  activeVoiceMicrophoneOwner = null;
+  activeVoiceMicrophoneClaim = null;
   const wait = (pendingMicrophoneRelease ?? Promise.resolve()).then(async () => {
     if (previous !== null && previous !== owner) {
       await Promise.resolve(previous.stop()).catch(() => undefined);
@@ -680,9 +707,9 @@ export function claimVoiceMicrophone(
   return wait.then(() => {
     if (pendingMicrophoneRelease === wait) pendingMicrophoneRelease = null;
     if (claimId !== voiceMicrophoneClaimSerial) return null;
-    activeVoiceMicrophoneOwner = owner;
+    activeVoiceMicrophoneClaim = { id: claimId, owner };
     return () => {
-      if (activeVoiceMicrophoneOwner === owner) activeVoiceMicrophoneOwner = null;
+      if (activeVoiceMicrophoneClaim?.id === claimId) activeVoiceMicrophoneClaim = null;
     };
   });
 }

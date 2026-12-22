@@ -28,6 +28,14 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
     this.meterOnly = options?.processorOptions?.meterOnly === true;
     this.port.onmessage = ({ data }) => {
       if (data === "start") this.recording = true;
+      if (data === "pause") {
+        this.recording = false;
+        this.length = 0;
+        this.levelSamples = 0;
+        this.levelEnergy = 0;
+        this.level = 0;
+        this.resampler.reset();
+      }
       if (data === "stop") {
         this.recording = false;
         if (!this.meterOnly && !this.flushed) {

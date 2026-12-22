@@ -7,6 +7,7 @@ export interface SileroVadFrame {
 
 export interface SileroVadClient {
   readonly feedPcm: (pcm: Float32Array) => void;
+  readonly flush: () => Promise<void>;
   readonly reset: () => void;
   readonly dispose: () => void;
 }
@@ -33,12 +34,17 @@ export async function createSileroVadClient(
   let generation = 0;
   let disposed = false;
   let initialized = false;
+  const pendingFlushes = new Map<number, () => void>();
 
   const dispose = () => {
     if (disposed) {
       return;
     }
     disposed = true;
+    for (const resolveFlush of pendingFlushes.values()) {
+      resolveFlush();
+    }
+    pendingFlushes.clear();
     worker.terminate();
   };
 
@@ -56,6 +62,14 @@ export async function createSileroVadClient(
       if (response.type === "ready" && response.requestId === requestId) {
         initialized = true;
         resolve();
+        return;
+      }
+      if (response.type === "flushed") {
+        const resolveFlush = pendingFlushes.get(response.requestId);
+        if (resolveFlush) {
+          pendingFlushes.delete(response.requestId);
+          resolveFlush();
+        }
         return;
       }
       if (response.type === "error") {
@@ -121,6 +135,21 @@ export async function createSileroVadClient(
         pcm: copy.buffer,
       };
       worker.postMessage(request, [copy.buffer]);
+    },
+    flush: () => {
+      if (disposed) {
+        return Promise.resolve();
+      }
+      const flushRequestId = nextRequestId++;
+      return new Promise<void>((resolveFlush) => {
+        pendingFlushes.set(flushRequestId, resolveFlush);
+        const request: SileroVadWorkerRequest = {
+          type: "flush",
+          requestId: flushRequestId,
+          generation,
+        };
+        worker.postMessage(request, []);
+      });
     },
     reset: () => {
       if (disposed) {

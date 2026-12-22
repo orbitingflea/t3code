@@ -38,6 +38,7 @@ import {
   awaitAttachmentUploads,
   getUploadedAttachments,
   readAttachmentUpload,
+  releaseAttachmentUpload,
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
 import { fileContextReference } from "../../lib/composerContextRecords";
@@ -146,7 +147,13 @@ function errorText(error: unknown, fallback: string): string {
 
 function isEditableSelectionNode(node: Node | null): boolean {
   const element = node instanceof Element ? node : (node?.parentElement ?? null);
-  return element?.closest("textarea, input, [contenteditable='true']") !== null && element !== null;
+  if (!element) return false;
+  if (element.closest("textarea, input") !== null) return true;
+  if (element instanceof HTMLElement && element.isContentEditable) return true;
+  const editable = element.closest("[contenteditable]");
+  if (!editable) return false;
+  const value = editable.getAttribute("contenteditable")?.toLowerCase();
+  return value === "" || value === "true" || value === "plaintext-only";
 }
 
 export function readBoundThreadSelectedText(ownerKey: string): string | undefined {
@@ -243,55 +250,59 @@ function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps {
       const file = recordingFile(wav);
       const attachment = createComposerFileAttachment(file);
       startAttachmentUpload({ environmentId: target.environmentId, image: attachment });
-      await awaitAttachmentUploads([attachment.id]);
-      const uploaded = getUploadedAttachments({
-        environmentId: target.environmentId,
-        images: [attachment],
-      });
-      if (!uploaded) {
-        const failed = readAttachmentUpload(attachment.id);
-        throw new Error(
-          failed?.status === "failed"
-            ? failed.reason
-            : "Could not upload voice recording to the server.",
-        );
-      }
+      try {
+        await awaitAttachmentUploads([attachment.id]);
+        const uploaded = getUploadedAttachments({
+          environmentId: target.environmentId,
+          images: [attachment],
+        });
+        if (!uploaded) {
+          const failed = readAttachmentUpload(attachment.id);
+          throw new Error(
+            failed?.status === "failed"
+              ? failed.reason
+              : "Could not upload voice recording to the server.",
+          );
+        }
 
-      const dispatchMode = isBoundThreadBusy(target.environmentId, target.threadId)
-        ? "steer"
-        : "auto";
-      const result = await runAtomCommand(appAtomRegistry, startComposerTurn, {
-        environmentId: target.environmentId,
-        input: {
-          threadId: target.threadId,
-          message: {
-            messageId: newMessageId(),
-            role: "user",
-            text: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
-            attachments: uploaded,
-            context: {
-              version: 1,
-              records: [
-                createLiveVoiceContextRecord(
-                  selectedText === undefined ? undefined : { selectedText },
-                ),
-              ],
+        const dispatchMode = isBoundThreadBusy(target.environmentId, target.threadId)
+          ? "steer"
+          : "auto";
+        const result = await runAtomCommand(appAtomRegistry, startComposerTurn, {
+          environmentId: target.environmentId,
+          input: {
+            threadId: target.threadId,
+            message: {
+              messageId: newMessageId(),
+              role: "user",
+              text: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+              attachments: uploaded,
+              context: {
+                version: 1,
+                records: [
+                  createLiveVoiceContextRecord(
+                    selectedText === undefined ? undefined : { selectedText },
+                  ),
+                ],
+              },
             },
+            modelSelection: sendOptions.modelSelection,
+            ...(sendOptions.titleSeed ? { titleSeed: sendOptions.titleSeed } : {}),
+            runtimeMode: sendOptions.runtimeMode,
+            interactionMode: sendOptions.interactionMode,
+            dispatchMode,
+            ...(sendOptions.bootstrap ? { bootstrap: sendOptions.bootstrap } : {}),
+            createdAt: new Date().toISOString(),
+            waitForSession: true,
           },
-          modelSelection: sendOptions.modelSelection,
-          ...(sendOptions.titleSeed ? { titleSeed: sendOptions.titleSeed } : {}),
-          runtimeMode: sendOptions.runtimeMode,
-          interactionMode: sendOptions.interactionMode,
-          dispatchMode,
-          ...(sendOptions.bootstrap ? { bootstrap: sendOptions.bootstrap } : {}),
-          createdAt: new Date().toISOString(),
-          waitForSession: true,
-        },
-      });
-      if (result._tag === "Failure") {
-        throw new Error(
-          errorText(Cause.squash(result.cause), "Could not send live voice message."),
-        );
+        });
+        if (result._tag === "Failure") {
+          throw new Error(
+            errorText(Cause.squash(result.cause), "Could not send live voice message."),
+          );
+        }
+      } finally {
+        releaseAttachmentUpload(attachment.id);
       }
     },
     attachUtteranceToDraft: attachLiveVoiceWavToDraft,
@@ -318,6 +329,7 @@ export class LiveVoiceSessionController {
   private releaseMicrophone: (() => void) | null = null;
   private sessionAbort: AbortController | null = null;
   private pauseCheckAbort: AbortController | null = null;
+  private pendingHangUp: Promise<void> | null = null;
   private sessionGeneration = 0;
   private pendingSends = 0;
   private sendChain: Promise<void> = Promise.resolve();
@@ -341,6 +353,9 @@ export class LiveVoiceSessionController {
   readonly getLevelHistory = (): Float32Array => this.levelHistory;
 
   async start(target: LiveVoiceTarget): Promise<void> {
+    if (this.pendingHangUp) {
+      await this.pendingHangUp;
+    }
     if (this.snapshot.phase !== "idle") {
       await this.hangUp();
     }
@@ -352,6 +367,7 @@ export class LiveVoiceSessionController {
       release();
       return;
     }
+    this.releaseMicrophone?.();
     this.releaseMicrophone = release;
 
     const abort = new AbortController();
@@ -436,14 +452,18 @@ export class LiveVoiceSessionController {
 
   toggleMute(): void {
     const fsm = this.fsm;
-    if (!fsm || !this.target) return;
+    if (!fsm || !this.target || this.pendingHangUp) return;
     const generation = this.sessionGeneration;
     const nextMuted = fsm.getSnapshot().phase !== "muted";
     this.abortPauseCheck();
-    const actions = fsm.setMuted(nextMuted);
     if (nextMuted) {
+      this.capture?.pause();
       this.vadClient?.reset();
       this.resetLevels();
+    }
+    const actions = fsm.setMuted(nextMuted);
+    if (!nextMuted) {
+      this.capture?.start();
     }
     this.handleActions(actions, generation);
     this.syncActiveSnapshot(generation);
@@ -451,42 +471,71 @@ export class LiveVoiceSessionController {
 
   cancelUtteranceToDraft(): boolean {
     const fsm = this.fsm;
-    if (!fsm || !this.target || !fsm.getSnapshot().hasBufferedSpeech) return false;
+    if (!fsm || !this.target || this.pendingHangUp) return false;
+    const pcm = fsm.peekBufferedSpeech();
+    if (!pcm) return false;
+    try {
+      this.deps.attachUtteranceToDraft(this.target, encodeSpeechWav(pcm));
+    } catch (error) {
+      this.publish({
+        ...this.snapshot,
+        error: errorText(error, "Could not save draft voice recording."),
+      });
+      return false;
+    }
     const generation = this.sessionGeneration;
     this.abortPauseCheck();
-    const actions = fsm.cancelToDraft();
+    fsm.cancelToDraft();
     this.vadClient?.reset();
-    this.handleActions(actions, generation);
     this.syncActiveSnapshot(generation);
     return true;
   }
 
   async hangUp(): Promise<void> {
-    const generation = this.sessionGeneration;
-    this.sessionGeneration += 1;
-    const fsm = this.fsm;
-    const target = this.target;
-    const capture = this.capture;
-
-    this.abortPauseCheck();
-    if (fsm && target) {
-      this.handleActions(fsm.hangUp(), generation);
+    if (this.pendingHangUp) {
+      await this.pendingHangUp;
+      return;
     }
+    const runHangUp = async () => {
+      const generation = this.sessionGeneration;
+      const fsm = this.fsm;
+      const target = this.target;
+      const capture = this.capture;
+      const vadClient = this.vadClient;
 
-    this.teardownResources(false);
-    this.target = null;
-    this.resetLevels();
-    this.publish({
-      phase: "idle",
-      target: null,
-      hasBufferedSpeech: false,
-      pendingSends: this.pendingSends,
-      error: null,
+      this.abortPauseCheck();
+      try {
+        if (capture && vadClient && fsm && target && fsm.getSnapshot().phase !== "muted") {
+          await capture.stop().catch(() => undefined);
+          if (generation === this.sessionGeneration) {
+            await vadClient.flush().catch(() => undefined);
+          }
+        }
+      } finally {
+        if (generation === this.sessionGeneration) {
+          this.sessionGeneration += 1;
+          if (fsm && target) {
+            this.handleActions(fsm.hangUp(), generation);
+          }
+          this.teardownResources();
+          this.target = null;
+          this.resetLevels();
+          this.publish({
+            phase: "idle",
+            target: null,
+            hasBufferedSpeech: false,
+            pendingSends: this.pendingSends,
+            error: null,
+          });
+        }
+      }
+    };
+
+    const pending = runHangUp().finally(() => {
+      if (this.pendingHangUp === pending) this.pendingHangUp = null;
     });
-
-    if (capture) {
-      await capture.stop().catch(() => undefined);
-    }
+    this.pendingHangUp = pending;
+    await pending;
   }
 
   dismissError(): void {
@@ -504,7 +553,9 @@ export class LiveVoiceSessionController {
     if (!target) return;
     for (const action of actions) {
       if (action.type === "check_turn_endpoint") {
-        this.runPauseCheck(target.environmentId, action.checkId, action.trailingPcm, generation);
+        if (!this.pendingHangUp) {
+          this.runPauseCheck(target.environmentId, action.checkId, action.trailingPcm, generation);
+        }
       } else if (action.type === "send") {
         this.enqueueSend(target, action.pcm);
       } else if (action.type === "draft") {
@@ -594,7 +645,7 @@ export class LiveVoiceSessionController {
   }
 
   private failSession(message: string, generation: number): void {
-    if (generation !== this.sessionGeneration) return;
+    if (generation !== this.sessionGeneration || this.pendingHangUp) return;
     const target = this.target;
     const fsm = this.fsm;
     this.sessionGeneration += 1;

@@ -24,6 +24,7 @@ const DEFAULT_STOP_TIMEOUT_MS = 5_000;
 
 export interface BrowserPcmStream {
   readonly start: () => void;
+  readonly pause: () => void;
   readonly stop: () => Promise<void>;
   readonly dispose: () => void;
 }
@@ -70,8 +71,20 @@ export async function prepareBrowserPcmStream(
     input.onLevel(0);
   };
 
+  let onPrepareAbort: (() => void) | undefined;
+  const prepareAborted = new Promise<never>((_, reject) => {
+    onPrepareAbort = () => {
+      dispose();
+      reject(signal.reason);
+    };
+    signal.addEventListener("abort", onPrepareAbort, { once: true });
+  });
+  void prepareAborted.catch(() => {});
+  const awaitSetup = <T>(promise: Promise<T>): Promise<T> =>
+    Promise.race([promise, prepareAborted]);
+
   try {
-    const microphoneId = await input.getMicrophoneId();
+    const microphoneId = await awaitSetup(Promise.resolve(input.getMicrophoneId()));
     signal.throwIfAborted();
     const captured = await new Promise<MediaStream>((resolve, reject) => {
       const onAbort = () => reject(signal.reason);
@@ -122,7 +135,7 @@ export async function prepareBrowserPcmStream(
 
     const context = new AudioContext();
     audioContext = context;
-    await context.audioWorklet.addModule(workletUrl);
+    await awaitSetup(context.audioWorklet.addModule(workletUrl));
     signal.throwIfAborted();
     const node = new AudioWorkletNode(context, "t3-pcm-capture", { channelCount: 1 });
     worklet = node;
@@ -148,7 +161,7 @@ export async function prepareBrowserPcmStream(
     context.createMediaStreamSource(captured).connect(node);
     // The processor emits silence, keeping the graph active without microphone playback.
     node.connect(context.destination);
-    await context.resume();
+    await awaitSetup(context.resume());
     signal.throwIfAborted();
     // Registered after resume so only a context that later leaves "running" is reported;
     // the identity check skips the "closed" change from our own cleanup.
@@ -161,6 +174,8 @@ export async function prepareBrowserPcmStream(
   } catch (error) {
     dispose();
     throw error;
+  } finally {
+    if (onPrepareAbort) signal.removeEventListener("abort", onPrepareAbort);
   }
 
   const stopTimeoutMs = input.stopTimeoutMs ?? DEFAULT_STOP_TIMEOUT_MS;
@@ -168,6 +183,10 @@ export async function prepareBrowserPcmStream(
     start: () => {
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
       worklet?.port.postMessage("start");
+    },
+    pause: () => {
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
+      worklet?.port.postMessage("pause");
     },
     stop: async () => {
       if (disposed || !worklet) {

@@ -37,7 +37,10 @@ function createHarness(overrides?: Partial<LiveVoiceSessionDeps>) {
   let emitFrames: ((frames: ReadonlyArray<SileroVadFrame>) => void) | null = null;
   let emitLevel: ((level: number) => void) | null = null;
   let emitCaptureError: ((message: string) => void) | null = null;
+  let captureStarts = 0;
+  let capturePauses = 0;
   let captureStops = 0;
+  let vadFlushes = 0;
 
   const sent: Array<{
     target: LiveVoiceTarget;
@@ -59,6 +62,9 @@ function createHarness(overrides?: Partial<LiveVoiceSessionDeps>) {
       emitFrames = options.onFrames;
       return {
         feedPcm: () => {},
+        flush: async () => {
+          vadFlushes += 1;
+        },
         reset: () => {},
         dispose: () => {},
       };
@@ -66,8 +72,14 @@ function createHarness(overrides?: Partial<LiveVoiceSessionDeps>) {
     startCapture: async (options) => {
       emitLevel = options.onLevel;
       emitCaptureError = (message) => options.onError({ message, code: "microphone-disconnected" });
+      captureStarts += 1;
       return {
-        start: () => {},
+        start: () => {
+          captureStarts += 1;
+        },
+        pause: () => {
+          capturePauses += 1;
+        },
         stop: async () => {
           captureStops += 1;
         },
@@ -98,7 +110,10 @@ function createHarness(overrides?: Partial<LiveVoiceSessionDeps>) {
     emitSpeech,
     emitLevel: (v: number) => emitLevel?.(v),
     emitCaptureError: (message: string) => emitCaptureError?.(message),
+    captureStarts: () => captureStarts,
+    capturePauses: () => capturePauses,
     captureStops: () => captureStops,
+    vadFlushes: () => vadFlushes,
   };
 }
 
@@ -156,18 +171,20 @@ describe("LiveVoiceSessionController", () => {
     h.emitLevel(0.8);
     expect(h.controller.getLevelHistory().at(-1)).toBeCloseTo(0.8, 5);
 
-    // Muting mid-utterance sends buffered speech instead of discarding it.
+    // Muting pauses capture and sends buffered speech instead of discarding it.
     h.emitSpeech(20, 0.9);
     h.controller.toggleMute();
     expect(h.controller.getSnapshot().phase).toBe("muted");
+    expect(h.capturePauses()).toBe(1);
     expect(h.controller.getLevelHistory().at(-1)).toBe(0);
     await vi.waitFor(() => {
       expect(h.sent).toHaveLength(1);
     });
     expect(h.sent[0]!.target.threadId).toBe(targetA.threadId);
 
-    // Unmute, speak again, then switch to thread B -> flushes thread A first.
+    // Unmute restarts capture, speak again, then switch to thread B -> flushes thread A first.
     h.controller.toggleMute();
+    expect(h.captureStarts()).toBe(2);
     h.emitSpeech(20, 0.9);
     await h.controller.start(targetB);
     await vi.waitFor(() => {
@@ -187,6 +204,81 @@ describe("LiveVoiceSessionController", () => {
     expect(h.sent[2]!.target.threadId).toBe(targetB.threadId);
     expect(h.controller.getSnapshot().phase).toBe("idle");
     expect(h.captureStops()).toBe(2);
+    expect(h.vadFlushes()).toBe(2);
+  });
+
+  it("drains final audio on hangUp, keeps speech when draft attach fails, and isolates claim tokens", async () => {
+    let failDraft = true;
+    const h = createHarness({
+      attachUtteranceToDraft: (target, wav) => {
+        if (failDraft) throw new Error("Draft attachment limit reached.");
+        h.drafted.push({ target, wav });
+      },
+      createVadClient: async (options) => {
+        const queued: Float32Array[] = [];
+        return {
+          feedPcm: (pcm) => {
+            queued.push(pcm);
+          },
+          flush: async () => {
+            const frames = queued.splice(0).map((pcm) => ({ pcm, speechProbability: 0.9 }));
+            if (frames.length > 0) options.onFrames(frames);
+          },
+          reset: () => {
+            queued.length = 0;
+          },
+          dispose: () => {},
+        };
+      },
+      startCapture: async (options) => ({
+        start: () => {},
+        pause: () => {},
+        stop: async () => {
+          for (let i = 0; i < 20; i += 1) {
+            options.onPcm(new Float32Array(FRAME_SAMPLES).fill(0.2));
+          }
+        },
+        dispose: () => {},
+      }),
+    });
+
+    await h.controller.start(makeTarget("thread-drain"));
+    await h.controller.hangUp();
+    await vi.waitFor(() => {
+      expect(h.sent).toHaveLength(1);
+    });
+
+    // If Esc draft attachment fails, return false and preserve buffered speech.
+    const h2 = createHarness({
+      attachUtteranceToDraft: (target, wav) => {
+        if (failDraft) throw new Error("Draft attachment limit reached.");
+        h2.drafted.push({ target, wav });
+      },
+    });
+    await h2.controller.start(makeTarget("thread-draft-fail"));
+    h2.emitSpeech(20, 0.9);
+    expect(h2.controller.cancelUtteranceToDraft()).toBe(false);
+    expect(h2.controller.getSnapshot().hasBufferedSpeech).toBe(true);
+    failDraft = false;
+    expect(h2.controller.cancelUtteranceToDraft()).toBe(true);
+    expect(h2.drafted).toHaveLength(1);
+    await h2.controller.hangUp();
+
+    // A stale release from an earlier claim on the same owner must not clear a newer claim.
+    let stopped = 0;
+    const owner: VoiceMicrophoneOwner = {
+      stop: () => {
+        stopped += 1;
+      },
+    };
+    const staleRelease = claimVoiceMicrophone(owner);
+    const activeRelease = claimVoiceMicrophone(owner);
+    expect(typeof staleRelease).toBe("function");
+    expect(typeof activeRelease).toBe("function");
+    if (typeof staleRelease === "function") staleRelease();
+    const takeoverRelease = await claimVoiceMicrophone({ stop: () => {} });
+    expect(stopped).toBe(1);
+    takeoverRelease?.();
   });
 
   it("falls back to draft attachment on send error and preserves singleton exports", async () => {
