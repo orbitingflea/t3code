@@ -459,69 +459,17 @@ const readLocalTracePage = Effect.fn("SessionViews.readLocalTracePage")(function
   const limit = Math.max(0, options.limit);
   const descending = options.beforePosition !== undefined;
 
-  if (!descending) {
-    if (after >= totalItems - 1) {
-      return { items: [], totalItems, hasMore: false, hasEarlier: yield* hasAny(sql``) };
-    }
-    const afterBoundary =
-      after < 0 ? undefined : yield* lookupLocalBoundary(sql, allItems, totalItems, after);
-    const lowerFilter =
-      afterBoundary === undefined
-        ? sql``
-        : sql`AND (ordinal, turn_item_id) > (${afterBoundary.ordinal}, ${afterBoundary.turn_item_id})`;
-    const hasEarlier =
-      afterBoundary !== undefined &&
-      (yield* hasAny(
-        sql`AND (ordinal, turn_item_id) <= (${afterBoundary.ordinal}, ${afterBoundary.turn_item_id})`,
-      ));
-    if (limit === 0) {
-      return {
-        items: [],
-        totalItems,
-        hasMore: yield* hasAny(lowerFilter),
-        hasEarlier,
-      };
-    }
-    const rows = yield* sql<{
-      readonly ordinal: number;
-      readonly turn_item_id: string;
-      readonly payload_json: string;
-    }>`
-      SELECT ordinal, turn_item_id, payload_json ${matches}
-        ${lowerFilter}
-      ORDER BY ordinal ASC, turn_item_id ASC
-      LIMIT ${limit + 1}
-    `;
-    const selected: Array<LocalMatchedItem> = [];
-    for (const row of rows.slice(0, limit)) {
-      selected.push({
-        ordinal: row.ordinal,
-        turn_item_id: row.turn_item_id,
-        item: yield* decodeTurnItem(row.payload_json),
-      });
-    }
-    const items = yield* buildLocalPositionedItems(
-      sql,
-      threadId,
-      allItems,
-      selected,
-      false,
-      after,
-      afterBoundary,
-    );
-    return { items, totalItems, hasMore: rows.length > limit, hasEarlier };
-  }
-
-  if (before <= 0) {
-    return { items: [], totalItems, hasMore: yield* hasAny(sql``), hasEarlier: false };
-  }
   if (after >= totalItems - 1) {
     return { items: [], totalItems, hasMore: false, hasEarlier: yield* hasAny(sql``) };
   }
+  if (descending && before <= 0) {
+    return { items: [], totalItems, hasMore: yield* hasAny(sql``), hasEarlier: false };
+  }
+
   const afterBoundary =
     after < 0 ? undefined : yield* lookupLocalBoundary(sql, allItems, totalItems, after);
   const beforeBoundary =
-    before >= totalItems
+    !descending || before >= totalItems
       ? undefined
       : yield* lookupLocalBoundary(sql, allItems, totalItems, before);
   const lowerFilter =
@@ -532,7 +480,23 @@ const readLocalTracePage = Effect.fn("SessionViews.readLocalTracePage")(function
     beforeBoundary === undefined
       ? sql``
       : sql`AND (ordinal, turn_item_id) < (${beforeBoundary.ordinal}, ${beforeBoundary.turn_item_id})`;
-  const rowsDesc = yield* sql<{
+  const hasEarlierAtBoundary =
+    afterBoundary !== undefined &&
+    (yield* hasAny(
+      sql`AND (ordinal, turn_item_id) <= (${afterBoundary.ordinal}, ${afterBoundary.turn_item_id})`,
+    ));
+
+  if (!descending && limit === 0) {
+    return {
+      items: [],
+      totalItems,
+      hasMore: yield* hasAny(lowerFilter),
+      hasEarlier: hasEarlierAtBoundary,
+    };
+  }
+
+  const order = sql.literal(descending ? "DESC" : "ASC");
+  const rows = yield* sql<{
     readonly ordinal: number;
     readonly turn_item_id: string;
     readonly payload_json: string;
@@ -540,12 +504,12 @@ const readLocalTracePage = Effect.fn("SessionViews.readLocalTracePage")(function
     SELECT ordinal, turn_item_id, payload_json ${matches}
       ${lowerFilter}
       ${upperFilter}
-    ORDER BY ordinal DESC, turn_item_id DESC
+    ORDER BY ordinal ${order}, turn_item_id ${order}
     LIMIT ${limit + 1}
   `;
-  const selectedDesc: Array<LocalMatchedItem> = [];
-  for (const row of rowsDesc.slice(0, limit)) {
-    selectedDesc.push({
+  const selected: Array<LocalMatchedItem> = [];
+  for (const row of rows.slice(0, limit)) {
+    selected.push({
       ordinal: row.ordinal,
       turn_item_id: row.turn_item_id,
       item: yield* decodeTurnItem(row.payload_json),
@@ -555,23 +519,30 @@ const readLocalTracePage = Effect.fn("SessionViews.readLocalTracePage")(function
     sql,
     threadId,
     allItems,
-    selectedDesc,
-    true,
-    Math.min(before, totalItems),
-    beforeBoundary,
+    selected,
+    descending,
+    descending ? Math.min(before, totalItems) : after,
+    descending ? beforeBoundary : afterBoundary,
   );
-  const hasEarlier =
-    rowsDesc.length > limit ||
-    (afterBoundary !== undefined &&
-      (yield* hasAny(
-        sql`AND (ordinal, turn_item_id) <= (${afterBoundary.ordinal}, ${afterBoundary.turn_item_id})`,
-      )));
+  if (!descending) {
+    return {
+      items,
+      totalItems,
+      hasMore: rows.length > limit,
+      hasEarlier: hasEarlierAtBoundary,
+    };
+  }
   const hasMore =
     beforeBoundary !== undefined &&
     (yield* hasAny(
       sql`AND (ordinal, turn_item_id) >= (${beforeBoundary.ordinal}, ${beforeBoundary.turn_item_id})`,
     ));
-  return { items, totalItems, hasMore, hasEarlier };
+  return {
+    items,
+    totalItems,
+    hasMore,
+    hasEarlier: rows.length > limit || hasEarlierAtBoundary,
+  };
 });
 
 const readLocalClassicMessagesPage = Effect.fn("SessionViews.readLocalClassicMessagesPage")(

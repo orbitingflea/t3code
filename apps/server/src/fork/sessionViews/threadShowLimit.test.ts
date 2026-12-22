@@ -293,6 +293,63 @@ it.effect("stops latest run error scan at prior runs and skips it on non-final f
   }),
 );
 
+it.effect("reads latest run error across forward-only peers omitting earlierPosition", () =>
+  Effect.gen(function* () {
+    const failedThread = threadDetail(200, { status: "failed", latestRunId: runId });
+    const baseItem = makeTimeline(1)[0]!;
+    const calls: Array<OrchestratorMcpThreadReadInput> = [];
+
+    const reader: SessionViewThreadReader = (input) => {
+      if (input.view !== "activity") {
+        return Effect.succeed({
+          thread: failedThread,
+          recentRuns: [],
+          items: [],
+          nextPosition: null,
+          hasMore: false,
+        });
+      }
+      calls.push(input);
+      if (input.afterPosition === undefined) {
+        return Effect.succeed({
+          thread: failedThread,
+          recentRuns: [],
+          items: [{ ...baseItem, position: 0, text: "older" }],
+          nextPosition: 0,
+          hasMore: true,
+        });
+      }
+      return Effect.succeed({
+        thread: failedThread,
+        recentRuns: [],
+        items: [
+          {
+            ...baseItem,
+            position: 1,
+            itemId: TurnItemId.make("err-forward"),
+            type: "error",
+            status: "failed",
+            text: "forward-only boom",
+          },
+        ],
+        nextPosition: 1,
+        hasMore: false,
+      });
+    };
+
+    const output = yield* readSessionView(reader, {
+      threadId,
+      view: "messages",
+      messagesLimit: 0,
+    });
+    assert.strictEqual(output.error, "forward-only boom");
+    assert.deepStrictEqual(
+      calls.map((c) => c.afterPosition),
+      [undefined, 0],
+    );
+  }),
+);
+
 it("validates --limit flag combinations cleanly", () => {
   assert.strictEqual(
     threadShowForkFlagError({
