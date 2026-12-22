@@ -31,11 +31,7 @@ describe("decodeTurnEndpointAudio", () => {
     const input = Float32Array.from([0, 0.5, -0.5, 1, -1]);
     const pcm16 = encodeSpeechPcm16(input);
 
-    for (const contentType of [
-      undefined,
-      "application/octet-stream",
-      "audio/l16; rate=16000; channels=1",
-    ]) {
+    for (const contentType of [undefined, "application/octet-stream"]) {
       const decoded = decodeTurnEndpointAudio(pcm16, contentType);
       expect(decoded.ok).toBe(true);
       if (!decoded.ok) continue;
@@ -66,6 +62,21 @@ describe("decodeTurnEndpointAudio", () => {
     expect(decodeTurnEndpointAudio(new Uint8Array(3), "application/octet-stream").ok).toBe(false);
     expect(decodeTurnEndpointAudio(new Uint8Array(10), "audio/wav").ok).toBe(false);
     expect(decodeTurnEndpointAudio(new Uint8Array(4), "application/json").ok).toBe(false);
+    expect(decodeTurnEndpointAudio(new Uint8Array(4), "audio/l16; rate=16000; channels=1").ok).toBe(
+      false,
+    );
+
+    const baseWav = encodeSpeechWav(Float32Array.from([0.5, -0.5]));
+    const trailingData = baseWav.subarray(36);
+    const withTrailing = new Uint8Array(baseWav.length + trailingData.length);
+    withTrailing.set(baseWav, 0);
+    withTrailing.set(trailingData, baseWav.length);
+    withTrailing.fill(0, baseWav.length + 8);
+    const bounded = decodeTurnEndpointAudio(withTrailing, "audio/wav");
+    expect(bounded.ok).toBe(true);
+    if (bounded.ok) {
+      expect(bounded.samples[0]).toBeCloseTo(0.5, 3);
+    }
 
     const wrongRate = encodeSpeechWav(Float32Array.from([0.1, 0.2]));
     new DataView(wrongRate.buffer).setUint32(24, 44_100, true);

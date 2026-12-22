@@ -6,7 +6,6 @@ const FMT_TAG = 0x666d7420;
 const DATA_TAG = 0x64617461;
 
 const WAV_CONTENT_TYPES = new Set(["audio/wav", "audio/x-wav"]);
-const PCM16_CONTENT_TYPES = new Set(["application/octet-stream", "audio/l16"]);
 
 export type DecodedTurnAudio =
   | { readonly ok: true; readonly samples: Float32Array }
@@ -33,16 +32,20 @@ function decodeWav16kMonoPcm16(bytes: Uint8Array): DecodedTurnAudio {
   if (view.getUint32(0, false) !== RIFF_TAG || view.getUint32(8, false) !== WAVE_TAG) {
     return { ok: false, reason: "Invalid WAV header." };
   }
+  const riffEnd = Math.min(bytes.byteLength, 8 + view.getUint32(4, true));
+  if (riffEnd < 44) {
+    return { ok: false, reason: "WAV payload is truncated." };
+  }
 
   let validFmt = false;
   let data: Uint8Array | undefined;
   let offset = 12;
-  while (offset + 8 <= bytes.byteLength) {
+  while (offset + 8 <= riffEnd) {
     const chunkId = view.getUint32(offset, false);
     const chunkSize = view.getUint32(offset + 4, true);
     const start = offset + 8;
     const end = start + chunkSize;
-    if (end > bytes.byteLength) {
+    if (end > riffEnd) {
       return { ok: false, reason: "WAV chunk exceeds payload length." };
     }
     if (chunkId === FMT_TAG) {
@@ -82,11 +85,11 @@ export function decodeTurnEndpointAudio(
   if (mime !== undefined && WAV_CONTENT_TYPES.has(mime)) {
     return decodeWav16kMonoPcm16(bytes);
   }
-  if (mime === undefined || mime === "" || PCM16_CONTENT_TYPES.has(mime)) {
+  if (mime === undefined || mime === "" || mime === "application/octet-stream") {
     return pcm16BytesToFloat32(bytes);
   }
   return {
     ok: false,
-    reason: "Unsupported audio content type; expected audio/wav or 16 kHz mono PCM16.",
+    reason: "Unsupported audio content type; expected audio/wav or application/octet-stream.",
   };
 }
