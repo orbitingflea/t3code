@@ -212,6 +212,10 @@
       "types": "./src/fork/voiceTurnEndpoint.ts",
       "default": "./src/fork/voiceTurnEndpoint.ts"
     },
+    "./fork/live-voice-state-machine": {
+      "types": "./src/fork/liveVoiceStateMachine.ts",
+      "default": "./src/fork/liveVoiceStateMachine.ts"
+    },
     "./scheduled-task-webhook": {
       "types": "./src/scheduledTaskWebhook.ts",
       "default": "./src/scheduledTaskWebhook.ts"
