@@ -18,10 +18,14 @@ import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "../composerContextReferences.t
 import {
   applyVoiceTranscriptOutcome,
   buildInitialVoiceTranscripts,
+  buildVoiceTranscriptionChoiceRows,
   canRecordRawAudioForModel,
+  defaultVoiceTranscriptionModelOptions,
+  filterVoiceTranscriptionProviders,
   isChatVoiceAttachment,
   modelSupportsNativeAudioInput,
   renderVoiceMessageText,
+  resolveVoiceTranscriptionPickerState,
   retryVoiceTranscripts,
   rewriteVoiceMessageForNonAudioModel,
   splitVoiceMessageSegments,
@@ -352,5 +356,105 @@ describe("voiceTranscription shared helpers", () => {
       ),
     ).toBe(false);
     expect(canRecordRawAudioForModel(providers, null)).toBe(false);
+  });
+
+  it("resolves picker state and choice rows for voice transcription models", () => {
+    const agy = ProviderInstanceId.make("antigravity");
+    const providers: ReadonlyArray<ServerProvider> = [
+      {
+        instanceId: agy,
+        driver: ProviderDriverKind.make("antigravity"),
+        enabled: true,
+        installed: true,
+        version: "1.0.0",
+        status: "ready",
+        auth: { status: "authenticated" },
+        supportsVoiceTranscription: true,
+        checkedAt: "2026-12-22T00:00:00.000Z",
+        models: [
+          {
+            slug: "gemini-helium",
+            name: "Gemini Helium",
+            isCustom: false,
+            supportsAudioInput: true,
+            capabilities: {
+              optionDescriptors: [
+                {
+                  id: "thinking_level",
+                  label: "Thinking",
+                  role: "reasoning",
+                  type: "select",
+                  options: [
+                    { id: "low", label: "Low" },
+                    { id: "medium", label: "Medium", isDefault: true },
+                  ],
+                },
+              ],
+            },
+          },
+          { slug: "gemini-4-carbon", name: "Gemini 4 Carbon", isCustom: false, capabilities: null },
+        ],
+        slashCommands: [],
+        skills: [],
+      },
+    ];
+    expect(filterVoiceTranscriptionProviders(providers)[0]?.models.map((m) => m.slug)).toEqual([
+      "gemini-helium",
+    ]);
+    expect(defaultVoiceTranscriptionModelOptions(providers[0]!.models[0]!)).toEqual([
+      { id: "thinking_level", value: "medium" },
+    ]);
+    expect(
+      resolveVoiceTranscriptionPickerState(
+        { voiceTranscriptionModelSelection: null, projectSettingsOverrides: {} },
+        providers,
+      ),
+    ).toMatchObject({
+      savedAvailable: true,
+      selection: {
+        instanceId: agy,
+        model: "gemini-helium",
+        options: [{ id: "thinking_level", value: "medium" }],
+      },
+    });
+    expect(
+      resolveVoiceTranscriptionPickerState(
+        {
+          voiceTranscriptionModelSelection: { instanceId: agy, model: "gemini-4-carbon" },
+          projectSettingsOverrides: {},
+        },
+        providers,
+      ).savedAvailable,
+    ).toBe(false);
+    const rows = buildVoiceTranscriptionChoiceRows(providers, {
+      instanceId: agy,
+      model: "gemini-helium",
+      options: [{ id: "thinking_level", value: "low" }],
+    });
+    expect(rows.map((row) => [row.label, row.selected])).toEqual([
+      ["Default (Gemini Helium · Medium)", false],
+      ["Gemini Helium", true],
+      ["Thinking: Low", true],
+      ["Thinking: Medium", false],
+    ]);
+    expect(
+      buildVoiceTranscriptionChoiceRows(providers, {
+        instanceId: ProviderInstanceId.make("missing"),
+        model: "gemini-4-neon",
+      }).at(-1),
+    ).toMatchObject({ label: "gemini-4-neon (unavailable)", selected: true });
+    const duplicateAccounts = [
+      { ...providers[0]!, displayName: "Antigravity" },
+      {
+        ...providers[0]!,
+        instanceId: ProviderInstanceId.make("antigravity-work"),
+        displayName: "Antigravity",
+      },
+    ];
+    expect(
+      buildVoiceTranscriptionChoiceRows(duplicateAccounts, null)
+        .slice(1)
+        .map((row) => row.description),
+    ).toEqual(["Antigravity (antigravity)", "Antigravity (antigravity-work)"]);
   });
 });

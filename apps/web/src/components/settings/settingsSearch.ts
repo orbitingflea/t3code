@@ -822,6 +822,15 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "voice-transcription-model",
+    title: FORK_SETTING_TITLES.voiceTranscriptionModel,
+    to: "/settings/voice",
+    scope: "environment-defaults",
+    searchTerms: [
+      "voice message transcription model helium neon audio fallback antigravity server",
+    ],
+  },
+  {
     id: "speech-models",
     title: msg("Transcription models"),
     to: "/settings/voice",

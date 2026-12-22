@@ -1,0 +1,75 @@
+import { useAtomValue } from "@effect/atom-react";
+import { isManagedSettingPath, type EnvironmentId, type ModelSelection } from "@t3tools/contracts";
+import { buildVoiceTranscriptionChoiceRows } from "@t3tools/shared/fork/voiceTranscription";
+
+import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
+import { SettingsSection } from "../../features/settings/components/SettingsSection";
+import { useEnvironments } from "../../state/environments";
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
+
+function EnvironmentVoiceTranscriptionModelSection(props: {
+  readonly environmentId: EnvironmentId;
+  readonly title: string;
+  readonly saved: ModelSelection | null;
+  readonly managed: boolean;
+}) {
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId));
+  const canUpdate = useAtomValue(
+    serverEnvironment.updateSettings.permissionAtom(props.environmentId),
+  );
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "voice transcription model update",
+    reportFailure: true,
+  });
+  const rows = buildVoiceTranscriptionChoiceRows(providers, props.saved);
+  if (rows.length === 0) return null;
+
+  const disabled = props.managed || !canUpdate;
+  return (
+    <SettingsSection
+      title={props.title}
+      footer="Server model used to transcribe voice messages, including automatic fallback for non-audio models."
+    >
+      {rows.map((row, index) => (
+        <ListChoiceRow
+          key={row.key}
+          label={row.label}
+          {...(row.description ? { description: row.description } : {})}
+          selected={row.selected}
+          separated={index > 0}
+          disabled={disabled}
+          onPress={() =>
+            void updateSettings({
+              environmentId: props.environmentId,
+              input: { patch: { voiceTranscriptionModelSelection: row.selection } },
+            })
+          }
+        />
+      ))}
+    </SettingsSection>
+  );
+}
+
+export function VoiceTranscriptionModelSection() {
+  const { environments } = useEnvironments();
+  const connected = environments.filter(
+    (env) => env.connection.phase === "connected" && env.serverConfig != null,
+  );
+  return connected.map((env) => (
+    <EnvironmentVoiceTranscriptionModelSection
+      key={env.environmentId}
+      environmentId={env.environmentId}
+      title={
+        connected.length > 1
+          ? `Voice transcription model · ${env.label}`
+          : "Voice transcription model"
+      }
+      saved={env.serverConfig!.settings.voiceTranscriptionModelSelection}
+      managed={isManagedSettingPath(
+        env.serverConfig!.managedPolicy,
+        "voiceTranscriptionModelSelection",
+      )}
+    />
+  ));
+}

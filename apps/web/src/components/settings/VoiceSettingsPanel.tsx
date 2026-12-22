@@ -103,6 +103,7 @@ import {
   APPLE_SPEECH_LABEL,
   useVoiceTranscriptionDestination,
 } from "../../speech/useEnvironmentSpeechInput";
+import { VoiceTranscriptionModelSetting } from "../../fork/voiceTranscription/VoiceTranscriptionModelSetting";
 import { ComposerSpeechControls } from "../chat/ComposerSpeechButton";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { SpeechProviderIcon as CloudSpeechLogo } from "./SpeechProviderIcon";
@@ -1858,6 +1859,7 @@ export function VoiceSettingsPanel() {
             />
           }
         />
+        <VoiceTranscriptionModelSetting />
         <AdvancedSettings targetIds={advancedTargetIds} keepsState>
           <AdvancedGroup id="voice-input" title={gt`Microphone`}>
             <SettingsRow

@@ -4,7 +4,7 @@ Dictate into the composer, citation comments, diff/file annotations, PR comments
 
 ## Send a recording
 
-**Settings → Voice → Raw audio** is on by default on this device. When a thread's model supports audio, your text and recording go directly to that model without waiting for transcription, and an available server transcription provider transcribes the sent recording in the background (with recent visible conversation context) to display the transcript in place. When a thread's model does not support audio and a server transcription provider is available, T3 Code still records with the same gesture, transcribes the recording on the server first (with recent visible conversation context), and sends the transcript text without attaching audio (defaults to Gemini Helium, Medium). Press **Send** while recording to stop and send in one step, or **Stop** to review first. Once sent, the recording stays in the thread for playback.
+**Settings → Voice → Raw audio** is on by default on this device. When a thread's model supports audio, your text and recording go directly to that model without waiting for transcription, and an available server transcription provider transcribes the sent recording in the background (with recent visible conversation context) to display the transcript in place. When a thread's model does not support audio and a server transcription provider is available, T3 Code still records with the same gesture, transcribes the recording on the server first (with recent visible conversation context), and sends the transcript text without attaching audio (configurable in **Settings → Voice → Voice transcription model**, defaulting to Gemini Helium, Medium). Press **Send** while recording to stop and send in one step, or **Stop** to review first. Once sent, the recording stays in the thread for playback.
 
 On web and desktop, press `Esc` to cancel a recording or click **×** next to the waveform to remove it. Choose **Undo** in the 10-second notice to put the recording back in your draft. You can play it before sending. A recording cancelled with `Esc` stays on this device unless you choose **Undo**.
 
@@ -30,7 +30,7 @@ When a client sends an M4A recording for local transcription, the host needs FFm
 
 To hide the microphone and disable the shortcut, open **Settings → Voice**. On web and desktop, set **Transcribe with** to **Off** and turn off **Raw audio**. If you leave **Raw audio** on, you can still record for supported models. On mobile, turning off **Enable dictation** disables both modes. Read aloud stays available.
 
-**Settings → Voice** shows what most people change: **Transcribe with**, the model in use (with a **Download** button if it isn't on disk yet), **Language**, **Your dictionary**, **Clean up transcripts**, and **Raw audio** (on by default). Everything else is under **Advanced**: Microphone, Recognition, Models, the project dictionary, and cleanup options. Settings search opens **Advanced** for you.
+**Settings → Voice** shows what most people change: **Transcribe with**, the model in use (with a **Download** button if it isn't on disk yet), **Language**, **Your dictionary**, **Clean up transcripts**, **Raw audio** (on by default), and **Voice transcription model**. Everything else is under **Advanced**: Microphone, Recognition, Models, the project dictionary, and cleanup options. Settings search opens **Advanced** for you.
 
 ## Set up a local transcription model
 
