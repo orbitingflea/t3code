@@ -9,6 +9,7 @@ import {
   VOICE_TURN_ENDPOINT_HTTP_PATH,
   VOICE_TURN_ENDPOINT_MAX_BODY_BYTES,
   VOICE_TURN_ENDPOINT_PREPARE_HTTP_PATH,
+  VOICE_VAD_MODEL_HTTP_PATH,
   VoiceTurnEndpointErrorResponse,
   VoiceTurnEndpointPrepareResult,
   VoiceTurnEndpointResult,
@@ -40,11 +41,21 @@ const decodePrepare = Schema.decodeUnknownEffect(VoiceTurnEndpointPrepareResult)
 const decodeError = Schema.decodeUnknownEffect(VoiceTurnEndpointErrorResponse);
 
 const makeHttpHarness = Effect.fn("VoiceTurnEndpointHttpTest.makeHttpHarness")(function* (
-  options: { readonly bytes?: Uint8Array; readonly bias?: number; readonly status?: number } = {},
+  options: {
+    readonly bytes?: Uint8Array;
+    readonly vadBytes?: Uint8Array;
+    readonly bias?: number;
+    readonly status?: number;
+  } = {},
 ) {
   const modelBytes = options.bytes ?? buildSyntheticSmartTurnOnnx(options.bias ?? 3);
+  const vadModelBytes =
+    options.vadBytes ?? Uint8Array.from([0x08, 0x0a, 0x12, 0x03, 0x76, 0x61, 0x64]);
   const sha256 = Hex.encode(
     yield* (yield* Digest.Digest).digest(Digest.sha256, modelBytes).pipe(Effect.orDie),
+  );
+  const vadSha256 = Hex.encode(
+    yield* (yield* Digest.Digest).digest(Digest.sha256, vadModelBytes).pipe(Effect.orDie),
   );
   const model: SpeechModelStore.ModelFile = {
     id: "fixture/smart-turn-v3",
@@ -53,17 +64,25 @@ const makeHttpHarness = Effect.fn("VoiceTurnEndpointHttpTest.makeHttpHarness")(f
     size: modelBytes.byteLength,
     sha256,
   };
+  const vadModel: SpeechModelStore.ModelFile = {
+    id: "fixture/silero-vad",
+    revision: "b".repeat(40),
+    filename: "silero-vad-fixture.onnx",
+    size: vadModelBytes.byteLength,
+    sha256: vadSha256,
+  };
   const requests: string[] = [];
   const downloadClient = HttpClient.make((request) =>
     Effect.sync(() => {
       requests.push(request.url);
+      const payload = request.url.includes("silero-vad-fixture.onnx") ? vadModelBytes : modelBytes;
       return HttpClientResponse.fromWeb(
         request,
         options.status !== undefined
           ? new Response("unavailable", { status: options.status })
-          : new Response(Buffer.from(modelBytes), {
+          : new Response(Buffer.from(payload), {
               status: 200,
-              headers: { "content-length": String(modelBytes.byteLength) },
+              headers: { "content-length": String(payload.byteLength) },
             }),
       );
     }),
@@ -83,7 +102,9 @@ const makeHttpHarness = Effect.fn("VoiceTurnEndpointHttpTest.makeHttpHarness")(f
     Layer.provideMerge(baseSupport),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
-  const layerService = SmartTurnService.makeLayer({ model }).pipe(Layer.provideMerge(layerStore));
+  const layerService = SmartTurnService.makeLayer({ model, vadModel }).pipe(
+    Layer.provideMerge(layerStore),
+  );
   const layerHttp = HttpRouter.serve(VoiceTurnEndpointHttp.layer, {
     disableListenLog: true,
     disableLogger: true,
@@ -92,7 +113,7 @@ const makeHttpHarness = Effect.fn("VoiceTurnEndpointHttpTest.makeHttpHarness")(f
     Layer.provideMerge(layerService),
     Layer.provideMerge(layerAuth),
   );
-  return { requests, layerHttp };
+  return { requests, vadModelBytes, layerHttp };
 });
 
 it.live("enforces auth/scopes and serves prepare, WAV, PCM16, and validation errors", () =>
@@ -187,6 +208,29 @@ it.live("enforces auth/scopes and serves prepare, WAV, PCM16, and validation err
       );
       expect(oversizedRes.status).toBe(400);
       expect((yield* decodeError(yield* oversizedRes.json)).code).toBe("invalid_audio");
+
+      expect((yield* client.execute(HttpClientRequest.get(VOICE_VAD_MODEL_HTTP_PATH))).status).toBe(
+        401,
+      );
+      expect(
+        (yield* client.execute(
+          HttpClientRequest.get(VOICE_VAD_MODEL_HTTP_PATH).pipe(
+            HttpClientRequest.setHeader("authorization", `Bearer ${readOnlyToken}`),
+          ),
+        )).status,
+      ).toBe(403);
+
+      const vadRes = yield* client.execute(
+        HttpClientRequest.get(VOICE_VAD_MODEL_HTTP_PATH).pipe(
+          HttpClientRequest.setHeader("authorization", authHeader),
+        ),
+      );
+      expect(vadRes.status).toBe(200);
+      expect(vadRes.headers["content-type"]).toBe("application/octet-stream");
+      expect(vadRes.headers["cache-control"]).toBe("private, max-age=86400, immutable");
+      expect(new Uint8Array(yield* vadRes.arrayBuffer)).toEqual(
+        Uint8Array.from([0x08, 0x0a, 0x12, 0x03, 0x76, 0x61, 0x64]),
+      );
     }).pipe(Effect.provide(layerHttp));
   }).pipe(Effect.scoped, Effect.provide(NodeCrypto.layer)),
 );
@@ -226,6 +270,14 @@ it.live("maps low probability, download failures (503), and load failures (500)"
       const parsed = yield* decodeError(yield* res.json);
       expect(parsed.code).toBe("model_download_failed");
       expect(parsed.detail).toBe("The model download server answered with HTTP 503.");
+
+      const vadFail = yield* client.execute(
+        HttpClientRequest.get(VOICE_VAD_MODEL_HTTP_PATH).pipe(
+          HttpClientRequest.setHeader("authorization", `Bearer ${token}`),
+        ),
+      );
+      expect(vadFail.status).toBe(503);
+      expect((yield* decodeError(yield* vadFail.json)).code).toBe("model_download_failed");
     }).pipe(Effect.provide(failing.layerHttp));
 
     const corrupt = yield* makeHttpHarness({ bytes: Uint8Array.from([1, 2, 3, 4]) });

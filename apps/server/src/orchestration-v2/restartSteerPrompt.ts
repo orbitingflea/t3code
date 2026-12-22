@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts";
 import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import { appendLiveVoicePromptContext } from "@t3tools/shared/fork/liveVoicePrompt";
 import * as Effect from "effect/Effect";
 
 import {
@@ -86,10 +87,13 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
       .map((part, index) => {
         const text = withMessageSenderNote(
           part,
-          projectComposerContextForProvider({
-            text: part.text,
-            records: part.context?.records ?? [],
-          }),
+          appendLiveVoicePromptContext(
+            projectComposerContextForProvider({
+              text: part.text,
+              records: part.context?.records ?? [],
+            }),
+            part.context,
+          ),
         );
         return part.createdBy === "user" && promptMessages[index - 1]?.createdBy === "agent"
           ? `User message:\n${text}`

@@ -1,4 +1,5 @@
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import { appendLiveVoicePromptContext } from "@t3tools/shared/fork/liveVoicePrompt";
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import {
   MessageId,
@@ -488,10 +489,13 @@ export const layer: Layer.Layer<
                 messageId: message.id,
                 text: withMessageSenderNote(
                   message,
-                  projectComposerContextForProvider({
-                    text: message.text,
-                    records: message.context?.records ?? [],
-                  }),
+                  appendLiveVoicePromptContext(
+                    projectComposerContextForProvider({
+                      text: message.text,
+                      records: message.context?.records ?? [],
+                    }),
+                    message.context,
+                  ),
                 ),
                 attachments: message.attachments,
                 createdBy: message.createdBy,

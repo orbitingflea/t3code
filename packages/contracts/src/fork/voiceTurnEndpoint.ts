@@ -3,6 +3,17 @@ import * as Schema from "effect/Schema";
 export const VOICE_TURN_ENDPOINT_HTTP_PATH = "/api/fork/voice/turn-endpoint" as const;
 export const VOICE_TURN_ENDPOINT_PREPARE_HTTP_PATH =
   "/api/fork/voice/turn-endpoint/prepare" as const;
+export const VOICE_VAD_MODEL_HTTP_PATH = "/api/fork/voice/vad-model" as const;
+
+export const LIVE_VOICE_CONTEXT_KIND = "fork-live-voice" as const;
+export const LIVE_VOICE_MAX_SELECTED_TEXT_CHARS = 2_000 as const;
+
+export const LiveVoiceContextPayload = Schema.Struct({
+  selectedText: Schema.optionalKey(
+    Schema.String.check(Schema.isMaxLength(LIVE_VOICE_MAX_SELECTED_TEXT_CHARS)),
+  ),
+});
+export type LiveVoiceContextPayload = typeof LiveVoiceContextPayload.Type;
 
 export const VOICE_TURN_ENDPOINT_SAMPLE_RATE = 16_000 as const;
 export const VOICE_TURN_ENDPOINT_WINDOW_SECONDS = 8 as const;

@@ -857,6 +857,10 @@
     "./fork/voiceTranscription": {
       "types": "./src/fork/voiceTranscription.ts",
       "import": "./src/fork/voiceTranscription.ts"
+    },
+    "./fork/liveVoicePrompt": {
+      "types": "./src/fork/liveVoicePrompt.ts",
+      "import": "./src/fork/liveVoicePrompt.ts"
     }
   },
   "scripts": {
