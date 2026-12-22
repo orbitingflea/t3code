@@ -49,6 +49,7 @@ export * from "./fork/sidebarHidden.ts";
 export * from "./fork/threadSendOptions.ts";
 export * from "./fork/sessionViews.ts";
 export * from "./fork/voiceTranscription.ts";
+export * from "./fork/voiceTurnEndpoint.ts";
 export * from "./fork/remoteOpenSshTarget.ts";
 export * from "./managedPolicy.ts";
 export * from "./agentTools.ts";
