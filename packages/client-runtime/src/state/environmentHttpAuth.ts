@@ -102,20 +102,84 @@ const buildEnvironmentAuthHeaders = Effect.fn("environmentHttpAuth.buildEnvironm
  * the environment continues; its local caller's span would leave that trace
  * without a root.
  */
+const withEnvironmentRequestSpan = <A, E, R>(
+  prepared: Pick<PreparedConnection, "httpAuthorization">,
+  effect: Effect.Effect<A, E, R>,
+) =>
+  prepared.httpAuthorization?._tag === "Dpop"
+    ? effect.pipe(Effect.withSpan(ENVIRONMENT_REQUEST_SPAN, { root: true }), withRelayClientTracing)
+    : effect.pipe(Effect.withSpan(ENVIRONMENT_REQUEST_SPAN));
+
+interface AuthenticatedEnvironmentRequestBase<A> {
+  readonly prepared: Pick<
+    PreparedConnection,
+    "environmentId" | "httpBaseUrl" | "httpAuthorization" | "target"
+  >;
+  readonly signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>;
+  readonly remoteAuthorization?: Option.Option<
+    RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]
+  >;
+  readonly method: HttpMethod.HttpMethod;
+  readonly timeoutMs: number;
+  /** Extra fetch options, such as refusing redirects for credentialed audio uploads. */
+  readonly requestInit?: RequestInit;
+  /** Some endpoints report rejected credentials in a successful response. */
+  readonly isUnauthorizedResponse?: (response: NoInfer<A>) => boolean;
+}
+
 export const executeAuthenticatedEnvironmentHttpRequest = <
   Group extends Parameters<typeof makeEnvironmentHttpApiGroupClient>[1],
   A,
   E,
   R,
 >(
-  input: Parameters<typeof executeEnvironmentRequest<Group, A, E, R>>[0],
+  input: AuthenticatedEnvironmentRequestBase<A> & {
+    /**
+     * The URL to sign, from the group's contract URL builder. It encodes path
+     * params exactly like the request client, so the DPoP proof matches the
+     * URL actually sent.
+     */
+    readonly url: (urls: ReturnType<typeof makeEnvironmentHttpApiUrlBuilder>[Group]) => string;
+    readonly group: Group;
+    readonly request: (input: {
+      readonly client: Effect.Success<ReturnType<typeof makeEnvironmentHttpApiGroupClient<Group>>>;
+      readonly headers: EnvironmentHttpAuthHeaders;
+    }) => Effect.Effect<A, E, R>;
+  },
 ) =>
-  input.prepared.httpAuthorization?._tag === "Dpop"
-    ? executeEnvironmentRequest(input).pipe(
-        Effect.withSpan(ENVIRONMENT_REQUEST_SPAN, { root: true }),
-        withRelayClientTracing,
-      )
-    : executeEnvironmentRequest(input).pipe(Effect.withSpan(ENVIRONMENT_REQUEST_SPAN));
+  withEnvironmentRequestSpan(
+    input.prepared,
+    executeEnvironmentRequest<
+      A,
+      E,
+      Effect.Services<ReturnType<typeof makeEnvironmentHttpApiGroupClient<Group>>> | R
+    >({
+      ...input,
+      resolveUrl: (baseUrl) => input.url(makeEnvironmentHttpApiUrlBuilder(baseUrl)[input.group]),
+      send: ({ baseUrl, headers }) =>
+        makeEnvironmentHttpApiGroupClient(baseUrl, input.group).pipe(
+          Effect.flatMap((client) => input.request({ client, headers })),
+        ),
+    }),
+  );
+
+export const executeAuthenticatedEnvironmentRawHttpRequest = <A, E, R>(
+  input: AuthenticatedEnvironmentRequestBase<A> & {
+    readonly path: string;
+    readonly request: (input: {
+      readonly url: string;
+      readonly headers: EnvironmentHttpAuthHeaders;
+    }) => Effect.Effect<A, E, R>;
+  },
+) =>
+  withEnvironmentRequestSpan(
+    input.prepared,
+    executeEnvironmentRequest<A, E, R>({
+      ...input,
+      resolveUrl: (baseUrl) => new URL(input.path, baseUrl).toString(),
+      send: ({ requestUrl, headers }) => input.request({ url: requestUrl, headers }),
+    }),
+  );
 
 const HTTP_ORIGIN_REPORT_TIMEOUT_MS = 5_000;
 
@@ -133,7 +197,7 @@ export const executeConnectedEnvironmentHttpRequest = Effect.fn(
   "clientRuntime.state.executeConnectedEnvironmentHttpRequest",
 )(function* <Group extends Parameters<typeof makeEnvironmentHttpApiGroupClient>[1], A, E, R>(
   input: Omit<
-    Parameters<typeof executeEnvironmentRequest<Group, A, E, R>>[0],
+    Parameters<typeof executeAuthenticatedEnvironmentHttpRequest<Group, A, E, R>>[0],
     "prepared" | "signer" | "remoteAuthorization"
   >,
 ) {
@@ -157,42 +221,16 @@ export const executeConnectedEnvironmentHttpRequest = Effect.fn(
 
 const ENVIRONMENT_REQUEST_SPAN = "clientRuntime.state.executeAuthenticatedEnvironmentHttpRequest";
 
-const executeEnvironmentRequest = Effect.fnUntraced(function* <
-  Group extends Parameters<typeof makeEnvironmentHttpApiGroupClient>[1],
-  A,
-  E,
-  R,
->(input: {
-  readonly prepared: Pick<
-    PreparedConnection,
-    "environmentId" | "httpBaseUrl" | "httpAuthorization" | "target"
-  >;
-  readonly signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>;
-  readonly remoteAuthorization?: Option.Option<
-    RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]
-  >;
-  readonly method: HttpMethod.HttpMethod;
-  /**
-   * The URL to sign, from the group's contract URL builder. It encodes path
-   * params exactly like the request client, so the DPoP proof matches the
-   * URL actually sent.
-   */
-  readonly url: (urls: ReturnType<typeof makeEnvironmentHttpApiUrlBuilder>[Group]) => string;
-  readonly timeoutMs: number;
-  /** Extra fetch options, such as refusing redirects for credentialed audio uploads. */
-  readonly requestInit?: RequestInit;
-  readonly group: Group;
-  readonly request: (input: {
-    readonly client: Effect.Success<ReturnType<typeof makeEnvironmentHttpApiGroupClient<Group>>>;
-    readonly headers: EnvironmentHttpAuthHeaders;
-  }) => Effect.Effect<A, E, R>;
-  /** Some endpoints report rejected credentials in a successful response. */
-  readonly isUnauthorizedResponse?: (response: NoInfer<A>) => boolean;
-}): Effect.fn.Return<
-  A,
-  RemoteEnvironmentRequestError,
-  Effect.Services<ReturnType<typeof makeEnvironmentHttpApiGroupClient<Group>>> | R
-> {
+const executeEnvironmentRequest = Effect.fnUntraced(function* <A, E, R>(
+  input: AuthenticatedEnvironmentRequestBase<A> & {
+    readonly resolveUrl: (baseUrl: string) => string;
+    readonly send: (input: {
+      readonly baseUrl: string;
+      readonly requestUrl: string;
+      readonly headers: EnvironmentHttpAuthHeaders;
+    }) => Effect.Effect<A, E, R>;
+  },
+): Effect.fn.Return<A, RemoteEnvironmentRequestError, R> {
   const supervisor = yield* Effect.serviceOption(EnvironmentSupervisor.EnvironmentSupervisor);
   const registry = yield* Effect.serviceOption(EnvironmentRegistry.EnvironmentRegistry);
   const reportHttpOriginTransportFailure = (failedOrigin: string) => {
@@ -231,8 +269,7 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
 
   let httpBaseUrl = input.prepared.httpBaseUrl;
   let requestInFlight = false;
-  const requestUrlFor = (baseUrl: string) =>
-    input.url(makeEnvironmentHttpApiUrlBuilder(baseUrl)[input.group]);
+  const requestUrlFor = input.resolveUrl;
   return yield* Effect.gen(function* () {
     let rejectedAccessToken: string | undefined;
     for (;;) {
@@ -273,7 +310,6 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
       }
 
       const requestUrl = requestUrlFor(httpBaseUrl);
-      const client = yield* makeEnvironmentHttpApiGroupClient(httpBaseUrl, input.group);
       const headers = yield* buildEnvironmentAuthHeaders(
         authorization,
         input.method,
@@ -287,7 +323,7 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
         withEnvironmentRequestInit(
           authorization,
           input.requestInit,
-          input.request({ client, headers }),
+          input.send({ baseUrl: httpBaseUrl, requestUrl, headers }),
         ),
       ).pipe(Effect.result);
       requestInFlight = false;
