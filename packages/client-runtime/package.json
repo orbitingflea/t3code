@@ -208,6 +208,10 @@
       "types": "./src/unconfirmedSideChatFork.ts",
       "default": "./src/unconfirmedSideChatFork.ts"
     },
+    "./fork/voice-turn-endpoint": {
+      "types": "./src/fork/voiceTurnEndpoint.ts",
+      "default": "./src/fork/voiceTurnEndpoint.ts"
+    },
     "./scheduled-task-webhook": {
       "types": "./src/scheduledTaskWebhook.ts",
       "default": "./src/scheduledTaskWebhook.ts"
