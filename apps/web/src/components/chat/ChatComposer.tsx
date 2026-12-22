@@ -1915,7 +1915,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         assistantCitationRecordingOffset(
           readComposerSnapshot().value,
           citation,
-          getComposerDraft(composerDraftTarget)?.files ?? [],
+          composerContextRecords,
         );
       const insertion =
         offset === null ? undefined : composerEditorRef.current?.captureAttachmentInsertion(offset);
@@ -1937,7 +1937,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       const draft = getComposerDraft(live);
       if (committedIds.length === 0 || !draft) return false;
       const offset =
-        citation && assistantCitationRecordingOffset(draft.prompt, citation, draft.files);
+        citation &&
+        assistantCitationRecordingOffset(draft.prompt, citation, composerContextRecords);
       setComposerDraftPrompt(
         live,
         insertInlineContextReference(

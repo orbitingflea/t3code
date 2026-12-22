@@ -18,6 +18,7 @@ import {
   type ComposerPromptEditorHandle,
 } from "../ComposerPromptEditorTiptap";
 import { ComposerContextActionsContext } from "../composerContextActions";
+import { composerContextRecordsFromDraft } from "../composerContextPresentation";
 import { recordingFile } from "../files/voiceWaveform";
 import type { ComposerFileAttachment } from "../../composerDraftStore";
 import { fileContextReference } from "../../lib/composerContextRecords";
@@ -324,12 +325,14 @@ describe("citation comment voice persistence across thread switches", () => {
     hidden = false,
     storedPrompts,
     editorRef,
+    files = [],
     recordings,
   }: {
     activeThread: string;
     hidden?: boolean;
     storedPrompts: Record<string, string>;
     editorRef: React.RefObject<ComposerPromptEditorHandle | null>;
+    files?: ReadonlyArray<ComposerFileAttachment>;
     recordings?: ComposerCitationRecordings;
   }) {
     const [prompts, setPrompts] = useState(storedPrompts);
@@ -350,7 +353,7 @@ describe("citation comment voice persistence across thread switches", () => {
               editorRef={editorRef}
               value={prompts[activeThread] ?? ""}
               cursor={0}
-              contextRecords={new Map()}
+              contextRecords={composerContextRecordsFromDraft({ terminalContexts: [], files })}
               skills={[]}
               disabled={false}
               placeholder=""
@@ -375,7 +378,7 @@ describe("citation comment voice persistence across thread switches", () => {
     );
   }
 
-  it("keeps recordings beside a new citation in the order made, and Cancel keeps both", async () => {
+  it("keeps recordings beside a new citation in the order made, and Cancel drops only an unfinished one", async () => {
     using source = setup();
     chooseAudioDestination({
       kind: "environment",
@@ -385,9 +388,11 @@ describe("citation comment voice persistence across thread switches", () => {
       .spyOn(globalThis, "fetch")
       .mockImplementation(async () => new Response(new Float32Array(16_000).buffer));
     const cite = serializeAssistantCitation(citation);
-    const storedPrompts: Record<string, string> = { "thread-a": `See ${cite} later` };
+    const notesFile = createComposerFileAttachment(new File(["notes"], "notes.txt"));
+    const notes = formatInlineContextReference(fileContextReference(notesFile));
+    const storedPrompts: Record<string, string> = { "thread-a": `See ${cite} ${notes} later` };
     const editorRef = createRef<ComposerPromptEditorHandle>();
-    const files: ComposerFileAttachment[] = [];
+    const files = [notesFile];
     const attach = async (
       wav: Uint8Array<ArrayBuffer>,
       occurrence: Parameters<typeof assistantCitationRecordingOffset>[1],
@@ -396,7 +401,7 @@ describe("citation comment voice persistence across thread switches", () => {
       const offset = assistantCitationRecordingOffset(
         editor.readSnapshot().value,
         occurrence,
-        files,
+        composerContextRecordsFromDraft({ terminalContexts: [], files }),
       )!;
       const file = createComposerFileAttachment(recordingFile(wav));
       files.push(file);
@@ -410,6 +415,7 @@ describe("citation comment voice persistence across thread switches", () => {
         activeThread="thread-a"
         storedPrompts={storedPrompts}
         editorRef={editorRef}
+        files={files}
         recordings={{
           accepted: true,
           attach,
@@ -419,7 +425,7 @@ describe("citation comment voice persistence across thread switches", () => {
     );
     await act(async () =>
       editorRef.current?.requestCitationComment({
-        previousValue: "See later",
+        previousValue: `See ${notes} later`,
         value: storedPrompts["thread-a"]!,
         citationStart: "See ".length,
         sourceAnchor: source.sourceAnchor,
@@ -430,21 +436,22 @@ describe("citation comment voice persistence across thread switches", () => {
     for (const count of [1, 2]) {
       await startDictation("Record audio");
       await stopDictation();
-      await vi.waitFor(() => expect(files).toHaveLength(count));
+      await vi.waitFor(() => expect(files).toHaveLength(count + 1));
     }
 
-    const [first, second] = files.map((file) =>
-      formatInlineContextReference(fileContextReference(file)),
-    );
+    const [first, second] = files
+      .slice(1)
+      .map((file) => formatInlineContextReference(fileContextReference(file)));
     expect(textarea()).not.toBeNull();
     await vi.waitFor(() =>
-      expect(storedPrompts["thread-a"]).toBe(`See ${cite} ${first} ${second} later`),
+      expect(storedPrompts["thread-a"]).toBe(`See ${cite} ${first} ${second} ${notes} later`),
     );
     expect(mocks.transcribeCalls).toBe(transcribed);
 
+    await startDictation("Record audio");
     await clickButton("Cancel");
     expect(textarea()).toBeNull();
-    expect(storedPrompts["thread-a"]).toBe(`See ${cite} ${first} ${second} later`);
+    expect(storedPrompts["thread-a"]).toBe(`See ${cite} ${first} ${second} ${notes} later`);
     const afterRecordings = `See ${cite} ${first} ${second}`.length;
     await vi.waitFor(() =>
       expect(editorRef.current!.readSelectionRange()).toEqual({
@@ -452,6 +459,7 @@ describe("citation comment voice persistence across thread switches", () => {
         end: afterRecordings,
       }),
     );
+    expect(files).toHaveLength(3);
   });
 
   it("preserves an in-flight citation comment transcript on thread A after switching to thread B", async () => {

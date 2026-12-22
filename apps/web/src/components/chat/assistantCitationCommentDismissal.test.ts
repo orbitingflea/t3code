@@ -19,6 +19,7 @@ import {
   resolveAssistantCitationCommentDismissal,
   writeStoredAssistantCitationComment,
 } from "./assistantCitationCommentDismissal";
+import { composerContextRecordsFromDraft } from "../composerContextPresentation";
 import { createComposerFileAttachment } from "./composerAttachmentFiles";
 
 describe("resolveAssistantCitationCommentDismissal", () => {
@@ -91,8 +92,9 @@ describe("stored citation comment persistence", () => {
     );
     const cite = serializeAssistantCitation(citation);
     const occurrence = findAssistantCitationOccurrence(cite, 0, citation)!;
+    const records = composerContextRecordsFromDraft({ terminalContexts: [], files });
     const placed = (prompt: string) => {
-      const offset = assistantCitationRecordingOffset(prompt, occurrence, files);
+      const offset = assistantCitationRecordingOffset(prompt, occurrence, records);
       return offset === null ? null : prompt.slice(0, offset);
     };
 

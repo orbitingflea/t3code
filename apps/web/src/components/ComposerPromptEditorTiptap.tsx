@@ -188,6 +188,7 @@ import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection
 import { ComposerCodeBlockNodeView } from "./chat/ComposerCodeBlockNodeView";
 import {
   findAssistantCitationOccurrence,
+  assistantCitationRecordingOffset,
   readStoredAssistantCitationComment,
   resolveAssistantCitationCommentDismissal,
   writeStoredAssistantCitationComment,
@@ -657,6 +658,7 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
     commentContext.openComment?.key === citeKey ? commentContext.openComment : null;
   const citationVoiceDraft = commentContext.citationVoiceDraft;
   const recordings = commentContext.citationRecordings;
+  const contextRecords = use(ComposerContextRecordsContext);
   const voiceIdentity = commentTarget?.voiceIdentity;
   const speechTarget: AssistantCitationSpeechTarget | undefined =
     voiceIdentity && citationVoiceDraft
@@ -765,12 +767,16 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
     // Cite ends the text with a space after the chip; typing before it glues the words to the citation.
     // Mid-text, skipping the space would glue them to the next word instead. A caret before the
     // citation's recordings would let the next citation come between them.
-    const end = pos + current.nodeSize;
     const { doc } = editor.state;
-    const rest = doc.textBetween(end, doc.resolve(end).end(), null, (leaf) =>
-      leaf.type.name === "composer-context-reference" ? "\ufffd" : "\ufffc",
-    );
-    const caret = end + (/^(?: *\ufffd)*(?: +$)?/.exec(rest)?.[0].length ?? 0);
+    const map = serializeEditorDoc(doc);
+    const occurrence = resolveAssistantCitationOccurrence(doc, citeKey);
+    const offset =
+      occurrence && assistantCitationRecordingOffset(map.value, occurrence, contextRecords);
+    const end =
+      offset == null ? pos + current.nodeSize : flatToPm(map, markdownToFlat(map, offset));
+    const textEnd = doc.resolve(end).end();
+    const trailingSpace = /^ +$/.test(doc.textBetween(end, textEnd, null, "\ufffc"));
+    const caret = trailingSpace ? textEnd : end;
     // The send's controlled rewrite may still be pending; emitting this caret move would restore the old prompt.
     editor.chain().setMeta(SILENT_SELECTION_META, sent).focus(caret).run();
   };

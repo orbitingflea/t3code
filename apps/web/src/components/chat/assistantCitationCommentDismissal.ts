@@ -8,8 +8,7 @@ import {
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 
-import type { ComposerFileAttachment } from "~/composerDraftStore";
-import { fileContextReference } from "~/lib/composerContextRecords";
+import type { ComposerDraftContextRecords } from "../composerContextPresentation";
 
 type AssistantCitationCommentDismissal =
   | { kind: "commit"; comment: string }
@@ -105,19 +104,15 @@ export function writeStoredAssistantCitationComment(
 export function assistantCitationRecordingOffset(
   prompt: string,
   occurrence: AssistantCitationOccurrence,
-  files: ReadonlyArray<ComposerFileAttachment>,
+  records: ComposerDraftContextRecords,
 ): number | null {
   const match = locateAssistantCitationOccurrence(prompt, occurrence);
   if (!match) return null;
-  const recordingIds = new Set(
-    files
-      .filter((file) => voiceMessageDuration(file) !== null)
-      .map((file) => fileContextReference(file).contextId),
-  );
   let end = match.end;
   for (const reference of collectComposerContextReferences(prompt)) {
     if (reference.start < end) continue;
-    if (!recordingIds.has(reference.contextId)) break;
+    const entry = records.get(reference.contextId);
+    if (entry?.kind !== "file" || voiceMessageDuration(entry.record) === null) break;
     if (!/^ *$/.test(prompt.slice(end, reference.start))) break;
     end = reference.end;
   }

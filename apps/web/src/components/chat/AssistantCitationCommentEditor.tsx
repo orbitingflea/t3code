@@ -119,7 +119,7 @@ export function AssistantCitationCommentEditor({
     return true;
   };
   const discard = () => {
-    speech.cancel();
+    speech.abandon();
     onCancel();
   };
   const cancel = () => {
