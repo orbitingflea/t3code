@@ -15,6 +15,7 @@ import { HttpBody, HttpClient, HttpClientRequest, type HttpClientResponse } from
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection } from "../connection/model.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
+import type { RemoteEnvironmentRequestError } from "../rpc/http.ts";
 import { executeAuthenticatedEnvironmentRawHttpRequest } from "../state/environmentHttpAuth.ts";
 
 const PREPARE_TIMEOUT_MS = 130_000;
@@ -42,6 +43,36 @@ export class VoiceTurnEndpointClientError extends Schema.TaggedError<VoiceTurnEn
   },
 ) {}
 
+type VoiceOutcome<A> =
+  | { readonly _tag: "ok"; readonly value: A }
+  | { readonly _tag: "error"; readonly error: VoiceTurnEndpointClientError };
+
+function mapTransportError(cause: RemoteEnvironmentRequestError): VoiceTurnEndpointClientError {
+  if (cause._tag === "EnvironmentAuthInvalidError") {
+    return new VoiceTurnEndpointClientError({
+      status: 401,
+      code: cause.code,
+      message: cause.message,
+      cause,
+    });
+  }
+  if (
+    cause._tag === "EnvironmentScopeRequiredError" ||
+    cause._tag === "EnvironmentOperationForbiddenError"
+  ) {
+    return new VoiceTurnEndpointClientError({
+      status: 403,
+      code: cause.code,
+      message: cause.message,
+      cause,
+    });
+  }
+  return new VoiceTurnEndpointClientError({
+    message: cause.message,
+    cause,
+  });
+}
+
 const executeVoiceRequest = Effect.fn("clientRuntime.fork.voiceTurnEndpoint.executeVoiceRequest")(
   function* <A>(input: {
     readonly prepared: VoicePreparedConnection;
@@ -51,7 +82,7 @@ const executeVoiceRequest = Effect.fn("clientRuntime.fork.voiceTurnEndpoint.exec
     readonly body?: { readonly bytes: Uint8Array; readonly contentType: string };
     readonly parse: (
       response: HttpClientResponse.HttpClientResponse,
-    ) => Effect.Effect<A, VoiceTurnEndpointClientError>;
+    ) => Effect.Effect<VoiceOutcome<A>>;
   }): Effect.fn.Return<A, VoiceTurnEndpointClientError, HttpClient.HttpClient> {
     const httpClient = yield* HttpClient.HttpClient;
     const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
@@ -59,7 +90,7 @@ const executeVoiceRequest = Effect.fn("clientRuntime.fork.voiceTurnEndpoint.exec
       RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
     );
 
-    const response = yield* executeAuthenticatedEnvironmentRawHttpRequest({
+    const outcome = yield* executeAuthenticatedEnvironmentRawHttpRequest({
       prepared: input.prepared,
       signer,
       remoteAuthorization,
@@ -86,39 +117,44 @@ const executeVoiceRequest = Effect.fn("clientRuntime.fork.voiceTurnEndpoint.exec
           const json = yield* res.json.pipe(Effect.orElseSucceed(() => undefined));
           const authError = decodeAuthInvalid(json);
           if (Option.isSome(authError)) return yield* authError.value;
+          return {
+            _tag: "error",
+            error: new VoiceTurnEndpointClientError({
+              status: 401,
+              message: "Voice request failed with HTTP 401.",
+            }),
+          } satisfies VoiceOutcome<A>;
         }
-        return res;
+        if (res.status < 200 || res.status >= 300) {
+          const json = yield* res.json.pipe(Effect.orElseSucceed(() => undefined));
+          const decoded = decodeError(json);
+          if (Option.isSome(decoded)) {
+            return {
+              _tag: "error",
+              error: new VoiceTurnEndpointClientError({
+                status: res.status,
+                code: decoded.value.code,
+                message: decoded.value.detail
+                  ? `${decoded.value.message} ${decoded.value.detail}`
+                  : decoded.value.message,
+                ...(decoded.value.detail === undefined ? {} : { detail: decoded.value.detail }),
+              }),
+            } satisfies VoiceOutcome<A>;
+          }
+          return {
+            _tag: "error",
+            error: new VoiceTurnEndpointClientError({
+              status: res.status,
+              message: `Voice request failed with HTTP ${res.status}.`,
+            }),
+          } satisfies VoiceOutcome<A>;
+        }
+        return yield* input.parse(res);
       }),
-    }).pipe(
-      Effect.mapError(
-        (cause) =>
-          new VoiceTurnEndpointClientError({
-            message: cause.message,
-            cause,
-          }),
-      ),
-    );
+    }).pipe(Effect.mapError(mapTransportError));
 
-    if (response.status < 200 || response.status >= 300) {
-      const json = yield* response.json.pipe(Effect.orElseSucceed(() => undefined));
-      const decoded = decodeError(json);
-      if (Option.isSome(decoded)) {
-        return yield* new VoiceTurnEndpointClientError({
-          status: response.status,
-          code: decoded.value.code,
-          message: decoded.value.detail
-            ? `${decoded.value.message} ${decoded.value.detail}`
-            : decoded.value.message,
-          ...(decoded.value.detail === undefined ? {} : { detail: decoded.value.detail }),
-        });
-      }
-      return yield* new VoiceTurnEndpointClientError({
-        status: response.status,
-        message: `Voice request failed with HTTP ${response.status}.`,
-      });
-    }
-
-    return yield* input.parse(response);
+    if (outcome._tag === "error") return yield* outcome.error;
+    return outcome.value;
   },
 );
 
@@ -137,12 +173,18 @@ export const prepareEnvironmentVoiceTurnEndpoint = (
     parse: (response) =>
       response.json.pipe(
         Effect.flatMap(decodePrepare),
-        Effect.mapError(
-          (cause) =>
-            new VoiceTurnEndpointClientError({
+        Effect.map((value): VoiceOutcome<VoiceTurnEndpointPrepareResult> => ({
+          _tag: "ok",
+          value,
+        })),
+        Effect.catch((cause) =>
+          Effect.succeed<VoiceOutcome<VoiceTurnEndpointPrepareResult>>({
+            _tag: "error",
+            error: new VoiceTurnEndpointClientError({
               message: "Invalid response from voice turn-endpoint prepare.",
               cause,
             }),
+          }),
         ),
       ),
   });
@@ -161,12 +203,15 @@ export const detectEnvironmentVoiceTurnEndpoint = (
     parse: (response) =>
       response.json.pipe(
         Effect.flatMap(decodeResult),
-        Effect.mapError(
-          (cause) =>
-            new VoiceTurnEndpointClientError({
+        Effect.map((value): VoiceOutcome<VoiceTurnEndpointResult> => ({ _tag: "ok", value })),
+        Effect.catch((cause) =>
+          Effect.succeed<VoiceOutcome<VoiceTurnEndpointResult>>({
+            _tag: "error",
+            error: new VoiceTurnEndpointClientError({
               message: "Invalid response from voice turn-endpoint detection.",
               cause,
             }),
+          }),
         ),
       ),
   });
@@ -179,15 +224,40 @@ export const fetchEnvironmentVoiceVadModel = (
     method: "GET",
     path: VOICE_VAD_MODEL_HTTP_PATH,
     timeoutMs: VAD_MODEL_TIMEOUT_MS,
-    parse: (response) =>
-      response.arrayBuffer.pipe(
-        Effect.map((buffer) => new Uint8Array(buffer)),
-        Effect.mapError(
-          (cause) =>
-            new VoiceTurnEndpointClientError({
+    parse: Effect.fnUntraced(function* (response) {
+      const contentType = response.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
+      if (contentType !== "application/octet-stream") {
+        return {
+          _tag: "error",
+          error: new VoiceTurnEndpointClientError({
+            status: response.status,
+            message: "Unexpected content type for voice VAD model.",
+          }),
+        } satisfies VoiceOutcome<Uint8Array<ArrayBuffer>>;
+      }
+      return yield* response.arrayBuffer.pipe(
+        Effect.map((buffer): VoiceOutcome<Uint8Array<ArrayBuffer>> => {
+          const bytes = new Uint8Array(buffer);
+          if (bytes.byteLength === 0) {
+            return {
+              _tag: "error",
+              error: new VoiceTurnEndpointClientError({
+                status: response.status,
+                message: "Voice VAD model response was empty.",
+              }),
+            };
+          }
+          return { _tag: "ok", value: bytes };
+        }),
+        Effect.catch((cause) =>
+          Effect.succeed<VoiceOutcome<Uint8Array<ArrayBuffer>>>({
+            _tag: "error",
+            error: new VoiceTurnEndpointClientError({
               message: "Could not read voice VAD model bytes.",
               cause,
             }),
+          }),
         ),
-      ),
+      );
+    }),
   });
