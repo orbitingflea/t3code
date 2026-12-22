@@ -31,7 +31,7 @@ export function confirmServerModelEnvironment(
 ): Promise<boolean> {
   return confirmAlert({
     title: `Send audio and context to ${label}?`,
-    message: `Finished recordings and recent conversation context will be sent to ${displayUrl ?? label} for transcription. You can switch back to This device at any time.`,
+    message: `Finished recordings and recent conversation context will be sent to ${displayUrl ?? label} and forwarded to its Antigravity provider for transcription. You can switch back to This device at any time.`,
     confirmTitle: "Use server model",
   });
 }

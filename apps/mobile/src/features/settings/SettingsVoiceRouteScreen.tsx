@@ -55,6 +55,7 @@ import {
 } from "../voice-input/VoiceInputProvider";
 import { VoiceTranscriptionModelSection } from "../../fork/voiceTranscription/VoiceTranscriptionModelSection";
 import {
+  chooseServerModelOrCloud,
   confirmServerModelEnvironment,
   ServerModelDictationChoice,
   ServerModelDictationStatus,
@@ -183,10 +184,16 @@ function EnvironmentChoice({
       onPress={() => {
         if (selected) return;
         if (!local) {
+          const confirmServerModel = () =>
+            confirmServerModelEnvironment(environment, () =>
+              saveDestination(environment.environmentId, m, "server-model"),
+            );
+          if (cloud && serverModelReady) {
+            chooseServerModelOrCloud(environment, confirmServerModel, onCloudOnly);
+            return;
+          }
           if (cloud) return onCloudOnly();
-          confirmServerModelEnvironment(environment, () =>
-            saveDestination(environment.environmentId, m, "server-model"),
-          );
+          confirmServerModel();
           return;
         }
         Dialog.confirm({
@@ -235,7 +242,12 @@ function EnvironmentMethodSections({
         <ServerModelDictationChoice
           environment={environment}
           selected={destination?.kind === "server-model"}
-          onSelect={() => saveDestination(id, m, "server-model")}
+          onSelect={() => {
+            if (destination?.kind === "server-model") return;
+            confirmServerModelEnvironment(environment, () =>
+              saveDestination(id, m, "server-model"),
+            );
+          }}
         />
       ) : null}
       {cloudCapable ? (
