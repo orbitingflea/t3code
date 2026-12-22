@@ -1,0 +1,128 @@
+import {
+  AuthOrchestrationOperateScope,
+  VOICE_TURN_ENDPOINT_HTTP_PATH,
+  VOICE_TURN_ENDPOINT_MAX_BODY_BYTES,
+  VOICE_TURN_ENDPOINT_PREPARE_HTTP_PATH,
+  type VoiceTurnEndpointErrorResponse,
+  type VoiceTurnEndpointPrepareResult,
+} from "@t3tools/contracts";
+import * as ByteSize from "effect/ByteSize";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+
+import { withAuthenticatedRawRoute } from "../../auth/http.ts";
+import * as SpeechModelStore from "../../speech/SpeechModelStore.ts";
+import { decodeTurnEndpointAudio } from "./audioInput.ts";
+import * as SmartTurnService from "./SmartTurnService.ts";
+
+const NO_STORE = { "cache-control": "no-store" } as const;
+
+const errorResponse = (
+  status: number,
+  body: VoiceTurnEndpointErrorResponse,
+): HttpServerResponse.HttpServerResponse =>
+  HttpServerResponse.jsonUnsafe(body, { status, headers: NO_STORE });
+
+const mapSmartTurnErrors = <R>(
+  effect: Effect.Effect<HttpServerResponse.HttpServerResponse, SmartTurnService.SmartTurnError, R>,
+) =>
+  effect.pipe(
+    Effect.catchTags({
+      SmartTurnInvalidAudioError: (error) =>
+        Effect.succeed(
+          errorResponse(400, {
+            code: "invalid_audio",
+            message: error.message,
+          }),
+        ),
+      SmartTurnModelDownloadError: (error) =>
+        Effect.logWarning("Smart Turn model download failed", { cause: error.cause }).pipe(
+          Effect.as(
+            (() => {
+              const detail = SpeechModelStore.describeSpeechModelDownloadFailure(error.cause);
+              return errorResponse(503, {
+                code: "model_download_failed",
+                message: error.message,
+                ...(detail === undefined ? {} : { detail }),
+              });
+            })(),
+          ),
+        ),
+      SmartTurnInferenceError: (error) =>
+        Effect.logWarning("Smart Turn inference failed", {
+          stage: error.stage,
+          cause: error.cause,
+        }).pipe(
+          Effect.as(
+            errorResponse(500, {
+              code: "inference_failed",
+              message: error.message,
+            }),
+          ),
+        ),
+    }),
+  );
+
+const readAudioBody = Effect.fn("VoiceTurnEndpointHttp.readAudioBody")(function* () {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const contentLength = request.headers["content-length"];
+  if (contentLength !== undefined && Number(contentLength) > VOICE_TURN_ENDPOINT_MAX_BODY_BYTES) {
+    return yield* new SmartTurnService.SmartTurnInvalidAudioError({
+      reason: "Audio payload exceeds the maximum allowed size.",
+    });
+  }
+  const buffer = yield* request.arrayBuffer.pipe(
+    Effect.provideService(
+      HttpServerRequest.MaxBodySize,
+      ByteSize.bytes(VOICE_TURN_ENDPOINT_MAX_BODY_BYTES),
+    ),
+    Effect.tapError((cause) =>
+      Effect.logDebug("Rejected invalid voice turn-endpoint body", { cause }),
+    ),
+    Effect.mapError(
+      () =>
+        new SmartTurnService.SmartTurnInvalidAudioError({
+          reason: "Audio payload could not be read or exceeds the maximum allowed size.",
+        }),
+    ),
+  );
+  const decoded = decodeTurnEndpointAudio(new Uint8Array(buffer), request.headers["content-type"]);
+  if (!decoded.ok) {
+    return yield* new SmartTurnService.SmartTurnInvalidAudioError({ reason: decoded.reason });
+  }
+  return decoded.samples;
+});
+
+export const layer = Layer.unwrap(
+  Effect.gen(function* () {
+    const smartTurn = yield* SmartTurnService.SmartTurnService;
+
+    return Layer.mergeAll(
+      HttpRouter.add(
+        "POST",
+        VOICE_TURN_ENDPOINT_HTTP_PATH,
+        withAuthenticatedRawRoute(AuthOrchestrationOperateScope, () =>
+          Effect.gen(function* () {
+            const audio = yield* readAudioBody();
+            const result = yield* smartTurn.detectEndOfTurn(audio);
+            return HttpServerResponse.jsonUnsafe(result, { status: 200, headers: NO_STORE });
+          }).pipe(mapSmartTurnErrors),
+        ),
+      ),
+      HttpRouter.add(
+        "POST",
+        VOICE_TURN_ENDPOINT_PREPARE_HTTP_PATH,
+        withAuthenticatedRawRoute(AuthOrchestrationOperateScope, () =>
+          smartTurn.prepare.pipe(
+            Effect.map(() => {
+              const payload: VoiceTurnEndpointPrepareResult = { ready: true };
+              return HttpServerResponse.jsonUnsafe(payload, { status: 200, headers: NO_STORE });
+            }),
+            mapSmartTurnErrors,
+          ),
+        ),
+      ),
+    );
+  }),
+);

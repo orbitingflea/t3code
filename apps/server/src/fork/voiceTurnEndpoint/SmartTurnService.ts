@@ -56,7 +56,7 @@ export class SmartTurnInferenceError extends Schema.TaggedError<SmartTurnInferen
   }
 }
 
-type SmartTurnError =
+export type SmartTurnError =
   | SmartTurnInvalidAudioError
   | SmartTurnModelDownloadError
   | SmartTurnInferenceError;
@@ -228,3 +228,5 @@ const makeWithOptions = Effect.fn("SmartTurnService.make")(function* (
 
 export const makeLayer = (options?: SmartTurnServiceOptions) =>
   Layer.effect(SmartTurnService, makeWithOptions(options));
+
+export const layer = makeLayer();
