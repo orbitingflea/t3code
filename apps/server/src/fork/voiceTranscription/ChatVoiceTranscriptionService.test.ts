@@ -3,6 +3,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  DEFAULT_SERVER_SETTINGS,
   EventId,
   MessageId,
   ProjectId,
@@ -50,6 +51,7 @@ import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.t
 import { buildAntigravityModelsFromSession } from "../../provider/AntigravityProvider.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import { antigravityModelSupportsAudioInput } from "./antigravityAudioModels.ts";
+import { transcribeVoiceAttachment } from "./voiceTranscriptionRunner.ts";
 import * as ChatVoiceTranscriptionService from "./ChatVoiceTranscriptionService.ts";
 import {
   prepareCarriedVoiceItemForNonAudioModel,
@@ -1079,5 +1081,91 @@ it.effect("re-queues failed voice transcripts when manually resuming a voice-fai
         "Transcribed via manual resume",
       );
     }).pipe(Effect.provide(layer));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("uses configured voiceTranscriptionModelSelection when transcribing attachments", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-runner-setting-" });
+    const att = makeVoiceAttachment("thread-voice-runner-att", "Voice.wav");
+    const calls: Array<{
+      readonly instanceId: string;
+      readonly model: string;
+      readonly thoughtLevel: string;
+    }> = [];
+    const secondInstanceId = ProviderInstanceId.make("antigravity-custom");
+    const serverConfig = ServerConfig.ServerConfig.of({
+      attachmentsDir: `${baseDir}/attachments`,
+    } as never);
+    yield* fs.makeDirectory(`${baseDir}/attachments`, { recursive: true });
+    yield* fs.writeFile(`${baseDir}/attachments/${att.id}.wav`, new Uint8Array([1, 2, 3, 4]));
+
+    const makeInstance = (instanceId: ProviderInstanceId) =>
+      ({
+        instanceId,
+        driverKind: ProviderDriverKind.make("antigravity"),
+        enabled: true,
+        transcribeVoice: (req: { readonly model: string; readonly thoughtLevel: string }) => {
+          calls.push({ instanceId, model: req.model, thoughtLevel: req.thoughtLevel });
+          return Effect.succeed("Configured transcript");
+        },
+      }) as never;
+
+    const outcome = yield* transcribeVoiceAttachment({
+      attachment: att,
+      context: [],
+      logContext: {},
+      instances: {
+        listInstances: Effect.succeed([
+          makeInstance(antigravityInstanceId),
+          makeInstance(secondInstanceId),
+        ]),
+      } as never,
+      config: serverConfig,
+      fileSystem: fs,
+      hostEnv: {},
+      serverSettings: Option.some({
+        getSettings: Effect.succeed({
+          ...DEFAULT_SERVER_SETTINGS,
+          voiceTranscriptionModelSelection: {
+            instanceId: secondInstanceId,
+            model: "gemini-4-neon",
+            options: [{ id: "thinking_level", value: "low" }],
+          },
+        }),
+      }),
+    });
+
+    assert.deepStrictEqual(outcome, { status: "completed", transcript: "Configured transcript" });
+    assert.deepStrictEqual(calls, [
+      { instanceId: secondInstanceId, model: "gemini-4-neon", thoughtLevel: "low" },
+    ]);
+
+    calls.length = 0;
+    const unavailableOutcome = yield* transcribeVoiceAttachment({
+      attachment: att,
+      context: [],
+      logContext: {},
+      instances: {
+        listInstances: Effect.succeed([makeInstance(antigravityInstanceId)]),
+      } as never,
+      config: serverConfig,
+      fileSystem: fs,
+      hostEnv: {},
+      serverSettings: Option.some({
+        getSettings: Effect.succeed({
+          ...DEFAULT_SERVER_SETTINGS,
+          voiceTranscriptionModelSelection: {
+            instanceId: secondInstanceId,
+            model: "gemini-4-neon",
+            options: [{ id: "thinking_level", value: "low" }],
+          },
+        }),
+      }),
+    });
+
+    assert.strictEqual(unavailableOutcome.status, "failed");
+    assert.deepStrictEqual(calls, []);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

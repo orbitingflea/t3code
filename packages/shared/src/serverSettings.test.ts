@@ -760,6 +760,20 @@ describe("resolveSpeechPostProcessingModelSelection", () => {
       applyServerSettingsPatch(pinned, { speechPostProcessingModelSelection: null })
         .speechPostProcessingModelSelection,
     ).toBeNull();
+
+    const voiceModel = createModelSelection(
+      ProviderInstanceId.make("antigravity"),
+      "gemini-4-neon",
+      [{ id: "thought_level", value: "low" }],
+    );
+    const patchedVoice = applyServerSettingsPatch(base, {
+      voiceTranscriptionModelSelection: voiceModel,
+    });
+    expect(patchedVoice.voiceTranscriptionModelSelection).toEqual(voiceModel);
+    expect(
+      applyServerSettingsPatch(patchedVoice, { voiceTranscriptionModelSelection: null })
+        .voiceTranscriptionModelSelection,
+    ).toBeNull();
   });
 });
 

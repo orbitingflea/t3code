@@ -4,8 +4,11 @@ import type {
   VoiceMessageTranscriptApplyOutcome,
 } from "@t3tools/contracts";
 import {
+  DEFAULT_VOICE_TRANSCRIPTION_MODEL,
+  DEFAULT_VOICE_TRANSCRIPTION_THOUGHT_LEVEL,
   isProviderDisabledForProject,
   isProviderEnabledForVoiceTranscription,
+  modelSupportsNativeAudioInput,
 } from "@t3tools/shared/fork/voiceTranscription";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -21,9 +24,8 @@ import {
   buildVoiceTranscriptionPrompt,
   type VoiceTranscriptionContextTurn,
 } from "./voiceTranscriptionModel.ts";
+import { antigravityModelSupportsAudioInput } from "./antigravityAudioModels.ts";
 
-const DEFAULT_MODEL = "gemini-helium";
-const DEFAULT_THOUGHT_LEVEL = "medium";
 const MAX_ERROR_MESSAGE_CHARS = 300;
 
 class VoiceTranscriptionStepError extends Schema.TaggedError<VoiceTranscriptionStepError>()(
@@ -59,9 +61,11 @@ export const transcribeVoiceAttachment = Effect.fn("voiceTranscription.transcrib
       Pick<ServerSettings.ServerSettingsService["Service"], "getSettings">
     >;
   }): Effect.fn.Return<VoiceMessageTranscriptApplyOutcome> {
-    const model = input.hostEnv.T3_VOICE_TRANSCRIPTION_MODEL?.trim() || DEFAULT_MODEL;
-    const thoughtLevel =
-      input.hostEnv.T3_VOICE_TRANSCRIPTION_THOUGHT_LEVEL?.trim() || DEFAULT_THOUGHT_LEVEL;
+    const defaultModel =
+      input.hostEnv.T3_VOICE_TRANSCRIPTION_MODEL?.trim() || DEFAULT_VOICE_TRANSCRIPTION_MODEL;
+    const defaultThoughtLevel =
+      input.hostEnv.T3_VOICE_TRANSCRIPTION_THOUGHT_LEVEL?.trim() ||
+      DEFAULT_VOICE_TRANSCRIPTION_THOUGHT_LEVEL;
 
     return yield* Effect.gen(function* () {
       if (input.attachment === undefined) {
@@ -96,7 +100,8 @@ export const transcribeVoiceAttachment = Effect.fn("voiceTranscription.transcrib
           ? yield* input.providerRegistry.value.getProviders
           : undefined;
       const active = yield* input.instances.listInstances;
-      const target = active.find((instance) => {
+      const scope = { settings, projectId: input.projectId ?? null };
+      const eligible = active.filter((instance) => {
         if (
           instance.driverKind !== "antigravity" ||
           !instance.enabled ||
@@ -108,22 +113,66 @@ export const transcribeVoiceAttachment = Effect.fn("voiceTranscription.transcrib
           const snapshot = snapshots.find(
             (candidate) => candidate.instanceId === instance.instanceId,
           );
-          return (
-            snapshot !== undefined &&
-            isProviderEnabledForVoiceTranscription(snapshot, {
-              settings,
-              projectId: input.projectId ?? null,
-            })
-          );
+          return snapshot !== undefined && isProviderEnabledForVoiceTranscription(snapshot, scope);
         }
         if (settings !== null) {
-          return !isProviderDisabledForProject(instance.instanceId, {
-            settings,
-            projectId: input.projectId ?? null,
-          });
+          return !isProviderDisabledForProject(instance.instanceId, scope);
         }
         return true;
       });
+      const configured = settings?.voiceTranscriptionModelSelection ?? null;
+      const configuredSnapshot =
+        configured === null
+          ? undefined
+          : snapshots?.find((candidate) => candidate.instanceId === configured.instanceId);
+      const configuredTarget =
+        configured === null
+          ? undefined
+          : eligible.find((instance) => {
+              if (instance.instanceId !== configured.instanceId) return false;
+              if (snapshots === undefined) return true;
+              if (configuredSnapshot === undefined) return false;
+              return configuredSnapshot.models.length === 0
+                ? antigravityModelSupportsAudioInput(configured.model)
+                : modelSupportsNativeAudioInput([configuredSnapshot], configured);
+            });
+      if (configured !== null && configuredTarget === undefined) {
+        return yield* new VoiceTranscriptionStepError({
+          detail:
+            "The configured voice transcription model is unavailable or does not support audio input.",
+        });
+      }
+      const target = configured !== null ? configuredTarget : eligible[0];
+      const model =
+        configuredTarget !== undefined && configured !== null ? configured.model : defaultModel;
+      const configuredModelSnapshot =
+        configuredTarget !== undefined && configured !== null
+          ? configuredSnapshot?.models.find(
+              (candidate) =>
+                candidate.slug === configured.model ||
+                candidate.aliases?.includes(configured.model) === true,
+            )
+          : undefined;
+      const reasoningOptionId = configuredModelSnapshot?.capabilities?.optionDescriptors?.find(
+        (descriptor) =>
+          descriptor.type === "select" &&
+          (descriptor.role === "reasoning" ||
+            descriptor.id === "thought_level" ||
+            descriptor.id === "thinking_level"),
+      )?.id;
+      const configuredThoughtLevel = configured?.options?.find(
+        (option) =>
+          (reasoningOptionId !== undefined && option.id === reasoningOptionId) ||
+          option.id === "thought_level" ||
+          option.id === "thinking_level",
+      )?.value;
+      const thoughtLevel =
+        configuredTarget !== undefined &&
+        configured !== null &&
+        typeof configuredThoughtLevel === "string" &&
+        configuredThoughtLevel.trim().length > 0
+          ? configuredThoughtLevel.trim()
+          : defaultThoughtLevel;
       if (target?.transcribeVoice === undefined) {
         return yield* new VoiceTranscriptionStepError({
           detail: "No ready Antigravity provider instance is available for voice transcription.",
