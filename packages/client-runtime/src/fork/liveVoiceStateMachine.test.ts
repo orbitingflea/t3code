@@ -1,0 +1,161 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import { LiveVoiceStateMachine, type LiveVoiceSegmenterAction } from "./liveVoiceStateMachine.ts";
+
+const FRAME_SAMPLES = 512; // 32 ms at 16 kHz
+
+function makeFrame(fill: number, length = FRAME_SAMPLES): Float32Array {
+  const buf = new Float32Array(length);
+  buf.fill(fill);
+  return buf;
+}
+
+function pushMany(
+  fsm: LiveVoiceStateMachine,
+  count: number,
+  probability: number,
+  fill = 0.25,
+): LiveVoiceSegmenterAction[] {
+  const actions: LiveVoiceSegmenterAction[] = [];
+  for (let i = 0; i < count; i += 1) {
+    actions.push(...fsm.pushFrame(makeFrame(fill), probability));
+  }
+  return actions;
+}
+
+describe("LiveVoiceStateMachine", () => {
+  it("discards brief noise under 0.5 s without triggering turn-endpoint detection", () => {
+    const fsm = new LiveVoiceStateMachine();
+
+    // 10 frames = 320 ms voiced noise (< 500 ms) does not expose buffered speech or draft on Esc.
+    expect(pushMany(fsm, 10, 0.9, 0.5)).toEqual([]);
+    expect(fsm.getSnapshot().phase).toBe("speaking");
+    expect(fsm.getSnapshot().hasBufferedSpeech).toBe(false);
+    expect(fsm.cancelToDraft()).toEqual([]);
+
+    const actions = pushMany(fsm, 14, 0.05, 0);
+    expect(actions).toEqual([]);
+    expect(fsm.getSnapshot().phase).toBe("listening");
+    expect(fsm.getSnapshot().hasBufferedSpeech).toBe(false);
+  });
+
+  it("includes pre-roll, checks trailing <= 8 s on pause, and sends full utterance on turn_complete", () => {
+    const fsm = new LiveVoiceStateMachine();
+
+    // 15 frames (480 ms) pre-roll silence marked with 0.11; only trailing 320 ms (5120 samples) kept.
+    expect(pushMany(fsm, 15, 0.05, 0.11)).toEqual([]);
+
+    // 320 frames (~10.24 s) voiced speech marked with 0.77.
+    expect(pushMany(fsm, 320, 0.9, 0.77)).toEqual([]);
+
+    // 13 frames (416 ms) silence triggers Smart Turn check with trailing 8 s (128,000 samples).
+    const pauseActions = pushMany(fsm, 13, 0.05, 0);
+    expect(pauseActions).toHaveLength(1);
+    const check = pauseActions[0]!;
+    expect(check.type).toBe("check_turn_endpoint");
+    if (check.type !== "check_turn_endpoint") {
+      return;
+    }
+    expect(check.trailingPcm.length).toBe(128_000);
+    expect(fsm.getSnapshot().phase).toBe("checking_pause");
+
+    // Resolve complete: sends full utterance (320 ms pre-roll + 10.24 s speech + 320 ms trimmed silence).
+    const sendActions = fsm.resolvePauseCheck(check.checkId, { kind: "result", complete: true });
+    expect(sendActions).toHaveLength(1);
+    const sent = sendActions[0]!;
+    expect(sent.type).toBe("send");
+    if (sent.type !== "send") {
+      return;
+    }
+    expect(sent.reason).toBe("turn_complete");
+    expect(sent.pcm.length).toBe(5120 + 320 * FRAME_SAMPLES + 5120);
+    expect(sent.pcm[0]).toBeCloseTo(0.11, 5);
+    expect(sent.pcm[5120]).toBeCloseTo(0.77, 5);
+    expect(fsm.getSnapshot().phase).toBe("listening");
+  });
+
+  it("ignores stale pause-check completions when speech resumes and falls back after 10 s silence", () => {
+    const fsm = new LiveVoiceStateMachine();
+
+    // Speak 640 ms, pause 416 ms -> check #1.
+    pushMany(fsm, 20, 0.9, 0.5);
+    const firstCheck = pushMany(fsm, 13, 0.05, 0);
+    expect(firstCheck).toHaveLength(1);
+    const check1Id = firstCheck[0]!.type === "check_turn_endpoint" ? firstCheck[0]!.checkId : -1;
+
+    // Speech resumes while check #1 is in flight -> cancels pending check.
+    expect(pushMany(fsm, 5, 0.85, 0.6)).toEqual([]);
+    expect(fsm.getSnapshot().phase).toBe("speaking");
+    expect(fsm.resolvePauseCheck(check1Id, { kind: "result", complete: true })).toEqual([]);
+
+    // Pause 416 ms -> check #2 returns incomplete, so keep recording without re-polling Smart Turn.
+    const secondCheck = pushMany(fsm, 13, 0.05, 0);
+    expect(secondCheck).toHaveLength(1);
+    const check2Id = secondCheck[0]!.type === "check_turn_endpoint" ? secondCheck[0]!.checkId : -1;
+    expect(fsm.resolvePauseCheck(check2Id, { kind: "result", complete: false })).toEqual([]);
+    expect(fsm.getSnapshot().phase).toBe("speaking");
+
+    // Continuing silence up to 10 s (313 total silence frames; 13 already pushed) triggers fallback once.
+    const almost = pushMany(fsm, 299, 0.05, 0);
+    expect(almost).toEqual([]);
+    const fallback = pushMany(fsm, 1, 0.05, 0);
+    expect(fallback).toHaveLength(1);
+    expect(fallback[0]!.type).toBe("send");
+    if (fallback[0]!.type === "send") {
+      expect(fallback[0]!.reason).toBe("silence_fallback");
+      // Trailing 10 s silence is trimmed down to 320 ms (5120 samples).
+      expect(fallback[0]!.pcm.length).toBe((20 + 13 + 5) * FRAME_SAMPLES + 5120);
+    }
+    expect(fsm.getSnapshot().phase).toBe("listening");
+  });
+
+  it("flushes buffered speech on mute and hangUp, and converts mid-utterance speech to draft on cancelToDraft", () => {
+    const fsm = new LiveVoiceStateMachine();
+
+    // Mute sends >= 500 ms buffered speech and ignores subsequent frames until unmuted.
+    pushMany(fsm, 20, 0.9, 0.4);
+    const muteActions = fsm.setMuted(true);
+    expect(muteActions).toHaveLength(1);
+    expect(muteActions[0]!.type).toBe("send");
+    if (muteActions[0]!.type === "send") {
+      expect(muteActions[0]!.reason).toBe("mute");
+    }
+    expect(fsm.getSnapshot().phase).toBe("muted");
+    expect(pushMany(fsm, 30, 0.95, 0.9)).toEqual([]);
+
+    // Unmute, speak, then Esc -> draft.
+    expect(fsm.setMuted(false)).toEqual([]);
+    pushMany(fsm, 20, 0.9, 0.3);
+    const draftActions = fsm.cancelToDraft();
+    expect(draftActions).toHaveLength(1);
+    expect(draftActions[0]!.type).toBe("draft");
+    expect(fsm.getSnapshot().phase).toBe("listening");
+    expect(fsm.cancelToDraft()).toEqual([]);
+
+    // Hang up sends >= 500 ms buffered speech.
+    pushMany(fsm, 20, 0.9, 0.2);
+    const hangUpActions = fsm.hangUp();
+    expect(hangUpActions).toHaveLength(1);
+    expect(hangUpActions[0]!.type).toBe("send");
+    if (hangUpActions[0]!.type === "send") {
+      expect(hangUpActions[0]!.reason).toBe("hangup");
+    }
+  });
+
+  it("enforces the 5-minute single-utterance cap without cutting normal continuous speech early", () => {
+    const fsm = new LiveVoiceStateMachine({ maxUtteranceMs: 1_000, minSpeechMs: 200 });
+
+    // 31 frames = 992 ms (< 1000 ms), still speaking.
+    expect(pushMany(fsm, 31, 0.9, 0.5)).toEqual([]);
+    expect(fsm.getSnapshot().phase).toBe("speaking");
+
+    // 32nd frame crosses 1000 ms -> force-send with max_duration.
+    const actions = pushMany(fsm, 1, 0.9, 0.5);
+    expect(actions).toHaveLength(1);
+    expect(actions[0]!.type).toBe("send");
+    if (actions[0]!.type === "send") {
+      expect(actions[0]!.reason).toBe("max_duration");
+    }
+    expect(fsm.getSnapshot().phase).toBe("listening");
+  });
+});
