@@ -17,6 +17,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
+import type * as Statement from "effect/sql/Statement";
 
 import type {
   ProjectionTimelinePage,
@@ -351,6 +352,199 @@ function partitionCandidates(
   return { earlier, inRange, afterBefore };
 }
 
+type LocalMatchedItem = {
+  readonly ordinal: number;
+  readonly turn_item_id: string;
+  readonly item: OrchestrationV2TurnItem;
+};
+
+const readLocalTotalItems = (sql: SqlClient.SqlClient, threadId: ThreadId, hiddenCount: number) =>
+  sql<{ readonly count: number }>`
+    SELECT COALESCE(SUM(item_count), 0) AS count
+    FROM orchestration_v2_projection_turn_item_ordinal_buckets
+    WHERE thread_id = ${threadId} AND level = 1
+  `.pipe(Effect.map((rows) => Math.max(0, (rows[0]?.count ?? 0) - hiddenCount)));
+
+const lookupLocalBoundary = (
+  sql: SqlClient.SqlClient,
+  allItems: Statement.Fragment,
+  totalItems: number,
+  edge: number,
+) => {
+  const nearerEnd = edge >= totalItems / 2;
+  const order = sql.literal(nearerEnd ? "DESC" : "ASC");
+  return sql<TimelineKey>`
+    SELECT ordinal, turn_item_id ${allItems}
+    ORDER BY ordinal ${order}, turn_item_id ${order}
+    LIMIT 1 OFFSET ${nearerEnd ? totalItems - 1 - edge : edge}
+  `.pipe(Effect.map((rows) => rows[0]));
+};
+
+const buildLocalPositionedItems = Effect.fn("SessionViews.buildLocalPositionedItems")(function* (
+  sql: SqlClient.SqlClient,
+  threadId: ThreadId,
+  allItems: Statement.Fragment,
+  selected: ReadonlyArray<LocalMatchedItem>,
+  descending: boolean,
+  startEdge: number,
+  startBoundary: TimelineKey | undefined,
+) {
+  if (selected.length === 0) return [] as ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
+  const past = sql.literal(descending ? "<" : ">");
+  const through = sql.literal(descending ? ">=" : "<=");
+  const intervals = selected.map((to, index) => {
+    const prev = selected[index - 1];
+    const from =
+      prev !== undefined
+        ? { ordinal: prev.ordinal, turn_item_id: prev.turn_item_id }
+        : startBoundary;
+    return {
+      ...(from === undefined ? {} : { from }),
+      to: { ordinal: to.ordinal, turn_item_id: to.turn_item_id },
+    };
+  });
+  const distances = yield* sql<{ readonly distance: number }>`
+    SELECT (
+      SELECT COUNT(*) ${allItems}
+        AND (ordinal, turn_item_id) ${past} (
+          COALESCE(json_extract(gap.value, '$.from.ordinal'), ${descending ? Number.POSITIVE_INFINITY : -1}),
+          json_extract(gap.value, '$.from.turn_item_id'))
+        AND (ordinal, turn_item_id) ${through} (
+          json_extract(gap.value, '$.to.ordinal'), json_extract(gap.value, '$.to.turn_item_id'))
+    ) AS distance
+    FROM json_each(${yield* encodeTimelineIntervals(intervals)}) AS gap
+    ORDER BY gap.key
+  `;
+  let position = startEdge;
+  const items: Array<OrchestrationV2ProjectedTurnItem> = [];
+  for (const [index, entry] of selected.entries()) {
+    position += (descending ? -1 : 1) * (distances[index]?.distance ?? 1);
+    items.push({
+      position,
+      visibility: "local",
+      sourceThreadId: threadId,
+      sourceItemId: TurnItemId.make(entry.turn_item_id),
+      item: entry.item,
+    });
+  }
+  if (descending) items.reverse();
+  return items;
+});
+
+const readLocalTracePage = Effect.fn("SessionViews.readLocalTracePage")(function* (
+  sql: SqlClient.SqlClient,
+  threadId: ThreadId,
+  options: ProjectionTimelinePageOptions,
+  hiddenIds: ReadonlyArray<string>,
+): Effect.fn.Return<ProjectionTimelinePage, SqlError.SqlError | Schema.SchemaError> {
+  const totalItems = yield* readLocalTotalItems(sql, threadId, hiddenIds.length);
+  if (totalItems === 0) {
+    return { items: [], totalItems: 0, hasMore: false, hasEarlier: false };
+  }
+  const visiblePlain =
+    hiddenIds.length === 0
+      ? sql``
+      : sql`AND turn_item_id NOT IN (SELECT value FROM json_each(${encodeIdList(hiddenIds)}))`;
+  const allItems = sql`FROM orchestration_v2_projection_turn_items
+    WHERE thread_id = ${threadId} ${visiblePlain}`;
+  const traceExcludedTypes = sql.literal(
+    `(${[...TRACE_OMITTED_TYPES].map((type) => `'${type}'`).join(", ")})`,
+  );
+  const matches = sql`${allItems} AND type NOT IN ${traceExcludedTypes}`;
+  const hasAny = (filter: Statement.Fragment) =>
+    sql`SELECT 1 ${matches} ${filter} LIMIT 1`.pipe(Effect.map((rows) => rows.length > 0));
+
+  const after = options.afterPosition ?? -1;
+  const before = options.beforePosition ?? Number.POSITIVE_INFINITY;
+  const limit = Math.max(0, options.limit);
+  const descending = options.beforePosition !== undefined;
+
+  if (after >= totalItems - 1) {
+    return { items: [], totalItems, hasMore: false, hasEarlier: yield* hasAny(sql``) };
+  }
+  if (descending && before <= 0) {
+    return { items: [], totalItems, hasMore: yield* hasAny(sql``), hasEarlier: false };
+  }
+
+  const afterBoundary =
+    after < 0 ? undefined : yield* lookupLocalBoundary(sql, allItems, totalItems, after);
+  const beforeBoundary =
+    !descending || before >= totalItems
+      ? undefined
+      : yield* lookupLocalBoundary(sql, allItems, totalItems, before);
+  const lowerFilter =
+    afterBoundary === undefined
+      ? sql``
+      : sql`AND (ordinal, turn_item_id) > (${afterBoundary.ordinal}, ${afterBoundary.turn_item_id})`;
+  const upperFilter =
+    beforeBoundary === undefined
+      ? sql``
+      : sql`AND (ordinal, turn_item_id) < (${beforeBoundary.ordinal}, ${beforeBoundary.turn_item_id})`;
+  const hasEarlierAtBoundary =
+    afterBoundary !== undefined &&
+    (yield* hasAny(
+      sql`AND (ordinal, turn_item_id) <= (${afterBoundary.ordinal}, ${afterBoundary.turn_item_id})`,
+    ));
+
+  if (!descending && limit === 0) {
+    return {
+      items: [],
+      totalItems,
+      hasMore: yield* hasAny(lowerFilter),
+      hasEarlier: hasEarlierAtBoundary,
+    };
+  }
+
+  const order = sql.literal(descending ? "DESC" : "ASC");
+  const rows = yield* sql<{
+    readonly ordinal: number;
+    readonly turn_item_id: string;
+    readonly payload_json: string;
+  }>`
+    SELECT ordinal, turn_item_id, payload_json ${matches}
+      ${lowerFilter}
+      ${upperFilter}
+    ORDER BY ordinal ${order}, turn_item_id ${order}
+    LIMIT ${limit + 1}
+  `;
+  const selected: Array<LocalMatchedItem> = [];
+  for (const row of rows.slice(0, limit)) {
+    selected.push({
+      ordinal: row.ordinal,
+      turn_item_id: row.turn_item_id,
+      item: yield* decodeTurnItem(row.payload_json),
+    });
+  }
+  const items = yield* buildLocalPositionedItems(
+    sql,
+    threadId,
+    allItems,
+    selected,
+    descending,
+    descending ? Math.min(before, totalItems) : after,
+    descending ? beforeBoundary : afterBoundary,
+  );
+  if (!descending) {
+    return {
+      items,
+      totalItems,
+      hasMore: rows.length > limit,
+      hasEarlier: hasEarlierAtBoundary,
+    };
+  }
+  const hasMore =
+    beforeBoundary !== undefined &&
+    (yield* hasAny(
+      sql`AND (ordinal, turn_item_id) >= (${beforeBoundary.ordinal}, ${beforeBoundary.turn_item_id})`,
+    ));
+  return {
+    items,
+    totalItems,
+    hasMore,
+    hasEarlier: rows.length > limit || hasEarlierAtBoundary,
+  };
+});
+
 const readLocalClassicMessagesPage = Effect.fn("SessionViews.readLocalClassicMessagesPage")(
   function* (
     sql: SqlClient.SqlClient,
@@ -359,12 +553,7 @@ const readLocalClassicMessagesPage = Effect.fn("SessionViews.readLocalClassicMes
     subagent: SubagentOpenerContext,
     hiddenIds: ReadonlyArray<string>,
   ): Effect.fn.Return<ProjectionTimelinePage, SqlError.SqlError | Schema.SchemaError> {
-    const [total] = yield* sql<{ readonly count: number | null }>`
-      SELECT SUM(item_count) AS count
-      FROM orchestration_v2_projection_turn_item_counts
-      WHERE thread_id = ${threadId}
-    `;
-    const totalItems = Math.max(0, (total?.count ?? 0) - hiddenIds.length);
+    const totalItems = yield* readLocalTotalItems(sql, threadId, hiddenIds.length);
     if (totalItems === 0) {
       return { items: [], totalItems: 0, hasMore: false, hasEarlier: false };
     }
@@ -383,21 +572,7 @@ const readLocalClassicMessagesPage = Effect.fn("SessionViews.readLocalClassicMes
       `(${DEFERRED_WORK_ITEM_TYPES.map((type) => `'${type}'`).join(", ")})`,
     );
 
-    const lookupBoundary = (edge: number) => {
-      const nearerEnd = edge >= totalItems / 2;
-      const order = sql.literal(nearerEnd ? "DESC" : "ASC");
-      return sql<TimelineKey>`
-        SELECT ordinal, turn_item_id ${allItems}
-        ORDER BY ordinal ${order}, turn_item_id ${order}
-        LIMIT 1 OFFSET ${nearerEnd ? totalItems - 1 - edge : edge}
-      `.pipe(Effect.map((rows) => rows[0]));
-    };
-
-    type LocalMatchedItem = {
-      readonly ordinal: number;
-      readonly turn_item_id: string;
-      readonly item: OrchestrationV2TurnItem;
-    };
+    const lookupBoundary = (edge: number) => lookupLocalBoundary(sql, allItems, totalItems, edge);
 
     const collectLocal = Effect.fn("SessionViews.collectLocalClassicMessages")(function* (
       direction: "ASC" | "DESC",
@@ -479,53 +654,21 @@ const readLocalClassicMessagesPage = Effect.fn("SessionViews.readLocalClassicMes
       return collected;
     });
 
-    const buildPositionedItems = Effect.fn("SessionViews.buildLocalPositionedItems")(function* (
+    const buildPositionedItems = (
       selected: ReadonlyArray<LocalMatchedItem>,
       descending: boolean,
       startEdge: number,
       startBoundary: TimelineKey | undefined,
-    ) {
-      if (selected.length === 0) return [] as ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
-      const past = sql.literal(descending ? "<" : ">");
-      const through = sql.literal(descending ? ">=" : "<=");
-      const intervals = selected.map((to, index) => {
-        const prev = selected[index - 1];
-        const from =
-          prev !== undefined
-            ? { ordinal: prev.ordinal, turn_item_id: prev.turn_item_id }
-            : startBoundary;
-        return {
-          ...(from === undefined ? {} : { from }),
-          to: { ordinal: to.ordinal, turn_item_id: to.turn_item_id },
-        };
-      });
-      const distances = yield* sql<{ readonly distance: number }>`
-        SELECT (
-          SELECT COUNT(*) ${allItems}
-            AND (ordinal, turn_item_id) ${past} (
-              COALESCE(json_extract(gap.value, '$.from.ordinal'), ${descending ? Number.POSITIVE_INFINITY : -1}),
-              json_extract(gap.value, '$.from.turn_item_id'))
-            AND (ordinal, turn_item_id) ${through} (
-              json_extract(gap.value, '$.to.ordinal'), json_extract(gap.value, '$.to.turn_item_id'))
-        ) AS distance
-        FROM json_each(${yield* encodeTimelineIntervals(intervals)}) AS gap
-        ORDER BY gap.key
-      `;
-      let position = startEdge;
-      const items: Array<OrchestrationV2ProjectedTurnItem> = [];
-      for (const [index, entry] of selected.entries()) {
-        position += (descending ? -1 : 1) * (distances[index]?.distance ?? 1);
-        items.push({
-          position,
-          visibility: "local",
-          sourceThreadId: threadId,
-          sourceItemId: TurnItemId.make(entry.turn_item_id),
-          item: entry.item,
-        });
-      }
-      if (descending) items.reverse();
-      return items;
-    });
+    ) =>
+      buildLocalPositionedItems(
+        sql,
+        threadId,
+        allItems,
+        selected,
+        descending,
+        startEdge,
+        startBoundary,
+      );
 
     const after = options.afterPosition ?? -1;
     const before = options.beforePosition ?? Number.POSITIVE_INFINITY;
@@ -629,8 +772,28 @@ export const tryTimelinePage = Effect.fn("SessionViews.tryTimelinePage")(functio
   const after = options.afterPosition ?? -1;
   const before = options.beforePosition ?? Number.POSITIVE_INFINITY;
   const limit = Math.max(0, options.limit);
+  const { afterPosition = -1, beforePosition } = options;
+  const canUseLocalTimeline =
+    options.attachmentId === undefined &&
+    Number.isSafeInteger(options.limit) &&
+    options.limit >= 0 &&
+    Number.isSafeInteger(afterPosition) &&
+    afterPosition >= -1 &&
+    (beforePosition === undefined ||
+      (options.limit > 0 &&
+        beforePosition > afterPosition &&
+        (beforePosition === Number.POSITIVE_INFINITY || Number.isSafeInteger(beforePosition))));
+  const localTimeline = openLocal !== undefined && canUseLocalTimeline ? yield* openLocal() : null;
 
   if (options.view === "trace") {
+    if (localTimeline !== null) {
+      return yield* readLocalTracePage(
+        sql,
+        threadId,
+        options,
+        localTimeline.hidden.map((row) => row.turn_item_id),
+      );
+    }
     const visibleRows = yield* readVisible();
     const { earlier, inRange, afterBefore } = partitionCandidates(
       visibleRows,
@@ -664,18 +827,6 @@ export const tryTimelinePage = Effect.fn("SessionViews.tryTimelinePage")(functio
     parentThreadId: thread.lineage.parentThreadId,
     initialOpenerItemId,
   };
-  const { afterPosition = -1, beforePosition } = options;
-  const canUseLocalTimeline =
-    options.attachmentId === undefined &&
-    Number.isSafeInteger(options.limit) &&
-    options.limit >= 0 &&
-    Number.isSafeInteger(afterPosition) &&
-    afterPosition >= -1 &&
-    (beforePosition === undefined ||
-      (options.limit > 0 &&
-        beforePosition > afterPosition &&
-        (beforePosition === Number.POSITIVE_INFINITY || Number.isSafeInteger(beforePosition))));
-  const localTimeline = openLocal !== undefined && canUseLocalTimeline ? yield* openLocal() : null;
   if (localTimeline !== null) {
     return yield* readLocalClassicMessagesPage(
       sql,

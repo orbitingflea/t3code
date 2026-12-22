@@ -145,7 +145,7 @@ it.effect("caps multi-page forward reads at limit and preserves uncapped reads w
   }),
 );
 
-it.effect("resolves the latest run error across activity pages with environment forwarding", () =>
+it.effect("resolves the latest run error backward across pages with environment forwarding", () =>
   Effect.gen(function* () {
     const failedThread = threadDetail(250, { status: "failed", latestRunId: runId });
     const envId = EnvironmentId.make("env-remote");
@@ -183,33 +183,42 @@ it.effect("resolves the latest run error across activity pages with environment 
           hasMore: false,
         });
       }
-      const isFirst = (input.afterPosition ?? -1) < 0;
+      if (input.beforePosition === undefined) {
+        return Effect.succeed({
+          thread: failedThread,
+          recentRuns: [],
+          items: [
+            {
+              ...baseItem,
+              position: 10,
+              itemId: TurnItemId.make("asst-after-err"),
+              type: "assistant_message",
+              text: "trailing notice",
+            },
+          ],
+          nextPosition: 10,
+          earlierPosition: 10,
+          hasMore: false,
+        });
+      }
       return Effect.succeed({
         thread: failedThread,
         recentRuns: [],
         items: [
-          isFirst
-            ? {
-                ...baseItem,
-                position: 0,
-                itemId: TurnItemId.make("err-early"),
-                type: "error",
-                status: "failed",
-                text: "earlier error",
-              }
-            : {
-                ...baseItem,
-                position: 5,
-                itemId: errId,
-                type: "error",
-                status: "failed",
-                text: fullError.slice(0, 12),
-                textTruncated: true,
-                nextTextOffset: 12,
-              },
+          {
+            ...baseItem,
+            position: 5,
+            itemId: errId,
+            type: "error",
+            status: "failed",
+            text: fullError.slice(0, 12),
+            textTruncated: true,
+            nextTextOffset: 12,
+          },
         ],
-        nextPosition: isFirst ? 0 : 5,
-        hasMore: isFirst,
+        nextPosition: 5,
+        earlierPosition: 5,
+        hasMore: true,
       });
     };
 
@@ -222,8 +231,139 @@ it.effect("resolves the latest run error across activity pages with environment 
     assert.strictEqual(output.error, fullError);
     assert.isTrue(activityCalls.every((c) => c.environmentId === envId));
     assert.deepStrictEqual(
-      activityCalls.filter((c) => c.itemId === undefined).map((c) => c.afterPosition),
-      [-1, 0],
+      activityCalls.filter((c) => c.itemId === undefined).map((c) => c.beforePosition),
+      [undefined, 10],
+    );
+  }),
+);
+
+it.effect(
+  "stops latest run error scan at prior runs, skips it on non-final pages, and skips non-failed runs",
+  () =>
+    Effect.gen(function* () {
+      const olderRun = RunId.make("run:show-limit-0");
+      const failedThread = threadDetail(300, { status: "failed", latestRunId: runId });
+      const interruptedThread = threadDetail(300, { status: "interrupted", latestRunId: runId });
+      const baseItem = makeTimeline(1)[0]!;
+      const calls: Array<OrchestratorMcpThreadReadInput> = [];
+
+      const makeReader =
+        (detail: OrchestratorMcpThreadDetail): SessionViewThreadReader =>
+        (input) => {
+          calls.push(input);
+          if (input.afterPosition !== undefined) {
+            const isFirst = input.afterPosition < 0;
+            return Effect.succeed({
+              thread: detail,
+              recentRuns: [],
+              items: [
+                { ...baseItem, position: isFirst ? 0 : 1, runId: isFirst ? olderRun : runId },
+              ],
+              nextPosition: isFirst ? 0 : 1,
+              hasMore: isFirst,
+              earlierPosition: null,
+            });
+          }
+          return Effect.succeed({
+            thread: detail,
+            recentRuns: [],
+            items: [
+              { ...baseItem, position: 298, itemId: TurnItemId.make("old-item"), runId: olderRun },
+              { ...baseItem, position: 299, itemId: TurnItemId.make("new-item"), runId },
+            ],
+            nextPosition: 299,
+            earlierPosition: 298,
+            hasMore: false,
+          });
+        };
+
+      const midPage = yield* readSessionView(makeReader(failedThread), {
+        threadId,
+        view: "activity",
+        afterPosition: -1,
+        limit: 1,
+      });
+      assert.strictEqual(midPage.hasMore, true);
+      assert.strictEqual(midPage.error, null);
+      assert.strictEqual(calls.length, 1);
+
+      const endPage = yield* readSessionView(makeReader(failedThread), {
+        threadId,
+        view: "activity",
+        afterPosition: 0,
+        limit: 1,
+      });
+      assert.strictEqual(endPage.hasMore, false);
+      assert.strictEqual(endPage.error, null);
+      assert.strictEqual(calls.length, 3);
+      assert.strictEqual(calls[2]?.beforePosition, undefined);
+
+      calls.length = 0;
+      const interruptedEnd = yield* readSessionView(makeReader(interruptedThread), {
+        threadId,
+        view: "trace",
+        afterPosition: 0,
+        limit: 1,
+      });
+      assert.strictEqual(interruptedEnd.hasMore, false);
+      assert.strictEqual(interruptedEnd.error, null);
+      assert.strictEqual(calls.length, 1);
+    }),
+);
+
+it.effect("reads latest run error across forward-only peers omitting earlierPosition", () =>
+  Effect.gen(function* () {
+    const failedThread = threadDetail(200, { status: "failed", latestRunId: runId });
+    const baseItem = makeTimeline(1)[0]!;
+    const calls: Array<OrchestratorMcpThreadReadInput> = [];
+
+    const reader: SessionViewThreadReader = (input) => {
+      if (input.view !== "activity") {
+        return Effect.succeed({
+          thread: failedThread,
+          recentRuns: [],
+          items: [],
+          nextPosition: null,
+          hasMore: false,
+        });
+      }
+      calls.push(input);
+      if (input.afterPosition === undefined) {
+        return Effect.succeed({
+          thread: failedThread,
+          recentRuns: [],
+          items: [{ ...baseItem, position: 0, text: "older" }],
+          nextPosition: 0,
+          hasMore: true,
+        });
+      }
+      return Effect.succeed({
+        thread: failedThread,
+        recentRuns: [],
+        items: [
+          {
+            ...baseItem,
+            position: 1,
+            itemId: TurnItemId.make("err-forward"),
+            type: "error",
+            status: "failed",
+            text: "forward-only boom",
+          },
+        ],
+        nextPosition: 1,
+        hasMore: false,
+      });
+    };
+
+    const output = yield* readSessionView(reader, {
+      threadId,
+      view: "messages",
+      messagesLimit: 0,
+    });
+    assert.strictEqual(output.error, "forward-only boom");
+    assert.deepStrictEqual(
+      calls.map((c) => c.afterPosition),
+      [undefined, 0],
     );
   }),
 );
