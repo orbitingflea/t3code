@@ -12,6 +12,7 @@ import {
 
 export const VOICE_TRANSCRIPTION_PENDING_MARKER = "[Voice message: transcription pending]" as const;
 export const VOICE_TRANSCRIPTION_FAILED_MARKER = "[Voice message: transcription failed]" as const;
+export const VOICE_TRANSCRIPTION_FAILED_ERROR_CODE = "t3_voice_transcription_failed" as const;
 
 export const VoiceMessageTranscriptStatus = Schema.Literals(["pending", "completed", "failed"]);
 export type VoiceMessageTranscriptStatus = typeof VoiceMessageTranscriptStatus.Type;

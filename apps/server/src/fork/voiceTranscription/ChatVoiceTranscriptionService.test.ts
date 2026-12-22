@@ -45,8 +45,13 @@ import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import { buildAntigravityModelsFromSession } from "../../provider/AntigravityProvider.ts";
+import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import { antigravityModelSupportsAudioInput } from "./antigravityAudioModels.ts";
 import * as ChatVoiceTranscriptionService from "./ChatVoiceTranscriptionService.ts";
+import {
+  prepareCarriedVoiceItemForNonAudioModel,
+  prepareVoiceMessageForDelivery,
+} from "./VoiceTurnDelivery.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const antigravityInstanceId = ProviderInstanceId.make("antigravity");
@@ -736,4 +741,122 @@ it.effect("marks only audio-capable Antigravity Gemini models as supportsAudioIn
       ],
     );
   }),
+);
+
+it.effect(
+  "waits for voice transcription and strips voice attachments before delivering to a non-audio model",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-delivery-" });
+      const threadId = ThreadId.make("thread-voice-non-audio");
+      const projectId = ProjectId.make("project-voice-non-audio");
+      const att = makeVoiceAttachment("thread-voice-non-audio-att", "Voice.wav");
+      const audioModelSelection = {
+        instanceId,
+        model: "gpt-audio-capable",
+      };
+      const providerRegistry = Option.some({
+        getProviders: Effect.succeed([
+          {
+            instanceId,
+            driver: ProviderDriverKind.make("codex"),
+            enabled: true,
+            installed: true,
+            version: "1.0.0",
+            status: "ready" as const,
+            auth: { status: "authenticated" as const },
+            checkedAt: "2026-12-22T00:00:00.000Z",
+            models: [
+              {
+                slug: modelSelection.model,
+                name: "Non-audio Model",
+                isCustom: false,
+                capabilities: null,
+              },
+              {
+                slug: audioModelSelection.model,
+                name: "Audio Model",
+                isCustom: false,
+                supportsAudioInput: true,
+                capabilities: null,
+              },
+            ],
+            slashCommands: [],
+            skills: [],
+          },
+        ]),
+      });
+
+      const layer = makeTestLayer("voice-delivery", baseDir, () =>
+        Effect.succeed("Transcribed before non-audio dispatch"),
+      );
+
+      yield* Effect.gen(function* () {
+        yield* seedProjectAndThread(projectId, threadId, baseDir);
+        yield* writeVoiceAttachmentFile(att);
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const messageId = MessageId.make("msg-non-audio-voice");
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:non-audio-voice"),
+          threadId,
+          messageId,
+          text: "[Voice](t3-context://v1/file/file_na)",
+          attachments: [att],
+          context: makeVoiceContext([{ contextId: "file_na", attachment: att }]),
+          dispatchMode: { type: "start_immediately" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        const initial = (yield* projections.getThreadRecords(threadId, ["messages"])).messages.find(
+          (candidate) => candidate.id === messageId,
+        )!;
+        const resolution = yield* prepareVoiceMessageForDelivery({
+          threadId,
+          message: initial,
+          modelSelections: [modelSelection, audioModelSelection],
+          providerRegistry,
+          eventSink,
+          projectionStore: projections,
+        });
+
+        assert.strictEqual(resolution._tag, "ready");
+        if (resolution._tag === "ready") {
+          assert.isFalse(resolution.nativeAudio);
+          assert.strictEqual(resolution.message.text, "Transcribed before non-audio dispatch");
+          assert.deepStrictEqual(resolution.message.attachments, []);
+          assert.isUndefined(resolution.message.context);
+        }
+
+        const carriedTurnItem = (yield* projections.getThreadRecords(threadId, [
+          "turnItems",
+        ])).turnItems.find(
+          (candidate) => candidate.type === "user_message" && candidate.messageId === messageId,
+        );
+        assert.isDefined(carriedTurnItem);
+        if (carriedTurnItem?.type === "user_message") {
+          const { voiceTranscripts: _omitted, ...staleCarried } = carriedTurnItem;
+          const carriedResolution = yield* prepareCarriedVoiceItemForNonAudioModel({
+            threadId,
+            item: staleCarried,
+            eventSink,
+            projectionStore: projections,
+          });
+          assert.strictEqual(carriedResolution._tag, "ready");
+          if (carriedResolution._tag === "ready") {
+            assert.strictEqual(
+              carriedResolution.item.text,
+              "Transcribed before non-audio dispatch",
+            );
+            assert.deepStrictEqual(carriedResolution.item.attachments, []);
+          }
+        }
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

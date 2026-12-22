@@ -21,7 +21,9 @@ import * as Stream from "effect/Stream";
 
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeSteerInterruptGuard } from "../fork/steerInterruptGuard.ts";
+import { prepareVoiceMessageForDelivery } from "../fork/voiceTranscription/VoiceTurnDelivery.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as EventSink from "./EventSink.ts";
 import { isRequeuedNotice, withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -118,6 +120,7 @@ export const layer: Layer.Layer<
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
     const steerInterrupt = makeSteerInterruptGuard(projections, ProviderTurnControlError);
@@ -425,10 +428,39 @@ export const layer: Layer.Layer<
               return;
             yield* steerInterrupt.failIfInterrupted(input, context.run?.id, "beforeDelivery");
           }
+          const steerModelSelections = [context.run?.modelSelection, input.modelSelection].filter(
+            (selection) => selection !== undefined,
+          );
+          let resolvedSteerMessage = context.message;
+          if (resolvedSteerMessage !== undefined && steerModelSelections.length > 0) {
+            const voiceResolution = yield* prepareVoiceMessageForDelivery({
+              threadId: input.threadId,
+              ...(context.run === undefined ? {} : { runId: context.run.id }),
+              message: resolvedSteerMessage,
+              modelSelections: steerModelSelections,
+              providerRegistry,
+              eventSink,
+              projectionStore: projections,
+            });
+            if (voiceResolution._tag === "cancelled") {
+              return;
+            }
+            if (voiceResolution._tag === "failed") {
+              return yield* new ProviderTurnControlError({
+                threadId: input.threadId,
+                operation: "steer",
+                providerTurnId: input.providerTurnId,
+                steerDeclined: true,
+                cause: voiceResolution.error,
+              });
+            }
+            resolvedSteerMessage = voiceResolution.message;
+          }
           const loaded = yield* load({ ...input, operation: "steer" });
           if (Option.isNone(loaded.session)) return;
           const { message: storedMessage, run } = loaded.context;
-          if (storedMessage === undefined || run === undefined) {
+          const deliveryMessage = resolvedSteerMessage ?? storedMessage;
+          if (deliveryMessage === undefined || run === undefined) {
             return yield* new ProviderTurnControlError({
               threadId: input.threadId,
               operation: "steer",
@@ -436,7 +468,7 @@ export const layer: Layer.Layer<
               cause: "The persisted steering message or target run is missing.",
             });
           }
-          const message = withMessageReferences(storedMessage, loaded.session.value, false);
+          const message = withMessageReferences(deliveryMessage, loaded.session.value, false);
           const appContext = yield* McpAppModelContext.forProvider(
             mcpAppModelContext,
             input.threadId,
@@ -451,7 +483,7 @@ export const layer: Layer.Layer<
                 ? {}
                 : { modelSelection: input.modelSelection }),
               ...(appContext.length === 0 ? {} : { appContext }),
-              ...(isRequeuedNotice(storedMessage) ? { requeuedIfUnread: true } : {}),
+              ...(isRequeuedNotice(deliveryMessage) ? { requeuedIfUnread: true } : {}),
               message: {
                 messageId: message.id,
                 text: withMessageSenderNote(
