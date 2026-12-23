@@ -3160,20 +3160,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         return;
       }
-      const selectedMessage =
-        options?.queuedRunId === undefined
-          ? undefined
-          : projection.messages.find(
-              (message) =>
-                message.id ===
-                projection.runs.find(
-                  (run) => run.id === options.queuedRunId && run.status === "queued",
-                )?.userMessageId,
-            );
       let storedQueuedRun =
         options?.queuedRunId === undefined
           ? nextQueuedRun(projection)
-          : selectedMessage && queuedRunsOfMessage(projection, selectedMessage)[0];
+          : projection.runs.find(
+              (run) => run.id === options.queuedRunId && run.status === "queued",
+            );
       while (
         storedQueuedRun !== undefined &&
         isStalePullRequestWatchWake(projection, storedQueuedRun)
@@ -14814,10 +14806,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       movingMessage === undefined ? [moving] : queuedRunsOfMessage(projection, movingMessage);
     if (movingRuns.some((run) => run.id === command.beforeRunId)) return;
     const withoutMoving = reorderableRuns.filter((run) => !movingRuns.includes(run));
+    const beforeRun = withoutMoving.find((run) => run.id === command.beforeRunId);
+    const beforeMessage = projection.messages.find(
+      (candidate) => candidate.id === beforeRun?.userMessageId,
+    );
+    const beforeRuns =
+      beforeMessage === undefined ? [] : queuedRunsOfMessage(projection, beforeMessage);
+    // A drop between two parts of a spoken message lands past it, in the direction of the move.
+    const landsAfter =
+      beforeRun !== beforeRuns[0] &&
+      reorderableRuns.indexOf(moving) < reorderableRuns.indexOf(beforeRuns[0]!);
     const beforeIndex =
       command.beforeRunId === null
         ? withoutMoving.length
-        : withoutMoving.findIndex((run) => run.id === command.beforeRunId);
+        : landsAfter
+          ? withoutMoving.indexOf(beforeRuns.at(-1)!) + 1
+          : withoutMoving.indexOf(beforeRuns[0]!);
     if (beforeIndex === -1) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -20180,10 +20184,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
       );
     }
-    // A later part of a spoken message can release a held queue it then waits in.
+    // A part of a spoken message can release a held queue and then wait in it behind earlier parts.
     if (
       command.type === "message.dispatch" &&
-      extractLiveVoiceContext(command.context)?.precedingMessageIds !== undefined
+      command.steerFollowUpOfRunId === undefined &&
+      extractLiveVoiceContext(command.context)?.utteranceId !== undefined
     ) {
       yield* mapDispatchError(command)(startNextQueuedRun(command.threadId, { userStarted: true }));
     }
@@ -20290,9 +20295,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
-  /** Steering takes one message at a time, so the parts of a spoken message are steered in order. */
-  const steerQueuedMessage = Effect.fn("Orchestrator.steerQueuedMessage")(function* (
-    command: Extract<OrchestrationV2Command, { readonly type: "queued-message.promote-to-steer" }>,
+  /** Send now or steer on one part of a spoken message never leaves its earlier parts behind. */
+  const dispatchQueuedRunNow = Effect.fn("Orchestrator.dispatchQueuedRunNow")(function* (
+    command: Extract<
+      OrchestrationV2Command,
+      { readonly type: "queued-run.start" | "queued-message.promote-to-steer" }
+    >,
   ) {
     const { runs } = yield* loadProjectionForCommand(command, ["runs"], {
       runStatuses: ["queued"],
@@ -20300,21 +20308,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const { messages } = yield* loadProjectionForCommand(command, ["messages"], {
       messageIds: runs.map((run) => run.userMessageId),
     });
-    const selectedRun = runs.find((run) => run.id === command.queuedRunId);
+    const selectedRunId = command.type === "queued-run.start" ? command.runId : command.queuedRunId;
+    const selectedRun = runs.find((run) => run.id === selectedRunId);
     const selectedMessage = messages.find((message) => message.id === selectedRun?.userMessageId);
     const parts =
       selectedMessage === undefined ? [] : queuedRunsOfMessage({ runs, messages }, selectedMessage);
-    const selectedIndex = parts.findIndex((run) => run.id === command.queuedRunId);
-    const steer = (run: OrchestrationV2Run) =>
-      dispatchWithReceiptEffect({
+    if (command.type === "queued-run.start") {
+      // The later parts follow it in the queue.
+      return yield* dispatchWithReceiptEffect({ ...command, runId: parts[0]?.id ?? command.runId });
+    }
+    for (const part of parts) {
+      if (part.id === selectedRunId) break;
+      yield* dispatchWithReceiptEffect({
         ...command,
-        commandId: CommandId.make(`${command.commandId}:${run.id}`),
-        queuedRunId: run.id,
+        commandId: CommandId.make(`${command.commandId}:${part.id}`),
+        queuedRunId: part.id,
       });
-    yield* Effect.forEach(parts.slice(0, Math.max(0, selectedIndex)), steer, { discard: true });
-    const result = yield* dispatchWithReceiptEffect(command);
-    yield* Effect.forEach(parts.slice(selectedIndex + 1), steer, { discard: true });
-    return result;
+    }
+    return yield* dispatchWithReceiptEffect(command);
   });
 
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
@@ -20337,8 +20348,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const dispatch = threadDispatch.withLock(
       commandThreadId(command),
-      command.type === "queued-message.promote-to-steer"
-        ? steerQueuedMessage(command)
+      command.type === "queued-run.start" || command.type === "queued-message.promote-to-steer"
+        ? dispatchQueuedRunNow(command)
         : dispatchWithReceiptEffect(command),
     );
     if (command.type === "thread.create" && command.importedNativeThread !== undefined) {
