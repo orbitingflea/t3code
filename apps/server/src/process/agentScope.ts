@@ -633,7 +633,7 @@ export const make = Effect.gen(function* () {
   const reapScope: NonNullable<AgentScopeShape["reapScope"]> = Effect.fn("AgentScope.reapScope")(
     function* (unit, timeoutMs) {
       const scope = yield* systemd;
-      if (scope === undefined) return true;
+      if (scope === undefined) return { reaped: true, hadLiveProcesses: false };
       return yield* reapAgentScope(
         {
           readScope: (target) => readScope(scope.systemctl, target),

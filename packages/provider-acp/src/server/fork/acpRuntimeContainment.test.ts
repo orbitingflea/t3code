@@ -26,7 +26,7 @@ describe("makeAcpRuntimeContainment", () => {
           reapScope: (unit, timeoutMs) =>
             Effect.sync(() => {
               reapedUnits.push([unit, timeoutMs]);
-              return true;
+              return { reaped: true, hadLiveProcesses: false };
             }),
         },
         useWallClock: false,
@@ -49,7 +49,7 @@ describe("makeAcpRuntimeContainment", () => {
           reapScope: () =>
             Effect.sync(() => {
               reapAttempts += 1;
-              return reapAttempts >= 2;
+              return { reaped: reapAttempts >= 2, hadLiveProcesses: false };
             }),
         },
         exitTimeoutMs: 5_000,

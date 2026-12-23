@@ -1,3 +1,4 @@
+import type { AgentScopeReapResult } from "@t3tools/shared/AgentScope";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -33,10 +34,15 @@ export const reapAgentScope = Effect.fn("ForkAntigravityForegroundIdle.reapAgent
   deps: ReapAgentScopeDeps,
   unit: string,
   timeoutMs?: number,
-): Effect.fn.Return<boolean> {
-  if (!unit.startsWith("t3code-") || !unit.endsWith(".scope")) return false;
+): Effect.fn.Return<AgentScopeReapResult> {
+  if (!unit.startsWith("t3code-") || !unit.endsWith(".scope")) {
+    return { reaped: false, hadLiveProcesses: false };
+  }
   const initial = yield* deps.readScope(unit);
-  if (initial !== undefined && isScopeGoneOrEmpty(initial)) return true;
+  if (initial !== undefined && isScopeGoneOrEmpty(initial)) {
+    return { reaped: true, hadLiveProcesses: false };
+  }
+  const hadLiveProcesses = initial?.populated === true;
 
   const controlGroup = initial?.controlGroup ?? "";
   const killedByCgroup =
@@ -51,9 +57,11 @@ export const reapAgentScope = Effect.fn("ForkAntigravityForegroundIdle.reapAgent
 
   while (true) {
     const state = yield* deps.readScope(unit);
-    if (state !== undefined && isScopeGoneOrEmpty(state)) return true;
+    if (state !== undefined && isScopeGoneOrEmpty(state)) {
+      return { reaped: true, hadLiveProcesses };
+    }
     const now = yield* Clock.currentTimeMillis;
-    if (now >= deadline) return false;
+    if (now >= deadline) return { reaped: false, hadLiveProcesses };
     yield* Effect.sleep(Duration.millis(Math.min(pollMs, deadline - now)));
   }
 });

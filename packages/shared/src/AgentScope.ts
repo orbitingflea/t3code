@@ -12,6 +12,11 @@ export interface AgentProcess {
 
 export type AgentScopeExitReason = "oom-kill" | "timeout";
 
+export interface AgentScopeReapResult {
+  readonly reaped: boolean;
+  readonly hadLiveProcesses: boolean;
+}
+
 export interface AgentScopeShape {
   readonly supportsBashLimits?: Effect.Effect<boolean>;
   /** On macOS the native monitor can only identify an agent tree by its live root PID. */
@@ -51,9 +56,10 @@ export interface AgentScopeShape {
   ) => Effect.Effect<void>;
   /**
    * Force-kills every process in the scope (cgroup.kill=1, fallback SIGKILL) and polls
-   * until the scope is gone or unpopulated within `timeoutMs`. Returns whether confirmed.
+   * until the scope is gone or unpopulated within `timeoutMs`, reporting whether it was
+   * confirmed empty and whether live processes were present before reaping.
    */
-  readonly reapScope?: (unit: string, timeoutMs?: number) => Effect.Effect<boolean>;
+  readonly reapScope?: (unit: string, timeoutMs?: number) => Effect.Effect<AgentScopeReapResult>;
   /**
    * Windows has no scope to launch into: once the agent is running, this puts it in a job
    * object that `stop` ends, so background work whose shell has exited ends with it.

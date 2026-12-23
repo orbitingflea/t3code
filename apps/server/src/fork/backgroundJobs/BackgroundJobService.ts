@@ -465,10 +465,19 @@ const makeWithPendingWork = Effect.gen(function* () {
 
     let handedOff = false;
     let keepLog = false;
+    let reaped = false;
+    const reap = Effect.gen(function* () {
+      if (reaped || launch.unit === undefined || !agentScope.reapScope) {
+        return { reaped: true, hadLiveProcesses: false };
+      }
+      const result = yield* agentScope.reapScope(launch.unit);
+      reaped = true;
+      return result;
+    });
     yield* Effect.addFinalizer(() =>
       Effect.gen(function* () {
         if (handedOff) return;
-        if (launch.unit !== undefined && agentScope.reapScope)
+        if (!reaped && launch.unit !== undefined && agentScope.reapScope)
           yield* agentScope.reapScope(launch.unit);
         if (!keepLog) yield* fileSystem.remove(paths.dir, { recursive: true }).pipe(Effect.ignore);
       }),
@@ -559,7 +568,7 @@ const makeWithPendingWork = Effect.gen(function* () {
       yield* persist({ ...record, foregroundLog: true, finishedAt, deliveredAt: finishedAt });
       keepLog = true;
     });
-    return { record, started, publish, retain, exit: handle.exitStatus };
+    return { record, started, publish, retain, reap, exit: handle.exitStatus };
   });
 
   const start: BackgroundJobServiceShape["start"] = Effect.fn("BackgroundJobService.start")(
@@ -601,24 +610,33 @@ const makeWithPendingWork = Effect.gen(function* () {
                   ),
                   Effect.timeoutOption(Duration.seconds(wait)),
                 );
-          const output = yield* BashOutput.readBashOutput(logPath).pipe(
-            Effect.provideService(FileSystem.FileSystem, fileSystem),
-            Effect.mapError(
-              (cause) =>
-                new BackgroundJobStartError({
-                  message: "Could not start background job command.",
-                  cause,
-                }),
-            ),
-          );
+          const readOutput = () =>
+            BashOutput.readBashOutput(logPath).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.mapError(
+                (cause) =>
+                  new BackgroundJobStartError({
+                    message: "Could not start background job command.",
+                    cause,
+                  }),
+              ),
+            );
           if (Option.isNone(status)) {
+            const output = yield* readOutput();
             yield* job.publish;
             return BashOutput.background(id, logPath, wait, output.output);
           }
           const exitCode = Option.getOrNull(yield* store.readExitCode(id));
           const failure = yield* limitFailure(job.record, true);
+          const reapResult = yield* job.reap;
+          const output = yield* readOutput();
           if (output.truncated) yield* job.retain;
-          return BashOutput.finished(exitCode, output.output, failure);
+          const notice =
+            failure ??
+            (reapResult.hadLiveProcesses
+              ? BashOutput.leftoverProcessesNotice(exitCode, reapResult.reaped)
+              : undefined);
+          return BashOutput.finished(exitCode, output.output, notice);
         }),
       );
       return yield* foreground.run(input.threadId, runId, execute);
@@ -725,7 +743,7 @@ const makeWithPendingWork = Effect.gen(function* () {
 
     if (record.unit !== undefined) {
       if (record.limits && agentScope.reapScope) {
-        if (!(yield* agentScope.reapScope(record.unit))) {
+        if (!(yield* agentScope.reapScope(record.unit)).reaped) {
           yield* writeRecord(record).pipe(Effect.ignore({ log: true }));
           addActiveRecord(record);
           return yield* new BackgroundJobStartError({
