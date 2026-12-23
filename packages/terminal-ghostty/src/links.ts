@@ -87,9 +87,10 @@ export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
     const text = `${path}${row ? `:${row}` : ""}${column ? `:${column}` : ""}`;
     links.push({ kind: "path", text, start, end });
   };
-  // `PATH_PATTERN` already finds a quoted `dir/file` without these characters.
+  // `PATH_PATTERN` already finds a quoted `dir/file` without these characters or blanked ones.
   for (const { 2: path = "", index } of line.matchAll(QUOTED_PATTERN))
-    if (/[ ,']/u.test(path) || !/[/\\]/u.test(path)) addPath(path, index + 1);
+    if (/[ ,']/u.test(path) || !/[/\\]/u.test(path) || !prose.startsWith(path, index + 1))
+      addPath(path, index + 1);
   for (const { 0: path, index } of prose.matchAll(SPACED_PATTERN))
     if (path.includes(" ")) addPath(path, index);
   for (const { 0: path, 1: folder, index } of prose.matchAll(PATH_PATTERN)) {
