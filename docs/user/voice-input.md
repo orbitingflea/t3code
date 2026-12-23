@@ -23,7 +23,7 @@ On web and desktop, press the live voice button beside the composer microphone t
 - If you pause mid-sentence, T3 Code keeps listening. After 10 seconds of silence it sends what you said.
 - When you talk for a while, the agent gets the first part early so it can start reading. It answers once you finish.
 - To ask about a passage, select it in the thread before you speak.
-- Press `Esc` while speaking to keep that speech in your draft instead of sending it. **Mute** and **Hang up** send what you have said so far.
+- Press `Esc` while speaking to keep what T3 Code has not sent yet in your draft. **Mute** and **Hang up** send what you have said so far.
 - The call stays with its thread when you open another one. Use the bar at the top to mute, hang up, or go back to the thread. Starting a call in another thread ends the first one.
 - In a draft that will create a new worktree, send a first message before you start a call.
 
