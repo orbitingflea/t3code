@@ -24,6 +24,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../config.ts";
+import * as ThreadLaunchService from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
@@ -46,6 +47,7 @@ function makeTestLayer(options?: {
     Extract<OrchestrationV2TurnItem, { readonly type: "compaction" }>
   >;
   readonly sends?: Array<RecordedSend>;
+  readonly launch?: ThreadLaunchService.ThreadLaunchService["Service"]["launch"];
 }) {
   const sends = options?.sends ?? [];
   const compactions = options?.compactions ?? [];
@@ -104,6 +106,22 @@ function makeTestLayer(options?: {
     },
   });
 
+  const threadLaunchLayer =
+    options?.launch === undefined
+      ? Layer.empty
+      : Layer.succeed(
+          ThreadLaunchService.ThreadLaunchService,
+          ThreadLaunchService.ThreadLaunchService.of({
+            launch: options.launch,
+            checkWorktreeBase: () => Effect.die("unused"),
+            childWorktreeRepositories: () => Effect.die("unused"),
+            isNonGitProject: () => Effect.die("unused"),
+            resolveClientWorkspaceStrategy: () => Effect.die("unused"),
+            retryPreparation: () => Effect.die("unused"),
+            prepareRun: () => Effect.die("unused"),
+          }),
+        );
+
   const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" });
   const serviceLayer = TreeChatService.layerWithOptions({
     isEnabled: () => options?.enabled ?? true,
@@ -111,6 +129,7 @@ function makeTestLayer(options?: {
     Layer.provide(
       Layer.mergeAll(
         threadManagementLayer,
+        threadLaunchLayer,
         ServerConfig.layerTest("/tmp/t3-tree-test", "/tmp/t3-tree-test").pipe(
           Layer.provide(NodeServices.layer),
         ),
@@ -1017,6 +1036,107 @@ it.effect(
       const finalNodes = (yield* s.getTree(threadId)).nodes;
       expect(finalNodes.find((n) => n.id === mergeToSub.node.id)?.parents).toEqual([right.node.id]);
     }).pipe(Effect.provide(makeTestLayer({ enabled: true, sends })));
+  },
+);
+
+it.effect(
+  "creates a missing thread atomically on root postUserNode and rolls back the card if launch fails",
+  () => {
+    const draftThreadId = ThreadId.make("thread-tree-draft-new");
+    const launched: Array<ThreadLaunchService.ThreadLaunchInput> = [];
+    let failLaunch = false;
+    const createThread = {
+      projectId,
+      title: "New thread",
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-5.3-codex",
+      },
+      runtimeMode: "full-access" as const,
+      interactionMode: "default" as const,
+      branch: null,
+      worktreePath: null,
+    };
+
+    return Effect.gen(function* () {
+      const s = yield* TreeChatService.TreeChatService;
+
+      expect(
+        (yield* Effect.flip(
+          s.postUserNode({
+            threadId: draftThreadId,
+            parentIds: [TreeNodeId.make("tc-missing-parent")],
+            text: "Cannot create with parents",
+            createThread,
+            clientRequestId: "req-draft-parents",
+          }),
+        )).code,
+      ).toBe("invalid_request");
+
+      failLaunch = true;
+      expect(
+        (yield* Effect.flip(
+          s.postUserNode({
+            threadId: draftThreadId,
+            parentIds: [],
+            text: "First card fails launch",
+            createThread,
+            clientRequestId: "req-draft-fail",
+          }),
+        )).code,
+      ).toBe("internal");
+      expect((yield* s.getTree(draftThreadId)).nodes).toEqual([]);
+
+      failLaunch = false;
+      const created = yield* s.postUserNode({
+        threadId: draftThreadId,
+        parentIds: [],
+        text: "First card succeeds",
+        createThread,
+        clientRequestId: "req-draft-ok",
+      });
+      expect(launched).toHaveLength(2);
+      expect(launched[1]?.threadId).toBe(draftThreadId);
+      expect(launched[1]?.projectId).toBe(projectId);
+      expect(launched[1]?.initialMessage?.text).toContain("First card succeeds");
+      expect((yield* s.getTree(draftThreadId)).nodes.map((node) => node.id)).toEqual([
+        created.node.id,
+      ]);
+    }).pipe(
+      Effect.provide(
+        makeTestLayer({
+          enabled: true,
+          launch: (input) => {
+            launched.push(input);
+            if (failLaunch) {
+              return Effect.fail(
+                new ThreadLaunchService.ThreadLaunchError({
+                  operation: "create-thread",
+                  commandId: input.commandId,
+                  projectId: input.projectId,
+                  threadId: input.threadId,
+                  cause: "launch failed",
+                }),
+              );
+            }
+            return Effect.succeed({
+              threadId: input.threadId ?? draftThreadId,
+              branch: null,
+              worktreePath: null,
+              runId: RunId.make("run-draft-1"),
+              sequence: 1,
+              resumed: false,
+              projection: {
+                thread: { id: input.threadId ?? draftThreadId },
+                runs: [],
+                messages: [],
+                turnItems: [],
+              } as unknown as ThreadLaunchService.ThreadLaunchResult["projection"],
+            });
+          },
+        }),
+      ),
+    );
   },
 );
 

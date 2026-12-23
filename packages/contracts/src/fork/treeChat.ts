@@ -3,13 +3,18 @@ import * as Schema from "effect/Schema";
 
 import { AuthOrchestrationOperateScope, EnvironmentAuthorizationError } from "../auth.ts";
 import {
+  GitRefName,
   NonNegativeInt,
   PositiveInt,
+  ProjectId,
   RunId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "../baseSchemas.ts";
 import { ChatAttachmentId } from "../chatAttachment.ts";
+import { ModelSelection } from "../modelSelection.ts";
+import { ThreadGroup } from "../orchestrationV2.ts";
+import { ProviderInteractionMode, RuntimeMode } from "../providerPolicy.ts";
 import { VoiceMessageTranscriptEntry } from "./voiceTranscription.ts";
 
 export const TreeNodeId = TrimmedNonEmptyString.pipe(Schema.brand("TreeNodeId"));
@@ -128,6 +133,18 @@ export const TreeChatGetTreeInput = Schema.Struct({
 });
 export type TreeChatGetTreeInput = typeof TreeChatGetTreeInput.Type;
 
+export const TreeChatCreateThreadInput = Schema.Struct({
+  projectId: ProjectId,
+  title: TrimmedNonEmptyString,
+  modelSelection: ModelSelection,
+  runtimeMode: RuntimeMode,
+  interactionMode: ProviderInteractionMode,
+  branch: Schema.NullOr(GitRefName),
+  worktreePath: Schema.NullOr(TrimmedNonEmptyString),
+  group: Schema.optionalKey(ThreadGroup),
+});
+export type TreeChatCreateThreadInput = typeof TreeChatCreateThreadInput.Type;
+
 export const TreeChatPostUserNodeInput = Schema.Struct({
   threadId: ThreadId,
   parentIds: Schema.Array(TreeNodeId),
@@ -137,6 +154,7 @@ export const TreeChatPostUserNodeInput = Schema.Struct({
   ),
   editedFromId: Schema.optionalKey(Schema.NullOr(TreeNodeId)),
   voice: Schema.optionalKey(TreeChatVoiceAttachment),
+  createThread: Schema.optionalKey(TreeChatCreateThreadInput),
   clientRequestId: TrimmedNonEmptyString,
 });
 export type TreeChatPostUserNodeInput = typeof TreeChatPostUserNodeInput.Type;

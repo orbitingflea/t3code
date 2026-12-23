@@ -15,6 +15,7 @@ import {
   type TreeChatPostUserNodeInput,
   type TreeChatVoiceAttachment,
 } from "@t3tools/contracts";
+import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
@@ -25,12 +26,17 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { render, stubGlobal } from "../../../test/render";
 import { ComposerSpeechControls } from "../../components/chat/ComposerSpeechButton";
 import { GlobalVoiceInputIndicator } from "../../components/chat/GlobalVoiceInputIndicator";
+import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { serverEnvironment } from "../../state/server";
 import { environmentThreadShells } from "../../state/threads";
 import { TreeChatCard } from "./TreeChatCard";
-import { TreeChatComposerFields, type TreeChatVoiceTarget } from "./TreeChatVoiceComposerControl";
+import {
+  submitTreeChatUserNode,
+  TreeChatComposerFields,
+  type TreeChatVoiceTarget,
+} from "./TreeChatVoiceComposerControl";
 import { postTreeChatUserNodeCommand } from "./treeChatState";
 import {
   openTreeChatComposer,
@@ -147,6 +153,7 @@ function VoiceComposerHarness(props: {
   readonly submitting?: boolean;
   readonly withVoice?: boolean;
   readonly visible?: boolean;
+  readonly threadRef?: ScopedThreadRef;
   readonly target?: TreeChatVoiceTarget;
   readonly onClose: () => void;
   readonly onSubmitText: () => Promise<boolean>;
@@ -168,7 +175,7 @@ function VoiceComposerHarness(props: {
         props.withVoice === false
           ? undefined
           : {
-              threadRef,
+              threadRef: props.threadRef ?? threadRef,
               target: props.target ?? { kind: "reply", nodeId: TreeNodeId.make("tc-parent") },
               visible: props.visible ?? true,
               onSubmitVoice: props.onSubmitVoice,
@@ -631,4 +638,107 @@ it("records again instead of resending after a failed Tree Chat voice send, and 
   );
   await expect.element(controlsScreen.getByRole("button", { name: "Retry" })).toBeVisible();
   expect(controlsScreen.getByRole("button", { name: "Record again" }).query()).toBeNull();
+});
+
+it("shows the voice button on the first Tree Chat card of a new local draft thread and passes createThread on submit", async () => {
+  using _env = setupTreeVoiceTestEnvironment("uploaded-tree-draft");
+  const draftThreadRef: ScopedThreadRef = {
+    environmentId: threadRef.environmentId,
+    threadId: ThreadId.make("thread-tree-local-draft"),
+  };
+  const draftId = DraftId.make("draft-tree-voice-1");
+  const projectId = ProjectId.make("project-tree-draft");
+  const providerInstanceId = ProviderInstanceId.make("provider-audio");
+
+  const settingsAtom = Atom.make<UnifiedSettings | null>({
+    ...DEFAULT_UNIFIED_SETTINGS,
+    providerInstances: {
+      [providerInstanceId]: {
+        driver: ProviderDriverKind.make("codex"),
+        enabled: true,
+        displayName: "Audio Provider",
+        config: {},
+      },
+    },
+  });
+  using _settings = vi.spyOn(serverEnvironment, "settingsValueAtom").mockReturnValue(settingsAtom);
+
+  const postedInputs: TreeChatPostUserNodeInput[] = [];
+  using _postNode = vi
+    .spyOn(postTreeChatUserNodeCommand, "run")
+    .mockImplementation((_registry, payload) => {
+      postedInputs.push(payload.input);
+      return Effect.succeed({
+        node: makeVoiceNode(
+          {
+            ...payload.input.voice!,
+            status: "pending",
+            updatedAt: "2026-12-20T00:00:00.000Z",
+          },
+          payload.input.text,
+        ),
+        latestSeq: 1,
+      });
+    });
+
+  useComposerDraftStore
+    .getState()
+    .setLogicalProjectDraftThreadId(
+      "logical-tree-draft",
+      { environmentId: draftThreadRef.environmentId, projectId },
+      draftId,
+      {
+        threadId: draftThreadRef.threadId,
+        runtimeMode: "approval-required",
+      },
+    );
+
+  try {
+    await using screen = await render(
+      <VoiceComposerHarness
+        draft=""
+        threadRef={draftThreadRef}
+        target={{ kind: "root" }}
+        visible
+        onClose={noop}
+        onSubmitText={noopAsync}
+        onSubmitVoice={async (voice) => {
+          const outcome = await submitTreeChatUserNode(draftThreadRef, {
+            parentIds: [],
+            text: "",
+            quote: null,
+            voice,
+          });
+          return outcome._tag === "Success";
+        }}
+      />,
+    );
+
+    const recordButton = screen.getByRole("button", { name: "Record audio" });
+    await expect.element(recordButton).toBeVisible();
+
+    await recordButton.click();
+    await screen.getByRole("button", { name: "Send" }).click();
+
+    await vi.waitFor(() => expect(postedInputs).toHaveLength(1));
+    expect(postedInputs[0]).toMatchObject({
+      threadId: draftThreadRef.threadId,
+      parentIds: [],
+      voice: { mimeType: "audio/wav" },
+      createThread: {
+        projectId,
+        title: "New thread",
+        modelSelection: {
+          instanceId: providerInstanceId,
+          model: "audio-model",
+        },
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      },
+    });
+  } finally {
+    useComposerDraftStore.getState().clearDraftThread(draftId);
+  }
 });

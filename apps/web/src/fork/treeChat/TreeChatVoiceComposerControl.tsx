@@ -1,17 +1,20 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   voiceInputBlocksSubmission,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
 import {
+  TreeChatError,
   type EnvironmentId,
   type ScopedThreadRef,
+  type TreeChatCreateThreadInput,
   type TreeChatVoiceAttachment,
   type TreeNodeId,
 } from "@t3tools/contracts";
 import { canRecordRawAudioForModel } from "@t3tools/shared/fork/voiceTranscription";
 import { useNavigate } from "@tanstack/react-router";
+import * as Exit from "effect/Exit";
 import { SendHorizontal } from "lucide-react";
 import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 
@@ -22,7 +25,8 @@ import {
 import { VoiceInputSetup } from "../../components/chat/VoiceInputSetup";
 import { recordingFile } from "../../components/files/voiceWaveform";
 import { Button } from "../../components/ui/button";
-import type { ComposerFileAttachment } from "../../composerDraftStore";
+import { useComposerDraftStore, type ComposerFileAttachment } from "../../composerDraftStore";
+import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   awaitAttachmentUploads,
@@ -33,9 +37,16 @@ import {
 import { cn, randomUUID } from "../../lib/utils";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useEnvironmentSpeechInput } from "../../speech/useEnvironmentSpeechInput";
-import { useQuietThreadShell } from "../../state/entities";
+import { readThreadShell, useProject, useQuietThreadShell } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
-import { buildThreadRouteParams } from "../../threadRoutes";
+import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../../threadRoutes";
+import {
+  buildForkDraftCreateThread,
+  findLocalDraftThreadEntry,
+  resolveForkComposerSendConfig,
+  resolveForkProviderModelSelection,
+  resolveForkWorkspaceProviders,
+} from "../draftThreadSend";
 import { clampTreeChatQuote } from "./TreeChatSelectionToolbar";
 import { postTreeChatUserNode } from "./treeChatState";
 import {
@@ -109,6 +120,38 @@ async function submitTreeVoiceRecording(
   }
 }
 
+function resolveTreeDraftCreateThread(
+  threadRef: ScopedThreadRef,
+):
+  | { readonly kind: "none" }
+  | { readonly kind: "ready"; readonly createThread: TreeChatCreateThreadInput }
+  | { readonly kind: "unavailable"; readonly reason: string } {
+  const store = useComposerDraftStore.getState();
+  const draftEntry = findLocalDraftThreadEntry(store.draftThreadsByThreadKey, threadRef);
+  if (draftEntry === null) {
+    return { kind: "none" };
+  }
+  const composerDraft = store.getComposerDraft(draftEntry.draftId);
+  const sendConfig = resolveForkComposerSendConfig({
+    environmentId: threadRef.environmentId,
+    projectId: draftEntry.draftThread.projectId,
+    worktreePath: draftEntry.draftThread.worktreePath,
+    draft: composerDraft,
+    draftSession: draftEntry.draftThread,
+    threadStarted: false,
+  });
+  if (sendConfig === null) {
+    return { kind: "unavailable", reason: "No provider is available for this draft thread." };
+  }
+  return buildForkDraftCreateThread({
+    environmentId: threadRef.environmentId,
+    projectId: draftEntry.draftThread.projectId,
+    title: null,
+    draftSession: draftEntry.draftThread,
+    sendConfig,
+  });
+}
+
 export function submitTreeChatUserNode(
   threadRef: ScopedThreadRef,
   input: {
@@ -118,6 +161,23 @@ export function submitTreeChatUserNode(
     readonly voice?: TreeChatVoiceAttachment | undefined;
   },
 ) {
+  let createThread: TreeChatCreateThreadInput | undefined;
+  if (readThreadShell(threadRef) === null) {
+    const resolved = resolveTreeDraftCreateThread(threadRef);
+    if (resolved.kind === "unavailable") {
+      return Promise.resolve(
+        Exit.fail(
+          new TreeChatError({
+            code: "invalid_request",
+            message: resolved.reason,
+          }),
+        ),
+      );
+    }
+    if (resolved.kind === "ready") {
+      createThread = resolved.createThread;
+    }
+  }
   const clampedQuote = input.quote === null ? null : clampTreeChatQuote(input.quote);
   return postTreeChatUserNode(threadRef.environmentId, {
     threadId: threadRef.threadId,
@@ -125,6 +185,7 @@ export function submitTreeChatUserNode(
     text: input.text,
     ...(clampedQuote === null || clampedQuote.length === 0 ? {} : { quote: clampedQuote }),
     ...(input.voice === undefined ? {} : { voice: input.voice }),
+    ...(createThread === undefined ? {} : { createThread }),
     clientRequestId: randomUUID(),
   });
 }
@@ -268,18 +329,51 @@ function TreeChatVoiceComposerFields({
   const { textareaRef } = rest;
   const navigate = useNavigate();
   const threadShell = useQuietThreadShell(voice.threadRef);
-  const providers = useAtomValue(
+  const draftEntry = useComposerDraftStore((state) =>
+    threadShell === null
+      ? findLocalDraftThreadEntry(state.draftThreadsByThreadKey, voice.threadRef)
+      : null,
+  );
+  const composerDraft = useComposerDraftStore((state) =>
+    draftEntry === null ? null : state.getComposerDraft(draftEntry.draftId),
+  );
+  const activeProjectId = threadShell?.projectId ?? draftEntry?.draftThread.projectId ?? null;
+  const project = useProject(
+    activeProjectId === null
+      ? null
+      : scopeProjectRef(voice.threadRef.environmentId, activeProjectId),
+  );
+  const rawProviders = useAtomValue(
     serverEnvironment.providersValueAtom(voice.threadRef.environmentId),
   );
-  const settings = useAtomValue(serverEnvironment.settingsValueAtom(voice.threadRef.environmentId));
+  const providers = resolveForkWorkspaceProviders({
+    providers: rawProviders,
+    workspaceRoot: project?.workspaceRoot,
+    worktreePath: threadShell?.worktreePath ?? draftEntry?.draftThread.worktreePath,
+  });
+  const settings = useEnvironmentSettings(voice.threadRef.environmentId);
   const scopeKey = scopedThreadKey(voice.threadRef);
   const ownerKey =
     voice.target.kind === "reply"
       ? `tree-chat-reply:${scopeKey}:${voice.target.nodeId}`
       : `tree-chat-root:${scopeKey}`;
+  const draftModelSelection =
+    threadShell === null && draftEntry !== null && providers !== undefined && providers.length > 0
+      ? resolveForkProviderModelSelection({
+          providers,
+          settings,
+          projectId: activeProjectId,
+          project: project ?? undefined,
+          draftModelState: composerDraft,
+          threadStarted: false,
+        }).modelSelection
+      : null;
   const providerInstanceId =
-    threadShell?.modelSelection.instanceId ?? threadShell?.providerInstanceId ?? null;
-  const selectedModel = threadShell?.modelSelection.model ?? null;
+    threadShell?.modelSelection.instanceId ??
+    threadShell?.providerInstanceId ??
+    draftModelSelection?.instanceId ??
+    null;
+  const selectedModel = threadShell?.modelSelection.model ?? draftModelSelection?.model ?? null;
   const acceptsAudio =
     providerInstanceId !== null &&
     selectedModel !== null &&
@@ -289,7 +383,7 @@ function TreeChatVoiceComposerFields({
         instanceId: providerInstanceId,
         model: selectedModel,
       },
-      { settings, projectId: threadShell?.projectId ?? null },
+      { settings, projectId: activeProjectId },
     );
   const disabled = rest.submitting;
 
@@ -331,16 +425,16 @@ function TreeChatVoiceComposerFields({
 
   const speech = useEnvironmentSpeechInput({
     environmentId: threadRef.environmentId,
-    projectId: threadShell?.projectId ?? null,
+    projectId: activeProjectId,
     dictationContext: {
       threadId: threadRef.threadId,
-      ...(threadShell?.projectId ? { projectId: threadShell.projectId } : {}),
+      ...(activeProjectId ? { projectId: activeProjectId } : {}),
       ...(target.kind === "reply" ? { treeParentNodeId: target.nodeId } : {}),
       ...(replyQuote ? { quotedText: replyQuote } : {}),
     },
     acceptsAudio,
     ownerKey,
-    label: threadShell?.title ?? null,
+    label: threadShell?.title ?? (draftEntry !== null ? "New thread" : null),
     presented: voice.visible,
     disabled,
     offerSetup: false,
@@ -396,6 +490,19 @@ function TreeChatVoiceComposerFields({
           patchTreeChatViewState(scopeKey, { rootComposerOpen: true });
         }
         useRightPanelStore.getState().open(threadRef, "tree-chat");
+        if (readThreadShell(threadRef) === null) {
+          const currentDraft = findLocalDraftThreadEntry(
+            useComposerDraftStore.getState().draftThreadsByThreadKey,
+            threadRef,
+          );
+          if (currentDraft !== null) {
+            void navigate({
+              to: "/draft/$draftId",
+              params: buildDraftThreadRouteParams(currentDraft.draftId),
+            });
+            return;
+          }
+        }
         void navigate({
           to: "/$environmentId/$threadId",
           params: buildThreadRouteParams(threadRef),
