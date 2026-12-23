@@ -1,4 +1,5 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import type {
   EnvironmentId,
   ModelSelection,
@@ -8,6 +9,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
+import { projectScriptCwd } from "@t3tools/shared/projectScripts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Option from "effect/Option";
 import { AudioLinesIcon } from "lucide-react";
@@ -127,7 +129,9 @@ export function LiveVoiceToggleButton(props: LiveVoiceToggleButtonProps) {
 
       const liveTarget = resolveLiveComposerDraftTarget(draftTarget);
       const composerDraft = store.getComposerDraft(
-        isServerBound ? threadRef : (liveTarget ?? draftTarget),
+        draftSeed.isLocalDraft && isServerBound
+          ? threadRef
+          : (liveTarget ?? (isServerBound ? threadRef : draftTarget)),
       );
       const threadStarted = threadHasStarted(threadShell);
       const threadModelSelection = serverThread?.modelSelection ?? threadShell?.modelSelection;
@@ -136,15 +140,26 @@ export function LiveVoiceToggleButton(props: LiveVoiceToggleButtonProps) {
         threadShell?.projectId ??
         draftSession?.projectId ??
         draftSeed.projectId;
-      const providers =
+      const project = activeProjectId
+        ? readProject(scopeProjectRef(environmentId, activeProjectId))
+        : null;
+      const cwd = project
+        ? projectScriptCwd({
+            project: { cwd: project.workspaceRoot },
+            worktreePath:
+              serverThread?.worktreePath ??
+              threadShell?.worktreePath ??
+              draftSession?.worktreePath ??
+              draftSeed.worktreePath,
+          })
+        : null;
+      const rawProviders =
         appAtomRegistry.get(serverEnvironment.providersValueAtom(environmentId)) ??
         readEnvironmentProviders(environmentId);
+      const providers = rawProviders ? resolveProvidersForCwd(rawProviders, cwd) : undefined;
       let modelSelection: ModelSelection;
       if (providers && providers.length > 0) {
         const settings = readEnvironmentSettings(environmentId);
-        const project = activeProjectId
-          ? readProject(scopeProjectRef(environmentId, activeProjectId))
-          : null;
         const projectDefaultModelSelection = resolveProjectSettings(
           settings,
           activeProjectId,

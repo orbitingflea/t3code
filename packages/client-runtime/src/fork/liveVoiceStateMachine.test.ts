@@ -357,7 +357,7 @@ describe("LiveVoiceStateMachine", () => {
 
     expect(fsm.setMuted(false)).toEqual([]);
     expect(fsm.isPendingMute()).toBe(true);
-    expect(fsm.getSnapshot().phase).toBe("listening");
+    expect(fsm.getSnapshot().phase).toBe("muted");
 
     expect(pushMany(fsm, 12, 0.9, 0.5)).toEqual([]);
     const flushed = fsm.finishMute();

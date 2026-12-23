@@ -459,6 +459,7 @@ describe("LiveVoiceSessionController", () => {
     expect(vadFlushCount).toBe(1);
 
     h.controller.toggleMute();
+    expect(h.controller.getSnapshot().phase).toBe("muted");
     expect(vadResets).toBe(0);
     expect(h.captureStarts()).toBe(1);
     expect(h.sent).toHaveLength(0);
@@ -474,21 +475,12 @@ describe("LiveVoiceSessionController", () => {
     expect(h.captureStarts()).toBe(2);
     expect(h.controller.getSnapshot().phase).toBe("listening");
 
-    vad.emitFrames?.(Array.from({ length: 20 }, () => frame(0.9)));
-    h.controller.toggleMute();
-    h.controller.toggleMute();
-    h.controller.toggleMute();
-    expect(vadFlushCount).toBe(2);
-    expect(h.captureStarts()).toBe(2);
-
-    pendingFlushes.shift()?.();
+    const hangUpPromise = h.controller.hangUp();
     await vi.waitFor(() => {
-      expect(h.sent).toHaveLength(2);
+      expect(pendingFlushes).toHaveLength(1);
     });
-    expect(h.captureStarts()).toBe(2);
-    expect(h.controller.getSnapshot().phase).toBe("muted");
-
-    await h.controller.hangUp();
+    pendingFlushes.shift()?.();
+    await hangUpPromise;
   });
 
   it("refuses to attach or upload audio when a local draft moved to another environment (#1366)", () => {

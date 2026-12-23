@@ -217,12 +217,7 @@ export class LiveVoiceStateMachine {
 
   getSnapshot(): LiveVoiceSegmenterSnapshot {
     return {
-      phase:
-        this.pendingMute === "mute"
-          ? "muted"
-          : this.pendingMute === "unmute"
-            ? "listening"
-            : this.phase,
+      phase: this.pendingMute !== null ? "muted" : this.phase,
       hasBufferedSpeech:
         this.pendingMute === null &&
         (this.phase === "speaking" || this.phase === "checking_pause") &&
