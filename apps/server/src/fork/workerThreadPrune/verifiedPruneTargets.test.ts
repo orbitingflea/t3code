@@ -56,7 +56,7 @@ import { pruneWorkerThreadsCommand } from "./pruneWorkerThreadsCommand.ts";
 import { getPrunedWorkerRecord } from "./sealedWorkerThreads.ts";
 import {
   isThreadVerifiedAtSequence,
-  readThreadTranscriptEventSequence,
+  readThreadEventSequence,
   readVerifiedPruneTargetsFile,
   VerifiedPruneTargetsError,
 } from "./verifiedPruneTargets.ts";
@@ -304,48 +304,58 @@ describe("verifiedPruneTargets", () => {
     ).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("tracks transcript event sequence with index lookup and ignores detached events", () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* seedEvents("t-seq", "seed-seq", buildThreadEvents("t-seq"));
+  it.effect(
+    "tracks exact stream head sequence with covering index lookup and catches pruned intermediate events",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* seedEvents("t-seq", "seed-seq", buildThreadEvents("t-seq"));
 
-      const seqBefore = yield* readThreadTranscriptEventSequence(sql, "t-seq");
-      assert.isAbove(seqBefore, 0);
-      assert.equal(yield* readThreadTranscriptEventSequence(sql, "t-nonexistent"), 0);
+        const seqBefore = yield* readThreadEventSequence(sql, "t-seq");
+        assert.isAbove(seqBefore, 0);
+        assert.equal(yield* readThreadEventSequence(sql, "t-nonexistent"), 0);
 
-      yield* seedEvents("t-seq", "detach-seq", [buildDetachedEvent("t-seq", "1", OLD)]);
-      assert.equal(yield* readThreadTranscriptEventSequence(sql, "t-seq"), seqBefore);
+        assert.isTrue(
+          yield* isThreadVerifiedAtSequence(sql, "t-seq", new Map([["t-seq", seqBefore]])),
+        );
+        assert.isFalse(
+          yield* isThreadVerifiedAtSequence(sql, "t-seq", new Map([["t-seq", seqBefore + 1]])),
+        );
+        assert.isFalse(yield* isThreadVerifiedAtSequence(sql, "t-seq", new Map()));
+        assert.isTrue(yield* isThreadVerifiedAtSequence(sql, "t-seq", undefined));
 
-      assert.isTrue(
-        yield* isThreadVerifiedAtSequence(sql, "t-seq", new Map([["t-seq", seqBefore]])),
-      );
-      assert.isFalse(yield* isThreadVerifiedAtSequence(sql, "t-seq", new Map()));
-      assert.isTrue(yield* isThreadVerifiedAtSequence(sql, "t-seq", undefined));
+        yield* seedEvents("t-seq", "msg-2", [buildMessageEvent("t-seq", 2, OLD)]);
+        const msg2Seq = yield* readThreadEventSequence(sql, "t-seq");
+        yield* seedEvents("t-seq", "detach-seq", [buildDetachedEvent("t-seq", "1", OLD)]);
+        const detachedSeq = yield* readThreadEventSequence(sql, "t-seq");
+        assert.isAbove(detachedSeq, msg2Seq);
 
-      yield* seedEvents("t-seq", "msg-2", [buildMessageEvent("t-seq", 2, OLD)]);
-      const seqAfter = yield* readThreadTranscriptEventSequence(sql, "t-seq");
-      assert.isAbove(seqAfter, seqBefore);
-      assert.isFalse(
-        yield* isThreadVerifiedAtSequence(sql, "t-seq", new Map([["t-seq", seqBefore]])),
-      );
+        yield* sql`DELETE FROM orchestration_events WHERE sequence = ${msg2Seq}`;
+        assert.equal(yield* readThreadEventSequence(sql, "t-seq"), detachedSeq);
+        assert.isFalse(
+          yield* isThreadVerifiedAtSequence(sql, "t-seq", new Map([["t-seq", seqBefore]])),
+        );
+        assert.isTrue(
+          yield* isThreadVerifiedAtSequence(sql, "t-seq", new Map([["t-seq", detachedSeq]])),
+        );
 
-      yield* sql`ANALYZE`;
-      const queryPlan = yield* sql<{ readonly detail: string }>`
-        EXPLAIN QUERY PLAN
-        SELECT COALESCE(MAX(sequence), 0) AS max_sequence
-        FROM orchestration_events
-        WHERE aggregate_kind = 'thread'
-          AND stream_id = ${"t-seq"}
-          AND event_type NOT IN ('thread.deleted', 'provider-session.detached')
-      `;
-      assert.isTrue(
-        queryPlan.some(
-          (row) =>
-            row.detail.includes("SEARCH") && row.detail.includes("idx_orch_events_stream_sequence"),
-        ),
-        `Expected SEARCH via idx_orch_events_stream_sequence, got: ${JSON.stringify(queryPlan)}`,
-      );
-    }).pipe(Effect.provide(makeMemoryLayer())),
+        yield* sql`ANALYZE`;
+        const queryPlan = yield* sql<{ readonly detail: string }>`
+          EXPLAIN QUERY PLAN
+          SELECT COALESCE(MAX(sequence), 0) AS max_sequence
+          FROM orchestration_events
+          WHERE aggregate_kind = 'thread'
+            AND stream_id = ${"t-seq"}
+        `;
+        assert.isTrue(
+          queryPlan.some(
+            (row) =>
+              row.detail.includes("SEARCH") &&
+              row.detail.includes("idx_orch_events_stream_sequence"),
+          ),
+          `Expected SEARCH via idx_orch_events_stream_sequence, got: ${JSON.stringify(queryPlan)}`,
+        );
+      }).pipe(Effect.provide(makeMemoryLayer())),
   );
 
   it.effect(
@@ -386,12 +396,13 @@ describe("verifiedPruneTargets", () => {
           }),
         );
 
-        const seqVerified = yield* readThreadTranscriptEventSequence(sql, "w-verified");
-        const seqRaced = yield* readThreadTranscriptEventSequence(sql, "w-raced");
-        const seqParent = yield* readThreadTranscriptEventSequence(sql, "w-parent-of-unlisted");
+        const seqVerified = yield* readThreadEventSequence(sql, "w-verified");
+        const seqRaced = yield* readThreadEventSequence(sql, "w-raced");
+        const seqParent = yield* readThreadEventSequence(sql, "w-parent-of-unlisted");
 
         const emptyPlan = yield* planWorkerThreadPrune({ idleDays: 1, verifiedTargets: new Map() });
         assert.deepEqual(emptyPlan.threadIds, []);
+        assert.equal(emptyPlan.keptThreadCount, 0);
 
         const verifiedTargets = new Map([
           ["w-verified", seqVerified],
@@ -403,10 +414,8 @@ describe("verifiedPruneTargets", () => {
           ThreadId.make("w-raced"),
           ThreadId.make("w-verified"),
         ]);
+        assert.equal(plan.keptThreadCount, 1);
 
-        yield* seedEvents("w-verified", "detach-w-verified", [
-          buildDetachedEvent("w-verified", "1", OLD),
-        ]);
         yield* seedEvents("w-raced", "race-w-raced", [buildMessageEvent("w-raced", 2, OLD)]);
 
         const result = yield* pruneWorkerThreads(plan).pipe(TestClock.withLive);
@@ -486,8 +495,46 @@ describe("verifiedPruneTargets", () => {
             },
           }),
         );
+        yield* seedEvents(
+          "t-deleted-src-unverified",
+          "seed-t-dsu",
+          buildThreadEvents("t-deleted-src-unverified", {
+            threadOverrides: { deletedAt: at(OLD) },
+          }),
+        );
+        yield* seedEvents(
+          "t-fork-of-unverified-src",
+          "seed-t-fous",
+          buildThreadEvents("t-fork-of-unverified-src", {
+            lineage: childLineage("t-deleted-src-unverified", "fork"),
+            forkedFrom: {
+              type: "run",
+              threadId: ThreadId.make("t-deleted-src-unverified"),
+              runId: RunId.make("run:t-deleted-src-unverified"),
+            },
+          }),
+        );
+        yield* seedEvents(
+          "t-deleted-src-verified",
+          "seed-t-dsv",
+          buildThreadEvents("t-deleted-src-verified", {
+            threadOverrides: { deletedAt: at(OLD) },
+          }),
+        );
+        yield* seedEvents(
+          "t-fork-of-verified-src",
+          "seed-t-fovs",
+          buildThreadEvents("t-fork-of-verified-src", {
+            lineage: childLineage("t-deleted-src-verified", "fork"),
+            forkedFrom: {
+              type: "run",
+              threadId: ThreadId.make("t-deleted-src-verified"),
+              runId: RunId.make("run:t-deleted-src-verified"),
+            },
+          }),
+        );
 
-        const seq = (id: string) => readThreadTranscriptEventSequence(sql, id);
+        const seq = (id: string) => readThreadEventSequence(sql, id);
         const verifiedTargets = new Map([
           ["t-ok", yield* seq("t-ok")],
           ["t-ok-child", yield* seq("t-ok-child")],
@@ -497,6 +544,9 @@ describe("verifiedPruneTargets", () => {
           ["t-race-child-parent", yield* seq("t-race-child-parent")],
           ["t-race-child", yield* seq("t-race-child")],
           ["t-fork-parent", yield* seq("t-fork-parent")],
+          ["t-fork-of-unverified-src", yield* seq("t-fork-of-unverified-src")],
+          ["t-deleted-src-verified", yield* seq("t-deleted-src-verified")],
+          ["t-fork-of-verified-src", yield* seq("t-fork-of-verified-src")],
         ]);
 
         const emptyPlan = yield* planTopLevelThreadPrune({
@@ -504,16 +554,18 @@ describe("verifiedPruneTargets", () => {
           verifiedTargets: new Map(),
         });
         assert.deepEqual(emptyPlan.threadIds, []);
+        assert.equal(emptyPlan.keptThreadCount, 0);
 
         const plan = yield* planTopLevelThreadPrune({ idleDays: 7, verifiedTargets });
         assert.deepEqual([...plan.threadIds].sort(), [
+          ThreadId.make("t-fork-of-verified-src"),
           ThreadId.make("t-ok"),
           ThreadId.make("t-race-child-parent"),
           ThreadId.make("t-race-new-child"),
           ThreadId.make("t-race-root"),
         ]);
+        assert.equal(plan.keptThreadCount, 1);
 
-        yield* seedEvents("t-ok", "detach-t-ok", [buildDetachedEvent("t-ok", "1", OLD)]);
         yield* seedEvents("t-race-root", "race-root-msg", [
           buildMessageEvent("t-race-root", 2, OLD),
         ]);
@@ -537,12 +589,16 @@ describe("verifiedPruneTargets", () => {
           mode: "offline",
         });
 
-        assert.equal(result.prunedThreadCount, 1);
+        assert.equal(result.prunedThreadCount, 2);
         assert.equal(result.cascadedChildCount, 1);
         assert.equal(result.skippedThreadCount, 3);
 
         assert.isNotNull(yield* readDeletedAt("t-ok"));
         assert.isNotNull(yield* readDeletedAt("t-ok-child"));
+        assert.isNotNull(yield* readDeletedAt("t-fork-of-verified-src"));
+        assert.equal(yield* countMessages("t-deleted-src-verified"), 0);
+        assert.isNull(yield* readDeletedAt("t-fork-of-unverified-src"));
+        assert.equal(yield* countMessages("t-deleted-src-unverified"), 1);
         assert.isNull(yield* readDeletedAt("t-snooze-expired"));
         assert.isNull(yield* readDeletedAt("t-unverified-child"));
         assert.isNull(yield* readDeletedAt("t-uc-sub"));
@@ -585,7 +641,7 @@ describe("verifiedPruneTargets", () => {
               buildThreadEvents("t-http-skip", { createdAt: oldIso, lastActivity: oldIso }),
             );
             const sql = yield* SqlClient.SqlClient;
-            const allowSeq = yield* readThreadTranscriptEventSequence(sql, "t-http-allow");
+            const allowSeq = yield* readThreadEventSequence(sql, "t-http-allow");
 
             const auth = yield* EnvironmentAuth.EnvironmentAuth;
             const adminSession = yield* auth.issueSession({
@@ -828,8 +884,8 @@ describe("verifiedPruneTargets", () => {
               }),
             );
             return {
-              topAllow: yield* readThreadTranscriptEventSequence(sql, "t-cli-allow"),
-              workerAllow: yield* readThreadTranscriptEventSequence(sql, "w-cli-allow"),
+              topAllow: yield* readThreadEventSequence(sql, "t-cli-allow"),
+              workerAllow: yield* readThreadEventSequence(sql, "w-cli-allow"),
             };
           }).pipe(Effect.provide(seedLayer));
 

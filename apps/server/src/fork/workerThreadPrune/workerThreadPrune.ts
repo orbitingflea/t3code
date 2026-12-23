@@ -963,9 +963,11 @@ export const planWorkerThreadPrune = Effect.fn("WorkerThreadPrune.plan")(functio
             sealedOverride: simulatedSealed,
           });
           if (!base.idle) continue;
+          if (!(yield* isThreadVerifiedAtSequence(sql, threadId, verifiedTargets))) {
+            continue;
+          }
           const blocked =
             !base.eligible ||
-            !(yield* isThreadVerifiedAtSequence(sql, threadId, verifiedTargets)) ||
             hasLiveUnsealedDescendantInMemory(threadId, byId, childrenOf, simulatedSealed) ||
             (yield* isThreadInRecovery(sql, threadId, now)) ||
             (yield* hasActiveSchedule(sql, threadId, scheduledTasksSchema));

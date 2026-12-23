@@ -522,6 +522,58 @@ const sameThreadIdSet = (
   return left.every((id) => rightSet.has(id));
 };
 
+const readDeletedRunForkAncestors = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  startIds: ReadonlyArray<string>,
+) {
+  const visited = new Set<string>(startIds);
+  const queue = [...startIds];
+  const deletedAncestors: Array<string> = [];
+
+  while (queue.length > 0) {
+    const currentId = queue.shift()!;
+    const rows = yield* sql<{
+      readonly source_id: string | null;
+      readonly source_deleted_at: string | null;
+    }>`
+      SELECT
+        src.thread_id AS source_id,
+        src.deleted_at AS source_deleted_at
+      FROM orchestration_v2_projection_threads AS fork
+      JOIN orchestration_v2_projection_threads AS src
+        ON src.thread_id = json_extract(fork.payload_json, '$.forkedFrom.threadId')
+      WHERE fork.thread_id = ${currentId}
+        AND json_valid(fork.payload_json)
+        AND json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
+      LIMIT 1
+    `;
+    const row = rows[0];
+    if (row === undefined || row.source_id === null || visited.has(row.source_id)) continue;
+    visited.add(row.source_id);
+    if (row.source_deleted_at !== null) {
+      deletedAncestors.push(row.source_id);
+    }
+    queue.push(row.source_id);
+  }
+
+  return deletedAncestors;
+});
+
+const areDeletedRunForkAncestorsVerified = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  startIds: ReadonlyArray<string>,
+  verifiedTargets: VerifiedPruneTargets | undefined,
+) {
+  if (verifiedTargets === undefined) return true;
+  const deletedAncestors = yield* readDeletedRunForkAncestors(sql, startIds);
+  for (const ancestorId of deletedAncestors) {
+    if (!(yield* isThreadVerifiedAtSequence(sql, ancestorId, verifiedTargets))) {
+      return false;
+    }
+  }
+  return true;
+});
+
 /**
  * Atomic in-transaction safety verification for removing a top-level thread and its exact cascaded
  * children. Runs inside BEGIN IMMEDIATE so concurrent runs, forks, schedules, or holds cannot slip
@@ -557,6 +609,16 @@ const canPruneTopLevelThreadInTransaction = Effect.fnUntraced(function* (
       holdTables,
     });
     if (!childCheck.eligible) return false;
+  }
+
+  if (
+    !(yield* areDeletedRunForkAncestorsVerified(
+      sql,
+      [threadId, ...descendants.cascadedIds],
+      verifiedTargets,
+    ))
+  ) {
+    return false;
   }
 
   return true;
@@ -642,10 +704,11 @@ export const planTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.plan")(fun
           });
           if (!base.idle) continue;
 
-          if (
-            !base.eligible ||
-            !(yield* isThreadVerifiedAtSequence(sql, threadId, verifiedTargets))
-          ) {
+          if (!(yield* isThreadVerifiedAtSequence(sql, threadId, verifiedTargets))) {
+            continue;
+          }
+
+          if (!base.eligible) {
             keptThreadCount += 1;
             continue;
           }
@@ -662,10 +725,11 @@ export const planTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.plan")(fun
             continue;
           }
 
+          let childUnverified = false;
           let childBlocked = false;
           for (const childId of descendants.cascadedIds) {
             if (!(yield* isThreadVerifiedAtSequence(sql, childId, verifiedTargets))) {
-              childBlocked = true;
+              childUnverified = true;
               break;
             }
             const childCheck = yield* checkSingleThreadEligibility(sql, childId, now, idleDays, {
@@ -678,12 +742,18 @@ export const planTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.plan")(fun
               break;
             }
           }
+          if (childUnverified) {
+            continue;
+          }
           if (childBlocked) {
             keptThreadCount += 1;
             continue;
           }
 
           const groupIds = [ThreadId.make(threadId), ...descendants.cascadedIds];
+          if (!(yield* areDeletedRunForkAncestorsVerified(sql, groupIds, verifiedTargets))) {
+            continue;
+          }
           for (const table of TOP_LEVEL_CONTENT_TABLES) {
             const expr = columns.get(table);
             if (expr === undefined) continue;

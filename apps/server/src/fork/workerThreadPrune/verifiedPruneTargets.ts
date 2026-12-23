@@ -6,8 +6,6 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as SqlClient from "effect/sql/SqlClient";
 import { Flag } from "effect/cli";
 
-const NON_TRANSCRIPT_THREAD_EVENT_TYPES = ["thread.deleted", "provider-session.detached"] as const;
-
 const VerifiedEventSequenceSchema = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 const PlainObjectSchema = Schema.Unknown.check(
@@ -95,8 +93,8 @@ export const readVerifiedPruneTargetsOption = Effect.fn("VerifiedPruneTargets.re
   },
 );
 
-/** Returns a thread's latest transcript-relevant event sequence, matching store-sync versioning. */
-export const readThreadTranscriptEventSequence = Effect.fnUntraced(function* (
+/** Returns a thread's latest event sequence from orchestration_events, or 0 if none exist. */
+export const readThreadEventSequence = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   threadId: string,
 ) {
@@ -105,12 +103,11 @@ export const readThreadTranscriptEventSequence = Effect.fnUntraced(function* (
     FROM orchestration_events
     WHERE aggregate_kind = 'thread'
       AND stream_id = ${threadId}
-      AND event_type NOT IN ${sql.in(NON_TRANSCRIPT_THREAD_EVENT_TYPES)}
   `;
   return rows[0]?.max_sequence ?? 0;
 });
 
-/** Returns true when no allowlist is set, or when the thread is listed and its event sequence has not advanced. */
+/** Returns true when no allowlist is set, or when the thread is listed at its current event sequence. */
 export const isThreadVerifiedAtSequence = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   threadId: string,
@@ -125,6 +122,6 @@ export const isThreadVerifiedAtSequence = Effect.fnUntraced(function* (
   ) {
     return false;
   }
-  const currentSequence = yield* readThreadTranscriptEventSequence(sql, threadId);
-  return currentSequence <= verifiedSequence;
+  const currentSequence = yield* readThreadEventSequence(sql, threadId);
+  return currentSequence === verifiedSequence;
 });
