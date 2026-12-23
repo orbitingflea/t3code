@@ -2,12 +2,14 @@ import type {
   ChatAttachment,
   MessageId,
   ModelSelection,
+  OrchestrationMessageContext,
   OrchestrationV2ConversationMessage,
   OrchestrationV2TurnItem,
   RunId,
   ThreadId,
   VoiceMessageTranscripts,
 } from "@t3tools/contracts";
+import { extractLiveVoiceContext } from "@t3tools/shared/fork/liveVoicePrompt";
 import {
   hasChatVoiceAttachments,
   hasPendingVoiceTranscripts,
@@ -23,6 +25,7 @@ import * as Stream from "effect/Stream";
 
 import type * as EventSink from "../../orchestration-v2/EventSink.ts";
 import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import { cancelledBeforeStart } from "../../orchestration-v2/RestartBackgroundNote.ts";
 import type * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 
 // Covers queued multi-thread transcription and multi-clip messages while bounding stalled runs.
@@ -48,33 +51,48 @@ export type VoiceCarriedItemResolution =
   | { readonly _tag: "failed"; readonly error: string }
   | { readonly _tag: "cancelled" };
 
-type TranscriptSettlement =
-  | { readonly _tag: "completed"; readonly voiceTranscripts: VoiceMessageTranscripts }
-  | { readonly _tag: "failed"; readonly error: string };
+interface VoiceMessage {
+  readonly text: string;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly context?: OrchestrationMessageContext | undefined;
+}
 
-function evaluateVoiceTranscripts(
-  attachments: ReadonlyArray<ChatAttachment>,
-  voiceTranscripts: VoiceMessageTranscripts | undefined,
-): TranscriptSettlement | null {
-  const voiceAttachments = attachments.filter(isChatVoiceAttachment);
-  if (voiceAttachments.length === 0) {
-    return { _tag: "completed", voiceTranscripts: voiceTranscripts ?? {} };
-  }
-  if (voiceTranscripts === undefined) {
-    return { _tag: "failed", error: "Voice transcription is unavailable for this message." };
-  }
-  if (hasPendingVoiceTranscripts(voiceTranscripts)) return null;
-  for (const attachment of voiceAttachments) {
-    const entry = voiceTranscripts[attachment.id];
-    if (entry === undefined) {
-      return { _tag: "failed", error: "Voice transcription is unavailable for this message." };
+type VoiceTranscriptSettlement =
+  | {
+      readonly _tag: "completed";
+      readonly voiceTranscripts: VoiceMessageTranscripts | undefined;
+      /** Earlier parts whose own turn failed. */
+      readonly unsentParts: ReadonlyArray<OrchestrationV2ConversationMessage>;
     }
-    if (entry.status === "failed") {
-      return { _tag: "failed", error: entry.error?.trim() || "Voice transcription failed." };
-    }
-    if (entry.status === "pending") return null;
+  | { readonly _tag: "failed"; readonly error: string }
+  | { readonly _tag: "cancelled" };
+
+interface VoiceTranscriptWait {
+  readonly threadId: ThreadId;
+  readonly runId?: RunId | undefined;
+  readonly eventSink: EventSink.EventSinkV2["Service"];
+  readonly projectionStore: ProjectionStore.ProjectionStoreV2["Service"];
+  readonly isActive?: Effect.Effect<boolean> | undefined;
+}
+
+/** The messages holding the earlier parts of the utterance that this message continues. */
+export function precedingVoiceMessageIds(
+  message: Pick<VoiceMessage, "context">,
+): ReadonlyArray<MessageId> {
+  return extractLiveVoiceContext(message.context)?.precedingMessageIds ?? [];
+}
+
+const needsVoiceTranscripts = (message: Pick<VoiceMessage, "attachments" | "context">): boolean =>
+  hasChatVoiceAttachments(message.attachments) || precedingVoiceMessageIds(message).length > 0;
+
+function voiceTranscriptError(message: OrchestrationV2ConversationMessage): string | null {
+  for (const attachment of message.attachments) {
+    if (!isChatVoiceAttachment(attachment)) continue;
+    const entry = message.voiceTranscripts?.[attachment.id];
+    if (entry === undefined) return "Voice transcription is unavailable for this message.";
+    if (entry.status === "failed") return entry.error?.trim() || "Voice transcription failed.";
   }
-  return { _tag: "completed", voiceTranscripts };
+  return null;
 }
 
 export function stripChatVoiceAttachments(
@@ -99,76 +117,141 @@ const resolveTargetModelSupportsNativeAudio = Effect.fn(
   );
 });
 
-const awaitVoiceTranscripts = Effect.fn("VoiceTurnDelivery.awaitVoiceTranscripts")(
-  function* (input: {
-    readonly threadId: ThreadId;
-    readonly runId?: RunId | undefined;
-    readonly messageId: MessageId;
-    readonly attachments: ReadonlyArray<ChatAttachment>;
-    readonly initialVoiceTranscripts?: VoiceMessageTranscripts | undefined;
-    readonly eventSink: EventSink.EventSinkV2["Service"];
-    readonly projectionStore: ProjectionStore.ProjectionStoreV2["Service"];
-    readonly isActive?: Effect.Effect<boolean> | undefined;
-  }): Effect.fn.Return<TranscriptSettlement | { readonly _tag: "cancelled" }> {
-    const initial = evaluateVoiceTranscripts(input.attachments, input.initialVoiceTranscripts);
-    if (initial?._tag === "completed") return initial;
-
-    const voiceCount = input.attachments.filter(isChatVoiceAttachment).length;
-    const timeout = Duration.millis(
-      Math.max(
-        MIN_VOICE_TRANSCRIPTION_WAIT_MS,
-        voiceCount * PER_RECORDING_VOICE_TRANSCRIPTION_WAIT_MS,
-      ),
-    );
-
-    const inspect = Effect.gen(function* () {
-      if (input.isActive !== undefined && !(yield* input.isActive)) {
-        return { _tag: "cancelled" as const };
-      }
-      const { messages } = yield* input.projectionStore
-        .getThreadRecords(input.threadId, ["messages"], { messageIds: [input.messageId] })
-        .pipe(
-          Effect.orElseSucceed(() => ({
-            messages: [] as ReadonlyArray<OrchestrationV2ConversationMessage>,
-          })),
-        );
-      const latest = messages.find((candidate) => candidate.id === input.messageId);
-      if (latest === undefined) {
-        return { _tag: "failed" as const, error: "Voice message is no longer available." };
-      }
-      return evaluateVoiceTranscripts(latest.attachments, latest.voiceTranscripts);
-    });
-
-    const afterSequence = yield* input.eventSink
-      .latestSequence({ threadId: input.threadId })
-      .pipe(Effect.orElseSucceed(() => 0));
-    const current = yield* inspect;
-    if (current !== null) return current;
-
-    const settled = yield* input.eventSink.stream({ threadId: input.threadId, afterSequence }).pipe(
-      Stream.filter(
-        ({ event }) =>
-          (event.type === "message.updated" && event.payload.id === input.messageId) ||
-          (input.runId !== undefined &&
-            event.type === "run.updated" &&
-            event.payload.id === input.runId),
-      ),
-      Stream.mapEffect(() => inspect),
-      Stream.filter(
-        (result): result is TranscriptSettlement | { readonly _tag: "cancelled" } =>
-          result !== null,
-      ),
-      Stream.runHead,
-      Effect.timeoutOption(timeout),
-      Effect.orElseSucceed(() => Option.none()),
-    );
-
-    if (Option.isNone(settled) || Option.isNone(settled.value)) {
-      return { _tag: "failed", error: "Voice transcription timed out." };
+const inspectVoiceTranscripts = Effect.fn("VoiceTurnDelivery.inspectVoiceTranscripts")(function* (
+  input: VoiceTranscriptWait,
+  messageId: MessageId,
+  precedingMessageIds: ReadonlyArray<MessageId>,
+) {
+  if (input.isActive !== undefined && !(yield* input.isActive)) {
+    return { _tag: "cancelled" as const };
+  }
+  const { messages } = yield* input.projectionStore.getThreadRecords(input.threadId, ["messages"], {
+    messageIds: [...precedingMessageIds, messageId],
+  });
+  const own = messages.find((message) => message.id === messageId);
+  if (own === undefined) {
+    return { _tag: "failed" as const, error: "Voice message is no longer available." };
+  }
+  const precedingMessages = precedingMessageIds.map((id) =>
+    messages.find((message) => message.id === id),
+  );
+  const runIds = precedingMessages.flatMap((message) =>
+    message == null || message.runId === null ? [] : [message.runId],
+  );
+  const { runs } =
+    runIds.length === 0
+      ? { runs: [] }
+      : yield* input.projectionStore.getThreadRecords(input.threadId, ["runs"], { runIds });
+  if (runs.some(cancelledBeforeStart)) {
+    return {
+      _tag: "failed" as const,
+      error: "An earlier part of this voice message was stopped before it was sent.",
+    };
+  }
+  // A part still in transcription resumes a failed turn once it completes, so all must settle first.
+  if (messages.some((message) => hasPendingVoiceTranscripts(message.voiceTranscripts))) return null;
+  for (const preceding of precedingMessages) {
+    const error =
+      preceding === undefined ? "It is no longer available." : voiceTranscriptError(preceding);
+    if (error !== null) {
+      return {
+        _tag: "failed" as const,
+        error: `An earlier part of this voice message could not be transcribed: ${error}`,
+      };
     }
-    return settled.value.value;
-  },
-);
+  }
+  const error = voiceTranscriptError(own);
+  if (error !== null) return { _tag: "failed" as const, error };
+  const failedRunIds = new Set(runs.filter((run) => run.status === "failed").map((run) => run.id));
+  return {
+    _tag: "completed" as const,
+    voiceTranscripts: own.voiceTranscripts,
+    unsentParts: messages.filter(
+      (message) =>
+        message.id !== messageId && message.runId !== null && failedRunIds.has(message.runId),
+    ),
+  };
+});
+
+/** Settles once this message and every earlier part of its utterance are transcribed. */
+const awaitVoiceTranscripts = Effect.fn("VoiceTurnDelivery.awaitVoiceTranscripts")(function* (
+  input: VoiceTranscriptWait,
+  messageId: MessageId,
+  message: VoiceMessage,
+): Effect.fn.Return<VoiceTranscriptSettlement> {
+  const precedingMessageIds = precedingVoiceMessageIds(message);
+  const recordingCount =
+    message.attachments.filter(isChatVoiceAttachment).length + precedingMessageIds.length;
+  const timeout = Duration.millis(
+    Math.max(
+      MIN_VOICE_TRANSCRIPTION_WAIT_MS,
+      recordingCount * PER_RECORDING_VOICE_TRANSCRIPTION_WAIT_MS,
+    ),
+  );
+  const inspect = inspectVoiceTranscripts(input, messageId, precedingMessageIds).pipe(
+    Effect.orElseSucceed(() => ({
+      _tag: "failed" as const,
+      error: "Voice message is no longer available.",
+    })),
+  );
+  const messageIds = new Set([...precedingMessageIds, messageId]);
+
+  const afterSequence = yield* input.eventSink
+    .latestSequence({ threadId: input.threadId })
+    .pipe(Effect.orElseSucceed(() => 0));
+  const current = yield* inspect;
+  if (current !== null) return current;
+
+  const settled = yield* input.eventSink.stream({ threadId: input.threadId, afterSequence }).pipe(
+    Stream.filter(
+      ({ event }) =>
+        event.type === "run.updated" ||
+        (event.type === "message.updated" && messageIds.has(event.payload.id)),
+    ),
+    Stream.mapEffect(() => inspect),
+    Stream.filter((result) => result !== null),
+    Stream.runHead,
+    Effect.timeoutOption(timeout),
+    Effect.orElseSucceed(() => Option.none()),
+  );
+  return Option.getOrElse(Option.flatten(settled), () => ({
+    _tag: "failed" as const,
+    error: "Voice transcription timed out.",
+  }));
+});
+
+const transcribeVoiceMessage = Effect.fn("VoiceTurnDelivery.transcribeVoiceMessage")(function* <
+  Message extends VoiceMessage,
+>(input: VoiceTranscriptWait, messageId: MessageId, message: Message) {
+  if (!needsVoiceTranscripts(message)) return { _tag: "ready" as const, message };
+  const settled = yield* awaitVoiceTranscripts(input, messageId, message);
+  if (settled._tag !== "completed") return settled;
+  const voiceTranscripts = settled.voiceTranscripts ?? {};
+  const { text, attachments, context } = rewriteVoiceMessageForNonAudioModel({
+    ...message,
+    messageId,
+    voiceTranscripts,
+  });
+  // History may lack these words or already hold them as a failed clip, which it never sends again.
+  const unsentTexts = settled.unsentParts.map(
+    (part) =>
+      rewriteVoiceMessageForNonAudioModel({
+        ...part,
+        messageId: part.id,
+        voiceTranscripts: part.voiceTranscripts ?? {},
+      }).text,
+  );
+  return {
+    _tag: "ready" as const,
+    message: {
+      ...message,
+      text: [...unsentTexts, text].join("\n\n"),
+      attachments: [...attachments],
+      context,
+      voiceTranscripts,
+    },
+  };
+});
 
 /**
  * Waits for pending voice transcripts before acquiring the exclusive workspace startup lease
@@ -210,7 +293,7 @@ export const waitForPendingVoiceTranscriptsBeforeLease = Effect.fn(
     if (source !== undefined) messageIds.add(source.userMessageId);
   }
   for (const item of turnItems) {
-    if (item.type === "user_message" && hasChatVoiceAttachments(item.attachments)) {
+    if (item.type === "user_message" && needsVoiceTranscripts(item)) {
       messageIds.add(item.messageId);
     }
   }
@@ -227,65 +310,19 @@ export const waitForPendingVoiceTranscriptsBeforeLease = Effect.fn(
   );
 
   for (const message of messages) {
-    if (!hasChatVoiceAttachments(message.attachments)) continue;
-    const outcome = yield* awaitVoiceTranscripts({
-      threadId: input.threadId,
-      runId: run.id,
-      messageId: message.id,
-      attachments: message.attachments,
-      initialVoiceTranscripts: message.voiceTranscripts,
-      eventSink: input.eventSink,
-      projectionStore: input.projectionStore,
-      isActive,
-    });
+    if (!needsVoiceTranscripts(message)) continue;
+    const outcome = yield* awaitVoiceTranscripts({ ...input, isActive }, message.id, message);
     if (outcome._tag === "cancelled") return;
   }
 });
 
 export const prepareCarriedVoiceItemForNonAudioModel = Effect.fn(
   "VoiceTurnDelivery.prepareCarriedVoiceItemForNonAudioModel",
-)(function* (input: {
-  readonly threadId: ThreadId;
-  readonly runId?: RunId | undefined;
-  readonly item: UserMessageTurnItem;
-  readonly eventSink: EventSink.EventSinkV2["Service"];
-  readonly projectionStore: ProjectionStore.ProjectionStoreV2["Service"];
-  readonly isActive?: Effect.Effect<boolean> | undefined;
-}): Effect.fn.Return<VoiceCarriedItemResolution> {
-  if (!hasChatVoiceAttachments(input.item.attachments)) {
-    return { _tag: "ready", item: input.item };
-  }
-  const outcome = yield* awaitVoiceTranscripts({
-    threadId: input.threadId,
-    runId: input.runId,
-    messageId: input.item.messageId,
-    attachments: input.item.attachments,
-    initialVoiceTranscripts: input.item.voiceTranscripts,
-    eventSink: input.eventSink,
-    projectionStore: input.projectionStore,
-    isActive: input.isActive,
-  });
-  if (outcome._tag === "cancelled") return { _tag: "cancelled" };
-  if (outcome._tag === "failed") return { _tag: "failed", error: outcome.error };
-
-  const rewritten = rewriteVoiceMessageForNonAudioModel({
-    messageId: input.item.messageId,
-    text: input.item.text,
-    attachments: input.item.attachments,
-    context: input.item.context,
-    voiceTranscripts: outcome.voiceTranscripts,
-  });
-  const { context: _previousContext, ...rest } = input.item;
-  return {
-    _tag: "ready",
-    item: {
-      ...rest,
-      text: rewritten.text,
-      attachments: [...rewritten.attachments],
-      voiceTranscripts: outcome.voiceTranscripts,
-      ...(rewritten.context === undefined ? {} : { context: rewritten.context }),
-    },
-  };
+)(function* (
+  input: VoiceTranscriptWait & { readonly item: UserMessageTurnItem },
+): Effect.fn.Return<VoiceCarriedItemResolution> {
+  const resolved = yield* transcribeVoiceMessage(input, input.item.messageId, input.item);
+  return resolved._tag === "ready" ? { _tag: "ready", item: resolved.message } : resolved;
 });
 
 /**
@@ -294,56 +331,17 @@ export const prepareCarriedVoiceItemForNonAudioModel = Effect.fn(
  */
 export const prepareVoiceMessageForDelivery = Effect.fn(
   "VoiceTurnDelivery.prepareVoiceMessageForDelivery",
-)(function* (input: {
-  readonly threadId: ThreadId;
-  readonly runId?: RunId | undefined;
-  readonly message: OrchestrationV2ConversationMessage;
-  readonly modelSelections: ReadonlyArray<ModelSelection>;
-  readonly providerRegistry: Option.Option<
-    Pick<ProviderRegistry.ProviderRegistry["Service"], "getProviders">
-  >;
-  readonly eventSink: EventSink.EventSinkV2["Service"];
-  readonly projectionStore: ProjectionStore.ProjectionStoreV2["Service"];
-  readonly isActive?: Effect.Effect<boolean> | undefined;
-}): Effect.fn.Return<VoiceTurnMessageResolution> {
-  const nativeAudio = yield* resolveTargetModelSupportsNativeAudio({
-    modelSelections: input.modelSelections,
-    providerRegistry: input.providerRegistry,
-  });
-  if (nativeAudio || !hasChatVoiceAttachments(input.message.attachments)) {
-    return { _tag: "ready", message: input.message, nativeAudio };
-  }
-
-  const outcome = yield* awaitVoiceTranscripts({
-    threadId: input.threadId,
-    runId: input.runId,
-    messageId: input.message.id,
-    attachments: input.message.attachments,
-    initialVoiceTranscripts: input.message.voiceTranscripts,
-    eventSink: input.eventSink,
-    projectionStore: input.projectionStore,
-    isActive: input.isActive,
-  });
-  if (outcome._tag === "cancelled") return { _tag: "cancelled" };
-  if (outcome._tag === "failed") return { _tag: "failed", error: outcome.error };
-
-  const rewritten = rewriteVoiceMessageForNonAudioModel({
-    messageId: input.message.id,
-    text: input.message.text,
-    attachments: input.message.attachments,
-    context: input.message.context,
-    voiceTranscripts: outcome.voiceTranscripts,
-  });
-  const { context: _previousContext, ...restMessage } = input.message;
-  return {
-    _tag: "ready",
-    nativeAudio: false,
-    message: {
-      ...restMessage,
-      text: rewritten.text,
-      attachments: [...rewritten.attachments],
-      voiceTranscripts: outcome.voiceTranscripts,
-      ...(rewritten.context === undefined ? {} : { context: rewritten.context }),
-    },
-  };
+)(function* (
+  input: VoiceTranscriptWait & {
+    readonly message: OrchestrationV2ConversationMessage;
+    readonly modelSelections: ReadonlyArray<ModelSelection>;
+    readonly providerRegistry: Option.Option<
+      Pick<ProviderRegistry.ProviderRegistry["Service"], "getProviders">
+    >;
+  },
+): Effect.fn.Return<VoiceTurnMessageResolution> {
+  const nativeAudio = yield* resolveTargetModelSupportsNativeAudio(input);
+  if (nativeAudio) return { _tag: "ready", message: input.message, nativeAudio };
+  const resolved = yield* transcribeVoiceMessage(input, input.message.id, input.message);
+  return resolved._tag === "ready" ? { ...resolved, nativeAudio } : resolved;
 });

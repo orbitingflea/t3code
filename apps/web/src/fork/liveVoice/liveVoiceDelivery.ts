@@ -28,7 +28,6 @@ import {
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
 import { fileContextReference } from "../../lib/composerContextRecords";
-import { newMessageId } from "../../lib/utils";
 import { saveVoiceRecording } from "../../lib/voiceRecordingStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { chooseRecordingMicrophone } from "../../speech/browserMicrophones";
@@ -186,7 +185,15 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps {
       stream.start();
       return stream;
     },
-    dispatchVoiceTurn: async ({ target, wav, selectedText, chunkRole, utteranceId }) => {
+    dispatchVoiceTurn: async ({
+      target,
+      messageId,
+      wav,
+      selectedText,
+      chunkRole,
+      utteranceId,
+      precedingMessageIds,
+    }) => {
       if (!target.readSendOptions()) {
         throw new Error("This thread is not ready to send voice messages.");
       }
@@ -255,7 +262,7 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps {
           input: {
             threadId: target.threadId,
             message: {
-              messageId: newMessageId(),
+              messageId,
               role: "user",
               text: wav === null ? LIVE_VOICE_FINALIZE_ONLY_TEXT : ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
               attachments: uploaded,
@@ -266,6 +273,7 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps {
                     ...(selectedText === undefined ? {} : { selectedText }),
                     ...(chunkRole === undefined ? {} : { chunkRole }),
                     ...(utteranceId === undefined ? {} : { utteranceId }),
+                    ...(precedingMessageIds === undefined ? {} : { precedingMessageIds }),
                   }),
                 ],
               },

@@ -7,6 +7,7 @@ import {
 import type {
   EnvironmentId,
   LiveVoiceChunkRole,
+  MessageId,
   ModelSelection,
   ProviderInteractionMode,
   RuntimeMode,
@@ -15,7 +16,7 @@ import type {
 import { encodeSpeechWav } from "@t3tools/shared/speech";
 
 import type { ComposerThreadTarget } from "../../composerDraftStore";
-import { randomUUID } from "../../lib/utils";
+import { newMessageId, randomUUID } from "../../lib/utils";
 import type {
   BrowserPcmStream,
   PrepareBrowserPcmStreamInput,
@@ -84,10 +85,12 @@ export interface LiveVoiceSessionDeps {
   ) => Promise<BrowserPcmStream>;
   readonly dispatchVoiceTurn: (input: {
     readonly target: LiveVoiceTarget;
+    readonly messageId: MessageId;
     readonly wav: Uint8Array<ArrayBuffer> | null;
     readonly selectedText: string | undefined;
     readonly chunkRole?: LiveVoiceChunkRole | undefined;
     readonly utteranceId?: string | undefined;
+    readonly precedingMessageIds?: ReadonlyArray<MessageId> | undefined;
   }) => Promise<void>;
   readonly attachUtteranceToDraft: (target: LiveVoiceTarget, wav: Uint8Array<ArrayBuffer>) => void;
   readonly readSelectedText: (ownerKey: string, target?: LiveVoiceTarget) => string | undefined;
@@ -138,7 +141,8 @@ export class LiveVoiceSessionController {
   private sessionGeneration = 0;
   private pendingSends = 0;
   private readonly sendChains = new Map<string, Promise<void>>();
-  private readonly failedSplitUtterances = new Set<string>();
+  /** Messages sent for each unfinished split utterance, or "failed" once one could not be sent. */
+  private readonly splitUtterances = new Map<string, ReadonlyArray<MessageId> | "failed">();
 
   constructor(deps?: Partial<LiveVoiceSessionDeps>) {
     this.deps = { ...createDefaultLiveVoiceSessionDeps(), ...deps };
@@ -451,12 +455,15 @@ export class LiveVoiceSessionController {
       );
   }
 
-  private recordFailedSplitUtterance(utteranceId: string): void {
-    this.failedSplitUtterances.add(utteranceId);
-    if (this.failedSplitUtterances.size > 32) {
-      const oldest = this.failedSplitUtterances.values().next().value;
+  private recordSplitUtterance(
+    utteranceId: string,
+    state: ReadonlyArray<MessageId> | "failed",
+  ): void {
+    this.splitUtterances.set(utteranceId, state);
+    if (this.splitUtterances.size > 32) {
+      const oldest = this.splitUtterances.keys().next().value;
       if (oldest !== undefined) {
-        this.failedSplitUtterances.delete(oldest);
+        this.splitUtterances.delete(oldest);
       }
     }
   }
@@ -483,10 +490,12 @@ export class LiveVoiceSessionController {
     const prevChain = this.sendChains.get(queueKey) ?? Promise.resolve();
     const nextChain = prevChain
       .then(async () => {
-        if (utteranceId !== undefined && this.failedSplitUtterances.has(utteranceId)) {
-          if (chunkRole === "final") {
-            this.failedSplitUtterances.delete(utteranceId);
-          }
+        const preceding =
+          utteranceId === undefined ? undefined : this.splitUtterances.get(utteranceId);
+        if (utteranceId !== undefined && chunkRole === "final") {
+          this.splitUtterances.delete(utteranceId);
+        }
+        if (preceding === "failed") {
           if (wav !== null) {
             try {
               this.deps.attachUtteranceToDraft(target, wav);
@@ -501,17 +510,23 @@ export class LiveVoiceSessionController {
           return;
         }
 
+        const messageId = newMessageId();
         try {
           await this.deps.dispatchVoiceTurn({
             target,
+            messageId,
             wav,
             selectedText,
             ...(chunkRole === undefined ? {} : { chunkRole }),
             ...(utteranceId === undefined ? {} : { utteranceId }),
+            ...(preceding === undefined ? {} : { precedingMessageIds: preceding }),
           });
+          if (utteranceId !== undefined && chunkRole === "preliminary") {
+            this.recordSplitUtterance(utteranceId, [...(preceding ?? []), messageId]);
+          }
         } catch (error) {
           if (utteranceId !== undefined && chunkRole === "preliminary") {
-            this.recordFailedSplitUtterance(utteranceId);
+            this.recordSplitUtterance(utteranceId, "failed");
           }
           let message = errorText(error, "Could not send live voice message.");
           if (wav !== null) {

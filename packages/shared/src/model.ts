@@ -628,6 +628,14 @@ export function resolvePromptInjectedEffort(
 export const SLASH_COMMAND_PATTERN = /^\/[^\s/]+(?:\s|$)/u;
 
 /**
+ * agy runs a known command found anywhere in a prompt and other providers one that opens it, so a
+ * word joiner on each side of the slash keeps a command in quoted or spoken text inert for both.
+ */
+export function disarmSlashCommands(text: string): string {
+  return text.replace(/(?<=^|[\s([{'"`])\/(?=[^\s/]+(?:\s|$))/gu, "\u2060/\u2060");
+}
+
+/**
  * Before further lines, the first line's indentation belongs to the code or outline they form, so
  * only leading blank lines go. A slash command only runs at the very start, so it is never indented.
  */

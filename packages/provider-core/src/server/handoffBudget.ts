@@ -10,7 +10,7 @@ import type {
 } from "@t3tools/contracts";
 import { isCompactionCommandMessage, withMessageSenderNote } from "@t3tools/contracts";
 import {
-  hasCompletedVoiceTranscripts,
+  hasVoiceTranscripts,
   rewriteVoiceMessageForNonAudioModel,
 } from "@t3tools/shared/fork/voiceTranscription";
 
@@ -164,7 +164,7 @@ export function historicalMessage(
   let text: string;
   switch (item.type) {
     case "user_message": {
-      const rendered = hasCompletedVoiceTranscripts(item.voiceTranscripts)
+      const rendered = hasVoiceTranscripts(item.voiceTranscripts)
         ? rewriteVoiceMessageForNonAudioModel({
             messageId: item.messageId,
             text: item.text,

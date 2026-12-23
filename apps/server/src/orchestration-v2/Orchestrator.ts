@@ -10642,8 +10642,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId: command.threadId,
           manualContinuationOfRunId: command.manualContinuationOfRunId,
           projection,
-          now,
+          projectionStore,
           emit: emitEvent,
+          onProjectionError: (cause) =>
+            new OrchestratorProjectionError({ threadId: command.threadId, cause }),
         });
       }
       yield* emitEvent({
@@ -11767,8 +11769,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: command.threadId,
         manualContinuationOfRunId: command.manualContinuationOfRunId,
         projection,
-        now,
+        projectionStore,
         emit: emitEvent,
+        onProjectionError: (cause) =>
+          new OrchestratorProjectionError({ threadId: command.threadId, cause }),
       });
     }
     yield* emitEvent({

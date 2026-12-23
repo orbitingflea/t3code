@@ -4,10 +4,13 @@ import {
   LIVE_VOICE_MAX_SELECTED_TEXT_CHARS,
   LiveVoiceContextPayload,
   type LiveVoiceChunkRole,
+  type MessageId,
   type OrchestrationMessageContext,
   type UnknownContextRecord,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+
+import { disarmSlashCommands } from "../model.ts";
 
 export const LIVE_VOICE_SYSTEM_PROMPT = [
   "The user is in hands-free live voice discussion mode and reading your text replies on screen.",
@@ -63,12 +66,16 @@ export function createLiveVoiceContextRecord(input?: {
   readonly selectedText?: string | null;
   readonly chunkRole?: LiveVoiceChunkRole | undefined;
   readonly utteranceId?: string | undefined;
+  readonly precedingMessageIds?: ReadonlyArray<MessageId> | undefined;
 }): UnknownContextRecord {
   const selectedText = normalizeLiveVoiceSelectedText(input?.selectedText);
   const payload: LiveVoiceContextPayload = {
     ...(selectedText === undefined ? {} : { selectedText }),
     ...(input?.chunkRole === undefined ? {} : { chunkRole: input.chunkRole }),
     ...(input?.utteranceId === undefined ? {} : { utteranceId: input.utteranceId }),
+    ...(input?.precedingMessageIds === undefined
+      ? {}
+      : { precedingMessageIds: input.precedingMessageIds }),
   };
   return {
     version: 1,
@@ -92,9 +99,9 @@ export function extractLiveVoiceContext(
 }
 
 function escapeSelectedTextForPrompt(text: string): string {
-  return text
+  return disarmSlashCommands(text)
     .replace(/<(?=\/?(?:live_voice_discussion_mode|optional_selected_text)\b)/gi, "&lt;")
-    .replace(/(^|[\s([{'"`])([/$])(?=[A-Za-z])/g, "$1$2\u200b");
+    .replace(/(^|[\s([{'"`])\$(?=[A-Za-z])/g, "$1$\u200b");
 }
 
 export function appendLiveVoicePromptContext(
