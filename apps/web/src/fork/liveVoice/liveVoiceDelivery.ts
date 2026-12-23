@@ -10,6 +10,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import {
   createLiveVoiceContextRecord,
+  LIVE_VOICE_FINALIZE_ONLY_TEXT,
   normalizeLiveVoiceSelectedText,
 } from "@t3tools/shared/fork/liveVoicePrompt";
 import * as Cause from "effect/Cause";
@@ -148,10 +149,11 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps {
 
   return {
     prepareEndpoint: async (environmentId, signal) => {
-      await runEnvironmentSpeech(
+      const result = await runEnvironmentSpeech(
         prepareEnvironmentVoiceTurnEndpoint(requirePrepared(environmentId)),
         { signal },
       );
+      return { earlyChunkSupported: result.earlyChunkSupported === true };
     },
     fetchVadModel: async (environmentId, signal) => {
       const cached = vadModelCache.get(environmentId);
@@ -184,26 +186,30 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps {
       stream.start();
       return stream;
     },
-    dispatchVoiceTurn: async ({ target, wav, selectedText }) => {
+    dispatchVoiceTurn: async ({ target, wav, selectedText, chunkRole, utteranceId }) => {
       if (!target.readSendOptions()) {
         throw new Error("This thread is not ready to send voice messages.");
       }
-      const file = recordingFile(wav);
-      const attachment = createComposerFileAttachment(file);
-      startAttachmentUpload({ environmentId: target.environmentId, image: attachment });
+      const attachment = wav === null ? null : createComposerFileAttachment(recordingFile(wav));
+      if (attachment !== null) {
+        startAttachmentUpload({ environmentId: target.environmentId, image: attachment });
+      }
       try {
-        await awaitAttachmentUploads([attachment.id]);
-        const uploaded = getUploadedAttachments({
-          environmentId: target.environmentId,
-          images: [attachment],
-        });
-        if (!uploaded) {
-          const failed = readAttachmentUpload(attachment.id);
-          throw new Error(
-            failed?.status === "failed"
-              ? failed.reason
-              : "Could not upload voice recording to the server.",
-          );
+        let uploaded: ReturnType<typeof getUploadedAttachments> = [];
+        if (attachment !== null) {
+          await awaitAttachmentUploads([attachment.id]);
+          uploaded = getUploadedAttachments({
+            environmentId: target.environmentId,
+            images: [attachment],
+          });
+          if (!uploaded) {
+            const failed = readAttachmentUpload(attachment.id);
+            throw new Error(
+              failed?.status === "failed"
+                ? failed.reason
+                : "Could not upload voice recording to the server.",
+            );
+          }
         }
 
         const sendOptions = target.readSendOptions();
@@ -251,14 +257,16 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps {
             message: {
               messageId: newMessageId(),
               role: "user",
-              text: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+              text: wav === null ? LIVE_VOICE_FINALIZE_ONLY_TEXT : ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
               attachments: uploaded,
               context: {
                 version: 1,
                 records: [
-                  createLiveVoiceContextRecord(
-                    selectedText === undefined ? undefined : { selectedText },
-                  ),
+                  createLiveVoiceContextRecord({
+                    ...(selectedText === undefined ? {} : { selectedText }),
+                    ...(chunkRole === undefined ? {} : { chunkRole }),
+                    ...(utteranceId === undefined ? {} : { utteranceId }),
+                  }),
                 ],
               },
             },
@@ -279,7 +287,9 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps {
         }
         sendOptions.onDispatched?.();
       } finally {
-        releaseAttachmentUpload(attachment.id);
+        if (attachment !== null) {
+          releaseAttachmentUpload(attachment.id);
+        }
       }
     },
     attachUtteranceToDraft: attachLiveVoiceWavToDraft,

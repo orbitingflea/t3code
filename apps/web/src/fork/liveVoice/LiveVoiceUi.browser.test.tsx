@@ -45,7 +45,7 @@ function createControllerHarness(overrides?: Partial<LiveVoiceSessionDeps>) {
       dispose: () => {},
     }),
     dispatchVoiceTurn: async ({ target, wav }) => {
-      sent.push({ threadId: target.threadId, wavBytes: wav.byteLength });
+      sent.push({ threadId: target.threadId, wavBytes: wav?.byteLength ?? 0 });
     },
     attachUtteranceToDraft: (target, wav) => {
       drafted.push({ threadId: target.threadId, wavBytes: wav.byteLength });

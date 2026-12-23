@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/fork/live-voice-state-machine";
 import type {
   EnvironmentId,
+  LiveVoiceChunkRole,
   ModelSelection,
   ProviderInteractionMode,
   RuntimeMode,
@@ -14,6 +15,7 @@ import type {
 import { encodeSpeechWav } from "@t3tools/shared/speech";
 
 import type { ComposerThreadTarget } from "../../composerDraftStore";
+import { randomUUID } from "../../lib/utils";
 import type {
   BrowserPcmStream,
   PrepareBrowserPcmStreamInput,
@@ -63,7 +65,10 @@ export interface LiveVoiceSessionSnapshot {
 }
 
 export interface LiveVoiceSessionDeps {
-  readonly prepareEndpoint: (environmentId: EnvironmentId, signal: AbortSignal) => Promise<void>;
+  readonly prepareEndpoint: (
+    environmentId: EnvironmentId,
+    signal: AbortSignal,
+  ) => Promise<{ readonly earlyChunkSupported?: boolean | undefined } | void>;
   readonly fetchVadModel: (
     environmentId: EnvironmentId,
     signal: AbortSignal,
@@ -79,8 +84,10 @@ export interface LiveVoiceSessionDeps {
   ) => Promise<BrowserPcmStream>;
   readonly dispatchVoiceTurn: (input: {
     readonly target: LiveVoiceTarget;
-    readonly wav: Uint8Array<ArrayBuffer>;
+    readonly wav: Uint8Array<ArrayBuffer> | null;
     readonly selectedText: string | undefined;
+    readonly chunkRole?: LiveVoiceChunkRole | undefined;
+    readonly utteranceId?: string | undefined;
   }) => Promise<void>;
   readonly attachUtteranceToDraft: (target: LiveVoiceTarget, wav: Uint8Array<ArrayBuffer>) => void;
   readonly readSelectedText: (ownerKey: string, target?: LiveVoiceTarget) => string | undefined;
@@ -131,6 +138,7 @@ export class LiveVoiceSessionController {
   private sessionGeneration = 0;
   private pendingSends = 0;
   private readonly sendChains = new Map<string, Promise<void>>();
+  private readonly failedSplitUtterances = new Set<string>();
 
   constructor(deps?: Partial<LiveVoiceSessionDeps>) {
     this.deps = { ...createDefaultLiveVoiceSessionDeps(), ...deps };
@@ -181,19 +189,28 @@ export class LiveVoiceSessionController {
     });
 
     try {
-      const [, modelBytes] = await Promise.all([
+      const [prepareResult, modelBytes] = await Promise.all([
         this.deps.prepareEndpoint(target.environmentId, abort.signal),
         this.deps.fetchVadModel(target.environmentId, abort.signal),
       ]);
       abort.signal.throwIfAborted();
 
-      const fsm = new LiveVoiceStateMachine(this.deps.segmenterConfig);
+      const earlyChunkEnabled =
+        this.deps.segmenterConfig?.earlyChunkEnabled ?? prepareResult?.earlyChunkSupported === true;
+      const fsm = new LiveVoiceStateMachine({
+        utteranceIdPrefix: `lv_${randomUUID().slice(0, 8)}`,
+        ...this.deps.segmenterConfig,
+        earlyChunkEnabled,
+      });
       const vadClient = await this.deps.createVadClient({
         modelBytes,
         onFrames: (frames) => {
           if (generation !== this.sessionGeneration || this.fsm !== fsm) return;
           for (const frame of frames) {
             this.handleActions(fsm.pushFrame(frame.pcm, frame.speechProbability), generation);
+          }
+          if (this.pauseCheckAbort !== null && fsm.getSnapshot().pendingCheckId === null) {
+            this.abortPauseCheck();
           }
           this.syncActiveSnapshot(generation);
         },
@@ -396,7 +413,7 @@ export class LiveVoiceSessionController {
           this.runPauseCheck(target.environmentId, action.checkId, action.trailingPcm, generation);
         }
       } else if (action.type === "send") {
-        this.enqueueSend(target, action.pcm);
+        this.enqueueSend(target, action.pcm, action.chunkRole, action.utteranceId);
       } else if (action.type === "draft") {
         this.attachDraftOrNotify(target, action.pcm);
       }
@@ -434,8 +451,23 @@ export class LiveVoiceSessionController {
       );
   }
 
-  private enqueueSend(target: LiveVoiceTarget, pcm: Float32Array): void {
-    const wav = encodeSpeechWav(pcm);
+  private recordFailedSplitUtterance(utteranceId: string): void {
+    this.failedSplitUtterances.add(utteranceId);
+    if (this.failedSplitUtterances.size > 32) {
+      const oldest = this.failedSplitUtterances.values().next().value;
+      if (oldest !== undefined) {
+        this.failedSplitUtterances.delete(oldest);
+      }
+    }
+  }
+
+  private enqueueSend(
+    target: LiveVoiceTarget,
+    pcm: Float32Array | null,
+    chunkRole?: LiveVoiceChunkRole | undefined,
+    utteranceId?: string | undefined,
+  ): void {
+    const wav = pcm === null ? null : encodeSpeechWav(pcm);
     const selectedText = this.deps.readSelectedText(target.ownerKey, target);
     this.pendingSends += 1;
     this.publish({
@@ -451,16 +483,45 @@ export class LiveVoiceSessionController {
     const prevChain = this.sendChains.get(queueKey) ?? Promise.resolve();
     const nextChain = prevChain
       .then(async () => {
+        if (utteranceId !== undefined && this.failedSplitUtterances.has(utteranceId)) {
+          if (chunkRole === "final") {
+            this.failedSplitUtterances.delete(utteranceId);
+          }
+          if (wav !== null) {
+            try {
+              this.deps.attachUtteranceToDraft(target, wav);
+            } catch (draftError) {
+              const message = errorText(draftError, "Could not save draft voice recording.");
+              if (matchesLiveVoiceTarget(this.target, target.environmentId, target.threadId)) {
+                this.publish({ ...this.snapshot, error: message });
+              }
+              this.deps.notifyError(message);
+            }
+          }
+          return;
+        }
+
         try {
-          await this.deps.dispatchVoiceTurn({ target, wav, selectedText });
+          await this.deps.dispatchVoiceTurn({
+            target,
+            wav,
+            selectedText,
+            ...(chunkRole === undefined ? {} : { chunkRole }),
+            ...(utteranceId === undefined ? {} : { utteranceId }),
+          });
         } catch (error) {
+          if (utteranceId !== undefined && chunkRole === "preliminary") {
+            this.recordFailedSplitUtterance(utteranceId);
+          }
           let message = errorText(error, "Could not send live voice message.");
-          try {
-            this.deps.attachUtteranceToDraft(target, wav);
-            message = `${message} Saved recording as a draft attachment.`;
-          } catch (draftError) {
-            const draftReason = errorText(draftError, "Could not save draft voice recording.");
-            message = `${message} ${draftReason}`;
+          if (wav !== null) {
+            try {
+              this.deps.attachUtteranceToDraft(target, wav);
+              message = `${message} Saved recording as a draft attachment.`;
+            } catch (draftError) {
+              const draftReason = errorText(draftError, "Could not save draft voice recording.");
+              message = `${message} ${draftReason}`;
+            }
           }
           if (matchesLiveVoiceTarget(this.target, target.environmentId, target.threadId)) {
             this.publish({ ...this.snapshot, error: message });

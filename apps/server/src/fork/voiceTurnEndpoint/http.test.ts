@@ -164,7 +164,10 @@ it.live("enforces auth/scopes and serves prepare, WAV, PCM16, and validation err
       expect(requests).toHaveLength(1);
       expect(prepareRes.status).toBe(200);
       expect(prepareRes.headers["cache-control"]).toBe("no-store");
-      expect(yield* decodePrepare(yield* prepareRes.json)).toEqual({ ready: true });
+      expect(yield* decodePrepare(yield* prepareRes.json)).toEqual({
+        ready: true,
+        earlyChunkSupported: true,
+      });
 
       expect(wavRes.status).toBe(200);
       expect(wavRes.headers["cache-control"]).toBe("no-store");

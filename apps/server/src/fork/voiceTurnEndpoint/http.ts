@@ -126,7 +126,10 @@ export const layer = Layer.unwrap(
         withAuthenticatedRawRoute(AuthOrchestrationOperateScope, () =>
           smartTurn.prepare.pipe(
             Effect.map(() => {
-              const payload: VoiceTurnEndpointPrepareResult = { ready: true };
+              const payload: VoiceTurnEndpointPrepareResult = {
+                ready: true,
+                earlyChunkSupported: true,
+              };
               return HttpServerResponse.jsonUnsafe(payload, { status: 200, headers: NO_STORE });
             }),
             mapSmartTurnErrors,

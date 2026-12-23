@@ -11,6 +11,7 @@ import {
   appendLiveVoicePromptContext,
   createLiveVoiceContextRecord,
   extractLiveVoiceContext,
+  formatLiveVoiceChunkPrompt,
   LIVE_VOICE_SYSTEM_PROMPT,
   normalizeLiveVoiceSelectedText,
 } from "./liveVoicePrompt.ts";
@@ -83,5 +84,58 @@ describe("liveVoicePrompt", () => {
         records: [malformed, createLiveVoiceContextRecord({ selectedText: "valid excerpt" })],
       }),
     ).toEqual({ selectedText: "valid excerpt" });
+  });
+
+  it("encodes and appends preliminary and final chunk instructions with utterance scoping without altering single-clip prompts", () => {
+    const preliminary = decodeContext({
+      version: 1,
+      records: [createLiveVoiceContextRecord({ chunkRole: "preliminary", utteranceId: "lv_1" })],
+    });
+    expect(extractLiveVoiceContext(preliminary)).toEqual({
+      chunkRole: "preliminary",
+      utteranceId: "lv_1",
+    });
+    const preliminaryPrompt = appendLiveVoicePromptContext("Part one", preliminary);
+    expect(preliminaryPrompt).toContain(LIVE_VOICE_SYSTEM_PROMPT);
+    expect(preliminaryPrompt).toContain(formatLiveVoiceChunkPrompt("preliminary", "lv_1"));
+    expect(preliminaryPrompt).toContain("spoken message lv_1");
+
+    const final = decodeContext({
+      version: 1,
+      records: [
+        createLiveVoiceContextRecord({
+          selectedText: "const x = 1;",
+          chunkRole: "final",
+          utteranceId: "lv_1",
+        }),
+      ],
+    });
+    expect(extractLiveVoiceContext(final)).toEqual({
+      selectedText: "const x = 1;",
+      chunkRole: "final",
+      utteranceId: "lv_1",
+    });
+    const finalPrompt = appendLiveVoicePromptContext("", final);
+    expect(finalPrompt).toContain(LIVE_VOICE_SYSTEM_PROMPT);
+    expect(finalPrompt).toContain(formatLiveVoiceChunkPrompt("final", "lv_1"));
+    expect(finalPrompt).toContain("ignore any older uncompleted early clips");
+    expect(finalPrompt).toContain("const x = 1;");
+
+    const single = decodeContext({
+      version: 1,
+      records: [createLiveVoiceContextRecord()],
+    });
+    const singlePrompt = appendLiveVoicePromptContext("Short clip", single);
+    expect(singlePrompt).not.toContain("early part");
+    expect(singlePrompt).not.toContain("final part");
+
+    const badUtteranceId = {
+      version: 1 as const,
+      contextId: ComposerContextId.make("lv_bad_id"),
+      kind: LIVE_VOICE_CONTEXT_KIND,
+      label: "Live voice",
+      payload: { chunkRole: "final", utteranceId: "bad\nid" },
+    };
+    expect(extractLiveVoiceContext({ version: 1, records: [badUtteranceId] })).toBeNull();
   });
 });

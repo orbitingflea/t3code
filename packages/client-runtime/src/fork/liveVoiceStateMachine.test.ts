@@ -43,7 +43,7 @@ describe("LiveVoiceStateMachine", () => {
     const hangUp = fsm.hangUp();
     expect(hangUp).toHaveLength(1);
     if (hangUp[0]!.type === "send") {
-      expect(hangUp[0]!.pcm[0]).toBeCloseTo(0.09, 5);
+      expect(hangUp[0]!.pcm?.[0]).toBeCloseTo(0.09, 5);
     }
 
     // Explicit cancelToDraft before 500 ms clears the active utterance so audio never leaks forward.
@@ -54,8 +54,8 @@ describe("LiveVoiceStateMachine", () => {
     const nextSend = fsm.hangUp();
     expect(nextSend).toHaveLength(1);
     if (nextSend[0]!.type === "send") {
-      expect(nextSend[0]!.pcm.length).toBe(20 * FRAME_SAMPLES);
-      expect(nextSend[0]!.pcm[0]).toBeCloseTo(0.25, 5);
+      expect(nextSend[0]!.pcm?.length).toBe(20 * FRAME_SAMPLES);
+      expect(nextSend[0]!.pcm?.[0]).toBeCloseTo(0.25, 5);
     }
   });
 
@@ -88,9 +88,9 @@ describe("LiveVoiceStateMachine", () => {
       return;
     }
     expect(sent.reason).toBe("turn_complete");
-    expect(sent.pcm.length).toBe(5120 + 320 * FRAME_SAMPLES + 5120);
-    expect(sent.pcm[0]).toBeCloseTo(0.11, 5);
-    expect(sent.pcm[5120]).toBeCloseTo(0.77, 5);
+    expect(sent.pcm?.length).toBe(5120 + 320 * FRAME_SAMPLES + 5120);
+    expect(sent.pcm?.[0]).toBeCloseTo(0.11, 5);
+    expect(sent.pcm?.[5120]).toBeCloseTo(0.77, 5);
     expect(fsm.getSnapshot().phase).toBe("listening");
   });
 
@@ -124,7 +124,7 @@ describe("LiveVoiceStateMachine", () => {
     if (fallback[0]!.type === "send") {
       expect(fallback[0]!.reason).toBe("silence_fallback");
       // Trailing 10 s silence is trimmed down to 320 ms (5120 samples).
-      expect(fallback[0]!.pcm.length).toBe((20 + 19 + 5) * FRAME_SAMPLES + 5120);
+      expect(fallback[0]!.pcm?.length).toBe((20 + 19 + 5) * FRAME_SAMPLES + 5120);
     }
     expect(fsm.getSnapshot().phase).toBe("listening");
   });
@@ -176,7 +176,7 @@ describe("LiveVoiceStateMachine", () => {
     expect(actions[0]!.type).toBe("send");
     if (actions[0]!.type === "send") {
       expect(actions[0]!.reason).toBe("max_duration");
-      expect(actions[0]!.pcm.length).toBe(16_000);
+      expect(actions[0]!.pcm?.length).toBe(16_000);
       expect(actions[0]!.durationMs).toBe(1_000);
     }
     expect(fsm.getSnapshot().phase).toBe("speaking");
@@ -185,7 +185,165 @@ describe("LiveVoiceStateMachine", () => {
     const tail = fsm.hangUp();
     expect(tail).toHaveLength(1);
     if (tail[0]!.type === "send") {
-      expect(tail[0]!.pcm.length).toBe(384 + 6 * FRAME_SAMPLES);
+      expect(tail[0]!.pcm?.length).toBe(384 + 6 * FRAME_SAMPLES);
+    }
+  });
+
+  it("emits preliminary chunks on post-pause speech resumption after 12 s and every 15 s, then guarantees a final chunk", () => {
+    const fsm = new LiveVoiceStateMachine({ utteranceIdPrefix: "sess" });
+
+    expect(pushMany(fsm, 375, 0.9, 0.31)).toEqual([]);
+    expect(pushMany(fsm, 8, 0.05, 0.02)).toEqual([]);
+    expect(fsm.getSnapshot().hasDispatchedEarlyChunk).toBe(false);
+
+    const firstEarly = pushMany(fsm, 1, 0.9, 0.62);
+    expect(firstEarly).toHaveLength(1);
+    expect(firstEarly[0]!.type).toBe("send");
+    if (firstEarly[0]!.type === "send") {
+      expect(firstEarly[0]!.reason).toBe("early_chunk");
+      expect(firstEarly[0]!.chunkRole).toBe("preliminary");
+      expect(firstEarly[0]!.utteranceId).toBe("sess-1");
+      expect(firstEarly[0]!.pcm?.length).toBe((375 + 8) * FRAME_SAMPLES);
+      expect(firstEarly[0]!.pcm?.[0]).toBeCloseTo(0.31, 5);
+    }
+    expect(fsm.getSnapshot().phase).toBe("speaking");
+    expect(fsm.getSnapshot().hasDispatchedEarlyChunk).toBe(true);
+
+    expect(pushMany(fsm, 300, 0.9, 0.62)).toEqual([]);
+    expect(pushMany(fsm, 8, 0.05, 0.03)).toEqual([]);
+    expect(pushMany(fsm, 1, 0.9, 0.65)).toEqual([]);
+
+    expect(pushMany(fsm, 160, 0.9, 0.65)).toEqual([]);
+    expect(pushMany(fsm, 8, 0.05, 0.04)).toEqual([]);
+    const secondEarly = pushMany(fsm, 1, 0.9, 0.88);
+    expect(secondEarly).toHaveLength(1);
+    expect(secondEarly[0]!.type).toBe("send");
+    if (secondEarly[0]!.type === "send") {
+      expect(secondEarly[0]!.reason).toBe("early_chunk");
+      expect(secondEarly[0]!.chunkRole).toBe("preliminary");
+      expect(secondEarly[0]!.utteranceId).toBe("sess-1");
+      expect(secondEarly[0]!.pcm?.[0]).toBeCloseTo(0.02, 5);
+      expect(secondEarly[0]!.pcm?.[8 * FRAME_SAMPLES]).toBeCloseTo(0.62, 5);
+    }
+
+    expect(pushMany(fsm, 1, 0.9, 0.88)).toEqual([]);
+    const pauseCheck = pushMany(fsm, 19, 0.05, 0);
+    expect(pauseCheck).toHaveLength(1);
+    expect(pauseCheck[0]!.type).toBe("check_turn_endpoint");
+    if (pauseCheck[0]!.type !== "check_turn_endpoint") {
+      return;
+    }
+    expect(pauseCheck[0]!.trailingPcm.length).toBe(128_000);
+
+    const finalActions = fsm.resolvePauseCheck(pauseCheck[0]!.checkId, {
+      kind: "result",
+      complete: true,
+    });
+    expect(finalActions).toHaveLength(1);
+    expect(finalActions[0]!.type).toBe("send");
+    if (finalActions[0]!.type === "send") {
+      expect(finalActions[0]!.reason).toBe("turn_complete");
+      expect(finalActions[0]!.chunkRole).toBe("final");
+      expect(finalActions[0]!.utteranceId).toBe("sess-1");
+      expect(finalActions[0]!.pcm).toBeNull();
+      expect(finalActions[0]!.durationMs).toBe(0);
+    }
+    expect(fsm.getSnapshot().phase).toBe("listening");
+    expect(fsm.getSnapshot().hasDispatchedEarlyChunk).toBe(false);
+
+    expect(pushMany(fsm, 375, 0.9, 0.21)).toEqual([]);
+    expect(pushMany(fsm, 8, 0.05, 0.04)).toEqual([]);
+    const nextUtteranceEarly = pushMany(fsm, 1, 0.9, 0.77);
+    expect(nextUtteranceEarly).toHaveLength(1);
+    if (nextUtteranceEarly[0]!.type === "send") {
+      expect(nextUtteranceEarly[0]!.utteranceId).toBe("sess-2");
+    }
+    expect(pushMany(fsm, 11, 0.9, 0.77)).toEqual([]);
+    expect(fsm.getSnapshot().hasBufferedSpeech).toBe(true);
+    const nextPause = pushMany(fsm, 19, 0.05, 0);
+    expect(nextPause).toHaveLength(1);
+    if (nextPause[0]!.type !== "check_turn_endpoint") {
+      return;
+    }
+    const spokenFinal = fsm.resolvePauseCheck(nextPause[0]!.checkId, {
+      kind: "result",
+      complete: true,
+    });
+    expect(spokenFinal).toHaveLength(1);
+    if (spokenFinal[0]!.type === "send") {
+      expect(spokenFinal[0]!.chunkRole).toBe("final");
+      expect(spokenFinal[0]!.utteranceId).toBe("sess-2");
+      expect(spokenFinal[0]!.pcm?.length).toBe((8 + 12) * FRAME_SAMPLES + 5120);
+      expect(spokenFinal[0]!.pcm?.[0]).toBeCloseTo(0.04, 5);
+      expect(spokenFinal[0]!.pcm?.[8 * FRAME_SAMPLES]).toBeCloseTo(0.77, 5);
+    }
+  });
+
+  it("does not split when stopping cleanly after 12 s, and flushes brief post-split tails on mute, hangUp, and cancelToDraft", () => {
+    const fsm = new LiveVoiceStateMachine({ utteranceIdPrefix: "sess" });
+
+    expect(pushMany(fsm, 410, 0.9, 0.4)).toEqual([]);
+    const singleCheck = pushMany(fsm, 19, 0.05, 0);
+    expect(singleCheck).toHaveLength(1);
+    if (singleCheck[0]!.type !== "check_turn_endpoint") {
+      return;
+    }
+    const singleSend = fsm.resolvePauseCheck(singleCheck[0]!.checkId, {
+      kind: "result",
+      complete: true,
+    });
+    expect(singleSend).toHaveLength(1);
+    if (singleSend[0]!.type === "send") {
+      expect(singleSend[0]!.reason).toBe("turn_complete");
+      expect(singleSend[0]!.chunkRole).toBeUndefined();
+      expect(singleSend[0]!.utteranceId).toBeUndefined();
+    }
+
+    expect(pushMany(fsm, 380, 0.9, 0.5)).toEqual([]);
+    const pendingCheck = pushMany(fsm, 19, 0.05, 0.01);
+    expect(pendingCheck).toHaveLength(1);
+    const checkId = pendingCheck[0]!.type === "check_turn_endpoint" ? pendingCheck[0]!.checkId : -1;
+    const earlyOnResume = pushMany(fsm, 1, 0.9, 0.7);
+    expect(earlyOnResume).toHaveLength(1);
+    expect(fsm.resolvePauseCheck(checkId, { kind: "result", complete: true })).toEqual([]);
+    const muteFinal = fsm.setMuted(true);
+    expect(muteFinal).toHaveLength(1);
+    if (muteFinal[0]!.type === "send") {
+      expect(muteFinal[0]!.reason).toBe("mute");
+      expect(muteFinal[0]!.chunkRole).toBe("final");
+      expect(muteFinal[0]!.utteranceId).toBe("sess-1");
+      expect(muteFinal[0]!.pcm).toBeNull();
+    }
+
+    expect(fsm.setMuted(false)).toEqual([]);
+    expect(pushMany(fsm, 380, 0.9, 0.2)).toEqual([]);
+    expect(pushMany(fsm, 8, 0.05, 0.01)).toEqual([]);
+    const earlyBeforeEsc = pushMany(fsm, 1, 0.9, 0.9);
+    expect(earlyBeforeEsc).toHaveLength(1);
+    if (earlyBeforeEsc[0]!.type === "send") {
+      expect(earlyBeforeEsc[0]!.utteranceId).toBe("sess-2");
+    }
+    expect(pushMany(fsm, 11, 0.9, 0.9)).toEqual([]);
+    const drafted = fsm.cancelToDraft();
+    expect(drafted).toHaveLength(1);
+    expect(drafted[0]!.type).toBe("draft");
+    expect(fsm.getSnapshot().phase).toBe("listening");
+    expect(fsm.getSnapshot().hasDispatchedEarlyChunk).toBe(false);
+
+    expect(pushMany(fsm, 380, 0.9, 0.25)).toEqual([]);
+    expect(pushMany(fsm, 8, 0.05, 0.01)).toEqual([]);
+    const earlyBeforeHangUp = pushMany(fsm, 1, 0.9, 0.75);
+    expect(earlyBeforeHangUp).toHaveLength(1);
+    if (earlyBeforeHangUp[0]!.type === "send") {
+      expect(earlyBeforeHangUp[0]!.utteranceId).toBe("sess-3");
+    }
+    const hangUpFinal = fsm.hangUp();
+    expect(hangUpFinal).toHaveLength(1);
+    if (hangUpFinal[0]!.type === "send") {
+      expect(hangUpFinal[0]!.reason).toBe("hangup");
+      expect(hangUpFinal[0]!.chunkRole).toBe("final");
+      expect(hangUpFinal[0]!.utteranceId).toBe("sess-3");
+      expect(hangUpFinal[0]!.pcm).toBeNull();
     }
   });
 });
