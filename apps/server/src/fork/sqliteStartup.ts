@@ -7,6 +7,7 @@ import {
   rebuildMessageSearch,
   recreateMessageSearchTriggers,
 } from "../orchestration-v2/messageSearchIndex.ts";
+import { expireLegacyChatGuestShares } from "./guestShare/legacyChatGuestShare.ts";
 import { ensureTreeChatSchema } from "./treeChat/TreeChatStore.ts";
 import { ensureSealedWorkerThreadsSchema } from "./workerThreadPrune/sealedWorkerThreads.ts";
 
@@ -124,6 +125,7 @@ export const runForkSqliteStartup = Effect.fn("ForkSqliteStartup.run")(function*
   yield* sql`DROP TABLE IF EXISTS fork_idle_wakes;`;
   yield* sql`DROP TABLE IF EXISTS fork_idle_wake_inflight;`;
   yield* cleanupLegacyFyiIndex(sql);
+  yield* expireLegacyChatGuestShares(sql);
   yield* syncMessageSearchTriggers(sql);
   yield* ensureSealedWorkerThreadsSchema(sql);
   yield* ensureTreeChatSchema(sql);

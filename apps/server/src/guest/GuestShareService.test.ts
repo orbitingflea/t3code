@@ -15,6 +15,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  ThreadTag,
   TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -29,6 +30,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import {
   createAttachmentId,
@@ -50,6 +52,8 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ResourceCleanupService from "../orchestration-v2/ResourceCleanupService.ts";
 import { docxFixture, docxParagraph } from "../../testkit/docxFixture.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { LEGACY_CHAT_GUEST_SHARE_MIGRATION_KEY } from "../fork/guestShare/legacyChatGuestShare.ts";
+import { runForkSqliteStartup } from "../fork/sqliteStartup.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -199,6 +203,46 @@ it.effect("spends an invite once and ends the guest stream when the owner stops 
     );
     assert.isTrue(Exit.isFailure(yield* Effect.exit(guestShares.stream(session))));
     assert.isTrue(Exit.isFailure(yield* Effect.exit(guestShares.check(session))));
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("expires links from Chat mode once and keeps what their guests sent", () =>
+  Effect.gen(function* () {
+    const { orchestrator, guestShares, credential } = yield* shareThread;
+    const { token: session } = yield* guestShares.redeem({ credential, name: "Sam" });
+    const guestShare = Effect.map(
+      orchestrator.getThreadRecords(threadId, []),
+      ({ thread }) => thread.guestShare!,
+    );
+    yield* guestShares.submit(session, { shareId: (yield* guestShare).id, text: "Look" }, []);
+    yield* orchestrator.dispatch({
+      type: "thread.tag.set",
+      commandId: CommandId.make("tag-chat"),
+      threadId,
+      tag: ThreadTag.make("t3:chat"),
+      tagged: true,
+    });
+    // The database as a server from before the change left it.
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`DELETE FROM fork_migrations WHERE name = ${LEGACY_CHAT_GUEST_SHARE_MIGRATION_KEY}`;
+    yield* runForkSqliteStartup();
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(guestShares.check(session))));
+    const [waiting] = (yield* guestShare).messages;
+    assert.equal(waiting?.status, "pending");
+    yield* orchestrator.dispatch({
+      type: "thread.guest-message.dismiss",
+      commandId: CommandId.make("dismiss-waiting"),
+      threadId,
+      guestMessageId: waiting!.id,
+    });
+
+    const { url } = yield* guestShares.create({ threadId });
+    const renewed = yield* guestShares.redeem({
+      credential: url.slice(url.indexOf("#") + 1),
+      name: "Sam",
+    });
+    yield* runForkSqliteStartup();
+    assert.isTrue(Exit.isSuccess(yield* Effect.exit(guestShares.check(renewed.token))));
   }).pipe(Effect.provide(layerTest)),
 );
 
