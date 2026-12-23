@@ -1796,7 +1796,8 @@ it.effect("a parent resumes its cut turn before it gets a delegated result after
   );
 });
 
-it.effect("a delegated task reports to its parent once, after the work its turns wait for", () => {
+const reportAfterNestedWork = (action: "complete" | "cancel") => {
+  let jobOwner: ThreadId;
   const jobs: Array<OrchestrationV2PendingBackgroundTask> = [];
   const parentThreadId = ThreadId.make("reports-once");
   return Effect.gen(function* () {
@@ -1830,6 +1831,7 @@ it.effect("a delegated task reports to its parent once, after the work its turns
     yield* startThread(parentThreadId);
     const child = yield* delegate(parentThreadId);
 
+    jobOwner = child;
     const paused = yield* latestRun(child);
     jobs.push({ taskId: "job", runId: paused.id, kind: "command", awaited: true });
     yield* finishLatestRun(child);
@@ -1849,6 +1851,36 @@ it.effect("a delegated task reports to its parent once, after the work its turns
     const grandchild = yield* delegate(child);
     yield* finishLatestRun(child);
     assert.deepEqual(yield* tasks, ["completed", "running"]);
+    if (action === "cancel") {
+      jobOwner = grandchild;
+      jobs.push({
+        taskId: "server",
+        kind: "command",
+        awaited: true,
+        runId: (yield* latestRun(grandchild)).id,
+      });
+      yield* finishLatestRun(grandchild);
+      const taskId = (yield* latestRun(child)).delegatedTaskId!;
+      yield* orchestrator.cancelDelegatedTask({
+        parentThreadId,
+        taskId,
+        command: {
+          type: "thread.stop",
+          commandId: CommandId.make("stop-child"),
+          threadId: child,
+          stopDelegatedTasks: false,
+        },
+        stopDescendants: (dispatch) =>
+          dispatch({
+            type: "thread.stop",
+            commandId: CommandId.make("stop-grandchild"),
+            threadId: grandchild,
+            stopDelegatedTasks: false,
+          }).pipe(Effect.asVoid),
+      });
+      assert.deepEqual(yield* tasks, ["completed", "interrupted"]);
+      return;
+    }
     const woken = yield* orchestrator.streamDomainEventsFrom(0).pipe(
       Stream.filter(
         (event) =>
@@ -1863,6 +1895,15 @@ it.effect("a delegated task reports to its parent once, after the work its turns
     yield* finishLatestRun(grandchild);
     yield* Fiber.join(woken);
     assert.deepEqual(yield* tasks, ["completed", "running"]);
+    jobs.push({ taskId: "late", kind: "command", awaited: true });
+    yield* finishLatestRun(child);
+    assert.deepEqual(yield* tasks, ["completed", "running"]);
+    yield* send(child, "late-job-exited", {
+      source: { kind: "command", commandCount: 1 },
+      outcome: "completed",
+      summary: "Command finished",
+    });
+    jobs.length = 0;
     yield* finishLatestRun(child);
     assert.deepEqual(yield* tasks, ["completed", "completed"]);
   }).pipe(
@@ -1874,11 +1915,16 @@ it.effect("a delegated task reports to its parent once, after the work its turns
       ).pipe(
         Layer.provide(
           Layer.succeed(BackgroundJobPendingWork, {
-            forThread: () => jobs,
+            forThread: (id) => (id === jobOwner ? jobs : []),
             activeThreadIds: () => new Set(),
           }),
         ),
       ),
     ),
   );
-});
+};
+
+it.effect.each(["complete", "cancel"] as const)(
+  "a delegated task reports to its parent once after nested work ($0)",
+  reportAfterNestedWork,
+);

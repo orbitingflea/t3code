@@ -3930,8 +3930,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     { name: "blank", text: "blank", settled: false },
     { name: "chip", text: "chip", settled: false },
     { name: "settled", text: "blank", settled: true },
+    { name: "interrupted", text: "blank", settled: true },
   ] as const)(
-    "titles a voice-only thread again once its first turn completes ($name)",
+    "titles a voice-only thread again on its first completed turn ($name)",
     ({ name, text, settled }) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -3995,7 +3996,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           modelSelection,
           dispatchMode: { type: "start_immediately" },
         });
-        const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0];
+        let run = (yield* orchestrator.getThreadProjection(threadId)).runs[0];
         if (run === undefined) return yield* Effect.die(new Error("Run missing."));
         const requestId = `command:voice-thread-title:${run.id}`;
         if (settled) {
@@ -4010,6 +4011,33 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           assert.isNull(projection.thread.titleRegeneration);
         }
 
+        if (name === "interrupted") {
+          const now = yield* DateTime.now;
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make("voice-interrupted"),
+                type: "run.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: { ...run, status: "interrupted", startedAt: now, completedAt: now },
+              },
+            ],
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("voice-continue"),
+            messageId: MessageId.make("voice-continue"),
+            threadId,
+            text: "continue",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          run = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!;
+        }
         const retitled = yield* orchestrator
           .streamStoredEventsFrom({
             threadId,
