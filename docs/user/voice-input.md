@@ -1,10 +1,10 @@
 # Voice input
 
-Dictate into the composer, citation comments, diff/file annotations, PR comments, and desktop browser annotations. Transcripts land in your draft for review—nothing is sent to an agent until you submit.
+Dictate into the composer, citation comments, diff/file annotations, PR comments, and desktop browser annotations. Dictated text lands in your draft for review—nothing is sent to an agent until you submit. You can also [send a recording](#send-a-recording) or [talk hands-free](#talk-hands-free).
 
 ## Send a recording
 
-**Settings → Voice → Raw audio** is on by default on this device. When a thread's model supports audio, your text and recording go directly to that model without waiting for transcription, and an available server transcription provider transcribes the sent recording in the background (with recent visible conversation context) to display the transcript in place. When a thread's model does not support audio and a server transcription provider is available, T3 Code still records with the same gesture, transcribes the recording on the server first (with recent visible conversation context), and sends the transcript text without attaching audio (configurable in **Settings → Voice → Voice transcription model**, defaulting to Gemini Helium, Medium). Press **Send** while recording to stop and send in one step, or **Stop** to review first. Once sent, the recording stays in the thread for playback.
+**Settings → Voice → Raw audio** is on by default on this device. When a thread's model supports audio, your text and recording go directly to that model without waiting for transcription, and an available server transcription provider transcribes the sent recording in the background (with recent visible conversation context) to display the transcript in place. When a thread's model does not support audio and a server transcription provider is available, T3 Code still records with the same gesture, transcribes the recording on the server first (with recent visible conversation context), and sends the transcript text without attaching audio (configurable in **Settings → Voice → Voice transcription model**, defaulting to Gemini Helium, Medium). Press **Send** while recording to stop and send in one step, or **Stop** to review first. Once sent, the recording stays in the thread for playback. If a sent recording has no speech in it, its transcript reads `[Voice not detected]`.
 
 On web and desktop, press `Esc` while recording to attach the unfinished recording to your draft without sending, so you can play, remove, or send it. Click **×** next to a drafted waveform (or delete it in the composer) to remove it, and choose **Undo** in the 10-second notice to put it back.
 
@@ -12,9 +12,20 @@ In a citation comment on web and desktop, the microphone also records audio. The
 
 Dictation applies when **Raw audio** is off, in other editors, and when neither the thread's model supports audio nor a server transcription provider is available. You can also attach an existing `.wav` or `.m4a` file.
 
-- With a ChatGPT sharing connection, Codex uses dictation even when **Raw audio** is on. With a Codex CLI connection, you can send recordings to models that support audio.
+- With a ChatGPT sharing connection, Codex cannot receive audio. It gets your recordings as text from the server transcription provider, or uses dictation when there is none. With a Codex CLI connection, models that support audio receive the recording.
 - [Antigravity](./providers-antigravity.md#skills-and-attachments) supports WAV and other audio formats up to 20 MiB per file.
 - [ACP Registry and local ACP agents](./providers-acp.md) that advertise audio prompts receive up to 10 MiB of WAV audio per message. If FFmpeg is available on the host, T3 Code can convert AAC recordings in M4A files to WAV within that limit. Other files remain available by path.
+
+## Talk hands-free
+
+On web and desktop, press the live voice button beside the composer microphone to start a call with the thread's agent. Speak normally: each time you finish a thought, T3 Code sends it for you, even while the agent is working. Replies arrive as text in the thread. Calls need a model that supports audio or a server transcription provider.
+
+- If you pause mid-sentence, T3 Code keeps listening. After 10 seconds of silence it sends what you said.
+- When you talk for a while, the agent gets the first part early so it can start reading. It answers once you finish.
+- To ask about a passage, select it in the thread before you speak.
+- Press `Esc` while speaking to keep what T3 Code has not sent yet in your draft. **Mute** and **Hang up** send what you have said so far.
+- The call stays with its thread when you open another one. Use the bar at the top to mute, hang up, or go back to the thread. Starting a call in another thread ends the first one.
+- In a draft that will create a new worktree, send a first message before you start a call.
 
 ## Choose where audio goes
 
@@ -25,13 +36,13 @@ These destinations apply to dictation. With **Raw audio**, the recording can upl
   - **A connected environment**: Sends audio over your authenticated connection to transcribe locally on that host and discards the audio. Never silently fails over to another host.
   - **Server model (context-aware)**: Sends finished recordings (no live preview) to the environment's **Voice transcription model** (default Gemini Helium, Medium), automatically including recent conversation and citation context in chat, citation comments, and Tree Chat, or transcribing pure audio in standalone inputs.
   - **Cloud providers (OpenAI, Grok Voice Transcribe, OpenRouter, ElevenLabs)**: Configure an API key (or [secret reference](./secrets.md)) on an environment to forward recordings to that provider. For OpenRouter you can choose **Sign in with OpenRouter** instead of pasting a key. Dictation starts on a default OpenRouter model; each user can pick another from its live STT catalog in **Settings → Voice**, and T3 Code requests zero data retention.
-- **Mobile (iOS and Android)**: Transcribes on-device by default (iOS 26+ or Android 12+ with compatible Google speech services; first use may download a speech model, then works offline). To transcribe on a paired environment or cloud provider instead, configure **Settings → Voice → Transcribe on**. Keep T3 Code open while dictating on Android.
+- **Mobile (iOS and Android)**: Transcribes on-device by default (iOS 26+ or Android 12+ with compatible Google speech services; first use may download a speech model, then works offline). To transcribe on a paired environment, its **Server model (context-aware)**, or a cloud provider instead, configure **Settings → Voice → Transcribe on**. Keep T3 Code open while dictating on Android.
 
 When a client sends an M4A recording for local transcription, the host needs FFmpeg on its PATH to decode it. Cloud dictation can forward M4A without FFmpeg.
 
 ## Where settings live
 
-To hide the microphone and disable the shortcut, open **Settings → Voice**. On web and desktop, set **Transcribe with** to **Off** and turn off **Raw audio**. If you leave **Raw audio** on, you can still record for supported models. On mobile, turning off **Enable dictation** disables both modes. Read aloud stays available.
+To hide the microphone and disable the shortcut, open **Settings → Voice**. On web and desktop, set **Transcribe with** to **Off** and turn off **Raw audio**. If you leave **Raw audio** on, you can still [send recordings](#send-a-recording). On mobile, turning off **Enable dictation** disables both modes. Read aloud stays available.
 
 **Settings → Voice** shows what most people change: **Transcribe with**, the model in use (with a **Download** button if it isn't on disk yet), **Language**, **Your dictionary**, **Clean up transcripts**, **Raw audio** (on by default), and **Voice transcription model**. Everything else is under **Advanced**: Microphone, Recognition, Models, the project dictionary, and cleanup options. Settings search opens **Advanced** for you.
 

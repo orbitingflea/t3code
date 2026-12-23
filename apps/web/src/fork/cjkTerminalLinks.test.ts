@@ -67,6 +67,15 @@ describe("extractTerminalLinks with CJK punctuation", () => {
     expect(extractTerminalLinks(line)).toEqual(linksIn(line, ...links));
   });
 
+  it.each([
+    [`open "/tmp/报告，草稿.md" now`, "/tmp/报告，草稿.md"],
+    [`打开"/tmp/报告，草稿.md"查看`, "/tmp/报告，草稿.md"],
+    [`open "./docs/报告（最终版.md" now`, "./docs/报告（最终版.md"],
+    [`open "C:\\报告\\一、二.md" now`, "C:\\报告\\一、二.md"],
+  ])("offers the whole quoted path first in %j", (line, path) => {
+    expect(extractTerminalLinks(line)[0]).toEqual(linksIn(line, ["path", path])[0]);
+  });
+
   it.each(["〜", "－", "＿", "＃", "＆", "･"])("keeps the connector %s inside a name", (mark) => {
     const path = `/home/me/第1章${mark}第3章.md`;
     const line = `见 ${path} 吧`;
