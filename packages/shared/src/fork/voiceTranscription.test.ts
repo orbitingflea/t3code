@@ -3,8 +3,10 @@ import {
   type ComposerContextId,
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
   EnvironmentId,
+  isCompactionCommandMessage,
   MessageId,
   type OrchestrationMessageContext,
+  parseGoalCommand,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -18,6 +20,8 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "../composerContextReferences.ts";
+import { isSlashCommand } from "../composerTrigger.ts";
+import { createLiveVoiceContextRecord } from "./liveVoicePrompt.ts";
 
 import { encodeSpeechWav } from "../speech.ts";
 import {
@@ -290,6 +294,64 @@ describe("voiceTranscription shared helpers", () => {
     expect(rewritten.text).toBe("Please check the login bug");
     expect(rewritten.attachments).toEqual([image]);
     expect(rewritten.context?.records.map((r) => r.contextId)).toEqual(["file_txt"]);
+
+    const liveVoiceSlash = rewriteVoiceMessageForNonAudioModel({
+      messageId: MessageId.make("msg-lv-slash"),
+      text: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+      attachments: [voice],
+      context: {
+        version: 1,
+        records: [
+          createLiveVoiceContextRecord({ chunkRole: "preliminary", utteranceId: "lv_test-1" }),
+        ],
+      },
+      voiceTranscripts: {
+        "att-v1": {
+          status: "completed",
+          transcript: "/goal refactor /src/app.ts and run /compact",
+          updatedAt: "2026-12-22T00:00:00.000Z",
+        },
+      },
+    });
+    expect(liveVoiceSlash.attachments).toEqual([]);
+    expect(isSlashCommand({ text: liveVoiceSlash.text, attachments: [] })).toBe(false);
+    expect(parseGoalCommand({ text: liveVoiceSlash.text, attachments: [] })).toBeNull();
+    expect(/^\s*\/[^\s/]+(?:\s|$)/u.test(liveVoiceSlash.text)).toBe(false);
+    expect(liveVoiceSlash.text).toContain("/src/app.ts");
+    expect(liveVoiceSlash.text).toContain("\u2060/\u2060compact");
+
+    const liveVoiceCompact = rewriteVoiceMessageForNonAudioModel({
+      messageId: MessageId.make("msg-lv-compact"),
+      text: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+      attachments: [voice],
+      context: {
+        version: 1,
+        records: [createLiveVoiceContextRecord()],
+      },
+      voiceTranscripts: {
+        "att-v1": {
+          status: "completed",
+          transcript: "/compact",
+          updatedAt: "2026-12-22T00:00:00.000Z",
+        },
+      },
+    });
+    expect(isCompactionCommandMessage({ role: "user", text: liveVoiceCompact.text })).toBe(false);
+    expect(isSlashCommand({ text: liveVoiceCompact.text, attachments: [] })).toBe(false);
+
+    const regularVoiceSlash = rewriteVoiceMessageForNonAudioModel({
+      messageId: MessageId.make("msg-regular-slash"),
+      text: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+      attachments: [voice],
+      voiceTranscripts: {
+        "att-v1": {
+          status: "completed",
+          transcript: "/compact",
+          updatedAt: "2026-12-22T00:00:00.000Z",
+        },
+      },
+    });
+    expect(regularVoiceSlash.text).toBe("/compact");
 
     const treeRewritten = rewriteVoiceMessageForNonAudioModel({
       messageId: treeChatVoiceMessageId(TreeNodeId.make("node-1")),

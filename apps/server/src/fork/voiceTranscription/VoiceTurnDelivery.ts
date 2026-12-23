@@ -2,12 +2,14 @@ import type {
   ChatAttachment,
   MessageId,
   ModelSelection,
+  OrchestrationMessageContext,
   OrchestrationV2ConversationMessage,
   OrchestrationV2TurnItem,
   RunId,
   ThreadId,
   VoiceMessageTranscripts,
 } from "@t3tools/contracts";
+import { extractLiveVoiceContext } from "@t3tools/shared/fork/liveVoicePrompt";
 import {
   hasChatVoiceAttachments,
   hasPendingVoiceTranscripts,
@@ -170,6 +172,84 @@ const awaitVoiceTranscripts = Effect.fn("VoiceTurnDelivery.awaitVoiceTranscripts
   },
 );
 
+function hasSplitLiveVoiceContext(context: OrchestrationMessageContext | undefined): boolean {
+  const liveVoice = extractLiveVoiceContext(context);
+  return liveVoice?.utteranceId !== undefined && liveVoice.chunkRole !== undefined;
+}
+
+const awaitPrecedingPreliminaryVoiceTranscripts = Effect.fn(
+  "VoiceTurnDelivery.awaitPrecedingPreliminaryVoiceTranscripts",
+)(function* (input: {
+  readonly threadId: ThreadId;
+  readonly runId?: RunId | undefined;
+  readonly messageId: MessageId;
+  readonly context: OrchestrationMessageContext | undefined;
+  readonly eventSink: EventSink.EventSinkV2["Service"];
+  readonly projectionStore: ProjectionStore.ProjectionStoreV2["Service"];
+  readonly isActive?: Effect.Effect<boolean> | undefined;
+}): Effect.fn.Return<
+  | { readonly _tag: "ready" }
+  | { readonly _tag: "failed"; readonly error: string }
+  | { readonly _tag: "cancelled" }
+> {
+  const liveVoice = extractLiveVoiceContext(input.context);
+  if (liveVoice?.utteranceId === undefined || liveVoice.chunkRole === undefined) {
+    return { _tag: "ready" };
+  }
+  const utteranceId = liveVoice.utteranceId;
+  const recent = yield* input.projectionStore
+    .getThreadRecords(input.threadId, ["messages"], {
+      messageRoles: ["user"],
+      recentMessageLimit: 32,
+    })
+    .pipe(
+      Effect.orElseSucceed(() => ({
+        messages: [] as ReadonlyArray<OrchestrationV2ConversationMessage>,
+      })),
+    );
+  let messages = recent.messages;
+  let targetIndex = messages.findIndex((candidate) => candidate.id === input.messageId);
+  if (targetIndex === -1 && messages.length === 32) {
+    messages = (yield* input.projectionStore
+      .getThreadRecords(input.threadId, ["messages"], { messageRoles: ["user"] })
+      .pipe(
+        Effect.orElseSucceed(() => ({
+          messages: [] as ReadonlyArray<OrchestrationV2ConversationMessage>,
+        })),
+      )).messages;
+    targetIndex = messages.findIndex((candidate) => candidate.id === input.messageId);
+  }
+  const candidates =
+    liveVoice.chunkRole === "final" || targetIndex === -1
+      ? messages.filter((candidate) => candidate.id !== input.messageId)
+      : messages.slice(0, targetIndex);
+  for (const earlier of candidates) {
+    if (!hasChatVoiceAttachments(earlier.attachments)) continue;
+    const earlierVoice = extractLiveVoiceContext(earlier.context);
+    if (earlierVoice?.chunkRole !== "preliminary" || earlierVoice.utteranceId !== utteranceId) {
+      continue;
+    }
+    const outcome = yield* awaitVoiceTranscripts({
+      threadId: input.threadId,
+      runId: input.runId,
+      messageId: earlier.id,
+      attachments: earlier.attachments,
+      initialVoiceTranscripts: earlier.voiceTranscripts,
+      eventSink: input.eventSink,
+      projectionStore: input.projectionStore,
+      isActive: input.isActive,
+    });
+    if (outcome._tag === "cancelled") return outcome;
+    if (outcome._tag === "failed") {
+      return {
+        _tag: "failed",
+        error: `Earlier part of this voice message failed transcription: ${outcome.error}`,
+      };
+    }
+  }
+  return { _tag: "ready" };
+});
+
 /**
  * Waits for pending voice transcripts before acquiring the exclusive workspace startup lease
  * so unrelated turns, terminals, and Git commands in the same checkout stay unblocked.
@@ -210,7 +290,10 @@ export const waitForPendingVoiceTranscriptsBeforeLease = Effect.fn(
     if (source !== undefined) messageIds.add(source.userMessageId);
   }
   for (const item of turnItems) {
-    if (item.type === "user_message" && hasChatVoiceAttachments(item.attachments)) {
+    if (
+      item.type === "user_message" &&
+      (hasChatVoiceAttachments(item.attachments) || hasSplitLiveVoiceContext(item.context))
+    ) {
       messageIds.add(item.messageId);
     }
   }
@@ -227,6 +310,18 @@ export const waitForPendingVoiceTranscriptsBeforeLease = Effect.fn(
   );
 
   for (const message of messages) {
+    if (hasSplitLiveVoiceContext(message.context)) {
+      const preceding = yield* awaitPrecedingPreliminaryVoiceTranscripts({
+        threadId: input.threadId,
+        runId: run.id,
+        messageId: message.id,
+        context: message.context,
+        eventSink: input.eventSink,
+        projectionStore: input.projectionStore,
+        isActive,
+      });
+      if (preceding._tag === "cancelled") return;
+    }
     if (!hasChatVoiceAttachments(message.attachments)) continue;
     const outcome = yield* awaitVoiceTranscripts({
       threadId: input.threadId,
@@ -252,6 +347,17 @@ export const prepareCarriedVoiceItemForNonAudioModel = Effect.fn(
   readonly projectionStore: ProjectionStore.ProjectionStoreV2["Service"];
   readonly isActive?: Effect.Effect<boolean> | undefined;
 }): Effect.fn.Return<VoiceCarriedItemResolution> {
+  const preceding = yield* awaitPrecedingPreliminaryVoiceTranscripts({
+    threadId: input.threadId,
+    runId: input.runId,
+    messageId: input.item.messageId,
+    context: input.item.context,
+    eventSink: input.eventSink,
+    projectionStore: input.projectionStore,
+    isActive: input.isActive,
+  });
+  if (preceding._tag === "cancelled") return { _tag: "cancelled" };
+  if (preceding._tag === "failed") return { _tag: "failed", error: preceding.error };
   if (!hasChatVoiceAttachments(input.item.attachments)) {
     return { _tag: "ready", item: input.item };
   }
@@ -310,7 +416,23 @@ export const prepareVoiceMessageForDelivery = Effect.fn(
     modelSelections: input.modelSelections,
     providerRegistry: input.providerRegistry,
   });
-  if (nativeAudio || !hasChatVoiceAttachments(input.message.attachments)) {
+  if (nativeAudio) {
+    return { _tag: "ready", message: input.message, nativeAudio };
+  }
+
+  const preceding = yield* awaitPrecedingPreliminaryVoiceTranscripts({
+    threadId: input.threadId,
+    runId: input.runId,
+    messageId: input.message.id,
+    context: input.message.context,
+    eventSink: input.eventSink,
+    projectionStore: input.projectionStore,
+    isActive: input.isActive,
+  });
+  if (preceding._tag === "cancelled") return { _tag: "cancelled" };
+  if (preceding._tag === "failed") return { _tag: "failed", error: preceding.error };
+
+  if (!hasChatVoiceAttachments(input.message.attachments)) {
     return { _tag: "ready", message: input.message, nativeAudio };
   }
 

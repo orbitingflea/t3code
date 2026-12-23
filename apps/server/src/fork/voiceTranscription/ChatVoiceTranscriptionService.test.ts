@@ -24,6 +24,10 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import {
+  createLiveVoiceContextRecord,
+  LIVE_VOICE_FINALIZE_ONLY_TEXT,
+} from "@t3tools/shared/fork/liveVoicePrompt";
+import {
   NO_VOICE_DETECTED_TRANSCRIPT,
   renderVoiceMessageText,
 } from "@t3tools/shared/fork/voiceTranscription";
@@ -1206,4 +1210,252 @@ it.effect("uses configured voiceTranscriptionModelSelection when transcribing at
     assert.strictEqual(unavailableOutcome.status, "failed");
     assert.deepStrictEqual(calls, []);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "blocks non-audio delivery of split live voice follow-ups when an earlier preliminary clip fails transcription",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-early-fail-" });
+      const threadId = ThreadId.make("thread-voice-early-fail");
+      const projectId = ProjectId.make("project-voice-early-fail");
+      const prelimFailWav = encodeSpeechWav(new Float32Array(1_800).fill(0.1));
+      const finalOkWav = encodeSpeechWav(new Float32Array(2_000).fill(0.1));
+      const prelimFailAtt: ChatFileAttachment = {
+        ...makeVoiceAttachment("thread-voice-early-fail-p1", "Voice.wav"),
+        sizeBytes: prelimFailWav.byteLength,
+      };
+      const finalAudioAtt = makeVoiceAttachment("thread-voice-early-fail-f1", "Voice.wav");
+      const prelimOkAtt = makeVoiceAttachment("thread-voice-early-fail-p2", "Voice.wav");
+      const finalOkAtt: ChatFileAttachment = {
+        ...makeVoiceAttachment("thread-voice-early-fail-f2", "Voice.wav"),
+        sizeBytes: finalOkWav.byteLength,
+      };
+      const providerRegistry = Option.some({
+        getProviders: Effect.succeed([
+          {
+            instanceId,
+            driver: ProviderDriverKind.make("codex"),
+            enabled: true,
+            installed: true,
+            version: "1.0.0",
+            status: "ready" as const,
+            auth: { status: "authenticated" as const },
+            checkedAt: "2026-12-22T00:00:00.000Z",
+            models: [
+              {
+                slug: modelSelection.model,
+                name: "Non-audio Model",
+                isCustom: false,
+                capabilities: null,
+              },
+            ],
+            slashCommands: [],
+            skills: [],
+          },
+        ]),
+      });
+
+      const layer = makeTestLayer("voice-early-fail", baseDir, ({ audioBytes }) => {
+        if (audioBytes.byteLength === prelimFailWav.byteLength) {
+          return Effect.fail(
+            new ProviderDriverError({
+              driver: ProviderDriverKind.make("antigravity"),
+              instanceId: antigravityInstanceId,
+              detail: "preliminary transcription error",
+            }),
+          );
+        }
+        return Effect.succeed(
+          audioBytes.byteLength === finalOkWav.byteLength
+            ? `Transcript for ${finalOkAtt.id}`
+            : "Transcript for earlier clip",
+        );
+      });
+
+      yield* Effect.gen(function* () {
+        yield* seedProjectAndThread(projectId, threadId, baseDir);
+        const config = yield* ServerConfig.ServerConfig;
+        const path = yield* Path.Path;
+        const writeCustomWav = (attachment: ChatFileAttachment, bytes: Uint8Array) =>
+          Effect.gen(function* () {
+            const filePath = resolveAttachmentPath({
+              attachmentsDir: config.attachmentsDir,
+              attachment,
+            })!;
+            yield* fs.makeDirectory(path.dirname(filePath), { recursive: true });
+            yield* fs.writeFile(filePath, bytes);
+          });
+        yield* writeCustomWav(prelimFailAtt, prelimFailWav);
+        yield* writeVoiceAttachmentFile(finalAudioAtt);
+        yield* writeVoiceAttachmentFile(prelimOkAtt);
+        yield* writeCustomWav(finalOkAtt, finalOkWav);
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+
+        const prelimFailId = MessageId.make("msg-lv-prelim-fail");
+        const finalAudioId = MessageId.make("msg-lv-final-audio");
+        const finalTextOnlyId = MessageId.make("msg-lv-final-text");
+        const prelimOkId = MessageId.make("msg-lv-prelim-ok");
+        const finalOkId = MessageId.make("msg-lv-final-ok");
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:lv-prelim-fail"),
+          threadId,
+          messageId: prelimFailId,
+          text: "",
+          attachments: [prelimFailAtt],
+          context: {
+            version: 1,
+            records: [
+              createLiveVoiceContextRecord({ chunkRole: "preliminary", utteranceId: "lv_u-1" }),
+            ],
+          },
+          dispatchMode: { type: "start_immediately" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        const initialRun = (yield* projections.getThreadRecords(threadId, ["runs"])).runs[0]!;
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:lv-final-audio"),
+          threadId,
+          messageId: finalAudioId,
+          text: "",
+          attachments: [finalAudioAtt],
+          context: {
+            version: 1,
+            records: [createLiveVoiceContextRecord({ chunkRole: "final", utteranceId: "lv_u-1" })],
+          },
+          dispatchMode: { type: "steer_active", targetRunId: initialRun.id },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:lv-final-text"),
+          threadId,
+          messageId: finalTextOnlyId,
+          text: LIVE_VOICE_FINALIZE_ONLY_TEXT,
+          attachments: [],
+          context: {
+            version: 1,
+            records: [createLiveVoiceContextRecord({ chunkRole: "final", utteranceId: "lv_u-1" })],
+          },
+          dispatchMode: { type: "steer_active", targetRunId: initialRun.id },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:lv-prelim-ok"),
+          threadId,
+          messageId: prelimOkId,
+          text: "",
+          attachments: [prelimOkAtt],
+          context: {
+            version: 1,
+            records: [
+              createLiveVoiceContextRecord({ chunkRole: "preliminary", utteranceId: "lv_u-2" }),
+            ],
+          },
+          dispatchMode: { type: "queue_after_active" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:lv-final-ok"),
+          threadId,
+          messageId: finalOkId,
+          text: "",
+          attachments: [finalOkAtt],
+          context: {
+            version: 1,
+            records: [createLiveVoiceContextRecord({ chunkRole: "final", utteranceId: "lv_u-2" })],
+          },
+          dispatchMode: { type: "queue_after_active" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        const { messages, turnItems } = yield* projections.getThreadRecords(threadId, [
+          "messages",
+          "turnItems",
+        ]);
+        const finalAudioMsg = messages.find((candidate) => candidate.id === finalAudioId)!;
+        const finalTextMsg = messages.find((candidate) => candidate.id === finalTextOnlyId)!;
+        const finalOkMsg = messages.find((candidate) => candidate.id === finalOkId)!;
+
+        const audioResolution = yield* prepareVoiceMessageForDelivery({
+          threadId,
+          message: finalAudioMsg,
+          modelSelections: [modelSelection],
+          providerRegistry,
+          eventSink,
+          projectionStore: projections,
+        });
+        assert.strictEqual(audioResolution._tag, "failed");
+        if (audioResolution._tag === "failed") {
+          assert.isTrue(audioResolution.error.includes("preliminary transcription error"));
+        }
+
+        const textOnlyResolution = yield* prepareVoiceMessageForDelivery({
+          threadId,
+          message: finalTextMsg,
+          modelSelections: [modelSelection],
+          providerRegistry,
+          eventSink,
+          projectionStore: projections,
+        });
+        assert.strictEqual(textOnlyResolution._tag, "failed");
+
+        const baseUserItem = turnItems.find(
+          (candidate) => candidate.type === "user_message" && candidate.messageId === prelimFailId,
+        );
+        assert.isDefined(baseUserItem);
+        if (baseUserItem?.type === "user_message") {
+          const carriedResolution = yield* prepareCarriedVoiceItemForNonAudioModel({
+            threadId,
+            item: {
+              ...baseUserItem,
+              messageId: finalTextOnlyId,
+              text: finalTextMsg.text,
+              attachments: [],
+              context: finalTextMsg.context,
+              voiceTranscripts: undefined,
+            },
+            eventSink,
+            projectionStore: projections,
+          });
+          assert.strictEqual(carriedResolution._tag, "failed");
+        }
+
+        const okResolution = yield* prepareVoiceMessageForDelivery({
+          threadId,
+          message: finalOkMsg,
+          modelSelections: [modelSelection],
+          providerRegistry,
+          eventSink,
+          projectionStore: projections,
+        });
+        assert.strictEqual(okResolution._tag, "ready");
+        if (okResolution._tag === "ready") {
+          assert.strictEqual(okResolution.message.text, `Transcript for ${finalOkAtt.id}`);
+        }
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

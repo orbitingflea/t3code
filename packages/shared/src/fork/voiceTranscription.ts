@@ -34,6 +34,7 @@ import {
   isAttachmentOnlyBootstrapPrompt,
   stripAttachmentOnlyBootstrapPrompt,
 } from "../composerContextReferences.ts";
+import { disarmLiveVoiceSlashCommands, extractLiveVoiceContext } from "./liveVoicePrompt.ts";
 import {
   decodeSpeechUploadFrame,
   encodeSpeechUploadFrame,
@@ -600,14 +601,18 @@ export function rewriteVoiceMessageForNonAudioModel(input: {
     };
   }
 
+  const rendered = renderVoiceMessageText({
+    text: input.text,
+    attachments: input.attachments,
+    context: input.context,
+    voiceTranscripts: input.voiceTranscripts,
+    mode: "completed-only",
+  });
   return {
-    text: renderVoiceMessageText({
-      text: input.text,
-      attachments: input.attachments,
-      context: input.context,
-      voiceTranscripts: input.voiceTranscripts,
-      mode: "completed-only",
-    }),
+    text:
+      extractLiveVoiceContext(input.context) !== null
+        ? disarmLiveVoiceSlashCommands(rendered)
+        : rendered,
     attachments: remainingAttachments,
     ...(remainingContext === undefined ? {} : { context: remainingContext }),
   };

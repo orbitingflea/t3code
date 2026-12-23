@@ -91,6 +91,12 @@ export function extractLiveVoiceContext(
   return null;
 }
 
+const LIVE_VOICE_SLASH_COMMAND = /(^|\s)\/(?=[^\s/]+(?:\s|$))/gu;
+
+export function disarmLiveVoiceSlashCommands(text: string): string {
+  return text.replace(LIVE_VOICE_SLASH_COMMAND, "$1\u2060/\u2060");
+}
+
 function escapeSelectedTextForPrompt(text: string): string {
   return text
     .replace(/<(?=\/?(?:live_voice_discussion_mode|optional_selected_text)\b)/gi, "&lt;")
