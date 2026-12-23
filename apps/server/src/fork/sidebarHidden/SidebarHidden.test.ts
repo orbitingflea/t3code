@@ -566,7 +566,7 @@ describe("fork/sidebarHidden startup migration shell resume", () => {
 
         // Both v1 and v2 markers are stamped so neither old nor new builds re-migrate.
         const markers = yield* sql<{ readonly name: string }>`
-          SELECT name FROM fork_migrations ORDER BY name ASC
+          SELECT name FROM fork_migrations WHERE name LIKE 'sidebar_hidden%' ORDER BY name ASC
         `;
         assert.deepEqual(
           markers.map((row) => row.name),
