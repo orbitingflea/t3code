@@ -4581,6 +4581,9 @@ export default function ChatView(props: ChatViewProps) {
                                                 : projectCloneSendBlockReason))
                                 }
                                 isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
+                                pendingNewWorktree={
+                                  envMode === "worktree" && !activeThread?.worktreePath
+                                }
                                 scrollToEndShown={showScrollToBottom && !isThreadFindActive}
                                 bannerItems={
                                   isDraftHeroState || composerBannerItems.length === 0

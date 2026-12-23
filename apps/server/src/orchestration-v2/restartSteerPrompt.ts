@@ -91,7 +91,9 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
         });
         const text = withMessageSenderNote(
           part,
-          isProviderCommand(part) || isSlashCommandMessage({ role: "user", text: part.text })
+          isProviderCommand(part) ||
+            (part.attachments.length === 0 &&
+              isSlashCommandMessage({ role: "user", text: part.text }))
             ? projected
             : appendLiveVoicePromptContext(projected, part.context),
         );

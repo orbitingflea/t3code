@@ -25,7 +25,12 @@ export function normalizeLiveVoiceSelectedText(raw: string | null | undefined): 
   const trimmed = raw.replace(/\r\n?/g, "\n").trim();
   if (trimmed.length === 0) return undefined;
   if (trimmed.length <= LIVE_VOICE_MAX_SELECTED_TEXT_CHARS) return trimmed;
-  return `${trimmed.slice(0, LIVE_VOICE_MAX_SELECTED_TEXT_CHARS - 1).trimEnd()}…`;
+  let cut = LIVE_VOICE_MAX_SELECTED_TEXT_CHARS - 1;
+  const lastCode = trimmed.charCodeAt(cut - 1);
+  if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+    cut -= 1;
+  }
+  return `${trimmed.slice(0, cut).trimEnd()}…`;
 }
 
 export function createLiveVoiceContextRecord(input?: {
@@ -55,8 +60,10 @@ export function extractLiveVoiceContext(
   return null;
 }
 
-function escapePromptTag(text: string): string {
-  return text.replace(/<(?=\/?(?:live_voice_discussion_mode|optional_selected_text)\b)/gi, "&lt;");
+function escapeSelectedTextForPrompt(text: string): string {
+  return text
+    .replace(/<(?=\/?(?:live_voice_discussion_mode|optional_selected_text)\b)/gi, "&lt;")
+    .replace(/(^|[\s([{'"`])([/$])(?=[A-Za-z])/g, "$1$2\u200b");
 }
 
 export function appendLiveVoicePromptContext(
@@ -72,7 +79,7 @@ export function appendLiveVoicePromptContext(
   ];
   if (selectedText !== undefined) {
     blocks.push(
-      `<optional_selected_text note="The user had this screen text selected while speaking; treat it as optional reference only, as the selection may be unintentional.">\n${escapePromptTag(selectedText)}\n</optional_selected_text>`,
+      `<optional_selected_text note="The user had this screen text selected while speaking; treat it as optional reference only, as the selection may be unintentional.">\n${escapeSelectedTextForPrompt(selectedText)}\n</optional_selected_text>`,
     );
   }
   const suffix = blocks.join("\n\n");

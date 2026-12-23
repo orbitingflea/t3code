@@ -43,6 +43,7 @@ import { useMessages, msg, useGT } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { useOwnerWindow } from "../lib/ownerWindow";
 import { toastManager } from "../components/ui/toast";
 import { SERVER_MODEL_DICTATION_COPY } from "../fork/forkCopy";
 
@@ -387,10 +388,11 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   }, [destinationSession]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release a recording that cannot outlive its editor, even when it belongs to a previous destination
   useEffect(() => () => session?.ownerChanged(latestRef.current.input.ownerKey), [session]);
+  const ownerWindow = useOwnerWindow();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the global indicator this draft is on screen
   useEffect(
-    () => (input.presented === false ? undefined : presentVoiceOwner(input.ownerKey)),
-    [input.ownerKey, input.presented],
+    () => (input.presented === false ? undefined : presentVoiceOwner(input.ownerKey, ownerWindow)),
+    [input.ownerKey, input.presented, ownerWindow],
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- probes the chosen environment's speech status once its connection is available

@@ -1,4 +1,4 @@
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type {
   EnvironmentId,
   ModelSelection,
@@ -8,13 +8,17 @@ import type {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AudioLinesIcon } from "lucide-react";
-import { useLayoutEffect, useSyncExternalStore, type PointerEvent } from "react";
+import { useSyncExternalStore, type PointerEvent } from "react";
 
+import { resolveCompatibleRuntimeMode } from "../../components/chat/runtimeModeConfig";
 import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { useComposerDraftStore, type ComposerThreadTarget } from "../../composerDraftStore";
+import { draftModelSelectionApplies, threadHasStarted } from "../../lib/chatThreadActions";
 import { draftSendGroup } from "../../lib/draftThreadGroup";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { readThreadShell } from "../../state/entities";
+import { readEnvironmentProviders } from "../../state/environments";
 import { environmentThreadDetails } from "../../state/threads";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import {
@@ -25,15 +29,6 @@ import {
 } from "./liveVoiceSession";
 
 const keepFocus = (event: PointerEvent) => event.preventDefault();
-
-interface MountedComposerChoice {
-  readonly modelSelection: ModelSelection;
-  readonly runtimeMode: RuntimeMode;
-}
-
-// Tracks the latest model/runtime selection of whichever composer is currently mounted for each
-// (environmentId, threadId) pair, surviving composer unmounts and remounts across thread switches.
-const liveComposerChoices = new Map<string, MountedComposerChoice>();
 
 export interface LiveVoiceDraftSeed {
   readonly projectId: ProjectId | null;
@@ -51,6 +46,7 @@ export interface LiveVoiceToggleButtonProps {
   readonly label: string | null | undefined;
   readonly draftTarget: ComposerThreadTarget;
   readonly disabled: boolean;
+  readonly pendingNewWorktree?: boolean | undefined;
   readonly modelSelection: ModelSelection;
   readonly runtimeMode: RuntimeMode;
   readonly draftSeed: LiveVoiceDraftSeed;
@@ -62,38 +58,12 @@ export interface LiveVoiceToggleButtonProps {
 export function LiveVoiceToggleButton(props: LiveVoiceToggleButtonProps) {
   const controller = props.controller ?? liveVoiceSession;
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
-  const draftThread = useComposerDraftStore((store) =>
-    props.draftSeed.isLocalDraft ? store.getDraftThread(props.draftTarget) : null,
-  );
-
-  const threadKey =
-    props.threadId === null
-      ? null
-      : scopedThreadKey(scopeThreadRef(props.environmentId, props.threadId));
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the currently mounted thread's model and runtime selection across composer remounts
-  useLayoutEffect(() => {
-    if (threadKey === null) return;
-    const entry: MountedComposerChoice = {
-      modelSelection: props.modelSelection,
-      runtimeMode: props.runtimeMode,
-    };
-    liveComposerChoices.set(threadKey, entry);
-    return () => {
-      if (liveComposerChoices.get(threadKey) === entry) {
-        liveComposerChoices.delete(threadKey);
-      }
-    };
-  }, [threadKey, props.modelSelection, props.runtimeMode]);
+  const pendingNewWorktree = props.pendingNewWorktree === true;
 
   const isActiveHere =
     snapshot.phase !== "idle" &&
     snapshot.phase !== "error" &&
     matchesLiveVoiceTarget(snapshot.target, props.environmentId, props.threadId);
-  const pendingNewWorktree =
-    props.draftSeed.isLocalDraft &&
-    draftThread?.envMode === "worktree" &&
-    !draftThread.worktreePath;
   const isDisabled =
     !isActiveHere && (props.disabled || props.threadId === null || pendingNewWorktree);
   const label = isActiveHere
@@ -108,28 +78,54 @@ export function LiveVoiceToggleButton(props: LiveVoiceToggleButtonProps) {
       return;
     }
     const { environmentId, threadId, ownerKey, draftTarget, draftSeed } = props;
-    if (isDisabled || threadId === null || threadKey === null) return;
+    if (isDisabled || threadId === null) return;
 
     const initialSelection = props.modelSelection;
     const initialRuntimeMode = props.runtimeMode;
     const threadLabel = props.label?.trim() || "Untitled thread";
-    const draftTitle = draftSeed.title?.trim() || "New thread";
-    const initialDraftGroup = draftThread?.group;
     const openServerThread = props.openServerThread;
     const openDraftRoute = props.openDraftRoute;
     let threadCreated = !draftSeed.isLocalDraft;
 
     const readSendOptions = (): LiveVoiceSendOptions | null => {
-      const mountedChoice = liveComposerChoices.get(threadKey);
+      const store = useComposerDraftStore.getState();
+      const composerDraft = store.getComposerDraft(draftTarget);
+      const draftSession = store.getDraftThread(draftTarget);
+      const threadRef = scopeThreadRef(environmentId, threadId);
       const details = appAtomRegistry.get(
         environmentThreadDetails.stateAtom({ environmentId, threadId }),
       );
       const serverThread = Option.getOrUndefined(details.data)?.thread;
+      if (
+        !serverThread &&
+        !threadCreated &&
+        draftSession &&
+        draftSession.environmentId !== environmentId
+      ) {
+        return null;
+      }
+
+      const threadStarted = threadHasStarted(readThreadShell(threadRef));
+      const draftModelSelection =
+        draftModelSelectionApplies(composerDraft, threadStarted) && composerDraft?.activeProvider
+          ? (composerDraft.modelSelectionByProvider[composerDraft.activeProvider] ?? null)
+          : null;
       const modelSelection =
-        mountedChoice?.modelSelection ?? serverThread?.modelSelection ?? initialSelection;
-      const runtimeMode =
-        mountedChoice?.runtimeMode ?? serverThread?.runtimeMode ?? initialRuntimeMode;
-      const interactionMode = serverThread?.interactionMode ?? "default";
+        draftModelSelection ?? serverThread?.modelSelection ?? initialSelection;
+      const rawRuntimeMode =
+        composerDraft?.runtimeMode ??
+        serverThread?.runtimeMode ??
+        draftSession?.runtimeMode ??
+        initialRuntimeMode;
+      const supportedRuntimeModes = readEnvironmentProviders(environmentId)?.find(
+        (provider) => provider.instanceId === modelSelection.instanceId,
+      )?.supportedRuntimeModes;
+      const runtimeMode = resolveCompatibleRuntimeMode(rawRuntimeMode, supportedRuntimeModes).mode;
+      const interactionMode =
+        composerDraft?.interactionMode ??
+        serverThread?.interactionMode ??
+        draftSession?.interactionMode ??
+        "default";
 
       if (serverThread || threadCreated) {
         return {
@@ -138,8 +134,13 @@ export function LiveVoiceToggleButton(props: LiveVoiceToggleButtonProps) {
           interactionMode,
         };
       }
-      if (!draftSeed.projectId) return null;
-      const sendGroup = draftSendGroup(initialDraftGroup, environmentId);
+      const activeProjectId = draftSession?.projectId ?? draftSeed.projectId;
+      if (!activeProjectId) return null;
+      if (draftSession?.envMode === "worktree" && !draftSession.worktreePath) {
+        return null;
+      }
+      const activeDraftTitle = draftSeed.title?.trim() || "New thread";
+      const sendGroup = draftSendGroup(draftSession?.group, environmentId);
       return {
         modelSelection,
         runtimeMode,
@@ -150,14 +151,14 @@ export function LiveVoiceToggleButton(props: LiveVoiceToggleButtonProps) {
         },
         bootstrap: {
           createThread: {
-            projectId: draftSeed.projectId,
-            title: draftTitle,
+            projectId: activeProjectId,
+            title: activeDraftTitle,
             modelSelection,
             runtimeMode,
             interactionMode,
-            branch: draftSeed.branch,
-            worktreePath: draftSeed.worktreePath,
-            createdAt: draftSeed.createdAt,
+            branch: draftSession ? draftSession.branch : draftSeed.branch,
+            worktreePath: draftSession ? draftSession.worktreePath : draftSeed.worktreePath,
+            createdAt: draftSession?.createdAt ?? draftSeed.createdAt,
             ...(sendGroup ? { group: sendGroup } : {}),
           },
         },

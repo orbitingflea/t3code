@@ -1,4 +1,3 @@
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   AlertCircleIcon,
@@ -24,6 +23,7 @@ import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "../../lib/utils";
 import { useVoiceOwnerPresented } from "../../speech/voiceInputSession";
 import { textDirection } from "../../textDirection";
+import { resolveLiveVoicePresentationOwnerKey } from "./liveVoiceDelivery";
 import {
   liveVoiceSession,
   matchesLiveVoiceTarget,
@@ -65,6 +65,8 @@ function useLiveVoiceEscapeListener(
       if (
         event.key !== "Escape" ||
         event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
         event.metaKey ||
         event.ctrlKey ||
         event.altKey
@@ -82,19 +84,13 @@ function useLiveVoiceEscapeListener(
 }
 
 function useLiveVoiceTargetPresented(target: LiveVoiceTarget | null): boolean {
-  const draftStillMatchesEnv = useComposerDraftStore((store) => {
-    if (!target) return false;
-    if (typeof target.draftTarget !== "string") return true;
-    const draft = store.getDraftThread(target.draftTarget);
-    return draft !== null && draft.environmentId === target.environmentId;
+  const presentationOwnerKey = useComposerDraftStore((store) => {
+    if (!target) return null;
+    const draft =
+      typeof target.draftTarget === "string" ? store.getDraftThread(target.draftTarget) : null;
+    return resolveLiveVoicePresentationOwnerKey(target, draft);
   });
-  const ownerPresented = useVoiceOwnerPresented(
-    target && draftStillMatchesEnv ? target.ownerKey : null,
-  );
-  const threadPresented = useVoiceOwnerPresented(
-    target ? scopedThreadKey(scopeThreadRef(target.environmentId, target.threadId)) : null,
-  );
-  return ownerPresented || threadPresented;
+  return useVoiceOwnerPresented(presentationOwnerKey);
 }
 
 export function DockedLiveVoiceBar(props: {

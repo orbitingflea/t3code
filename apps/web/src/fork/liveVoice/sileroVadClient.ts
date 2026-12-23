@@ -36,15 +36,19 @@ export async function createSileroVadClient(
   let initialized = false;
   const pendingFlushes = new Map<number, () => void>();
 
+  const settlePendingFlushes = () => {
+    for (const resolveFlush of pendingFlushes.values()) {
+      resolveFlush();
+    }
+    pendingFlushes.clear();
+  };
+
   const dispose = () => {
     if (disposed) {
       return;
     }
     disposed = true;
-    for (const resolveFlush of pendingFlushes.values()) {
-      resolveFlush();
-    }
-    pendingFlushes.clear();
+    settlePendingFlushes();
     worker.terminate();
   };
 
@@ -77,6 +81,9 @@ export async function createSileroVadClient(
           failInit(response.message);
           return;
         }
+        if (response.generation !== undefined && response.generation !== generation) {
+          return;
+        }
         options.onError(response.message);
         return;
       }
@@ -98,6 +105,7 @@ export async function createSileroVadClient(
         failInit(message);
         return;
       }
+      settlePendingFlushes();
       if (!disposed) {
         options.onError(message);
       }
@@ -109,6 +117,7 @@ export async function createSileroVadClient(
         failInit(message);
         return;
       }
+      settlePendingFlushes();
       if (!disposed) {
         options.onError(message);
       }
