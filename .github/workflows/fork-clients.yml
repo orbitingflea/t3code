@@ -290,18 +290,32 @@ jobs:
           cd apps/mobile-nitro/android
           ./gradlew :app:assembleRelease --no-daemon -PnitroUIAbis="$ABIS" -PnitroVersionCode="$GITHUB_RUN_NUMBER"
 
+      # The builds sign with public debug keys, which anyone could use to ship an
+      # update Android accepts. A run without the private key, such as a pull
+      # request from another fork, still checks the APK but uploads none.
       - name: Collect APK
+        env:
+          KEYSTORE: ${{ secrets.FORK_ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.FORK_ANDROID_KEYSTORE_PASSWORD }}
         run: |
           apk="$RUNNER_TEMP/t3code-fork-${{ matrix.app }}.apk"
           cp apps/${{ matrix.app }}/android/app/build/outputs/apk/release/app-release.apk "$apk"
           tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          if [ -n "$KEYSTORE" ]; then
+            keystore="$RUNNER_TEMP/release.p12"
+            trap 'rm -f "$keystore"' EXIT
+            (umask 077 && printf '%s' "$KEYSTORE" | base64 --decode > "$keystore")
+            "$tools/apksigner" sign --ks "$keystore" --ks-pass env:KEYSTORE_PASSWORD "$apk"
+            echo "SIGNED=true" >> "$GITHUB_ENV"
+          fi
           "$tools/apksigner" verify --print-certs "$apk"
           "$tools/aapt2" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
-          grep -E "^(package|native-code)" "$RUNNER_TEMP/badging.txt"
-          grep -q "^package: name='$PACKAGE'" "$RUNNER_TEMP/badging.txt"
+          grep "^package: name='$PACKAGE'" "$RUNNER_TEMP/badging.txt"
+          grep "^native-code: 'arm64-v8a' 'x86_64'" "$RUNNER_TEMP/badging.txt"
           echo "APK=$apk" >> "$GITHUB_ENV"
 
       - name: Upload APK
+        if: env.SIGNED == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-${{ matrix.app }}
@@ -334,7 +348,7 @@ jobs:
           "$adb" exec-out screencap -p > "$out/screen.png"
           "$adb" logcat -d > "$out/logcat.txt"
           "$adb" shell dumpsys activity activities > "$out/activities.txt"
-          if grep -E "FATAL EXCEPTION|Fatal signal .*$PACKAGE" "$out/logcat.txt"; then exit 1; fi
+          if grep -E "Process: $PACKAGE,|>>> $PACKAGE <<<" "$out/logcat.txt"; then exit 1; fi
           "$adb" shell pidof "$PACKAGE"
           grep -E "ResumedActivity.*$PACKAGE/" "$out/activities.txt"
 
