@@ -300,6 +300,16 @@ export class LiveVoiceStateMachine {
     return actions;
   }
 
+  peekBufferedSpeech(): Float32Array | null {
+    if (
+      (this.phase !== "speaking" && this.phase !== "checking_pause") ||
+      this.voicedSamples < this.minSpeechSamples
+    ) {
+      return null;
+    }
+    return this.extractTrimmedUtterance().pcm;
+  }
+
   cancelToDraft(): ReadonlyArray<LiveVoiceSegmenterAction> {
     if (this.phase !== "speaking" && this.phase !== "checking_pause") {
       return [];

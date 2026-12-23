@@ -18,10 +18,12 @@ export interface SileroVadProcessedFrame {
 export type SileroVadWorkerRequest =
   | { readonly type: "init"; readonly requestId: number; readonly modelBytes: ArrayBuffer }
   | { readonly type: "process"; readonly generation: number; readonly pcm: ArrayBuffer }
+  | { readonly type: "flush"; readonly requestId: number; readonly generation: number }
   | { readonly type: "reset"; readonly generation: number };
 
 export type SileroVadWorkerResponse =
   | { readonly type: "ready"; readonly requestId: number }
+  | { readonly type: "flushed"; readonly requestId: number }
   | { readonly type: "error"; readonly requestId: number | null; readonly message: string }
   | {
       readonly type: "frames";
@@ -172,6 +174,9 @@ self.addEventListener("message", (event: MessageEvent<SileroVadWorkerRequest>) =
           return;
         case "process":
           await handleProcess(request.generation, request.pcm);
+          return;
+        case "flush":
+          postResponse({ type: "flushed", requestId: request.requestId });
           return;
         case "reset":
           currentGeneration = request.generation;

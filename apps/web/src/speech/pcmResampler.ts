@@ -121,4 +121,11 @@ export class PcmResampler {
       ? new Float32Array(0)
       : this.push(new Float32Array(HISTORY_SIZE - 1));
   }
+
+  reset(): void {
+    this.history.fill(0);
+    this.position = 0;
+    this.phase = this.ratio < 1 ? 1 : 0;
+    this.previous = 0;
+  }
 }
