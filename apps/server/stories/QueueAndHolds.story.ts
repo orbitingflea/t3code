@@ -248,6 +248,27 @@ describe("Spec: Queue and Holds", () => {
     },
   );
 
+  it.effect("moves a message within its kind when the target is of the other kind", () => {
+    const story = Story.make({ name: "queue-reorder-kinds" });
+    const t1 = Thread.ref("reorder-kinds");
+    return story(
+      Story.when(Thread.create(t1)),
+      Story.when(Thread.send(t1, "first")),
+      Story.call(Provider.startTurn, { threadId: t1, text: "first" }),
+      Story.when(Thread.steer(t1, "now one")),
+      Story.when(Thread.steer(t1, "now two")),
+      Story.when(Thread.queue(t1, "next turn")),
+      Story.when(Thread.reorderQueued(t1, 0, 2)),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "now two" }),
+      Story.succeed(Provider.steerTurn),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "now one" }),
+      Story.succeed(Provider.steerTurn),
+      Story.runs(t1, ["running", "cancelled", "cancelled", "queued"]),
+    );
+  });
+
   it.effect("edits, re-targets provider/model, and removes queued runs", () => {
     const story = Story.make({
       name: "queue-edit-remove",

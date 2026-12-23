@@ -782,6 +782,8 @@ describe("Regressions: Steering & Stop Safety", () => {
     const t1 = Thread.ref("no-steer-after-stop");
     return story(
       Story.runningTurn(t1, "first"),
+      Story.when(Thread.steer(t1, "on its way")),
+      Story.call(Provider.steerTurn, { threadId: t1 }),
       Story.when(Thread.stop(t1)),
       Story.call(Provider.interruptTurn, { threadId: t1 }),
 
@@ -789,6 +791,7 @@ describe("Regressions: Steering & Stop Safety", () => {
       Story.when(Thread.steer(t1, "too late")),
       Story.rejected("OrchestratorDispatchError", /is stopping and cannot be steered/),
 
+      Story.succeed(Provider.steerTurn),
       Story.succeed(Provider.interruptTurn),
       Story.emit(Provider.turnInterrupted(t1)),
       Story.runs(t1, ["interrupted"]),
@@ -945,6 +948,26 @@ describe("Regressions: Steering & Stop Safety", () => {
     },
   );
 
+  it.effect("a queue resumed during Stop sends an unread steer before later messages", () => {
+    const t1 = Thread.ref("resume-during-stop");
+    return story(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.steer(t1, "unread")),
+      Story.call(Provider.steerTurn, { threadId: t1 }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
+      Story.when(Thread.queue(t1, "later")),
+      Story.when(Thread.stop(t1)),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.when(Thread.resumeQueue(t1)),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(t1)),
+      Story.turnStarts(t1, "unread"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "later"),
+    );
+  });
+
   it.effect(
     "holds queued messages including an unread steer in order when the provider stream ends",
     () => {
@@ -1024,8 +1047,12 @@ describe("Regressions: Steering & Stop Safety", () => {
   });
 
   it.effect("a declined first part keeps the later parts of its message out of the turn", () => {
+    const receipts = Story.make({
+      name: "declined-first-part",
+      providers: { codex: { driver: "codex", reportsSteerAcceptance: true } },
+    });
     const t1 = Thread.ref("declined-first-part");
-    return story(
+    return receipts(
       Story.runningTurn(t1, "first"),
       Story.when(Thread.steer(t1, "part one")),
       Story.when(Thread.steer(t1, "part two")),
@@ -1036,6 +1063,85 @@ describe("Regressions: Steering & Stop Safety", () => {
       Story.turnStarts(t1, "part one"),
       Story.call(Provider.steerTurn, { threadId: t1, text: "part two" }),
       Story.succeed(Provider.steerTurn),
+    );
+  });
+
+  it.effect("messages sent during a compaction keep their order and their kind", () => {
+    const t1 = Thread.ref("compaction-kinds");
+    const agent = { createdBy: "agent", creationSource: "mcp" } as const;
+    return story(
+      Story.runningTurn(t1, "hello"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "/compact")),
+      Story.call(Provider.compactThread, { threadId: t1 }),
+      Story.succeed(Provider.compactThread),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.when(Thread.send(t1, "/context", { ...agent, deliveryIntent: "auto" })),
+      Story.when(Thread.send(t1, "after the command", { ...agent, deliveryIntent: "auto" })),
+      Story.when(Thread.steer(t1, "agent steer", agent)),
+      Story.when(Thread.send(t1, "user steer", { deliveryIntent: "steer" })),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, /agent steer$/),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "user steer" }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, /context/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, /after the command$/),
+    );
+  });
+
+  it.effect("a waiting agent message does not reach a question the turn asked meanwhile", () => {
+    const t1 = Thread.ref("deferred-agent-question");
+    const agent = { createdBy: "agent", creationSource: "mcp" } as const;
+    return story(
+      Story.runningTurn(t1, "ask user"),
+      Story.when(Thread.steer(t1, "user steer")),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "user steer" }),
+      Story.when(Thread.steer(t1, "agent nudge", agent)),
+      Story.when(
+        Thread.steer(t1, "scheduled check", {
+          scheduledTaskId: ScheduledTaskId.make("task:watchdog"),
+          deliveryIntent: "auto",
+          creationSource: "mcp",
+        }),
+      ),
+      Story.emit(Provider.userInputRequest(t1, { id: "q-live" })),
+      Story.succeed(Provider.steerTurn),
+      Story.runs(t1, ["running", "queued", "queued"]),
+      Story.when(Thread.respond(t1, "q-live", { answers: {} })),
+      Story.call(Provider.respondToRuntimeRequest, { threadId: t1 }),
+      Story.succeed(Provider.respondToRuntimeRequest),
+      Story.call(Provider.steerTurn, { threadId: t1, text: /agent nudge$/ }),
+      Story.succeed(Provider.steerTurn),
+      Story.runs(t1, ["running", "cancelled", "queued"]),
+    );
+  });
+
+  it.effect("an agent's restart runs although an older queue is held", () => {
+    const stopStart = Story.make({
+      name: "restart-by-stop",
+      providers: {
+        codex: {
+          driver: "codex",
+          capabilities: { turns: { supportsSteeringByInterruptRestart: false } },
+        },
+      },
+    });
+    const t1 = Thread.ref("agent-restart-held");
+    const agent = { createdBy: "agent", creationSource: "mcp" } as const;
+    return stopStart(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.queue(t1, "held")),
+      Story.when(Thread.stop(t1)),
+      Story.turnInterrupts(t1),
+      Story.when(Thread.queue(t1, "agent work", agent)),
+      Story.turnStarts(t1, /agent work$/),
+      Story.when(Thread.restart(t1, "agent restart", agent)),
+      Story.turnInterrupts(t1),
+      Story.turnStarts(t1, /agent restart$/),
+      Story.runs(t1, ["interrupted", "queued:held", "interrupted", "running"]),
     );
   });
 });
