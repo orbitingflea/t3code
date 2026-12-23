@@ -64,7 +64,7 @@ describe("liveVoicePrompt", () => {
     expect(out).toContain("&lt;/live_voice_discussion_mode>");
     expect(out).not.toContain("/compact");
     expect(out).not.toContain("$deploy");
-    expect(out).toContain("/\u200bcompact");
+    expect(out).toContain("\u2060/\u2060compact");
     expect(out).toContain("$\u200bdeploy");
     expect(out).toContain("optional reference only");
   });

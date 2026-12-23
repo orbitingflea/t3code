@@ -20,6 +20,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "../composerContextReferences.ts";
 
 import { encodeSpeechWav } from "../speech.ts";
+import { createLiveVoiceContextRecord } from "./liveVoicePrompt.ts";
 import {
   applyVoiceTranscriptOutcome,
   buildInitialVoiceTranscripts,
@@ -290,6 +291,21 @@ describe("voiceTranscription shared helpers", () => {
     expect(rewritten.text).toBe("Please check the login bug");
     expect(rewritten.attachments).toEqual([image]);
     expect(rewritten.context?.records.map((r) => r.contextId)).toEqual(["file_txt"]);
+
+    const spokenCommand = rewriteVoiceMessageForNonAudioModel({
+      messageId: MessageId.make("msg-spoken-command"),
+      text: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+      attachments: [voice],
+      context: { version: 1, records: [createLiveVoiceContextRecord()] },
+      voiceTranscripts: {
+        "att-v1": {
+          status: "completed",
+          transcript: "/goal ship it, then /compact",
+          updatedAt: "2026-12-22T00:00:00.000Z",
+        },
+      },
+    });
+    expect(spokenCommand.text).toBe("\u2060/\u2060goal ship it, then \u2060/\u2060compact");
 
     const treeRewritten = rewriteVoiceMessageForNonAudioModel({
       messageId: treeChatVoiceMessageId(TreeNodeId.make("node-1")),

@@ -15,6 +15,7 @@ import {
   type ChatFileAttachment,
   type ComposerContextId,
   type OrchestrationMessageContext,
+  type OrchestrationV2Command,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
@@ -27,6 +28,10 @@ import {
   NO_VOICE_DETECTED_TRANSCRIPT,
   renderVoiceMessageText,
 } from "@t3tools/shared/fork/voiceTranscription";
+import {
+  createLiveVoiceContextRecord,
+  LIVE_VOICE_FINALIZE_ONLY_TEXT,
+} from "@t3tools/shared/fork/liveVoicePrompt";
 import { encodeSpeechWav } from "@t3tools/shared/speech";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -1085,6 +1090,146 @@ it.effect("re-queues failed voice transcripts when manually resuming a voice-fai
       );
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "holds the rest of a split live voice utterance until its earlier part is transcribed",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-split-" });
+      const threadId = ThreadId.make("thread-voice-split");
+      const att = makeVoiceAttachment("thread-voice-split-att", "Voice.wav");
+      const earlierId = MessageId.make("msg-voice-split-earlier");
+      const finalId = MessageId.make("msg-voice-split-final");
+      let attempt = 0;
+
+      const layer = makeTestLayer("voice-split", baseDir, () => {
+        attempt += 1;
+        return attempt <= 2
+          ? Effect.fail(
+              new ProviderDriverError({
+                driver: ProviderDriverKind.make("antigravity"),
+                instanceId: antigravityInstanceId,
+                detail: "temporary failure",
+              }),
+            )
+          : Effect.succeed("The first half");
+      });
+
+      yield* Effect.gen(function* () {
+        yield* seedProjectAndThread(ProjectId.make("project-voice-split"), threadId, baseDir);
+        yield* writeVoiceAttachmentFile(att);
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const chatVoice = yield* ChatVoiceTranscriptionService.ChatVoiceTranscriptionService;
+
+        const send = (
+          messageId: MessageId,
+          input: Pick<
+            Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+            "text" | "attachments" | "context" | "manualContinuationOfRunId"
+          >,
+        ) =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`cmd:${messageId}`),
+            threadId,
+            messageId,
+            ...input,
+            dispatchMode: { type: "start_immediately" },
+            modelSelection,
+            createdBy: "user",
+            creationSource: "web",
+          });
+        const failLatestRun = (idPrefix: string) =>
+          Effect.gen(function* () {
+            const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
+            const latest = runs.toSorted((a, b) => b.ordinal - a.ordinal)[0]!;
+            yield* failVoiceRun(threadId, latest, idPrefix);
+            return latest;
+          });
+        const prepareFinal = Effect.gen(function* () {
+          const { messages } = yield* projections.getThreadRecords(threadId, ["messages"], {
+            messageIds: [finalId],
+          });
+          return yield* prepareVoiceMessageForDelivery({
+            threadId,
+            message: messages[0]!,
+            modelSelections: [modelSelection],
+            providerRegistry: Option.some({ getProviders: Effect.succeed([]) }),
+            eventSink,
+            projectionStore: projections,
+          });
+        });
+
+        yield* send(earlierId, {
+          text: "",
+          attachments: [att],
+          context: {
+            version: 1,
+            records: [
+              createLiveVoiceContextRecord({ chunkRole: "preliminary", utteranceId: "lv-1" }),
+            ],
+          },
+        });
+        yield* waitForVoiceMessage(
+          threadId,
+          earlierId,
+          (message) => message.voiceTranscripts?.[att.id]?.status === "failed",
+        );
+        yield* failLatestRun("voice-split-earlier");
+
+        yield* send(finalId, {
+          text: LIVE_VOICE_FINALIZE_ONLY_TEXT,
+          attachments: [],
+          context: {
+            version: 1,
+            records: [
+              createLiveVoiceContextRecord({
+                chunkRole: "final",
+                utteranceId: "lv-1",
+                precedingMessageIds: [earlierId],
+              }),
+            ],
+          },
+        });
+        const blocked = yield* prepareFinal;
+        assert.strictEqual(blocked._tag, "failed");
+        if (blocked._tag === "failed") {
+          assert.include(blocked.error, "An earlier part of this voice message");
+        }
+        const blockedRun = yield* failLatestRun("voice-split-final");
+
+        yield* send(MessageId.make("msg-voice-split-continue"), {
+          text: "",
+          attachments: [],
+          manualContinuationOfRunId: blockedRun.id,
+        });
+        assert.strictEqual((yield* prepareFinal)._tag, "failed");
+        assert.strictEqual(attempt, 2);
+        const continuedRun = yield* failLatestRun("voice-split-continue");
+
+        const resumed = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "run.created" &&
+              event.payload.manualContinuationOfRunId === continuedRun.id,
+          ),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        yield* Effect.yieldNow;
+        yield* chatVoice.retryMessage({ threadId, messageId: earlierId });
+        assert.isTrue(Option.isSome(yield* Fiber.join(resumed)));
+        const delivered = yield* prepareFinal;
+        assert.strictEqual(delivered._tag, "ready");
+        if (delivered._tag === "ready") {
+          assert.strictEqual(delivered.message.text, LIVE_VOICE_FINALIZE_ONLY_TEXT);
+        }
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("uses configured voiceTranscriptionModelSelection when transcribing attachments", () =>

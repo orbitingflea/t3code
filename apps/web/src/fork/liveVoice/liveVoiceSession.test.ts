@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId, type LiveVoiceChunkRole } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { claimVoiceMicrophone, type VoiceMicrophoneOwner } from "../../speech/voiceInputSession";
@@ -42,13 +42,7 @@ function createHarness(overrides?: Partial<LiveVoiceSessionDeps>) {
   let captureStops = 0;
   let vadFlushes = 0;
 
-  const sent: Array<{
-    target: LiveVoiceTarget;
-    wav: Uint8Array | null;
-    selectedText: string | undefined;
-    chunkRole?: LiveVoiceChunkRole | undefined;
-    utteranceId?: string | undefined;
-  }> = [];
+  const sent: Array<Parameters<LiveVoiceSessionDeps["dispatchVoiceTurn"]>[0]> = [];
   const drafted: Array<{ target: LiveVoiceTarget; wav: Uint8Array }> = [];
   const detectResults: Array<{ complete: boolean } | Error> = [];
 
@@ -363,6 +357,8 @@ describe("LiveVoiceSessionController", () => {
     });
     expect(h.sent[1]!.chunkRole).toBe("final");
     expect(h.sent[1]!.utteranceId).toBe(h.sent[0]!.utteranceId);
+    expect(h.sent[0]!.precedingMessageIds).toBeUndefined();
+    expect(h.sent[1]!.precedingMessageIds).toEqual([h.sent[0]!.messageId]);
     expect(h.sent[1]!.wav).toBeNull();
     expect(h.controller.getSnapshot().phase).toBe("listening");
 
