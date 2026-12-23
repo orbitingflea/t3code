@@ -24,6 +24,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../config.ts";
+import * as ThreadLaunchService from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
@@ -46,15 +47,18 @@ function makeTestLayer(options?: {
     Extract<OrchestrationV2TurnItem, { readonly type: "compaction" }>
   >;
   readonly sends?: Array<RecordedSend>;
+  readonly createdThreads?: Set<ThreadId>;
+  readonly launch?: ThreadLaunchService.ThreadLaunchService["Service"]["launch"];
 }) {
   const sends = options?.sends ?? [];
   const compactions = options?.compactions ?? [];
+  const createdThreads = options?.createdThreads ?? new Set<ThreadId>();
   const now = DateTime.makeUnsafe("2026-12-09T00:00:00.000Z");
 
   const threadManagementLayer = Layer.mock(ThreadManagementService.ThreadManagementService)({
     getThreadShell: (id) =>
       Effect.succeed(
-        id === threadId || id === otherThreadId
+        id === threadId || id === otherThreadId || createdThreads.has(id)
           ? ({
               id,
               projectId,
@@ -104,6 +108,22 @@ function makeTestLayer(options?: {
     },
   });
 
+  const threadLaunchLayer =
+    options?.launch === undefined
+      ? Layer.empty
+      : Layer.succeed(
+          ThreadLaunchService.ThreadLaunchService,
+          ThreadLaunchService.ThreadLaunchService.of({
+            launch: options.launch,
+            checkWorktreeBase: () => Effect.die("unused"),
+            childWorktreeRepositories: () => Effect.die("unused"),
+            isNonGitProject: () => Effect.die("unused"),
+            resolveClientWorkspaceStrategy: () => Effect.die("unused"),
+            retryPreparation: () => Effect.die("unused"),
+            prepareRun: () => Effect.die("unused"),
+          }),
+        );
+
   const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" });
   const serviceLayer = TreeChatService.layerWithOptions({
     isEnabled: () => options?.enabled ?? true,
@@ -111,6 +131,7 @@ function makeTestLayer(options?: {
     Layer.provide(
       Layer.mergeAll(
         threadManagementLayer,
+        threadLaunchLayer,
         ServerConfig.layerTest("/tmp/t3-tree-test", "/tmp/t3-tree-test").pipe(
           Layer.provide(NodeServices.layer),
         ),
@@ -1017,6 +1038,147 @@ it.effect(
       const finalNodes = (yield* s.getTree(threadId)).nodes;
       expect(finalNodes.find((n) => n.id === mergeToSub.node.id)?.parents).toEqual([right.node.id]);
     }).pipe(Effect.provide(makeTestLayer({ enabled: true, sends })));
+  },
+);
+
+it.effect(
+  "creates a missing thread atomically on root postUserNode and rolls back only uncommitted launch failures",
+  () => {
+    const draftThreadId = ThreadId.make("thread-tree-draft-new");
+    const postCommitThreadId = ThreadId.make("thread-tree-draft-post-commit");
+    const createdThreads = new Set<ThreadId>();
+    const launched: Array<ThreadLaunchService.ThreadLaunchInput> = [];
+    let failMode: "none" | "pre-commit" | "post-commit" = "none";
+    const createThread = {
+      projectId,
+      title: "New thread",
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-5.3-codex",
+      },
+      runtimeMode: "full-access" as const,
+      interactionMode: "default" as const,
+      branch: null,
+      worktreePath: null,
+    };
+
+    return Effect.gen(function* () {
+      const s = yield* TreeChatService.TreeChatService;
+
+      expect(
+        (yield* Effect.flip(
+          s.postUserNode({
+            threadId: draftThreadId,
+            parentIds: [TreeNodeId.make("tc-missing-parent")],
+            text: "Cannot create with parents",
+            createThread,
+            clientRequestId: "req-draft-parents",
+          }),
+        )).code,
+      ).toBe("invalid_request");
+
+      failMode = "pre-commit";
+      expect(
+        (yield* Effect.flip(
+          s.postUserNode({
+            threadId: draftThreadId,
+            parentIds: [],
+            text: "First card fails launch",
+            createThread,
+            clientRequestId: "req-draft-fail",
+          }),
+        )).code,
+      ).toBe("internal");
+      expect((yield* s.getTree(draftThreadId)).nodes).toEqual([]);
+
+      failMode = "post-commit";
+      expect(
+        (yield* Effect.flip(
+          s.postUserNode({
+            threadId: postCommitThreadId,
+            parentIds: [],
+            text: "Committed before launch verify error",
+            createThread,
+            clientRequestId: "req-draft-post-commit",
+          }),
+        )).code,
+      ).toBe("internal");
+      const preserved = (yield* s.getTree(postCommitThreadId)).nodes;
+      expect(preserved).toHaveLength(1);
+      const retried = yield* s.postUserNode({
+        threadId: postCommitThreadId,
+        parentIds: [],
+        text: "Committed before launch verify error",
+        createThread,
+        clientRequestId: "req-draft-post-commit",
+      });
+      expect(retried.node.id).toBe(preserved[0]?.id);
+
+      failMode = "none";
+      const created = yield* s.postUserNode({
+        threadId: draftThreadId,
+        parentIds: [],
+        text: "First card succeeds",
+        createThread,
+        clientRequestId: "req-draft-ok",
+      });
+      expect(launched).toHaveLength(3);
+      expect(launched[2]?.threadId).toBe(draftThreadId);
+      expect(launched[2]?.projectId).toBe(projectId);
+      expect(launched[2]?.initialMessage?.text).toContain("First card succeeds");
+      expect((yield* s.getTree(draftThreadId)).nodes.map((node) => node.id)).toEqual([
+        created.node.id,
+      ]);
+    }).pipe(
+      Effect.provide(
+        makeTestLayer({
+          enabled: true,
+          createdThreads,
+          launch: (input) => {
+            launched.push(input);
+            if (failMode === "pre-commit") {
+              return Effect.fail(
+                new ThreadLaunchService.ThreadLaunchError({
+                  operation: "create-thread",
+                  commandId: input.commandId,
+                  projectId: input.projectId,
+                  threadId: input.threadId,
+                  cause: "launch failed",
+                }),
+              );
+            }
+            if (input.threadId !== undefined) {
+              createdThreads.add(input.threadId);
+            }
+            if (failMode === "post-commit") {
+              return Effect.fail(
+                new ThreadLaunchService.ThreadLaunchError({
+                  operation: "verify-thread",
+                  commandId: input.commandId,
+                  projectId: input.projectId,
+                  threadId: input.threadId,
+                  cause: "post-commit read failed",
+                }),
+              );
+            }
+            return Effect.succeed({
+              threadId: input.threadId ?? draftThreadId,
+              branch: null,
+              worktreePath: null,
+              runId: RunId.make("run-draft-1"),
+              sequence: 1,
+              resumed: false,
+              projection: {
+                thread: { id: input.threadId ?? draftThreadId },
+                runs: [],
+                messages: [],
+                turnItems: [],
+              } as unknown as ThreadLaunchService.ThreadLaunchResult["projection"],
+            });
+          },
+        }),
+      ),
+    );
   },
 );
 
