@@ -270,11 +270,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
         const files = yield* fs.readDirectory(sessionsDir);
         assert.strictEqual(files.length, 4);
 
-        for (const [agent, sessionId, threadId, scheduledFresh] of [
-          ["claude", "claude-sid-1", topThreadId, true],
-          ["claude", "claude-sid-2", topThreadId, false],
-          ["codex", "codex-sid-1", delegatedThreadId, false],
-          ["agy", "agy-sid-1", topThreadId, true],
+        for (const [agent, sessionId, threadId, scheduledFresh, runId] of [
+          ["claude", "claude-sid-1", topThreadId, true, scheduledRunId],
+          ["claude", "claude-sid-2", topThreadId, false, undefined],
+          ["codex", "codex-sid-1", delegatedThreadId, false, undefined],
+          ["agy", "agy-sid-1", topThreadId, true, fallbackSchedRunId],
         ] as const) {
           const hash = Hex.encode(
             yield* digest.digest(Digest.sha256, new TextEncoder().encode(sessionId)),
@@ -287,6 +287,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
             sessionId,
             threadId,
             scheduledFresh,
+            ...(runId === undefined ? {} : { runId }),
           });
         }
       }),
@@ -668,10 +669,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
           );
         }).pipe(Effect.provide(makeRegistryTestLayer(baseDir)));
 
-        for (const [sessionId, scheduledFresh] of [
-          ["sid-routine", false],
-          ["sid-direct", true],
-          ["sid-fallback", true],
+        for (const [sessionId, scheduledFresh, runId] of [
+          ["sid-routine", false, undefined],
+          ["sid-direct", true, RunId.make("run-24")],
+          ["sid-fallback", true, RunId.make("run-25")],
         ] as const) {
           const hash = Hex.encode(
             yield* digest.digest(Digest.sha256, new TextEncoder().encode(sessionId)),
@@ -686,6 +687,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
             sessionId,
             threadId,
             scheduledFresh,
+            ...(runId === undefined ? {} : { runId }),
           });
         }
       }),

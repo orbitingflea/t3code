@@ -802,6 +802,7 @@ export type ProjectionRecords<K extends ProjectionRecordField> = Pick<
 export interface ProjectionTimelinePageOptions {
   readonly afterPosition?: number;
   readonly beforePosition?: number;
+  readonly runId?: RunId;
   readonly itemId?: TurnItemId;
   readonly attachmentId?: string;
   readonly view?: "messages" | "trace" | "activity";
@@ -12250,19 +12251,37 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       options: ProjectionTimelinePageOptions,
     ) {
       const threadId = local.records.thread.id;
-      // The shell's per-thread count excludes items written before their run. The timeline shows them.
-      const [total] = yield* sql<{ count: number }>`
-        SELECT COALESCE(SUM(item_count), 0) AS count
-        FROM orchestration_v2_projection_turn_item_ordinal_buckets
-        WHERE thread_id = ${threadId} AND level = 1`;
-      const totalItems = (total?.count ?? 0) - local.hidden.length;
+      const hiddenIds = local.hidden.map((row) => row.turn_item_id);
+      const visible =
+        hiddenIds.length === 0
+          ? sql``
+          : sql`AND turn_item_id NOT IN (SELECT value FROM json_each(${encodeIdList(hiddenIds)}))`;
+      const runFilter = options.runId === undefined ? sql`` : sql`AND run_id = ${options.runId}`;
+      const allItems = sql`FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ${threadId} ${runFilter} ${visible}`;
+      const totalItems =
+        options.runId === undefined
+          ? ((yield* sql<{ count: number }>`
+                SELECT COALESCE(SUM(item_count), 0) AS count
+                FROM orchestration_v2_projection_turn_item_ordinal_buckets
+                WHERE thread_id = ${threadId} AND level = 1`)[0]?.count ?? 0) - local.hidden.length
+          : ((yield* sql<{ count: number }>`SELECT COUNT(*) AS count ${allItems}`)[0]?.count ?? 0);
       const empty = { page: [], totalItems, hasMore: false, hasEarlier: false };
       if (totalItems === 0) return empty;
       const after = options.afterPosition ?? -1;
       if (options.itemId !== undefined) {
-        const [item] = yield* local.read(sql`AND item.turn_item_id = ${options.itemId}`);
+        const itemRunFilter =
+          options.runId === undefined ? sql`` : sql`AND item.run_id = ${options.runId}`;
+        const [item] = yield* local.read(
+          sql`AND item.turn_item_id = ${options.itemId} ${itemRunFilter}`,
+        );
         if (item === undefined || !local.isVisible(item)) return empty;
-        const position = yield* local.visibleBefore(item.ordinal, item.id);
+        const position =
+          options.runId === undefined
+            ? yield* local.visibleBefore(item.ordinal, item.id)
+            : ((yield* sql<{ count: number }>`
+                SELECT COUNT(*) AS count ${allItems}
+                  AND (ordinal, turn_item_id) < (${item.ordinal}, ${item.id})`)[0]?.count ?? 0);
         // As in the full index, bounds affect the flags but never exclude the requested item.
         return {
           page: options.limit === 0 ? [] : [{ ...localTimelineRow(item), position }],
@@ -12274,19 +12293,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           hasEarlier: options.limit === 0 && position <= after,
         };
       }
-      const hiddenIds = local.hidden.map((row) => row.turn_item_id);
-      const visible =
-        hiddenIds.length === 0
-          ? sql``
-          : sql`AND turn_item_id NOT IN (SELECT value FROM json_each(${encodeIdList(hiddenIds)}))`;
-      const allItems = sql`FROM orchestration_v2_projection_turn_items
-        WHERE thread_id = ${threadId} ${visible}`;
       const activity = options.view === "activity";
       const matches = activity
         ? allItems
-        : sql`FROM orchestration_v2_projection_turn_items
-            INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
-            WHERE thread_id = ${threadId} ${visible}
+        : options.runId === undefined
+          ? sql`FROM orchestration_v2_projection_turn_items
+              INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
+              WHERE thread_id = ${threadId} ${visible}
+                AND type NOT IN ${CONVERSATION_INDEX_EXCLUDED_TYPES}
+                AND type IN ('user_message', 'assistant_message', 'proposed_plan')`
+          : sql`${allItems}
               AND type NOT IN ${CONVERSATION_INDEX_EXCLUDED_TYPES}
               AND type IN ('user_message', 'assistant_message', 'proposed_plan')`;
 
@@ -12409,7 +12425,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                         (row) => `${row.thread_id}:${row.turn_item_id}`,
                       ),
                     );
-              const inView = index.visible
+              const scopedVisible =
+                options.runId === undefined
+                  ? index.visible
+                  : index.visible.filter((row) => row.item.runId === options.runId);
+              const inView = scopedVisible
                 .map((row, position) => ({ ...row, position }))
                 .filter((row) =>
                   options.itemId === undefined
@@ -12436,7 +12456,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               const pageStart = page[0]?.position ?? (options.afterPosition ?? -1) + 1;
               return {
                 page,
-                totalItems: index.visible.length,
+                totalItems: scopedVisible.length,
                 hasMore:
                   options.beforePosition === undefined
                     ? matching.length > page.length

@@ -136,8 +136,10 @@ it.layer(harnessLayer)("session view HTTP route", (it) => {
   it.effect("enforces auth, scope, DPoP challenge, no-store, validation, and local reads", () =>
     Effect.gen(function* () {
       let observedMaxResultBytes: number | undefined;
+      let observedRunId: string | undefined;
       readThreadImpl = (_scope, input, options) => {
         observedMaxResultBytes = options?.maxResultBytes;
+        observedRunId = input.runId;
         return Effect.succeed(
           makeReadResult(
             [makeItem(0, "hello"), makeItem(1, "world")].filter(
@@ -169,6 +171,8 @@ it.layer(harnessLayer)("session view HTTP route", (it) => {
         `threadId=${threadId}&afterPosition=-1&limit=101`,
         `threadId=${threadId}&messages=101`,
         `threadId=${threadId}&itemId=item-0&afterPosition=-1&limit=1`,
+        `threadId=${threadId}&itemId=item-0&runId=run-1`,
+        `threadId=${threadId}&runId=%20%20`,
         `threadId=${threadId}&afterPosition=-1&limit=1&messages=5`,
         `threadId=${threadId}&afterPosition=-2&limit=1`,
       ]) {
@@ -181,7 +185,7 @@ it.layer(harnessLayer)("session view HTTP route", (it) => {
       }
 
       const ok = yield* getView(
-        `threadId=${threadId}&view=trace&afterPosition=-1&limit=2`,
+        `threadId=${threadId}&view=trace&runId=run-42&afterPosition=-1&limit=2`,
         readerAuth,
       );
       assert.strictEqual(ok.status, 200);
@@ -193,6 +197,7 @@ it.layer(harnessLayer)("session view HTTP route", (it) => {
         [0, 1],
       );
       assert.strictEqual(observedMaxResultBytes, Number.POSITIVE_INFINITY);
+      assert.strictEqual(observedRunId, "run-42");
     }),
   );
 

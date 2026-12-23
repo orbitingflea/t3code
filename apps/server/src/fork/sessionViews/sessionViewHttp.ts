@@ -3,6 +3,7 @@ import {
   EnvironmentId,
   managedCapabilityDenial,
   OrchestratorMcpFailure,
+  RunId,
   SessionViewMode,
   ThreadId,
   TurnItemId,
@@ -69,14 +70,18 @@ const parseSessionViewQuery = Effect.fnUntraced(function* (params: URLSearchPara
   const limit = yield* parseIntParam(params, "limit", 1, SESSION_VIEW_MAX_LIMIT);
   const messagesLimit = yield* parseIntParam(params, "messages", 0, SESSION_VIEW_MAX_LIMIT);
   const itemId = yield* parseNonEmptyParam(params, "itemId");
+  const runId = yield* parseNonEmptyParam(params, "runId");
   const environmentId = yield* parseNonEmptyParam(params, "environmentId");
 
   if (
     itemId !== undefined &&
-    (afterPosition !== undefined || limit !== undefined || messagesLimit !== undefined)
+    (afterPosition !== undefined ||
+      limit !== undefined ||
+      messagesLimit !== undefined ||
+      runId !== undefined)
   ) {
     return yield* invalidRequest(
-      "itemId cannot be combined with afterPosition, limit, or messages.",
+      "itemId cannot be combined with afterPosition, limit, messages, or runId.",
     );
   }
   if ((afterPosition !== undefined) !== (limit !== undefined)) {
@@ -88,6 +93,7 @@ const parseSessionViewQuery = Effect.fnUntraced(function* (params: URLSearchPara
 
   return {
     threadId: ThreadId.make(rawThreadId),
+    runId: runId === undefined ? undefined : RunId.make(runId),
     view: rawView ?? undefined,
     afterPosition,
     limit,

@@ -1370,11 +1370,17 @@ const threadShowCommand = Command.make("show", {
       if (itemId === "") {
         return yield* new ThreadUsageError({ detail: "--item-id must be non-empty." });
       }
+      const rawRunId = Option.getOrUndefined(flags.runId);
+      const runId = rawRunId === undefined ? undefined : rawRunId.trim();
+      if (runId === "") {
+        return yield* new ThreadUsageError({ detail: "--run-id must be non-empty." });
+      }
       const flagError = threadShowForkFlagError({
         all: flags.all,
         afterPosition: flags.afterPosition,
         limit: flags.limit,
         itemId,
+        runId,
       });
       if (flagError !== null) {
         return yield* new ThreadUsageError({ detail: flagError });
@@ -1388,6 +1394,7 @@ const threadShowCommand = Command.make("show", {
             const rawEnvironment = Option.getOrUndefined(flags.environment)?.trim();
             const output = yield* readSessionView(readThread, {
               threadId,
+              runId: runId === undefined ? undefined : RunId.make(runId),
               view: Option.getOrUndefined(flags.view),
               all: flags.all,
               afterPosition: Option.getOrUndefined(flags.afterPosition),

@@ -30,6 +30,10 @@ export const threadShowForkFlags = {
     Flag.withDescription("Read a single timeline item by itemId."),
     Flag.optional,
   ),
+  runId: Flag.String("run-id").pipe(
+    Flag.withDescription("Read only timeline items belonging to this runId."),
+    Flag.optional,
+  ),
   environment: Flag.String("environment").pipe(
     Flag.withDescription("Linked environment id to read the thread from."),
     Flag.optional,
@@ -41,9 +45,13 @@ export function threadShowForkFlagError(flags: {
   readonly afterPosition: Option.Option<number>;
   readonly limit: Option.Option<number>;
   readonly itemId: string | undefined;
+  readonly runId: string | undefined;
 }): string | null {
-  if (flags.itemId !== undefined && (flags.all || Option.isSome(flags.afterPosition))) {
-    return "--item-id cannot be combined with --all or --after-position.";
+  if (
+    flags.itemId !== undefined &&
+    (flags.all || Option.isSome(flags.afterPosition) || flags.runId !== undefined)
+  ) {
+    return "--item-id cannot be combined with --all, --after-position, or --run-id.";
   }
   if (Option.isSome(flags.limit)) {
     if (flags.all || flags.itemId !== undefined) {
@@ -61,6 +69,7 @@ export function usesSessionViewMode(flags: {
   readonly all: boolean;
   readonly afterPosition: Option.Option<number>;
   readonly itemId: Option.Option<string>;
+  readonly runId: Option.Option<string>;
   readonly environment: Option.Option<string>;
 }): boolean {
   return (
@@ -68,6 +77,7 @@ export function usesSessionViewMode(flags: {
     flags.all ||
     Option.isSome(flags.afterPosition) ||
     Option.isSome(flags.itemId) ||
+    Option.isSome(flags.runId) ||
     Option.isSome(flags.environment)
   );
 }

@@ -551,6 +551,7 @@ export const OrchestratorMcpThreadReadInput = Schema.Struct({
   threadId: ThreadId.annotate({
     description: "Thread id (last segment of `t3-thread://v2/<envId>/<threadId>`).",
   }),
+  runId: Schema.optional(RunId),
   itemId: Schema.optional(TurnItemId),
   textOffset: Schema.optional(NonNegativeInt),
   view: Schema.optional(SessionViewMode),

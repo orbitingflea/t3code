@@ -368,13 +368,14 @@ it.effect("reads latest run error across forward-only peers omitting earlierPosi
   }),
 );
 
-it("validates --limit flag combinations cleanly", () => {
+it("validates --limit and --run-id flag combinations cleanly", () => {
   assert.strictEqual(
     threadShowForkFlagError({
       all: false,
       afterPosition: Option.none(),
       limit: Option.some(50),
       itemId: undefined,
+      runId: undefined,
     }),
     "--limit requires --after-position.",
   );
@@ -384,6 +385,7 @@ it("validates --limit flag combinations cleanly", () => {
       afterPosition: Option.some(-1),
       limit: Option.some(50),
       itemId: undefined,
+      runId: undefined,
     }),
     "--limit cannot be combined with --all or --item-id.",
   );
@@ -393,8 +395,19 @@ it("validates --limit flag combinations cleanly", () => {
       afterPosition: Option.none(),
       limit: Option.some(50),
       itemId: "item-1",
+      runId: undefined,
     }),
     "--limit cannot be combined with --all or --item-id.",
+  );
+  assert.strictEqual(
+    threadShowForkFlagError({
+      all: false,
+      afterPosition: Option.none(),
+      limit: Option.none(),
+      itemId: "item-1",
+      runId: "run-1",
+    }),
+    "--item-id cannot be combined with --all, --after-position, or --run-id.",
   );
   assert.strictEqual(
     threadShowForkFlagError({
@@ -402,6 +415,7 @@ it("validates --limit flag combinations cleanly", () => {
       afterPosition: Option.some(-1),
       limit: Option.some(50),
       itemId: undefined,
+      runId: "run-1",
     }),
     null,
   );
