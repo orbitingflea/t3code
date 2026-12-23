@@ -267,7 +267,12 @@ export class VoiceInputSession {
       ).then((result) => result.text);
     };
     const recorder = {
-      ...platform.recorder,
+      get uri() {
+        return platform.recorder.uri;
+      },
+      prepareToRecordAsync: (signal?: AbortSignal) =>
+        platform.recorder.prepareToRecordAsync(signal),
+      record: () => platform.recorder.record(),
       stop: () =>
         platform.recorder.stop().finally(() => {
           this.releaseMicrophone?.();

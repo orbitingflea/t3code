@@ -10,11 +10,15 @@ import * as Option from "effect/Option";
 import { AudioLinesIcon } from "lucide-react";
 import { useSyncExternalStore, type PointerEvent } from "react";
 
+import { resolveCompatibleRuntimeMode } from "../../components/chat/runtimeModeConfig";
 import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { useComposerDraftStore, type ComposerThreadTarget } from "../../composerDraftStore";
+import { draftModelSelectionApplies, threadHasStarted } from "../../lib/chatThreadActions";
 import { draftSendGroup } from "../../lib/draftThreadGroup";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { readThreadShell } from "../../state/entities";
+import { readEnvironmentProviders } from "../../state/environments";
 import { environmentThreadDetails } from "../../state/threads";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import {
@@ -87,20 +91,36 @@ export function LiveVoiceToggleButton(props: LiveVoiceToggleButtonProps) {
       const store = useComposerDraftStore.getState();
       const composerDraft = store.getComposerDraft(draftTarget);
       const draftSession = store.getDraftThread(draftTarget);
+      const threadRef = scopeThreadRef(environmentId, threadId);
       const details = appAtomRegistry.get(
         environmentThreadDetails.stateAtom({ environmentId, threadId }),
       );
       const serverThread = Option.getOrUndefined(details.data)?.thread;
-      const draftModelSelection = composerDraft?.activeProvider
-        ? (composerDraft.modelSelectionByProvider[composerDraft.activeProvider] ?? null)
-        : null;
+      if (
+        !serverThread &&
+        !threadCreated &&
+        draftSession &&
+        draftSession.environmentId !== environmentId
+      ) {
+        return null;
+      }
+
+      const threadStarted = threadHasStarted(readThreadShell(threadRef));
+      const draftModelSelection =
+        draftModelSelectionApplies(composerDraft, threadStarted) && composerDraft?.activeProvider
+          ? (composerDraft.modelSelectionByProvider[composerDraft.activeProvider] ?? null)
+          : null;
       const modelSelection =
         draftModelSelection ?? serverThread?.modelSelection ?? initialSelection;
-      const runtimeMode =
+      const rawRuntimeMode =
         composerDraft?.runtimeMode ??
         serverThread?.runtimeMode ??
         draftSession?.runtimeMode ??
         initialRuntimeMode;
+      const supportedRuntimeModes = readEnvironmentProviders(environmentId)?.find(
+        (provider) => provider.instanceId === modelSelection.instanceId,
+      )?.supportedRuntimeModes;
+      const runtimeMode = resolveCompatibleRuntimeMode(rawRuntimeMode, supportedRuntimeModes).mode;
       const interactionMode =
         composerDraft?.interactionMode ??
         serverThread?.interactionMode ??

@@ -23,6 +23,7 @@ import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "../../lib/utils";
 import { useVoiceOwnerPresented } from "../../speech/voiceInputSession";
 import { textDirection } from "../../textDirection";
+import { resolveLiveVoicePresentationOwnerKey } from "./liveVoiceDelivery";
 import {
   liveVoiceSession,
   matchesLiveVoiceTarget,
@@ -83,13 +84,13 @@ function useLiveVoiceEscapeListener(
 }
 
 function useLiveVoiceTargetPresented(target: LiveVoiceTarget | null): boolean {
-  const draftStillMatchesEnv = useComposerDraftStore((store) => {
-    if (!target) return false;
-    if (typeof target.draftTarget !== "string") return true;
-    const draft = store.getDraftThread(target.draftTarget);
-    return draft !== null && draft.environmentId === target.environmentId;
+  const presentationOwnerKey = useComposerDraftStore((store) => {
+    if (!target) return null;
+    const draft =
+      typeof target.draftTarget === "string" ? store.getDraftThread(target.draftTarget) : null;
+    return resolveLiveVoicePresentationOwnerKey(target, draft);
   });
-  return useVoiceOwnerPresented(target && draftStillMatchesEnv ? target.ownerKey : null);
+  return useVoiceOwnerPresented(presentationOwnerKey);
 }
 
 export function DockedLiveVoiceBar(props: {

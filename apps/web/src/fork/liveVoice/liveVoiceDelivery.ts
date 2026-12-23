@@ -1,3 +1,4 @@
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { insertInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   detectEnvironmentVoiceTurnEndpoint,
@@ -52,28 +53,38 @@ export function errorText(error: unknown, fallback: string): string {
 }
 
 function isEditableSelectionNode(node: Node | null): boolean {
-  const element = node instanceof Element ? node : (node?.parentElement ?? null);
+  const element = node && node.nodeType === 1 ? (node as Element) : (node?.parentElement ?? null);
   if (!element) return false;
   if (element.closest("textarea, input") !== null) return true;
-  if (element instanceof HTMLElement && element.isContentEditable) return true;
+  if ((element as HTMLElement).isContentEditable === true) return true;
   const editable = element.closest("[contenteditable]");
   if (!editable) return false;
   const value = editable.getAttribute("contenteditable")?.toLowerCase();
   return value === "" || value === "true" || value === "plaintext-only";
 }
 
-function isDraftOwnerOnTargetEnvironment(target: LiveVoiceTarget): boolean {
-  if (typeof target.draftTarget !== "string") return true;
-  const draft = useComposerDraftStore.getState().getDraftThread(target.draftTarget);
-  return draft !== null && draft.environmentId === target.environmentId;
+export function resolveLiveVoicePresentationOwnerKey(
+  target: LiveVoiceTarget,
+  draft: { readonly environmentId: EnvironmentId } | null,
+): string | null {
+  if (typeof target.draftTarget !== "string") return target.ownerKey;
+  if (draft !== null) {
+    return draft.environmentId === target.environmentId ? target.ownerKey : null;
+  }
+  return scopedThreadKey(scopeThreadRef(target.environmentId, target.threadId));
 }
 
 function resolvePresentedWindow(ownerOrTarget: string | LiveVoiceTarget): Window | null {
-  const ownerKey = typeof ownerOrTarget === "string" ? ownerOrTarget : ownerOrTarget.ownerKey;
-  if (typeof ownerOrTarget !== "string" && !isDraftOwnerOnTargetEnvironment(ownerOrTarget)) {
-    return null;
-  }
-  if (!isVoiceOwnerPresented(ownerKey)) return null;
+  const ownerKey =
+    typeof ownerOrTarget === "string"
+      ? ownerOrTarget
+      : resolveLiveVoicePresentationOwnerKey(
+          ownerOrTarget,
+          typeof ownerOrTarget.draftTarget === "string"
+            ? useComposerDraftStore.getState().getDraftThread(ownerOrTarget.draftTarget)
+            : null,
+        );
+  if (!ownerKey || !isVoiceOwnerPresented(ownerKey)) return null;
   return getPresentedVoiceOwnerWindow(ownerKey) ?? (typeof window === "undefined" ? null : window);
 }
 
