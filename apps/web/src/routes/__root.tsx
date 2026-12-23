@@ -44,6 +44,7 @@ import { DesktopHostRequestNotice } from "../components/cloud/HostRequests";
 import { ConnectDeviceApprovalCoordinator } from "../components/ConnectDeviceApprovalCoordinator";
 import { ChatGptWelcomeCoordinator } from "../components/settings/ChatGptWelcomeCoordinator";
 import { ThemeEditorHost } from "../components/settings/ThemeEditorHost";
+import { GlobalLiveVoiceBar } from "../fork/liveVoice/LiveVoiceCallBar";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { Button } from "../components/ui/button";
 import { StandalonePage, StandalonePageHeader } from "../components/ui/standalone-page";
@@ -248,6 +249,7 @@ function RootRouteBranch() {
       ) : null}
       {isWelcome ? (
         <>
+          <GlobalLiveVoiceBar />
           {appHosts}
           {appShell}
         </>

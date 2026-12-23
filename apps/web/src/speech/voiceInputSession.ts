@@ -27,6 +27,7 @@ import * as Schema from "effect/Schema";
 import { useEffect, useSyncExternalStore } from "react";
 
 import { toastManager } from "../components/ui/toast";
+import { randomUUID } from "../lib/utils";
 import { chooseRecordingMicrophone } from "./browserMicrophones";
 import {
   createAppleSpeechVoiceInputPlatform,
@@ -675,27 +676,91 @@ export interface VoiceMicrophoneOwner {
   readonly stop: () => Promise<void> | void;
 }
 
+const VOICE_MICROPHONE_CHANNEL_NAME = "t3-voice-microphone";
+
 let activeVoiceMicrophoneClaim: {
   readonly id: number;
   readonly owner: VoiceMicrophoneOwner;
 } | null = null;
 let pendingMicrophoneRelease: Promise<void> | null = null;
 let voiceMicrophoneClaimSerial = 0;
+let voiceMicrophoneTabId: string | null = null;
+let voiceMicrophoneChannel: BroadcastChannel | null = null;
+
+function getVoiceMicrophoneTabId(): string {
+  if (voiceMicrophoneTabId === null) {
+    voiceMicrophoneTabId = randomUUID();
+  }
+  return voiceMicrophoneTabId;
+}
+
+function closeVoiceMicrophoneChannel(): void {
+  if (voiceMicrophoneChannel === null) return;
+  try {
+    voiceMicrophoneChannel.close();
+  } catch {
+    // Ignore channel teardown errors.
+  }
+  voiceMicrophoneChannel = null;
+}
+
+function ensureVoiceMicrophoneChannel(): BroadcastChannel | null {
+  if (typeof BroadcastChannel === "undefined") return null;
+  if (voiceMicrophoneChannel !== null) return voiceMicrophoneChannel;
+  try {
+    const channel = new BroadcastChannel(VOICE_MICROPHONE_CHANNEL_NAME);
+    channel.addEventListener("message", (event: MessageEvent) => {
+      const data = event.data as { type?: unknown; tabId?: unknown } | null;
+      if (!data || data.type !== "claim" || data.tabId === getVoiceMicrophoneTabId()) return;
+      voiceMicrophoneClaimSerial += 1;
+      const current = activeVoiceMicrophoneClaim;
+      activeVoiceMicrophoneClaim = null;
+      closeVoiceMicrophoneChannel();
+      if (!current) return;
+      const wait = (pendingMicrophoneRelease ?? Promise.resolve()).then(async () => {
+        await Promise.resolve(current.owner.stop()).catch(() => undefined);
+      });
+      pendingMicrophoneRelease = wait;
+      void wait.finally(() => {
+        if (pendingMicrophoneRelease === wait) pendingMicrophoneRelease = null;
+      });
+    });
+    voiceMicrophoneChannel = channel;
+    return channel;
+  } catch {
+    return null;
+  }
+}
+
+function broadcastVoiceMicrophoneClaim(): void {
+  const channel = ensureVoiceMicrophoneChannel();
+  if (!channel) return;
+  try {
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel is scoped to the origin
+    channel.postMessage({ type: "claim", tabId: getVoiceMicrophoneTabId() });
+  } catch {
+    // Ignore cross-tab broadcast errors when channel delivery is unavailable.
+  }
+}
 
 /**
- * Claims exclusive microphone access across voice modes, stopping any previous owner first.
- * Runs synchronously when no other owner or pending release exists.
+ * Claims exclusive microphone access across voice modes and browser tabs, stopping any previous
+ * owner first. Runs synchronously when no other local owner or pending release exists.
  */
 export function claimVoiceMicrophone(
   owner: VoiceMicrophoneOwner,
 ): (() => void) | Promise<(() => void) | null> {
   const claimId = ++voiceMicrophoneClaimSerial;
+  broadcastVoiceMicrophoneClaim();
   const previous = activeVoiceMicrophoneClaim?.owner ?? null;
+  const releaseClaim = () => {
+    if (activeVoiceMicrophoneClaim?.id !== claimId) return;
+    activeVoiceMicrophoneClaim = null;
+    closeVoiceMicrophoneChannel();
+  };
   if (pendingMicrophoneRelease === null && (previous === null || previous === owner)) {
     activeVoiceMicrophoneClaim = { id: claimId, owner };
-    return () => {
-      if (activeVoiceMicrophoneClaim?.id === claimId) activeVoiceMicrophoneClaim = null;
-    };
+    return releaseClaim;
   }
   activeVoiceMicrophoneClaim = null;
   const wait = (pendingMicrophoneRelease ?? Promise.resolve()).then(async () => {
@@ -707,10 +772,9 @@ export function claimVoiceMicrophone(
   return wait.then(() => {
     if (pendingMicrophoneRelease === wait) pendingMicrophoneRelease = null;
     if (claimId !== voiceMicrophoneClaimSerial) return null;
+    ensureVoiceMicrophoneChannel();
     activeVoiceMicrophoneClaim = { id: claimId, owner };
-    return () => {
-      if (activeVoiceMicrophoneClaim?.id === claimId) activeVoiceMicrophoneClaim = null;
-    };
+    return releaseClaim;
   });
 }
 
