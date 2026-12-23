@@ -16309,11 +16309,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       event.type === "turn-item.updated" ? [event.payload] : [],
     );
     if (
-      pendingItems.some((item) => item.runId === run.id && item.type === "run_interrupt_request") ||
-      (yield* stopReachedRun(command, thread.id, run.id))
+      pendingItems.some((item) => item.runId === run.id && item.type === "run_interrupt_request")
     ) {
       return;
     }
+    const stop = yield* interruptRequest(thread.id, run.id).pipe(mapDispatchError(command));
+    if (stop !== null && stop.queueContinues !== true) return;
     yield* emit(
       events,
       command,
