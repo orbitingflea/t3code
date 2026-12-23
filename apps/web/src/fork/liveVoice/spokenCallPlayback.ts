@@ -1,5 +1,6 @@
 import type { SpeechPlayback } from "@t3tools/client-runtime/read-aloud";
-import type { ReadAloudSettings } from "@t3tools/contracts";
+import { SPEECH_SYNTHESIS_MAX_TEXT, type ReadAloudSettings } from "@t3tools/contracts";
+import { splitReadAloudText } from "@t3tools/shared/read-aloud";
 
 import { prepareWebReadAloudPlayback } from "../../speech/readAloud";
 
@@ -30,6 +31,7 @@ interface QueuedSentence {
 
 interface PrefetchedPlayback {
   readonly sentenceId: number;
+  readonly settingsKey: string;
   readonly usesSystemVoice: boolean;
   readonly abort: AbortController;
   readonly promise: Promise<SpeechPlayback>;
@@ -41,6 +43,17 @@ const IDLE_PLAYBACK_SNAPSHOT: SpokenCallPlaybackSnapshot = {
   queuedCount: 0,
   error: null,
 };
+
+function settingsCacheKey(settings: ReadAloudSettings): string {
+  return JSON.stringify([
+    settings.provider,
+    settings.environmentId,
+    settings.model,
+    settings.voice,
+    settings.speed,
+    settings.language,
+  ]);
+}
 
 export function createBrowserSpokenCallPlaybackDeps(input: {
   readonly getSettings: () => ReadAloudSettings;
@@ -81,12 +94,16 @@ export class SpokenCallPlaybackController {
 
   enqueue(sentences: ReadonlyArray<string>): void {
     if (this.disposed || sentences.length === 0) return;
+    const settings = this.deps.getSettings();
+    const maxChunkLength = settings.provider === "system" ? undefined : SPEECH_SYNTHESIS_MAX_TEXT;
     let added = false;
     for (const raw of sentences) {
-      const text = raw.trim();
-      if (!text) continue;
-      this.queue.push({ id: this.nextSentenceId++, text });
-      added = true;
+      const trimmed = raw.trim();
+      if (!trimmed) continue;
+      for (const chunk of splitReadAloudText(trimmed, maxChunkLength)) {
+        this.queue.push({ id: this.nextSentenceId++, text: chunk });
+        added = true;
+      }
     }
     if (!added) return;
     this.publish({ ...this.snapshot, queuedCount: this.queue.length });
@@ -140,9 +157,21 @@ export class SpokenCallPlaybackController {
     if (settings.provider === "off" || settings.provider === "system") return;
 
     const abort = new AbortController();
-    const promise = this.deps.preparePlayback(next.text, settings, abort.signal);
+    const promise = this.deps
+      .preparePlayback(next.text, settings, abort.signal)
+      .then((playback) => {
+        // Attach early so an eager media load failure cannot raise an unhandled rejection before play().
+        void playback.finished.catch(() => undefined);
+        return playback;
+      });
     void promise.catch(() => undefined);
-    this.prefetched = { sentenceId: next.id, usesSystemVoice: false, abort, promise };
+    this.prefetched = {
+      sentenceId: next.id,
+      settingsKey: settingsCacheKey(settings),
+      usesSystemVoice: false,
+      abort,
+      promise,
+    };
   }
 
   private async drain(): Promise<void> {
@@ -154,6 +183,7 @@ export class SpokenCallPlaybackController {
       while (!this.disposed && runEpoch === this.epoch && this.queue.length > 0) {
         const current = this.queue.shift()!;
         const settings = this.deps.getSettings();
+        const currentKey = settingsCacheKey(settings);
         let usesSystemVoice = settings.provider === "system";
 
         this.publish({
@@ -165,7 +195,11 @@ export class SpokenCallPlaybackController {
 
         let playback: SpeechPlayback;
         try {
-          if (this.prefetched && this.prefetched.sentenceId === current.id) {
+          if (
+            this.prefetched &&
+            this.prefetched.sentenceId === current.id &&
+            this.prefetched.settingsKey === currentKey
+          ) {
             const prefetched = this.prefetched;
             this.prefetched = null;
             usesSystemVoice = prefetched.usesSystemVoice;
@@ -236,7 +270,10 @@ export class SpokenCallPlaybackController {
       }
     } finally {
       this.drainRunning = false;
-      if (!this.disposed && runEpoch === this.epoch && this.queue.length === 0) {
+      if (!this.disposed && this.queue.length > 0) {
+        // Sentences enqueued after an interrupt while the prior drain was settling must resume now.
+        void this.drain();
+      } else if (!this.disposed && runEpoch === this.epoch && this.queue.length === 0) {
         this.publish({
           status: "idle",
           usesSystemVoice: false,

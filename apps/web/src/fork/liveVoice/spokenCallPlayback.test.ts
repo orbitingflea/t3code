@@ -102,7 +102,7 @@ describe("SpokenCallPlaybackController", () => {
     playback.dispose();
   });
 
-  it("interrupts active playback, aborts prefetch, and discards queued sentences immediately", async () => {
+  it("interrupts active playback and resumes immediately when a new sentence arrives before prior drain settles", async () => {
     const settings: ReadAloudSettings = {
       ...DEFAULT_READ_ALOUD_SETTINGS,
       provider: "openai-realtime",
@@ -114,6 +114,7 @@ describe("SpokenCallPlaybackController", () => {
     const requests: Array<{
       readonly text: string;
       readonly signal: AbortSignal;
+      readonly finish: () => void;
       stopped: boolean;
     }> = [];
 
@@ -121,7 +122,7 @@ describe("SpokenCallPlaybackController", () => {
       getSettings: () => settings,
       preparePlayback: async (text, _settings, signal): Promise<SpeechPlayback> => {
         const finished = Promise.withResolvers<void>();
-        const entry = { text, signal, stopped: false };
+        const entry = { text, signal, finish: finished.resolve, stopped: false };
         requests.push(entry);
         return {
           play: async () => {},
@@ -140,13 +141,22 @@ describe("SpokenCallPlaybackController", () => {
       expect(requests).toHaveLength(2);
     });
 
+    // Interrupt and immediately enqueue a fresh sentence before microtasks settle.
     playback.interrupt();
-    expect(playback.getSnapshot().status).toBe("idle");
-    expect(playback.getSnapshot().queuedCount).toBe(0);
     expect(requests[0]!.stopped).toBe(true);
     expect(requests[1]!.signal.aborted).toBe(true);
-    expect(requests).toHaveLength(2);
 
+    playback.enqueue(["Fresh turn."]);
+    await vi.waitFor(() => {
+      expect(requests).toHaveLength(3);
+      expect(playback.getSnapshot().status).toBe("speaking");
+    });
+    expect(requests[2]!.text).toBe("Fresh turn.");
+
+    requests[2]!.finish();
+    await vi.waitFor(() => {
+      expect(playback.getSnapshot().status).toBe("idle");
+    });
     playback.dispose();
   });
 });

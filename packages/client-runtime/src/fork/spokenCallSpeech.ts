@@ -1,7 +1,5 @@
 import {
   DEFAULT_READ_ALOUD_SPEED,
-  GOOGLE_CHIRP_TTS_MODEL_ID,
-  OPENAI_REALTIME_TTS_DEFAULT_MODEL,
   type EnvironmentId,
   type ReadAloudSettings,
 } from "@t3tools/contracts";
@@ -38,6 +36,26 @@ export interface SpokenCallSentence {
 const SENTENCE_BREAK_RE = /(?:(?<!\.)\.(?!\.)|[!?؟۔।॥])["'”’)\]]*(?=\s+)|[。！？]["'”’）」』]*/gu;
 const TRAILING_COMPLETE_RE =
   /(?:\n\s*\n\s*|[。！？]["'”’）」』]*\s*|(?:(?<!\.)\.(?!\.)|[!?؟۔।॥])["'”’)\]]*\s+)$/u;
+
+/**
+ * While streaming, holds back a trailing unclosed Markdown table block (lines containing `|`)
+ * until a blank line or message completion arrives so partial table headers never emit as prose.
+ */
+function trimTrailingStreamingTable(markdown: string): string {
+  const lines = markdown.split("\n");
+  let end = lines.length;
+  while (end > 0 && lines[end - 1]!.trim() === "") end -= 1;
+  let start = end;
+  while (start > 0 && lines[start - 1]!.includes("|")) {
+    start -= 1;
+  }
+  if (start === end) return markdown;
+  // A blank line after the table means it is already closed and remark-gfm can parse it cleanly.
+  if (end < lines.length && lines.slice(end).some((line) => line.trim() === "")) {
+    return markdown;
+  }
+  return lines.slice(0, start).join("\n");
+}
 
 function splitBlockSentences(blockText: string): string[] {
   const sentences: string[] = [];
@@ -96,9 +114,27 @@ export class SpokenCallSentenceExtractor {
 
   pushItems(items: ReadonlyArray<SpokenCallAssistantItem>): ReadonlyArray<SpokenCallSentence> {
     const emitted: SpokenCallSentence[] = [];
-    for (const item of items) {
+    // Older history prepended when the user scrolls back always appears before already-seen items.
+    let highestKnownIndex = -1;
+    for (let index = items.length - 1; index >= 0; index -= 1) {
+      if (this.items.has(items[index]!.id)) {
+        highestKnownIndex = index;
+        break;
+      }
+    }
+
+    for (let index = 0; index < items.length; index += 1) {
+      const item = items[index]!;
       let state = this.items.get(item.id);
       if (!state) {
+        if (index < highestKnownIndex) {
+          this.items.set(item.id, {
+            emittedCount: Number.MAX_SAFE_INTEGER,
+            suppressed: true,
+            finished: item.completed,
+          });
+          continue;
+        }
         state = { emittedCount: 0, suppressed: false, finished: false };
         this.items.set(item.id, state);
       }
@@ -119,7 +155,8 @@ export class SpokenCallSentenceExtractor {
         continue;
       }
 
-      const speech = readAloudSpeech(item.text, true, { skipTables: true });
+      const sourceText = item.completed ? item.text : trimTrailingStreamingTable(item.text);
+      const speech = readAloudSpeech(sourceText, true, { skipTables: true });
       const sentences: string[] = [];
       for (const block of speech.blocks) {
         sentences.push(
@@ -128,12 +165,13 @@ export class SpokenCallSentenceExtractor {
       }
 
       const lastBlock = speech.blocks.at(-1);
-      const trimmedEnd = item.text.trimEnd().length;
+      const trimmedEnd = sourceText.trimEnd().length;
       const lastBlockClosed =
         item.completed ||
         !lastBlock ||
+        sourceText.length < item.text.length ||
         lastBlock.sourceEnd < trimmedEnd ||
-        TRAILING_COMPLETE_RE.test(item.text);
+        TRAILING_COMPLETE_RE.test(sourceText);
       const readyCount = lastBlockClosed ? sentences.length : Math.max(0, sentences.length - 1);
 
       for (let i = state.emittedCount; i < readyCount; i += 1) {
@@ -153,17 +191,15 @@ export class SpokenCallSentenceExtractor {
   }
 }
 
-export interface SpokenCallProviderAvailability {
-  readonly openAiRealtimeAvailable?: boolean | undefined;
-  readonly googleChirpAvailable?: boolean | undefined;
-}
-
+/**
+ * Resolves speech settings for a spoken call without silently enabling paid cloud providers.
+ * When Read Aloud is Off, falls back only to local on-device system voices.
+ */
 export function resolveSpokenCallSpeechSettings(input: {
   readonly settings: ReadAloudSettings;
   readonly boundEnvironmentId: EnvironmentId;
-  readonly availability?: SpokenCallProviderAvailability | undefined;
 }): ReadAloudSettings {
-  const { settings, boundEnvironmentId, availability } = input;
+  const { settings, boundEnvironmentId } = input;
   const speed =
     Number.isFinite(settings.speed) && settings.speed >= 0.7 && settings.speed <= 1.5
       ? settings.speed
@@ -175,28 +211,6 @@ export function resolveSpokenCallSpeechSettings(input: {
       speed,
       environmentId:
         settings.provider === "system" ? null : (settings.environmentId ?? boundEnvironmentId),
-    };
-  }
-
-  if (availability?.openAiRealtimeAvailable) {
-    return {
-      ...settings,
-      provider: "openai-realtime",
-      environmentId: boundEnvironmentId,
-      model: OPENAI_REALTIME_TTS_DEFAULT_MODEL,
-      voice: "",
-      speed,
-    };
-  }
-
-  if (availability?.googleChirpAvailable) {
-    return {
-      ...settings,
-      provider: "google-chirp",
-      environmentId: boundEnvironmentId,
-      model: GOOGLE_CHIRP_TTS_MODEL_ID,
-      voice: "",
-      speed,
     };
   }
 

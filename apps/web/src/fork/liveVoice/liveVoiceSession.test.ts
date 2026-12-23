@@ -629,6 +629,10 @@ describe("LiveVoiceSessionController", () => {
     await h.controller.start(target, { mode: "spoken" });
     expect(h.controller.getSnapshot().mode).toBe("spoken");
 
+    // Calling stopAssistantPlayback while idle must NOT suppress incoming replies.
+    expect(h.controller.stopAssistantPlayback()).toBe(false);
+    expect(suppresses).toBe(0);
+
     callbacks.sentences?.(["Hello from the assistant."]);
     expect(enqueued).toEqual(["Hello from the assistant."]);
     callbacks.playbackState?.({

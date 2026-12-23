@@ -1,16 +1,12 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { insertInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
-import {
-  resolveSpokenCallSpeechSettings,
-  type SpokenCallProviderAvailability,
-} from "@t3tools/client-runtime/fork/spoken-call-speech";
+import { resolveSpokenCallSpeechSettings } from "@t3tools/client-runtime/fork/spoken-call-speech";
 import {
   detectEnvironmentVoiceTurnEndpoint,
   fetchEnvironmentVoiceVadModel,
   prepareEnvironmentVoiceTurnEndpoint,
 } from "@t3tools/client-runtime/fork/voice-turn-endpoint";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { getCloudSpeechKeys, getSpeechSynthesisModels } from "@t3tools/client-runtime/voice-input";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import {
@@ -167,7 +163,6 @@ function isBoundThreadBusy(environmentId: EnvironmentId, threadId: ThreadId): bo
 
 export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps {
   const vadModelCache = new Map<EnvironmentId, Uint8Array>();
-  const providerAvailabilityCache = new Map<EnvironmentId, SpokenCallProviderAvailability>();
 
   const requirePrepared = (environmentId: EnvironmentId) => {
     const prepared = readPreparedConnection(environmentId);
@@ -179,7 +174,6 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps {
     resolveSpokenCallSpeechSettings({
       settings: getClientSettings().readAloud,
       boundEnvironmentId: environmentId,
-      availability: providerAvailabilityCache.get(environmentId),
     });
 
   return {
@@ -348,34 +342,6 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps {
     },
     stopManualReadAloud: () => {
       readAloudController.stop();
-    },
-    resolveSpokenCallSettings: async (environmentId, signal) => {
-      const current = getClientSettings().readAloud;
-      if (current.provider !== "off") {
-        return getEffectiveSpokenCallSettings(environmentId);
-      }
-      const prepared = readPreparedConnection(environmentId);
-      if (prepared) {
-        const [openAiCatalog, chirpCatalog, cloudKeys] = await Promise.all([
-          runEnvironmentSpeech(getSpeechSynthesisModels(prepared, "openai-realtime"), {
-            signal,
-          }).catch(() => null),
-          runEnvironmentSpeech(getSpeechSynthesisModels(prepared, "google-chirp"), {
-            signal,
-          }).catch(() => null),
-          runEnvironmentSpeech(getCloudSpeechKeys(prepared), { signal }).catch(() => null),
-        ]);
-        signal.throwIfAborted();
-        providerAvailabilityCache.set(environmentId, {
-          openAiRealtimeAvailable:
-            Boolean(openAiCatalog && !openAiCatalog.error) &&
-            (Boolean(openAiCatalog?.hostAuthAvailable) || Boolean(cloudKeys?.openai)),
-          googleChirpAvailable: Boolean(
-            chirpCatalog && !chirpCatalog.error && chirpCatalog.hostAuthAvailable,
-          ),
-        });
-      }
-      return getEffectiveSpokenCallSettings(environmentId);
     },
     createSpokenPlayback: ({ environmentId, onStateChange, onError }) =>
       new SpokenCallPlaybackController(

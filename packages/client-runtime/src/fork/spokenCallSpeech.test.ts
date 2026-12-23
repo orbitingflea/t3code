@@ -53,13 +53,17 @@ describe("spokenCallSpeech", () => {
     expect(sanitizeSpokenCallText("| A | B |\n|---|---|\n| 1 | 2 |")).toBe("");
   });
 
-  it("streams sentences incrementally in English and Chinese while holding back unclosed code fences, tables, and silent prefixes", () => {
+  it("streams sentences incrementally while holding back partial tables, unclosed code fences, and silent prefixes", () => {
     const extractor = new SpokenCallSentenceExtractor();
     extractor.seedExisting([{ id: "old-1", text: "Old message.", completed: true }]);
 
-    expect(extractor.pushItems([{ id: "old-1", text: "Old message.", completed: true }])).toEqual(
-      [],
-    );
+    // Pre-existing and prepended older paginated history must never emit.
+    expect(
+      extractor.pushItems([
+        { id: "older-history-0", text: "Ancient reply.", completed: true },
+        { id: "old-1", text: "Old message.", completed: true },
+      ]),
+    ).toEqual([]);
 
     expect(extractor.pushItems([{ id: "silent-1", text: "[SIL", completed: false }])).toEqual([]);
     expect(extractor.pushItems([{ id: "silent-1", text: "[SILENT]", completed: true }])).toEqual(
@@ -68,12 +72,14 @@ describe("spokenCallSpeech", () => {
 
     expect(
       extractor.pushItems([
+        { id: "old-1", text: "Old message.", completed: true },
         { id: "msg-1", text: "我先帮你查一下。正在打开日志", completed: false },
       ]),
     ).toEqual([{ itemId: "msg-1", text: "我先帮你查一下。" }]);
 
     expect(
       extractor.pushItems([
+        { id: "old-1", text: "Old message.", completed: true },
         {
           id: "msg-1",
           text: "我先帮你查一下。正在打开日志。\n```bash\necho hi",
@@ -82,11 +88,24 @@ describe("spokenCallSpeech", () => {
       ]),
     ).toEqual([{ itemId: "msg-1", text: "正在打开日志。" }]);
 
+    // Partial streaming table header + first separator pipe must NOT emit as prose or shift counts.
     expect(
       extractor.pushItems([
+        { id: "old-1", text: "Old message.", completed: true },
         {
           id: "msg-1",
-          text: "我先帮你查一下。正在打开日志。\n```bash\necho hi\n```\n| Col |\n| --- |\n| Val |\n\n结果大概是 1.35 倍。",
+          text: "我先帮你查一下。正在打开日志。\n```bash\necho hi\n```\n| Col A | Col B |\n|",
+          completed: false,
+        },
+      ]),
+    ).toEqual([]);
+
+    expect(
+      extractor.pushItems([
+        { id: "old-1", text: "Old message.", completed: true },
+        {
+          id: "msg-1",
+          text: "我先帮你查一下。正在打开日志。\n```bash\necho hi\n```\n| Col A | Col B |\n| --- | --- |\n| 1 | 2 |\n\n结果大概是 1.35 倍。",
           completed: false,
         },
       ]),
@@ -94,9 +113,10 @@ describe("spokenCallSpeech", () => {
 
     expect(
       extractor.pushItems([
+        { id: "old-1", text: "Old message.", completed: true },
         {
           id: "msg-1",
-          text: "我先帮你查一下。正在打开日志。\n```bash\necho hi\n```\n| Col |\n| --- |\n| Val |\n\n结果大概是 1.35 倍。还需要别的吗",
+          text: "我先帮你查一下。正在打开日志。\n```bash\necho hi\n```\n| Col A | Col B |\n| --- | --- |\n| 1 | 2 |\n\n结果大概是 1.35 倍。还需要别的吗",
           completed: true,
         },
       ]),
@@ -104,9 +124,10 @@ describe("spokenCallSpeech", () => {
 
     expect(
       extractor.pushItems([
+        { id: "old-1", text: "Old message.", completed: true },
         {
           id: "msg-1",
-          text: "我先帮你查一下。正在打开日志。\n```bash\necho hi\n```\n| Col |\n| --- |\n| Val |\n\n结果大概是 1.35 倍。还需要别的吗",
+          text: "我先帮你查一下。正在打开日志。\n```bash\necho hi\n```\n| Col A | Col B |\n| --- | --- |\n| 1 | 2 |\n\n结果大概是 1.35 倍。还需要别的吗",
           completed: true,
         },
         { id: "msg-2", text: "Found it! It is ready.", completed: true },
@@ -139,31 +160,26 @@ describe("spokenCallSpeech", () => {
     ).toEqual([{ itemId: "msg-b", text: "Got it, switching now." }]);
   });
 
-  it("resolves spoken call speech settings with provider fallback", () => {
+  it("defaults to on-device system voice when Read Aloud is Off and preserves explicit cloud providers", () => {
     const envId = EnvironmentId.make("env-1");
 
-    const openAiResolved = resolveSpokenCallSpeechSettings({
+    const offResolved = resolveSpokenCallSpeechSettings({
       settings: DEFAULT_READ_ALOUD_SETTINGS,
       boundEnvironmentId: envId,
-      availability: { openAiRealtimeAvailable: true, googleChirpAvailable: true },
     });
-    expect(openAiResolved.provider).toBe("openai-realtime");
-    expect(openAiResolved.model).toBe("gpt-realtime-2.1-mini");
-    expect(openAiResolved.speed).toBe(1.35);
-    expect(openAiResolved.environmentId).toBe(envId);
+    expect(offResolved.provider).toBe("system");
+    expect(offResolved.speed).toBe(1.35);
+    expect(offResolved.environmentId).toBeNull();
 
-    const chirpResolved = resolveSpokenCallSpeechSettings({
-      settings: DEFAULT_READ_ALOUD_SETTINGS,
-      boundEnvironmentId: envId,
-      availability: { openAiRealtimeAvailable: false, googleChirpAvailable: true },
-    });
-    expect(chirpResolved.provider).toBe("google-chirp");
-    expect(chirpResolved.model).toBe("chirp3-hd");
-
-    const systemResolved = resolveSpokenCallSpeechSettings({
-      settings: DEFAULT_READ_ALOUD_SETTINGS,
+    const explicitResolved = resolveSpokenCallSpeechSettings({
+      settings: {
+        ...DEFAULT_READ_ALOUD_SETTINGS,
+        provider: "openai-realtime",
+        model: "gpt-realtime-2.1-mini",
+      },
       boundEnvironmentId: envId,
     });
-    expect(systemResolved.provider).toBe("system");
+    expect(explicitResolved.provider).toBe("openai-realtime");
+    expect(explicitResolved.environmentId).toBe(envId);
   });
 });

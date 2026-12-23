@@ -11,7 +11,6 @@ import type {
   MessageId,
   ModelSelection,
   ProviderInteractionMode,
-  ReadAloudSettings,
   RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
@@ -117,10 +116,6 @@ export interface LiveVoiceSessionDeps {
   ) => (() => void) | Promise<(() => void) | null>;
   readonly notifyError: (message: string) => void;
   readonly stopManualReadAloud?: () => void;
-  readonly resolveSpokenCallSettings?: (
-    environmentId: EnvironmentId,
-    signal: AbortSignal,
-  ) => Promise<ReadAloudSettings>;
   readonly createSpokenPlayback?: (input: {
     readonly environmentId: EnvironmentId;
     readonly onStateChange: (snapshot: SpokenCallPlaybackSnapshot) => void;
@@ -272,11 +267,6 @@ export class LiveVoiceSessionController {
       const [prepareResult, modelBytes] = await Promise.all([
         this.deps.prepareEndpoint(target.environmentId, abort.signal),
         this.deps.fetchVadModel(target.environmentId, abort.signal),
-        mode === "spoken"
-          ? this.deps
-              .resolveSpokenCallSettings?.(target.environmentId, abort.signal)
-              .catch(() => {})
-          : Promise.resolve(),
       ]);
       abort.signal.throwIfAborted();
 
@@ -379,6 +369,7 @@ export class LiveVoiceSessionController {
   stopAssistantPlayback(): boolean {
     if (this.mode !== "spoken" || this.pendingHangUp) return false;
     const wasActive = this.assistantPlayback !== "idle" || this.micGatedForPlayback;
+    if (!wasActive) return false;
     this.threadObserver?.suppressActive();
     this.playback?.interrupt();
     this.assistantPlayback = "idle";
@@ -387,7 +378,7 @@ export class LiveVoiceSessionController {
     if (this.fsm && this.target) {
       this.syncActiveSnapshot(this.sessionGeneration);
     }
-    return wasActive;
+    return true;
   }
 
   notifySpeechSettingsChanged(): void {
@@ -560,9 +551,15 @@ export class LiveVoiceSessionController {
 
   private updatePlaybackMicGate(generation: number, immediateRelease: boolean): void {
     if (generation !== this.sessionGeneration) return;
-    // System speechSynthesis plays outside browser audio routing so gate the mic while it speaks.
+    const fsmPhase = this.fsm?.getSnapshot().phase;
+    const userMidUtterance = fsmPhase === "speaking" || fsmPhase === "checking_pause";
+    // System speechSynthesis plays outside browser audio routing so gate the mic while it speaks,
+    // except while the user is mid-utterance (e.g. an early-chunk preliminary reply arrives).
     const shouldGate =
-      this.mode === "spoken" && this.assistantPlayback !== "idle" && this.assistantUsesSystemVoice;
+      this.mode === "spoken" &&
+      this.assistantPlayback !== "idle" &&
+      this.assistantUsesSystemVoice &&
+      !userMidUtterance;
 
     if (shouldGate) {
       this.clearMicGateResumeTimer();
@@ -833,6 +830,7 @@ export class LiveVoiceSessionController {
 
   private syncActiveSnapshot(generation: number): void {
     if (generation !== this.sessionGeneration || !this.fsm || !this.target) return;
+    this.updatePlaybackMicGate(generation, false);
     const seg = this.fsm.getSnapshot();
     const phase: LiveVoiceSessionPhase =
       seg.phase === "muted"
