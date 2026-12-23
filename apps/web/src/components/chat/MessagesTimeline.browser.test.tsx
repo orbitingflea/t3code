@@ -410,6 +410,130 @@ describe("MessagesTimeline work rows", () => {
     expect(Math.max(...shortfalls)).toBeLessThanOrEqual(1);
   });
 
+  it("stays at the end when a bottom row shrinks and reveals unmeasured earlier replies while streaming", async () => {
+    setup();
+    const props = baseProps();
+    const runId = RunId.make("active");
+    const longReply = Array.from(
+      { length: 40 },
+      (_, index) => `Paragraph ${index}: ${"word ".repeat(30)}`,
+    ).join("\n\n");
+    const earlierEntries = Array.from({ length: 10 }, (_, index) => [
+      message(`Prompt ${index}`, {}, `smooth-u-${index}`),
+      message(longReply, { role: "assistant" }, `smooth-a-${index}`),
+    ]).flat();
+    const entriesFor = (tall: boolean) => [
+      ...earlierEntries,
+      message("Current prompt", { runId }, "smooth-cur"),
+      ...Array.from({ length: 10 }, (_, index) =>
+        message(`Step ${index}`, { role: "assistant", runId }, `smooth-step-${index}`),
+      ),
+      message(
+        tall ? "Expanded output\n\n".repeat(30) : "Collapsed.",
+        { role: "assistant", runId },
+        "smooth-shrink",
+      ),
+      message("Still streaming.", { role: "assistant", runId, streaming: true }, "smooth-last"),
+    ];
+    const timeline = (tall: boolean) => (
+      <div style={{ height: 748, width: 900, display: "flex", flexDirection: "column" }}>
+        <MessagesTimeline
+          {...props}
+          timelineEntries={entriesFor(tall)}
+          isWorking
+          runningRunId={runId}
+        />
+      </div>
+    );
+    await using screen = await render(timeline(true));
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    const distance = () => viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+    await vi.waitFor(() => {
+      expect(screen.container.textContent).toContain("Still streaming.");
+      expect(props.listRef.current!.getState().isFollowingEnd).toBe(true);
+      expect(distance()).toBeLessThanOrEqual(2);
+    });
+    let maxListDistance = 0;
+    let minStart = Number.POSITIVE_INFINITY;
+    const onScroll = () => {
+      const state = props.listRef.current?.getState();
+      if (!state) return;
+      maxListDistance = Math.max(maxListDistance, state.distanceFromEnd);
+      if (state.start != null) minStart = Math.min(minStart, state.start);
+    };
+    viewport.addEventListener("scroll", onScroll);
+    using _scrollListener = {
+      [Symbol.dispose]: () => viewport.removeEventListener("scroll", onScroll),
+    };
+
+    await screen.rerender(timeline(false));
+    await vi.waitFor(() => {
+      expect(screen.container.textContent).toContain("Collapsed.");
+      expect(distance()).toBeLessThanOrEqual(2);
+    });
+    expect(maxListDistance).toBeLessThanOrEqual(2);
+    expect(minStart).toBeGreaterThanOrEqual(19);
+  });
+
+  it("stays at the end when a new row arrives during initial scroll at end", async () => {
+    setup();
+    const props = baseProps();
+    const runId = RunId.make("active");
+    const longReply = Array.from(
+      { length: 40 },
+      (_, index) => `Paragraph ${index}: ${"word ".repeat(30)}`,
+    ).join("\n\n");
+    const baseEntries = [
+      ...Array.from({ length: 10 }, (_, index) => [
+        message(`Prompt ${index}`, {}, `boot-u-${index}`),
+        message(longReply, { role: "assistant" }, `boot-a-${index}`),
+      ]).flat(),
+      message("Current prompt", { runId }, "boot-cur"),
+      ...Array.from({ length: 10 }, (_, index) =>
+        message(`Step ${index}`, { role: "assistant", runId }, `boot-step-${index}`),
+      ),
+      message("Tail.", { role: "assistant", runId, streaming: true }, "boot-last"),
+    ];
+    function InitialScrollDataChangeHarness() {
+      const [inset, setInset] = useState(500);
+      const [extra, setExtra] = useState(false);
+      const triggeredRef = useRef(false);
+      return (
+        <div style={{ height: 748, width: 900, display: "flex", flexDirection: "column" }}>
+          <MessagesTimeline
+            {...props}
+            onViewportAttach={() =>
+              props.listRef.current?.getState().listen("isAtEnd", (isAtEnd) => {
+                if (isAtEnd && !triggeredRef.current) {
+                  triggeredRef.current = true;
+                  setInset(100);
+                  setExtra(true);
+                }
+              }) ?? (() => {})
+            }
+            timelineEntries={
+              extra
+                ? [...baseEntries, message("New chunk", { role: "assistant", runId }, "boot-extra")]
+                : baseEntries
+            }
+            isWorking
+            runningRunId={runId}
+            contentInsetEndAdjustment={inset}
+          />
+        </div>
+      );
+    }
+    await using screen = await render(<InitialScrollDataChangeHarness />);
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    const distance = () => viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+    await vi.waitFor(() => {
+      expect(screen.container.textContent).toContain("New chunk");
+      expect(props.listRef.current!.getState().isFollowingEnd).toBe(true);
+      expect(props.listRef.current!.getState().isAtEnd).toBe(true);
+      expect(distance()).toBeLessThanOrEqual(2);
+    });
+  });
+
   it.each([
     { targetEnvironment: ENVIRONMENT_ID, href: `/${ENVIRONMENT_ID}/older-thread`, refresh: true },
     {
@@ -1567,6 +1691,100 @@ describe("MessagesTimeline citations", () => {
     await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
 
     viewport.scrollTop = viewport.scrollHeight;
+    await expect
+      .element(screen.getByRole("button", { name: "Scroll to end" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("scrolls to the end when sending a follow-up message while scrolled up", async () => {
+    setup();
+    const routeThreadKey = `environment-local:thread-followup-${Math.random().toString(36).slice(2)}`;
+    const initialEntries = Array.from({ length: 16 }, (_, index) => [
+      message(`Question ${index}`, {}, `followup-u-${index}`),
+      message(`Answer ${index}\n\n`.repeat(6), { role: "assistant" }, `followup-a-${index}`),
+    ]).flat();
+    let sendFollowUp: (() => void) | null = null;
+    let listHandle: LegendListRef | null = null;
+
+    function FollowUpSendTimeline() {
+      const [staticProps] = useState(baseProps);
+      const [entries, setEntries] = useState(initialEntries);
+      const listRef = useRef<LegendListRef | null>(null);
+      const [anchor, setAnchor] = useState<{
+        readonly threadKey: string | null;
+        readonly messageId: MessageId | null;
+      }>({ threadKey: routeThreadKey, messageId: null });
+      const follow = useTimelineFollow({
+        legendListRef: listRef,
+        composerTimelineInset: 0,
+        routeThreadKey,
+        activeThreadKey: routeThreadKey,
+        isServerThread: false,
+        serverProjection: null,
+        threadStatus: "live",
+        activeActivityRun: null,
+        activeRunningTurnId: null,
+        timelineEntries: entries,
+        timelineAnchorMessageId: anchor.messageId,
+        setTimelineAnchor: setAnchor,
+      });
+      listHandle = listRef.current;
+      sendFollowUp = () => {
+        const nextId = MessageId.make("followup-voice");
+        follow.anchorNewTurn(routeThreadKey, nextId);
+        setEntries((current) => [
+          ...current,
+          message("Follow-up voice note", {}, "followup-voice"),
+        ]);
+      };
+      return (
+        <div className="relative flex h-80 w-[640px] flex-col">
+          <MessagesTimeline
+            {...staticProps}
+            listRef={listRef}
+            routeThreadKey={routeThreadKey}
+            displayThreadKey={routeThreadKey}
+            timelineEntries={entries}
+            liveFollowEnabled={follow.timelineLiveFollowEnabled}
+            onIsAtEndChange={follow.onIsAtEndChangeStable}
+            onViewportAttach={follow.attachTimelineViewport}
+            anchorMessageId={anchor.messageId}
+            onAnchorReady={follow.onTimelineAnchorReadyStable}
+            onAnchorSizeChanged={follow.onTimelineAnchorSizeChangedStable}
+          />
+          {follow.showScrollToBottom ? (
+            <ScrollToEndButton
+              summary={null}
+              bottom={4}
+              onScrollToEnd={() => follow.scrollToEnd(true)}
+            />
+          ) : null}
+        </div>
+      );
+    }
+
+    await using screen = await renderElement(<FollowUpSendTimeline />);
+    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    const distance = () => viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+    await vi.waitFor(() => {
+      expect(viewport.scrollTop).toBeGreaterThan(200);
+      expect(distance()).toBeLessThanOrEqual(2);
+    });
+
+    viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -400, bubbles: true }));
+    viewport.scrollTop = 200;
+    viewport.dispatchEvent(new Event("scroll"));
+    await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
+
+    await act(() => {
+      sendFollowUp?.();
+    });
+
+    await vi.waitFor(() => {
+      expect(screen.container.textContent).toContain("Follow-up voice note");
+      expect(distance()).toBeLessThanOrEqual(2);
+      expect(listHandle?.getState().isFollowingEnd).toBe(true);
+    });
     await expect
       .element(screen.getByRole("button", { name: "Scroll to end" }))
       .not.toBeInTheDocument();
