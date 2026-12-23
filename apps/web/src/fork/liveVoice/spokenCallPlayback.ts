@@ -3,6 +3,7 @@ import { SPEECH_SYNTHESIS_MAX_TEXT, type ReadAloudSettings } from "@t3tools/cont
 import { splitReadAloudText } from "@t3tools/shared/read-aloud";
 
 import { prepareWebReadAloudPlayback } from "../../speech/readAloud";
+import { WebRtcEchoCancelledAudioSink } from "./webrtcEchoCancelledPlayback";
 
 export type SpokenCallPlaybackStatus = "idle" | "synthesizing" | "speaking";
 
@@ -22,6 +23,7 @@ export interface SpokenCallPlaybackDeps {
   ) => Promise<SpeechPlayback>;
   readonly onStateChange?: (snapshot: SpokenCallPlaybackSnapshot) => void;
   readonly onError?: (message: string) => void;
+  readonly dispose?: () => void;
 }
 
 interface QueuedSentence {
@@ -60,12 +62,24 @@ export function createBrowserSpokenCallPlaybackDeps(input: {
   readonly onStateChange?: (snapshot: SpokenCallPlaybackSnapshot) => void;
   readonly onError?: (message: string) => void;
 }): SpokenCallPlaybackDeps {
+  const echoSink = new WebRtcEchoCancelledAudioSink();
+  void echoSink.unlock();
   return {
     getSettings: input.getSettings,
-    preparePlayback: (text, settings, signal) =>
-      prepareWebReadAloudPlayback(text, settings, signal),
+    preparePlayback: async (text, settings, signal) => {
+      if (settings.provider !== "system") {
+        await echoSink.unlock();
+        signal.throwIfAborted();
+      }
+      return prepareWebReadAloudPlayback(text, settings, signal, undefined, {
+        attachAudio: (audio) => echoSink.attachAudioElement(audio),
+      });
+    },
     ...(input.onStateChange ? { onStateChange: input.onStateChange } : {}),
     ...(input.onError ? { onError: input.onError } : {}),
+    dispose: () => {
+      echoSink.dispose();
+    },
   };
 }
 
@@ -140,6 +154,7 @@ export class SpokenCallPlaybackController {
     if (this.disposed) return;
     this.disposed = true;
     this.interrupt();
+    this.deps.dispose?.();
   }
 
   private discardPrefetch(): void {

@@ -24,6 +24,7 @@ import {
   SelectValue,
 } from "../../components/ui/select";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
+import { Switch } from "../../components/ui/switch";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
 import { usePreparedConnection } from "../../state/session";
@@ -60,6 +61,9 @@ export function SpokenCallSettingsPopover(props: {
   const [pendingCloudProvider, setPendingCloudProvider] =
     useState<CloudSpeechSynthesisProvider | null>(null);
   const readAloud = useClientSettings((value) => value.readAloud);
+  const voiceCallPauseMicWhileSpeaking = useClientSettings(
+    (value) => value.voiceCallPauseMicWhileSpeaking,
+  );
   const effective = resolveSpokenCallSpeechSettings({
     settings: readAloud,
     boundEnvironmentId: props.environmentId,
@@ -323,6 +327,22 @@ export function SpokenCallSettingsPopover(props: {
               </SelectPopup>
             </Select>
           </div>
+
+          <label className="flex items-center justify-between gap-3 border-t border-border pt-2.5 text-xs font-medium text-foreground">
+            <span>Pause mic while speaking</span>
+            <Switch
+              size="sm"
+              checked={voiceCallPauseMicWhileSpeaking}
+              aria-label="Pause mic while speaking"
+              onCheckedChange={(checked) => {
+                void updateClientSettings({
+                  voiceCallPauseMicWhileSpeaking: checked,
+                }).finally(() => {
+                  props.controller.notifySpeechSettingsChanged();
+                });
+              }}
+            />
+          </label>
         </div>
       </PopoverPopup>
     </Popover>

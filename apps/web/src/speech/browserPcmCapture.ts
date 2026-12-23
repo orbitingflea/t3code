@@ -36,6 +36,7 @@ export interface PrepareBrowserPcmStreamInput {
   readonly onLevel: (level: number) => void;
   readonly onError: (failure: VoiceInputFailure) => void;
   readonly stopTimeoutMs?: number;
+  readonly audioConstraints?: MediaTrackConstraints | undefined;
 }
 
 /** Opens the chosen microphone and runs the shared `t3-pcm-capture` AudioWorklet stream. */
@@ -88,7 +89,7 @@ export async function prepareBrowserPcmStream(
     signal.throwIfAborted();
     const captured = await new Promise<MediaStream>((resolve, reject) => {
       const onAbort = () => reject(signal.reason);
-      const permission = requestMicrophone(microphoneId, signal);
+      const permission = requestMicrophone(microphoneId, signal, input.audioConstraints);
       signal.addEventListener("abort", onAbort, { once: true });
       void permission.then(
         (media) => {

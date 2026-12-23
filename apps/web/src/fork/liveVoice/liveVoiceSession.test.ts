@@ -54,6 +54,7 @@ function createHarness(overrides?: Partial<LiveVoiceSessionDeps>) {
   let capturePauses = 0;
   let captureStops = 0;
   let vadFlushes = 0;
+  let lastAudioConstraints: MediaTrackConstraints | undefined;
 
   const sent: Array<Parameters<LiveVoiceSessionDeps["dispatchVoiceTurn"]>[0]> = [];
   const drafted: Array<{ target: LiveVoiceTarget; wav: Uint8Array }> = [];
@@ -81,6 +82,7 @@ function createHarness(overrides?: Partial<LiveVoiceSessionDeps>) {
     startCapture: async (options) => {
       emitLevel = options.onLevel;
       emitCaptureError = (message) => options.onError({ message, code: "microphone-disconnected" });
+      lastAudioConstraints = options.audioConstraints;
       captureStarts += 1;
       return {
         start: () => {
@@ -123,6 +125,7 @@ function createHarness(overrides?: Partial<LiveVoiceSessionDeps>) {
     capturePauses: () => capturePauses,
     captureStops: () => captureStops,
     vadFlushes: () => vadFlushes,
+    lastAudioConstraints: () => lastAudioConstraints,
   };
 }
 
@@ -600,8 +603,10 @@ describe("LiveVoiceSessionController", () => {
     const enqueued: string[] = [];
     let interrupts = 0;
     let suppresses = 0;
+    let pauseMicWhileSpeaking = false;
 
     const h = createHarness({
+      readPauseMicWhileSpeaking: () => pauseMicWhileSpeaking,
       createSpokenPlayback: ({ onStateChange }) => {
         callbacks.playbackState = onStateChange;
         return {
@@ -628,6 +633,11 @@ describe("LiveVoiceSessionController", () => {
     const target = makeTarget("thread-spoken");
     await h.controller.start(target, { mode: "spoken" });
     expect(h.controller.getSnapshot().mode).toBe("spoken");
+    expect(h.lastAudioConstraints()).toEqual({
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    });
 
     // Calling stopAssistantPlayback while idle must NOT suppress incoming replies.
     expect(h.controller.stopAssistantPlayback()).toBe(false);
@@ -673,6 +683,25 @@ describe("LiveVoiceSessionController", () => {
     expect(h.controller.stopAssistantPlayback()).toBe(true);
     expect(h.controller.getSnapshot().phase).toBe("listening");
     expect(h.controller.getSnapshot().assistantPlayback).toBe("idle");
+
+    // Manual "Pause mic while speaking" gates the mic for cloud/local playback and updates mid-call.
+    const pausesBefore = h.capturePauses();
+    const startsBefore = h.captureStarts();
+    callbacks.playbackState?.({
+      status: "speaking",
+      usesSystemVoice: false,
+      queuedCount: 0,
+      error: null,
+    });
+    expect(h.capturePauses()).toBe(pausesBefore);
+
+    pauseMicWhileSpeaking = true;
+    h.controller.notifySpeechSettingsChanged();
+    expect(h.capturePauses()).toBe(pausesBefore + 1);
+
+    pauseMicWhileSpeaking = false;
+    h.controller.notifySpeechSettingsChanged();
+    expect(h.captureStarts()).toBe(startsBefore + 1);
 
     await h.controller.hangUp();
     expect(h.controller.getSnapshot().phase).toBe("idle");

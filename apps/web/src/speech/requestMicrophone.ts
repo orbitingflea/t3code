@@ -1,18 +1,42 @@
 export async function requestMicrophone(
   microphoneId: string,
   signal?: AbortSignal,
+  audioConstraints?: MediaTrackConstraints,
 ): Promise<MediaStream> {
-  const constraints = { audio: microphoneId ? { deviceId: { exact: microphoneId } } : true };
+  const buildAudio = (includeDevice: boolean): boolean | MediaTrackConstraints => {
+    const device = includeDevice && microphoneId ? { deviceId: { exact: microphoneId } } : null;
+    if (!audioConstraints) {
+      return device ?? true;
+    }
+    return device ? { ...audioConstraints, ...device } : { ...audioConstraints };
+  };
+  const constraints: MediaStreamConstraints = { audio: buildAudio(true) };
   const open = async () => {
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia(constraints);
     } catch (error) {
       const name = typeof error === "object" && error !== null && "name" in error ? error.name : "";
-      if (!microphoneId || (name !== "OverconstrainedError" && name !== "NotFoundError"))
-        throw error;
+      const canDropDevice =
+        Boolean(microphoneId) && (name === "OverconstrainedError" || name === "NotFoundError");
+      const canDropConstraints = Boolean(audioConstraints) && name === "OverconstrainedError";
+      if (!canDropDevice && !canDropConstraints) throw error;
       signal?.throwIfAborted();
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (canDropDevice && audioConstraints) {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: buildAudio(false) });
+        } catch (fallbackError) {
+          const fallbackName =
+            typeof fallbackError === "object" && fallbackError !== null && "name" in fallbackError
+              ? fallbackError.name
+              : "";
+          if (fallbackName !== "OverconstrainedError") throw fallbackError;
+          signal?.throwIfAborted();
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        }
+      } else {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      }
     }
     if (signal?.aborted) {
       stream.getTracks().forEach((track) => track.stop());

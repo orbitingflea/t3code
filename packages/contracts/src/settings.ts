@@ -725,6 +725,10 @@ export const ClientSettingsSchema = Schema.Struct({
   ),
   // Fork: how many path segments chat file links show in this browser.
   fileLinkPathDepth: StoredFileLinkPathDepth,
+  // Fork: pause microphone capture while assistant speech plays during a spoken voice call.
+  voiceCallPauseMicWhileSpeaking: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
 });
 export type ClientSettings = typeof ClientSettingsSchema.Type;
 

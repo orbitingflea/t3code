@@ -343,6 +343,7 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps {
     stopManualReadAloud: () => {
       readAloudController.stop();
     },
+    readPauseMicWhileSpeaking: () => getClientSettings().voiceCallPauseMicWhileSpeaking,
     createSpokenPlayback: ({ environmentId, onStateChange, onError }) =>
       new SpokenCallPlaybackController(
         createBrowserSpokenCallPlaybackDeps({

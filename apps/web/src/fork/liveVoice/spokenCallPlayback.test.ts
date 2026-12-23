@@ -117,9 +117,13 @@ describe("SpokenCallPlaybackController", () => {
       readonly finish: () => void;
       stopped: boolean;
     }> = [];
+    let disposedDeps = 0;
 
     const playback = new SpokenCallPlaybackController({
       getSettings: () => settings,
+      dispose: () => {
+        disposedDeps += 1;
+      },
       preparePlayback: async (text, _settings, signal): Promise<SpeechPlayback> => {
         const finished = Promise.withResolvers<void>();
         const entry = { text, signal, finish: finished.resolve, stopped: false };
@@ -158,5 +162,8 @@ describe("SpokenCallPlaybackController", () => {
       expect(playback.getSnapshot().status).toBe("idle");
     });
     playback.dispose();
+    expect(disposedDeps).toBe(1);
+    playback.dispose();
+    expect(disposedDeps).toBe(1);
   });
 });
