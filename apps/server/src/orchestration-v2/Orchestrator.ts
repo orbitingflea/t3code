@@ -8982,12 +8982,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return item?.type === "run_interrupt_request" ? item : null;
   });
 
-  /** The queue a person just resumed also goes on after the Stop its turn is still ending on. */
+  /** The queue a person just resumed also goes on for a steer the last Stop has yet to give back. */
   const continueQueueAfterStop = Effect.fnUntraced(function* (
     command: Extract<OrchestrationV2ServerCommand, { readonly threadId: ThreadId }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
-    runId: RunId,
+    runs: ReadonlyArray<OrchestrationV2Run>,
   ) {
+    const runId = (runs.find(isActiveRun) ?? latestStartedRun(runs))?.id;
+    if (runId === undefined) return;
     const stop = yield* interruptRequest(command.threadId, runId).pipe(mapDispatchError(command));
     if (stop === null || stop.queueContinues === true) return;
     const now = yield* DateTime.now;
@@ -10172,9 +10174,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : projection.thread.modelSelection;
     }
     yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
-    if (activeRun !== undefined && releasesQueue) {
-      yield* continueQueueAfterStop(command, events, activeRun.id);
-    }
+    if (releasesQueue) yield* continueQueueAfterStop(command, events, projection.runs);
     for (const update of queueUpdates(
       projection,
       shouldQueue ? line : lineBefore,
@@ -16309,11 +16309,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       event.type === "turn-item.updated" ? [event.payload] : [],
     );
     if (
-      pendingItems.some((item) => item.runId === run.id && item.type === "run_interrupt_request") ||
-      (yield* stopReachedRun(command, thread.id, run.id))
+      pendingItems.some((item) => item.runId === run.id && item.type === "run_interrupt_request")
     ) {
       return;
     }
+    const stop = yield* interruptRequest(thread.id, run.id).pipe(mapDispatchError(command));
+    if (stop !== null && stop.queueContinues !== true) return;
     yield* emit(
       events,
       command,
@@ -19809,8 +19810,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           now,
         );
         for (const update of updates) yield* emit(events, command)(update);
-        const stopping = runs.find(isActiveRun);
-        if (stopping !== undefined) yield* continueQueueAfterStop(command, events, stopping.id);
+        yield* continueQueueAfterStop(command, events, runs);
         if (updates.length === 0) {
           yield* emit(
             events,

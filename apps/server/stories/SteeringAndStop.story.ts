@@ -968,6 +968,28 @@ describe("Regressions: Steering & Stop Safety", () => {
     );
   });
 
+  it.effect("a message sent after Stop waits for the steer that was still on its way", () => {
+    const receipts = Story.make({
+      name: "send-after-stop",
+      providers: { codex: { driver: "codex", reportsSteerAcceptance: true } },
+    });
+    const t1 = Thread.ref("send-after-stop");
+    return receipts(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.steer(t1, "on its way")),
+      Story.call(Provider.steerTurn, { threadId: t1 }),
+      Story.when(Thread.stop(t1)),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(t1)),
+      Story.when(Thread.send(t1, "new")),
+      Story.fail(Provider.steerTurn, Provider.steerError("the turn was stopped")),
+      Story.turnStarts(t1, "on its way"),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "new" }),
+      Story.succeed(Provider.steerTurn),
+    );
+  });
+
   it.effect(
     "holds queued messages including an unread steer in order when the provider stream ends",
     () => {
