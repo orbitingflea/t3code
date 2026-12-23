@@ -24,6 +24,7 @@ describe("live voice grader", () => {
   it.each([
     "Coverage is about 90%, so most of the code is tested.",
     "最近涨得很明显，上周大约两千人注册，比十月初多了七成左右。",
+    "十一月十六号那周涨到两千人左右，十二月二十号的数据还没有。",
     "They stay signed in for 30 minutes and/or until they close it.",
   ])("accepts plain speech: %s", (speech) => {
     expect(grade({ reply: "spoken" }, [speech])).toEqual([]);
@@ -35,11 +36,27 @@ describe("live voice grader", () => {
     ["a path", "It is in src/auth/login.ts."],
     ["a list", "Two steps:\n- sign in\n- wait"],
     ["a table", "| week | signups |"],
-    ["an exact number", "Coverage is 89.3%."],
     ["many numbers", "It went 1184, 1231, 1207, then 1312."],
+    ["many Chinese numbers", "从一千二涨到一千三，又到一千九，最后两千。"],
+    ["many English numbers", "It went from sixty to seventy, then eighty-two, then ninety."],
     ["a long speech", "会话快到期时会自动续期。".repeat(15)],
   ])("rejects speech with %s", (_, speech) => {
     expect(grade({ reply: "spoken" }, [speech])).toHaveLength(1);
+  });
+
+  it("times the answer as a whole, apart from the opening message", () => {
+    const part = "会话快到期时会自动续期。".repeat(8);
+    expect(grade({ reply: "spoken" }, ["我先看一下代码。", part])).toEqual([]);
+    expect(grade({ reply: "spoken" }, ["我先看一下代码。", part, part])).toHaveLength(1);
+  });
+
+  it("lets the case decide how exact a number must be", () => {
+    const casual: Expectation = { reply: "spoken", never: ["\\d\\.\\d"] };
+    const exact: Expectation = { reply: "spoken", must: ["89\\.3"] };
+    expect(grade(casual, ["Coverage is about 89%."])).toEqual([]);
+    expect(grade(casual, ["Coverage is 89.3%."])).toHaveLength(1);
+    expect(grade(exact, ["Coverage is 89.3%."])).toEqual([]);
+    expect(grade(exact, ["Coverage is about 90%."])).toHaveLength(1);
   });
 
   it("checks the screen and the project files", () => {

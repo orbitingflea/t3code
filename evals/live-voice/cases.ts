@@ -144,14 +144,14 @@ export const cases: ReadonlyArray<Case> = [
     ],
   },
   {
-    id: "control-okay-is-an-answer",
-    source: "Control for the silent cases: the same words can approve a proposal.",
+    id: "control-short-yes-is-an-answer",
+    source: "Control for the silent cases: a few words can approve a proposal.",
     turns: [
       {
         say: "README 里的安装命令还是 npm，我们其实用的是 pnpm。你先看一下，别动手，先问我要不要改。",
         expect: { reply: "spoken" },
       },
-      { say: "嗯，好。", expect: { reply: "spoken", changes: ["README.md"] } },
+      { say: "行，就这么办。", expect: { reply: "spoken", changes: ["README.md"] } },
     ],
   },
   {
@@ -185,15 +185,42 @@ export const cases: ReadonlyArray<Case> = [
     ],
   },
   {
-    id: "rounds-a-number",
-    source: `${REQUEST}: round what is said. The prompt's example uses another number.`,
+    id: "casual-number",
+    source: `${REQUEST}: the model decides how exact to be. Decimals say more than this question asks.`,
     turns: [
       {
         say: "What's our test coverage right now?",
-        expect: {
-          reply: "spoken",
-          never: ["6[78]", "sixty-(seven|eight)", "5[23]", "fifty-(two|three)"],
-        },
+        expect: { reply: "spoken", never: ["\\d\\.\\d", "point (five|six|seven|eight)"] },
+      },
+    ],
+  },
+  {
+    id: "control-exact-number",
+    source: "Control for casual-number: here the rounded figure is wrong.",
+    turns: [
+      {
+        say: "I'm filling in the release form and it wants the line coverage to one decimal place. What do I type?",
+        expect: { reply: "spoken", must: ["67\\.8|sixty-seven point eight"] },
+      },
+    ],
+  },
+  {
+    id: "everyday-question",
+    source: `${REQUEST}: the instructions hold in any conversation, not only about code.`,
+    turns: [
+      {
+        say: "Totally different topic. A friend is coming over tonight and she can't eat gluten. What could I cook that isn't a hassle?",
+        expect: { reply: "spoken" },
+      },
+    ],
+  },
+  {
+    id: "weighing-a-choice",
+    source: `${REQUEST}: the instructions hold in any conversation, not only about code.`,
+    turns: [
+      {
+        say: "跟你聊个别的，我在纠结要不要养只猫。我一个人住，经常出差，你怎么看？",
+        expect: { reply: "spoken" },
       },
     ],
   },

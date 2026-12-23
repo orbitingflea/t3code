@@ -16,7 +16,7 @@ pnpm live-voice --out runs/voice-new --baseline runs/voice/results.ndjson
 | `gpt-6.3-astra`   | `codex`  |
 | `claude-opus-5-6` | `claude` |
 
-Without `--model` it runs all four. Without `--case` it runs every case, three samples each. A full run is about 260 short agent turns.
+Without `--model` it runs all four. Without `--case` it runs every case, three samples each. A full run is about 310 short agent turns.
 
 Read `summary.md`, not only the table. It lists every message the agent sent, and the grader cannot hear a stiff or wrong sentence. `results.ndjson` also holds the HTML of each page.
 

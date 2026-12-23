@@ -220,9 +220,9 @@ const summarize = (rows: ReadonlyArray<Row>, baseline: ReadonlyArray<Row> | unde
       for (const text of turn.messages) lines.push(`- Agent: ${text.replaceAll("\n", "\n  ")}`);
       const pages = turn.pages.length > 0 ? `, ${turn.pages.length} shown on screen` : "";
       const changed = turn.changed.length > 0 ? `, changes: ${turn.changed.join(", ")}` : "";
-      lines.push(
-        `- first heard after ${turn.firstSeconds} s, done after ${turn.seconds} s${pages}${changed}`,
-      );
+      const heard = turn.messages.some((text) => text.trim() && !isSilentSpokenCallReply(text));
+      const wait = heard ? `first heard after ${turn.firstSeconds} s, ` : "nothing said, ";
+      lines.push(`- ${wait}done after ${turn.seconds} s${pages}${changed}`);
     }
     lines.push("");
   }
