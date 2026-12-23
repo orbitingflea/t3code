@@ -34,12 +34,14 @@ import {
   isAttachmentOnlyBootstrapPrompt,
   stripAttachmentOnlyBootstrapPrompt,
 } from "../composerContextReferences.ts";
+import { disarmSlashCommands } from "../model.ts";
 import {
   decodeSpeechUploadFrame,
   encodeSpeechUploadFrame,
   voiceMessageDuration,
   type SpeechUpload,
 } from "../speech.ts";
+import { extractLiveVoiceContext } from "./liveVoicePrompt.ts";
 
 export function isChatVoiceAttachment(
   attachment: ChatAttachment,
@@ -313,13 +315,6 @@ export function hasPendingVoiceTranscripts(
 ): boolean {
   if (voiceTranscripts === undefined) return false;
   return Object.values(voiceTranscripts).some((entry) => entry.status === "pending");
-}
-
-export function hasCompletedVoiceTranscripts(
-  voiceTranscripts: VoiceMessageTranscripts | undefined,
-): boolean {
-  if (voiceTranscripts === undefined) return false;
-  return Object.values(voiceTranscripts).some((entry) => entry.status === "completed");
 }
 
 export function normalizeVoiceTranscriptText(text: string): string {
@@ -600,14 +595,15 @@ export function rewriteVoiceMessageForNonAudioModel(input: {
     };
   }
 
+  const text = renderVoiceMessageText({
+    text: input.text,
+    attachments: input.attachments,
+    context: input.context,
+    voiceTranscripts: input.voiceTranscripts,
+    mode: "display",
+  });
   return {
-    text: renderVoiceMessageText({
-      text: input.text,
-      attachments: input.attachments,
-      context: input.context,
-      voiceTranscripts: input.voiceTranscripts,
-      mode: "completed-only",
-    }),
+    text: extractLiveVoiceContext(input.context) === null ? text : disarmSlashCommands(text),
     attachments: remainingAttachments,
     ...(remainingContext === undefined ? {} : { context: remainingContext }),
   };

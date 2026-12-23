@@ -1,5 +1,7 @@
 import * as Schema from "effect/Schema";
 
+import { MessageId } from "../baseSchemas.ts";
+
 export const VOICE_TURN_ENDPOINT_HTTP_PATH = "/api/fork/voice/turn-endpoint" as const;
 export const VOICE_TURN_ENDPOINT_PREPARE_HTTP_PATH =
   "/api/fork/voice/turn-endpoint/prepare" as const;
@@ -17,6 +19,8 @@ export const LiveVoiceContextPayload = Schema.Struct({
   ),
   chunkRole: Schema.optionalKey(LiveVoiceChunkRole),
   utteranceId: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,64}$/))),
+  /** Messages carrying the earlier parts of the same utterance, in spoken order. */
+  precedingMessageIds: Schema.optionalKey(Schema.Array(MessageId)),
 });
 export type LiveVoiceContextPayload = typeof LiveVoiceContextPayload.Type;
 

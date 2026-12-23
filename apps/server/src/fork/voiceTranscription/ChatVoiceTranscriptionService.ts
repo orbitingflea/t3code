@@ -44,6 +44,7 @@ import { forkParked } from "../../serverActivation.ts";
 import { listTreeChatNodes } from "../treeChat/TreeChatStore.ts";
 import { collectChatVoiceContext, collectTreeVoiceContext } from "./voiceTranscriptionModel.ts";
 import { transcribeVoiceAttachment } from "./voiceTranscriptionRunner.ts";
+import { precedingVoiceMessageIds } from "./VoiceTurnDelivery.ts";
 import {
   ServerModelDictationInvalidAudioError,
   transcribeServerModelDictation,
@@ -225,17 +226,31 @@ const make = Effect.gen(function* () {
     ) {
       return;
     }
-    let cursor = latestRun;
-    let matchesMessageRun = cursor.id === messageRunId;
-    while (!matchesMessageRun && cursor.manualContinuationOfRunId !== undefined) {
-      const parent = latest.value.runs.find((run) => run.id === cursor.manualContinuationOfRunId);
-      if (parent === undefined) break;
-      cursor = parent;
-      matchesMessageRun = cursor.id === messageRunId;
-    }
-    if (!matchesMessageRun) return;
     const failure = latestRootProviderFailure(latestRun, latest.value.turnItems);
     if (failure?.code !== VOICE_TRANSCRIPTION_FAILED_ERROR_CODE) return;
+    const resumedRuns = [latestRun];
+    for (
+      let parentId = latestRun.manualContinuationOfRunId;
+      parentId !== undefined;
+      parentId = resumedRuns.at(-1)?.manualContinuationOfRunId
+    ) {
+      const parent = latest.value.runs.find((run) => run.id === parentId);
+      if (parent === undefined) break;
+      resumedRuns.push(parent);
+    }
+    if (!resumedRuns.some((run) => run.id === messageRunId)) {
+      const resumed = yield* projections
+        .getThreadRecords(threadId, ["messages"], {
+          messageIds: resumedRuns.map((run) => run.userMessageId),
+        })
+        .pipe(Effect.option);
+      const waitedForMessage =
+        Option.isSome(resumed) &&
+        resumed.value.messages.some((message) =>
+          precedingVoiceMessageIds(message).includes(messageId),
+        );
+      if (!waitedForMessage) return;
+    }
     yield* threads
       .dispatch({
         type: "message.dispatch",
