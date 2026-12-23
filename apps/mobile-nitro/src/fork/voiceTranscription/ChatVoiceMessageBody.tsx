@@ -192,36 +192,3 @@ export function ChatVoiceMessageBody(props: {
     </View>
   );
 }
-
-/**
- * A queued message's recordings without its words, which the queue row already shows. They sit
- * outside the row's edit area, whose menu overlay would take their taps.
- */
-export function QueuedVoiceRecordings(props: {
-  readonly threadRef: ScopedThreadRef;
-  readonly messageId: MessageId;
-  readonly attachments: ReadonlyArray<ChatAttachment>;
-  readonly voiceTranscripts: VoiceMessageTranscripts;
-  readonly show: "completed" | "unfinished";
-  readonly onOpen: (attachment: ChatAttachment) => void;
-}) {
-  const shown = Object.entries(props.voiceTranscripts).filter(
-    ([, { status }]) => (status === "completed") === (props.show === "completed"),
-  );
-  if (shown.length === 0) return null;
-  return (
-    <View layout={{ paddingBottom: props.show === "unfinished" ? 8 : 0 }}>
-      <ChatVoiceMessageBody
-        threadRef={props.threadRef}
-        messageId={props.messageId}
-        text=""
-        context={undefined}
-        attachments={props.attachments}
-        voiceTranscripts={Object.fromEntries(shown)}
-        tone="plain"
-        onOpen={props.onOpen}
-        renderText={() => null}
-      />
-    </View>
-  );
-}

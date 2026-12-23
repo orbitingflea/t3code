@@ -409,6 +409,7 @@ export class VoiceInputController {
   private retryRecording: {
     uri: string;
     ownerKey: string;
+    durationMillis: number | undefined;
     transcription: PreparedVoiceTranscription | null;
   } | null = null;
 
@@ -470,8 +471,9 @@ export class VoiceInputController {
         this.recordingUri = this.retryRecording.uri;
         this.capturedDraft = initiatingDraft;
         this.transcription = this.retryRecording.transcription;
+        const { durationMillis } = this.retryRecording;
         this.retryRecording = null;
-        await this.finishRecording(true, this.recordingUri);
+        await this.finishRecording(true, this.recordingUri, durationMillis);
         return;
       }
       const transcriber = this.recordingHandler ? null : this.dependencies.getTranscriber();
@@ -659,6 +661,7 @@ export class VoiceInputController {
   private async finishRecording(
     alreadyStopped: boolean,
     completedUri: string | null,
+    durationMillis?: number,
   ): Promise<void> {
     if (this.finishing || (this.state.phase !== "recording" && this.state.phase !== "preparing"))
       return;
@@ -668,7 +671,6 @@ export class VoiceInputController {
 
     let pendingRelease: Promise<void> | undefined;
     try {
-      let durationMillis: number | undefined;
       if (this.recordingHandler && !alreadyStopped) {
         // Native meters reset on stop. If unavailable, the WAV fallback carries its own duration.
         try {
@@ -713,6 +715,8 @@ export class VoiceInputController {
       try {
         const live = this.liveTranscription ? await this.liveTranscription : null;
         if (live && "error" in live) throw live.error;
+        // The file is now the only source of the transcript, so a failure below can retry it.
+        this.liveTranscription = null;
         transcript =
           live?.text ??
           (await runTranscriptionOperation(() =>
@@ -732,6 +736,7 @@ export class VoiceInputController {
             this.retryRecording = {
               uri: recordingUri,
               ownerKey: capturedDraft.ownerKey,
+              durationMillis,
               transcription,
             };
           }
@@ -817,6 +822,7 @@ export class VoiceInputController {
             this.retryRecording = {
               uri: this.recordingUri,
               ownerKey: this.capturedDraft.ownerKey,
+              durationMillis,
               transcription: null,
             };
           }

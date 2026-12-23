@@ -298,7 +298,7 @@ describe("global voice input", () => {
       const send = vi.fn(async (): Promise<string> => {
         throw new Error("Sending failed");
       });
-      prepare.mockResolvedValue({ locale: "en-US", transcribe: send });
+      prepare.mockResolvedValue({ locale: "en-US", start: async () => null, transcribe: send });
       const target = {
         ...createVoiceInputTarget("first", () => "", vi.fn(), { start: 0, end: 0 }),
         recordingHandler: rawAudio

@@ -29,6 +29,7 @@ import {
   composerFileLinksToPlainText,
   restoreTrailingTokenSpace,
 } from "@t3tools/shared/composerInlineTokens";
+import { hasVoiceTranscripts } from "@t3tools/shared/fork/voiceTranscription";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { T3UIKit } from "app-t3uikit";
 import * as Cause from "effect/Cause";
@@ -38,7 +39,7 @@ import { useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
-import { QueuedVoiceRecordings } from "../../fork/voiceTranscription/ChatVoiceMessageBody.tsx";
+import { ChatVoiceMessageBody } from "../../fork/voiceTranscription/ChatVoiceMessageBody.tsx";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -273,7 +274,9 @@ function ThreadQueue(props: { readonly target: QueueSheetTarget }) {
           editBlockedReason === null;
         const presentation = message ? resolveUserMessagePresentation(message) : null;
         const attribution = presentation?.attribution ?? null;
-        const voiceTranscripts = message?.voiceTranscripts;
+        const voiceTranscripts = hasVoiceTranscripts(message?.voiceTranscripts)
+          ? message?.voiceTranscripts
+          : undefined;
         const plainText = (value: string) =>
           composerModelMentionsToPlainText(
             queuedDisplayText(value),
@@ -289,109 +292,153 @@ function ThreadQueue(props: { readonly target: QueueSheetTarget }) {
         );
         const title =
           displayText ||
-          (voiceTranscripts ? "Voice message" : null) ||
           (attachments.length > 0 ? m(msg("Attachments")) : m(msg("Queued message")));
-        const voiceRecordings = (show: "completed" | "unfinished") =>
-          message && voiceTranscripts ? (
-            <QueuedVoiceRecordings
-              threadRef={target}
-              messageId={message.id}
-              attachments={attachments}
-              voiceTranscripts={voiceTranscripts}
-              show={show}
-              onOpen={(attachment) => {
-                uikit().dismissSheet();
-                target.onOpenAttachment(attachment);
-              }}
+        const sender =
+          attribution === "automation" ? (
+            <QueuedAutomationSender
+              environmentId={target.environmentId}
+              scheduledTaskId={presentation?.scheduledTaskId}
             />
+          ) : attribution === "t3code" ? (
+            <Text fontSize={11} fontWeight="medium" color={theme.muted}>
+              {m(msg("Sent by T3 Code"))}
+            </Text>
           ) : null;
+        const editingBadge = isEditing ? (
+          <Text fontSize={11} color={theme.primary}>
+            {m(
+              msg({ context: "status badge on the queued message being edited" })`Editing`,
+            ).toUpperCase()}
+          </Text>
+        ) : null;
+        const menu = (
+          <MenuOverlay
+            accessibilityTitle={m(msg`Actions for queued message ${{ number: index + 1 }}`)}
+            items={[
+              ...(offersSend
+                ? [
+                    {
+                      id: "steer",
+                      title: m(msg("Send now")),
+                      systemImage: "arrow.up",
+                      disabled: !canSend,
+                      group: "",
+                      on: false,
+                    },
+                  ]
+                : []),
+              ...movesFor(index).map(({ id, title, beforeRunId }) => ({
+                id,
+                title,
+                systemImage: id === "moveUp" ? "chevron.up" : "chevron.down",
+                disabled: busy || beforeRunId === undefined,
+                group: "",
+                on: false,
+              })),
+              {
+                id: "edit",
+                title: m(msg({ context: "verb, menu action" })`Edit`),
+                systemImage: "pencil",
+                disabled: !canEdit,
+                group: "",
+                on: false,
+              },
+              {
+                id: "remove",
+                title: m(msg({ context: "verb, menu action" })`Remove`),
+                destructive: true,
+                disabled: busy,
+                group: "",
+                on: false,
+              },
+            ]}
+            onSelect={(id) => void act(run.id, id as QueueAction)}
+            onPress={() => void act(run.id, "edit")}
+          />
+        );
+        // Each passage opens the edit on its own: the menu overlay would take a recording's taps.
+        const voicePassage = (passage: string) =>
+          passage.length === 0 ? null : (
+            <Pressable
+              onPress={() => void act(run.id, "edit")}
+              layout={{ minHeight: 36, justifyContent: "center" }}
+            >
+              <Text
+                fontSize={14}
+                color={isEditing ? theme.muted : theme.foreground}
+                iosRenderer="label"
+              >
+                {passage}
+              </Text>
+              {menu}
+            </Pressable>
+          );
         return (
           <View key={run.id}>
             <View layout={{ flexDirection: "row", alignItems: "center" }}>
-              <Pressable
-                onPress={() => void act(run.id, "edit")}
-                layout={{
-                  flex: 1,
-                  minHeight: 56,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 10,
-                  paddingTop: 10,
-                  paddingBottom: 10,
-                }}
-              >
-                <View layout={{ flex: 1, gap: 2 }}>
-                  {attribution === "automation" ? (
-                    <QueuedAutomationSender
-                      environmentId={target.environmentId}
-                      scheduledTaskId={presentation?.scheduledTaskId}
+              {message && voiceTranscripts ? (
+                <View
+                  layout={{
+                    flex: 1,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 10,
+                    paddingTop: 10,
+                    paddingBottom: 10,
+                  }}
+                >
+                  <View layout={{ flex: 1, gap: 2 }}>
+                    {sender}
+                    {voicePassage(
+                      [context?.guest?.name, displayText ? undefined : "Voice message"]
+                        .filter(Boolean)
+                        .join("  "),
+                    )}
+                    <ChatVoiceMessageBody
+                      threadRef={target}
+                      messageId={message.id}
+                      text={presentation?.text ?? text}
+                      context={context}
+                      attachments={attachments}
+                      voiceTranscripts={voiceTranscripts}
+                      tone="plain"
+                      onOpen={(attachment) => {
+                        uikit().dismissSheet();
+                        target.onOpenAttachment(attachment);
+                      }}
+                      renderText={(segment) => voicePassage(plainText(segment))}
                     />
-                  ) : attribution === "t3code" ? (
-                    <Text fontSize={11} fontWeight="medium" color={theme.muted}>
-                      {m(msg("Sent by T3 Code"))}
-                    </Text>
-                  ) : null}
-                  <Text
-                    fontSize={14}
-                    color={isEditing ? theme.muted : theme.foreground}
-                    {...(voiceTranscripts ? {} : { numberOfLines: 1 })}
-                    iosRenderer="label"
-                  >
-                    {context?.guest === undefined ? title : `${context.guest.name}  ${title}`}
-                  </Text>
+                  </View>
+                  {editingBadge}
                 </View>
-                {isEditing ? (
-                  <Text fontSize={11} color={theme.primary}>
-                    {m(
-                      msg({ context: "status badge on the queued message being edited" })`Editing`,
-                    ).toUpperCase()}
-                  </Text>
-                ) : null}
-                <MenuOverlay
-                  accessibilityTitle={m(msg`Actions for queued message ${{ number: index + 1 }}`)}
-                  items={[
-                    ...(offersSend
-                      ? [
-                          {
-                            id: "steer",
-                            title: m(msg("Send now")),
-                            systemImage: "arrow.up",
-                            disabled: !canSend,
-                            group: "",
-                            on: false,
-                          },
-                        ]
-                      : []),
-                    ...movesFor(index).map(({ id, title, beforeRunId }) => ({
-                      id,
-                      title,
-                      systemImage: id === "moveUp" ? "chevron.up" : "chevron.down",
-                      disabled: busy || beforeRunId === undefined,
-                      group: "",
-                      on: false,
-                    })),
-                    {
-                      id: "edit",
-                      title: m(msg({ context: "verb, menu action" })`Edit`),
-                      systemImage: "pencil",
-                      disabled: !canEdit,
-                      group: "",
-                      on: false,
-                    },
-                    {
-                      id: "remove",
-                      title: m(msg({ context: "verb, menu action" })`Remove`),
-                      destructive: true,
-                      disabled: busy,
-                      group: "",
-                      on: false,
-                    },
-                  ]}
-                  onSelect={(id) => void act(run.id, id as QueueAction)}
+              ) : (
+                <Pressable
                   onPress={() => void act(run.id, "edit")}
-                />
-              </Pressable>
-              {voiceRecordings("completed")}
+                  layout={{
+                    flex: 1,
+                    minHeight: 56,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 10,
+                    paddingTop: 10,
+                    paddingBottom: 10,
+                  }}
+                >
+                  <View layout={{ flex: 1, gap: 2 }}>
+                    {sender}
+                    <Text
+                      fontSize={14}
+                      color={isEditing ? theme.muted : theme.foreground}
+                      numberOfLines={1}
+                      iosRenderer="label"
+                    >
+                      {context?.guest === undefined ? title : `${context.guest.name}  ${title}`}
+                    </Text>
+                  </View>
+                  {editingBadge}
+                  {menu}
+                </Pressable>
+              )}
               {offersSend ? (
                 <Pressable
                   onPress={() => {
@@ -422,7 +469,6 @@ function ThreadQueue(props: { readonly target: QueueSheetTarget }) {
                 </Pressable>
               ) : null}
             </View>
-            {voiceRecordings("unfinished")}
             <View layout={{ height: 1 }} style={{ background: theme.border }} />
           </View>
         );
