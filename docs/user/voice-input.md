@@ -12,7 +12,7 @@ In a citation comment on web and desktop, the microphone also records audio. The
 
 Dictation applies when **Raw audio** is off, in other editors, and when neither the thread's model supports audio nor a server transcription provider is available. You can also attach an existing `.wav` or `.m4a` file.
 
-- With a ChatGPT sharing connection, Codex uses dictation even when **Raw audio** is on. With a Codex CLI connection, you can send recordings to models that support audio.
+- With a ChatGPT sharing connection, Codex cannot receive audio. It gets your recordings as text from the server transcription provider, or uses dictation when there is none. With a Codex CLI connection, models that support audio receive the recording.
 - [Antigravity](./providers-antigravity.md#skills-and-attachments) supports WAV and other audio formats up to 20 MiB per file.
 - [ACP Registry and local ACP agents](./providers-acp.md) that advertise audio prompts receive up to 10 MiB of WAV audio per message. If FFmpeg is available on the host, T3 Code can convert AAC recordings in M4A files to WAV within that limit. Other files remain available by path.
 

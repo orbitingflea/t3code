@@ -1,7 +1,7 @@
 // AGENTS, STOP ADDING A FRICKING REGEX FOR EVERY CLI THAT PRINTS A FILE PATH.
 // IF YOUR FIX NEEDS TO KNOW WHICH TOOL PRINTED THE LINE, DON'T ADD IT HERE.
 
-import { blankCjkPunctuation, CJK_LINK_CHARS } from "@t3tools/shared/fork/cjkLinkEnd";
+import { blankCjkPunctuation, CJK_LETTERS, CJK_LINK_CHARS } from "@t3tools/shared/fork/cjkLinkEnd";
 import { parseFileUrlHref, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 
@@ -50,8 +50,10 @@ const PATH_PATTERN = new RegExp(
   String.raw`${TOKEN_START}(${ROUTE_PART})?(?:(?:[A-Za-z]:|${FIRST_CHAR}+)?(?:[/\\]${PATH_CHAR}+)+(?:(?<!\.)|(?<=[/\\]\.{1,2}))|${FIRST_CHAR}*\.\p{L}[${WORD}]*(?=:\d|\(\d+[,:)]|[,:]?(?: on)? line \d))${LINE_AND_COLUMN}`,
   "gu",
 );
+// A quote mark that touches one of these is an apostrophe, as in `don't`.
+const QUOTE_NEIGHBOR = String.raw`(?![${CJK_LETTERS}])[${WORD}]`;
 const QUOTED_PATTERN = new RegExp(
-  String.raw`(?<![${WORD}])(["'\x60])((?:(?!\1).)*?(?:[/\\](?:(?!\1).)*|\.\p{L}[${WORD}]*${LINE_AND_COLUMN}))\1(?![${WORD}])`,
+  String.raw`(?<!${QUOTE_NEIGHBOR})(["'\x60])((?:(?!\1).)*?(?:[/\\](?:(?!\1).)*|\.\p{L}[${WORD}]*${LINE_AND_COLUMN}))\1(?!${QUOTE_NEIGHBOR})`,
   "gu",
 );
 // An unquoted path from a root may hold spaces, up to its file extension.
