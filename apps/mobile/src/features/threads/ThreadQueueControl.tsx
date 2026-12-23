@@ -12,10 +12,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
-import {
-  resolveUserMessagePresentation,
-  withoutVoiceReferences,
-} from "@t3tools/client-runtime/user-message";
+import { voiceMessageDisplayText } from "@t3tools/client-runtime/fork/chat-voice-transcription";
+import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
   AuthOrchestrationOperateScope,
   type ChatAttachment,
@@ -23,6 +21,8 @@ import {
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
+import { hasVoiceTranscripts } from "@t3tools/shared/fork/voiceTranscription";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { Atom } from "effect/reactivity";
 import { Image } from "expo-image";
 import * as Haptics from "expo-haptics";
@@ -63,9 +63,12 @@ import {
 } from "../../state/queued-run-edit";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { ChatVoiceMessageBody } from "../../fork/voiceTranscription/ChatVoiceMessageBody";
+import { ThreadInlineFilePreview } from "./ThreadInlineFilePreview";
 import {
   REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL,
   buildCancelQueuedRunCommand,
+  queuedMessageDisplayText,
   resolveThreadQueueRowControls,
 } from "./threadQueueControlPresentation";
 
@@ -328,6 +331,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
         </Text>
       ) : null}
       {queuedRuns.map(({ run, text, attachments, context, message }, index) => {
+        const voiceTranscripts = message?.voiceTranscripts;
         const controls = resolveThreadQueueRowControls({
           busy: busyRunId !== null,
           canPromoteToSteer:
@@ -340,13 +344,25 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           isEditing: editing?.runId === run.id,
           isSavingEdit,
           isGuestMessage: context?.guest !== undefined,
-          text: withoutVoiceReferences(text, context, attachments),
+          text: voiceMessageDisplayText({ text, context, attachments, voiceTranscripts }),
         });
-        const title =
+        const withModelNames = (value: string) =>
           composerModelMentionsToPlainText(
-            controls.displayText,
+            value,
             (source) => mentionedModels.find((model) => model.source === source)?.label,
-          ) || (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);
+          );
+        const title =
+          withModelNames(controls.displayText) ||
+          (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);
+        const titleClassName = controls.isEditing
+          ? "text-sm text-foreground-muted"
+          : "text-sm text-foreground";
+        const guestName =
+          context?.guest === undefined ? null : (
+            <Text className="font-t3-medium text-adaptive-fuchsia-600-300">
+              {`${context.guest.name}  `}
+            </Text>
+          );
         return (
           <View key={run.id} className="flex-row items-center bg-sheet">
             <QueueRowSwipeable
@@ -395,6 +411,8 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                   }
                 >
                   <Pressable
+                    // The voice player and Retry inside need their own screen reader stops.
+                    accessible={voiceTranscripts === undefined}
                     accessibilityRole="button"
                     accessibilityLabel={title}
                     accessibilityHint={
@@ -408,28 +426,56 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                   >
                     <QueueAttachmentThumbnails
                       environmentId={target.environmentId}
-                      attachments={attachments}
+                      attachments={
+                        voiceTranscripts
+                          ? attachments.filter(({ id }) => voiceTranscripts[id] === undefined)
+                          : attachments
+                      }
                       onPressPreview={setPreviewFile}
                     />
                     <View className="min-w-0 flex-1 gap-0.5">
                       {message ? (
                         <QueuedRunSender environmentId={target.environmentId} message={message} />
                       ) : null}
-                      <Text
-                        className={
-                          controls.isEditing
-                            ? "text-sm text-foreground-muted"
-                            : "text-sm text-foreground"
-                        }
-                        numberOfLines={1}
-                      >
-                        {context?.guest === undefined ? null : (
-                          <Text className="font-t3-medium text-adaptive-fuchsia-600-300">
-                            {`${context.guest.name}  `}
-                          </Text>
-                        )}
-                        {title}
-                      </Text>
+                      {message && voiceTranscripts && hasVoiceTranscripts(voiceTranscripts) ? (
+                        <>
+                          {guestName}
+                          <ChatVoiceMessageBody
+                            environmentId={target.environmentId}
+                            threadId={target.threadId}
+                            messageId={message.id}
+                            text={text}
+                            context={context}
+                            attachments={attachments}
+                            voiceTranscripts={voiceTranscripts}
+                            tone="plain"
+                            renderPlayer={(attachment, onPlaybackStart) => (
+                              <ThreadInlineFilePreview
+                                source={{
+                                  kind: "document",
+                                  environmentId: target.environmentId,
+                                  resource: queueAttachmentResource(attachment),
+                                  name: attachment.name,
+                                  mimeType: attachment.mimeType,
+                                }}
+                                voiceDuration={voiceMessageDuration(attachment)}
+                                draft
+                                onPlaybackStart={onPlaybackStart}
+                              />
+                            )}
+                            renderText={(segment) => (
+                              <Text className={titleClassName}>
+                                {withModelNames(queuedMessageDisplayText(segment))}
+                              </Text>
+                            )}
+                          />
+                        </>
+                      ) : (
+                        <Text className={titleClassName} numberOfLines={1}>
+                          {guestName}
+                          {title}
+                        </Text>
+                      )}
                     </View>
                     {controls.isEditing ? (
                       <Text className="shrink-0 text-2xs tracking-wide text-primary">

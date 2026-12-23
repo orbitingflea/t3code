@@ -60,6 +60,8 @@ function EdgeDictationPill() {
       ? insets.bottom + fabClearance + 16
       : Math.max(insets.bottom, 12) + IOS_BOTTOM_CHROME_CLEARANCE;
 
+  const retriesRecording = isError && voice.state.retainsRecording === true;
+
   if (isError && voice.state.errorCode === "no-speech") {
     return (
       <View pointerEvents="none" className="absolute inset-x-4 items-center" style={{ bottom }}>
@@ -117,7 +119,7 @@ function EdgeDictationPill() {
                 accessibilityLabel={
                   openSettings
                     ? gt`Open microphone settings`
-                    : voice.rawAudio
+                    : voice.rawAudio || retriesRecording
                       ? gt`Retry`
                       : gt`Retry dictation`
                 }
@@ -132,7 +134,11 @@ function EdgeDictationPill() {
                   void Linking.openSettings();
                 }}
               >
-                <SymbolView name="mic" size={16} tintColorClassName="accent-icon" />
+                <SymbolView
+                  name={retriesRecording ? "arrow.clockwise" : "mic"}
+                  size={16}
+                  tintColorClassName="accent-icon"
+                />
               </Pressable>
             ) : null}
           </>

@@ -291,21 +291,19 @@ describe("global voice input", () => {
   });
 
   it.each([false, true])(
-    "can stop while disabled but only records again after re-enabling dictation (raw audio %s)",
+    "resends a failed recording without recording again, only while voice input is enabled (raw audio %s)",
     async (rawAudio) => {
       let enabled = true;
       const { session, recorder, prepare } = createSession({ canStart: () => enabled });
-      prepare.mockResolvedValueOnce({
-        locale: "en-US",
-        transcribe: async () => {
-          throw new Error("Transcription failed");
-        },
+      const send = vi.fn(async (): Promise<string> => {
+        throw new Error("Sending failed");
       });
+      prepare.mockResolvedValue({ locale: "en-US", transcribe: send });
       const target = {
         ...createVoiceInputTarget("first", () => "", vi.fn(), { start: 0, end: 0 }),
         recordingHandler: rawAudio
           ? async () => {
-              throw new Error("Recording failed");
+              await send();
             }
           : null,
       };
@@ -317,17 +315,15 @@ describe("global voice input", () => {
 
       await session.retry();
       await session.start(target);
-      expect(recorder.record).toHaveBeenCalledOnce();
+      expect(send).toHaveBeenCalledOnce();
       expect(session.getSnapshot().state.phase).toBe("error");
 
       enabled = true;
+      send.mockResolvedValue("spoken text");
       await session.retry();
-      if (rawAudio) {
-        expect(recorder.record).toHaveBeenCalledOnce();
-        await session.start(target);
-      }
-      expect(recorder.record).toHaveBeenCalledTimes(2);
-      session.cancel("first");
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(session.getSnapshot().state.phase).toBe("idle");
+      expect(recorder.record).toHaveBeenCalledOnce();
     },
   );
 

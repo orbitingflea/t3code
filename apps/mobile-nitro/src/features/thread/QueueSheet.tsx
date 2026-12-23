@@ -4,6 +4,7 @@ import {
   composerModelMentionsToPlainText,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
+import { voiceMessageDisplayText } from "@t3tools/client-runtime/fork/chat-voice-transcription";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
@@ -11,6 +12,7 @@ import {
 } from "@t3tools/client-runtime/user-message";
 import {
   AuthOrchestrationOperateScope,
+  type ChatAttachment,
   type EnvironmentId,
   type RunId,
   type ScheduledTaskId,
@@ -33,9 +35,12 @@ import * as Cause from "effect/Cause";
 import { Atom } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
+import { QueuedVoiceRecordings } from "../../fork/voiceTranscription/ChatVoiceMessageBody.tsx";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope, useScheduledTaskTitle } from "../../state/server.ts";
 import {
@@ -56,14 +61,19 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { openAttachment } from "../files/openAttachment.ts";
 import { useMentionedModels } from "./mentionLinks.ts";
 import { useMissingWorkspace } from "./useThreadWorkspace.ts";
 
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+/** The sheet's React root is outside the navigator, so its opener opens attachments. */
+type QueueSheetTarget = QueueTarget & {
+  readonly onOpenAttachment: (attachment: ChatAttachment) => void;
+};
 
 type QueueAction = "steer" | "edit" | "moveUp" | "moveDown" | "remove";
 
-const targetAtom = Atom.make<QueueTarget | null>(null).pipe(Atom.keepAlive);
+const targetAtom = Atom.make<QueueSheetTarget | null>(null).pipe(Atom.keepAlive);
 
 function QueuedAutomationSender(props: {
   readonly environmentId: EnvironmentId;
@@ -106,7 +116,7 @@ function QueueContent() {
 }
 
 /** apps/mobile's ThreadQueueSheet: the thread's queued messages, to send now, edit or remove. */
-function ThreadQueue(props: { readonly target: QueueTarget }) {
+function ThreadQueue(props: { readonly target: QueueSheetTarget }) {
   const theme = useTheme();
   const m = useMessages();
   const { target } = props;
@@ -263,15 +273,38 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           editBlockedReason === null;
         const presentation = message ? resolveUserMessagePresentation(message) : null;
         const attribution = presentation?.attribution ?? null;
-        const displayText = composerModelMentionsToPlainText(
-          queuedDisplayText(
-            withoutVoiceReferences(presentation?.text ?? text, context, attachments),
-          ),
-          (source) => mentionedModels.find((model) => model.source === source)?.label,
+        const voiceTranscripts = message?.voiceTranscripts;
+        const plainText = (value: string) =>
+          composerModelMentionsToPlainText(
+            queuedDisplayText(value),
+            (source) => mentionedModels.find((model) => model.source === source)?.label,
+          );
+        const displayText = plainText(
+          voiceMessageDisplayText({
+            text: presentation?.text ?? text,
+            context,
+            attachments,
+            voiceTranscripts,
+          }),
         );
         const title =
           displayText ||
+          (voiceTranscripts ? "Voice message" : null) ||
           (attachments.length > 0 ? m(msg("Attachments")) : m(msg("Queued message")));
+        const voiceRecordings = (show: "completed" | "unfinished") =>
+          message && voiceTranscripts ? (
+            <QueuedVoiceRecordings
+              threadRef={target}
+              messageId={message.id}
+              attachments={attachments}
+              voiceTranscripts={voiceTranscripts}
+              show={show}
+              onOpen={(attachment) => {
+                uikit().dismissSheet();
+                target.onOpenAttachment(attachment);
+              }}
+            />
+          ) : null;
         return (
           <View key={run.id}>
             <View layout={{ flexDirection: "row", alignItems: "center" }}>
@@ -301,7 +334,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                   <Text
                     fontSize={14}
                     color={isEditing ? theme.muted : theme.foreground}
-                    numberOfLines={1}
+                    {...(voiceTranscripts ? {} : { numberOfLines: 1 })}
                     iosRenderer="label"
                   >
                     {context?.guest === undefined ? title : `${context.guest.name}  ${title}`}
@@ -358,6 +391,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                   onPress={() => void act(run.id, "edit")}
                 />
               </Pressable>
+              {voiceRecordings("completed")}
               {offersSend ? (
                 <Pressable
                   onPress={() => {
@@ -388,6 +422,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                 </Pressable>
               ) : null}
             </View>
+            {voiceRecordings("unfinished")}
             <View layout={{ height: 1 }} style={{ background: theme.border }} />
           </View>
         );
@@ -401,7 +436,7 @@ const uikit = () => (native ??= new T3UIKit());
 let sheet: ViewController | undefined;
 
 /** Opens the native "Queued" sheet for a thread. Its React root is created once and reused. */
-export function openQueueSheet(target: QueueTarget): void {
+function openQueueSheet(target: QueueSheetTarget): void {
   appAtomRegistry.set(targetAtom, target);
   if (sheet === undefined) {
     sheet = new ViewController();
@@ -425,10 +460,18 @@ export function openQueueSheet(target: QueueTarget): void {
 export function QueuedPill(props: { readonly target: QueueTarget; readonly count: number }) {
   const theme = useTheme();
   const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   if (props.count === 0) return null;
   return (
     <View layout={{ alignItems: "center" }}>
-      <Pressable onPress={() => openQueueSheet(props.target)}>
+      <Pressable
+        onPress={() =>
+          openQueueSheet({
+            ...props.target,
+            onOpenAttachment: (attachment) => openAttachment(navigation, props.target, attachment),
+          })
+        }
+      >
         <GlassSurface
           cornerRadius={22}
           interactive

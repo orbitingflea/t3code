@@ -18,6 +18,16 @@ export interface ThreadQueueRowControls {
   readonly isEditing: boolean;
 }
 
+export function queuedMessageDisplayText(text: string): string {
+  return isAttachmentOnlyBootstrapPrompt(text)
+    ? ""
+    : assistantCitationsToPlainText(
+        composerFileLinksToPlainText(
+          replaceComposerContextReferences(text, (reference) => reference.label),
+        ),
+      ).trim();
+}
+
 export function resolveThreadQueueRowControls(input: {
   readonly busy: boolean;
   readonly canPromoteToSteer: boolean;
@@ -47,13 +57,7 @@ export function resolveThreadQueueRowControls(input: {
     canSend: mutationEnabled && (input.canPromoteToSteer || input.canSendNow) && !isEditing,
     dismissAccessibilityLabel: REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL,
     // Editing and sending keep the original text so quoted citations stay linked.
-    displayText: isAttachmentOnlyBootstrapPrompt(input.text)
-      ? ""
-      : assistantCitationsToPlainText(
-          composerFileLinksToPlainText(
-            replaceComposerContextReferences(input.text, (reference) => reference.label),
-          ),
-        ).trim(),
+    displayText: queuedMessageDisplayText(input.text),
     isEditing,
   };
 }

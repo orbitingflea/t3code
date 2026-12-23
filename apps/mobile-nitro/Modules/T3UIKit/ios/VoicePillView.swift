@@ -193,7 +193,7 @@ final class VoicePillView: UIVisualEffectView {
 
     retryButton.setImage(
       UIImage(
-        systemName: "mic",
+        systemName: "arrow.clockwise",
         withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .medium)),
       for: .normal)
     retryButton.tintColor = .label
