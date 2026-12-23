@@ -1,0 +1,281 @@
+import { insertInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import {
+  detectEnvironmentVoiceTurnEndpoint,
+  fetchEnvironmentVoiceVadModel,
+  prepareEnvironmentVoiceTurnEndpoint,
+} from "@t3tools/client-runtime/fork/voice-turn-endpoint";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
+import {
+  createLiveVoiceContextRecord,
+  normalizeLiveVoiceSelectedText,
+} from "@t3tools/shared/fork/liveVoicePrompt";
+import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
+
+import { createComposerFileAttachment } from "../../components/chat/composerAttachmentFiles";
+import { recordingFile } from "../../components/files/voiceWaveform";
+import { toastManager } from "../../components/ui/toast";
+import { resolveLiveComposerDraftTarget, useComposerDraftStore } from "../../composerDraftStore";
+import {
+  awaitAttachmentUploads,
+  getUploadedAttachments,
+  readAttachmentUpload,
+  releaseAttachmentUpload,
+  startAttachmentUpload,
+} from "../../lib/attachmentUploadQueue";
+import { fileContextReference } from "../../lib/composerContextRecords";
+import { newMessageId } from "../../lib/utils";
+import { saveVoiceRecording } from "../../lib/voiceRecordingStore";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { chooseRecordingMicrophone } from "../../speech/browserMicrophones";
+import { prepareBrowserPcmStream } from "../../speech/browserPcmCapture";
+import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
+import {
+  claimVoiceMicrophone,
+  getPresentedVoiceOwnerWindow,
+  isVoiceOwnerPresented,
+} from "../../speech/voiceInputSession";
+import { readPreparedConnection } from "../../state/session";
+import {
+  environmentThreadDetails,
+  startComposerTurn,
+  threadEnvironment,
+} from "../../state/threads";
+import type { LiveVoiceSessionDeps, LiveVoiceTarget } from "./liveVoiceSession";
+import { createSileroVadClient } from "./sileroVadClient";
+
+export function errorText(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message.trim().length > 0) return error.message;
+  return fallback;
+}
+
+function isEditableSelectionNode(node: Node | null): boolean {
+  const element = node instanceof Element ? node : (node?.parentElement ?? null);
+  if (!element) return false;
+  if (element.closest("textarea, input") !== null) return true;
+  if (element instanceof HTMLElement && element.isContentEditable) return true;
+  const editable = element.closest("[contenteditable]");
+  if (!editable) return false;
+  const value = editable.getAttribute("contenteditable")?.toLowerCase();
+  return value === "" || value === "true" || value === "plaintext-only";
+}
+
+function isDraftOwnerOnTargetEnvironment(target: LiveVoiceTarget): boolean {
+  if (typeof target.draftTarget !== "string") return true;
+  const draft = useComposerDraftStore.getState().getDraftThread(target.draftTarget);
+  return draft !== null && draft.environmentId === target.environmentId;
+}
+
+function resolvePresentedWindow(ownerOrTarget: string | LiveVoiceTarget): Window | null {
+  const ownerKey = typeof ownerOrTarget === "string" ? ownerOrTarget : ownerOrTarget.ownerKey;
+  if (typeof ownerOrTarget !== "string" && !isDraftOwnerOnTargetEnvironment(ownerOrTarget)) {
+    return null;
+  }
+  if (!isVoiceOwnerPresented(ownerKey)) return null;
+  return getPresentedVoiceOwnerWindow(ownerKey) ?? (typeof window === "undefined" ? null : window);
+}
+
+export function readBoundThreadSelectedText(
+  ownerOrTarget: string | LiveVoiceTarget,
+): string | undefined {
+  const ownerWindow = resolvePresentedWindow(ownerOrTarget);
+  if (!ownerWindow) return undefined;
+  const selection = ownerWindow.getSelection();
+  if (!selection || selection.isCollapsed) return undefined;
+  if (
+    isEditableSelectionNode(selection.anchorNode) ||
+    isEditableSelectionNode(selection.focusNode)
+  ) {
+    return undefined;
+  }
+  return normalizeLiveVoiceSelectedText(selection.toString());
+}
+
+function attachLiveVoiceWavToDraft(target: LiveVoiceTarget, wav: Uint8Array<ArrayBuffer>): void {
+  const store = useComposerDraftStore.getState();
+  const live = resolveLiveComposerDraftTarget(target.draftTarget);
+  if (live === null) throw new Error("Bound thread draft is no longer available.");
+  const file = recordingFile(wav);
+  saveVoiceRecording(file);
+  const attachment = createComposerFileAttachment(file);
+  const { committedIds } = store.addFiles(live, [attachment], { allowDuplicates: true });
+  const draft = store.getComposerDraft(live);
+  if (committedIds.length === 0 || !draft) {
+    throw new Error("Could not attach voice recording to the composer draft.");
+  }
+  store.setPrompt(
+    live,
+    insertInlineContextReference(
+      draft.prompt,
+      draft.prompt.length,
+      fileContextReference(attachment),
+    ).prompt,
+  );
+  startAttachmentUpload({
+    environmentId: target.environmentId,
+    image: attachment,
+    draftTarget: live,
+  });
+}
+
+function isBoundThreadBusy(environmentId: EnvironmentId, threadId: ThreadId): boolean {
+  const state = appAtomRegistry.get(
+    environmentThreadDetails.stateAtom({ environmentId, threadId }),
+  );
+  return Option.exists(state.data, (thread) => thread.runs.some((run) => run.completedAt === null));
+}
+
+export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps {
+  const vadModelCache = new Map<EnvironmentId, Uint8Array>();
+  const requirePrepared = (environmentId: EnvironmentId) => {
+    const prepared = readPreparedConnection(environmentId);
+    if (!prepared) throw new Error("Environment connection is not ready.");
+    return prepared;
+  };
+
+  return {
+    prepareEndpoint: async (environmentId, signal) => {
+      await runEnvironmentSpeech(
+        prepareEnvironmentVoiceTurnEndpoint(requirePrepared(environmentId)),
+        { signal },
+      );
+    },
+    fetchVadModel: async (environmentId, signal) => {
+      const cached = vadModelCache.get(environmentId);
+      if (cached) return cached;
+      const bytes = await runEnvironmentSpeech(
+        fetchEnvironmentVoiceVadModel(requirePrepared(environmentId)),
+        { signal },
+      );
+      vadModelCache.set(environmentId, bytes);
+      return bytes;
+    },
+    detectTurnEndpoint: async (environmentId, wav, signal) => {
+      const result = await runEnvironmentSpeech(
+        detectEnvironmentVoiceTurnEndpoint(
+          requirePrepared(environmentId),
+          wav,
+          "audio/wav",
+          () => !signal.aborted,
+        ),
+        { signal },
+      );
+      return { complete: result.complete };
+    },
+    createVadClient: createSileroVadClient,
+    startCapture: async (input) => {
+      const stream = await prepareBrowserPcmStream({
+        ...input,
+        getMicrophoneId: chooseRecordingMicrophone,
+      });
+      stream.start();
+      return stream;
+    },
+    dispatchVoiceTurn: async ({ target, wav, selectedText }) => {
+      if (!target.readSendOptions()) {
+        throw new Error("This thread is not ready to send voice messages.");
+      }
+      const file = recordingFile(wav);
+      const attachment = createComposerFileAttachment(file);
+      startAttachmentUpload({ environmentId: target.environmentId, image: attachment });
+      try {
+        await awaitAttachmentUploads([attachment.id]);
+        const uploaded = getUploadedAttachments({
+          environmentId: target.environmentId,
+          images: [attachment],
+        });
+        if (!uploaded) {
+          const failed = readAttachmentUpload(attachment.id);
+          throw new Error(
+            failed?.status === "failed"
+              ? failed.reason
+              : "Could not upload voice recording to the server.",
+          );
+        }
+
+        const sendOptions = target.readSendOptions();
+        if (!sendOptions) {
+          throw new Error("This thread is not ready to send voice messages.");
+        }
+
+        const createdAt = new Date().toISOString();
+        if (!sendOptions.bootstrap?.createThread) {
+          const details = appAtomRegistry.get(
+            environmentThreadDetails.stateAtom({
+              environmentId: target.environmentId,
+              threadId: target.threadId,
+            }),
+          );
+          const serverRuntimeMode = Option.getOrUndefined(details.data)?.thread.runtimeMode;
+          if (serverRuntimeMode !== undefined && serverRuntimeMode !== sendOptions.runtimeMode) {
+            const modeResult = await runAtomCommand(
+              appAtomRegistry,
+              threadEnvironment.setRuntimeMode,
+              {
+                environmentId: target.environmentId,
+                input: {
+                  threadId: target.threadId,
+                  runtimeMode: sendOptions.runtimeMode,
+                  createdAt,
+                },
+              },
+            );
+            if (modeResult._tag === "Failure") {
+              throw new Error(
+                errorText(Cause.squash(modeResult.cause), "Could not update thread permissions."),
+              );
+            }
+          }
+        }
+
+        const dispatchMode = isBoundThreadBusy(target.environmentId, target.threadId)
+          ? "steer"
+          : "auto";
+        const result = await runAtomCommand(appAtomRegistry, startComposerTurn, {
+          environmentId: target.environmentId,
+          input: {
+            threadId: target.threadId,
+            message: {
+              messageId: newMessageId(),
+              role: "user",
+              text: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+              attachments: uploaded,
+              context: {
+                version: 1,
+                records: [
+                  createLiveVoiceContextRecord(
+                    selectedText === undefined ? undefined : { selectedText },
+                  ),
+                ],
+              },
+            },
+            modelSelection: sendOptions.modelSelection,
+            ...(sendOptions.titleSeed ? { titleSeed: sendOptions.titleSeed } : {}),
+            runtimeMode: sendOptions.runtimeMode,
+            interactionMode: sendOptions.interactionMode,
+            dispatchMode,
+            ...(sendOptions.bootstrap ? { bootstrap: sendOptions.bootstrap } : {}),
+            createdAt,
+            waitForSession: true,
+          },
+        });
+        if (result._tag === "Failure") {
+          throw new Error(
+            errorText(Cause.squash(result.cause), "Could not send live voice message."),
+          );
+        }
+        sendOptions.onDispatched?.();
+      } finally {
+        releaseAttachmentUpload(attachment.id);
+      }
+    },
+    attachUtteranceToDraft: attachLiveVoiceWavToDraft,
+    readSelectedText: (ownerKey, target) => readBoundThreadSelectedText(target ?? ownerKey),
+    claimMicrophone: claimVoiceMicrophone,
+    notifyError: (message) => {
+      toastManager.add({ type: "error", title: "Live voice", description: message });
+    },
+  };
+}

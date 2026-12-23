@@ -2,10 +2,10 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { claimVoiceMicrophone, type VoiceMicrophoneOwner } from "../../speech/voiceInputSession";
+import { readBoundThreadSelectedText } from "./liveVoiceDelivery";
 import {
   LiveVoiceSessionController,
   liveVoiceSession,
-  readBoundThreadSelectedText,
   type LiveVoiceSessionDeps,
   type LiveVoiceTarget,
 } from "./liveVoiceSession";
