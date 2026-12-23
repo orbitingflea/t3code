@@ -31,7 +31,6 @@ import {
   resolveGuestMessage,
   cancelQueuedRun,
   confirmSideChatTurn,
-  createThread,
   deleteThread,
   editQueuedRun,
   interruptThreadTurn,
@@ -266,7 +265,6 @@ export function createThreadEnvironmentAtoms<R, E>(
   const sent = {
     armTitleRegeneration: threadCommand("regenerate-title", armTitleRegeneration),
 
-    create: threadCommand("create", createThread),
     delete: threadCommand("delete", deleteThread),
     closeGuestShare: threadCommand("close-guest-share", closeGuestShare),
     resolveGuestMessage: threadCommand("resolve-guest-message", resolveGuestMessage),
@@ -388,7 +386,11 @@ export function createThreadEnvironmentAtoms<R, E>(
     unsnooze: rowAction(sent.unsnooze),
     pin: rowAction(sent.pin),
     unpin: rowAction(sent.unpin),
+<<<<<<< origin/main
     setTag: rowAction(sent.setTag),
+=======
+    setGroup: rowAction(sent.setGroup),
+>>>>>>> upstream/main
   };
   const optimistic = createOptimisticThreadLifecycle(runtime, snapshotAtom);
   /**

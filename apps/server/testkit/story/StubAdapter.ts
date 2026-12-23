@@ -20,6 +20,7 @@ import * as Stream from "effect/Stream";
 
 import { CodexProviderCapabilities } from "../../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import type { Calls } from "./Calls.ts";
+import { makeProviderSession, makeProviderThread } from "../PersistenceFixtures.ts";
 
 export interface StoryProviderConfig {
   readonly driver?: string;
@@ -42,6 +43,8 @@ export interface StoryProviderConfig {
   readonly prefersMessageReferences?: boolean;
   readonly backgroundTasksEndWithProcess?: true;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
+  readonly hasRunningDetachedCommand?: Effect.Effect<boolean>;
+  readonly idleTimeoutMs?: number;
   readonly continuationKey?: string;
   readonly planSelectionTransition?: ProviderAdapter.ProviderAdapter["Service"]["planSelectionTransition"];
   readonly needsOwnTurn?: ProviderAdapter.ProviderAdapter["Service"]["needsOwnTurn"];
@@ -129,6 +132,7 @@ export const make = (input: {
         threadId: ThreadId,
         at: DateTime.Utc,
         forkedFrom: OrchestrationV2ProviderThread["forkedFrom"],
+<<<<<<< origin/main
         nativeId = `native:${forkedFrom === null ? "" : "fork:"}${instanceId}:${threadId}`,
       ): OrchestrationV2ProviderThread => ({
         id: providerThreadIdOf(threadId),
@@ -151,6 +155,22 @@ export const make = (input: {
         createdAt: at,
         updatedAt: at,
       });
+=======
+      ): OrchestrationV2ProviderThread =>
+        makeProviderThread(threadId, providerThreadIdOf(threadId), at, {
+          driver,
+          providerInstanceId: instanceId,
+          providerSessionId: session.providerSessionId,
+          nativeThreadRef: {
+            driver,
+            nativeId: `native:${forkedFrom === null ? "" : "fork:"}${instanceId}:${threadId}`,
+            strength: "strong",
+          },
+          firstRunOrdinal: null,
+          lastRunOrdinal: null,
+          forkedFrom,
+        });
+>>>>>>> upstream/main
 
       const rememberTurn = (
         turn:
@@ -183,18 +203,13 @@ export const make = (input: {
         instanceId,
         driver,
         providerSessionId: session.providerSessionId,
-        providerSession: {
-          id: session.providerSessionId,
+        providerSession: makeProviderSession(session.providerSessionId, now, {
           driver,
           providerInstanceId: instanceId,
-          status: "ready",
           cwd: session.runtimePolicy.cwd ?? "/story",
           model: session.modelSelection.model,
           capabilities,
-          createdAt: now,
-          updatedAt: now,
-          lastError: null,
-        },
+        }),
         prefersMessageReferences: input.config.prefersMessageReferences === true,
         supportsRestartSteerReceipts: () => driver === "codex",
         reportsSteerAcceptance: input.config.reportsSteerAcceptance === true,
@@ -204,6 +219,12 @@ export const make = (input: {
         ...(input.config.hasPendingBackgroundWork === undefined
           ? {}
           : { hasPendingBackgroundWork: input.config.hasPendingBackgroundWork }),
+        ...(input.config.hasRunningDetachedCommand === undefined
+          ? {}
+          : { hasRunningDetachedCommand: input.config.hasRunningDetachedCommand }),
+        ...(input.config.idleTimeoutMs === undefined
+          ? {}
+          : { idleTimeoutMs: input.config.idleTimeoutMs }),
         ...(input.config.prepareCompaction === true
           ? { prepareCompaction: () => Effect.die("unexpected prepareCompaction") }
           : {}),

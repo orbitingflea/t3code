@@ -84,6 +84,7 @@ import React, {
   Suspense,
   type ComponentProps,
   type ClipboardEvent as ReactClipboardEvent,
+  type MouseEvent as ReactMouseEvent,
   use,
   memo,
   useEffect,
@@ -168,7 +169,12 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { hostEnvironmentIdAtom, primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { cn } from "../lib/utils";
 import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
+<<<<<<< origin/main
 import { type OpenFileOptions, rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
+=======
+import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
+import { FileLinkOpenerContext } from "./files/fileLinkOpener";
+>>>>>>> upstream/main
 import { useDiffPanelStore } from "../diffPanelStore";
 import { findLatestTurnChangingFile } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { useOpenIssueLink } from "../lib/openIssueLink";
@@ -856,6 +862,7 @@ function useChatMarkdownState(
   const openPreview = useAtomCommand(previewEnvironment.open, {
     reportFailure: false,
   });
+  const openFileLink = use(FileLinkOpenerContext);
   const pullRequestLinking = usePullRequestLinking(threadRef?.environmentId);
   const environmentId = threadRef?.environmentId ?? explicitEnvironmentId ?? null;
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -1227,6 +1234,7 @@ function useChatMarkdownState(
   const openFileInPanel = (
     fileLinkMeta: MarkdownFileLinkMeta,
     panelPath: string,
+<<<<<<< origin/main
     ...options: [OpenFileOptions?]
   ): OpenedSurface | Promise<OpenedSurface> => {
     if (!threadRef) return null;
@@ -1241,6 +1249,19 @@ function useChatMarkdownState(
             ...options,
           ),
       );
+=======
+    isDirectory: boolean,
+  ) => {
+    if (!threadRef) return;
+    if (isDirectory) {
+      useRightPanelStore
+        .getState()
+        .openFile(threadRef, resolvePanelFilePath(threadRef, panelPath, cwd));
+      return;
+    }
+    const openAt = (path: string) =>
+      openFileLink(threadRef, resolvePanelFilePath(threadRef, path, cwd), fileLinkMeta.line);
+>>>>>>> upstream/main
     if (
       fileLinkMeta.workspaceLookupPath === null ||
       !cwd ||
@@ -1320,7 +1341,6 @@ function useChatMarkdownState(
         isAppBundle={isAppBundle}
         workspaceRelativePath={fileLinkMeta.workspaceRelativePath}
         panelPath={isAppBundle ? null : panelPath}
-        line={fileLinkMeta.line}
         label={fileLinkLabel(
           {
             path: fileLinkMeta.filePath,
@@ -1355,7 +1375,11 @@ function useChatMarkdownState(
         resolveCopyPaths={async () =>
           markdownFileCopyPaths(fileLinkMeta, await resolveHostPath(), cwd)
         }
+<<<<<<< origin/main
         onOpenInPanel={(path, _line, ...options) => openFileInPanel(fileLinkMeta, path, ...options)}
+=======
+        onOpenInPanel={(path, isDirectory) => openFileInPanel(fileLinkMeta, path, isDirectory)}
+>>>>>>> upstream/main
         resolveOpenInDiff={() => resolveOpenInDiff(fileLinkMeta)}
         onOpenMedia={
           threadRef && canPreviewMedia
@@ -1462,6 +1486,12 @@ const CITATION_LEADS_BLOCK = new RegExp(
 const CITATION_ENDS_BLOCK = new RegExp(
   String.raw`^[ \t]*(?:$|\n[ \t]*(?:\n|$)|\n[ \t>]*${LIST_MARKER})`,
 );
+
+// Native word selection stops at spaces, dots and hyphens, so a double-click takes the whole snippet.
+function selectInlineCode(event: ReactMouseEvent<HTMLElement>) {
+  const code = (event.target as Element).closest("code[data-inline-code]");
+  if (code) event.currentTarget.ownerDocument.getSelection()?.selectAllChildren(code);
+}
 
 function markdownHeadingRenderer(level: 1 | 2 | 3 | 4 | 5 | 6) {
   const Tag = `h${level}` as const;
@@ -2471,7 +2501,11 @@ function parseOptions(
 ): MarkdownParseOptions {
   let byFlags = markdownOptions.get(extensions);
   if (!byFlags) markdownOptions.set(extensions, (byFlags = new Map()));
+<<<<<<< origin/main
   const key = `${+flags.math}${+flags.breaks}${+flags.escapeHtml}${+flags.insights}${+flags.speechOffsets}${+!!flags.agentText}${+!!flags.boardLinks}${+!!flags.inline}`;
+=======
+  const key = `${+flags.math}${+flags.breaks}${+flags.escapeHtml}${+flags.insights}${+flags.questions}${+flags.speechOffsets}`;
+>>>>>>> upstream/main
   let options = byFlags.get(key);
   if (!options) byFlags.set(key, (options = { ...flags, extensions }));
   return options;
@@ -2709,6 +2743,7 @@ function ChatMarkdown({
     breaks: lineBreaks,
     escapeHtml: !parseRawHtml,
     speechOffsets,
+    questions: renderInsights,
     insights:
       renderInsights &&
       (streamingBlocks !== null
@@ -2755,6 +2790,7 @@ function ChatMarkdown({
         componentState.isStreaming && (!remounted || text !== textAtMount) ? "" : undefined
       }
       onCopy={handleCopy}
+      onDoubleClick={selectInlineCode}
     >
       <ChatMarkdownRendererContext value={componentState}>{sources}</ChatMarkdownRendererContext>
       {localMediaPreview ? (

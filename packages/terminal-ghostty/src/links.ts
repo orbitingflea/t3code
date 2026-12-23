@@ -1,11 +1,13 @@
 // AGENTS, STOP ADDING A FRICKING REGEX FOR EVERY CLI THAT PRINTS A FILE PATH.
 // IF YOUR FIX NEEDS TO KNOW WHICH TOOL PRINTED THE LINE, DON'T ADD IT HERE.
 
+<<<<<<< origin/main
 import { blankCjkPunctuation, nonCjkScriptPunctuationStop } from "@t3tools/shared/fork/cjkLinkEnd";
 import { scriptPunctuationAfterAscii } from "@t3tools/shared/markdownLinks";
+=======
+>>>>>>> upstream/main
 import { parseFileUrlHref, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
-import { unescapeShellPath } from "@t3tools/shared/path";
 
 export type TerminalLinkKind = "url" | "path";
 
@@ -14,18 +16,6 @@ export interface TerminalLinkMatch {
   text: string;
   start: number;
   end: number;
-  /**
-   * `text` cut after its `:line:col` or after the `(line)` of a pdb frame, or with its closing
-   * `(line,col)`, `:[line,col]` or `:line` and its number, each read as a position. Only the
-   * filesystem can tell grep's `./a.js:1:function` or MSBuild's `/a.cs(1,2)` from a name that
-   * holds those characters, so this stands in when `text` as a whole is not a file.
-   */
-  fallback?: { text: string; end: number };
-  /**
-   * The paths inside a candidate that may also include prose or a build prefix.
-   * The one under the pointer stands in when `text` is not a file.
-   */
-  inner?: TerminalLinkMatch[];
 }
 
 export interface TerminalBufferLineLike {
@@ -45,347 +35,30 @@ export interface WrappedTerminalLinkLine {
   segments: ReadonlyArray<WrappedTerminalLinkLineSegment>;
 }
 
-// Typographic quotes delimit links, except for ’ between letters or digits.
-const LINK_CHAR = /(?:[^\s"'`<>“”‘’«»„‟‹›]|(?<=[\p{L}\p{N}])’(?=[\p{L}\p{N}]))/u.source;
-const URL_PATTERN = new RegExp(String.raw`https?://${LINK_CHAR}+`, "giu");
-// The default PowerShell prompt delimits its unquoted path with `PS ` and `>`.
-const POWERSHELL_PROMPT_PATH_PATTERN = /^PS ((?:[A-Za-z]:[\\/]|\\\\|\/)[^>\r\n]*)>/u;
-// PowerShell prints unquoted script locations as `At C:\My Repo\build.ps1:3 char:5`, or with a
-// POSIX path on macOS and Linux.
-const POWERSHELL_LOCATION_PATTERN =
-  /^At ((?:[A-Za-z]:[\\/]|\/(?!\/))[^:"<>|?*\r\n]+:\d+) char:(\d+)$/u;
-// Node prints unquoted locations as `at fn (path:line:col)` or `at path:line:col`. Only the
-// complete frame tells us that spaces, apostrophes and colons belong to the path. A colon before
-// a space ends a diagnostic's path and one before `//` belongs to a URL, so neither is in a path.
-// A `file:` URI has no other reading to fall back on, so its path holds no colon.
-const NODE_LOCATION = String.raw`(?:(?:\/(?!\/)|[A-Za-z]:[\\/])(?:[^:]|:(?!\s|\/\/))+|file:\/\/\/(?:[A-Za-z]:)?[^:]+):\d+:\d+`;
-const NODE_FRAME_PATTERN = new RegExp(
-  String.raw`^\s*at (?:[^(]+ \((${NODE_LOCATION})\)|(?:async )?(${NODE_LOCATION}))$`,
-  "du",
+// Persian and other scripts join letters with zero-width characters.
+const WORD = String.raw`\p{L}\p{M}\p{N}_\u200C\u200D`;
+const URL_PATTERN = new RegExp(
+  String.raw`https?://(?:[${WORD}\-.~:/?#@!$&*+,;=%]|\([^\s()]*\)|\[[^\s[\]]*\])+(?<![.,:;!?*])`,
+  "giu",
 );
-// The zero width (non-)joiner a word may hold between letters, as Persian `گزارش‌ها` does.
-const JOINER = /(?<=[\p{L}\p{M}])[\u200C\u200D](?=[\p{L}\p{M}])/u.source;
-// A bare path keeps ’ between letters or digits, as in `docs/team’s-notes.md`.
-const BARE_CHAR = String.raw`(?:[\p{L}\p{M}\p{N}._$+@-]|(?<=[\p{L}\p{N}])’(?=[\p{L}\p{N}])|${JOINER})`;
+const FILE_URL_PATTERN = /file:\/\/[^\s"'`<>()]+(?<![.,:;!?*])/giu;
 
-const SEVERITY = String.raw`:? (?:Error|Warning|Deprecation|Fatal|Hint|Note): `;
-const COMPILER_POSITION = String.raw`\(\d+(?:, ?\d+)?\)(?=:\s+(?:(?:fatal )?error|warning) [A-Z]+\d+:|${SEVERITY})`;
-const LOCATION =
-  /(?:\.[\p{L}\p{N}_+-]+|(?<=^|[\\/[])\w+file)(:\d+(?::\d+)?(?=[:\s,)\]]|-\d+: |$)|\(\d+(?:, ?\d+)?\)(?=[: <\w])|\[\d+\](?=: ))/iu;
-const LINE_WORD = String.raw`(?:,|:| on)? line \d+\b(?![\\/])`;
-const WORD_LOCATION = new RegExp(
-  String.raw`${LINE_WORD}| \(line \d+\): |: \d+: |: syntax error in line \d+|: SyntaxError: | \d+:\d+(?:-\d+(?::\d+)?)?\s*$`,
-  "u",
-);
-const LATER_LINE_LOCATION_PATTERN = new RegExp(LINE_WORD, "gu");
-const PATH_NAME = /^(?:[A-Za-z]:[\\/])?(?:[^:"'`<>|\r\n]|(?<=[\p{L}\p{N}])'(?=[\p{L}\p{N}]))+$/u;
-const FILE_NAME = /\.[\p{L}\p{N}_+-]+$/u;
-const ROOT = /^(?:[A-Za-z]:|\.{1,2}|~)?[\\/]/u;
-
-// A label can touch the path ("tool:C:/a.c:1"). Don't consume the drive or a URL scheme.
-const LABEL = /^(?:(?![A-Za-z]:[\\/])[\w.-]+:(?!\/\/) ?)+/u;
-// Multiplexed logs prefix each row with `<stream> | `; exclude bare numeric line gutters.
-const PIPE_PREFIX = /^(?:\d+:\d+:\d+ )?(?!\d+ )[\w.-]+ +\| /u;
-const ROW_PREFIX =
-  /^(?:\d+:\d+:\d+ |SUMMARY: \S+: \S+ |\[[\w.-]+\] |(?:ERROR|WARNING|Found \d+ errors?) in |\s*\d+  |> |[\s│]*on |In |\s+)/u;
-const LOCATION_PREFIX =
-  /^(?:In file included from |\s+from | *(?:--+>|[┌└]─+) | *❯ (?:[^\s/]+ (?=\S+\/))?)/u;
-const FIELD = /[,:] file |\) at |\b(?:[Ee]rror|[Ww]arning) at |, starting at: |', | panicked at /gu;
-
-function diagnosticStart(before: string, after: string) {
-  if (ROOT.test(before)) return 0;
-  const prefix = LOCATION_PREFIX.exec(before);
-  if (prefix) return prefix[0].length;
-  if (!after) {
-    const root = / (?=(?:[A-Za-z]:|\.{1,2}|~)?[\\/])/u.exec(before);
-    if (root) return root.index + 1;
-  }
-  if (after.startsWith("]") || (after.startsWith(": ") && after.includes("]"))) {
-    const open = before.lastIndexOf("[");
-    if (open > before.lastIndexOf("]") && !before.includes("]:")) return open + 1;
-  }
-  if (after.startsWith(")") && /(?:^\s*at |\b0x[\da-f]+:)/iu.test(before)) {
-    return before.lastIndexOf("(") + 1;
-  }
-  const field = [...before.matchAll(FIELD)].at(-1);
-  if (field) return field.index + field[0].length;
-  if (/^(?: on)? line /u.test(after) && !/^(?:[│ ]*on |In )/u.test(before)) {
-    // A folder can itself contain " in ", as in "in /work in progress/a.js on line 3".
-    const rooted = [...before.matchAll(/ (?:at|in) (?=(?:[A-Za-z]:|\.{1,2}|~)?[\\/])/gu)].at(-1);
-    const at = Math.max(before.lastIndexOf(" at "), before.lastIndexOf(" in "));
-    if (rooted && (after.startsWith(" on line ") || /[\\/]/u.test(before.slice(at + 4)))) {
-      return rooted.index + rooted[0].length;
-    }
-    if (at >= 0) return at + 4;
-  }
-  if (after.startsWith(" # ")) return before.indexOf(" ") + 1;
-  return ROW_PREFIX.exec(before)?.[0].length ?? LABEL.exec(before)?.[0].length ?? 0;
-}
-
-// Require stronger evidence for a filename without a directory. Ordinary prose
-// like "I fixed a typo in notes.md on line 4" is not a diagnostic.
-function hasLineMarker(prefix: string, name: string, after: string) {
-  if (/^: \d/u.test(after))
-    return DASH_LINE_AFTER_PATH_PATTERN.test(after) || GROOVY_LINE_AFTER_PATH_PATTERN.test(after);
-  if (/[\\/]/u.test(name)) return true;
-  if (!FILE_NAME.test(name) && !(prefix && /^\w+$/u.test(name))) return false;
-  if (name.includes(" ") && !prefix.endsWith(" file ")) return after.startsWith(": ");
-  if (after.startsWith(", line "))
-    return prefix.endsWith(" file ") && /^, line \d+\.?$/u.test(after);
-  if (after.startsWith(" on line ")) return prefix.includes(": ");
-  if (after.startsWith(" line "))
-    return prefix.trim() !== "" && (prefix !== "In " || /^ line \d+:/u.test(after));
-  return true;
-}
-
-function diagnosticPath(line: string, continues: boolean, location: RegExpExecArray | null) {
-  // A horizontal rule delimits a header with a category and optional status after the file.
-  if (!continues && /[─━]$/u.test(line)) {
-    const header = / [\w/-]+(?: +[A-Z]+)? +[─━]+$/u.exec(line);
-    if (header) {
-      const text = line.slice(0, header.index);
-      const name = text.replace(/(?::\d+){1,2}$/u, "");
-      if (FILE_NAME.test(name) && validDiagnosticPath(name)) return { 0: text, index: 0, name };
-    }
-  }
-  const leading = !continues && LINE_BEFORE_FILE_PATTERN.exec(line);
-  if (leading) {
-    const index = leading.index + leading[0].length;
-    const name = line.slice(index).trimEnd();
-    if (validDiagnosticPath(name)) return { 0: name, index, name };
-  }
-
-  const word = WORD_LOCATION.exec(line);
-  if (!continues && word && (!location || word.index < location.index)) {
-    const before = line.slice(0, word.index);
-    const after = line.slice(word.index);
-    const start = diagnosticStart(before, after);
-    const name = before.slice(start);
-    if (validDiagnosticPath(name) && hasLineMarker(before.slice(0, start), name, after)) {
-      return { 0: name, index: start, name };
-    }
-  }
-  if (!location?.[1]) return;
-  const position = location[1];
-  const end = location.index + location[0].length;
-  const before = line.slice(0, end - position.length);
-  // A diagnostic range like :2:7-9 opens at the first column.
-  const after = line.slice(end).replace(/^-\d+(?=: )/u, "");
-  // A message can wrap below the viewport after a complete compiler location.
-  const compilerPosition = position.startsWith("(") || /^:\d+:\d+$/u.test(position);
-  if (continues && (!compilerPosition || !/^(?: - |: )/u.test(after))) return;
-  // A type or number can prefix a frame, as in "module.Exception@path(3): " or "#0 /path(3): ".
-  // Elsewhere @ and # belong to the path.
-  const framePrefix =
-    /^\(\d+\)$/u.test(position) && after.startsWith(": ")
-      ? /^(?:(?:\w+\.)*[A-Z]\w*@|#\d+ (?=\/|[A-Za-z]:[\\/]))/u.exec(before)
-      : null;
-  const start = framePrefix?.[0].length ?? diagnosticStart(before, after);
-  const name = before.slice(start);
-  if (!validDiagnosticPath(name) || /^\d+(?:\.\d+)+$/u.test(name)) return;
-  if (after.startsWith(":") && !/^:(?:\s|in |$)/u.test(after)) return;
-
-  // Leave unambiguous paths to the ordinary matcher, which keeps the
-  // literal filename as an alternative for grep and compiler locations.
-  const hasDirectory = /[\\/]/u.test(name);
-  if (!name.includes(" ")) {
-    if (hasDirectory && before.charAt(start - 1) !== ":" && !position.startsWith("(")) return;
-  } else {
-    // A label, prefix or field before the name marks where it starts. At the start of a row
-    // only a compiler message after the location tells a file name from prose.
-    if (
-      !start &&
-      !hasDirectory &&
-      !position.startsWith("(") &&
-      !/^(?:: (?:error|warning)\b| - | [A-Z]+\d+| at | in )/iu.test(after) &&
-      !/^: [A-Z]+\d+: /u.test(after)
-    )
-      return;
-    if (after && !start && !ROOT.test(name) && !/^(?::| - | (?:[A-Z]+\d+|at |in ))/u.test(after))
-      return;
-    if (ROOT.test(name) && / (?:[A-Za-z]:)?[\\/]/u.test(name)) return;
-  }
-  return { 0: line.slice(start, end), index: start, name };
-}
-
-// A message can quote an earlier one before its own location, as Perl's
-// `inner at a.pl line 3. at /My Scripts/b.pl line 4.` does. `diagnosticPath` reads the first
-// ` line N`; each later one names the file after the ` at ` or ` in ` that follows the one before.
-function* laterLineDiagnostics(line: string) {
-  let from: number | undefined;
-  for (const word of line.matchAll(LATER_LINE_LOCATION_PATTERN)) {
-    if (from !== undefined) {
-      const before = line.slice(from, word.index);
-      const after = line.slice(word.index);
-      const start = diagnosticStart(before, after);
-      const prefix = before.slice(0, start);
-      const name = before.slice(start);
-      if (
-        / (?:at|in) $/u.test(prefix) &&
-        validDiagnosticPath(name) &&
-        hasLineMarker(prefix, name, after)
-      ) {
-        yield { 0: name, index: from + start, name };
-      }
-    }
-    from = word.index + word[0].length;
-  }
-}
-
-function validDiagnosticPath(name: string) {
-  return PATH_NAME.test(name) && name.trim() === name && !name.includes("\\ ");
-}
-
-// Bare paths start only at a segment boundary: hover detection runs this on
-// every frame, so separator-free output must not be rescanned at every suffix.
-// A leading Expo group like `(home,search)` needs a location after the path. Inside a path,
-// the separator after the group distinguishes it from a compiler location like `(2,9)`.
-const ROUTE_GROUP = String.raw`\([\p{L}\p{M}\p{N}.,_-]+\)(?=[\\/])`;
-// Next.js `(..)` can prefix a segment. TanStack allows `{-$param}` and `{$}`, never `${dir}`.
-const PATH_SEGMENTS = String.raw`(?:[\\/](?:\(\.{1,3}\))*(?:${BARE_CHAR}|\[{1,2}[\p{L}\p{M}\p{N}._-]+(?:=[\p{L}\p{N}_]+)?\]{1,2}|(?<!\$)\{-?\$[\p{L}\p{M}\p{N}_]*\}|${ROUTE_GROUP})+)+`;
-const PATH_LOCATION = String.raw`(?:(?::\d+){1,2}|${COMPILER_POSITION})`;
-// Unescaped shell operators end an unquoted shell path so pipelines keep each command's link.
-const SHELL_LINK_CHAR =
-  /(?:[^\s"'`<>“”‘’«»„‟‹›|;&]|(?<=(?<!\\)\\)[|;&]|(?<=[\p{L}\p{N}])’(?=[\p{L}\p{N}]))/u.source;
-const ESCAPED_FIRST_SEGMENT_CHAR = String.raw`(?:${BARE_CHAR}|[#,%!^~])`;
-// Shells escape spaces in unquoted POSIX paths. Keep the raw span for the terminal.
-const ESCAPED_PATH = String.raw`(?<escaped>(?:~\/|\.{1,2}\/|\/|(?<!${ESCAPED_FIRST_SEGMENT_CHAR})${BARE_CHAR}${ESCAPED_FIRST_SEGMENT_CHAR}*\/)${SHELL_LINK_CHAR}+(?:(?<=\\) ${SHELL_LINK_CHAR}+)+|(?<!${ESCAPED_FIRST_SEGMENT_CHAR}|(?<!\\)\\ )${BARE_CHAR}${ESCAPED_FIRST_SEGMENT_CHAR}*(?:\\ ${ESCAPED_FIRST_SEGMENT_CHAR}*)+\/${SHELL_LINK_CHAR}*(?:(?<=\\) ${SHELL_LINK_CHAR}+)*)`;
-const FILE_PATH_PATTERN = new RegExp(
-  String.raw`${ESCAPED_PATH}|(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)(?:(?!\(\d+, \d+\)${SEVERITY})${LINK_CHAR})+(?:\(\d+, \d+\)(?=${SEVERITY}))?|(?<![\p{L}\p{M}\p{N}._$+@-]|[\p{L}\p{N}]’|${JOINER})(?:${ROUTE_GROUP}${PATH_SEGMENTS}${PATH_LOCATION}|${BARE_CHAR}+(?:${PATH_SEGMENTS}|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|(?<reference>:\d+: )|:\(\d+,\d+\)-\(\d|${COMPILER_POSITION}|(?<=\.s[ac]ss) \d+:\d+ {2}))${PATH_LOCATION}?)`,
+const FIRST_CHAR = String.raw`[${WORD}.~@$+\-]`;
+const TOKEN_START = String.raw`(?<![${WORD}.~@$+\-/\\])`;
+// Route folders such as `[id]` and `(home)` are part of a path; `a.ts[4]` and `a.ts(3,7)` are not.
+const ROUTE_PART = String.raw`(?:\[{1,2}[${WORD}.\-]+\]{1,2}(?=[${WORD}./\\\-])|\([${WORD}.\-]+\)(?=[/\\]))`;
+const PATH_CHAR = String.raw`(?:[${WORD}.~@$+\-#=%]|${ROUTE_PART})`;
+const LINE_AND_COLUMN = String.raw`(?::\d+){0,2}`;
+// `dir/file`, `/dir`, `~/dir`, `../..` or `C:\dir`, or a lone `file.ext` that a position follows.
+const PATH_PATTERN = new RegExp(
+  String.raw`${TOKEN_START}(${ROUTE_PART})?(?:(?:[A-Za-z]:|${FIRST_CHAR}+)?(?:[/\\]${PATH_CHAR}+)+(?:(?<!\.)|(?<=[/\\]\.{1,2}))|${FIRST_CHAR}*\.\p{L}[${WORD}]*(?=:\d|\(\d+[,:)]|[,:]?(?: on)? line \d))${LINE_AND_COLUMN}`,
   "gu",
 );
-// Between its quotes a path may hold spaces: a root or `dir/` and the rest, or a spaced `name.ext`.
-// Its first segment keeps ' or ’ between letters or digits, as a bare path does, and `,&!` as in
-// `'Smith, John.pdf'` or `'Q&A notes/file.md'`. A name or first folder may end in the `(1)` or
-// `[draft]` that makes ls quote it, as in `'Project (1)/Report.pdf'`.
-const QUOTED_CHAR = String.raw`(?:[\p{L}\p{M}\p{N}._ ,&!-]|(?<=[\p{L}\p{N}])['’](?=[\p{L}\p{N}])|${JOINER})`;
-const QUOTED_SUFFIX = /(?:\([\p{L}\p{M}\p{N} _-]*\)|\[[\p{L}\p{M}\p{N} _-]*\])/u.source;
-// A first folder can hold the same symbols as a bare path without treating an email as a file.
-const QUOTED_FOLDER = String.raw`(?:${QUOTED_CHAR}|[$+@])+${QUOTED_SUFFIX}?`;
-const QUOTED_PATH_CONTENT_PATTERN = new RegExp(
-  String.raw`^(?:(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\|${QUOTED_FOLDER}[\\/])[^\r\n]*|${QUOTED_CHAR}+(?:${QUOTED_SUFFIX}(?:\.[\p{L}\p{M}\p{N}_-]+)*)?\.[\p{L}\p{M}\p{N}_-]+(?::\d+){0,2})$`,
-  "u",
-);
-// Keep inner paths in commands like `"cd app && ./run.sh"` and `"$ cat src/a.ts"`, but not
-// a shorter prefix of `"C++/main.cpp copy.cpp"` where the first folder has no space.
-const QUOTED_PROSE_PATTERN = /^(?:[^\\/]*[,&!]|(?=[^\\/]* )[^\\/]*[$+@])/u;
-const POSITION_AFTER_QUOTE_PATTERN = /(?::\d+){0,2}/uy;
-const LATIN_WORD_CHARACTER_PATTERN = /^[\p{Script=Latin}\p{N}]$/u;
-// The prefix of a string literal, as in Python's `b'my dir/a.txt'`.
-const STRING_PREFIX_PATTERN = /(?<![\p{L}\p{N}_])[bfru]{1,2}$/iu;
-// The `:line` or `:line:col` that grep, ripgrep and Ruby backtraces follow with a colon and text.
-const POSITION_BEFORE_TEXT_PATTERN = /^.+?(?::\d+){1,2}(?=:)/u;
-const POSITIONS_ONLY_PATTERN = /^(?::\d+)+$/u;
-const LINE_AND_COLUMN_END_PATTERN = /(?::\d+){2}$/u;
-// The file name before the text that grep prints without `-n`, as in `./src/a.js:function f() {`.
-const NAME_BEFORE_TEXT_PATTERN = /^(?:[A-Za-z]:)?[^:]+?\.[\p{L}\p{N}_-]+(?=:(?:[^\d\\/]|\/[/*]))/u;
-// The `(line)` or `(line,col)` that MSBuild, MSVC and PHP stack frames put right after a file name,
-// or the `(line:col)` of Odin.
-const PARENTHESIZED_POSITION_PATTERN = /(?<![\\/])\((\d+)(?:[,:] ?(\d+))?\)$/u;
-// The `-12-` that `grep -C` and `rg -C` put after the file name on a context line.
-const CONTEXT_LINE_POSITION_PATTERN = /^(.*?\.[\p{L}\p{N}_]+)-(\d+)-/u;
-// The `:(10,5)-(12,3)` span that GHC puts after a path for an error over several lines: kept on
-// a path that holds parentheses, or read after a bare path that stops before them.
-const SPAN_POSITION_PATTERN = /(?<![\\/]):\((\d+),(\d+)\)-\(\d+,\d+\)$/u;
-const SPAN_AFTER_PATH_PATTERN = /^:\((\d+),\d+\)-\(\d+,\d+\)/u;
-// The `:[line]` or `:[line,col]` that Maven's compiler plugin puts there instead.
-const BRACKETED_POSITION_PATTERN = /(?<![\\/]):\[(\d+)(?:,(\d+))?\]$/u;
-// The `[line]` that ksh puts right after a script's name, as in `./deploy.ksh[4]: foo: not found`.
-const KSH_POSITION_PATTERN = /(?<=\.\p{L}[\p{L}\p{N}]*)\[(\d+)\]$/u;
-// The `:line 29` that .NET stack frames put there; the candidate stops at the space, so the
-// number is read from the text after it.
-const LINE_WORD_PATTERN = /(?<![\\/]):line$/u;
-const NUMBER_AFTER_LINE_WORD_PATTERN = /^ (\d+)\b/u;
-// The `, line 12` that a Python traceback puts after the quoted file name, the ` line: 12`
-// that Gradle puts after `Build file '...'`, the `: line 12` that Ansible puts after
-// `appears to be in '...'` and the ` line 12` that Tcl puts after `(file "..."`.
-const LINE_AFTER_QUOTE_PATTERN = /^(?:",? line |' line: |': line )(\d+)\b/u;
-// The `: line 3` of bash, the ` on line 3` of PHP, the ` line 3` of Perl, the `, line 3` of
-// Swift runtime errors and macOS `assert` and the ` (line 3)` of fish after a bare path.
-const LINE_AFTER_PATH_PATTERN = /^(?:(?::| on|,)? | \((?=line \d+\)))line (\d+)\b(?![\\/])/u;
-// The `: 3: ` of dash, read only when one of dash's own messages runs to the end of the line:
-// `grep -H` prints the same `path: 3: text` for a file line that starts with ` 3:`. Free text ends
-// in `\S` so it shares no space with the `\s*` after it; hover runs this on every frame, and a
-// long line that fails at its end must not be retried at every split of its spaces.
-const DASH_ERROR = String.raw`: (\d+): (?:(?:Syntax error: |arithmetic expression: |set: Illegal option -|exit: Illegal number: |cd: can't cd to ).*\S|Bad substitution|(?:\.: )?cannot (?:open|create) [^:]+: (?:No such file|Directory nonexistent|Permission denied)|shift: can't shift that many|local: not in a function|read: arg count|[^:]+: (?:not found|Permission denied|parameter not set(?: or null)?|is read only))\s*$`;
-const DASH_LINE_AFTER_PATH_PATTERN = new RegExp(`^${DASH_ERROR}`, "u");
-// The `: 3: ` of groovyc, read only when Groovy's own ` @ line 3, column 13.` repeats the line at the end.
-const GROOVY_ERROR = String.raw`: (\d+): .* @ line \1, column \d+\.\s*$`;
-const GROOVY_LINE_AFTER_PATH_PATTERN = new RegExp(`^${GROOVY_ERROR}`, "u");
-// The `(line)` that pdb follows with the function name, as in `/a.py(3)f()` or `/a.py(3)f()->None`;
-// the candidate stops at the `>`.
-const POSITION_BEFORE_FUNCTION_PATTERN = /^.+[^\\/]\(\d+\)(?=[\p{L}\p{M}\p{N}_]+\(\)-?$)/u;
-// The `(10:5)` that Babel ends `SyntaxError: /src/App.jsx: Unexpected token (10:5)` with; its
-// column counts from 0, so only the line is read.
-const BABEL_POSITION_AFTER_PATH_PATTERN = /^: .*\((\d+):\d+\)\s*$/u;
-// `SyntaxError: `, or a `[plugin:<name>] ` tag whose name is `[\w:-]+`, ending where the candidate
-// starts. Tested from the end rather than with one unanchored `$`, which makes the engine try every
-// start position in the prefix: with a candidate every few characters that is quadratic.
-const BABEL_PLUGIN_NAME_PATTERN = /^[\w:-]+$/u;
-function isBabelPrefix(before: string): boolean {
-  if (before.endsWith("SyntaxError: ")) return true;
-  if (!before.endsWith("] ")) return false;
-  const open = before.lastIndexOf("[plugin:", before.length - 2);
-  if (open === -1) return false;
-  const name = before.slice(open + "[plugin:".length, before.length - 2);
-  return name.length > 0 && BABEL_PLUGIN_NAME_PATTERN.test(name);
-}
-const LINE_BEFORE_FILE_PATTERN =
-  /(?:(?:--|near )line (\d+) of file |bad config line (\d+) in file )/u;
-// The line that Graphviz puts after `Error: <path>`.
-const GRAPHVIZ_LINE_AFTER_PATH_PATTERN = /^: syntax error in line (\d+)\b/u;
-// The `(2:11)` that Prettier ends `[error] src/a.js: SyntaxError: Unexpected token (2:11)` with;
-// its column counts from 1, so both are read.
-const PRETTIER_POSITION_AFTER_PATH_PATTERN = /^: .*\((\d+:\d+)\)\s*$/u;
-// The ` 5:0-30` that webpack and Rspack put after the module in `ERROR in ./src/a.js 5:0-30`; its
-// columns count from 0, so only the line is read.
-const WEBPACK_POSITION_AFTER_PATH_PATTERN = /^ (\d+):\d+(?:-\d+(?::\d+)?)?\s*$/u;
-// The ` (1:9)` that Rollup puts after the module in `src/main.js (1:9): "x" is not exported`; its
-// column counts from 0, so only the line is read.
-const ROLLUP_POSITION_AFTER_PATH_PATTERN = /^ \((\d+):\d+\)(?=: |\s*$)/u;
-// The ` 1:19  ` that Sass stack frames put between a bare path and the member, as in
-// `src/_mix.scss 1:19  m()`.
-const POSITION_BEFORE_MEMBER_PATTERN = /^ (\d+:\d+)(?= {2})/u;
-
-function adjacentPosition(before: string, after: string, continues: boolean) {
-  const direct =
-    LINE_AFTER_PATH_PATTERN.exec(after) ??
-    SPAN_AFTER_PATH_PATTERN.exec(after) ??
-    POSITION_BEFORE_MEMBER_PATTERN.exec(after);
-  if (direct || continues) return direct?.[1];
-  if (before.endsWith(" file ")) {
-    const leading = LINE_BEFORE_FILE_PATTERN.exec(before);
-    if (leading && leading.index + leading[0].length === before.length)
-      return leading[1] ?? leading[2];
-  }
-  return (
-    (isBabelPrefix(before) ? BABEL_POSITION_AFTER_PATH_PATTERN.exec(after) : null) ??
-    (before === "[error] " ? PRETTIER_POSITION_AFTER_PATH_PATTERN.exec(after) : null) ??
-    (before === "Error: " ? GRAPHVIZ_LINE_AFTER_PATH_PATTERN.exec(after) : null) ??
-    (/^(?:ERROR|WARNING) in $/u.test(before)
-      ? WEBPACK_POSITION_AFTER_PATH_PATTERN.exec(after)
-      : null) ??
-    DASH_LINE_AFTER_PATH_PATTERN.exec(after) ??
-    GROOVY_LINE_AFTER_PATH_PATTERN.exec(after) ??
-    ROLLUP_POSITION_AFTER_PATH_PATTERN.exec(after)
-  )?.[1];
-}
-
-// Prose runs an en or em dash into the next word, as in `/src/a.ts—the handler`; only the
-// filesystem can tell that from a name such as `draft—final.md`.
-const FILE_BEFORE_DASH_PATTERN = /^(.+?(?:\.[\p{L}\p{N}_-]+|:\d+(?::\d+)?))[\u2013\u2014][^\\/]*$/u;
-// A trailing colon goes too: compilers end `file:line:col:` with one, and logs `GET <url>: 404`.
-const TRAILING_PUNCTUATION_PATTERN = /(?<![.,;:!?…])[.,;:!?…]+$/;
-// A question mark is legal in filenames; only exclude query-bearing request targets.
-const REQUEST_ROUTE_PATTERN =
-  /(?:^|[\s"'`])(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE|proxying)\s+["'`]?(?:\/|[A-Za-z0-9_-]+\/)[^\s?]*\?\S*/g;
-// The tail of `redis://host/0` or `file:///a.mjs` is not a path. One-letter schemes stay drives,
-// a diff's `+` or `-` may lead, and the lookbehind keeps runs from being rescanned at every suffix.
-// A scheme never starts inside a path or file name, so `src/my_lib.rs:/// docs` from grep keeps its file.
-const SCHEME_URL_PATTERN = new RegExp(
-  String.raw`(?<![A-Za-z\d_+.\\/-])[+-]?[A-Za-z][A-Za-z\d+.-]+:\/\/${LINK_CHAR}+`,
+const QUOTED_PATTERN = new RegExp(
+  String.raw`(?<![${WORD}])(["'\x60])((?:(?!\1).)*?(?:[/\\](?:(?!\1).)*|\.\p{L}[${WORD}]*${LINE_AND_COLUMN}))\1(?![${WORD}])`,
   "gu",
 );
+<<<<<<< origin/main
 // Nor is the tail of an SCP-style Git remote such as `git@github.com:acme/widgets.git`. Only a
 // path wholly inside the tail is dropped, so `src/contact@support.vue:12:3` keeps its link.
 const SCP_REMOTE_PATTERN = /(?<![\w.@-])[\w.-]+@[\w.-]+:[^\s"'`<>]+/gu;
@@ -779,32 +452,29 @@ function endAtMarkdownLabel(path: string, separated: string): string {
 const FOLDER_TAIL_PATTERN = new RegExp(
   String.raw`^(?:[\\/](?:(?<=\(\d+), (?=\d+\)${SEVERITY})|[^\s"'\x60<>])*)?`,
   "u",
+=======
+// An unquoted path from a root may hold spaces, up to its file extension.
+const SPACED_PATTERN = new RegExp(
+  String.raw`${TOKEN_START}(?:[A-Za-z]:|~|\.{1,2})?[/\\](?:[^\s:"'\x60<>|]| (?=[\p{L}\p{N}([]))+?\.\p{L}[${WORD}]*(?=\.?(?:[\s:,;()\]]|$))${LINE_AND_COLUMN}`,
+  "gu",
+>>>>>>> upstream/main
 );
+// `(3,7)`, `(3:7)` or `(3)`, or `, line 3`, ` on line 3` and `: line 3`, right after a path.
+const POSITION_AFTER_PATH_PATTERN =
+  /^(?:\((\d+)(?:[,:] ?(\d+))?\)|["'`]?[,:]?(?: on)? line (\d+)\b)/u;
 
-// A folder whose name has a space would end at it, so an unquoted path under the terminal's own
-// folder is read from that folder on. Each match starts where a bare path could and runs to the
-// next space, as other paths do.
-function* spacedFolderCandidates(line: string, separatedLine: string, folder: string) {
-  // Windows tools may print the folder with either separator, as in `C:/My App` for `C:\My App`.
-  const separatorsAsEither = folder
-    .replace(/[\\/]+$/u, "")
-    .split(/[\\/]/u)
-    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"))
-    .join("[\\\\/]");
-  for (const { 0: root, index } of line.matchAll(new RegExp(separatorsAsEither, "gu"))) {
-    if (/[^\s"'`<>(=:[{*]/u.test(line.charAt(index - 1))) continue;
-    const start = index + root.length;
-    const tail = FOLDER_TAIL_PATTERN.exec(line.slice(start))?.[0] ?? "";
-    const unlabelled = endAtMarkdownLabel(tail, separatedLine.slice(start, start + tail.length));
-    // A path that is ASCII up to a full-width mark ends there, as other paths do; the folder's
-    // space is ASCII too, and a mark in the folder's own name stays.
-    const stop = scriptPunctuationAfterAscii((root + unlabelled).replaceAll(" ", "_"));
-    const rest = stop > root.length ? unlabelled.slice(0, stop - root.length) : unlabelled;
-    const after = line.slice(start + rest.length);
-    // `/my app2` and `/my app.bak` are other folders; `/my app.` ends a sentence.
-    if (rest === "" && !/^(?:$|[\s"'`<>)\]}*]|[:,.;](?:$|\s))/u.test(after)) continue;
-    yield { 0: root + rest, index };
+/** The links on a line. Matches may overlap; the first one that names a file is the link. */
+export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
+  const links: TerminalLinkMatch[] = [];
+  for (const { 0: text, index: start } of line.matchAll(URL_PATTERN))
+    links.push({ kind: "url", text, start, end: start + text.length });
+  for (const { 0: url, index: start } of line.matchAll(FILE_URL_PATTERN)) {
+    const text = url.replace(/:(\d+)(?::(\d+))?$/u, (_, row: string, column?: string) =>
+      column ? `#L${row}C${column}` : `#L${row}`,
+    );
+    links.push({ kind: "path", text, start, end: start + url.length });
   }
+<<<<<<< origin/main
 }
 
 // In "build my dir/a.ts:3", the first word might be a build label. Try the
@@ -1027,6 +697,29 @@ function extractUnframedLinks(
     )
     .concat(fileMatches)
     .toSorted((a, b) => a.start - b.start);
+=======
+  const urls = [...links];
+  const addPath = (path: string, start: number) => {
+    const end = start + path.length;
+    if (urls.some((url) => start < url.end && url.start < end)) return;
+    const position = /:\d+$/u.test(path) ? null : POSITION_AFTER_PATH_PATTERN.exec(line.slice(end));
+    const row = position?.[1] ?? position?.[3];
+    const column = position?.[2];
+    const text = `${path}${row ? `:${row}` : ""}${column ? `:${column}` : ""}`;
+    links.push({ kind: "path", text, start, end });
+  };
+  // `PATH_PATTERN` already finds a quoted `dir/file` without these characters.
+  for (const { 2: path = "", index } of line.matchAll(QUOTED_PATTERN))
+    if (/[ ,']/u.test(path) || !/[/\\]/u.test(path)) addPath(path, index + 1);
+  for (const { 0: path, index } of line.matchAll(SPACED_PATTERN))
+    if (path.includes(" ")) addPath(path, index);
+  for (const { 0: path, 1: folder, index } of line.matchAll(PATH_PATTERN)) {
+    addPath(path, index);
+    // It may be a tag instead, as in `[ERROR]src/a.ts`.
+    if (folder) addPath(path.slice(folder.length), index + folder.length);
+  }
+  return links;
+>>>>>>> upstream/main
 }
 
 export function isTerminalUrl(value: string): boolean {

@@ -51,7 +51,6 @@ interface MarkdownFileLinkProps {
   isAppBundle?: boolean;
   workspaceRelativePath: string | null;
   panelPath: string | null;
-  line?: number | undefined;
   label: string;
   labelPrefix?: string | undefined;
   /** Whether read aloud says this chip's file, rather than passing over it. */
@@ -60,12 +59,16 @@ interface MarkdownFileLinkProps {
   theme: "light" | "dark";
   threadRef?: ScopedThreadRef | undefined;
   onOpen?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
+<<<<<<< origin/main
   /** The surface it opened in the panel, or null. */
   onOpenInPanel: (
     panelPath: string,
     line: number | undefined,
     options?: OpenFileOptions,
   ) => OpenedSurface | Promise<OpenedSurface>;
+=======
+  onOpenInPanel: (panelPath: string, isDirectory: boolean) => void;
+>>>>>>> upstream/main
   /** Opens the file in the thread's diff, or null when no turn changed it. */
   resolveOpenInDiff?: (() => (() => void) | null) | undefined;
   resolveDragPath: () => Promise<string>;
@@ -90,7 +93,6 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   isAppBundle = false,
   workspaceRelativePath,
   panelPath,
-  line,
   label,
   labelPrefix,
   spoken,
@@ -154,7 +156,11 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
 
   const handleOpenInFilePreview = () => {
     if (threadRef && panelPath) {
+<<<<<<< origin/main
       void onOpenInPanel(panelPath, line);
+=======
+      onOpenInPanel(panelPath, isDirectory);
+>>>>>>> upstream/main
       return;
     }
     if (onOpenMedia) {
@@ -505,7 +511,6 @@ function areMarkdownFileLinkPropsEqual(
     previous.environmentId === next.environmentId &&
     previous.workspaceRelativePath === next.workspaceRelativePath &&
     previous.panelPath === next.panelPath &&
-    previous.line === next.line &&
     previous.label === next.label &&
     previous.labelPrefix === next.labelPrefix &&
     previous.spoken === next.spoken &&

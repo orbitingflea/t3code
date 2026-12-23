@@ -436,7 +436,6 @@ export function makeAntigravityAcpAdapterFlavor(
       const boundState = readAntigravityRuntimeState(runtime);
       return boundState === undefined ? wrapped : bindAntigravityRuntimeState(wrapped, boundState);
     },
-    Effect.provideService(SecureRandom.SecureRandom, options.random),
     Effect.mapError((cause): EffectAcpErrors.AcpError =>
       cause._tag === "ProviderSetupError"
         ? new EffectAcpErrors.AcpTransportError({ detail: cause.detail, cause })
