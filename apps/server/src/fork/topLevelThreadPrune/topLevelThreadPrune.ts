@@ -17,6 +17,10 @@ import type * as ThreadCommandExecutor from "../../orchestration-v2/ThreadComman
 import { planThreadDeletion } from "../../orchestration-v2/ThreadDeletion.ts";
 import { ensureSealedWorkerThreadsSchema } from "../workerThreadPrune/sealedWorkerThreads.ts";
 import {
+  isThreadVerifiedAtSequence,
+  type VerifiedPruneTargets,
+} from "../workerThreadPrune/verifiedPruneTargets.ts";
+import {
   buildPostOrderThreadDag,
   isThreadInRecovery,
   LOCK_HANDOFF_PAUSE,
@@ -49,12 +53,14 @@ export type TopLevelContentRows = Readonly<Record<TopLevelContentTable, number>>
 export interface TopLevelThreadPruneOptions {
   readonly idleDays?: number;
   readonly includePinned?: boolean;
+  readonly verifiedTargets?: VerifiedPruneTargets;
 }
 
 export interface TopLevelThreadPrunePlan {
   readonly now: DateTime.Utc;
   readonly idleDays: number;
   readonly includePinned: boolean;
+  readonly verifiedTargets?: VerifiedPruneTargets;
   readonly topLevelThreadCount: number;
   /** Idle top-level threads kept due to active runs, holds, recovery, schedules, PR watches, or active children/forks. */
   readonly keptThreadCount: number;
@@ -529,7 +535,9 @@ const canPruneTopLevelThreadInTransaction = Effect.fnUntraced(function* (
   idleDays: number,
   includePinned: boolean,
   holdTables: HoldTablesInfo,
+  verifiedTargets?: VerifiedPruneTargets,
 ) {
+  if (!(yield* isThreadVerifiedAtSequence(sql, threadId, verifiedTargets))) return false;
   const rootCheck = yield* checkSingleThreadEligibility(sql, threadId, now, idleDays, {
     includePinned,
     expectTopLevel: true,
@@ -542,6 +550,7 @@ const canPruneTopLevelThreadInTransaction = Effect.fnUntraced(function* (
   if (!sameThreadIdSet(descendants.cascadedIds, expectedCascadeIds)) return false;
 
   for (const childId of descendants.cascadedIds) {
+    if (!(yield* isThreadVerifiedAtSequence(sql, childId, verifiedTargets))) return false;
     const childCheck = yield* checkSingleThreadEligibility(sql, childId, now, idleDays, {
       includePinned,
       expectTopLevel: false,
@@ -584,6 +593,7 @@ export const planTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.plan")(fun
   const sql = yield* SqlClient.SqlClient;
   const idleDays = normalizeIdleDays(options?.idleDays);
   const includePinned = options?.includePinned ?? false;
+  const verifiedTargets = options?.verifiedTargets;
   const now = yield* DateTime.now;
 
   return yield* sql
@@ -632,7 +642,10 @@ export const planTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.plan")(fun
           });
           if (!base.idle) continue;
 
-          if (!base.eligible) {
+          if (
+            !base.eligible ||
+            !(yield* isThreadVerifiedAtSequence(sql, threadId, verifiedTargets))
+          ) {
             keptThreadCount += 1;
             continue;
           }
@@ -651,6 +664,10 @@ export const planTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.plan")(fun
 
           let childBlocked = false;
           for (const childId of descendants.cascadedIds) {
+            if (!(yield* isThreadVerifiedAtSequence(sql, childId, verifiedTargets))) {
+              childBlocked = true;
+              break;
+            }
             const childCheck = yield* checkSingleThreadEligibility(sql, childId, now, idleDays, {
               includePinned,
               expectTopLevel: false,
@@ -690,6 +707,7 @@ export const planTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.plan")(fun
           now,
           idleDays,
           includePinned,
+          ...(verifiedTargets === undefined ? {} : { verifiedTargets }),
           topLevelThreadCount,
           keptThreadCount,
           threadIds,
@@ -1015,6 +1033,7 @@ export const executeTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.execute
             plan.idleDays,
             plan.includePinned,
             holdTables,
+            plan.verifiedTargets,
           ),
           events: deletion.events,
           // Offline mode has no EffectWorker running, so it purges and cleans attachments directly

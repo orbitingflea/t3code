@@ -26,6 +26,10 @@ import * as ProjectionMaintenance from "../../orchestration-v2/ProjectionMainten
 import * as ProjectionStoreV2 from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadCommandExecutor from "../../orchestration-v2/ThreadCommandExecutor.ts";
 import {
+  verifiedPruneTargetsFromRecord,
+  VerifiedPruneTargetsRecordSchema,
+} from "../workerThreadPrune/verifiedPruneTargets.ts";
+import {
   DEFAULT_TOP_LEVEL_THREAD_IDLE_DAYS,
   executeTopLevelThreadPrune,
   planTopLevelThreadPrune,
@@ -34,6 +38,7 @@ import {
 } from "./topLevelThreadPrune.ts";
 
 export const PRUNE_THREADS_HTTP_PATH = "/api/fork/prune-threads" as const;
+export const PRUNE_THREADS_VERIFIED_HTTP_PATH = "/api/fork/prune-threads/verified" as const;
 
 const NO_STORE = { "cache-control": "no-store" } as const;
 const RECLAIM_BUDGET_NANOS = Duration.toNanosUnsafe(Duration.minutes(4));
@@ -42,8 +47,16 @@ export const PruneTopLevelThreadsHttpRequest = Schema.Struct({
   idleDays: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
   includePinned: Schema.optional(Schema.Boolean),
   dryRun: Schema.optional(Schema.Boolean),
+  verifiedTargets: Schema.optional(VerifiedPruneTargetsRecordSchema),
 });
 export type PruneTopLevelThreadsHttpRequest = typeof PruneTopLevelThreadsHttpRequest.Type;
+
+const PruneTopLevelThreadsVerifiedHttpRequest = Schema.Struct({
+  idleDays: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+  includePinned: Schema.optional(Schema.Boolean),
+  dryRun: Schema.optional(Schema.Boolean),
+  verifiedTargets: VerifiedPruneTargetsRecordSchema,
+});
 
 export const PruneTopLevelThreadsPlanSummary = Schema.Struct({
   now: Schema.String,
@@ -107,6 +120,9 @@ const httpError = (status: 400 | 401 | 403 | 500, code: string, message: string)
   Effect.fail(new PruneThreadsHttpError({ status, code, message }));
 
 const decodeRequestBody = Schema.decodeUnknownEffect(PruneTopLevelThreadsHttpRequest);
+const decodeVerifiedRequestBody = Schema.decodeUnknownEffect(
+  PruneTopLevelThreadsVerifiedHttpRequest,
+);
 
 const serializePlan = (
   plan: TopLevelThreadPrunePlan,
@@ -210,14 +226,16 @@ export const makeLayer = (options?: { readonly waitForCleanupEffects?: boolean }
       const config = yield* ServerConfig.ServerConfig;
       const fs = yield* FileSystem.FileSystem;
 
-      return HttpRouter.add(
-        "POST",
-        PRUNE_THREADS_HTTP_PATH,
-        Effect.gen(function* () {
+      const handlePruneRequest = Effect.fn("TopLevelThreadPruneHttp.handleRequest")(
+        function* (
+          decodeBody: (
+            rawBody: unknown,
+          ) => Effect.Effect<PruneTopLevelThreadsHttpRequest, Schema.SchemaError>,
+        ) {
           const reclaimDeadlineNanos = (yield* Clock.monotonicTimeNanos) + RECLAIM_BUDGET_NANOS;
           yield* authenticateRequest(serverAuth);
           const rawBody = yield* readJsonBody();
-          const body = yield* decodeRequestBody(rawBody).pipe(
+          const body = yield* decodeBody(rawBody).pipe(
             Effect.mapError(
               (error) =>
                 new PruneThreadsHttpError({
@@ -230,9 +248,18 @@ export const makeLayer = (options?: { readonly waitForCleanupEffects?: boolean }
           const idleDays = body.idleDays ?? DEFAULT_TOP_LEVEL_THREAD_IDLE_DAYS;
           const includePinned = body.includePinned ?? false;
           const dryRun = body.dryRun ?? false;
+          const verifiedTargets =
+            body.verifiedTargets === undefined
+              ? undefined
+              : verifiedPruneTargetsFromRecord(body.verifiedTargets);
+          const planOptions = {
+            idleDays,
+            includePinned,
+            ...(verifiedTargets === undefined ? {} : { verifiedTargets }),
+          };
 
           if (dryRun) {
-            const plan = yield* planTopLevelThreadPrune({ idleDays, includePinned }).pipe(
+            const plan = yield* planTopLevelThreadPrune(planOptions).pipe(
               Effect.provideService(SqlClient.SqlClient, sql),
               Effect.catch((cause) => httpError(500, "prune_plan_failed", String(cause))),
             );
@@ -246,7 +273,7 @@ export const makeLayer = (options?: { readonly waitForCleanupEffects?: boolean }
           const { plan, result } = yield* pruneLock
             .withPermit(
               Effect.gen(function* () {
-                const plan = yield* planTopLevelThreadPrune({ idleDays, includePinned }).pipe(
+                const plan = yield* planTopLevelThreadPrune(planOptions).pipe(
                   Effect.provideService(SqlClient.SqlClient, sql),
                 );
                 const result = yield* executeTopLevelThreadPrune(plan, {
@@ -274,10 +301,18 @@ export const makeLayer = (options?: { readonly waitForCleanupEffects?: boolean }
             result: serializeResult(result),
           };
           return HttpServerResponse.jsonUnsafe(payload, { status: 200, headers: NO_STORE });
-        }).pipe(
-          Effect.catchTags({
-            PruneThreadsHttpError: HttpServerRespondable.toResponse,
-          }),
+        },
+        Effect.catchTags({
+          PruneThreadsHttpError: HttpServerRespondable.toResponse,
+        }),
+      );
+
+      return Layer.mergeAll(
+        HttpRouter.add("POST", PRUNE_THREADS_HTTP_PATH, handlePruneRequest(decodeRequestBody)),
+        HttpRouter.add(
+          "POST",
+          PRUNE_THREADS_VERIFIED_HTTP_PATH,
+          handlePruneRequest(decodeVerifiedRequestBody),
         ),
       );
     }),

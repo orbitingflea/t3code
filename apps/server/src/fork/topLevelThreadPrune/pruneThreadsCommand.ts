@@ -31,6 +31,12 @@ import {
   readPersistedServerRuntimeState,
 } from "../../serverRuntimeState.ts";
 import {
+  readVerifiedPruneTargetsOption,
+  verifiedPruneTargetsToRecord,
+  verifiedTargetsFlag,
+  type VerifiedPruneTargets,
+} from "../workerThreadPrune/verifiedPruneTargets.ts";
+import {
   DEFAULT_TOP_LEVEL_THREAD_IDLE_DAYS,
   executeTopLevelThreadPrune,
   planTopLevelThreadPrune,
@@ -40,6 +46,7 @@ import {
 } from "./topLevelThreadPrune.ts";
 import {
   PRUNE_THREADS_HTTP_PATH,
+  PRUNE_THREADS_VERIFIED_HTTP_PATH,
   PruneTopLevelThreadsHttpResponse,
 } from "./topLevelThreadPruneHttp.ts";
 
@@ -141,6 +148,7 @@ const callLiveServerPrune = Effect.fn("TopLevelThreadPrune.callLiveServer")(func
   readonly includePinned: boolean;
   readonly dryRun: boolean;
   readonly json: boolean;
+  readonly verifiedTargets?: VerifiedPruneTargets;
 }) {
   if (!isServerOwnershipHeld(input.config.serverRuntimeStatePath)) {
     return yield* new TopLevelThreadPruneLiveServerError({
@@ -157,6 +165,10 @@ const callLiveServerPrune = Effect.fn("TopLevelThreadPrune.callLiveServer")(func
   }
   const origin = state.value.origin;
   const minimumLogLevel = input.json ? "Error" : input.config.logLevel;
+  const httpPath =
+    input.verifiedTargets === undefined
+      ? PRUNE_THREADS_HTTP_PATH
+      : PRUNE_THREADS_VERIFIED_HTTP_PATH;
 
   return yield* Effect.scoped(
     Effect.gen(function* () {
@@ -171,12 +183,15 @@ const callLiveServerPrune = Effect.fn("TopLevelThreadPrune.callLiveServer")(func
         ({ sessionId }) => auth.revokeSession(sessionId).pipe(Effect.ignore({ log: true })),
       );
       const httpClient = yield* HttpClient.HttpClient;
-      const request = HttpClientRequest.post(new URL(PRUNE_THREADS_HTTP_PATH, origin).href).pipe(
+      const request = HttpClientRequest.post(new URL(httpPath, origin).href).pipe(
         HttpClientRequest.bearerToken(issued.token),
         HttpClientRequest.bodyJsonUnsafe({
           idleDays: input.idleDays,
           includePinned: input.includePinned,
           dryRun: input.dryRun,
+          ...(input.verifiedTargets === undefined
+            ? {}
+            : { verifiedTargets: verifiedPruneTargetsToRecord(input.verifiedTargets) }),
         }),
       );
       const response = yield* httpClient.execute(request).pipe(
@@ -192,14 +207,17 @@ const callLiveServerPrune = Effect.fn("TopLevelThreadPrune.callLiveServer")(func
       if (response.status === 404) {
         return yield* new TopLevelThreadPruneLiveServerError({
           reason: "unsupported_live_server",
-          detail: `The running T3 Code server at ${origin} does not support top-level thread pruning (${PRUNE_THREADS_HTTP_PATH}). Restart the server on the current build before pruning.`,
+          detail:
+            input.verifiedTargets === undefined
+              ? `The running T3 Code server at ${origin} does not support top-level thread pruning (${httpPath}). Restart the server on the current build before pruning.`
+              : `The running T3 Code server at ${origin} does not support verified-target top-level thread pruning (${httpPath}). Restart the server on the current build before pruning.`,
         });
       }
       if (response.status < 200 || response.status >= 300) {
         const text = yield* response.text.pipe(Effect.orElseSucceed(() => ""));
         return yield* new TopLevelThreadPruneLiveServerError({
           reason: "live_server_request_failed",
-          detail: `Running T3 Code server returned HTTP ${response.status} from ${PRUNE_THREADS_HTTP_PATH}${text ? `: ${text}` : "."}`,
+          detail: `Running T3 Code server returned HTTP ${response.status} from ${httpPath}${text ? `: ${text}` : "."}`,
         });
       }
       const rawJson = yield* response.json.pipe(
@@ -207,7 +225,7 @@ const callLiveServerPrune = Effect.fn("TopLevelThreadPrune.callLiveServer")(func
           (cause) =>
             new TopLevelThreadPruneLiveServerError({
               reason: "live_server_request_failed",
-              detail: `Running T3 Code server returned invalid JSON from ${PRUNE_THREADS_HTTP_PATH}: ${String(cause)}`,
+              detail: `Running T3 Code server returned invalid JSON from ${httpPath}: ${String(cause)}`,
             }),
         ),
       );
@@ -216,7 +234,7 @@ const callLiveServerPrune = Effect.fn("TopLevelThreadPrune.callLiveServer")(func
           (cause) =>
             new TopLevelThreadPruneLiveServerError({
               reason: "live_server_request_failed",
-              detail: `Running T3 Code server returned an unexpected response from ${PRUNE_THREADS_HTTP_PATH}: ${String(cause)}`,
+              detail: `Running T3 Code server returned an unexpected response from ${httpPath}: ${String(cause)}`,
             }),
         ),
       );
@@ -238,6 +256,7 @@ const runOfflinePrune = Effect.fn("TopLevelThreadPrune.runOffline")(function* (i
   readonly config: ServerConfig.ServerConfig["Service"];
   readonly idleDays: number;
   readonly includePinned: boolean;
+  readonly verifiedTargets?: VerifiedPruneTargets;
 }) {
   const layerSqlite = NodeSqliteClient.layer({ filename: input.config.dbPath });
   const layerStores = Layer.mergeAll(EventStore.layer, ProjectionStore.layer).pipe(
@@ -255,6 +274,7 @@ const runOfflinePrune = Effect.fn("TopLevelThreadPrune.runOffline")(function* (i
     const plan: TopLevelThreadPrunePlan = yield* planTopLevelThreadPrune({
       idleDays: input.idleDays,
       includePinned: input.includePinned,
+      ...(input.verifiedTargets === undefined ? {} : { verifiedTargets: input.verifiedTargets }),
     });
     if (plan.threadIds.length === 0) {
       return { plan, result: null as TopLevelThreadPruneResult | null };
@@ -284,7 +304,10 @@ export const runPruneThreads = Effect.fn("runPruneThreads")(function* (options: 
   readonly includePinned: boolean;
   readonly requireLiveServer: boolean;
   readonly json: boolean;
+  readonly verifiedTargets?: VerifiedPruneTargets;
 }) {
+  const verifiedOption =
+    options.verifiedTargets === undefined ? {} : { verifiedTargets: options.verifiedTargets };
   if (options.dryRun) {
     const plan = yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -292,6 +315,7 @@ export const runPruneThreads = Effect.fn("runPruneThreads")(function* (options: 
       return yield* planTopLevelThreadPrune({
         idleDays: options.idleDays,
         includePinned: options.includePinned,
+        ...verifiedOption,
       });
     }).pipe(
       Effect.provide(
@@ -328,6 +352,7 @@ export const runPruneThreads = Effect.fn("runPruneThreads")(function* (options: 
       includePinned: options.includePinned,
       dryRun: false,
       json: options.json,
+      ...verifiedOption,
     });
     if (options.json) {
       yield* Console.log(encodeJson(response));
@@ -361,6 +386,7 @@ export const runPruneThreads = Effect.fn("runPruneThreads")(function* (options: 
           includePinned: options.includePinned,
           dryRun: false,
           json: options.json,
+          ...verifiedOption,
         });
         if (options.json) {
           yield* Console.log(encodeJson(response));
@@ -386,6 +412,7 @@ export const runPruneThreads = Effect.fn("runPruneThreads")(function* (options: 
         config: options.config,
         idleDays: options.idleDays,
         includePinned: options.includePinned,
+        ...verifiedOption,
       });
       const planSummary = {
         now: DateTime.formatIso(plan.now),
@@ -445,6 +472,7 @@ export const pruneThreadsCommand = Command.make("prune-threads", {
     Flag.withDescription("Print machine-readable JSON output."),
     Flag.withDefault(false),
   ),
+  verifiedTargetsFile: verifiedTargetsFlag,
 }).pipe(
   Command.withDescription(
     `Remove top-level threads idle for --idle-days (default ${DEFAULT_TOP_LEVEL_THREAD_IDLE_DAYS}) from the T3 UI, clear their content tables, and reclaim database space. Preserves threads with active runs, recovery work, holds, schedules, PR watches, pins (unless --include-pinned), or active children/forks.`,
@@ -457,6 +485,7 @@ export const pruneThreadsCommand = Command.make("prune-threads", {
       if (!(yield* fs.exists(config.dbPath))) {
         return yield* new DatabaseMissingError({ path: config.dbPath });
       }
+      const verifiedTargets = yield* readVerifiedPruneTargetsOption(flags.verifiedTargetsFile);
       yield* runPruneThreads({
         config,
         dryRun: flags.dryRun,
@@ -464,6 +493,7 @@ export const pruneThreadsCommand = Command.make("prune-threads", {
         includePinned: flags.includePinned,
         requireLiveServer: flags.requireLiveServer,
         json: flags.json,
+        ...(verifiedTargets === undefined ? {} : { verifiedTargets }),
       });
     }),
   ),

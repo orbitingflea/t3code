@@ -9,6 +9,11 @@ import { Command, Flag, GlobalFlag } from "effect/cli";
 import { projectLocationFlags, resolveCliAuthConfig } from "../../cli/config.ts";
 import { DatabaseMissingError } from "../../persistence/DatabaseMaintenance.ts";
 import {
+  readVerifiedPruneTargetsOption,
+  verifiedTargetsFlag,
+  type VerifiedPruneTargets,
+} from "./verifiedPruneTargets.ts";
+import {
   DEFAULT_WORKER_THREAD_IDLE_DAYS,
   planWorkerThreadPrune,
   prunePlannedThreads,
@@ -29,12 +34,17 @@ const runPruneWorkerThreads = Effect.fn("runPruneWorkerThreads")(function* (opti
   readonly idleDays: number;
   readonly requireLiveServer: boolean;
   readonly serverRuntimeStatePath: string;
+  readonly verifiedTargets?: VerifiedPruneTargets;
 }) {
   const sql = yield* SqlClient.SqlClient;
   // A running server writes at the same time; wait out its short transactions as it waits out ours.
   yield* sql`PRAGMA busy_timeout = 5000`;
+  const planOptions = {
+    idleDays: options.idleDays,
+    ...(options.verifiedTargets === undefined ? {} : { verifiedTargets: options.verifiedTargets }),
+  };
   if (options.dryRun) {
-    const plan = yield* planWorkerThreadPrune({ idleDays: options.idleDays });
+    const plan = yield* planWorkerThreadPrune(planOptions);
     yield* Console.log(
       `Worker threads idle ${plan.idleDays} days with content: ${plan.threadIds.length} of ${plan.workerThreadCount} worker threads; ${plan.keptThreadCount} more kept for recovery, holds, schedules, a child or a fork.\n${formatRows(plan.rows)}\nRow data: ${formatMiB(plan.rowBytes)}; indexes free more.`,
     );
@@ -49,7 +59,7 @@ const runPruneWorkerThreads = Effect.fn("runPruneWorkerThreads")(function* (opti
     },
     ({ beforeEachTransaction }) =>
       Effect.gen(function* () {
-        const plan = yield* planWorkerThreadPrune({ idleDays: options.idleDays });
+        const plan = yield* planWorkerThreadPrune(planOptions);
         yield* Console.log(
           `Worker threads idle ${plan.idleDays} days with content: ${plan.threadIds.length} of ${plan.workerThreadCount} worker threads; ${plan.keptThreadCount} more kept for recovery, holds, schedules, a child or a fork.\n${formatRows(plan.rows)}\nRow data: ${formatMiB(plan.rowBytes)}; indexes free more.`,
         );
@@ -92,6 +102,7 @@ export const pruneWorkerThreadsCommand = Command.make("prune-worker-threads", {
     ),
     Flag.withDefault(false),
   ),
+  verifiedTargetsFile: verifiedTargetsFlag,
 }).pipe(
   Command.withDescription(
     `Delete and permanently seal the messages and turn items of T3-controlled worker threads idle for --idle-days (default ${DEFAULT_WORKER_THREAD_IDLE_DAYS}). Keeps the threads, their runs, pull request links and parent links. Deletes and seals each thread in its own short transaction after rechecking holds, recovery, schedules, children, and forks.`,
@@ -104,11 +115,13 @@ export const pruneWorkerThreadsCommand = Command.make("prune-worker-threads", {
       if (!(yield* fs.exists(config.dbPath))) {
         return yield* new DatabaseMissingError({ path: config.dbPath });
       }
+      const verifiedTargets = yield* readVerifiedPruneTargetsOption(flags.verifiedTargetsFile);
       yield* runPruneWorkerThreads({
         dryRun: flags.dryRun,
         idleDays: flags.idleDays,
         requireLiveServer: flags.requireLiveServer,
         serverRuntimeStatePath: config.serverRuntimeStatePath,
+        ...(verifiedTargets === undefined ? {} : { verifiedTargets }),
       }).pipe(
         Effect.provide(
           NodeSqliteClient.layer({
