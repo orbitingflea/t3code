@@ -70,6 +70,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import { createLiveVoiceContextRecord } from "@t3tools/shared/fork/liveVoicePrompt";
 import { createAttachmentId } from "../attachmentStore.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
@@ -2025,7 +2026,19 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         attachments: [],
         dispatchMode: { type: "start_immediately" },
       });
-      for (const name of ["older", "selected"]) {
+      const utteranceId = "runtime-capture-send-now-utterance";
+      for (const { name, spoken } of [
+        { name: "older" },
+        { name: "selected", spoken: { chunkRole: "preliminary", utteranceId } as const },
+        {
+          name: "selected-rest",
+          spoken: {
+            chunkRole: "final",
+            utteranceId,
+            precedingMessageIds: [MessageId.make(`${threadId}:selected`)],
+          } as const,
+        },
+      ]) {
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           createdBy: "user",
@@ -2034,6 +2047,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           threadId,
           messageId: MessageId.make(`${threadId}:${name}`),
           text: `Queued ${name}.`,
+          ...(spoken === undefined
+            ? {}
+            : { context: { version: 1, records: [createLiveVoiceContextRecord(spoken)] } }),
           attachments: [],
           dispatchMode: { type: "queue_after_active" },
         });
@@ -2118,7 +2134,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         type: "queued-run.start",
         commandId: CommandId.make(`${threadId}:send-now`),
         threadId,
-        runId: selectedRun.id,
+        // Send now on the rest of a spoken message must not leave its first part behind.
+        runId: runs.find(
+          (candidate) => candidate.userMessageId === MessageId.make(`${threadId}:selected-rest`),
+        )!.id,
       });
       const workerId = "runtime-capture-send-now-worker";
       const claimed = yield* outbox.claimNext({ workerId });
