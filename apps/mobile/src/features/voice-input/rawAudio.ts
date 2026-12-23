@@ -4,6 +4,7 @@ import {
 } from "@t3tools/client-runtime/state/attachments";
 import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts";
+import { isSilentVoiceSamples } from "@t3tools/shared/fork/voiceTranscription";
 import {
   encodeSpeechWav,
   m4aRecordingName,
@@ -88,6 +89,12 @@ async function createWavAttachment(uri: string, maxBytes: number, cancelled: () 
     throw new VoiceTranscriptionError({
       code: "transcription-failed",
       ...translatableMessage(msg("This recording couldn’t be read. Try recording again.")),
+    });
+  }
+  if (isSilentVoiceSamples({ s16le: pcm })) {
+    throw new VoiceTranscriptionError({
+      code: "no-speech",
+      ...translatableMessage(msg("No speech was detected.")),
     });
   }
   const contents = encodeSpeechWav({ s16le: pcm });

@@ -7,7 +7,10 @@ import {
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
-import { decodeServerModelDictationRequest } from "@t3tools/shared/fork/voiceTranscription";
+import {
+  decodeServerModelDictationRequest,
+  NO_VOICE_DETECTED_TRANSCRIPT,
+} from "@t3tools/shared/fork/voiceTranscription";
 import { hasM4aHeader } from "@t3tools/shared/m4a";
 import { encodeSpeechWav } from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
@@ -160,6 +163,9 @@ export const transcribeServerModelDictation = Effect.fn("voiceTranscription.tran
     });
     if (outcome.status === "failed") {
       return yield* new ServerModelDictationError({ message: outcome.error });
+    }
+    if (outcome.transcript === NO_VOICE_DETECTED_TRANSCRIPT) {
+      return "";
     }
     return applySpeechAliases(outcome.transcript, options.speechCustomWords);
   },

@@ -1,6 +1,7 @@
 import {
   postProcessEnvironmentTranscript,
   VoiceInputController,
+  VoiceTranscriptionError,
   resolveVoiceInputState,
   voiceInputBlocksSubmission,
   type VoiceDraftSnapshot,
@@ -22,6 +23,7 @@ import type {
   SpeechTranscriptionOptions,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS, EnvironmentInternalError } from "@t3tools/contracts";
+import { isSilentVoiceSamples } from "@t3tools/shared/fork/voiceTranscription";
 import { encodeSpeechWav, resolveSpeechVocabulary } from "@t3tools/shared/speech";
 import * as Schema from "effect/Schema";
 import { useEffect, useSyncExternalStore } from "react";
@@ -36,7 +38,7 @@ import {
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import { bindAudioGrant, readCleanupGrant, readRawAudioChoice } from "./voiceConsent";
 import { getMessages, msg, useMessages } from "gt-react";
-import { translatableError } from "@t3tools/client-runtime/errors";
+import { translatableError, translatableMessage } from "@t3tools/client-runtime/errors";
 
 const isEnvironmentInternalError = Schema.is(EnvironmentInternalError);
 
@@ -290,6 +292,12 @@ export class VoiceInputSession {
           const response = await fetch(uri, { signal: options.signal });
           const samples = new Float32Array(await response.arrayBuffer());
           options.signal.throwIfAborted();
+          if (isSilentVoiceSamples(samples)) {
+            throw new VoiceTranscriptionError({
+              code: "no-speech",
+              ...translatableMessage(msg("No speech was detected.")),
+            });
+          }
           const wav = encodeSpeechWav(samples);
           const target = this.target;
           if (!target?.attachRecording) throw new Error();

@@ -786,3 +786,64 @@ export function resolveServerModelDictationStatus(
     isDefault: true,
   };
 }
+
+export const NO_VOICE_DETECTED_TRANSCRIPT = "[Voice not detected]" as const;
+
+const SILENT_PCM16_PEAK = 32;
+const SILENT_FLOAT32_PEAK = SILENT_PCM16_PEAK / 32_768;
+const WAV_TAG_RIFF = 0x52494646;
+const WAV_TAG_WAVE = 0x57415645;
+const WAV_TAG_FMT = 0x666d7420;
+const WAV_TAG_DATA = 0x64617461;
+
+export function isSilentVoiceSamples(
+  samples: Float32Array | { readonly s16le: Uint8Array },
+): boolean {
+  if (samples instanceof Float32Array) {
+    for (let index = 0; index < samples.length; index += 1) {
+      if (Math.abs(samples[index]!) >= SILENT_FLOAT32_PEAK) return false;
+    }
+    return true;
+  }
+  const bytes = samples.s16le;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  for (let offset = 0; offset + 2 <= bytes.byteLength; offset += 2) {
+    if (Math.abs(view.getInt16(offset, true)) >= SILENT_PCM16_PEAK) return false;
+  }
+  return true;
+}
+
+export function isSilentWavAudio(bytes: Uint8Array, mimeType?: string | undefined): boolean {
+  const mime = mimeType?.split(";", 1)[0]?.trim().toLowerCase();
+  if (mime !== undefined && mime !== "" && mime !== "audio/wav" && mime !== "audio/x-wav") {
+    return false;
+  }
+  if (bytes.byteLength < 44) return false;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getUint32(0, false) !== WAV_TAG_RIFF || view.getUint32(8, false) !== WAV_TAG_WAVE) {
+    return false;
+  }
+  const riffEnd = Math.min(bytes.byteLength, 8 + view.getUint32(4, true));
+  if (riffEnd < 44) return false;
+
+  let pcm16 = false;
+  let data: Uint8Array | undefined;
+  let offset = 12;
+  while (offset + 8 <= riffEnd) {
+    const chunkId = view.getUint32(offset, false);
+    const chunkSize = view.getUint32(offset + 4, true);
+    const start = offset + 8;
+    const end = start + chunkSize;
+    if (end > riffEnd) return false;
+    if (chunkId === WAV_TAG_FMT) {
+      if (chunkSize < 16) return false;
+      const format = view.getUint16(start, true);
+      const bitsPerSample = view.getUint16(start + 14, true);
+      pcm16 = format === 1 && bitsPerSample === 16;
+    } else if (chunkId === WAV_TAG_DATA) {
+      data = bytes.subarray(start, end);
+    }
+    offset = end + (chunkSize & 1);
+  }
+  return pcm16 && data !== undefined ? isSilentVoiceSamples({ s16le: data }) : false;
+}

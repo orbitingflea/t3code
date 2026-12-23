@@ -18,6 +18,7 @@ import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
 import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
+import { isSilentVoiceSamples } from "@t3tools/shared/fork/voiceTranscription";
 import {
   encodeSpeechWav,
   m4aRecordingName,
@@ -645,6 +646,12 @@ async function saveWavRecording(buffer: ArrayBuffer, limit: number): Promise<Dra
     throw new VoiceTranscriptionError({
       code: "transcription-failed",
       message: mNow(msg("This recording couldn’t be read. Try recording again.")),
+    });
+  }
+  if (isSilentVoiceSamples({ s16le: pcm })) {
+    throw new VoiceTranscriptionError({
+      code: "no-speech",
+      message: mNow(msg("No speech was detected.")),
     });
   }
   const wav = encodeSpeechWav({ s16le: pcm });

@@ -23,7 +23,10 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
-import { renderVoiceMessageText } from "@t3tools/shared/fork/voiceTranscription";
+import {
+  NO_VOICE_DETECTED_TRANSCRIPT,
+  renderVoiceMessageText,
+} from "@t3tools/shared/fork/voiceTranscription";
 import { encodeSpeechWav } from "@t3tools/shared/speech";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -69,7 +72,7 @@ const adapter = {
   openSession: () => Effect.die("No provider process needed for voice transcription tests"),
 } as ProviderAdapter.ProviderAdapter["Service"];
 
-const wavBytes = encodeSpeechWav(new Float32Array(1_600));
+const wavBytes = encodeSpeechWav(new Float32Array(1_600).fill(0.1));
 
 function makeVoiceAttachment(id: string, name = "Voice.wav"): ChatFileAttachment {
   return {
@@ -1093,6 +1096,7 @@ it.effect("uses configured voiceTranscriptionModelSelection when transcribing at
       readonly instanceId: string;
       readonly model: string;
       readonly thoughtLevel: string;
+      readonly prompt: string;
     }> = [];
     const secondInstanceId = ProviderInstanceId.make("antigravity-custom");
     const serverConfig = ServerConfig.ServerConfig.of({
@@ -1106,8 +1110,17 @@ it.effect("uses configured voiceTranscriptionModelSelection when transcribing at
         instanceId,
         driverKind: ProviderDriverKind.make("antigravity"),
         enabled: true,
-        transcribeVoice: (req: { readonly model: string; readonly thoughtLevel: string }) => {
-          calls.push({ instanceId, model: req.model, thoughtLevel: req.thoughtLevel });
+        transcribeVoice: (req: {
+          readonly model: string;
+          readonly thoughtLevel: string;
+          readonly prompt: string;
+        }) => {
+          calls.push({
+            instanceId,
+            model: req.model,
+            thoughtLevel: req.thoughtLevel,
+            prompt: req.prompt,
+          });
           return Effect.succeed("Configured transcript");
         },
       }) as never;
@@ -1138,9 +1151,34 @@ it.effect("uses configured voiceTranscriptionModelSelection when transcribing at
     });
 
     assert.deepStrictEqual(outcome, { status: "completed", transcript: "Configured transcript" });
-    assert.deepStrictEqual(calls, [
-      { instanceId: secondInstanceId, model: "gemini-4-neon", thoughtLevel: "low" },
-    ]);
+    assert.strictEqual(calls.length, 1);
+    assert.strictEqual(calls[0]?.instanceId, secondInstanceId);
+    assert.strictEqual(calls[0]?.model, "gemini-4-neon");
+    assert.strictEqual(calls[0]?.thoughtLevel, "low");
+    assert.isTrue(calls[0]?.prompt.includes(NO_VOICE_DETECTED_TRANSCRIPT));
+
+    calls.length = 0;
+    const silentAtt = makeVoiceAttachment("thread-voice-runner-silent", "Voice.wav");
+    yield* fs.writeFile(
+      `${baseDir}/attachments/${silentAtt.id}.wav`,
+      encodeSpeechWav(new Float32Array(1_600)),
+    );
+    const silentOutcome = yield* transcribeVoiceAttachment({
+      attachment: silentAtt,
+      context: [],
+      logContext: {},
+      instances: {
+        listInstances: Effect.succeed([makeInstance(antigravityInstanceId)]),
+      } as never,
+      config: serverConfig,
+      fileSystem: fs,
+      hostEnv: {},
+    });
+    assert.deepStrictEqual(silentOutcome, {
+      status: "completed",
+      transcript: NO_VOICE_DETECTED_TRANSCRIPT,
+    });
+    assert.deepStrictEqual(calls, []);
 
     calls.length = 0;
     const unavailableOutcome = yield* transcribeVoiceAttachment({

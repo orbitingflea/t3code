@@ -386,7 +386,7 @@ describe("citation comment voice persistence across thread switches", () => {
     });
     using _fetch = vi
       .spyOn(globalThis, "fetch")
-      .mockImplementation(async () => new Response(new Float32Array(16_000).buffer));
+      .mockImplementation(async () => new Response(new Float32Array(16_000).fill(0.1).buffer));
     const cite = serializeAssistantCitation(citation);
     const notesFile = createComposerFileAttachment(new File(["notes"], "notes.txt"));
     const notes = formatInlineContextReference(fileContextReference(notesFile));

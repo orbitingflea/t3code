@@ -22,7 +22,7 @@ import { useRef } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { render, stubGlobal } from "../../../test/render";
 import { ComposerSpeechControls } from "../../components/chat/ComposerSpeechButton";
 import { GlobalVoiceInputIndicator } from "../../components/chat/GlobalVoiceInputIndicator";
 import { useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
@@ -191,15 +191,44 @@ function setupTreeVoiceTestEnvironment(attachmentPrefix: string): Disposable {
   resetTreeChatViewStore();
   useRightPanelStore.getState().removeThread(threadRef);
 
-  const audioCtx = new AudioContext();
-  const oscillator = audioCtx.createOscillator();
-  const destination = audioCtx.createMediaStreamDestination();
-  oscillator.connect(destination);
-  oscillator.start();
+  stack.use(
+    stubGlobal(
+      "AudioContext",
+      class extends EventTarget {
+        state: AudioContextState = "running";
+        destination = {};
+        audioWorklet = { addModule: async () => {} };
+        createMediaStreamSource() {
+          return { connect() {} };
+        }
+        resume = async () => {};
+        close = async () => {};
+      },
+    ),
+  );
+  stack.use(
+    stubGlobal(
+      "AudioWorkletNode",
+      class {
+        port: {
+          onmessage?: (event: { data: Float32Array<ArrayBuffer> | "stopped" }) => void;
+          postMessage: (message: string) => void;
+          close: () => void;
+        } = {
+          postMessage: (message: string) => {
+            if (message !== "stop") return;
+            this.port.onmessage?.({ data: new Float32Array(1_600).fill(0.1) });
+            this.port.onmessage?.({ data: "stopped" });
+          },
+          close: () => {},
+        };
+        connect() {}
+        disconnect() {}
+      },
+    ),
+  );
 
   stack.defer(() => {
-    oscillator.stop();
-    void audioCtx.close();
     resetTreeChatViewStore();
     useRightPanelStore.getState().removeThread(threadRef);
     useAttachmentUploadStore.setState({ uploadsByImageId: {} });
@@ -308,9 +337,14 @@ function setupTreeVoiceTestEnvironment(attachmentPrefix: string): Disposable {
     vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockReturnValue(threadShellAtom),
   );
   stack.use(
-    vi
-      .spyOn(navigator.mediaDevices, "getUserMedia")
-      .mockImplementation(async () => destination.stream.clone()),
+    vi.spyOn(navigator.mediaDevices, "getUserMedia").mockImplementation(async () => {
+      const track = Object.assign(new EventTarget(), {
+        stop: noop,
+        muted: false,
+        readyState: "live",
+      });
+      return { getTracks: () => [track] } as unknown as MediaStream;
+    }),
   );
 
   let uploadSeq = 0;

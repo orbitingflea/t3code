@@ -14,7 +14,10 @@ import {
   type OrchestrationV2Run,
 } from "@t3tools/contracts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
-import { encodeServerModelDictationRequest } from "@t3tools/shared/fork/voiceTranscription";
+import {
+  encodeServerModelDictationRequest,
+  NO_VOICE_DETECTED_TRANSCRIPT,
+} from "@t3tools/shared/fork/voiceTranscription";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -326,5 +329,32 @@ it.effect(
       );
       assert.isTrue(calls.at(-1)?.prompt.includes("excerpt"));
       assert.isFalse(calls.at(-1)?.prompt.includes("Recent conversation context"));
+
+      const callsBeforeSilent = calls.length;
+      const silentPcm16 = new Uint8Array(new Int16Array(160).buffer);
+      assert.strictEqual(
+        yield* run(
+          encodeServerModelDictationRequest(
+            { s16le: silentPcm16 },
+            DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+          ),
+        ),
+        "",
+      );
+      assert.strictEqual(calls.length, callsBeforeSilent);
+
+      const noSpeechResult = yield* transcribeServerModelDictation({
+        payload: encodeServerModelDictationRequest(
+          { m4a: validM4aBytes },
+          DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        ),
+        sql,
+        projections,
+        instances: makeInstances(() => Effect.succeed(NO_VOICE_DETECTED_TRANSCRIPT)),
+        hostEnv: {},
+        providerRegistry: Option.none(),
+        serverSettings: Option.none(),
+      });
+      assert.strictEqual(noSpeechResult, "");
     }).pipe(Effect.provide(Layer.mergeAll(SqlitePersistence.layerMemory, NodeServices.layer))),
 );
