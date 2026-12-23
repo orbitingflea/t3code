@@ -142,7 +142,11 @@ const startAntigravity = async ({ model, cwd, mcpUrl }: Conversation): Promise<A
         ...(previousState ? { previousState } : {}),
       });
       previousState = state;
-      await cli.request("session/prompt", { sessionId, prompt: [{ type: "text", text: prompt }] });
+      const { stopReason } = await cli.request("session/prompt", {
+        sessionId,
+        prompt: [{ type: "text", text: prompt }],
+      });
+      if (stopReason !== "end_turn") throw new Error(`The turn stopped early: ${stopReason}`);
       return messages;
     },
     close: cli.close,

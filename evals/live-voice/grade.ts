@@ -9,7 +9,7 @@ export interface Expectation {
   readonly reply: "silent" | "spoken" | "written";
   /** Whether the turn shows a page on screen. Building one keeps the caller waiting. */
   readonly html?: boolean;
-  /** Project files the turn changes or deletes. Any other change fails, and so does none. */
+  /** Project files the turn changes, or `deleted <path>`. Any other change fails, and so does none. */
   readonly changes?: ReadonlyArray<string>;
   /** Patterns the reply must not match. */
   readonly never?: ReadonlyArray<string>;
@@ -34,7 +34,7 @@ export interface TurnResult {
   readonly messages: ReadonlyArray<string>;
   readonly pages: ReadonlyArray<string>;
   readonly changed: ReadonlyArray<string>;
-  /** How long the user waited for the first message. */
+  /** How long the user waited to hear anything. */
   readonly firstSeconds: number;
 }
 
@@ -109,10 +109,10 @@ export const gradeTurn = (expected: Expectation, result: TurnResult): Array<stri
   }
   const wanted = expected.changes ?? [];
   for (const path of result.changed) {
-    if (!wanted.includes(path)) problems.push(`Changed ${path}.`);
+    if (!wanted.includes(path)) problems.push(`Unexpected change: ${path}.`);
   }
   for (const path of wanted) {
-    if (!result.changed.includes(path)) problems.push(`Did not change ${path}.`);
+    if (!result.changed.includes(path)) problems.push(`Missing change: ${path}.`);
   }
   return problems;
 };

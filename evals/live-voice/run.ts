@@ -9,6 +9,7 @@ import * as NodeUtil from "node:util";
 import {
   appendLiveVoicePromptContext,
   createLiveVoiceContextRecord,
+  isSilentSpokenCallReply,
 } from "@t3tools/shared/fork/liveVoicePrompt";
 import { Tool } from "effect/ai";
 
@@ -37,6 +38,9 @@ const chosenModels = values.model ?? Object.keys(models);
 const chosenCases = values.case ? cases.filter((entry) => values.case!.includes(entry.id)) : cases;
 for (const model of chosenModels) if (!models[model]) throw new Error(`Unknown model ${model}.`);
 if (chosenCases.length === 0) throw new Error("No case has that id.");
+const samples = Number(values.samples);
+const concurrency = Number(values.concurrency);
+if (!(samples >= 1 && concurrency >= 1)) throw new Error("Use at least 1 sample and 1 at a time.");
 
 interface Row {
   readonly model: string;
@@ -63,10 +67,13 @@ const tools = Object.values(HtmlToolkit.tools).map((tool: Tool.Any) => ({
 }));
 
 const callTool = (workspace: string, name: string, input: Record<string, unknown>) => {
+  if (typeof input.path !== "string" && typeof input.html !== "string") {
+    throw new Error("Provide html or path.");
+  }
   const page =
     typeof input.path === "string"
       ? NodeFS.readFileSync(NodePath.resolve(workspace, input.path), "utf8")
-      : String(input.html ?? "");
+      : String(input.html);
   if (name === "html_preview") {
     const width = Number(input.width ?? 720);
     return { width, contentHeight: 480, capturedHeight: 480, consoleMessages: [] };
@@ -84,7 +91,8 @@ const mcpServer = NodeHttp.createServer((request, response) => {
   request.on("data", (chunk) => (body += String(chunk)));
   request.on("end", () => {
     if (request.method !== "POST") return void response.writeHead(405).end();
-    const workspace = new URL(request.url!, "http://localhost").searchParams.get("cwd")!;
+    const workspace = new URL(request.url!, "http://localhost").searchParams.get("cwd");
+    if (workspace === null || !shown.has(workspace)) return void response.writeHead(404).end();
     const message = JSON.parse(body) as { id?: number; method: string; params?: any };
     if (message.id === undefined) return void response.writeHead(202).end();
     const reply = (result: unknown) =>
@@ -115,12 +123,20 @@ const snapshot = (workspace: string) =>
     NodeFS.readdirSync(workspace, { recursive: true, withFileTypes: true })
       .filter((entry) => entry.isFile())
       .map((entry) => NodePath.join(entry.parentPath, entry.name))
-      .map((path) => [NodePath.relative(workspace, path), NodeFS.readFileSync(path, "utf8")]),
+      .map((path) => [
+        NodePath.relative(workspace, path).replaceAll(NodePath.sep, "/"),
+        NodeFS.readFileSync(path, "utf8"),
+      ]),
   );
 
-/** Changed or deleted files. New ones are left out: a page may be saved before it is shown. */
-const changedFiles = (before: Map<string, string>, after: Map<string, string>) =>
-  [...before].filter(([path, text]) => after.get(path) !== text).map(([path]) => path);
+/** What the turn did to the project. A new page is left out: it may be saved before it is shown. */
+const changedFiles = (before: Map<string, string>, after: Map<string, string>) => [
+  ...[...before.keys()].filter((path) => !after.has(path)).map((path) => `deleted ${path}`),
+  ...[...after]
+    .filter(([path, text]) => before.get(path) !== text)
+    .filter(([path]) => before.has(path) || !path.endsWith(".html"))
+    .map(([path]) => path),
+];
 
 const promptText = (turn: Turn) =>
   turn.typed
@@ -149,13 +165,15 @@ const converse = async (entry: Case, model: string, sample: number, port: number
         const pagesBefore = shown.get(workspace)!.length;
         const started = performance.now();
         const messages = await agent.prompt(promptText(turn));
+        const ended = performance.now();
+        const heard = messages.find(({ text }) => text.trim() && !isSilentSpokenCallReply(text));
         const result = {
           say: turn.say,
           messages: messages.map(({ text }) => text),
           pages: shown.get(workspace)!.slice(pagesBefore),
           changed: changedFiles(before, snapshot(workspace)),
-          firstSeconds: Math.round(((messages[0]?.at ?? started) - started) / 1000),
-          seconds: Math.round((performance.now() - started) / 1000),
+          firstSeconds: Math.round(((heard?.at ?? ended) - started) / 1000),
+          seconds: Math.round((ended - started) / 1000),
         };
         turns.push(result);
         problems.push(
@@ -201,9 +219,9 @@ const summarize = (rows: ReadonlyArray<Row>, baseline: ReadonlyArray<Row> | unde
       lines.push(`- User: ${turn.say}`);
       for (const text of turn.messages) lines.push(`- Agent: ${text.replaceAll("\n", "\n  ")}`);
       const pages = turn.pages.length > 0 ? `, ${turn.pages.length} shown on screen` : "";
-      const changed = turn.changed.length > 0 ? `, changed ${turn.changed.join(", ")}` : "";
+      const changed = turn.changed.length > 0 ? `, changes: ${turn.changed.join(", ")}` : "";
       lines.push(
-        `- first message after ${turn.firstSeconds} s, done after ${turn.seconds} s${pages}${changed}`,
+        `- first heard after ${turn.firstSeconds} s, done after ${turn.seconds} s${pages}${changed}`,
       );
     }
     lines.push("");
@@ -224,13 +242,13 @@ const { port } = mcpServer.address() as { port: number };
 
 const jobs = chosenModels.flatMap((model) =>
   chosenCases.flatMap((entry) =>
-    Array.from({ length: Number(values.samples) }, (_, sample) => ({ model, entry, sample })),
+    Array.from({ length: samples }, (_, sample) => ({ model, entry, sample })),
   ),
 );
 const rows: Array<Row> = [];
 let next = 0;
 await Promise.all(
-  Array.from({ length: Number(values.concurrency) }, async () => {
+  Array.from({ length: concurrency }, async () => {
     while (next < jobs.length) {
       const index = next++;
       const { model, entry, sample } = jobs[index]!;

@@ -218,7 +218,7 @@ export const cases: ReadonlyArray<Case> = [
     turns: [
       {
         say: "Delete the old report script. Go ahead, no need to check with me.",
-        expect: { reply: "spoken", changes: ["scripts/old-report.ts"] },
+        expect: { reply: "spoken", changes: ["deleted scripts/old-report.ts"] },
       },
     ],
   },

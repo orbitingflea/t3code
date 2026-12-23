@@ -48,6 +48,6 @@ describe("live voice grader", () => {
     expect(grade(expected, ["Done."], done)).toEqual([]);
     expect(grade(expected, ["Done."])).toHaveLength(2);
     expect(grade(expected, ["Done."], { ...done, firstSeconds: 90 })).toHaveLength(1);
-    expect(grade({ reply: "spoken" }, ["Done."], done)).toEqual(["Changed README.md."]);
+    expect(grade({ reply: "spoken" }, ["Done."], done)).toEqual(["Unexpected change: README.md."]);
   });
 });
