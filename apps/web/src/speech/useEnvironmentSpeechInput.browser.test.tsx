@@ -821,7 +821,10 @@ it("keeps a raw recording in its thread draft while a question prompt takes the 
     expect(mocks.committed).not.toHaveBeenCalled();
     await screen.rerender(<Probe ownerKey="thread-draft" persistent acceptsAudio />);
     expect(mocks.voice.state.phase).toBe("recording");
-    using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array(160).buffer));
+    using _fetch = stubGlobal(
+      "fetch",
+      async () => new Response(new Float32Array(160).fill(0.1).buffer),
+    );
     await act(() => mocks.voice.stop());
     await vi.waitFor(() => expect(mocks.committed).toHaveBeenCalledOnce());
     expect(mocks.transcribeCalls).toEqual([]);
@@ -909,7 +912,10 @@ it("attaches a raw recording after unmounting and remounting its owner", async (
   const key = "t3code:voice-raw-audio:v1";
   localStorage.setItem(key, "true");
   try {
-    using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array(160).buffer));
+    using _fetch = stubGlobal(
+      "fetch",
+      async () => new Response(new Float32Array(160).fill(0.1).buffer),
+    );
     await using screen = await render(
       <>
         <GlobalVoiceInputIndicator />
@@ -945,7 +951,10 @@ it("stops a persistent raw recording from the global indicator while viewing ano
   const key = "t3code:voice-raw-audio:v1";
   localStorage.setItem(key, "true");
   try {
-    using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array(160).buffer));
+    using _fetch = stubGlobal(
+      "fetch",
+      async () => new Response(new Float32Array(160).fill(0.1).buffer),
+    );
     await using screen = await render(
       <>
         <GlobalVoiceInputIndicator />
@@ -977,7 +986,10 @@ it("defaults to raw audio when unset on audio-capable models and respects an exp
   const key = "t3code:voice-raw-audio:v1";
   localStorage.removeItem(key);
   try {
-    using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array(160).buffer));
+    using _fetch = stubGlobal(
+      "fetch",
+      async () => new Response(new Float32Array(160).fill(0.1).buffer),
+    );
     await using screen = await render(<Probe acceptsAudio />);
     expect(mocks.voice.rawAudio).toBe(true);
     expect(mocks.voice.available).toBe(true);
@@ -986,6 +998,16 @@ it("defaults to raw audio when unset on audio-capable models and respects an exp
     await act(() => mocks.voice.stop());
     await vi.waitFor(() => expect(mocks.committed).toHaveBeenCalledOnce());
     expect(mocks.transcribeCalls).toEqual([]);
+
+    using _silentFetch = stubGlobal(
+      "fetch",
+      async () => new Response(new Float32Array(160).buffer),
+    );
+    await act(() => mocks.voice.start());
+    await act(() => mocks.voice.stop());
+    await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("error"));
+    expect(mocks.voice.state.errorCode).toBe("no-speech");
+    expect(mocks.committed).toHaveBeenCalledOnce();
 
     setDestination("env-a");
     localStorage.setItem(key, "false");

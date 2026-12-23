@@ -65,7 +65,7 @@ const adapter = {
   openSession: () => Effect.die("No provider process needed for Tree Chat voice tests"),
 } as ProviderAdapter.ProviderAdapter["Service"];
 
-const wavBytes = encodeSpeechWav(new Float32Array(1_600));
+const wavBytes = encodeSpeechWav(new Float32Array(1_600).fill(0.1));
 
 function makeTreeVoice(id: string, fileName = "Voice.wav"): TreeChatVoiceAttachment {
   return {

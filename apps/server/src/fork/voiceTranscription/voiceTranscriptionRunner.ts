@@ -8,7 +8,9 @@ import {
   DEFAULT_VOICE_TRANSCRIPTION_THOUGHT_LEVEL,
   isProviderDisabledForProject,
   isProviderEnabledForVoiceTranscription,
+  isSilentWavAudio,
   isVoiceTranscriptionModelAvailable,
+  NO_VOICE_DETECTED_TRANSCRIPT,
 } from "@t3tools/shared/fork/voiceTranscription";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -73,6 +75,10 @@ export const transcribeVoiceAudioBytes = Effect.fn("voiceTranscription.transcrib
     const defaultThoughtLevel =
       input.hostEnv.T3_VOICE_TRANSCRIPTION_THOUGHT_LEVEL?.trim() ||
       DEFAULT_VOICE_TRANSCRIPTION_THOUGHT_LEVEL;
+
+    if (isSilentWavAudio(input.audioBytes, input.mimeType)) {
+      return { status: "completed" as const, transcript: NO_VOICE_DETECTED_TRANSCRIPT };
+    }
 
     return yield* Effect.gen(function* () {
       const settings =
