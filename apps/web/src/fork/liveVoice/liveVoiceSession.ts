@@ -275,6 +275,10 @@ export class LiveVoiceSessionController {
     const generation = this.sessionGeneration;
     const nextMuted = fsm.getSnapshot().phase !== "muted";
     this.abortPauseCheck();
+    if (fsm.isPendingMute()) {
+      fsm.setMuted(false);
+      return;
+    }
     if (!nextMuted) {
       const actions = fsm.setMuted(false);
       this.vadClient?.reset();
@@ -294,8 +298,9 @@ export class LiveVoiceSessionController {
         return;
       }
       const actions = fsm.finishMute();
-      if (fsm.getSnapshot().phase === "muted") {
-        this.vadClient?.reset();
+      this.vadClient?.reset();
+      if (fsm.getSnapshot().phase !== "muted") {
+        this.capture?.start();
       }
       this.handleActions(actions, generation);
       this.syncActiveSnapshot(generation);

@@ -1,4 +1,5 @@
 import {
+  type ComposerThreadDraftState,
   type DraftId,
   deriveEffectiveComposerModelState,
   useComposerDraftModelState,
@@ -22,20 +23,21 @@ import { resolveComposerProviderSelection } from "../ChatView.logic";
 
 const NO_PROVIDER_MODELS: ServerProvider["models"] = [];
 
-/**
- * The provider instances the composer offers, which one is selected, and the model and options
- * the draft resolves to on it. The draft store is read first so every derivation follows the only
- * hook here; in the composer body they would straddle its later hooks and lose their cache.
- */
-export function useComposerProviderModel(
+export function resolveComposerProviderModel(
   input: Omit<Parameters<typeof resolveComposerProviderSelection>[0], "entries"> & {
     readonly providerStatuses: ReadonlyArray<ServerProvider>;
     readonly settings: UnifiedSettings;
     readonly activeProjectId: ProjectId | null;
-    readonly threadRef: ScopedThreadRef | DraftId;
+    readonly draftModelState:
+      | Pick<
+          ComposerThreadDraftState,
+          "modelSelectionByProvider" | "activeProvider" | "modelSelectionExplicit"
+        >
+      | null
+      | undefined;
     readonly threadModelSelection: ModelSelection | null | undefined;
     readonly projectModelSelection: ModelSelection | null | undefined;
-    readonly promptInjectionState: ReturnType<typeof getComposerPromptInjectionState>;
+    readonly promptInjectionState?: ReturnType<typeof getComposerPromptInjectionState>;
     readonly threadStarted: boolean;
   },
 ) {
@@ -43,16 +45,15 @@ export function useComposerProviderModel(
     providerStatuses,
     settings,
     activeProjectId,
-    threadRef,
+    draftModelState,
     threadModelSelection,
     projectModelSelection,
-    promptInjectionState,
+    promptInjectionState = "none",
     candidateInstanceIds,
     lockedProvider,
     lockedInstanceId,
     threadStarted,
   } = input;
-  const draftModelState = useComposerDraftModelState(threadRef);
   const providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry> = providerInstanceEntriesFor(
     providerStatuses,
     settings,
@@ -62,7 +63,7 @@ export function useComposerProviderModel(
     entries: providerInstanceEntries,
     candidateInstanceIds: [
       draftModelSelectionApplies(draftModelState, threadStarted)
-        ? draftModelState.activeProvider
+        ? draftModelState?.activeProvider
         : null,
       ...candidateInstanceIds,
     ],
@@ -102,4 +103,19 @@ export function useComposerProviderModel(
     selectedModel: modelState.selectedModel,
     composerProviderState,
   };
+}
+
+/**
+ * The provider instances the composer offers, which one is selected, and the model and options
+ * the draft resolves to on it. The draft store is read first so every derivation follows the only
+ * hook here; in the composer body they would straddle its later hooks and lose their cache.
+ */
+export function useComposerProviderModel(
+  input: Omit<Parameters<typeof resolveComposerProviderModel>[0], "draftModelState"> & {
+    readonly threadRef: ScopedThreadRef | DraftId;
+  },
+) {
+  const { threadRef, ...rest } = input;
+  const draftModelState = useComposerDraftModelState(threadRef);
+  return resolveComposerProviderModel({ ...rest, draftModelState });
 }

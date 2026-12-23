@@ -38,6 +38,7 @@ import {
   getPresentedVoiceOwnerWindow,
   isVoiceOwnerPresented,
 } from "../../speech/voiceInputSession";
+import { readThreadShell } from "../../state/entities";
 import { readPreparedConnection } from "../../state/session";
 import {
   environmentThreadDetails,
@@ -108,6 +109,20 @@ function attachLiveVoiceWavToDraft(target: LiveVoiceTarget, wav: Uint8Array<Arra
   const store = useComposerDraftStore.getState();
   const live = resolveLiveComposerDraftTarget(target.draftTarget);
   if (live === null) throw new Error("Bound thread draft is no longer available.");
+  if (typeof live !== "string") {
+    if (live.environmentId !== target.environmentId || live.threadId !== target.threadId) {
+      throw new Error("Bound thread draft moved to another environment.");
+    }
+  } else {
+    const draftSession = store.getDraftThread(live);
+    if (
+      draftSession !== null &&
+      (draftSession.environmentId !== target.environmentId ||
+        draftSession.threadId !== target.threadId)
+    ) {
+      throw new Error("Bound thread draft moved to another environment.");
+    }
+  }
   const file = recordingFile(wav);
   saveVoiceRecording(file);
   const attachment = createComposerFileAttachment(file);
@@ -232,8 +247,10 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps {
               threadId: target.threadId,
             }),
           );
-          const serverRuntimeMode = Option.getOrUndefined(details.data)?.thread.runtimeMode;
-          if (serverRuntimeMode !== undefined && serverRuntimeMode !== sendOptions.runtimeMode) {
+          const serverRuntimeMode =
+            Option.getOrUndefined(details.data)?.thread.runtimeMode ??
+            readThreadShell(scopeThreadRef(target.environmentId, target.threadId))?.runtimeMode;
+          if (serverRuntimeMode !== sendOptions.runtimeMode) {
             const modeResult = await runAtomCommand(
               appAtomRegistry,
               threadEnvironment.setRuntimeMode,

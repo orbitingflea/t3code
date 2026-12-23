@@ -1,8 +1,21 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  type ModelSelection,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import { useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
 import { claimVoiceMicrophone, type VoiceMicrophoneOwner } from "../../speech/voiceInputSession";
-import { readBoundThreadSelectedText } from "./liveVoiceDelivery";
+import { startComposerTurn, threadEnvironment } from "../../state/threads";
+import {
+  createDefaultLiveVoiceSessionDeps,
+  readBoundThreadSelectedText,
+} from "./liveVoiceDelivery";
 import {
   LiveVoiceSessionController,
   liveVoiceSession,
@@ -408,5 +421,167 @@ describe("LiveVoiceSessionController", () => {
     });
     expect(h.sent[0]!.chunkRole).toBeUndefined();
     await h.controller.hangUp();
+  });
+
+  it("waits for queued VAD flush frames before finalizing or resetting when unmuting rapidly (#1367)", async () => {
+    const vad: { emitFrames: ((frames: ReadonlyArray<SileroVadFrame>) => void) | null } = {
+      emitFrames: null,
+    };
+    let vadResets = 0;
+    let vadFlushCount = 0;
+    const pendingFlushes: Array<() => void> = [];
+
+    const h = createHarness({
+      createVadClient: async (options) => {
+        vad.emitFrames = options.onFrames;
+        return {
+          feedPcm: () => {},
+          flush: () => {
+            vadFlushCount += 1;
+            return new Promise<void>((resolve) => {
+              pendingFlushes.push(resolve);
+            });
+          },
+          reset: () => {
+            vadResets += 1;
+          },
+          dispose: () => {},
+        };
+      },
+    });
+
+    await h.controller.start(makeTarget("thread-rapid-unmute"));
+    expect(h.captureStarts()).toBe(1);
+
+    vad.emitFrames?.(Array.from({ length: 10 }, () => frame(0.9)));
+    h.controller.toggleMute();
+    expect(h.controller.getSnapshot().phase).toBe("muted");
+    expect(vadFlushCount).toBe(1);
+
+    h.controller.toggleMute();
+    expect(h.controller.getSnapshot().phase).toBe("muted");
+    expect(vadResets).toBe(0);
+    expect(h.captureStarts()).toBe(1);
+    expect(h.sent).toHaveLength(0);
+
+    vad.emitFrames?.(Array.from({ length: 12 }, () => frame(0.9)));
+    pendingFlushes.shift()?.();
+
+    await vi.waitFor(() => {
+      expect(h.sent).toHaveLength(1);
+    });
+    expect(h.sent[0]!.wav?.byteLength).toBe(44 + 22 * FRAME_SAMPLES * 2);
+    expect(vadResets).toBe(1);
+    expect(h.captureStarts()).toBe(2);
+    expect(h.controller.getSnapshot().phase).toBe("listening");
+
+    const hangUpPromise = h.controller.hangUp();
+    await vi.waitFor(() => {
+      expect(pendingFlushes).toHaveLength(1);
+    });
+    pendingFlushes.shift()?.();
+    await hangUpPromise;
+  });
+
+  it("refuses to attach or upload audio when a local draft moved to another environment (#1366)", () => {
+    const envA = EnvironmentId.make("env-moved-a");
+    const envB = EnvironmentId.make("env-moved-b");
+    const projectA = ProjectId.make("proj-moved-a");
+    const projectB = ProjectId.make("proj-moved-b");
+    const threadId = ThreadId.make("thread-moved-draft");
+    const draftId = DraftId.make("draft-moved-env");
+    const store = useComposerDraftStore.getState();
+
+    store.setLogicalProjectDraftThreadId(
+      "logical-moved",
+      { environmentId: envA, projectId: projectA },
+      draftId,
+      { threadId },
+    );
+    store.setLogicalProjectDraftThreadId(
+      "logical-moved",
+      { environmentId: envB, projectId: projectB },
+      draftId,
+      { threadId },
+    );
+
+    const deps = createDefaultLiveVoiceSessionDeps();
+    const target: LiveVoiceTarget = {
+      environmentId: envA,
+      threadId,
+      ownerKey: draftId,
+      label: "Moved draft",
+      draftTarget: draftId,
+      open: () => {},
+      readSendOptions: () => null,
+    };
+
+    try {
+      expect(() =>
+        deps.attachUtteranceToDraft(target, new Uint8Array(64) as Uint8Array<ArrayBuffer>),
+      ).toThrow();
+      expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.files ?? []).toHaveLength(
+        0,
+      );
+      const envAUploads = Object.values(
+        useAttachmentUploadStore.getState().uploadsByImageId,
+      ).filter((upload) => upload.environmentId === envA);
+      expect(envAUploads).toHaveLength(0);
+    } finally {
+      useComposerDraftStore.getState().clearDraftThread(draftId);
+      useAttachmentUploadStore.setState({ uploadsByImageId: {} });
+    }
+  });
+
+  it("syncs runtimeMode on existing threads even when thread details are unavailable (#1370)", async () => {
+    const environmentId = EnvironmentId.make("env-runtime-sync");
+    const threadId = ThreadId.make("thread-runtime-sync");
+    const calls: string[] = [];
+    const modelSelection: ModelSelection = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5.3-codex",
+    };
+
+    const setRuntimeModeSpy = vi
+      .spyOn(threadEnvironment.setRuntimeMode, "run")
+      .mockImplementation((_registry, payload) => {
+        calls.push(`setRuntimeMode:${payload.input.runtimeMode}`);
+        return Effect.succeed({ sequence: 1 });
+      });
+    const startTurnSpy = vi
+      .spyOn(startComposerTurn, "run")
+      .mockImplementation((_registry, payload) => {
+        calls.push(`startTurn:${payload.input.runtimeMode}`);
+        return Effect.succeed({ sequence: 2 });
+      });
+
+    try {
+      const deps = createDefaultLiveVoiceSessionDeps();
+      await deps.dispatchVoiceTurn({
+        target: {
+          environmentId,
+          threadId,
+          ownerKey: `${environmentId}:${threadId}`,
+          label: "Off-screen thread",
+          draftTarget: { environmentId, threadId },
+          open: () => {},
+          readSendOptions: () => ({
+            modelSelection,
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+          }),
+        },
+        messageId: "msg-runtime-sync" as Parameters<
+          LiveVoiceSessionDeps["dispatchVoiceTurn"]
+        >[0]["messageId"],
+        wav: null,
+        selectedText: undefined,
+      });
+
+      expect(calls).toEqual(["setRuntimeMode:approval-required", "startTurn:approval-required"]);
+    } finally {
+      setRuntimeModeSpy.mockRestore();
+      startTurnSpy.mockRestore();
+    }
   });
 });
