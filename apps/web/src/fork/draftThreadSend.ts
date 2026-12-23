@@ -20,6 +20,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveCompatibleRuntimeMode } from "../components/chat/runtimeModeConfig";
 import { resolveComposerProviderModel } from "../components/chat/useComposerProviderModel";
 import {
+  checkoutPullRequestUrlToLink,
   DraftId,
   type ComposerThreadDraftState,
   type DraftThreadState,
@@ -39,25 +40,29 @@ export interface ForkComposerSendConfig {
   readonly interactionMode: ProviderInteractionMode;
 }
 
-export interface LocalDraftThreadEntry {
-  readonly draftId: DraftId;
-  readonly draftThread: DraftThreadState;
-}
-
-export function findLocalDraftThreadEntry(
+export function findLocalDraftThreadId(
   draftThreadsByThreadKey: Record<string, DraftThreadState>,
   threadRef: ScopedThreadRef,
-): LocalDraftThreadEntry | null {
+): DraftId | null {
   for (const [draftId, draftThread] of Object.entries(draftThreadsByThreadKey)) {
     if (
       draftThread.environmentId === threadRef.environmentId &&
       draftThread.threadId === threadRef.threadId
     ) {
-      return {
-        draftId: DraftId.make(draftId),
-        draftThread,
-      };
+      return DraftId.make(draftId);
     }
+  }
+  return null;
+}
+
+export function getForkDraftCreateBlockReason(
+  draftSession: DraftThreadState | null | undefined,
+): string | null {
+  if (draftSession?.envMode === "worktree" && !draftSession.worktreePath) {
+    return "Send a first message from the composer to create the worktree first.";
+  }
+  if (checkoutPullRequestUrlToLink(draftSession) !== null) {
+    return "Send a first message from the composer to link the checked-out pull request.";
   }
   return null;
 }
@@ -234,10 +239,11 @@ export function buildForkDraftCreateThread(input: {
   if (!input.projectId) {
     return { kind: "unavailable", reason: "No project is selected for this draft thread." };
   }
-  if (input.draftSession?.envMode === "worktree" && !input.draftSession.worktreePath) {
+  const blockReason = getForkDraftCreateBlockReason(input.draftSession);
+  if (blockReason !== null) {
     return {
       kind: "unavailable",
-      reason: "Send a first message from the composer to create the worktree first.",
+      reason: blockReason,
     };
   }
   const sendGroup = draftSendGroup(input.draftSession?.group, input.environmentId);

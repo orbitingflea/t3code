@@ -340,8 +340,15 @@ function setupTreeVoiceTestEnvironment(attachmentPrefix: string): Disposable {
     deletedAt: null,
   };
   const threadShellAtom = Atom.make(presentThreadShell(threadRef.environmentId, threadSource));
+  const missingThreadShellAtom = Atom.make(null);
   stack.use(
-    vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockReturnValue(threadShellAtom),
+    vi
+      .spyOn(environmentThreadShells, "quietThreadShellAtom")
+      .mockImplementation((ref) =>
+        ref.environmentId === threadRef.environmentId && ref.threadId === threadRef.threadId
+          ? threadShellAtom
+          : missingThreadShellAtom,
+      ),
   );
   stack.use(
     vi.spyOn(navigator.mediaDevices, "getUserMedia").mockImplementation(async () => {

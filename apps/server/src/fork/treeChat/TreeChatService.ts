@@ -586,15 +586,6 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
     return yield* threadLocks.withLock(
       input.threadId,
       Effect.gen(function* () {
-        const existing = yield* findTreeChatNodeByClientRequestId(
-          sql,
-          input.threadId,
-          input.clientRequestId,
-        );
-        if (existing !== null) {
-          return existing;
-        }
-
         const shell = yield* threadManagement.getThreadShell(input.threadId).pipe(
           Effect.mapError(
             (error) =>
@@ -622,6 +613,15 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
             code: "not_found",
             message: `Thread ${input.threadId} was not found.`,
           });
+        }
+
+        const existing = yield* findTreeChatNodeByClientRequestId(
+          sql,
+          input.threadId,
+          input.clientRequestId,
+        );
+        if (existing !== null) {
+          return existing;
         }
 
         const parentIds = [...new Set(input.parentIds)];
@@ -737,7 +737,12 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
                   creationSource: "web",
                 })
                 .pipe(
-                  Effect.onError(() => rollback),
+                  Effect.onError(() =>
+                    threadManagement.getThreadShell(input.threadId).pipe(
+                      Effect.flatMap((committed) => (committed === null ? rollback : Effect.void)),
+                      Effect.ignore,
+                    ),
+                  ),
                   Effect.mapError(
                     (error) =>
                       new TreeChatError({

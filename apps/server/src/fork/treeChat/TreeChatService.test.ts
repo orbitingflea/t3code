@@ -47,16 +47,18 @@ function makeTestLayer(options?: {
     Extract<OrchestrationV2TurnItem, { readonly type: "compaction" }>
   >;
   readonly sends?: Array<RecordedSend>;
+  readonly createdThreads?: Set<ThreadId>;
   readonly launch?: ThreadLaunchService.ThreadLaunchService["Service"]["launch"];
 }) {
   const sends = options?.sends ?? [];
   const compactions = options?.compactions ?? [];
+  const createdThreads = options?.createdThreads ?? new Set<ThreadId>();
   const now = DateTime.makeUnsafe("2026-12-09T00:00:00.000Z");
 
   const threadManagementLayer = Layer.mock(ThreadManagementService.ThreadManagementService)({
     getThreadShell: (id) =>
       Effect.succeed(
-        id === threadId || id === otherThreadId
+        id === threadId || id === otherThreadId || createdThreads.has(id)
           ? ({
               id,
               projectId,
@@ -1040,11 +1042,13 @@ it.effect(
 );
 
 it.effect(
-  "creates a missing thread atomically on root postUserNode and rolls back the card if launch fails",
+  "creates a missing thread atomically on root postUserNode and rolls back only uncommitted launch failures",
   () => {
     const draftThreadId = ThreadId.make("thread-tree-draft-new");
+    const postCommitThreadId = ThreadId.make("thread-tree-draft-post-commit");
+    const createdThreads = new Set<ThreadId>();
     const launched: Array<ThreadLaunchService.ThreadLaunchInput> = [];
-    let failLaunch = false;
+    let failMode: "none" | "pre-commit" | "post-commit" = "none";
     const createThread = {
       projectId,
       title: "New thread",
@@ -1073,7 +1077,7 @@ it.effect(
         )).code,
       ).toBe("invalid_request");
 
-      failLaunch = true;
+      failMode = "pre-commit";
       expect(
         (yield* Effect.flip(
           s.postUserNode({
@@ -1087,7 +1091,30 @@ it.effect(
       ).toBe("internal");
       expect((yield* s.getTree(draftThreadId)).nodes).toEqual([]);
 
-      failLaunch = false;
+      failMode = "post-commit";
+      expect(
+        (yield* Effect.flip(
+          s.postUserNode({
+            threadId: postCommitThreadId,
+            parentIds: [],
+            text: "Committed before launch verify error",
+            createThread,
+            clientRequestId: "req-draft-post-commit",
+          }),
+        )).code,
+      ).toBe("internal");
+      const preserved = (yield* s.getTree(postCommitThreadId)).nodes;
+      expect(preserved).toHaveLength(1);
+      const retried = yield* s.postUserNode({
+        threadId: postCommitThreadId,
+        parentIds: [],
+        text: "Committed before launch verify error",
+        createThread,
+        clientRequestId: "req-draft-post-commit",
+      });
+      expect(retried.node.id).toBe(preserved[0]?.id);
+
+      failMode = "none";
       const created = yield* s.postUserNode({
         threadId: draftThreadId,
         parentIds: [],
@@ -1095,10 +1122,10 @@ it.effect(
         createThread,
         clientRequestId: "req-draft-ok",
       });
-      expect(launched).toHaveLength(2);
-      expect(launched[1]?.threadId).toBe(draftThreadId);
-      expect(launched[1]?.projectId).toBe(projectId);
-      expect(launched[1]?.initialMessage?.text).toContain("First card succeeds");
+      expect(launched).toHaveLength(3);
+      expect(launched[2]?.threadId).toBe(draftThreadId);
+      expect(launched[2]?.projectId).toBe(projectId);
+      expect(launched[2]?.initialMessage?.text).toContain("First card succeeds");
       expect((yield* s.getTree(draftThreadId)).nodes.map((node) => node.id)).toEqual([
         created.node.id,
       ]);
@@ -1106,9 +1133,10 @@ it.effect(
       Effect.provide(
         makeTestLayer({
           enabled: true,
+          createdThreads,
           launch: (input) => {
             launched.push(input);
-            if (failLaunch) {
+            if (failMode === "pre-commit") {
               return Effect.fail(
                 new ThreadLaunchService.ThreadLaunchError({
                   operation: "create-thread",
@@ -1116,6 +1144,20 @@ it.effect(
                   projectId: input.projectId,
                   threadId: input.threadId,
                   cause: "launch failed",
+                }),
+              );
+            }
+            if (input.threadId !== undefined) {
+              createdThreads.add(input.threadId);
+            }
+            if (failMode === "post-commit") {
+              return Effect.fail(
+                new ThreadLaunchService.ThreadLaunchError({
+                  operation: "verify-thread",
+                  commandId: input.commandId,
+                  projectId: input.projectId,
+                  threadId: input.threadId,
+                  cause: "post-commit read failed",
                 }),
               );
             }
