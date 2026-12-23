@@ -65,6 +65,23 @@ const make = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const sweepLock = yield* Semaphore.make(1);
 
+  /** The job owes its thread nothing more, so a delegated task it held can now settle. */
+  const settle = Effect.fn("BackgroundJobReactor.settle")(function* (
+    input: Parameters<typeof jobs.markDelivered>[0],
+  ) {
+    yield* jobs.markDelivered(input);
+    const { threadId } = input.record;
+    yield* threads.recoverDelegatedTask(threadId).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("background-jobs.delegated-task-settle-failed", {
+          jobId: input.record.id,
+          threadId,
+          error,
+        }),
+      ),
+    );
+  });
+
   const deliverWake = Effect.fn("BackgroundJobReactor.deliverWake")(function* (
     item: InspectedBackgroundJob & {
       readonly state: { readonly kind: "exited"; readonly exitCode: number | null };
@@ -90,7 +107,7 @@ const make = Effect.gen(function* () {
         jobId: record.id,
         threadId: record.threadId,
       });
-      yield* jobs.markDelivered({ record, exitCode, deliveredAt: nowIso });
+      yield* settle({ record, exitCode, deliveredAt: nowIso });
       return;
     }
 
@@ -115,6 +132,7 @@ const make = Effect.gen(function* () {
           ? "unknown"
           : "failed";
     const notification = {
+      ...(record.runId === undefined ? {} : { sourceRunId: record.runId }),
       ...backgroundWorkNotification([
         {
           kind: "command",
@@ -142,14 +160,17 @@ const make = Effect.gen(function* () {
       .pipe(Effect.result);
 
     if (Result.isFailure(dispatched)) {
-      if (dispatched.failure._tag === "ThreadManagementProviderInstanceDisabledError") {
-        yield* Effect.logInfo("background-jobs.wake-instance-disabled", {
+      // The orchestrator keeps a rejection, so sending this wake again can never deliver it.
+      if (
+        dispatched.failure._tag === "ThreadManagementProviderInstanceDisabledError" ||
+        dispatched.failure._tag === "OrchestratorCommandPreviouslyRejectedError"
+      ) {
+        yield* Effect.logWarning("background-jobs.wake-undeliverable", {
           jobId: record.id,
           threadId: record.threadId,
-          projectId: dispatched.failure.projectId,
-          instanceId: dispatched.failure.instanceId,
+          error: dispatched.failure,
         });
-        yield* jobs.markDelivered({ record, exitCode, deliveredAt: nowIso });
+        yield* settle({ record, exitCode, deliveredAt: nowIso });
         return;
       }
       yield* Effect.logWarning("background-jobs.wake-dispatch-failed", {
@@ -160,7 +181,7 @@ const make = Effect.gen(function* () {
       return;
     }
 
-    yield* jobs.markDelivered({ record, exitCode, deliveredAt: nowIso });
+    yield* settle({ record, exitCode, deliveredAt: nowIso });
   });
 
   // Periodic 2s reactor sweep; untraced to avoid flooding rotating trace logs when idle.

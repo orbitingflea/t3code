@@ -99,7 +99,6 @@ import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
 import * as SqlClient from "effect/sql/SqlClient";
-import { BackgroundJobPendingWork } from "../fork/backgroundJobs/BackgroundJobPendingWork.ts";
 import {
   loadThreadSendTarget,
   resolveThreadSendDispatchMode,
@@ -728,7 +727,6 @@ const make = Effect.gen(function* () {
     );
   const layerScope = yield* Effect.scope;
   const agentScope = yield* AgentScope;
-  const backgroundJobPendingWork = yield* BackgroundJobPendingWork;
   const legacyImporter = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
@@ -1423,7 +1421,7 @@ const make = Effect.gen(function* () {
       if (input.runId !== undefined && neverStarted(run)) return { resultRun: run, runs: [] };
       const all = yield* getProjectThreadRecords(
         input,
-        ["runs", "messages", "subagents", "providerThreads"],
+        ["runs", "messages", "subagents", "providerThreads", "backgroundJobs"],
         { messageRoles: ["user"], monitorNotificationsOnly: true },
       );
       // A run's work is its own tasks and the wakes they lead to, not what a message sent to the
@@ -1491,6 +1489,7 @@ const make = Effect.gen(function* () {
           ...thread,
           pendingBackgroundTasks: thread.pendingBackgroundTasks?.filter((task) => kept(task.runId)),
         })),
+        backgroundJobs: all.backgroundJobs.filter((task) => kept(task.runId)),
       };
       const isWake = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
         // A named wait already read the messages of every run that can be a wake.
@@ -2302,7 +2301,9 @@ const make = Effect.gen(function* () {
 
   // Mirrors what Orchestrator's thread.stop would change; a clause missing here leaves that work running.
   const childNeedsStop = (
-    child: ProjectionRecords<"runs" | "providerThreads" | "turnItems" | "subagents">,
+    child: ProjectionRecords<
+      "runs" | "providerThreads" | "backgroundJobs" | "turnItems" | "subagents"
+    >,
   ): boolean => {
     if (child.thread.deletedAt !== null) return false;
     const latestRun = child.runs.findLast((run) => run.status !== "queued");
@@ -2345,7 +2346,7 @@ const make = Effect.gen(function* () {
         activeProviderThreadId: child.thread.activeProviderThreadId,
         runs: child.runs,
       }).length > 0 ||
-      backgroundJobPendingWork.forThread(child.thread.id).length > 0 ||
+      child.backgroundJobs.length > 0 ||
       child.turnItems.some(
         (item) => item.type === "link_request" && item.linkStatus === "pending",
       ) ||
@@ -2419,7 +2420,7 @@ const make = Effect.gen(function* () {
         if (!shouldStop) {
           const child = yield* orchestrator.getThreadRecords(
             threadId,
-            ["runs", "providerThreads", "turnItems", "subagents"],
+            ["runs", "providerThreads", "backgroundJobs", "turnItems", "subagents"],
             {
               turnItemTypes: ["command_execution", "dynamic_tool", "subagent", "link_request"],
               turnItemStatuses: ["pending", "running", "waiting"],

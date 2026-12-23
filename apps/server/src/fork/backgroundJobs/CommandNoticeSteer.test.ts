@@ -1,5 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+
 import { Provider, Story, Thread } from "../../../testkit/story/Story.ts";
+import { projectionOf } from "../../../testkit/story/ThreadCommands.ts";
 
 describe("Command completion notice steering", () => {
   const noReceipts = Story.make({ name: "command-notice-no-receipts" });
@@ -49,6 +52,44 @@ describe("Command completion notice steering", () => {
         Story.runs(thread, ["completed"]),
       ),
   );
+
+  it.effect("a follow-up task's notice waits for its own turn while another follow-up runs", () => {
+    const child = Thread.ref("child");
+    return receipts(
+      Story.runningTurn(thread, "delegate the work"),
+      Story.when(Thread.delegate(thread, "original task", { as: child })),
+      Story.turnStarts(child),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(thread),
+      Story.when(Thread.send(child, "first follow-up")),
+      Story.turnStarts(child, "first follow-up"),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.call(Provider.steerTurn, { threadId: thread }),
+      Story.succeed(Provider.steerTurn),
+      Story.when(Thread.send(child, "second follow-up")),
+      Story.turnStarts(child, "second follow-up"),
+      Story.when({
+        _tag: "CommandBuilder",
+        label: "notice for the first follow-up",
+        threadId: child,
+        build: Effect.fnUntraced(function* (ctx, tid) {
+          const { runs } = yield* projectionOf(ctx.orchestrator, tid);
+          return yield* Thread.queue(child, "Background job job_1 completed (exit 0)", {
+            createdBy: "agent",
+            creationSource: "server",
+            notification: {
+              source: { kind: "command" },
+              outcome: "completed",
+              summary: 'Command "unit-tests" finished (exit 0)',
+              sourceRunId: runs.at(-2)!.id,
+            },
+          }).build(ctx, tid, tid);
+        }),
+      }),
+      Story.runs(child, ["completed", "completed", "running", "queued"]),
+    );
+  });
 
   it.effect("starts a new turn when a background command notice arrives after the turn ends", () =>
     receipts(

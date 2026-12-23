@@ -1272,6 +1272,16 @@ function legacyPullRequestLink(
 const DELEGATED_RESULT_INLINE_BYTES = 16_000;
 const QUEUED_TURN_STEER_WINDOW_MS = 5 * 60_000;
 
+/** The run whose work a wake reports. */
+function wokenRunId(
+  command: Pick<
+    Extract<OrchestrationV2ServerCommand, { type: "message.dispatch" }>,
+    "delegatedCompletion" | "notification"
+  >,
+) {
+  return command.delegatedCompletion?.parentRunId ?? command.notification?.sourceRunId;
+}
+
 function delegatedCompletionWakeDetail(
   taskIds: ReadonlyArray<string>,
   tasks: ReadonlyArray<OrchestrationV2Subagent>,
@@ -1688,7 +1698,7 @@ function runForSourcePoint(
 const DELEGATED_CHILD_RUN_WINDOW = 20;
 
 type DelegatedChildControls = ProjectionRecords<
-  "runs" | "messages" | "subagents" | "providerThreads" | "turnItems"
+  "runs" | "messages" | "subagents" | "providerThreads" | "backgroundJobs" | "turnItems"
 > & {
   /** Set when `runs` holds only what ran since this run, plus older unfinished and task runs. */
   readonly runsFloor?: OrchestrationV2Run | undefined;
@@ -8803,7 +8813,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.restartContinuationOfRunId,
       command.usageLimitContinuationOfRunId,
       command.steerFollowUpOfRunId,
-      command.delegatedCompletion?.parentRunId,
+      wokenRunId(command),
       ...(command.dispatchMode.type === "steer_active" ||
       command.dispatchMode.type === "restart_active"
         ? [command.dispatchMode.targetRunId]
@@ -9538,10 +9548,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const activeMessage = projection.messages.find(
         (message) => message.id === active?.userMessageId,
       );
+      const wokenTaskId = projection.runs.find(
+        (run) => run.id === wokenRunId(command),
+      )?.delegatedTaskId;
       if (
         active !== undefined &&
         activeTurn !== undefined &&
         providerThread?.providerSessionId != null &&
+        // A result one follow-up task waits for never joins another's turn; it goes on in its own.
+        (wokenTaskId === undefined || wokenTaskId === active.delegatedTaskId) &&
         (!goalNotice || providerThread.goal?.status === "active") &&
         (!requeuedNotice ||
           unattendedSteerAllowed(
@@ -12221,10 +12236,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (row) => row.id === message.runId,
       );
     if (run === undefined || run.delegatedTaskId !== undefined) return;
-    // A wake continues the follow-up whose run started the held work, else the latest, while it
-    // is open, as it continues the original task.
-    let latestFollowupId: NodeId | undefined;
-    if (command.notification !== undefined) {
+    // A wake continues the open follow-up whose run started the work it reports, as it continues
+    // the original task. One that names no run belongs to the run of the held work, else the latest.
+    let continuedFollowupId: NodeId | undefined;
+    const sourceRunId = wokenRunId(command);
+    if (sourceRunId !== undefined) {
+      const { runs } = yield* projectionStore
+        .getThreadRecords(command.threadId, ["runs"], { runIds: [sourceRunId] })
+        .pipe(mapDispatchError(command));
+      continuedFollowupId = runs[0]?.delegatedTaskId;
+    } else if (command.notification !== undefined) {
       const records = yield* projectionStore
         .getThreadRecords(command.threadId, ["runs", "providerThreads"])
         .pipe(mapDispatchError(command));
@@ -12238,7 +12259,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const followups = records.runs
         .filter((row) => row.id !== run.id && row.delegatedTaskId !== undefined)
         .toSorted((a, b) => b.ordinal - a.ordinal);
-      latestFollowupId = (followups.find((row) => workRunIds.has(row.id)) ?? followups[0])
+      continuedFollowupId = (followups.find((row) => workRunIds.has(row.id)) ?? followups[0])
         ?.delegatedTaskId;
     }
     const parent = yield* projectionStore
@@ -12248,7 +12269,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         includeLatestExecutedRun: true,
         subagentIds: [
           ...(child.forkedFrom?.type === "node" ? [child.forkedFrom.nodeId] : []),
-          ...(latestFollowupId === undefined ? [] : [latestFollowupId]),
+          ...(continuedFollowupId === undefined ? [] : [continuedFollowupId]),
         ],
       })
       .pipe(mapDispatchError(command));
@@ -12261,7 +12282,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (original === undefined || original.result === null) return;
     const openFollowup = parent.subagents.find(
       (task) =>
-        task.id === latestFollowupId &&
+        task.id === continuedFollowupId &&
         task.origin === "app_owned" &&
         task.childThreadId === child.id &&
         task.cancelledRunId === undefined &&
@@ -18079,7 +18100,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const readAllDelegatedChildControls = (childThreadId: ThreadId) =>
     projectionStore.getThreadRecords(
       childThreadId,
-      ["runs", "messages", "subagents", "providerThreads", "turnItems"],
+      ["runs", "messages", "subagents", "providerThreads", "backgroundJobs", "turnItems"],
       {
         messageRoles: ["user"],
         delegatedTaskMessagesOnly: true,
@@ -18223,7 +18244,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           taskRuns,
           options.task.cancelledRunId === undefined
             ? childControls
-            : { subagents: childControls.subagents, providerThreads: [] },
+            : { subagents: childControls.subagents, providerThreads: [], backgroundJobs: [] },
         )
       )
         return;
@@ -20918,7 +20939,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       const child = yield* projectionStore.getThreadRecords(
         childThreadId,
-        ["runs", "messages", "subagents", "providerThreads", "turnItems"],
+        ["runs", "messages", "subagents", "providerThreads", "backgroundJobs", "turnItems"],
         {
           messageRoles: ["user"],
           turnItemTypes: ["user_message", "notification"],
@@ -21030,7 +21051,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const child = yield* projectionStore
           .getThreadRecords(
             command.threadId,
-            ["runs", "messages", "subagents", "providerThreads"],
+            ["runs", "messages", "subagents", "providerThreads", "backgroundJobs"],
             { messageRoles: ["user"] },
           )
           .pipe(mapDispatchError(command));
@@ -21056,7 +21077,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             const child = yield* projectionStore
               .getThreadRecords(
                 command.threadId,
-                ["runs", "messages", "subagents", "providerThreads"],
+                ["runs", "messages", "subagents", "providerThreads", "backgroundJobs"],
                 { messageRoles: ["user"] },
               )
               .pipe(mapDispatchError(command));

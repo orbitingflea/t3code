@@ -786,12 +786,17 @@ const inheritsForkConversation = ({
   );
 };
 
+/** A thread's records on this server: its projection and the background jobs the server runs for it. */
+export interface ServerThreadRecords extends OrchestrationV2ThreadProjection {
+  /** Jobs that still owe the thread a wake. */
+  readonly backgroundJobs: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
+}
 export type ProjectionRecordField = Exclude<
-  keyof OrchestrationV2ThreadProjection,
+  keyof ServerThreadRecords,
   "thread" | "updatedAt" | "visibleTurnItems"
 >;
 export type ProjectionRecords<K extends ProjectionRecordField> = Pick<
-  OrchestrationV2ThreadProjection,
+  ServerThreadRecords,
   "thread" | K
 >;
 
@@ -1333,7 +1338,9 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     input: { readonly taskIds: ReadonlyArray<NodeId>; readonly windowSize: number },
   ) => Effect.Effect<
-    ProjectionRecords<"runs" | "messages" | "subagents" | "providerThreads" | "turnItems"> & {
+    ProjectionRecords<
+      "runs" | "messages" | "subagents" | "providerThreads" | "backgroundJobs" | "turnItems"
+    > & {
       readonly runsFloor: OrchestrationV2Run | undefined;
     },
     ProjectionStoreV2Error
@@ -9740,7 +9747,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           Effect.gen(function* () {
             const records = yield* getThreadRecords(
               threadId,
-              ["messages", "subagents", "providerThreads", "turnItems"],
+              ["messages", "subagents", "providerThreads", "backgroundJobs", "turnItems"],
               {
                 messageRoles: ["user"],
                 delegatedTaskMessagesOnly: true,
@@ -10254,16 +10261,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       fields,
       filter,
     ) =>
-      sql.withTransaction(readCanonicalProjection(threadId, undefined, fields, filter)).pipe(
-        Effect.map(
-          (projection) =>
-            Object.fromEntries([
-              ["thread", projection.thread],
-              ...fields.map((field) => [field, projection[field]]),
-            ]) as ProjectionRecords<(typeof fields)[number]>,
-        ),
-        Effect.mapError(controlReadError(threadId)),
-      );
+      Effect.suspend(() => {
+        // Read first: a job leaves this list only once the run it woke is in the projection.
+        const backgroundJobs = fields.some((field) => field === "backgroundJobs")
+          ? backgroundJobPendingWork.forThread(threadId)
+          : [];
+        return sql
+          .withTransaction(readCanonicalProjection(threadId, undefined, fields, filter))
+          .pipe(
+            Effect.map((projection) => {
+              const records: ServerThreadRecords = { ...projection, backgroundJobs };
+              return Object.fromEntries([
+                ["thread", records.thread],
+                ...fields.map((field) => [field, records[field]]),
+              ]) as ProjectionRecords<(typeof fields)[number]>;
+            }),
+          );
+      }).pipe(Effect.mapError(controlReadError(threadId)));
 
     const getRunProviderRecords: ProjectionStoreV2Shape["getRunProviderRecords"] = Effect.fn(
       "ProjectionStore.getRunProviderRecords",

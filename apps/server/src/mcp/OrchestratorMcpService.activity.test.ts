@@ -33,6 +33,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
@@ -139,8 +140,8 @@ function makeShell(input: {
 
 function makeProjection(
   shell: OrchestrationV2ThreadShell,
-  overrides: Partial<OrchestrationV2ThreadProjection> = {},
-): OrchestrationV2ThreadProjection {
+  overrides: Partial<ProjectionStore.ServerThreadRecords> = {},
+): ProjectionStore.ServerThreadRecords {
   return {
     ...idleThreadProjection(shell),
     ...overrides,

@@ -386,6 +386,9 @@ it.live("Stop interrupts the waiting command but leaves a handed-off job owned b
       );
       expect(done!.status).toBe("completed");
       expect(done!.delivered).toBe(false);
+      expect((yield* BackgroundJobPendingWork).forThread(threadId)).toMatchObject([
+        { runId: bashCaller.runId, awaited: true },
+      ]);
       expect(yield* jobs.inspectPending()).toHaveLength(1);
     }).pipe(Effect.provide(makeTestLayer(dir, bashTestScope))),
   ),

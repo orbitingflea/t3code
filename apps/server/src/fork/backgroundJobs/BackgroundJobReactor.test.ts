@@ -6,6 +6,7 @@ import {
   type OrchestrationV2ThreadShell,
   ProjectId,
   ProviderInstanceId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import { AgentScope } from "@t3tools/shared/AgentScope";
@@ -17,7 +18,10 @@ import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../config.ts";
-import { OrchestratorDispatchError } from "../../orchestration-v2/Orchestrator.ts";
+import {
+  OrchestratorCommandPreviouslyRejectedError,
+  OrchestratorDispatchError,
+} from "../../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import {
   BackgroundJobReactor,
@@ -76,9 +80,12 @@ function makeThreadShell(
   } as OrchestrationV2ThreadShell;
 }
 
+type DispatchFailure = "transient" | "rejected";
+
 interface FakeThreadsHarness {
   readonly dispatched: Array<DispatchedMessage>;
-  readonly setFailDispatch: (error: Error | null) => void;
+  readonly settled: Array<ThreadId>;
+  readonly setFailDispatch: (failure: DispatchFailure | null) => void;
   readonly layer: Layer.Layer<ThreadManagementService.ThreadManagementService>;
 }
 
@@ -86,17 +93,24 @@ function makeFakeThreads(
   shells: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>,
 ): FakeThreadsHarness {
   const dispatched: Array<DispatchedMessage> = [];
-  let failError: Error | null = null;
+  const settled: Array<ThreadId> = [];
+  let dispatchFailure: DispatchFailure | null = null;
 
   const service = {
     getThreadShell: (threadId: ThreadId) => Effect.succeed(shells.get(threadId) ?? null),
     dispatch: (command: OrchestrationV2Command) => {
-      if (failError !== null) {
+      const { commandId, type: commandType } = command;
+      if (dispatchFailure === "transient") {
         return Effect.fail(
-          new OrchestratorDispatchError({
-            commandId: command.commandId,
-            commandType: command.type,
-            cause: failError.message,
+          new OrchestratorDispatchError({ commandId, commandType, cause: "transient db busy" }),
+        );
+      }
+      if (dispatchFailure === "rejected") {
+        return Effect.fail(
+          new OrchestratorCommandPreviouslyRejectedError({
+            commandId,
+            commandType,
+            detail: "transient db busy",
           }),
         );
       }
@@ -105,12 +119,14 @@ function makeFakeThreads(
       }
       return Effect.succeed({ sequence: dispatched.length, storedEvents: [] });
     },
+    recoverDelegatedTask: (threadId: ThreadId) => Effect.sync(() => void settled.push(threadId)),
   } as unknown as ThreadManagementService.ThreadManagementService["Service"];
 
   return {
     dispatched,
-    setFailDispatch: (error) => {
-      failError = error;
+    settled,
+    setFailDispatch: (failure) => {
+      dispatchFailure = failure;
     },
     layer: Layer.succeed(ThreadManagementService.ThreadManagementService, service),
   };
@@ -186,6 +202,7 @@ it.effect("wakes the thread with exit code, log path, and tail once, then marks 
           record: {
             id: "job_0001",
             threadId,
+            runId: RunId.make("run-starter"),
             command: "pnpm test",
             cwd: dir,
             name: "unit-tests",
@@ -211,6 +228,7 @@ it.effect("wakes the thread with exit code, log path, and tail once, then marks 
         expect(wake.createdBy).toBe("agent");
         expect(wake.creationSource).toBe("server");
         expect(wake.notification).toEqual({
+          sourceRunId: "run-starter",
           source: { kind: "command", commandCount: 1 },
           outcome: "completed",
           summary: 'Command "unit-tests" finished (exit 0)',
@@ -241,7 +259,7 @@ it.effect("retries after a transient dispatch failure and delivers once dispatch
     Effect.gen(function* () {
       const threadId = ThreadId.make("thread-retry");
       const threads = makeFakeThreads(new Map([[threadId, makeThreadShell(threadId)]]));
-      threads.setFailDispatch(new Error("transient db busy"));
+      threads.setFailDispatch("transient");
 
       yield* Effect.gen(function* () {
         yield* seedJobOnDisk({
@@ -261,6 +279,7 @@ it.effect("retries after a transient dispatch failure and delivers once dispatch
 
         yield* reactor.sweep;
         expect(threads.dispatched).toHaveLength(0);
+        expect(threads.settled).toEqual([]);
         expect((yield* service.list(threadId))[0]!.delivered).toBe(false);
 
         threads.setFailDispatch(null);
@@ -268,7 +287,34 @@ it.effect("retries after a transient dispatch failure and delivers once dispatch
         expect(threads.dispatched).toHaveLength(1);
         expect(threads.dispatched[0]!.notification?.outcome).toBe("failed");
         expect(threads.dispatched[0]!.text).toContain("exit 2");
+        expect(threads.settled).toEqual([threadId]);
         expect((yield* service.list(threadId))[0]!.delivered).toBe(true);
+      }).pipe(Effect.provide(makeReactorTestLayer(dir, threads.layer)));
+    }),
+  ),
+);
+
+it.effect("ends a job whose wake the orchestrator rejected for good", () =>
+  withTempDir((dir) =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread-rejected");
+      const threads = makeFakeThreads(new Map([[threadId, makeThreadShell(threadId)]]));
+      threads.setFailDispatch("rejected");
+
+      yield* Effect.gen(function* () {
+        yield* seedJobOnDisk({
+          record: {
+            id: "job_rejected",
+            threadId,
+            command: "make build",
+            cwd: dir,
+            startedAt: "2026-12-12T20:00:00.000Z",
+          },
+          exitFile: "0\n",
+        });
+        yield* (yield* BackgroundJobReactor).sweep;
+        expect(threads.settled).toEqual([threadId]);
+        expect((yield* (yield* BackgroundJobService).list(threadId))[0]!.delivered).toBe(true);
       }).pipe(Effect.provide(makeReactorTestLayer(dir, threads.layer)));
     }),
   ),
@@ -344,6 +390,8 @@ it.effect(
           expect(wake.notification?.outcome).toBe("unknown");
           expect(wake.text).toContain("exited without an exit code");
 
+          // A wake the thread never gets must not hold a delegated task open.
+          expect(threads.settled).toContain(archivedThreadId);
           const archivedJobs = yield* service.list(archivedThreadId);
           expect(archivedJobs[0]!.delivered).toBe(true);
         }).pipe(Effect.provide(makeReactorTestLayer(dir, threads.layer)));

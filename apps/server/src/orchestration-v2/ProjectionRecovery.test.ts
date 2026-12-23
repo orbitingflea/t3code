@@ -7,6 +7,8 @@ import {
   NodeId,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2Notification,
+  type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2Run,
   ProjectId,
   ProviderDriverKind,
@@ -23,12 +25,14 @@ import * as DateTime from "effect/DateTime";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import { ServerActivation } from "../serverActivation.ts";
+import { BackgroundJobPendingWork } from "../fork/backgroundJobs/BackgroundJobPendingWork.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as Option from "effect/Option";
 import * as Deferred from "effect/Deferred";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -1532,10 +1536,10 @@ const startThread = Effect.fnUntraced(function* (threadId: ThreadId) {
 
 const delegate = Effect.fnUntraced(function* (parentThreadId: ThreadId) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
-  const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+  const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs.at(-1)!;
   yield* orchestrator.dispatch({
     type: "delegated_task.request",
-    commandId: CommandId.make("delegate"),
+    commandId: CommandId.make(`delegate:${parentThreadId}`),
     parentThreadId,
     parentRunId: parentRun.id,
     parentNodeId: parentRun.rootNodeId!,
@@ -1550,6 +1554,36 @@ const delegate = Effect.fnUntraced(function* (parentThreadId: ThreadId) {
   return (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!.childThreadId!;
 });
 
+const finishedRun = (
+  run: OrchestrationV2Run,
+  at: DateTime.Utc,
+): ReadonlyArray<OrchestrationV2DomainEvent> => {
+  const finish = { status: "completed", startedAt: at, completedAt: at } as const;
+  const common = { threadId: run.threadId, runId: run.id, occurredAt: at };
+  return [
+    {
+      ...common,
+      id: EventId.make(`${run.id}:finished`),
+      type: "run.updated",
+      payload: { ...run, ...finish },
+    },
+    {
+      ...common,
+      id: EventId.make(`${run.id}:turn`),
+      type: "provider-turn.updated",
+      payload: {
+        id: ProviderTurnId.make(`${run.id}:turn`),
+        providerThreadId: run.providerThreadId!,
+        nodeId: run.rootNodeId!,
+        runAttemptId: run.activeAttemptId,
+        nativeTurnRef: null,
+        ordinal: run.ordinal,
+        ...finish,
+      },
+    },
+  ];
+};
+
 // What the lost process leaves: a finished parent, and a finished child whose helper still runs.
 const seedLostProcess = Effect.fnUntraced(function* (parentThreadId: ThreadId) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -1557,39 +1591,13 @@ const seedLostProcess = Effect.fnUntraced(function* (parentThreadId: ThreadId) {
   yield* startThread(parentThreadId);
   const childThreadId = yield* delegate(parentThreadId);
   yield* startThread(lastThreadId);
-  const finished = Effect.fnUntraced(function* (threadId: ThreadId) {
-    const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
-    const finish = { status: "completed", startedAt: now, completedAt: now } as const;
-    const common = { threadId, runId: run.id, occurredAt: now };
-    return [
-      {
-        ...common,
-        id: EventId.make(`${threadId}:run`),
-        type: "run.updated",
-        payload: { ...run, ...finish },
-      },
-      {
-        ...common,
-        id: EventId.make(`${threadId}:turn`),
-        type: "provider-turn.updated",
-        payload: {
-          id: ProviderTurnId.make(`${threadId}:turn`),
-          providerThreadId: run.providerThreadId!,
-          nodeId: run.rootNodeId!,
-          runAttemptId: run.activeAttemptId,
-          nativeTurnRef: null,
-          ordinal: 1,
-          ...finish,
-        },
-      },
-    ] satisfies OrchestrationV2DomainEvent[];
-  });
+  const parent = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
   const child = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
   const helper = NodeId.make("native-helper");
   yield* (yield* EventSink.EventSinkV2).write({
     events: [
-      ...(yield* finished(parentThreadId)),
-      ...(yield* finished(childThreadId)),
+      ...finishedRun(parent, now),
+      ...finishedRun(child, now),
       // The child owes its result until this helper ends, and recovering the child ends it.
       {
         id: EventId.make("helper"),
@@ -1784,6 +1792,93 @@ it.effect("a parent resumes its cut turn before it gets a delegated result after
         ProviderAdapterRegistry.layerFromAdapters([adapter]),
         { runEffectWorker: false, continueThreadsAfterServerUpdate: true },
       ).pipe(Layer.provide(Layer.succeed(ServerActivation, Deferred.await(activated)))),
+    ),
+  );
+});
+
+it.effect("a delegated task reports to its parent once, after the work its turns wait for", () => {
+  const jobs: Array<OrchestrationV2PendingBackgroundTask> = [];
+  const parentThreadId = ThreadId.make("reports-once");
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const latestRun = (threadId: ThreadId) =>
+      Effect.map(orchestrator.getThreadProjection(threadId), ({ runs }) => runs.at(-1)!);
+    const finishLatestRun = Effect.fnUntraced(function* (threadId: ThreadId) {
+      const run = yield* latestRun(threadId);
+      yield* eventSink.write({ events: finishedRun(run, now) });
+      yield* orchestrator.recoverDelegatedTask(threadId, { completedRunId: run.id });
+    });
+    const tasks = Effect.map(orchestrator.getThreadProjection(parentThreadId), ({ subagents }) =>
+      subagents.map((task) => task.status),
+    );
+    const send = (threadId: ThreadId, id: string, notification?: OrchestrationV2Notification) =>
+      orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(id),
+        threadId,
+        messageId: MessageId.make(id),
+        text: id,
+        ...(notification === undefined ? {} : { notification }),
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: notification === undefined ? "user" : "agent",
+        creationSource: notification === undefined ? "web" : "server",
+      });
+
+    yield* startThread(parentThreadId);
+    const child = yield* delegate(parentThreadId);
+
+    const paused = yield* latestRun(child);
+    jobs.push({ taskId: "job", runId: paused.id, kind: "command", awaited: true });
+    yield* finishLatestRun(child);
+    assert.deepEqual(yield* tasks, ["running"]);
+    yield* send(child, "job-exited", {
+      source: { kind: "command", commandCount: 1 },
+      outcome: "completed",
+      summary: "Command finished",
+      sourceRunId: paused.id,
+    });
+    jobs.length = 0;
+    yield* finishLatestRun(child);
+    assert.deepEqual(yield* tasks, ["completed"]);
+
+    // A follow-up that waits for its own delegated task goes on when that task wakes it.
+    yield* send(child, "follow-up");
+    const grandchild = yield* delegate(child);
+    yield* finishLatestRun(child);
+    assert.deepEqual(yield* tasks, ["completed", "running"]);
+    const woken = yield* orchestrator.streamDomainEventsFrom(0).pipe(
+      Stream.filter(
+        (event) =>
+          event.type === "message.updated" &&
+          event.threadId === child &&
+          event.payload.delegatedCompletion !== undefined,
+      ),
+      Stream.take(1),
+      Stream.runDrain,
+      Effect.forkChild,
+    );
+    yield* finishLatestRun(grandchild);
+    yield* Fiber.join(woken);
+    assert.deepEqual(yield* tasks, ["completed", "running"]);
+    yield* finishLatestRun(child);
+    assert.deepEqual(yield* tasks, ["completed", "completed"]);
+  }).pipe(
+    Effect.provide(
+      ProviderReplayHarness.layerWithRegistry(
+        { name: "reports-once" },
+        ProviderAdapterRegistry.layerFromAdapters([adapter]),
+        { runEffectWorker: false },
+      ).pipe(
+        Layer.provide(
+          Layer.succeed(BackgroundJobPendingWork, {
+            forThread: () => jobs,
+            activeThreadIds: () => new Set(),
+          }),
+        ),
+      ),
     ),
   );
 });

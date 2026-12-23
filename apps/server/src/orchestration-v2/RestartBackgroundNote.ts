@@ -7,7 +7,6 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2PendingBackgroundTask,
-  type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2RestartCancelledBackgroundWork,
   type OrchestrationV2Run,
@@ -18,7 +17,10 @@ import {
   type RunId,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
-import { subagentHoldsCompletion } from "@t3tools/provider-core/server/subagentProjection";
+import {
+  openBackgroundTasks,
+  subagentHoldsCompletion,
+} from "@t3tools/provider-core/server/subagentProjection";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -470,23 +472,18 @@ export function delegatedTaskRuns(
  */
 export function delegatedTaskAwaitsWork(
   runs: ReadonlyArray<OrchestrationV2Run>,
-  child: {
+  child: Parameters<typeof openBackgroundTasks>[0] & {
     readonly subagents: ReadonlyArray<
       Pick<OrchestrationV2Subagent, "runId" | "status" | "completionDelivery">
-    >;
-    readonly providerThreads: ReadonlyArray<
-      Pick<OrchestrationV2ProviderThread, "pendingBackgroundTasks">
     >;
   },
 ): boolean {
   const runIds = new Set<string | null>(runs.map((run) => run.id));
   return (
     child.subagents.some((task) => runIds.has(task.runId) && subagentHoldsCompletion(task)) ||
-    child.providerThreads.some((thread) =>
-      backgroundWorkHoldsCompletion(
-        (thread.pendingBackgroundTasks ?? []).filter(
-          (task) => task.runId !== undefined && runIds.has(task.runId),
-        ),
+    backgroundWorkHoldsCompletion(
+      openBackgroundTasks(child).filter(
+        (task) => task.runId !== undefined && runIds.has(task.runId),
       ),
     )
   );

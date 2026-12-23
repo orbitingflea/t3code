@@ -126,6 +126,7 @@ import * as ServerSettings from "./serverSettings.ts";
 
 import { CodexProviderCapabilities } from "./orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
+import type * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
@@ -4725,8 +4726,9 @@ it.effect(
         scopeId: scope.id,
         files: checkpoint.files,
       });
-      const fullProjection: OrchestrationV2ThreadProjection = {
+      const fullProjection: ProjectionStore.ServerThreadRecords = {
         ...makeEmptyThreadProjection(thread),
+        backgroundJobs: [],
         subagents: [subagentA, subagentB],
         providerSessions: [session],
         messages: [
