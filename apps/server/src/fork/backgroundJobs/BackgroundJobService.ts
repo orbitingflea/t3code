@@ -1,4 +1,4 @@
-import type { OrchestrationV2PendingBackgroundTask, ThreadId } from "@t3tools/contracts";
+import type { OrchestrationV2PendingBackgroundTask, RunId, ThreadId } from "@t3tools/contracts";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
@@ -136,6 +136,7 @@ interface JobInput {
   readonly cwd: string;
   readonly name?: string | undefined;
   readonly caller: CommandCheckCallerContext;
+  readonly backgroundRunId?: RunId | null | undefined;
 }
 
 interface BashInput extends JobInput {
@@ -526,10 +527,11 @@ const makeWithPendingWork = Effect.gen(function* () {
         });
     }
     const trimmedName = input.name?.trim();
+    const runId = input.caller.runId ?? input.backgroundRunId;
     const record: BackgroundJobRecord = {
       id,
       threadId: input.threadId,
-      ...(input.caller.runId === null ? {} : { runId: input.caller.runId }),
+      ...(runId == null ? {} : { runId }),
       command: input.command,
       cwd: actualCwd,
       ...(trimmedName && trimmedName.length > 0 ? { name: trimmedName } : {}),

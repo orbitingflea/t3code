@@ -483,7 +483,7 @@ export function delegatedTaskAwaitsWork(
     child.subagents.some((task) => runIds.has(task.runId) && subagentHoldsCompletion(task)) ||
     backgroundWorkHoldsCompletion(
       openBackgroundTasks(child).filter(
-        (task) => task.runId === undefined || runIds.has(task.runId),
+        (task) => task.runId !== undefined && runIds.has(task.runId),
       ),
     )
   );

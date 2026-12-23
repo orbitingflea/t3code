@@ -1722,7 +1722,14 @@ function cancelCoversRun(
   if (cancelledRunId === run.id) return true;
   if (cancelledRunId === undefined) return false;
   const cancelled = controls.runs.find((candidate) => candidate.id === cancelledRunId);
-  if (cancelled === undefined || cancelled.completedAt === null) return false;
+  if (cancelled === undefined) return false;
+  if (cancelled.completedAt === null)
+    return (
+      cancelled.status === "queued" &&
+      cancelled.queueHeld === true &&
+      cancelled.delegatedTaskId !== undefined &&
+      cancelled.delegatedTaskId === run.delegatedTaskId
+    );
   const neverResult =
     cancelled.startedAt === null ||
     (cancelled.status === "completed" &&
@@ -4309,9 +4316,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const effect = pendingThreadTitleGenerationEffect(commandId, threadId, { type: "regenerate" });
     if (Option.isSome(yield* effectOutbox.get(effect.id))) return;
     const { thread, messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
-      messageIds: [opening.userMessageId],
+      messageIds: [opening.userMessageId, run.userMessageId],
     });
-    const message = messages[0];
+    if (messages.some(isNativeMaintenanceCommand)) return;
+    const message = messages.find((entry) => entry.id === opening.userMessageId);
     if (
       message === undefined ||
       message.attachments.length === 0 ||
@@ -4337,6 +4345,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       !(thread.titleRenamed === false || thread.titleRegeneration != null)
     )
       return;
+    if (thread.titleRegeneration != null) {
+      const pending = yield* effectOutbox.listByCommandId(thread.titleRegeneration.requestId);
+      if (
+        pending.some(
+          ({ request }) =>
+            request.type === "thread-title.generate" && request.kind.type === "regenerate",
+        )
+      )
+        return;
+    }
     const now = yield* DateTime.now;
     yield* writeSystemEvents(
       [

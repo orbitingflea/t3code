@@ -230,6 +230,7 @@ const prepareCommandLaunch = Effect.fn("BackgroundJobTools.prepareCommandLaunch"
       threadId: threadScope.thread.threadId,
       cwd,
       caller: commandCaller,
+      thread: caller.caller,
       scope: caller.scope,
     };
   },
@@ -276,6 +277,10 @@ const handlers = {
           message: "Use the T3 `bash` tool for shell commands.",
         });
       const jobs = yield* BackgroundJobService;
+      const owner = launch.thread?.pendingBackgroundTasks?.find(
+        (task) =>
+          task.kind === "subagent" && task.providerInstanceId === launch.caller.providerInstanceId,
+      );
       return yield* jobs
         .start({
           threadId: launch.threadId,
@@ -283,6 +288,7 @@ const handlers = {
           cwd: launch.cwd,
           name: input.name,
           caller: launch.caller,
+          backgroundRunId: owner?.runId ?? launch.thread?.latestRunId,
         })
         .pipe(Effect.mapError(mapJobError));
     }),

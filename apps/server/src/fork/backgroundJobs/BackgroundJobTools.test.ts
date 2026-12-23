@@ -28,7 +28,10 @@ import * as ThreadManagementService from "../../orchestration-v2/ThreadManagemen
 import * as ProjectService from "../../project/ProjectService.ts";
 import { layerEmpty as emptyProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import * as AnalyticsService from "../../telemetry/AnalyticsService.ts";
-import { layer as backgroundJobServiceLayer } from "./BackgroundJobService.ts";
+import {
+  BackgroundJobService,
+  layer as backgroundJobServiceLayer,
+} from "./BackgroundJobService.ts";
 
 const decodeUnknownJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -149,7 +152,7 @@ const makeToolsTestLayer = (input: {
 
   return McpHttpServer.layerBackgroundJobToolkit.pipe(
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-    Layer.provide(deps),
+    Layer.provideMerge(deps),
   );
 };
 
@@ -208,7 +211,22 @@ it.effect("starts, lists, and stops a job with default worktree/project cwd fall
       const threadWithWt = ThreadId.make("thread-wt");
       const threadWithProj = ThreadId.make("thread-proj");
       const shells = new Map<ThreadId, OrchestrationV2ThreadShell>([
-        [threadWithWt, makeThreadShell(threadWithWt, { worktreePath: worktreeDir })],
+        [
+          threadWithWt,
+          makeThreadShell(threadWithWt, {
+            worktreePath: worktreeDir,
+            activeRunId: null,
+            latestRunId: RunId.make("other"),
+            pendingBackgroundTasks: [
+              {
+                taskId: "native",
+                kind: "subagent",
+                providerInstanceId: ProviderInstanceId.make("pi"),
+                runId: RunId.make("finished"),
+              },
+            ],
+          }),
+        ],
         [threadWithProj, makeThreadShell(threadWithProj, { worktreePath: null })],
       ]);
 
@@ -222,6 +240,8 @@ it.effect("starts, lists, and stops a job with default worktree/project cwd fall
         const wtResult = startedWt.value as { id: string; cwd: string; logPath: string };
         expect(wtResult.cwd).toBe(worktreeDir);
         expect(wtResult.logPath).toContain(wtResult.id);
+        const jobs = yield* (yield* BackgroundJobService).inspectPending();
+        expect(jobs.find((job) => job.record.id === wtResult.id)?.record.runId).toBe("finished");
 
         const startedProj = yield* callTool(
           makeThreadScope(threadWithProj),
