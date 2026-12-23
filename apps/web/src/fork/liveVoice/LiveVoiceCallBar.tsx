@@ -121,7 +121,6 @@ export function DockedLiveVoiceBar(props: {
   const isPreparing = snapshot.phase === "preparing";
   const isBusy = isPreparing || snapshot.phase === "checking_pause" || snapshot.phase === "sending";
   const showMeter = !isError && !isPreparing && !isMuted;
-  const showEscHint = snapshot.hasBufferedSpeech;
   const statusText = snapshot.error ?? liveVoicePhaseLabel(snapshot.phase);
 
   return (
@@ -153,9 +152,6 @@ export function DockedLiveVoiceBar(props: {
             </span>
           </ComposerBanner.Content>
           <ComposerBanner.Actions className="flex-nowrap gap-1">
-            {showEscHint ? (
-              <span className="max-sm:hidden text-xs text-muted-foreground">Esc: draft</span>
-            ) : null}
             {showMeter ? (
               <VoiceLevelLine
                 subscribe={controller.subscribeLevel}
