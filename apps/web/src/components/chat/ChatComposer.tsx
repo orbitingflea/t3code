@@ -176,7 +176,7 @@ import {
 import { ComposerBanner } from "./ComposerBanner";
 import { ReadAloudBar } from "./ReadAloudBar";
 import { DockedLiveVoiceBar } from "../../fork/liveVoice/LiveVoiceCallBar";
-import { LiveVoiceToggleButton } from "../../fork/liveVoice/LiveVoiceToggleButton";
+import { LiveVoiceModeButtons } from "../../fork/liveVoice/LiveVoiceToggleButton";
 import { composerMainSurfaceClassName } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
@@ -5675,7 +5675,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   >
                     {speechControls}
                     {!isComposerApprovalState && !activePendingProgress ? (
-                      <LiveVoiceToggleButton
+                      <LiveVoiceModeButtons
                         environmentId={environmentId}
                         threadId={activeThreadId}
                         ownerKey={composerDraftTargetKey}

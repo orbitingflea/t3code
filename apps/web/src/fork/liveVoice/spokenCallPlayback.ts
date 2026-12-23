@@ -1,0 +1,262 @@
+import type { SpeechPlayback } from "@t3tools/client-runtime/read-aloud";
+import type { ReadAloudSettings } from "@t3tools/contracts";
+
+import { prepareWebReadAloudPlayback } from "../../speech/readAloud";
+
+export type SpokenCallPlaybackStatus = "idle" | "synthesizing" | "speaking";
+
+export interface SpokenCallPlaybackSnapshot {
+  readonly status: SpokenCallPlaybackStatus;
+  readonly usesSystemVoice: boolean;
+  readonly queuedCount: number;
+  readonly error: string | null;
+}
+
+export interface SpokenCallPlaybackDeps {
+  readonly getSettings: () => ReadAloudSettings;
+  readonly preparePlayback: (
+    text: string,
+    settings: ReadAloudSettings,
+    signal: AbortSignal,
+  ) => Promise<SpeechPlayback>;
+  readonly onStateChange?: (snapshot: SpokenCallPlaybackSnapshot) => void;
+  readonly onError?: (message: string) => void;
+}
+
+interface QueuedSentence {
+  readonly id: number;
+  readonly text: string;
+}
+
+interface PrefetchedPlayback {
+  readonly sentenceId: number;
+  readonly usesSystemVoice: boolean;
+  readonly abort: AbortController;
+  readonly promise: Promise<SpeechPlayback>;
+}
+
+const IDLE_PLAYBACK_SNAPSHOT: SpokenCallPlaybackSnapshot = {
+  status: "idle",
+  usesSystemVoice: false,
+  queuedCount: 0,
+  error: null,
+};
+
+export function createBrowserSpokenCallPlaybackDeps(input: {
+  readonly getSettings: () => ReadAloudSettings;
+  readonly onStateChange?: (snapshot: SpokenCallPlaybackSnapshot) => void;
+  readonly onError?: (message: string) => void;
+}): SpokenCallPlaybackDeps {
+  return {
+    getSettings: input.getSettings,
+    preparePlayback: (text, settings, signal) =>
+      prepareWebReadAloudPlayback(text, settings, signal),
+    ...(input.onStateChange ? { onStateChange: input.onStateChange } : {}),
+    ...(input.onError ? { onError: input.onError } : {}),
+  };
+}
+
+/**
+ * Streams queued sentences back-to-back with single-sentence lookahead on top of `SpeechPlayback`.
+ */
+export class SpokenCallPlaybackController {
+  private readonly deps: SpokenCallPlaybackDeps;
+  private snapshot: SpokenCallPlaybackSnapshot = IDLE_PLAYBACK_SNAPSHOT;
+  private readonly queue: QueuedSentence[] = [];
+  private nextSentenceId = 1;
+  private drainRunning = false;
+  private epoch = 0;
+  private activeAbort: AbortController | null = null;
+  private activePlayback: SpeechPlayback | null = null;
+  private prefetched: PrefetchedPlayback | null = null;
+  private disposed = false;
+
+  constructor(deps: SpokenCallPlaybackDeps) {
+    this.deps = deps;
+  }
+
+  getSnapshot(): SpokenCallPlaybackSnapshot {
+    return this.snapshot;
+  }
+
+  enqueue(sentences: ReadonlyArray<string>): void {
+    if (this.disposed || sentences.length === 0) return;
+    let added = false;
+    for (const raw of sentences) {
+      const text = raw.trim();
+      if (!text) continue;
+      this.queue.push({ id: this.nextSentenceId++, text });
+      added = true;
+    }
+    if (!added) return;
+    this.publish({ ...this.snapshot, queuedCount: this.queue.length });
+    if (this.drainRunning) {
+      this.maybePrefetchNext();
+    } else {
+      void this.drain();
+    }
+  }
+
+  notifySettingsChanged(): void {
+    if (this.disposed) return;
+    this.discardPrefetch();
+    const nextSettings = this.deps.getSettings();
+    this.activePlayback?.setSpeed?.(nextSettings.speed);
+    if (this.drainRunning && this.snapshot.status === "speaking") {
+      this.maybePrefetchNext();
+    }
+  }
+
+  interrupt(): void {
+    this.epoch += 1;
+    this.queue.length = 0;
+    this.discardPrefetch();
+    this.activeAbort?.abort();
+    this.activeAbort = null;
+    const playback = this.activePlayback;
+    this.activePlayback = null;
+    playback?.stop();
+    this.publish(IDLE_PLAYBACK_SNAPSHOT);
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.interrupt();
+  }
+
+  private discardPrefetch(): void {
+    const current = this.prefetched;
+    if (!current) return;
+    this.prefetched = null;
+    current.abort.abort();
+    void current.promise.then((playback) => playback.stop()).catch(() => undefined);
+  }
+
+  private maybePrefetchNext(): void {
+    if (this.disposed || this.prefetched !== null || this.queue.length === 0) return;
+    const next = this.queue[0]!;
+    const settings = this.deps.getSettings();
+    if (settings.provider === "off" || settings.provider === "system") return;
+
+    const abort = new AbortController();
+    const promise = this.deps.preparePlayback(next.text, settings, abort.signal);
+    void promise.catch(() => undefined);
+    this.prefetched = { sentenceId: next.id, usesSystemVoice: false, abort, promise };
+  }
+
+  private async drain(): Promise<void> {
+    if (this.drainRunning || this.disposed) return;
+    this.drainRunning = true;
+    const runEpoch = this.epoch;
+
+    try {
+      while (!this.disposed && runEpoch === this.epoch && this.queue.length > 0) {
+        const current = this.queue.shift()!;
+        const settings = this.deps.getSettings();
+        let usesSystemVoice = settings.provider === "system";
+
+        this.publish({
+          status: "synthesizing",
+          usesSystemVoice,
+          queuedCount: this.queue.length,
+          error: null,
+        });
+
+        let playback: SpeechPlayback;
+        try {
+          if (this.prefetched && this.prefetched.sentenceId === current.id) {
+            const prefetched = this.prefetched;
+            this.prefetched = null;
+            usesSystemVoice = prefetched.usesSystemVoice;
+            this.activeAbort = prefetched.abort;
+            playback = await prefetched.promise;
+          } else {
+            this.discardPrefetch();
+            const abort = new AbortController();
+            this.activeAbort = abort;
+            playback = await this.deps.preparePlayback(current.text, settings, abort.signal);
+          }
+        } catch (error) {
+          if (this.disposed || runEpoch !== this.epoch) return;
+          const message =
+            error instanceof Error && error.message.trim().length > 0
+              ? error.message
+              : "Could not synthesize voice reply.";
+          this.activeAbort = null;
+          this.publish({
+            status: this.queue.length > 0 ? "synthesizing" : "idle",
+            usesSystemVoice: false,
+            queuedCount: this.queue.length,
+            error: message,
+          });
+          this.deps.onError?.(message);
+          continue;
+        }
+
+        if (this.disposed || runEpoch !== this.epoch) {
+          playback.stop();
+          return;
+        }
+
+        this.activeAbort = null;
+        this.activePlayback = playback;
+        this.publish({
+          status: "speaking",
+          usesSystemVoice,
+          queuedCount: this.queue.length,
+          error: null,
+        });
+
+        this.maybePrefetchNext();
+
+        try {
+          void playback.finished.catch(() => undefined);
+          await playback.play();
+          await playback.finished;
+        } catch (error) {
+          if (this.disposed || runEpoch !== this.epoch) return;
+          const message =
+            error instanceof Error && error.message.trim().length > 0
+              ? error.message
+              : "Could not play voice reply.";
+          this.deps.onError?.(message);
+          this.publish({
+            status: this.queue.length > 0 ? "synthesizing" : "idle",
+            usesSystemVoice: false,
+            queuedCount: this.queue.length,
+            error: message,
+          });
+        } finally {
+          if (this.activePlayback === playback) {
+            this.activePlayback = null;
+          }
+          playback.stop();
+        }
+      }
+    } finally {
+      this.drainRunning = false;
+      if (!this.disposed && runEpoch === this.epoch && this.queue.length === 0) {
+        this.publish({
+          status: "idle",
+          usesSystemVoice: false,
+          queuedCount: 0,
+          error: this.snapshot.error,
+        });
+      }
+    }
+  }
+
+  private publish(next: SpokenCallPlaybackSnapshot): void {
+    if (
+      this.snapshot.status === next.status &&
+      this.snapshot.usesSystemVoice === next.usesSystemVoice &&
+      this.snapshot.queuedCount === next.queuedCount &&
+      this.snapshot.error === next.error
+    ) {
+      return;
+    }
+    this.snapshot = next;
+    this.deps.onStateChange?.(next);
+  }
+}

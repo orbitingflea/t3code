@@ -1,5 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  LIVE_VOICE_BARGE_IN_MIN_SPEECH_MS,
   LiveVoiceStateMachine,
   type LiveVoiceSegmenterAction,
   type LiveVoiceSegmenterConfig,
@@ -10,6 +11,7 @@ import type {
   MessageId,
   ModelSelection,
   ProviderInteractionMode,
+  ReadAloudSettings,
   RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
@@ -25,8 +27,16 @@ import type { VoiceMicrophoneOwner } from "../../speech/voiceInputSession";
 import type { startComposerTurn } from "../../state/threads";
 import { createDefaultLiveVoiceSessionDeps, errorText } from "./liveVoiceDelivery";
 import type { CreateSileroVadClientOptions, SileroVadClient } from "./sileroVadClient";
+import type {
+  SpokenCallPlaybackController,
+  SpokenCallPlaybackSnapshot,
+  SpokenCallPlaybackStatus,
+} from "./spokenCallPlayback";
+import type { LiveVoiceReplyMode } from "./spokenCallPromptCompat";
+import type { SpokenCallThreadObserver } from "./spokenCallThreadObserver";
 
 const VOICE_LEVEL_HISTORY = 512;
+const PLAYBACK_MIC_GATE_TAIL_MS = 150;
 
 export type LiveVoiceSessionPhase =
   | "idle"
@@ -53,16 +63,23 @@ export interface LiveVoiceTarget {
   readonly ownerKey: string;
   readonly label: string;
   readonly draftTarget: ComposerThreadTarget;
+  readonly isLocalDraft?: boolean | undefined;
   readonly open: () => void;
   readonly readSendOptions: () => LiveVoiceSendOptions | null;
 }
 
 export interface LiveVoiceSessionSnapshot {
   readonly phase: LiveVoiceSessionPhase;
+  readonly mode: LiveVoiceReplyMode;
   readonly target: LiveVoiceTarget | null;
   readonly hasBufferedSpeech: boolean;
   readonly pendingSends: number;
+  readonly assistantPlayback: SpokenCallPlaybackStatus;
   readonly error: string | null;
+}
+
+export interface LiveVoiceSessionStartOptions {
+  readonly mode?: LiveVoiceReplyMode | undefined;
 }
 
 export interface LiveVoiceSessionDeps {
@@ -88,6 +105,7 @@ export interface LiveVoiceSessionDeps {
     readonly messageId: MessageId;
     readonly wav: Uint8Array<ArrayBuffer> | null;
     readonly selectedText: string | undefined;
+    readonly replyMode?: LiveVoiceReplyMode | undefined;
     readonly chunkRole?: LiveVoiceChunkRole | undefined;
     readonly utteranceId?: string | undefined;
     readonly precedingMessageIds?: ReadonlyArray<MessageId> | undefined;
@@ -98,14 +116,35 @@ export interface LiveVoiceSessionDeps {
     owner: VoiceMicrophoneOwner,
   ) => (() => void) | Promise<(() => void) | null>;
   readonly notifyError: (message: string) => void;
+  readonly stopManualReadAloud?: () => void;
+  readonly resolveSpokenCallSettings?: (
+    environmentId: EnvironmentId,
+    signal: AbortSignal,
+  ) => Promise<ReadAloudSettings>;
+  readonly createSpokenPlayback?: (input: {
+    readonly environmentId: EnvironmentId;
+    readonly onStateChange: (snapshot: SpokenCallPlaybackSnapshot) => void;
+    readonly onError: (message: string) => void;
+  }) => Pick<
+    SpokenCallPlaybackController,
+    "enqueue" | "interrupt" | "notifySettingsChanged" | "dispose"
+  >;
+  readonly observeThreadSpeech?: (input: {
+    readonly target: LiveVoiceTarget;
+    readonly onSentences: (sentences: ReadonlyArray<string>) => void;
+  }) => SpokenCallThreadObserver;
+  readonly bargeInMinSpeechMs?: number | undefined;
+  readonly micGateTailMs?: number | undefined;
   readonly segmenterConfig?: Partial<LiveVoiceSegmenterConfig> | undefined;
 }
 
 const IDLE_SNAPSHOT: LiveVoiceSessionSnapshot = {
   phase: "idle",
+  mode: "text",
   target: null,
   hasBufferedSpeech: false,
   pendingSends: 0,
+  assistantPlayback: "idle",
   error: null,
 };
 
@@ -130,6 +169,7 @@ export class LiveVoiceSessionController {
   private readonly micOwner: VoiceMicrophoneOwner = { stop: () => this.hangUp() };
 
   private snapshot: LiveVoiceSessionSnapshot = IDLE_SNAPSHOT;
+  private mode: LiveVoiceReplyMode = "text";
   private target: LiveVoiceTarget | null = null;
   private fsm: LiveVoiceStateMachine | null = null;
   private vadClient: SileroVadClient | null = null;
@@ -138,6 +178,13 @@ export class LiveVoiceSessionController {
   private sessionAbort: AbortController | null = null;
   private pauseCheckAbort: AbortController | null = null;
   private pendingHangUp: Promise<void> | null = null;
+  private playback: ReturnType<NonNullable<LiveVoiceSessionDeps["createSpokenPlayback"]>> | null =
+    null;
+  private threadObserver: SpokenCallThreadObserver | null = null;
+  private assistantPlayback: SpokenCallPlaybackStatus = "idle";
+  private assistantUsesSystemVoice = false;
+  private micGatedForPlayback = false;
+  private micGateResumeTimer: ReturnType<typeof setTimeout> | null = null;
   private sessionGeneration = 0;
   private pendingSends = 0;
   private readonly sendChains = new Map<string, Promise<void>>();
@@ -162,7 +209,8 @@ export class LiveVoiceSessionController {
 
   readonly getLevelHistory = (): Float32Array => this.levelHistory;
 
-  async start(target: LiveVoiceTarget): Promise<void> {
+  async start(target: LiveVoiceTarget, options?: LiveVoiceSessionStartOptions): Promise<void> {
+    const mode: LiveVoiceReplyMode = options?.mode ?? "text";
     if (this.pendingHangUp) {
       await this.pendingHangUp;
     }
@@ -182,13 +230,41 @@ export class LiveVoiceSessionController {
 
     const abort = new AbortController();
     this.sessionAbort = abort;
+    this.mode = mode;
     this.target = target;
+    this.assistantPlayback = "idle";
+    this.assistantUsesSystemVoice = false;
+    this.micGatedForPlayback = false;
+    this.clearMicGateResumeTimer();
     this.resetLevels();
+
+    let playback: ReturnType<NonNullable<LiveVoiceSessionDeps["createSpokenPlayback"]>> | null =
+      null;
+    if (mode === "spoken") {
+      this.deps.stopManualReadAloud?.();
+      playback =
+        this.deps.createSpokenPlayback?.({
+          environmentId: target.environmentId,
+          onStateChange: (playbackSnapshot) => {
+            if (generation !== this.sessionGeneration) return;
+            this.handlePlaybackStateChange(playbackSnapshot, generation);
+          },
+          onError: (message) => {
+            if (generation !== this.sessionGeneration) return;
+            this.publish({ ...this.snapshot, error: message });
+            this.deps.notifyError(message);
+          },
+        }) ?? null;
+      this.playback = playback;
+    }
+
     this.publish({
       phase: "preparing",
+      mode,
       target,
       hasBufferedSpeech: false,
       pendingSends: this.pendingSends,
+      assistantPlayback: "idle",
       error: null,
     });
 
@@ -196,11 +272,17 @@ export class LiveVoiceSessionController {
       const [prepareResult, modelBytes] = await Promise.all([
         this.deps.prepareEndpoint(target.environmentId, abort.signal),
         this.deps.fetchVadModel(target.environmentId, abort.signal),
+        mode === "spoken"
+          ? this.deps
+              .resolveSpokenCallSettings?.(target.environmentId, abort.signal)
+              .catch(() => {})
+          : Promise.resolve(),
       ]);
       abort.signal.throwIfAborted();
 
       const earlyChunkEnabled =
         this.deps.segmenterConfig?.earlyChunkEnabled ?? prepareResult?.earlyChunkSupported === true;
+      const bargeInThresholdMs = this.deps.bargeInMinSpeechMs ?? LIVE_VOICE_BARGE_IN_MIN_SPEECH_MS;
       const fsm = new LiveVoiceStateMachine({
         utteranceIdPrefix: `lv_${randomUUID().slice(0, 8)}`,
         ...this.deps.segmenterConfig,
@@ -212,6 +294,14 @@ export class LiveVoiceSessionController {
           if (generation !== this.sessionGeneration || this.fsm !== fsm) return;
           for (const frame of frames) {
             this.handleActions(fsm.pushFrame(frame.pcm, frame.speechProbability), generation);
+            if (
+              this.mode === "spoken" &&
+              this.assistantPlayback !== "idle" &&
+              !this.micGatedForPlayback &&
+              fsm.getSnapshot().continuousVoicedMs >= bargeInThresholdMs
+            ) {
+              this.stopAssistantPlayback();
+            }
           }
           if (this.pauseCheckAbort !== null && fsm.getSnapshot().pendingCheckId === null) {
             this.abortPauseCheck();
@@ -230,17 +320,32 @@ export class LiveVoiceSessionController {
       this.fsm = fsm;
       this.vadClient = vadClient;
 
+      if (mode === "spoken" && playback && this.deps.observeThreadSpeech) {
+        this.threadObserver = this.deps.observeThreadSpeech({
+          target,
+          onSentences: (sentences) => {
+            if (generation !== this.sessionGeneration) return;
+            playback.enqueue(sentences);
+          },
+        });
+      }
+
       const capture = await this.deps.startCapture({
         signal: abort.signal,
         onPcm: (pcm) => {
-          if (generation !== this.sessionGeneration || this.fsm?.getSnapshot().phase === "muted") {
+          if (
+            generation !== this.sessionGeneration ||
+            this.micGatedForPlayback ||
+            this.fsm?.getSnapshot().phase === "muted"
+          ) {
             return;
           }
           vadClient.feedPcm(pcm);
         },
         onLevel: (level) => {
           if (generation !== this.sessionGeneration) return;
-          this.pushLevel(this.fsm?.getSnapshot().phase === "muted" ? 0 : level);
+          const suppressed = this.micGatedForPlayback || this.fsm?.getSnapshot().phase === "muted";
+          this.pushLevel(suppressed ? 0 : level);
         },
         onError: (failure) => {
           if (generation === this.sessionGeneration) {
@@ -261,12 +366,35 @@ export class LiveVoiceSessionController {
       this.teardownResources();
       this.publish({
         phase: "error",
+        mode,
         target,
         hasBufferedSpeech: false,
         pendingSends: this.pendingSends,
+        assistantPlayback: "idle",
         error: errorText(error, "Could not start live voice."),
       });
     }
+  }
+
+  stopAssistantPlayback(): boolean {
+    if (this.mode !== "spoken" || this.pendingHangUp) return false;
+    const wasActive = this.assistantPlayback !== "idle" || this.micGatedForPlayback;
+    this.threadObserver?.suppressActive();
+    this.playback?.interrupt();
+    this.assistantPlayback = "idle";
+    this.assistantUsesSystemVoice = false;
+    this.releaseMicGateNow(this.sessionGeneration);
+    if (this.fsm && this.target) {
+      this.syncActiveSnapshot(this.sessionGeneration);
+    }
+    return wasActive;
+  }
+
+  notifySpeechSettingsChanged(): void {
+    if (this.mode !== "spoken" || !this.target) return;
+    this.playback?.notifySettingsChanged();
+    const generation = this.sessionGeneration;
+    this.updatePlaybackMicGate(generation, false);
   }
 
   toggleMute(): void {
@@ -282,7 +410,9 @@ export class LiveVoiceSessionController {
     if (!nextMuted) {
       const actions = fsm.setMuted(false);
       this.vadClient?.reset();
-      this.capture?.start();
+      if (!this.micGatedForPlayback) {
+        this.capture?.start();
+      }
       this.handleActions(actions, generation);
       this.syncActiveSnapshot(generation);
       return;
@@ -299,7 +429,7 @@ export class LiveVoiceSessionController {
       }
       const actions = fsm.finishMute();
       this.vadClient?.reset();
-      if (fsm.getSnapshot().phase !== "muted") {
+      if (fsm.getSnapshot().phase !== "muted" && !this.micGatedForPlayback) {
         this.capture?.start();
       }
       this.handleActions(actions, generation);
@@ -327,7 +457,9 @@ export class LiveVoiceSessionController {
     this.abortPauseCheck();
     const actions = fsm.cancelToDraft();
     this.capture?.pause();
-    this.capture?.start();
+    if (!this.micGatedForPlayback) {
+      this.capture?.start();
+    }
     this.vadClient?.reset();
     this.syncActiveSnapshot(generation);
     for (const action of actions) {
@@ -351,6 +483,15 @@ export class LiveVoiceSessionController {
       const vadClient = this.vadClient;
 
       this.abortPauseCheck();
+      this.clearMicGateResumeTimer();
+      this.threadObserver?.dispose();
+      this.threadObserver = null;
+      this.playback?.dispose();
+      this.playback = null;
+      this.assistantPlayback = "idle";
+      this.assistantUsesSystemVoice = false;
+      this.micGatedForPlayback = false;
+
       try {
         if (
           capture &&
@@ -372,12 +513,15 @@ export class LiveVoiceSessionController {
           }
           this.teardownResources();
           this.target = null;
+          this.mode = "text";
           this.resetLevels();
           this.publish({
             phase: "idle",
+            mode: "text",
             target: null,
             hasBufferedSpeech: false,
             pendingSends: this.pendingSends,
+            assistantPlayback: "idle",
             error: null,
           });
         }
@@ -394,9 +538,79 @@ export class LiveVoiceSessionController {
   dismissError(): void {
     if (this.snapshot.phase === "error") {
       this.target = null;
+      this.mode = "text";
       this.publish({ ...IDLE_SNAPSHOT, pendingSends: this.pendingSends });
     } else if (this.snapshot.error !== null) {
       this.publish({ ...this.snapshot, error: null });
+    }
+  }
+
+  private handlePlaybackStateChange(
+    playbackSnapshot: SpokenCallPlaybackSnapshot,
+    generation: number,
+  ): void {
+    if (generation !== this.sessionGeneration) return;
+    this.assistantPlayback = playbackSnapshot.status;
+    this.assistantUsesSystemVoice = playbackSnapshot.usesSystemVoice;
+    this.updatePlaybackMicGate(generation, false);
+    if (this.fsm && this.target) {
+      this.syncActiveSnapshot(generation);
+    }
+  }
+
+  private updatePlaybackMicGate(generation: number, immediateRelease: boolean): void {
+    if (generation !== this.sessionGeneration) return;
+    // System speechSynthesis plays outside browser audio routing so gate the mic while it speaks.
+    const shouldGate =
+      this.mode === "spoken" && this.assistantPlayback !== "idle" && this.assistantUsesSystemVoice;
+
+    if (shouldGate) {
+      this.clearMicGateResumeTimer();
+      if (!this.micGatedForPlayback) {
+        this.micGatedForPlayback = true;
+        if (this.fsm?.getSnapshot().phase !== "muted") {
+          this.capture?.pause();
+          this.vadClient?.reset();
+          this.resetLevels();
+        }
+      }
+      return;
+    }
+
+    if (!this.micGatedForPlayback) return;
+
+    if (immediateRelease) {
+      this.releaseMicGateNow(generation);
+      return;
+    }
+
+    this.clearMicGateResumeTimer();
+    const tailMs = this.deps.micGateTailMs ?? PLAYBACK_MIC_GATE_TAIL_MS;
+    if (tailMs <= 0) {
+      this.releaseMicGateNow(generation);
+      return;
+    }
+    this.micGateResumeTimer = setTimeout(() => {
+      this.micGateResumeTimer = null;
+      this.releaseMicGateNow(generation);
+    }, tailMs);
+  }
+
+  private releaseMicGateNow(generation: number): void {
+    this.clearMicGateResumeTimer();
+    if (!this.micGatedForPlayback) return;
+    this.micGatedForPlayback = false;
+    if (generation !== this.sessionGeneration || this.pendingHangUp) return;
+    this.vadClient?.reset();
+    if (this.fsm && this.fsm.getSnapshot().phase !== "muted") {
+      this.capture?.start();
+    }
+  }
+
+  private clearMicGateResumeTimer(): void {
+    if (this.micGateResumeTimer !== null) {
+      clearTimeout(this.micGateResumeTimer);
+      this.micGateResumeTimer = null;
     }
   }
 
@@ -479,6 +693,10 @@ export class LiveVoiceSessionController {
     chunkRole?: LiveVoiceChunkRole | undefined,
     utteranceId?: string | undefined,
   ): void {
+    const replyMode = this.mode;
+    if (replyMode === "spoken" && this.assistantPlayback !== "idle") {
+      this.stopAssistantPlayback();
+    }
     const wav = pcm === null ? null : encodeSpeechWav(pcm);
     const selectedText = this.deps.readSelectedText(target.ownerKey, target);
     this.pendingSends += 1;
@@ -522,6 +740,7 @@ export class LiveVoiceSessionController {
             messageId,
             wav,
             selectedText,
+            replyMode,
             ...(chunkRole === undefined ? {} : { chunkRole }),
             ...(utteranceId === undefined ? {} : { utteranceId }),
             ...(preceding === undefined ? {} : { precedingMessageIds: preceding }),
@@ -566,6 +785,7 @@ export class LiveVoiceSessionController {
   private failSession(message: string, generation: number): void {
     if (generation !== this.sessionGeneration || this.pendingHangUp) return;
     const target = this.target;
+    const mode = this.mode;
     const fsm = this.fsm;
     this.sessionGeneration += 1;
     this.abortPauseCheck();
@@ -576,9 +796,11 @@ export class LiveVoiceSessionController {
     this.resetLevels();
     this.publish({
       phase: "error",
+      mode,
       target,
       hasBufferedSpeech: false,
       pendingSends: this.pendingSends,
+      assistantPlayback: "idle",
       error: message,
     });
   }
@@ -592,6 +814,14 @@ export class LiveVoiceSessionController {
     this.sessionAbort?.abort();
     this.sessionAbort = null;
     this.abortPauseCheck();
+    this.clearMicGateResumeTimer();
+    this.threadObserver?.dispose();
+    this.threadObserver = null;
+    this.playback?.dispose();
+    this.playback = null;
+    this.assistantPlayback = "idle";
+    this.assistantUsesSystemVoice = false;
+    this.micGatedForPlayback = false;
     this.vadClient?.dispose();
     this.vadClient = null;
     this.capture?.dispose();
@@ -616,9 +846,11 @@ export class LiveVoiceSessionController {
               : "listening";
     this.publish({
       phase,
+      mode: this.mode,
       target: this.target,
       hasBufferedSpeech: seg.hasBufferedSpeech,
       pendingSends: this.pendingSends,
+      assistantPlayback: this.assistantPlayback,
       error: this.snapshot.error,
     });
   }

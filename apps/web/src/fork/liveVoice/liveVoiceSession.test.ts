@@ -584,4 +584,93 @@ describe("LiveVoiceSessionController", () => {
       startTurnSpy.mockRestore();
     }
   });
+
+  it("supports spoken call mode with cough-resistant barge-in and system-voice mic gating", async () => {
+    const callbacks: {
+      playbackState:
+        | ((snapshot: {
+            readonly status: "idle" | "synthesizing" | "speaking";
+            readonly usesSystemVoice: boolean;
+            readonly queuedCount: number;
+            readonly error: string | null;
+          }) => void)
+        | null;
+      sentences: ((sentences: ReadonlyArray<string>) => void) | null;
+    } = { playbackState: null, sentences: null };
+    const enqueued: string[] = [];
+    let interrupts = 0;
+    let suppresses = 0;
+
+    const h = createHarness({
+      createSpokenPlayback: ({ onStateChange }) => {
+        callbacks.playbackState = onStateChange;
+        return {
+          enqueue: (sentences) => enqueued.push(...sentences),
+          interrupt: () => {
+            interrupts += 1;
+          },
+          notifySettingsChanged: () => {},
+          dispose: () => {},
+        };
+      },
+      observeThreadSpeech: ({ onSentences: cb }) => {
+        callbacks.sentences = cb;
+        return {
+          suppressActive: () => {
+            suppresses += 1;
+          },
+          dispose: () => {},
+        };
+      },
+      micGateTailMs: 0,
+    });
+
+    const target = makeTarget("thread-spoken");
+    await h.controller.start(target, { mode: "spoken" });
+    expect(h.controller.getSnapshot().mode).toBe("spoken");
+
+    callbacks.sentences?.(["Hello from the assistant."]);
+    expect(enqueued).toEqual(["Hello from the assistant."]);
+    callbacks.playbackState?.({
+      status: "speaking",
+      usesSystemVoice: false,
+      queuedCount: 0,
+      error: null,
+    });
+    expect(h.controller.getSnapshot().assistantPlayback).toBe("speaking");
+
+    // Brief cough (4 frames = 128ms < 320ms) must NOT trigger barge-in.
+    h.emitSpeech(4, 0.9);
+    h.emitSpeech(5, 0.05);
+    expect(interrupts).toBe(0);
+    expect(h.controller.getSnapshot().assistantPlayback).toBe("speaking");
+
+    // Sustained speech (10 frames = 320ms) triggers barge-in and suppresses remaining reply.
+    h.emitSpeech(10, 0.9);
+    expect(interrupts).toBe(1);
+    expect(suppresses).toBe(1);
+    expect(h.controller.getSnapshot().assistantPlayback).toBe("idle");
+
+    // User's interrupting speech continues and sends with replyMode: "spoken".
+    h.emitSpeech(10, 0.9);
+    h.emitSpeech(19, 0.05);
+    await vi.waitFor(() => {
+      expect(h.sent).toHaveLength(1);
+    });
+    expect(h.sent[0]!.replyMode).toBe("spoken");
+
+    // System voices gate the mic automatically; manual stop interrupts without hanging up.
+    callbacks.playbackState?.({
+      status: "speaking",
+      usesSystemVoice: true,
+      queuedCount: 0,
+      error: null,
+    });
+    expect(h.controller.stopAssistantPlayback()).toBe(true);
+    expect(h.controller.getSnapshot().phase).toBe("listening");
+    expect(h.controller.getSnapshot().assistantPlayback).toBe("idle");
+
+    await h.controller.hangUp();
+    expect(h.controller.getSnapshot().phase).toBe("idle");
+  });
 });
