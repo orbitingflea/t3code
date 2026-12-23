@@ -1,3 +1,4 @@
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { insertInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   LiveVoiceStateMachine,
@@ -124,7 +125,7 @@ export interface LiveVoiceSessionDeps {
     readonly selectedText: string | undefined;
   }) => Promise<void>;
   readonly attachUtteranceToDraft: (target: LiveVoiceTarget, wav: Uint8Array<ArrayBuffer>) => void;
-  readonly readSelectedText: (ownerKey: string) => string | undefined;
+  readonly readSelectedText: (ownerKey: string, target?: LiveVoiceTarget) => string | undefined;
   readonly claimMicrophone: (
     owner: VoiceMicrophoneOwner,
   ) => (() => void) | Promise<(() => void) | null>;
@@ -156,8 +157,34 @@ function isEditableSelectionNode(node: Node | null): boolean {
   return value === "" || value === "true" || value === "plaintext-only";
 }
 
-export function readBoundThreadSelectedText(ownerKey: string): string | undefined {
-  if (!isVoiceOwnerPresented(ownerKey) || typeof window === "undefined") return undefined;
+export function matchesLiveVoiceTarget(
+  target: LiveVoiceTarget | null,
+  ownerKey: string,
+  environmentId: EnvironmentId,
+  threadId: ThreadId | null,
+): boolean {
+  if (!target) return false;
+  if (target.ownerKey === ownerKey) return true;
+  return (
+    threadId !== null && target.environmentId === environmentId && target.threadId === threadId
+  );
+}
+
+function isLiveVoiceTargetPresented(target: LiveVoiceTarget): boolean {
+  return (
+    isVoiceOwnerPresented(target.ownerKey) ||
+    isVoiceOwnerPresented(scopedThreadKey(scopeThreadRef(target.environmentId, target.threadId)))
+  );
+}
+
+export function readBoundThreadSelectedText(
+  ownerOrTarget: string | LiveVoiceTarget,
+): string | undefined {
+  const presented =
+    typeof ownerOrTarget === "string"
+      ? isVoiceOwnerPresented(ownerOrTarget)
+      : isLiveVoiceTargetPresented(ownerOrTarget);
+  if (!presented || typeof window === "undefined") return undefined;
   const selection = window.getSelection();
   if (!selection || selection.isCollapsed) return undefined;
   if (
@@ -306,7 +333,7 @@ function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps {
       }
     },
     attachUtteranceToDraft: attachLiveVoiceWavToDraft,
-    readSelectedText: readBoundThreadSelectedText,
+    readSelectedText: (ownerKey, target) => readBoundThreadSelectedText(target ?? ownerKey),
     claimMicrophone: claimVoiceMicrophone,
     notifyError: (message) => {
       toastManager.add({ type: "error", title: "Live voice", description: message });
@@ -547,6 +574,8 @@ export class LiveVoiceSessionController {
     if (this.snapshot.phase === "error") {
       this.target = null;
       this.publish({ ...IDLE_SNAPSHOT, pendingSends: this.pendingSends });
+    } else if (this.snapshot.error !== null) {
+      this.publish({ ...this.snapshot, error: null });
     }
   }
 
@@ -609,7 +638,7 @@ export class LiveVoiceSessionController {
 
   private enqueueSend(target: LiveVoiceTarget, pcm: Float32Array): void {
     const wav = encodeSpeechWav(pcm);
-    const selectedText = this.deps.readSelectedText(target.ownerKey);
+    const selectedText = this.deps.readSelectedText(target.ownerKey, target);
     this.pendingSends += 1;
     this.publish({
       ...this.snapshot,

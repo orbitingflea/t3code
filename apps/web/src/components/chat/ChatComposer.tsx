@@ -175,6 +175,8 @@ import {
 } from "./composerContextUndo";
 import { ComposerBanner } from "./ComposerBanner";
 import { ReadAloudBar } from "./ReadAloudBar";
+import { DockedLiveVoiceBar } from "../../fork/liveVoice/LiveVoiceCallBar";
+import { LiveVoiceToggleButton } from "../../fork/liveVoice/LiveVoiceToggleButton";
 import { composerMainSurfaceClassName } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
@@ -5209,6 +5211,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
           <ReadAloudBar />
+          <DockedLiveVoiceBar
+            environmentId={environmentId}
+            threadId={activeThreadId}
+            ownerKey={composerDraftTargetKey}
+          />
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>
               <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="info">
@@ -5668,6 +5675,33 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onToggleKeepFullHistory={props.onToggleKeepFullHistory}
                   >
                     {speechControls}
+                    {!isComposerApprovalState && !activePendingProgress ? (
+                      <LiveVoiceToggleButton
+                        environmentId={environmentId}
+                        threadId={activeThreadId}
+                        ownerKey={composerDraftTargetKey}
+                        label={activeThread?.title ?? null}
+                        draftTarget={composerDraftTarget}
+                        disabled={dictationDisabled || multipleModelSelections !== null}
+                        modelSelection={selectedModelSelection}
+                        runtimeMode={compatibleRuntimeMode}
+                        draftSeed={{
+                          projectId: activeProjectId,
+                          isLocalDraft: routeKind === "draft",
+                          title: activeThread?.title ?? null,
+                          branch: activeThread?.branch ?? null,
+                          worktreePath: activeThread?.worktreePath ?? null,
+                          createdAt: activeThread?.createdAt ?? new Date().toISOString(),
+                        }}
+                        openDraftRoute={openDraftRoute}
+                        openServerThread={(params) =>
+                          void navigate({
+                            to: "/$environmentId/$threadId",
+                            params,
+                          })
+                        }
+                      />
+                    ) : null}
                     <VoiceInputSetup
                       environmentId={speechInput.transcriptionEnvironmentId}
                       open={speechInput.setup.open}

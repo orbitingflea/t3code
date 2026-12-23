@@ -1,0 +1,359 @@
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  AlertCircleIcon,
+  AudioLinesIcon,
+  MicIcon,
+  MicOffIcon,
+  PhoneOffIcon,
+  XIcon,
+} from "lucide-react";
+import { useEffect, useSyncExternalStore } from "react";
+
+import { ComposerBanner } from "../../components/chat/ComposerBanner";
+import {
+  VOICE_LEVEL_PILL_METER,
+  VOICE_LEVEL_PILL_SURFACE,
+} from "../../components/chat/VoiceInputPill";
+import { VoiceLevelLine } from "../../components/chat/VoiceLevelLine";
+import { Button } from "../../components/ui/button";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
+import { Spinner } from "../../components/ui/spinner";
+import { cn } from "../../lib/utils";
+import { useVoiceOwnerPresented } from "../../speech/voiceInputSession";
+import { textDirection } from "../../textDirection";
+import {
+  liveVoiceSession,
+  matchesLiveVoiceTarget,
+  type LiveVoiceSessionController,
+  type LiveVoiceSessionPhase,
+  type LiveVoiceTarget,
+} from "./liveVoiceSession";
+
+function liveVoicePhaseLabel(phase: LiveVoiceSessionPhase): string {
+  switch (phase) {
+    case "preparing":
+      return "Preparing live voice…";
+    case "listening":
+      return "Listening";
+    case "speaking":
+      return "Speaking";
+    case "checking_pause":
+      return "Checking pause…";
+    case "sending":
+      return "Sending…";
+    case "muted":
+      return "Muted";
+    case "error":
+      return "Live voice error";
+    case "idle":
+      return "";
+  }
+}
+
+function useLiveVoiceTargetPresented(target: LiveVoiceTarget | null): boolean {
+  const ownerPresented = useVoiceOwnerPresented(target?.ownerKey ?? null);
+  const threadPresented = useVoiceOwnerPresented(
+    target ? scopedThreadKey(scopeThreadRef(target.environmentId, target.threadId)) : null,
+  );
+  return ownerPresented || threadPresented;
+}
+
+export function DockedLiveVoiceBar(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId | null;
+  readonly ownerKey: string;
+  readonly controller?: LiveVoiceSessionController;
+}) {
+  const controller = props.controller ?? liveVoiceSession;
+  const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+
+  if (
+    snapshot.phase === "idle" ||
+    !matchesLiveVoiceTarget(snapshot.target, props.ownerKey, props.environmentId, props.threadId)
+  ) {
+    return null;
+  }
+
+  const isError = snapshot.phase === "error";
+  const isMuted = snapshot.phase === "muted";
+  const isPreparing = snapshot.phase === "preparing";
+  const isBusy = isPreparing || snapshot.phase === "checking_pause" || snapshot.phase === "sending";
+  const showMeter = !isError && !isPreparing && !isMuted;
+  const showEscHint =
+    snapshot.hasBufferedSpeech ||
+    snapshot.phase === "speaking" ||
+    snapshot.phase === "checking_pause";
+  const statusText = snapshot.error ?? liveVoicePhaseLabel(snapshot.phase);
+
+  return (
+    <ComposerBanner.Attachment
+      data-live-voice-bar="docked"
+      className="transition-opacity duration-150 ease-out starting:opacity-0 motion-reduce:transition-none"
+    >
+      <ComposerBanner.Root
+        role="toolbar"
+        aria-label="Live voice"
+        variant={isError || snapshot.error ? "error" : "default"}
+      >
+        <ComposerBanner.Row>
+          <ComposerBanner.Content className="min-w-0 gap-1.5">
+            {isError || snapshot.error ? (
+              <AlertCircleIcon className="size-3.5 shrink-0 text-destructive" aria-hidden />
+            ) : isBusy ? (
+              <Spinner aria-hidden size="sm" tone="muted" />
+            ) : isMuted ? (
+              <MicOffIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            ) : (
+              <AudioLinesIcon className="size-3.5 shrink-0 text-foreground" aria-hidden />
+            )}
+            <span
+              role="status"
+              className="min-w-0 truncate py-1 font-medium [text-box:trim-both_cap_alphabetic]"
+            >
+              {statusText}
+            </span>
+          </ComposerBanner.Content>
+          <ComposerBanner.Actions className="flex-nowrap gap-1">
+            {showEscHint ? (
+              <span className="max-sm:hidden text-xs text-muted-foreground">Esc: draft</span>
+            ) : null}
+            {showMeter ? (
+              <VoiceLevelLine
+                subscribe={controller.subscribeLevel}
+                history={controller.getLevelHistory()}
+                fadeEdges="symmetric"
+                className={cn(VOICE_LEVEL_PILL_METER, "w-14 text-foreground sm:w-20")}
+              />
+            ) : null}
+            {snapshot.error && !isError ? (
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label="Dismiss error"
+                    onClick={() => controller.dismissError()}
+                  />
+                }
+                label="Dismiss error"
+              >
+                <XIcon />
+              </SharedTooltipTrigger>
+            ) : null}
+            {isError ? (
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label="Dismiss live voice error"
+                    onClick={() => controller.dismissError()}
+                  />
+                }
+                label="Dismiss"
+              >
+                <XIcon />
+              </SharedTooltipTrigger>
+            ) : (
+              <>
+                <SharedTooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant={isMuted ? "secondary" : "ghost"}
+                      aria-label={isMuted ? "Unmute live voice" : "Mute live voice"}
+                      aria-pressed={isMuted}
+                      disabled={isPreparing}
+                      onClick={() => controller.toggleMute()}
+                    />
+                  }
+                  label={isMuted ? "Unmute" : "Mute"}
+                >
+                  {isMuted ? <MicOffIcon /> : <MicIcon />}
+                </SharedTooltipTrigger>
+                <SharedTooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost-destructive"
+                      aria-label="Hang up live voice"
+                      onClick={() => void controller.hangUp()}
+                    />
+                  }
+                  label="Hang up"
+                >
+                  <PhoneOffIcon />
+                </SharedTooltipTrigger>
+              </>
+            )}
+          </ComposerBanner.Actions>
+        </ComposerBanner.Row>
+      </ComposerBanner.Root>
+    </ComposerBanner.Attachment>
+  );
+}
+
+/**
+ * Floating global call bar shown when live voice is bound to an off-screen thread or while a modal
+ * is open, plus the single Escape listener that turns active speech into a composer draft.
+ */
+export function GlobalLiveVoiceBar(props: {
+  readonly hidden?: boolean;
+  readonly controller?: LiveVoiceSessionController;
+}) {
+  const hidden = props.hidden ?? false;
+  const controller = props.controller ?? liveVoiceSession;
+  const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+  const presented = useLiveVoiceTargetPresented(snapshot.target);
+  const listenEscape = !hidden && snapshot.phase !== "idle" && snapshot.phase !== "error";
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to global Escape only while a live voice call is active
+  useEffect(() => {
+    if (!listenEscape) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      if (controller.cancelUtteranceToDraft()) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [controller, listenEscape]);
+
+  if (hidden || snapshot.phase === "idle" || !snapshot.target || presented) {
+    return null;
+  }
+
+  const { target } = snapshot;
+  const isError = snapshot.phase === "error";
+  const isMuted = snapshot.phase === "muted";
+  const isPreparing = snapshot.phase === "preparing";
+  const showMeter = !isError && !isPreparing && !isMuted;
+
+  return (
+    <div
+      data-live-voice-bar="floating"
+      className="pointer-events-none fixed inset-x-0 top-13 z-100 flex justify-center px-4 sm:top-3"
+    >
+      <div
+        role="toolbar"
+        aria-label="Live voice"
+        className={cn(
+          VOICE_LEVEL_PILL_SURFACE,
+          "pointer-events-auto flex max-w-full items-center gap-1 rounded-full p-0.5 [-webkit-app-region:no-drag]",
+          "origin-top transition-[opacity,translate,scale] duration-260 ease-out starting:-translate-y-[3px] starting:scale-94 starting:opacity-0 motion-reduce:transition-none",
+        )}
+      >
+        <SharedTooltipTrigger
+          render={
+            <Button
+              type="button"
+              size="sm-pill"
+              variant="ghost"
+              onClick={() => target.open()}
+              className="min-w-0 max-w-36 shrink sm:max-w-52"
+            />
+          }
+          label={`Open ${target.label}`}
+        >
+          <AudioLinesIcon className="shrink-0" aria-hidden />
+          <span className="truncate" dir={textDirection(target.label)}>
+            {target.label}
+          </span>
+        </SharedTooltipTrigger>
+
+        {isPreparing ? (
+          <span
+            role="status"
+            aria-label="Preparing live voice…"
+            className="flex size-8 shrink-0 items-center justify-center sm:size-7"
+          >
+            <Spinner aria-hidden size="sm" tone="muted" />
+          </span>
+        ) : showMeter ? (
+          <VoiceLevelLine
+            subscribe={controller.subscribeLevel}
+            history={controller.getLevelHistory()}
+            fadeEdges="symmetric"
+            className={cn(VOICE_LEVEL_PILL_METER, "w-14 text-foreground sm:w-20")}
+          />
+        ) : isMuted ? (
+          <span role="status" className="px-1.5 text-xs text-muted-foreground">
+            Muted
+          </span>
+        ) : (
+          <span role="status" className="min-w-0 max-w-44 truncate px-1.5 text-xs text-destructive">
+            {snapshot.error ?? "Live voice error"}
+          </span>
+        )}
+
+        {isError ? (
+          <SharedTooltipTrigger
+            render={
+              <Button
+                type="button"
+                size="icon-sm-pill"
+                variant="ghost"
+                aria-label="Dismiss live voice error"
+                onClick={() => controller.dismissError()}
+                className="shrink-0"
+              />
+            }
+            label="Dismiss"
+          >
+            <XIcon />
+          </SharedTooltipTrigger>
+        ) : (
+          <>
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  size="icon-sm-pill"
+                  variant={isMuted ? "secondary" : "ghost"}
+                  aria-label={isMuted ? "Unmute live voice" : "Mute live voice"}
+                  aria-pressed={isMuted}
+                  disabled={isPreparing}
+                  onClick={() => controller.toggleMute()}
+                  className="shrink-0"
+                />
+              }
+              label={isMuted ? "Unmute" : "Mute"}
+            >
+              {isMuted ? <MicOffIcon /> : <MicIcon />}
+            </SharedTooltipTrigger>
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  size="icon-sm-pill"
+                  variant="ghost-destructive"
+                  aria-label="Hang up live voice"
+                  onClick={() => void controller.hangUp()}
+                  className="shrink-0"
+                />
+              }
+              label="Hang up"
+            >
+              <PhoneOffIcon />
+            </SharedTooltipTrigger>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
