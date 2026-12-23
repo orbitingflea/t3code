@@ -6,13 +6,9 @@ import {
   type OrchestrationMessageContext,
   type OrchestrationV2Actor,
   type OrchestrationV2CreationSource,
-<<<<<<< origin/main
   type IdleCompactionLevel,
   isSilentTriggerMessageId,
-=======
-  type OrchestrationV2IdleCompaction,
   type OrchestrationV2TurnItem,
->>>>>>> upstream/main
   type OrchestrationV2UserMessageInputIntent,
   type ReviewCommentContextRecord,
   ScheduledTaskId,

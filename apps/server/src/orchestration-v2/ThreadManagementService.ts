@@ -1379,32 +1379,9 @@ const make = Effect.gen(function* () {
       }
       targetRunId = current.id;
       const run = latestRestartContinuation(chain, current);
-<<<<<<< origin/main
-      const pending =
-        isOrchestrationV2TerminalRunStatus(run.status) &&
-        (yield* orchestrator.restartContinuationPending(run));
-      if (pending) watchContinuation(run);
-      const owesOutput =
-        input.untilOutput === true &&
-        run.status === "completed" &&
-        run.outputSchema !== undefined &&
-        run.output === undefined;
-      return {
-        run,
-        settled:
-          (isOrchestrationV2TerminalRunStatus(run.status) && !pending && !owesOutput) ||
-          (input.untilStarted === true && run.status !== "queued"),
-      };
-    });
-    const untilDelegatedWorkSettled = input.untilDelegatedWorkSettled === true;
-    const delegatedWorkResult = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
-      // A named run removed before it started has no work; another run's reply is not its answer.
-      if (input.runId !== undefined && neverStarted(run)) return { resultRun: run, runs: [] };
-=======
-      const terminal = isTerminalRunStatus(run.status);
+      const terminal = isOrchestrationV2TerminalRunStatus(run.status);
       const pending = terminal && (yield* orchestrator.restartContinuationPending(run));
       if (pending) watchContinuation(run);
->>>>>>> upstream/main
       // The turn can end before an unread steer is requeued. Check ownership last so
       // a requeue committed during the delivery check cannot pass for a read steer.
       if (

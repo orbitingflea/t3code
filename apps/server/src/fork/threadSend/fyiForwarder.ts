@@ -11,7 +11,6 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -24,46 +23,21 @@ import * as ThreadManagement from "../../orchestration-v2/ThreadManagementServic
 import * as ProcessRunner from "../../processRunner.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import { getPrunedWorkerRecordForService } from "../workerThreadPrune/sealedWorkerThreads.ts";
+import { FyiForwardCommand } from "./fyiForwardCommand.ts";
 import { validateThreadSendOptions } from "./threadSend.ts";
+
+export {
+  captureAndStripFyiForwardCommand,
+  captureAndStripFyiForwardCommandFromEnv,
+  FYI_FORWARD_COMMAND_ENV,
+  FyiForwardCommand,
+} from "./fyiForwardCommand.ts";
 
 const encodeFyiForwardPayloadJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-export const FYI_FORWARD_COMMAND_ENV = "T3CODE_FYI_FORWARD_COMMAND";
 const FYI_FORWARD_DESCRIPTION = " `fyi`: non-urgent note; starts no turn.";
 const FYI_FORWARD_TIMEOUT = "5 seconds";
 const FYI_FORWARD_MAX_OUTPUT_BYTES = 4096;
-
-/** Captured at server boot from `T3CODE_FYI_FORWARD_COMMAND` before stripping `process.env`. */
-export const FyiForwardCommand = Context.Reference<string | undefined>(
-  "t3/fork/threadSend/FyiForwardCommand",
-  { defaultValue: () => undefined },
-);
-
-/** Captures the trimmed forwarder command and strips every case-variant key from `env`. */
-export function captureAndStripFyiForwardCommandFromEnv(
-  env: NodeJS.ProcessEnv,
-): string | undefined {
-  let exact: string | undefined;
-  let fallback: string | undefined;
-  for (const key of Object.keys(env)) {
-    if (key.toUpperCase() !== FYI_FORWARD_COMMAND_ENV) continue;
-    const trimmed = env[key]?.trim();
-    if (trimmed) {
-      if (key === FYI_FORWARD_COMMAND_ENV) {
-        exact = trimmed;
-      } else if (fallback === undefined) {
-        fallback = trimmed;
-      }
-    }
-    delete env[key];
-  }
-  return exact ?? fallback;
-}
-
-export const captureAndStripFyiForwardCommand = Effect.map(
-  HostProcess.Environment,
-  captureAndStripFyiForwardCommandFromEnv,
-);
 
 export interface FyiForwardPayload {
   readonly version: 1;

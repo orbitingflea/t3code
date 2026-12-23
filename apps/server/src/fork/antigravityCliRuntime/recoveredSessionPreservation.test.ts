@@ -427,6 +427,7 @@ it.effect(
                 }),
               getRun: (_threadId, id) =>
                 Effect.succeed(projection.runs.find((candidate) => candidate.id === id)),
+              getProviderSwitchHistory: () => Effect.succeed([]),
               getTurnStartHistory: () => Effect.succeed([]),
               sumTurnStartHistory: () => Effect.succeed(0),
             }),

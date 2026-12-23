@@ -1576,6 +1576,16 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         if (runtime?.hasPendingBackgroundWork === undefined) return false;
         return yield* runtime.hasPendingBackgroundWork;
       }),
+      ...(initialRuntime.idleTimeoutMs === undefined
+        ? {}
+        : { idleTimeoutMs: initialRuntime.idleTimeoutMs }),
+      ...(initialRuntime.hasRunningDetachedCommand === undefined
+        ? {}
+        : {
+            hasRunningDetachedCommand: Effect.suspend(
+              () => currentRuntime?.hasRunningDetachedCommand ?? Effect.succeed(false),
+            ),
+          }),
       ...(initialRuntime.idlePinState === undefined
         ? {}
         : {

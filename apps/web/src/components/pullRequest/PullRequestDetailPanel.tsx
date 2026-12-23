@@ -2449,11 +2449,8 @@ export function PullRequestDetailPanel({
                   environmentId={environmentId}
                   reference={reference}
                   active={tab === "guide"}
-<<<<<<< origin/main
                   keysEnabled={shortcutsEnabled}
-=======
                   getShortcutContext={getShortcutContext}
->>>>>>> upstream/main
                   title={detail.title}
                   workspaceRoot={detail.workspaceRoot}
                   canComment={

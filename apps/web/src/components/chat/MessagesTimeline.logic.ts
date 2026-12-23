@@ -70,12 +70,8 @@ import {
   isHiddenSilentUserMessage,
   isOrchestrationV2WorkActive,
   type MessageId,
-<<<<<<< origin/main
   type IdleCompactionLevel,
-=======
-  type OrchestrationV2IdleCompaction,
   type OrchestrationV2ThreadReference,
->>>>>>> upstream/main
   type WorktreeSetupSnapshot,
   type OrchestrationV2ProjectedTurnItem,
   type RunAttemptId,
@@ -2280,12 +2276,8 @@ export function deriveMessagesTimelineRows(
   // A bare `/compact` turn is the compaction itself: one compaction row stands in for its prompt
   // and working indicator, from the moment the turn starts. Likewise an answered "compact before
   // continuing?" question folds into the compaction it asked for.
-<<<<<<< origin/main
-  const compactionRuns = new Map<RunId, IdleCompactionLevel | undefined>();
-=======
   const stoppedByRunId = new Map<RunId, OrchestrationV2ThreadReference>();
-  const compactionRuns = new Map<RunId, OrchestrationV2IdleCompaction | undefined>();
->>>>>>> upstream/main
+  const compactionRuns = new Map<RunId, IdleCompactionLevel | undefined>();
   const compactedRunIds = new Set<RunId>();
   const pendingResumeCompactionAgeByRunId = new Map<RunId, string>();
   const resumeCompactionAgeByEntryId = new Map<string, string>();

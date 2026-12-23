@@ -7,10 +7,7 @@ import {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import {
-  taskboardCitationDescription,
-  taskboardCitationTextHeading,
-} from "./fork/taskboardCitations.ts";
+import { taskboardCitationDescription } from "./fork/taskboardCitations.ts";
 
 const CITATION_PROTOCOL = "t3-citation:";
 const CITATION_HREF_PREFIX = `${CITATION_PROTOCOL}//v1/`;
@@ -174,36 +171,6 @@ export function expandAssistantCitationsForProvider(prompt: string): string {
   return `${text}\n\n<assistant_citations>\n${description}\n${data}\n</assistant_citations>`;
 }
 
-<<<<<<< origin/main
-function escapeMarkdownText(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/[\\`*_[\]{}()#+.!|~-]/g, "\\$&");
-}
-
-export function renderAssistantCitationsAsText(prompt: string): string {
-  const matches = collectAssistantCitations(prompt);
-  let text = "";
-  let cursor = 0;
-  for (const match of matches) {
-    const quote = escapeMarkdownText(match.citation.text);
-    const heading = taskboardCitationTextHeading(match.citation) ?? "Assistant quote";
-    text += `${prompt.slice(cursor, match.start)}\n\n> ${heading}:\n${quote
-      .split("\n")
-      .map((line) => `> ${line}`)
-      .join("\n")}\n\n`;
-    if (match.citation.comment !== undefined) {
-      text += `Comment: ${escapeMarkdownText(match.citation.comment)}\n\n`;
-    }
-    cursor = match.end;
-  }
-  return text + prompt.slice(cursor);
-}
-
-=======
->>>>>>> upstream/main
 export type AssistantTextSelector = {
   readonly text: string;
   readonly start: number;

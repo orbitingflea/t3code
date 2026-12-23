@@ -337,13 +337,10 @@ export const make = Effect.gen(function* () {
       shellOlderSettled: true,
       htmlPreviewTheme: true,
       agentFeedback: true,
-<<<<<<< origin/main
-      ...(yield* whiteboardPanelCapabilities()),
-      ...(yield* treeChatPanelCapabilities()),
-=======
       cloudMintKeyManifests: true,
       telemetryTiers: true,
->>>>>>> upstream/main
+      ...(yield* whiteboardPanelCapabilities()),
+      ...(yield* treeChatPanelCapabilities()),
       wsAckWindow: MAX_SOCKET_ACK_WINDOW,
     },
   };

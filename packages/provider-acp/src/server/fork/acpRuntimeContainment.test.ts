@@ -7,7 +7,6 @@ import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { AcpProcessGroupTerminationError } from "../AcpSessionRuntime.ts";
 import { makeAcpRuntimeContainment } from "./acpRuntimeContainment.ts";
 
 describe("makeAcpRuntimeContainment", () => {
@@ -76,35 +75,6 @@ describe("makeAcpRuntimeContainment", () => {
       const thirdExit = yield* Effect.exit(containment);
       assert.isTrue(Exit.isSuccess(thirdExit));
       assert.strictEqual(reapAttempts, 2);
-    }),
-  );
-
-  it.effect("uses terminateProcessGroup when no systemd scopeUnit exists", () =>
-    Effect.gen(function* () {
-      let attempts = 0;
-      const containment = makeAcpRuntimeContainment({
-        child: {
-          exitStatus: Effect.succeed({
-            _tag: "Signaled",
-            signal: "SIGTERM",
-          } as unknown as ChildProcessSpawner.ExitStatus),
-        },
-        scopeUnit: undefined,
-        agentScope: AgentScope.defaultValue(),
-        terminateProcessGroup: Effect.suspend(() => {
-          attempts += 1;
-          return attempts === 1
-            ? Effect.fail(new AcpProcessGroupTerminationError({ detail: "transient error" }))
-            : Effect.void;
-        }),
-        useWallClock: false,
-      });
-
-      const first = yield* Effect.exit(containment);
-      assert.isTrue(Exit.isFailure(first));
-      const second = yield* Effect.exit(containment);
-      assert.isTrue(Exit.isSuccess(second));
-      assert.strictEqual(attempts, 2);
     }),
   );
 });

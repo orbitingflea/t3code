@@ -1,7 +1,12 @@
 // Each opening bracket is followed by its closing bracket.
 const BRACKETS = "（）［］｛｝｟｠｢｣〈〉《》「」『』【】〔〕〖〗〘〙〚〛";
-// Brackets and marks that end a clause or quote. Connectors such as `〜`, `－` and `＿` join a name.
-const CJK_PUNCTUATION = new RegExp(`[${BRACKETS}、。，．：；！？｡､＂＇〝〞〟]`, "gu");
+// Connectors such as `〜`, `－` and `＿` join a name.
+const CONNECTORS = "〜－＿＃＆･";
+// Clause and quote marks are blanked outside balanced brackets by `blankCjkPunctuation`.
+const CLAUSE_MARKS = "、。，．：；！？｡､＂＇〝〞〟";
+/** CJK brackets, connectors, and marks that may appear inside a link after `blankCjkPunctuation`. */
+export const CJK_LINK_CHARS = `${BRACKETS}${CONNECTORS}${CLAUSE_MARKS}`;
+const CJK_PUNCTUATION = new RegExp(`[${BRACKETS}${CLAUSE_MARKS}]`, "gu");
 const LINK_GOES_ON = /^[-./:?#&=_%+~][\p{L}\p{N}]/u;
 
 function pairBrackets(run: string): Map<number, number> {
@@ -40,7 +45,7 @@ function blankRun(run: string): string {
       keptUntil = closer + 1;
       continue;
     }
-    prose += run.slice(linkStart, index) + " ";
+    prose += run.slice(linkStart, index) + "\n";
     linkStart = index + 1;
   }
   return prose + run.slice(linkStart);
@@ -49,14 +54,4 @@ function blankRun(run: string): string {
 /** Blanks the CJK punctuation that ends a link, keeping offsets, so link patterns stop there. */
 export function blankCjkPunctuation(line: string): string {
   return line.search(CJK_PUNCTUATION) === -1 ? line : line.replace(/\S+/gu, blankRun);
-}
-
-const CJK_SCRIPT_PUNCTUATION = /[　-〿＀-￯]/u;
-
-/**
- * Keeps upstream's script-punctuation stop for non-CJK marks, while letting
- * `blankCjkPunctuation` decide CJK marks (keeping balanced brackets inside names).
- */
-export function nonCjkScriptPunctuationStop(text: string, stop: number): number {
-  return stop > 0 && CJK_SCRIPT_PUNCTUATION.test(text.charAt(stop)) ? -1 : stop;
 }

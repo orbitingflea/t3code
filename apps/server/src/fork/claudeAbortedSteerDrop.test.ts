@@ -168,6 +168,7 @@ const makeHarness = Effect.gen(function* () {
           setPermissionMode: () => Effect.void,
           renameSession: () => Effect.void,
           backgroundTasks: () => Effect.succeed(false),
+          hasListeningServer: Effect.succeed(false),
           mcpServerStatus: Effect.succeed([]),
           readMcpResource: () => Effect.die("unused"),
           callMcpTool: () => Effect.die("unused"),

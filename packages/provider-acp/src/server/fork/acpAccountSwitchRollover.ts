@@ -205,7 +205,6 @@ type TurnAdapterView<OutcomeCheck = unknown> = TurnView & {
   };
   readonly tools: ReadonlyMap<string, unknown>;
   readonly subagents: ReadonlyMap<string, SubagentView>;
-  readonly backgroundCommands: ReadonlyMap<string, unknown>;
   runtime: Rt;
   finalized: boolean;
   interrupted: boolean;
@@ -225,7 +224,6 @@ export function createAcpAccountSwitchRolloverAdapterController<
   Turn extends TurnAdapterView<OutcomeCheck>,
   OutcomeCheck,
   Pending extends Sized,
-  Running extends Sized,
   EStart,
   EConfig,
   EReady,
@@ -240,7 +238,7 @@ export function createAcpAccountSwitchRolloverAdapterController<
   readonly activeSelection: Ref.Ref<ModelSelection | null>;
   readonly runtimeRestartRequired: Ref.Ref<boolean>;
   readonly pendingRuntimeRequests: Ref.Ref<Pending>;
-  readonly runningBackgroundTaskIds: Ref.Ref<Running>;
+  readonly hasRunningDetachedCommand: () => boolean;
   readonly openAgentRequests: () => Set<string>;
   readonly agentRequests: Sized;
   readonly steerInjections: Sized;
@@ -343,9 +341,8 @@ export function createAcpAccountSwitchRolloverAdapterController<
       !host.foregroundIdleController?.getOpenSlot(c.nativeThreadId) &&
       !host.foregroundIdleController?.isWireOpenOrStopping() &&
       Ref.getUnsafe(host.pendingRuntimeRequests).size === 0 &&
-      Ref.getUnsafe(host.runningBackgroundTaskIds).size === 0 &&
+      !host.hasRunningDetachedCommand() &&
       host.openAgentRequests().size + host.agentRequests.size + host.steerInjections.size === 0 &&
-      ![...c.backgroundCommands.values()].includes(null) &&
       ![...c.tools.values()].some((tool) => host.isBlockingTool(tool as MapVal<Turn["tools"]>)),
     onArmed: (c) => host.foregroundIdleController?.cancelTurnProbe(c) ?? Effect.void,
     prepare: Effect.fnUntraced(function* (c) {

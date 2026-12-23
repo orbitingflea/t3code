@@ -77,12 +77,6 @@ const runMigrationsAsOwner = Effect.fn("SqlitePersistence.runMigrationsAsOwner")
   yield* runMigrations();
 }, Effect.scoped);
 
-<<<<<<< origin/main
-const makeLayerSetup = <E, R>(
-  migrate: Effect.Effect<unknown, E, R>,
-  afterMigrate?: Effect.Effect<unknown, SqlError.SqlError, SqlClient.SqlClient>,
-) =>
-=======
 /**
  * The last database setup in this process: file check, open, pragmas and migrations. Full
  * telemetry reports it with the startup event.
@@ -91,8 +85,10 @@ export const lastSetup: { durationMs?: number; migrated?: boolean } = {};
 // Set when a database file starts to open, so the setup time includes the file check and the open.
 let openStartedAtMs: number | undefined;
 
-const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>) =>
->>>>>>> upstream/main
+const makeLayerSetup = <E, R>(
+  migrate: Effect.Effect<unknown, E, R>,
+  afterMigrate?: Effect.Effect<unknown, SqlError.SqlError, SqlClient.SqlClient>,
+) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

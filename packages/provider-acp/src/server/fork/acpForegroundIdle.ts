@@ -521,8 +521,6 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
     }
     if (targetRuntime.containAfterClose !== undefined) {
       yield* targetRuntime.containAfterClose.pipe(Effect.mapError(containmentError));
-    } else if (targetRuntime.terminateProcessGroup !== undefined) {
-      yield* targetRuntime.terminateProcessGroup.pipe(Effect.mapError(containmentError));
     }
   });
 
@@ -1791,21 +1789,14 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
           claimedToolResults: new Map(),
           recoveredImageChars: 0,
           drainedToolResultKeys: new Set(),
-          blockedInputRecoveryKeys: new Set(),
-          attemptedInputRecoveryKeys: new Set(),
+          closedInputRecoveryKeys: new Set(),
           stoppedToolCallIds: new Set(),
           toolUpdatesSkipped: new Map(),
           toolStartedAt: new Map(),
           subagents: new Map(),
           subagentsBySessionId: new Map(),
           pendingSubagentNotifications: new Map(),
-          toolCallIdsByBackgroundTaskId: new Map(),
-          backgroundCommands: new Map(),
-          persistentBackgroundTaskIds: new Set(),
           unawaitedToolCallIds: new Set(),
-          awaitingBackgroundHydration: new Set(),
-          pendingInjectedReport: new Set(),
-          earlyInjectedReportObserved: false,
           plans: new Map(),
           interrupted: false,
           interruptRequested: false,
@@ -1822,16 +1813,20 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
           promptSentAt: null,
           promptStarted,
           promptUsage: undefined,
+          promptUsageCount: 0,
           backgroundFinalizeGeneration: 0,
+          unsettledReplyVerifyGeneration: 0,
+          unsettledReplyVerifyFiber: undefined,
           replyOpen: false,
           nativePromptId: undefined,
           lastProgressAt: 0,
+          lastBackgroundProgressTokens: undefined,
           inactivityWatchdog: undefined,
           inactivityOutcomeCheck: undefined,
           turnOutcomeCheck: undefined,
           steerBoundary: undefined,
           pendingPromptSteers: [],
-          completedPreSteerReply: null,
+          completedPreSteerStep: null,
         } as unknown as Turn;
         publishStartedTurn(created, {
           ...turnInput.providerThread,

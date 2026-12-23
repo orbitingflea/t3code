@@ -711,26 +711,20 @@ export const ClientSettingsSchema = Schema.Struct({
   snapShotAnimations: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   wordWrap: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   broadcastMode: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-<<<<<<< origin/main
   // TeX typesetting in rendered Markdown. Off keeps math parsing and KaTeX out
   // of the render path entirely. The fork defaults it on while upstream defaults
   // off; keep `true` when merging upstream.
   mathRenderingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** This device's telemetry choice. Unreadable values decode as `off`, never as the default. */
+  telemetryTier: SavedTelemetryTier,
+  /** When the user made the choice, so a newer choice on a host is not lowered by an older one. */
+  telemetryTierUpdatedAt: Schema.optionalKey(IsoDateTime),
   // Fork: this browser's right-panel menu choices over the board host's defaults.
   rightPanelMenuOverrides: RightPanelMenuOverrides.pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
   // Fork: how many path segments chat file links show in this browser.
   fileLinkPathDepth: StoredFileLinkPathDepth,
-=======
-  // Opt-in TeX typesetting in rendered Markdown. Off keeps math parsing and
-  // KaTeX out of the render path entirely.
-  mathRenderingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  /** This device's telemetry choice. Unreadable values decode as `off`, never as the default. */
-  telemetryTier: SavedTelemetryTier,
-  /** When the user made the choice, so a newer choice on a host is not lowered by an older one. */
-  telemetryTierUpdatedAt: Schema.optionalKey(IsoDateTime),
->>>>>>> upstream/main
 });
 export type ClientSettings = typeof ClientSettingsSchema.Type;
 
@@ -1570,13 +1564,10 @@ export const ServerSettings = Schema.Struct({
   worktreesDirectory: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** macOS only, Labs beta: clone new worktrees from a cached checkout instead of writing every file. */
   fastWorktreeCheckout: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-<<<<<<< origin/main
   /** Linux: clone new worktrees copy-on-write from a checkout cache on the worktree location's drive. */
   reflinkWorktrees: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-=======
   /** Labs: deletes tool calls and reasoning of idle threads, and tool output from before a compaction. */
   deleteOldToolCalls: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
->>>>>>> upstream/main
   /** Server-maintained history keeps old worktrees eligible for cleanup and review diffs. */
   previousWorktreesDirectories: Schema.Array(TrimmedString).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
@@ -2423,11 +2414,8 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   worktreesDirectory: Schema.optionalKey(TrimmedString),
   fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
-<<<<<<< origin/main
   reflinkWorktrees: Schema.optionalKey(Schema.Boolean),
-=======
   deleteOldToolCalls: Schema.optionalKey(Schema.Boolean),
->>>>>>> upstream/main
   responseStreamingMode: Schema.optionalKey(ResponseStreamingMode),
   agentFeedback: Schema.optionalKey(Schema.Struct({ mode: AgentFeedbackMode })),
   telemetryTier: Schema.optionalKey(TelemetryTier),

@@ -305,7 +305,7 @@ function makeHarness(options?: {
         result: null,
       };
     },
-    ...(options?.supportsCompaction === true ? { supportsCompaction: true } : {}),
+    ...(options?.supportsCompaction === true ? { compactViaAdvertisedCommand: true } : {}),
     ...(options?.onTurnRuntimeReady === undefined
       ? {}
       : { onTurnRuntimeReady: () => options.onTurnRuntimeReady!() }),
@@ -363,6 +363,12 @@ function makeHarness(options?: {
         modelSelection: defaultModelSelection,
         runtimePolicy: defaultPolicy,
       });
+      if (options?.supportsCompaction === true) {
+        yield* emitUpdate({
+          sessionUpdate: "available_commands_update",
+          availableCommands: [{ name: "compact", description: "Compact" }],
+        });
+      }
       return { session, thread, eventQueue };
     });
 

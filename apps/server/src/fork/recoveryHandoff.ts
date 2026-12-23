@@ -20,8 +20,22 @@ export function unconfirmedRecovery(
 export function recoveryDeliveries(batch: ReadonlyArray<Handoff>): ReadonlyArray<Handoff> {
   if (!batch.some((handoff) => handoff.recovery)) return batch;
   const delivered = new Set(batch.flatMap((handoff) => handoff.delivery?.itemIds ?? []));
-  const omitted = new Set(batch.flatMap((handoff) => handoff.delivery?.omittedItemIds ?? []));
+  const omitted = new Set(
+    batch.flatMap((handoff) => [
+      ...(handoff.history?.omittedItemIds ?? []),
+      ...(handoff.delivery?.omittedItemIds ?? []),
+    ]),
+  );
   for (const id of delivered) omitted.delete(id);
+  const unreadOmitted = batch.reduce(
+    (sum, handoff) =>
+      sum +
+      Math.max(
+        0,
+        (handoff.history?.omittedItems ?? 0) - (handoff.history?.omittedItemIds?.length ?? 0),
+      ),
+    0,
+  );
   return batch.map((handoff): Handoff => {
     const { delivery, recovery } = handoff;
     if (!recovery || !delivery) return handoff;
@@ -32,7 +46,7 @@ export function recoveryDeliveries(batch: ReadonlyArray<Handoff>): ReadonlyArray
         ...recovery,
         status: delivery.status,
         deliveredItemCount: delivered.size,
-        omittedItemCount: omitted.size,
+        omittedItemCount: omitted.size + unreadOmitted,
       },
     };
   });

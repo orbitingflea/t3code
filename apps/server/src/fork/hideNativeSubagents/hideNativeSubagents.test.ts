@@ -132,7 +132,7 @@ it("tells a Codex session to start every subagent with delegate_task", () => {
     orchestration,
     "Start a new `delegate_task` by default for reviews and re-checks.",
   );
-  assert.include(orchestration, "continue the delegate's thread with `t3_thread_send`");
+  assert.include(orchestration, "`t3_thread_send` to the delegate's thread");
   assert.notInclude(orchestration, "inheritedOptions");
   assert.notInclude(orchestration, "Prefer native");
   assert.notInclude(orchestration, "acp-mcp-call");

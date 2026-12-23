@@ -6,13 +6,8 @@ import {
   EditorId,
   type EnvironmentId,
 } from "@t3tools/contracts";
-<<<<<<< origin/main
-import { T, useGT, useMessages, Var } from "gt-react";
-import { type ComponentProps, memo, use, useRef } from "react";
-=======
 import { T, useGT, useMessages } from "gt-react";
-import { memo, use, useRef } from "react";
->>>>>>> upstream/main
+import { type ComponentProps, memo, use, useRef } from "react";
 import { BackgroundThreadContext } from "./backgroundThread";
 import type { FileManagerAction } from "./OpenInPicker.logic";
 import { OPEN_FAVORITE_EDITOR_ATTRIBUTE } from "./OpenInPickerShortcut";

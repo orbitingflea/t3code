@@ -401,11 +401,7 @@ export const make = Effect.gen(function* () {
       oomKills: parseCgroupCounter(memoryEvents, "oom_kill"),
       populated: populated === undefined ? undefined : populated === 1,
       controlGroup,
-<<<<<<< origin/main
-    } satisfies ScopeState & { readonly controlGroup: string };
-=======
     } satisfies ScopeState;
->>>>>>> upstream/main
   });
 
   const clearFailed = Effect.fn("agentScope.clearFailed")(function* (
@@ -752,34 +748,25 @@ export const make = Effect.gen(function* () {
       };
       const launchScope = applyBashLimits(systemdScope, limits, scope.supportsOomPolicy);
       return {
-<<<<<<< origin/main
-        ...agentScopeCommand({ command: anchor(resolved), args, scope: launchScope, shell }),
-        unit: launchScope?.unit,
-=======
         ...agentScopeCommand({
           ...(owned && continuing
             ? { command: shell, args: ["-c", HOLD_SCRIPT, "t3-agent", anchor(resolved), ...args] }
             : { command: anchor(resolved), args }),
-          scope: systemdScope,
+          scope: launchScope,
           shell,
         }),
-        unit,
->>>>>>> upstream/main
+        unit: launchScope?.unit,
       };
     }),
     oomKilled,
     exitReason: makeJobExitReason({ systemd, readScope, classifyScope, forget }),
     stop,
-<<<<<<< origin/main
     reapScope,
-    hold: () => Effect.void,
-=======
     hold: (unit, pid) =>
       Effect.sync(() => {
         const owner = findByUnit(unit);
         if (owner !== undefined) owner[1].pid = pid;
       }),
->>>>>>> upstream/main
     kill,
     controlGroups,
     clear,

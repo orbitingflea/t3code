@@ -169,12 +169,8 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { hostEnvironmentIdAtom, primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { cn } from "../lib/utils";
 import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
-<<<<<<< origin/main
 import { type OpenFileOptions, rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
-=======
-import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
 import { FileLinkOpenerContext } from "./files/fileLinkOpener";
->>>>>>> upstream/main
 import { useDiffPanelStore } from "../diffPanelStore";
 import { findLatestTurnChangingFile } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { useOpenIssueLink } from "../lib/openIssueLink";
@@ -1234,34 +1230,35 @@ function useChatMarkdownState(
   const openFileInPanel = (
     fileLinkMeta: MarkdownFileLinkMeta,
     panelPath: string,
-<<<<<<< origin/main
+    isDirectory: boolean,
     ...options: [OpenFileOptions?]
   ): OpenedSurface | Promise<OpenedSurface> => {
     if (!threadRef) return null;
-    const openAt = (path: string) =>
-      openedSync(rightPanelHostRef(threadRef), () =>
+    if (isDirectory) {
+      return openedSync(rightPanelHostRef(threadRef), () =>
         useRightPanelStore
           .getState()
           .openFile(
             threadRef,
-            resolvePanelFilePath(threadRef, path, cwd),
-            fileLinkMeta.line,
+            resolvePanelFilePath(threadRef, panelPath, cwd),
+            undefined,
             ...options,
           ),
       );
-=======
-    isDirectory: boolean,
-  ) => {
-    if (!threadRef) return;
-    if (isDirectory) {
-      useRightPanelStore
-        .getState()
-        .openFile(threadRef, resolvePanelFilePath(threadRef, panelPath, cwd));
-      return;
     }
     const openAt = (path: string) =>
-      openFileLink(threadRef, resolvePanelFilePath(threadRef, path, cwd), fileLinkMeta.line);
->>>>>>> upstream/main
+      openedSync(rightPanelHostRef(threadRef), () =>
+        options.length > 0
+          ? useRightPanelStore
+              .getState()
+              .openFile(
+                threadRef,
+                resolvePanelFilePath(threadRef, path, cwd),
+                fileLinkMeta.line,
+                ...options,
+              )
+          : openFileLink(threadRef, resolvePanelFilePath(threadRef, path, cwd), fileLinkMeta.line),
+      );
     if (
       fileLinkMeta.workspaceLookupPath === null ||
       !cwd ||
@@ -1375,11 +1372,9 @@ function useChatMarkdownState(
         resolveCopyPaths={async () =>
           markdownFileCopyPaths(fileLinkMeta, await resolveHostPath(), cwd)
         }
-<<<<<<< origin/main
-        onOpenInPanel={(path, _line, ...options) => openFileInPanel(fileLinkMeta, path, ...options)}
-=======
-        onOpenInPanel={(path, isDirectory) => openFileInPanel(fileLinkMeta, path, isDirectory)}
->>>>>>> upstream/main
+        onOpenInPanel={(path, isDirectory, ...options) =>
+          openFileInPanel(fileLinkMeta, path, isDirectory, ...options)
+        }
         resolveOpenInDiff={() => resolveOpenInDiff(fileLinkMeta)}
         onOpenMedia={
           threadRef && canPreviewMedia
@@ -2501,11 +2496,7 @@ function parseOptions(
 ): MarkdownParseOptions {
   let byFlags = markdownOptions.get(extensions);
   if (!byFlags) markdownOptions.set(extensions, (byFlags = new Map()));
-<<<<<<< origin/main
-  const key = `${+flags.math}${+flags.breaks}${+flags.escapeHtml}${+flags.insights}${+flags.speechOffsets}${+!!flags.agentText}${+!!flags.boardLinks}${+!!flags.inline}`;
-=======
-  const key = `${+flags.math}${+flags.breaks}${+flags.escapeHtml}${+flags.insights}${+flags.questions}${+flags.speechOffsets}`;
->>>>>>> upstream/main
+  const key = `${+flags.math}${+flags.breaks}${+flags.escapeHtml}${+flags.insights}${+flags.questions}${+flags.speechOffsets}${+!!flags.agentText}${+!!flags.boardLinks}${+!!flags.inline}`;
   let options = byFlags.get(key);
   if (!options) byFlags.set(key, (options = { ...flags, extensions }));
   return options;

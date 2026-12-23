@@ -132,30 +132,7 @@ export const make = (input: {
         threadId: ThreadId,
         at: DateTime.Utc,
         forkedFrom: OrchestrationV2ProviderThread["forkedFrom"],
-<<<<<<< origin/main
         nativeId = `native:${forkedFrom === null ? "" : "fork:"}${instanceId}:${threadId}`,
-      ): OrchestrationV2ProviderThread => ({
-        id: providerThreadIdOf(threadId),
-        driver,
-        providerInstanceId: instanceId,
-        providerSessionId: session.providerSessionId,
-        appThreadId: threadId,
-        ownerNodeId: null,
-        nativeThreadRef: {
-          driver,
-          nativeId,
-          strength: "strong",
-        },
-        nativeConversationHeadRef: null,
-        status: "idle",
-        firstRunOrdinal: null,
-        lastRunOrdinal: null,
-        handoffIds: [],
-        forkedFrom,
-        createdAt: at,
-        updatedAt: at,
-      });
-=======
       ): OrchestrationV2ProviderThread =>
         makeProviderThread(threadId, providerThreadIdOf(threadId), at, {
           driver,
@@ -163,14 +140,13 @@ export const make = (input: {
           providerSessionId: session.providerSessionId,
           nativeThreadRef: {
             driver,
-            nativeId: `native:${forkedFrom === null ? "" : "fork:"}${instanceId}:${threadId}`,
+            nativeId,
             strength: "strong",
           },
           firstRunOrdinal: null,
           lastRunOrdinal: null,
           forkedFrom,
         });
->>>>>>> upstream/main
 
       const rememberTurn = (
         turn:

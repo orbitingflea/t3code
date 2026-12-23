@@ -887,17 +887,14 @@ export interface ProviderAdapterSessionRuntime {
     accept?: (event: ProviderAdapterEvent) => boolean,
   ) => Effect.Effect<ProviderAdapterEventSubscription>;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
-<<<<<<< origin/main
+  /** A command can still report its exit after its wait expires. Do not pin idle sessions for it. */
+  readonly hasRunningDetachedCommand?: Effect.Effect<boolean>;
   /** Idle-only pin probe; defers idle reaping without blocking model, context, or provider switches. */
   readonly idlePinState?: Effect.Effect<ProviderAdapterV2IdlePinState>;
   /** True when the provider login on disk names another account than the one read just before spawn. */
   readonly accountChanged?: Effect.Effect<boolean>;
   /** True when an active turn is at a safe step/tool boundary for graceful mid-turn rollover. */
   readonly isRolloverSafe?: Effect.Effect<boolean>;
-=======
-  /** A command can still report its exit after its wait expires. Do not pin idle sessions for it. */
-  readonly hasRunningDetachedCommand?: Effect.Effect<boolean>;
->>>>>>> upstream/main
   /** Root-subscription probe; replacement checks opt in to subagents owned by the live process. */
   readonly hasPendingBackgroundWorkForThread?: (
     providerThread: OrchestrationV2ProviderThread,

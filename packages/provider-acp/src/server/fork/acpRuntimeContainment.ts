@@ -6,8 +6,6 @@ import * as Option from "effect/Option";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as EffectAcpErrors from "effect-acp/errors";
 
-import type { AcpProcessGroupTerminationError } from "../AcpSessionRuntime.ts";
-
 const DEFAULT_EXIT_WAIT_MS = 5_000;
 const DEFAULT_REAP_SCOPE_TIMEOUT_MS = 5_000;
 const wallClock = Clock.Clock.defaultValue();
@@ -16,11 +14,10 @@ export function makeAcpRuntimeContainment(input: {
   readonly child: Pick<ChildProcessSpawner.ChildProcessHandle, "exitStatus">;
   readonly scopeUnit: string | undefined;
   readonly agentScope: AgentScopeShape;
-  readonly terminateProcessGroup?: Effect.Effect<void, AcpProcessGroupTerminationError> | undefined;
   readonly exitTimeoutMs?: number | undefined;
   readonly reapTimeoutMs?: number | undefined;
   readonly useWallClock?: boolean | undefined;
-}): Effect.Effect<void, EffectAcpErrors.AcpError | AcpProcessGroupTerminationError> {
+}): Effect.Effect<void, EffectAcpErrors.AcpError> {
   const exitTimeoutMs = input.exitTimeoutMs ?? DEFAULT_EXIT_WAIT_MS;
   const reapTimeoutMs = input.reapTimeoutMs ?? DEFAULT_REAP_SCOPE_TIMEOUT_MS;
   const effect = Effect.gen(function* () {
@@ -53,9 +50,6 @@ export function makeAcpRuntimeContainment(input: {
         yield* input.agentScope.stop(input.scopeUnit);
       }
       return;
-    }
-    if (input.terminateProcessGroup !== undefined) {
-      yield* input.terminateProcessGroup;
     }
   });
   return input.useWallClock === false

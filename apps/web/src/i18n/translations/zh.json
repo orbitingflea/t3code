@@ -3083,109 +3083,7 @@
   "95f022c48452dc26": "未知的 IndexedDB 移除错误",
   "209af684ae725118": "未知的 IndexedDB 游标错误",
   "3d972ff4e82a7a4a": "此系统环境下无法使用桌面安全存储。",
-<<<<<<< origin/main
   "6127c5f251cf2f79": "录音已取消",
-  "fc37d0dc21caa8aa": [
-    "已搞定 ",
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 个会话"]
-      }
-    ]
-  ],
-  "7863022caf672849": [
-    "稍后处理 ",
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 个会话"]
-      }
-    ]
-  ],
-  "f7fe3cc2801edda5": [
-    "已取消置顶 ",
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 个会话"]
-      }
-    ]
-  ],
-  "156da62b7ea68cf4": [
-    "已归档 ",
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 个会话"]
-      }
-    ]
-  ],
-  "2fa98c37d088d412": [
-    "已丢弃 ",
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 个草稿"]
-      }
-    ]
-  ],
-  "0571a101175a0207": [
-    "已恢复 ",
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 个会话"]
-      }
-    ]
-  ],
-  "d71cced3cd224ea9": [
-    "已恢复 ",
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 个会话"]
-      }
-    ]
-  ],
-  "ead08e66b5cca9e2": [
-    "已撤销取消置顶 ",
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 个会话"]
-      }
-    ]
-  ],
-  "7ab488b03598cc62": [
-    "已撤销归档 ",
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 个会话"]
-      }
-    ]
-  ],
-  "6c79cbc8df64475c": [
-    "已撤销丢弃 ",
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 个草稿"]
-      }
-    ]
-  ],
-=======
   "fc37d0dc21caa8aa": ["已搞定 ", ["count", "plural", { "other": [["count"], " 个会话"] }]],
   "7863022caf672849": ["稍后处理 ", ["count", "plural", { "other": [["count"], " 个会话"] }]],
   "f7fe3cc2801edda5": ["已取消置顶 ", ["count", "plural", { "other": [["count"], " 个会话"] }]],
@@ -3196,7 +3094,6 @@
   "ead08e66b5cca9e2": ["已撤销取消置顶 ", ["count", "plural", { "other": [["count"], " 个会话"] }]],
   "7ab488b03598cc62": ["已撤销归档 ", ["count", "plural", { "other": [["count"], " 个会话"] }]],
   "6c79cbc8df64475c": ["已撤销丢弃 ", ["count", "plural", { "other": [["count"], " 个草稿"] }]],
->>>>>>> upstream/main
   "5c08b15651d839e7": ["按 ", ["shortcut"], " 撤销"],
   "c9d86f68f5e2e61f": "撤销",
   "5516c7d05e9e9565": [["summary"], "，", ["label"]],

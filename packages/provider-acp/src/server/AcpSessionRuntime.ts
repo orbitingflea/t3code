@@ -29,27 +29,9 @@ import {
 } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-<<<<<<< origin/main
-import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import { makeAcpGracefulShutdownController } from "./fork/acpGracefulShutdown.ts";
 import { resolveAcpResumeMethod } from "./fork/acpResumeCapabilities.ts";
 import { makeAcpRuntimeContainment } from "./fork/acpRuntimeContainment.ts";
-import {
-  AcpProcessGroupTerminationError,
-  makePosixProcessTreeController,
-  posixProcessIsZombie,
-  type AcpPosixProcessIdentity,
-  type AcpPosixProcessTreeController,
-} from "./posixProcessTree.ts";
-export {
-  AcpProcessGroupTerminationError,
-  makePosixProcessTreeController,
-  posixProcessIsZombie,
-  type AcpPosixProcessIdentity,
-  type AcpPosixProcessTreeController,
-};
-=======
->>>>>>> upstream/main
 import { appendAcpStderrTail, sanitizeAcpStderrExcerpt } from "./stderr.ts";
 import {
   collectSessionConfigOptionValues,
@@ -111,30 +93,10 @@ export interface AcpSessionRuntimeOptions {
   readonly spawn: AcpSpawnInput;
   readonly cwd: string;
   readonly resumeSessionId?: string;
-<<<<<<< origin/main
   readonly resumeMethod?: "load" | "resume" | undefined;
-  readonly sessionLoadTimeout?: Duration.Input;
-  readonly sessionLoadReplayIdleGap?: Duration.Input;
-  // Treat replay going quiet as loaded, for agents whose session/load may never reply.
-  readonly sessionLoadReplayIdleReadiness?: boolean;
   readonly interruptPromptOnCancel?: boolean;
-  readonly cancelMeta?: EffectAcpSchema.CancelNotification["_meta"];
-  readonly initializeMeta?: EffectAcpSchema.InitializeRequest["_meta"];
-  readonly ownDetachedProcessGroup?: boolean;
-  readonly ownDescendantProcessGroups?: boolean;
-  readonly processGroupPlatform?: NodeJS.Platform;
-  readonly processGroupTerminationGrace?: Duration.Input;
   readonly forceKillAfter?: Duration.Input;
   readonly gracefulStdinEofExitTimeout?: Duration.Input;
-  readonly windowsProcessTreeTerminator?: (
-    pid: number,
-  ) => Effect.Effect<void, AcpProcessGroupTerminationError>;
-  readonly posixProcessTreeController?: AcpPosixProcessTreeController;
-  readonly linuxCgroupController?: AcpLinuxCgroupController | null;
-=======
-  readonly resumeMethod?: "load" | "resume";
-  readonly interruptPromptOnCancel?: boolean;
->>>>>>> upstream/main
   readonly cancelBehavior?: "interrupt" | "wait-for-prompt";
   readonly clientCapabilities?: EffectAcpSchema.InitializeRequest["clientCapabilities"];
   readonly clientInfo: {
@@ -319,15 +281,8 @@ export class AcpSessionRuntime extends Context.Service<
       },
     ) => Effect.Effect<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>;
     readonly cancel: Effect.Effect<void, EffectAcpErrors.AcpError>;
-<<<<<<< origin/main
     readonly gracefulShutdown?: Effect.Effect<void>;
-    readonly terminateProcessGroup?: Effect.Effect<void, AcpProcessGroupTerminationError>;
-    readonly containAfterClose?: Effect.Effect<
-      void,
-      EffectAcpErrors.AcpError | AcpProcessGroupTerminationError
-    >;
-=======
->>>>>>> upstream/main
+    readonly containAfterClose?: Effect.Effect<void, EffectAcpErrors.AcpError>;
     readonly setMode: (
       modeId: string,
     ) => Effect.Effect<EffectAcpSchema.SetSessionModeResponse, EffectAcpErrors.AcpError>;
@@ -587,19 +542,9 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         ...(options.spawn.cwd ? { cwd: options.spawn.cwd } : {}),
         ...(options.spawn.env ? { env: options.spawn.env } : {}),
         extendEnv: spawnExtendsEnv(options.spawn),
-<<<<<<< origin/main
-        // Windows `detached` gives the child its own console, which breaks stdio pipes through
-        // `.cmd` shims; taskkill /T cleans up the tree there without it.
-        ...(options.ownDetachedProcessGroup === undefined
-          ? {}
-          : { detached: options.ownDetachedProcessGroup && hostPlatform !== "win32" }),
-        ...(options.forceKillAfter === undefined ? {} : { forceKillAfter: options.forceKillAfter }),
-        shell: containedSpawnCommand.shell,
-=======
         shell: scopedSpawnCommand.shell,
->>>>>>> upstream/main
         // Without it, closing the runtime waits forever on an agent that ignores SIGTERM.
-        forceKillAfter: "5 seconds",
+        forceKillAfter: options.forceKillAfter ?? "5 seconds",
       }),
     )
     .pipe(
@@ -1146,13 +1091,8 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             ...additionalDirectories,
             mcpServers: sessionMcpServers(initializeResult),
           } satisfies EffectAcpSchema.LoadSessionRequest;
-<<<<<<< origin/main
-          sessionSetupResult = yield* runLoadSessionWithReplayIdle(loadPayload, initializeResult);
-        } else if (resolvedResumeMethod === "resume") {
-=======
           sessionSetupResult = yield* runLoadSession(loadPayload);
-        } else if (initializeResult.agentCapabilities?.sessionCapabilities?.resume != null) {
->>>>>>> upstream/main
+        } else if (resolvedResumeMethod === "resume") {
           const resumePayload = {
             sessionId,
             cwd: options.cwd,
@@ -1715,7 +1655,6 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     // Cancel holds the dispatch permit so a replacement prompt cannot reach the agent ahead of
     // it and take the cancel meant for the prompt before.
     cancel: promptDispatchSemaphore.withPermit(cancel),
-<<<<<<< origin/main
     ...gracefulShutdown.makeGracefulShutdown({
       timeout: options.gracefulStdinEofExitTimeout,
       stoppingRef,
@@ -1725,17 +1664,11 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       endOutgoingIfIdle: acp.endOutgoingIfIdle,
       child,
     }),
-    ...(options.ownDetachedProcessGroup === true ? { terminateProcessGroup } : {}),
     containAfterClose: makeAcpRuntimeContainment({
       child,
       scopeUnit,
       agentScope,
-      ...(options.ownDetachedProcessGroup === true
-        ? { terminateProcessGroup: Effect.uninterruptible(terminateOwnedProcessGroupImpl) }
-        : {}),
     }),
-=======
->>>>>>> upstream/main
     // A session's mode is its `category: "mode"` config option. ACP v1 agents
     // that only advertise `modes` (gemini-cli) take `session/set_mode`
     // instead, which ACP v2 removed.

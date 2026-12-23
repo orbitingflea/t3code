@@ -589,12 +589,9 @@ export const layerWithOptions = (
       const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const agentScope = yield* AgentScope;
-<<<<<<< origin/main
       const hostEnvironment = yield* HostProcess.Environment;
-=======
       const internetAddress = yield* HostProcess.InternetAddress;
       const networkInterfaces = yield* HostProcess.NetworkInterfaces;
->>>>>>> upstream/main
       const portDiscovery = yield* Effect.serviceOption(PortScanner.PortDiscovery);
       const hasListeningAgentServerFor = (threadIds: ReadonlySet<ThreadId>) =>
         Option.isNone(portDiscovery) || threadIds.size === 0
@@ -2270,7 +2267,6 @@ export const layerWithOptions = (
         },
       );
 
-<<<<<<< origin/main
       // The replacement process resumes the thread on the new account, as after an idle release.
       const releaseIfAccountChanged = Effect.fn("ProviderSessionManager.releaseIfAccountChanged")(
         function* (entry: LiveSessionEntry): Effect.fn.Return<void> {
@@ -2305,7 +2301,7 @@ export const layerWithOptions = (
           );
         },
       );
-=======
+
       // An open connection dies when its network is gone, or when a tunnel (an interface without a
       // hardware address) takes over or ends. It usually lives on between two network cards.
       // A sandbox can forbid the list, and then no connection counts as dead.
@@ -2332,7 +2328,6 @@ export const layerWithOptions = (
           yield* unloadIdleThread({ providerSessionId, threadId, providerThreadId, generation });
         }
       });
->>>>>>> upstream/main
 
       const withActivityError = <A, E, R>(
         providerSessionId: ProviderSessionId,

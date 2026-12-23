@@ -211,7 +211,7 @@ it.effect("wakes the thread with exit code, log path, and tail once, then marks 
         expect(wake.createdBy).toBe("agent");
         expect(wake.creationSource).toBe("server");
         expect(wake.notification).toEqual({
-          source: { kind: "command" },
+          source: { kind: "command", commandCount: 1 },
           outcome: "completed",
           summary: 'Command "unit-tests" finished (exit 0)',
           detail: "pnpm test",

@@ -27,11 +27,8 @@ export function PullRequestGuideTab({
   title,
   workspaceRoot,
   active,
-<<<<<<< origin/main
   keysEnabled = true,
-=======
   getShortcutContext,
->>>>>>> upstream/main
   canComment,
   rangeComments,
   completionScope,
@@ -46,12 +43,9 @@ export function PullRequestGuideTab({
   title: string | null;
   workspaceRoot: string;
   active: boolean;
-<<<<<<< origin/main
   /** False while another pane of a split panel has focus, so j and k reach only one guide. */
   keysEnabled?: boolean;
-=======
   getShortcutContext: () => ShortcutMatchContext;
->>>>>>> upstream/main
   canComment: boolean;
   rangeComments: boolean;
   completionScope: PullRequestCompletionScope | null;
@@ -181,12 +175,8 @@ export function PullRequestGuideTab({
         reference={reference}
         guide={guide}
         banner={banner}
-<<<<<<< origin/main
         active={active && keysEnabled}
-=======
-        active={active}
         getShortcutContext={getShortcutContext}
->>>>>>> upstream/main
         commenting={commenting}
         onAsk={
           onAskAboutStop === null

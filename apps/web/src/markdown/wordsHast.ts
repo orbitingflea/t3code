@@ -1685,13 +1685,9 @@ function applyFootnoteMode(hast: Root, mode: NonNullable<MarkdownExtensions["foo
 }
 
 /** ChatMarkdown's sanitized hast for `text`, rendered by Words. */
-<<<<<<< origin/main
-export function wordsHast(written: string, options: WordsHastOptions): Root {
-=======
 export function wordsHast(markdown: string, options: WordsHastOptions): Root {
->>>>>>> upstream/main
   const { extensions } = options;
-  const text = options.questions === true ? blankCodexQuestionFences(markdown) : markdown;
+  const written = options.questions === true ? blankCodexQuestionFences(markdown) : markdown;
   const mathEnabled = options.math && !extensions.userMessage;
   const text = forkSource(written, mathEnabled ? markdownMathRanges : null);
   const renderOptions: RenderOptions = {

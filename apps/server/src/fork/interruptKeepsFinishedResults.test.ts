@@ -300,7 +300,10 @@ describe("interrupting a run whose finished result is reserved but not yet dispa
                   Effect.andThen(Deferred.succeed(offerQueued, undefined)),
                   Effect.asVoid,
                 ),
-              take: Deferred.await(releaseContinuation).pipe(Effect.andThen(Queue.take(queue))),
+              take: Deferred.await(releaseContinuation).pipe(
+                Effect.andThen(Queue.take(queue)),
+                Effect.map((request) => ({ request, release: () => {} })),
+              ),
             }),
           ),
         );

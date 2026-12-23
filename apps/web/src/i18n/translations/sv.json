@@ -3732,119 +3732,7 @@
   "95f022c48452dc26": "Okänt borttagningsfel i IndexedDB",
   "209af684ae725118": "Okänt markörfel i IndexedDB",
   "3d972ff4e82a7a4a": "Skrivbordsappens säkra lagring är inte tillgänglig i den här systemkontexten.",
-<<<<<<< origin/main
   "6127c5f251cf2f79": "Inspelningen avbröts",
-  "fc37d0dc21caa8aa": [
-    "Markerade ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " tråd som klar"],
-        "other": [["count"], " trådar som klara"]
-      }
-    ]
-  ],
-  "7863022caf672849": [
-    "Snoozade ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " tråd"],
-        "other": [["count"], " trådar"]
-      }
-    ]
-  ],
-  "f7fe3cc2801edda5": [
-    "Lossade ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " tråd"],
-        "other": [["count"], " trådar"]
-      }
-    ]
-  ],
-  "156da62b7ea68cf4": [
-    "Arkiverade ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " tråd"],
-        "other": [["count"], " trådar"]
-      }
-    ]
-  ],
-  "2fa98c37d088d412": [
-    "Kastade ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " utkast"],
-        "other": [["count"], " utkast"]
-      }
-    ]
-  ],
-  "0571a101175a0207": [
-    "Ångrade markering som klar för ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " tråd"],
-        "other": [["count"], " trådar"]
-      }
-    ]
-  ],
-  "d71cced3cd224ea9": [
-    "Ångrade snooze av ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " tråd"],
-        "other": [["count"], " trådar"]
-      }
-    ]
-  ],
-  "ead08e66b5cca9e2": [
-    "Ångrade lossning av ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " tråd"],
-        "other": [["count"], " trådar"]
-      }
-    ]
-  ],
-  "7ab488b03598cc62": [
-    "Ångrade arkivering av ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " tråd"],
-        "other": [["count"], " trådar"]
-      }
-    ]
-  ],
-  "6c79cbc8df64475c": [
-    "Återställde ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " utkast"],
-        "other": [["count"], " utkast"]
-      }
-    ]
-  ],
-=======
   "fc37d0dc21caa8aa": ["Markerade ", ["count", "plural", { "one": [["count"], " tråd som klar"], "other": [["count"], " trådar som klara"] }]],
   "7863022caf672849": ["Snoozade ", ["count", "plural", { "one": [["count"], " tråd"], "other": [["count"], " trådar"] }]],
   "f7fe3cc2801edda5": ["Lossade ", ["count", "plural", { "one": [["count"], " tråd"], "other": [["count"], " trådar"] }]],
@@ -3855,7 +3743,6 @@
   "ead08e66b5cca9e2": ["Ångrade lossning av ", ["count", "plural", { "one": [["count"], " tråd"], "other": [["count"], " trådar"] }]],
   "7ab488b03598cc62": ["Ångrade arkivering av ", ["count", "plural", { "one": [["count"], " tråd"], "other": [["count"], " trådar"] }]],
   "6c79cbc8df64475c": ["Återställde ", ["count", "plural", { "one": [["count"], " utkast"], "other": [["count"], " utkast"] }]],
->>>>>>> upstream/main
   "5c08b15651d839e7": [["shortcut"], " för att ångra"],
   "c9d86f68f5e2e61f": "Ångra",
   "5516c7d05e9e9565": [["summary"], ", ", ["label"]],

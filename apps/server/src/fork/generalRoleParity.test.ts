@@ -123,6 +123,7 @@ interface ObservedRequest {
   readonly t3Instructions: unknown;
   readonly mcpAuthorization: unknown;
   readonly promptCacheTtl: unknown;
+  readonly disableArtifacts?: unknown;
   readonly withoutNoise: unknown;
 }
 
@@ -240,7 +241,11 @@ const claudeWithoutNoise = ({ options, message }: ClaudeFirstRequest) => {
     promptSuggestions: _promptSuggestions,
     ...rest
   } = options;
-  const { CLAUDE_CODE_PROMPT_CACHE_TTL: _ttl, ...environment } = env ?? {};
+  const {
+    CLAUDE_CODE_PROMPT_CACHE_TTL: _ttl,
+    CLAUDE_CODE_ARTIFACT: _artifact,
+    ...environment
+  } = env ?? {};
   return maskPaths(
     {
       options: {
@@ -299,6 +304,7 @@ const claude: ProviderFixture = {
                   setPermissionMode: () => Effect.void,
                   renameSession: () => Effect.void,
                   backgroundTasks: () => Effect.succeed(false),
+                  hasListeningServer: Effect.succeed(false),
                   mcpServerStatus: Effect.succeed([]),
                   readMcpResource: () => Effect.die("unexpected MCP resource read"),
                   callMcpTool: () => Effect.die("unexpected MCP tool call"),
@@ -339,6 +345,7 @@ const claude: ProviderFixture = {
               typeof systemPrompt === "object" && "append" in systemPrompt && systemPrompt.append,
             mcpAuthorization: valueAt(request, claudeAuthorizationPath),
             promptCacheTtl: request.options.env?.CLAUDE_CODE_PROMPT_CACHE_TTL,
+            disableArtifacts: request.options.env?.CLAUDE_CODE_ARTIFACT,
             withoutNoise: claudeWithoutNoise(request),
           };
         }),
@@ -752,6 +759,8 @@ it.effect.each(
       if (input.driver === "claudeAgent") {
         expect(sidebarRequest.t3Instructions).toContain("send_to_user");
         expect(childRequest.t3Instructions).not.toContain("send_to_user");
+        expect(sidebarRequest.disableArtifacts).toBeUndefined();
+        expect(childRequest.disableArtifacts).toBe("0");
       }
       expect(withoutChildTaskNote(childRequest.withoutNoise)).toEqual(
         input.driver === "claudeAgent"

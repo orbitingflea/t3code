@@ -1,4 +1,3 @@
-<<<<<<< origin/main
 import {
   ANYTASK_WS_METHODS,
   HOST_MONITOR_WS_METHODS,
@@ -7,11 +6,8 @@ import {
   TREE_CHAT_RPC_AGGREGATES,
   VOICE_TRANSCRIPTION_RPC_AGGREGATES,
   WS_METHODS,
-  type WsRpcGroup,
+  WsRpcGroup,
 } from "@t3tools/contracts";
-=======
-import { ORCHESTRATION_V2_WS_METHODS, WS_METHODS, WsRpcGroup } from "@t3tools/contracts";
->>>>>>> upstream/main
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";

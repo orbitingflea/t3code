@@ -3461,13 +3461,14 @@ export const layer: Layer.Layer<
         function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
           const { providerThread: targetThread, retryHandoff } = deliveryTarget;
           const retryHandoffIds = new Set(retryHandoff.handoffs.map((handoff) => handoff.id));
-<<<<<<< origin/main
-          const handoffs = [...effectiveHandoffs, ...retryHandoff.handoffs];
-          const tracking = trackDelivery(handoffs, targetThread, persistHandoff);
-=======
           // Delivery is what first stores a retry handoff; every other one is already stored.
           const unstoredHandoffIds = new Set(retryHandoffIds);
->>>>>>> upstream/main
+          const handoffs = [...effectiveHandoffs, ...retryHandoff.handoffs];
+          const tracking = trackDelivery(handoffs, targetThread, (handoff) =>
+            persistHandoff(handoff, unstoredHandoffIds.has(handoff.id)).pipe(
+              Effect.tap(() => Effect.sync(() => unstoredHandoffIds.delete(handoff.id))),
+            ),
+          );
           const delivery = yield* deliverContextHandoffs({
             handoffs,
             deferInline: compact || slashCommand,
@@ -3484,16 +3485,8 @@ export const layer: Layer.Layer<
                       ...history,
                     }),
                 }),
-<<<<<<< origin/main
             persist: tracking.persist,
           }).pipe(Effect.tapError(tracking.failed));
-=======
-            persist: (handoff) =>
-              persistHandoff(handoff, unstoredHandoffIds.has(handoff.id)).pipe(
-                Effect.tap(() => Effect.sync(() => unstoredHandoffIds.delete(handoff.id))),
-              ),
-          });
->>>>>>> upstream/main
           if (!(yield* isCurrentAttemptInStatus("running"))) return;
           const start = compact ? session.compactThread! : session.startTurn;
           const activeSideChatHandoff = sideChatHandoffForThread(targetThread);

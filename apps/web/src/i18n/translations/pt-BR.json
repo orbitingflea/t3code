@@ -3938,114 +3938,7 @@
   "95f022c48452dc26": "Erro desconhecido de remoção do IndexedDB",
   "209af684ae725118": "Erro desconhecido de cursor do IndexedDB",
   "3d972ff4e82a7a4a": "O armazenamento seguro do desktop não está disponível neste contexto do sistema.",
-<<<<<<< origin/main
   "6127c5f251cf2f79": "Gravação cancelada",
-  "fc37d0dc21caa8aa": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread concluída"],
-        "other": [["count"], " threads concluídas"]
-      }
-    ]
-  ],
-  "7863022caf672849": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread adiada"],
-        "other": [["count"], " threads adiadas"]
-      }
-    ]
-  ],
-  "f7fe3cc2801edda5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread desafixada"],
-        "other": [["count"], " threads desafixadas"]
-      }
-    ]
-  ],
-  "156da62b7ea68cf4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread arquivada"],
-        "other": [["count"], " threads arquivadas"]
-      }
-    ]
-  ],
-  "2fa98c37d088d412": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " rascunho descartado"],
-        "other": [["count"], " rascunhos descartados"]
-      }
-    ]
-  ],
-  "0571a101175a0207": [
-    "Conclusão desfeita em ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread"],
-        "other": [["count"], " threads"]
-      }
-    ]
-  ],
-  "d71cced3cd224ea9": [
-    "Adiamento desfeito em ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread"],
-        "other": [["count"], " threads"]
-      }
-    ]
-  ],
-  "ead08e66b5cca9e2": [
-    "Desafixação desfeita em ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread"],
-        "other": [["count"], " threads"]
-      }
-    ]
-  ],
-  "7ab488b03598cc62": [
-    "Arquivamento desfeito em ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread"],
-        "other": [["count"], " threads"]
-      }
-    ]
-  ],
-  "6c79cbc8df64475c": [
-    "Descarte desfeito em ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " rascunho"],
-        "other": [["count"], " rascunhos"]
-      }
-    ]
-  ],
-=======
   "fc37d0dc21caa8aa": [["count", "plural", { "one": [["count"], " thread concluída"], "other": [["count"], " threads concluídas"] }]],
   "7863022caf672849": [["count", "plural", { "one": [["count"], " thread adiada"], "other": [["count"], " threads adiadas"] }]],
   "f7fe3cc2801edda5": [["count", "plural", { "one": [["count"], " thread desafixada"], "other": [["count"], " threads desafixadas"] }]],
@@ -4056,7 +3949,6 @@
   "ead08e66b5cca9e2": ["Desafixação desfeita em ", ["count", "plural", { "one": [["count"], " thread"], "other": [["count"], " threads"] }]],
   "7ab488b03598cc62": ["Arquivamento desfeito em ", ["count", "plural", { "one": [["count"], " thread"], "other": [["count"], " threads"] }]],
   "6c79cbc8df64475c": ["Descarte desfeito em ", ["count", "plural", { "one": [["count"], " rascunho"], "other": [["count"], " rascunhos"] }]],
->>>>>>> upstream/main
   "5c08b15651d839e7": [["shortcut"], " para desfazer"],
   "c9d86f68f5e2e61f": "Desfazer",
   "5516c7d05e9e9565": [["summary"], ", ", ["label"]],

@@ -434,12 +434,7 @@ function selectSubscriberThreads(
     (entry) => !options.omitIdleSubagents || entry.mayBeLive || entry.hasRemoteTasks,
   );
   const ancestorIds = hiddenChildAncestorIds(
-    index.filter(
-      (entry) =>
-        keptSubagentIds.has(entry.id) ||
-        entry.lineage.sideChat === true ||
-        entry.lineage.workflowStep === true,
-    ),
+    index.filter((entry) => keptSubagentIds.has(entry.id) || entry.lineage.sideChat === true),
   );
   const beforeMs = facts.olderSettledBeforeMs;
   // Settled steps are trimmed too, but by a cut that counts them: many can settle after the 25th

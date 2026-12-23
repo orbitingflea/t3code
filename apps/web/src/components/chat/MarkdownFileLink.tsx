@@ -59,16 +59,12 @@ interface MarkdownFileLinkProps {
   theme: "light" | "dark";
   threadRef?: ScopedThreadRef | undefined;
   onOpen?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
-<<<<<<< origin/main
   /** The surface it opened in the panel, or null. */
   onOpenInPanel: (
     panelPath: string,
-    line: number | undefined,
+    isDirectory: boolean,
     options?: OpenFileOptions,
   ) => OpenedSurface | Promise<OpenedSurface>;
-=======
-  onOpenInPanel: (panelPath: string, isDirectory: boolean) => void;
->>>>>>> upstream/main
   /** Opens the file in the thread's diff, or null when no turn changed it. */
   resolveOpenInDiff?: (() => (() => void) | null) | undefined;
   resolveDragPath: () => Promise<string>;
@@ -156,11 +152,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
 
   const handleOpenInFilePreview = () => {
     if (threadRef && panelPath) {
-<<<<<<< origin/main
-      void onOpenInPanel(panelPath, line);
-=======
-      onOpenInPanel(panelPath, isDirectory);
->>>>>>> upstream/main
+      void onOpenInPanel(panelPath, isDirectory);
       return;
     }
     if (onOpenMedia) {
@@ -418,7 +410,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
           startPanelLinkDrag(
             event,
             fileChipPanelLink(threadRef, panelPath, (path, options) =>
-              onOpenInPanel(path, line, options),
+              onOpenInPanel(path, isDirectory, options),
             ),
           );
       }}

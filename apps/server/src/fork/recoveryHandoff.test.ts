@@ -144,9 +144,13 @@ it.effect.each([
       } else {
         assert.equal(row.status, "completed");
         assert.equal(handoff.delivery?.status, status);
-        const delivery = projection.contextHandoffs[0]?.delivery;
+        const stored = projection.contextHandoffs[0];
+        const delivery = stored?.delivery;
         assert.lengthOf(delivery?.itemIds ?? [], deliveredItemCount);
-        assert.lengthOf(delivery?.omittedItemIds ?? [], 2 - deliveredItemCount);
+        assert.lengthOf(
+          [...(stored?.history?.omittedItemIds ?? []), ...(delivery?.omittedItemIds ?? [])],
+          2 - deliveredItemCount,
+        );
       }
       expect.soft(handoff).toMatchObject({ recovery });
     }),

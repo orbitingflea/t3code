@@ -653,11 +653,8 @@ export interface ProjectionRuntimeResponseContext {
 
 const PROMPT_NARROWING_BLOCKING_FILTERS = [
   "runIds",
-<<<<<<< origin/main
   "runOrdinal",
-=======
   "throughRunId",
->>>>>>> upstream/main
   "runForMessageId",
   "scheduledRunMessageId",
   "runStatuses",
@@ -697,12 +694,9 @@ export interface ProjectionRecordFilter {
   readonly turnItemRunIds?: ReadonlyArray<RunId | null>;
   readonly turnItemNodeIds?: ReadonlyArray<NodeId>;
   readonly runIds?: ReadonlyArray<RunId>;
-<<<<<<< origin/main
   readonly runOrdinal?: number;
-=======
   /** Limits loaded runs to this thread's runs at or before `throughRunId`'s ordinal. */
   readonly throughRunId?: RunId;
->>>>>>> upstream/main
   /** Stop keeps the live queue, latest runs, and older runs with work it still owns. */
   readonly stopRunIds?: ReadonlyArray<RunId>;
   /** For each run in `runIds`, follows its earliest restart continuation at each hop. */
@@ -1957,11 +1951,7 @@ const shellIndexLineage = (row: {
       : null,
   rootThreadId: ThreadId.make(row.root_thread_id),
   ...(row.side_chat === null ? {} : { sideChat: row.side_chat === 1 }),
-<<<<<<< origin/main
-  ...(row.workflow_step === 1 ? { workflowStep: true } : {}),
-=======
   ...(row.workflow_step === null ? {} : { workflowStep: row.workflow_step === 1 }),
->>>>>>> upstream/main
 });
 
 const encodeIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
@@ -14384,11 +14374,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ${indexedField("$.lineage.parentThreadId")} AS parent_thread_id,
           ${indexedField("$.lineage.rootThreadId")} AS root_thread_id,
           ${indexedField("$.lineage.sideChat")} AS side_chat,
-<<<<<<< origin/main
-          json_extract(t.payload_json, '$.lineage.workflowStep') AS workflow_step,
-=======
           ${indexedField("$.lineage.workflowStep")} AS workflow_step,
->>>>>>> upstream/main
           ${indexedField("$.delegatedFrom.environmentId")} AS delegated_from_environment_id,
           ${indexedField("$.delegatedFrom.threadId")} AS delegated_from_thread_id,
           ${indexedField("$.delegatedFrom.title")} AS delegated_from_title,
@@ -14641,11 +14627,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND t.archived_at IS NULL
           AND ${field("$.lineage.relationshipToParent")} IS NOT 'subagent'
           AND ${field("$.lineage.sideChat")} IS NOT 1
-<<<<<<< origin/main
-          AND json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1
-=======
           AND ${field("$.lineage.workflowStep")} IS NOT 1
->>>>>>> upstream/main
           AND ${field("$.settledOverride")} = 'settled'
           ${projectIds === undefined ? sql`` : sql`AND t.project_id IN ${sql.in(projectIds)}`}
       `;

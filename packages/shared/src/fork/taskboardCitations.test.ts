@@ -3,7 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   expandAssistantCitationsForProvider,
-  renderAssistantCitationsAsText,
   serializeAssistantCitation,
 } from "../assistantCitations.ts";
 
@@ -28,8 +27,6 @@ describe("taskboardCitations", () => {
     const expanded = expandAssistantCitationsForProvider(prompt);
 
     expect(expanded).toContain("host Taskboard (anytask), not earlier assistant responses");
-    expect(renderAssistantCitationsAsText(prompt)).toContain("> Taskboard quote:");
-    expect(renderAssistantCitationsAsText(prompt)).not.toContain("> Assistant quote:");
   });
 
   it("distinguishes Taskboard quotes from assistant quotes in mixed prompts", () => {
@@ -41,9 +38,6 @@ describe("taskboardCitations", () => {
 
     expect(expanded).toContain('starts with "taskboard-task-"');
     expect(expanded).toContain("optional citation.comment");
-    const rendered = renderAssistantCitationsAsText(prompt);
-    expect(rendered).toContain("> Assistant quote:");
-    expect(rendered).toContain("> Taskboard quote:");
   });
 
   it("keeps ordinary assistant-only citation framing unchanged", () => {

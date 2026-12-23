@@ -646,18 +646,8 @@ function QueuedMessage(props: {
   const senderRef = sender === null ? null : threadReferenceRef(sender, props.environmentId);
   const [expanded, setExpanded] = useState(false);
   const taskTitle = useScheduledTaskTitle(props.environmentId, scheduledTaskId);
-<<<<<<< origin/main
-  const senderShellTitle = useQuietThreadShellSelector(
-    attribution === "agent" ? senderRef : null,
-    selectShellTitle,
-  );
-  const hasLinkedSenderEnvironment =
-    useEnvironmentLabel(props.message?.linkedSender?.environmentId ?? null) !== null;
-  const senderTitle = senderShellTitle || props.message?.linkedSender?.title.trim();
-  const previewText = formatQueuedPreviewText(props.text);
-=======
   const senderTitle = useThreadTitle(senderRef, props.environmentId) || sender?.title?.trim();
->>>>>>> upstream/main
+  const previewText = formatQueuedPreviewText(props.text);
   const summaryText =
     attribution === "automation" || attribution === "agent"
       ? assistantCitationsToPlainText(previewText).trim()

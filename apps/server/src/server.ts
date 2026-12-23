@@ -157,10 +157,6 @@ import * as HostFilesHttp from "./fork/hostFiles/http.ts";
 import * as SshIdentitiesHttp from "./fork/sshIdentities/http.ts";
 import * as TopLevelThreadPruneHttp from "./fork/topLevelThreadPrune/topLevelThreadPruneHttp.ts";
 import * as ProcessRunner from "./processRunner.ts";
-import {
-  captureAndStripFyiForwardCommand,
-  FyiForwardCommand,
-} from "./fork/threadSend/fyiForwarder.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
@@ -1577,17 +1573,4 @@ export const layerApplication = Layer.unwrap(
       Layer.provideMerge(FeatureFlags.layer),
     );
   }),
-<<<<<<< origin/main
-).pipe(Layer.provide(ProcessRunner.layer));
-
-export const runServer = Effect.flatMap(captureAndStripFyiForwardCommand, (fyiForwardCommand) =>
-  Layer.launch(
-    // For the layers above whose spawner requirement is not met by one of them.
-    layerMakeServer.pipe(
-      Layer.provide(Layer.succeed(FyiForwardCommand, fyiForwardCommand)),
-      Layer.provide(ProcessLauncher.layerServer.pipe(Layer.provide(layerSpawner))),
-    ),
-  ),
-=======
->>>>>>> upstream/main
 );

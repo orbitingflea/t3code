@@ -327,10 +327,7 @@ const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(function* (
   input: ThreadManagement.ThreadManagementSendInput,
 ) {
   const threads = yield* ThreadManagement.ThreadManagementService;
-<<<<<<< origin/main
   yield* checkSealedBeforeAttachments(input.threadId, input.idleOnly, threads);
-  const claimed = yield* AttachmentClaims.claimPendingAttachments(input);
-=======
   const claim = yield* AttachmentClaims.claimPendingAttachments(input).pipe(Effect.result);
   if (claim._tag === "Failure") {
     // A rejected send's retry replays its rejection even after the upload is gone.
@@ -338,7 +335,6 @@ const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(function* (
     return yield* claim.failure;
   }
   const claimed = claim.success;
->>>>>>> upstream/main
   return yield* threads.sendToThread({ ...input, attachments: claimed.attachments }).pipe(
     Effect.tap((result) => releaseUnusedClaims(claimed.claimedPaths, result.message.attachments)),
     Effect.tapError((error) =>

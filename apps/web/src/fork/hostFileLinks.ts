@@ -6,10 +6,10 @@ import {
   safeDecodeURIComponent,
   splitMarkdownLinkSearchAndHash,
 } from "@t3tools/shared/markdownLinks";
+import { isWebUrl } from "@t3tools/shared/url";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 
-import { isWebUrl } from "../browser/webUrl";
 import { reportMarkdownActionFailure } from "../components/chat/markdownActionFailure";
 import { environmentCatalog } from "../connection/catalog";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";

@@ -2326,26 +2326,12 @@ function acpTurnStartShouldPreserveContinuation(input: {
 }
 
 function acpCompletedTurnShouldTerminalizeTool(
-<<<<<<< origin/main
-  tool: AcpToolCallState & { readonly backgroundCommandTaskId?: string },
-  flavor: Pick<
-    AcpAdapterFlavor,
-    "extractBackgroundTaskId" | "extractSubagentUpdate" | "toolDaemonOutlivesPrompt"
-  >,
-): boolean {
-  const status = toolStatus(tool.status);
-  if (status !== "pending" && status !== "running") return false;
-  // Progress output replaces the start ACK, so the registered task id outlives it.
-  if (tool.backgroundCommandTaskId !== undefined) return false;
-  if (flavor.extractBackgroundTaskId?.(tool) !== undefined) return false;
-  if (flavor.toolDaemonOutlivesPrompt?.(tool) === true) return false;
-=======
   tool: AcpToolCallState,
-  flavor: Pick<AcpAdapterFlavor, "extractSubagentUpdate">,
+  flavor: Pick<AcpAdapterFlavor, "extractSubagentUpdate" | "toolDaemonOutlivesPrompt">,
 ): boolean {
   const status = toolStatus(tool.status);
   if (status !== "pending" && status !== "running") return false;
->>>>>>> upstream/main
+  if (flavor.toolDaemonOutlivesPrompt?.(tool) === true) return false;
   return flavor.extractSubagentUpdate?.(tool) === undefined;
 }
 
@@ -3297,14 +3283,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const nextElicitationOrdinal = yield* Ref.make(0);
         const snapshot = yield* Ref.make(emptySnapshotState());
 
-<<<<<<< origin/main
         const awaitRuntimeTeardown = Effect.fnUntraced(function* () {
-          const state = yield* Ref.get(runtimeTeardownState);
-          if (state._tag === "InProgress") {
-            yield* Deferred.await(state.completed);
-          } else if (state._tag === "Failed") {
-            return yield* state.error;
-          }
           if (foregroundIdleController !== undefined) {
             yield* foregroundIdleController.awaitStoppingTeardown().pipe(
               Effect.mapError(
@@ -3318,8 +3297,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             );
           }
         });
-=======
->>>>>>> upstream/main
         const runRuntimeCallbackAtGeneration = <A, E, R>(
           generation: number,
           effect: Effect.Effect<A, E, R>,
@@ -3711,18 +3688,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
 
         const emitProviderEvent = (event: ProviderAdapter.ProviderAdapterEvent) =>
           Queue.offer(events, event).pipe(Effect.asVoid);
-<<<<<<< origin/main
-        const withModelContextWindow = Effect.fnUntraced(function* (
-          sessionId: string,
-          usage: ThreadTokenUsageSnapshot,
-        ) {
-          if (sessionId !== (yield* Ref.get(activeSessionId))) return usage;
-          const selection = yield* Ref.get(activeSelection);
-          const setup = yield* Ref.get(activeSessionSetup);
-          if (selection === null || setup === null) return usage;
-          const maxTokens = flavor.getModelContextWindow?.(selection, setup);
-          return maxTokens === undefined ? usage : { ...usage, maxTokens };
-        });
         const promptDelivery = createAcpPromptDeliveryController({
           driver,
           isOptedIn,
@@ -3738,8 +3703,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           events,
           getForegroundIdleOverlay: () => foregroundIdleController?.overlayProviderThread,
         });
-=======
->>>>>>> upstream/main
         const publishProviderThreadState = Effect.fnUntraced(function* (
           sessionId: string,
           context: ActiveAcpTurn | null,
@@ -4026,13 +3989,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ? {}
               : { processEnvironment: mcpContext.processEnvironment }),
             ...(resumeSessionId === undefined ? {} : { resumeSessionId }),
-<<<<<<< origin/main
             ...(flavor.resumeMethod === undefined ? {} : { resumeMethod: flavor.resumeMethod }),
             ...(onInitialized === undefined ? {} : { onInitialized }),
-            interruptPromptOnCancel: flavor.interruptPromptOnCancel ?? false,
-=======
             interruptPromptOnCancel: false,
->>>>>>> upstream/main
             clientCapabilities: {
               fs: {
                 readTextFile: flavor.clientFileSystem !== undefined,
@@ -7914,7 +7873,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (context === null) {
             if (yield* Ref.get(stoppedRunQuarantine)) {
               if ((yield* Ref.get(loadingSessionId)) === notification.sessionId) {
-                yield* recordLoadedHistory(notification, true);
+                yield* recordLoadedHistory(notification);
               }
               return;
             }
@@ -9864,19 +9823,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // A new process is only needed when this one is gone or belongs to another thread:
         // replacing it ends the agent's terminals, and with them any dev server it started.
         const startFreshSession = Effect.fnUntraced(function* (threadId: ThreadId | null) {
-<<<<<<< origin/main
           if (
             threadId !== runtimeThreadId ||
             (yield* Ref.get(runtimeRestartRequired)) ||
             (yield* runtime.accountChanged ?? Effect.succeed(false))
           ) {
-            return yield* startReplacementAcpRuntime(threadId, (candidate) =>
-              commitReplacementSession(threadId, candidate),
-            );
-=======
-          if (threadId !== runtimeThreadId || (yield* Ref.get(runtimeRestartRequired))) {
             return yield* startReplacementAcpRuntime(threadId);
->>>>>>> upstream/main
           }
           const started = yield* runtime.newSession(
             acpMcpActivation(yield* readSessionMcpContext(threadId)),
@@ -11797,11 +11749,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   : Deferred.succeed(context.promptWireSettled, undefined).pipe(Effect.asVoid);
               }),
             ),
-<<<<<<< origin/main
-            Effect.tap(() => options.testHooks?.afterPromptWireSettled?.() ?? Effect.void),
             Effect.tap((result) => promptSettlement?.onSuccess(result, superseded) ?? Effect.void),
-=======
->>>>>>> upstream/main
             Effect.flatMap((result) =>
               runRuntimeCallbackAtGeneration(
                 settle.generation,
@@ -12105,7 +12053,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           activeSelection,
           runtimeRestartRequired,
           pendingRuntimeRequests,
-          runningBackgroundTaskIds,
+          hasRunningDetachedCommand: () => {
+            for (const [toolCallId, owner] of Ref.getUnsafe(detachedUnawaitedTools)) {
+              const tool = owner.tools.get(toolCallId);
+              if (tool === undefined) continue;
+              const status = toolStatus(tool.status);
+              if (status === "pending" || status === "running") return true;
+            }
+            return false;
+          },
           openAgentRequests: () => openAgentRequests,
           agentRequests,
           steerInjections,
@@ -13103,21 +13059,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               { discard: true },
             );
             const transportHadOutstandingResponses = yield* closeNativeTransport;
-<<<<<<< origin/main
             const closedOpenSlot =
               (yield* (
                 foregroundIdleController?.handleSessionFinalizer() ?? Effect.succeed(false)
               )) === true;
             yield* runtimeTransitionPermit.withPermitsIfAvailable(1)(
               Effect.gen(function* () {
-                const teardownState = yield* Ref.get(runtimeTeardownState);
                 const restartRequired = yield* Ref.get(runtimeRestartRequired);
-                if (
-                  !closedOpenSlot &&
-                  teardownState._tag === "Idle" &&
-                  !restartRequired &&
-                  !transportHadOutstandingResponses
-                ) {
+                if (!closedOpenSlot && !restartRequired && !transportHadOutstandingResponses) {
                   // Finalizers can't be interrupted, so an agent that never
                   // answers would keep its process and this scope open.
                   yield* runtime
@@ -13125,20 +13074,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     .pipe(Effect.timeoutOption("10 seconds"), Effect.ignore);
                   if (!hadOpenTurn && runtime.gracefulShutdown !== undefined) {
                     yield* runtime.gracefulShutdown.pipe(Effect.ignore);
-=======
-            const sessionCapabilities =
-              started.initializeResult.agentCapabilities?.sessionCapabilities;
-            if (sessionCapabilities?.close != null) {
-              yield* runtimeTransitionPermit.withPermitsIfAvailable(1)(
-                Effect.gen(function* () {
-                  const restartRequired = yield* Ref.get(runtimeRestartRequired);
-                  if (!restartRequired && !transportHadOutstandingResponses) {
-                    // Finalizers can't be interrupted, so an agent that never
-                    // answers would keep its process and this scope open.
-                    yield* runtime
-                      .closeSession()
-                      .pipe(Effect.timeoutOption("10 seconds"), Effect.ignore);
->>>>>>> upstream/main
                   }
                 }
               }),
@@ -13227,7 +13162,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   });
                 }),
               }),
-<<<<<<< origin/main
           ...(runtime.gracefulShutdown === undefined ? {} : { waitForCloseBeforeReopen: true }),
           ...(runtime.accountChanged === undefined
             ? {}
@@ -13240,9 +13174,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   }
                 }),
               }),
-          hasPendingBackgroundWork: sessionHasPendingBackgroundWork,
-=======
->>>>>>> upstream/main
           ...(flavor.backgroundTasksEndWithProcess === true
             ? { backgroundTasksEndWithProcess: true as const }
             : {}),
@@ -13721,62 +13652,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                             requestRuntimeRestart: turnInput.requestRuntimeRestart === true,
                           },
                         );
-<<<<<<< origin/main
-                        if (containOrphanRuntime) {
-                          const teardownBarrier = yield* Deferred.make<
-                            void,
-                            ProviderAdapter.ProviderAdapterProtocolError
-                          >();
-                          yield* runtimeCallbackPermit.withPermit(
-                            Effect.gen(function* () {
-                              yield* awaitAdmittedNativeResponses;
-                              const stoppedGeneration = yield* Ref.get(runtimeCallbackGeneration);
-                              yield* quarantineNativeTransportAtGeneration(stoppedGeneration);
-                              yield* Ref.set(runtimeTeardownState, {
-                                _tag: "InProgress",
-                                completed: teardownBarrier,
-                              });
-                              yield* advanceRuntimeCallbackGeneration;
-                            }),
-                          );
-                          const orphanCarryover = yield* Ref.getAndSet(carryoverSubagents, null);
-                          yield* quarantineStoppedRun();
-                          yield* cancelPendingRuntimeRequests();
-                          yield* terminalizeCarryoverSubagents(orphanCarryover);
-                          if (runtime.terminateProcessGroup === undefined) {
-                            const error = new ProviderAdapter.ProviderAdapterProtocolError({
-                              driver,
-                              detail:
-                                "ACP runtime does not expose its required process-group teardown; the session is poisoned",
-                            });
-                            yield* Ref.set(runtimeTeardownState, { _tag: "Failed", error });
-                            yield* Deferred.fail(teardownBarrier, error).pipe(Effect.ignore);
-                            return yield* error;
-                          }
-                          const teardownExit = yield* runtime.terminateProcessGroup.pipe(
-                            Effect.exit,
-                          );
-                          if (Exit.isFailure(teardownExit)) {
-                            const error = new ProviderAdapter.ProviderAdapterProtocolError({
-                              driver,
-                              detail:
-                                "ACP orphan runtime process-group teardown failed; the session is poisoned",
-                              payload: Cause.squash(teardownExit.cause),
-                            });
-                            yield* Ref.set(runtimeTeardownState, { _tag: "Failed", error });
-                            yield* Deferred.fail(teardownBarrier, error).pipe(Effect.ignore);
-                            return yield* error;
-                          }
-                          yield* requireRuntimeRestart;
-                          yield* Ref.set(runtimeTeardownState, { _tag: "Idle" });
-                          yield* Deferred.succeed(teardownBarrier, undefined).pipe(Effect.ignore);
-                        } else if (clearSettledBackgroundWork) {
+                        if (clearSettledBackgroundWork) {
                           if (context === null && turnInput.requestRuntimeRestart === true) {
                             idlePinTracker.dismissTracked();
                           }
-=======
-                        if (clearSettledBackgroundWork) {
->>>>>>> upstream/main
                           // Work that outlived its turn runs in the agent process, so Stop retires it.
                           yield* runtimeCallbackPermit.withPermit(
                             Effect.gen(function* () {
@@ -14053,14 +13932,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       detail: `Cannot roll back ACP provider thread ${rollbackInput.providerThread.id} while turn ${currentTurn.providerTurnId} is active`,
                     });
                   }
-<<<<<<< origin/main
                   yield* awaitRuntimeTeardown();
                   const rollbackSessionId =
                     rollbackInput.providerThread.nativeThreadRef?.nativeId ??
                     (yield* Ref.get(activeSessionId));
                   yield* foregroundIdleController?.handleRollback(rollbackSessionId) ?? Effect.void;
-=======
->>>>>>> upstream/main
                   itemIdentityVersion = 2;
                   prepareTerminalEnvironment(
                     yield* readSessionTerminalEnvironment(rollbackInput.providerThread.appThreadId),

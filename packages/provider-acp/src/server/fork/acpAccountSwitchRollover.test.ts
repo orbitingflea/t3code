@@ -482,7 +482,6 @@ describe("acpAccountSwitchRollover", () => {
         const activeSelection = yield* Ref.make<ModelSelection | null>(null);
         const runtimeRestartRequired = yield* Ref.make(false);
         const pendingRuntimeRequests = yield* Ref.make(new Map<string, unknown>());
-        const runningBackgroundTaskIds = yield* Ref.make<ReadonlySet<string>>(new Set());
 
         let openAgentRequests = new Set<string>();
         let changed = false;
@@ -520,7 +519,6 @@ describe("acpAccountSwitchRollover", () => {
           },
           tools: new Map<string, unknown>(),
           subagents: new Map(),
-          backgroundCommands: new Map<string, unknown>(),
           runtime,
           finalized: false,
           interrupted: false,
@@ -548,7 +546,7 @@ describe("acpAccountSwitchRollover", () => {
           activeSelection,
           runtimeRestartRequired,
           pendingRuntimeRequests,
-          runningBackgroundTaskIds,
+          hasRunningDetachedCommand: () => false,
           openAgentRequests: () => openAgentRequests,
           agentRequests: new Set(),
           steerInjections: new Map(),

@@ -1304,13 +1304,9 @@ const threadSendCommand = Command.make("send", {
         Effect.fn("cli.thread.send")(function* (tools) {
           // Work already running when this is sent is not this message's to wait for.
           const followWakes = flags.wait ? yield* threadIsIdle(tools, threadId) : false;
-<<<<<<< origin/main
           const requestId = flags.idleOnly
             ? null
-            : yield* answerPendingQuestion(tools, threadId, message);
-=======
-          const requestId = yield* answerPendingQuestion(tools, threadId, message, flags.fresh);
->>>>>>> upstream/main
+            : yield* answerPendingQuestion(tools, threadId, message, flags.fresh);
           if (requestId !== null) {
             if (flags.wait) {
               const { thread } = yield* tools.call(
@@ -1329,17 +1325,14 @@ const threadSendCommand = Command.make("send", {
           }
           const sent = yield* tools.call(
             "t3_thread_send",
-<<<<<<< origin/main
-            { threadId, message, mode: "queue", ...output, ...threadSendForkArgs(flags) },
-=======
             {
               threadId,
               message,
               mode: "queue",
               ...(flags.fresh ? { freshContext: true } : {}),
               ...output,
+              ...threadSendForkArgs(flags),
             },
->>>>>>> upstream/main
             OrchestratorMcpThreadSendResult,
           );
           if (flags.wait && "runId" in sent) {

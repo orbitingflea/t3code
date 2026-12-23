@@ -7,6 +7,10 @@ import * as Layer from "effect/Layer";
 import packageJson from "../package.json" with { type: "json" };
 import { pointServicePathAtRuntime, resolveLauncherPath } from "./cloud/pinnedRuntime.ts";
 import * as ServerConfig from "./config.ts";
+import {
+  captureAndStripFyiForwardCommand,
+  FyiForwardCommand,
+} from "./fork/threadSend/fyiForwardCommand.ts";
 import { fixPath } from "./os-jank.ts";
 import * as ProcessLauncher from "./process/ProcessLauncher.ts";
 import * as SpawnWorker from "./process/SpawnWorker.ts";
@@ -45,9 +49,13 @@ const layerServer = Layer.unwrap(
   }),
 ).pipe(Layer.provide(ProcessRunner.layer));
 
-export const runServer = Layer.launch(
-  layerServer.pipe(
-    // For the application's layers whose spawner requirement is not met by one of them.
-    Layer.provide(ProcessLauncher.layerServer.pipe(Layer.provide(SpawnWorker.layerServer))),
-  ),
-);
+export const runServer = Effect.gen(function* () {
+  const fyiForwardCommand = yield* captureAndStripFyiForwardCommand;
+  return yield* Layer.launch(
+    layerServer.pipe(
+      // For the application's layers whose spawner requirement is not met by one of them.
+      Layer.provide(ProcessLauncher.layerServer.pipe(Layer.provide(SpawnWorker.layerServer))),
+      Layer.provide(Layer.succeed(FyiForwardCommand, fyiForwardCommand)),
+    ),
+  );
+});

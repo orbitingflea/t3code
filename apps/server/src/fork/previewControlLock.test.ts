@@ -141,6 +141,7 @@ const layer = ServerBrowser.layer.pipe(
         attached: Stream.never,
         isAttached: () => Effect.succeed(false),
         isShown: () => false,
+        isRecording: () => false,
         loadFailure: () => undefined,
         endpoint: () => Effect.die("no desktop"),
         pointer: () => Effect.void,

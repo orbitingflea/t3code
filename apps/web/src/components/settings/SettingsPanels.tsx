@@ -1343,13 +1343,11 @@ export function GeneralSettingsPanel() {
         />
       </SettingsSection>
 
-<<<<<<< origin/main
       <RemoteOpenSshSetting />
-=======
+
       <SettingsSection id="privacy" title={gt`Privacy & telemetry`}>
         <TelemetrySettings />
       </SettingsSection>
->>>>>>> upstream/main
     </SettingsPageContainer>
   );
 }

@@ -4005,114 +4005,7 @@
   "95f022c48452dc26": "Erreur de suppression IndexedDB inconnue",
   "209af684ae725118": "Erreur de curseur IndexedDB inconnue",
   "3d972ff4e82a7a4a": "Le stockage sécurisé de l’app desktop n’est pas disponible dans ce contexte système.",
-<<<<<<< origin/main
   "6127c5f251cf2f79": "Enregistrement annulé",
-  "fc37d0dc21caa8aa": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " fil clos"],
-        "other": [["count"], " fils clos"]
-      }
-    ]
-  ],
-  "7863022caf672849": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " fil reporté"],
-        "other": [["count"], " fils reportés"]
-      }
-    ]
-  ],
-  "f7fe3cc2801edda5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " fil désépinglé"],
-        "other": [["count"], " fils désépinglés"]
-      }
-    ]
-  ],
-  "156da62b7ea68cf4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " fil archivé"],
-        "other": [["count"], " fils archivés"]
-      }
-    ]
-  ],
-  "2fa98c37d088d412": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " brouillon abandonné"],
-        "other": [["count"], " brouillons abandonnés"]
-      }
-    ]
-  ],
-  "0571a101175a0207": [
-    "Clôture annulée pour ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " fil"],
-        "other": [["count"], " fils"]
-      }
-    ]
-  ],
-  "d71cced3cd224ea9": [
-    "Report annulé pour ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " fil"],
-        "other": [["count"], " fils"]
-      }
-    ]
-  ],
-  "ead08e66b5cca9e2": [
-    "Désépinglage annulé pour ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " fil"],
-        "other": [["count"], " fils"]
-      }
-    ]
-  ],
-  "7ab488b03598cc62": [
-    "Archivage annulé pour ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " fil"],
-        "other": [["count"], " fils"]
-      }
-    ]
-  ],
-  "6c79cbc8df64475c": [
-    "Abandon annulé pour ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " brouillon"],
-        "other": [["count"], " brouillons"]
-      }
-    ]
-  ],
-=======
   "fc37d0dc21caa8aa": [["count", "plural", { "one": [["count"], " fil clos"], "other": [["count"], " fils clos"] }]],
   "7863022caf672849": [["count", "plural", { "one": [["count"], " fil reporté"], "other": [["count"], " fils reportés"] }]],
   "f7fe3cc2801edda5": [["count", "plural", { "one": [["count"], " fil désépinglé"], "other": [["count"], " fils désépinglés"] }]],
@@ -4123,7 +4016,6 @@
   "ead08e66b5cca9e2": ["Désépinglage annulé pour ", ["count", "plural", { "one": [["count"], " fil"], "other": [["count"], " fils"] }]],
   "7ab488b03598cc62": ["Archivage annulé pour ", ["count", "plural", { "one": [["count"], " fil"], "other": [["count"], " fils"] }]],
   "6c79cbc8df64475c": ["Abandon annulé pour ", ["count", "plural", { "one": [["count"], " brouillon"], "other": [["count"], " brouillons"] }]],
->>>>>>> upstream/main
   "5c08b15651d839e7": [["shortcut"], " pour annuler"],
   "c9d86f68f5e2e61f": "Annuler",
   "5516c7d05e9e9565": [["summary"], ", ", ["label"]],

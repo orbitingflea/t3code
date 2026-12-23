@@ -80,11 +80,8 @@ export interface SettingsSearchItem {
   readonly managedTunnelOnly?: boolean;
   readonly peerLinksOnly?: boolean;
   readonly fastWorktreeCheckoutOnly?: boolean;
-<<<<<<< origin/main
   readonly reflinkWorktreesOnly?: boolean;
-=======
   readonly deleteOldToolCallsOnly?: boolean;
->>>>>>> upstream/main
   readonly agentFeedbackOnly?: boolean;
   readonly textGeneratorsOnly?: boolean;
   readonly boardHostOnly?: boolean;
@@ -103,11 +100,8 @@ export interface SettingsSearchAvailability {
   readonly managedTunnelActive?: boolean;
   readonly hasPeerLinkHost?: boolean;
   readonly hasFastWorktreeCheckoutEnvironment?: boolean;
-<<<<<<< origin/main
   readonly hasReflinkWorktreesEnvironment?: boolean;
-=======
   readonly hasDeleteOldToolCallsEnvironment?: boolean;
->>>>>>> upstream/main
   readonly hasAgentFeedbackEnvironment?: boolean;
   /** An environment without a provider allow-list, which hides text generators. */
   readonly hasTextGeneratorsEnvironment?: boolean;
@@ -2002,11 +1996,8 @@ export function filterAvailableSettingsSearchItems(
       (!item.peerLinksOnly || availability.hasPeerLinkHost === true) &&
       (!item.fastWorktreeCheckoutOnly ||
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
-<<<<<<< origin/main
       (!item.reflinkWorktreesOnly || availability.hasReflinkWorktreesEnvironment === true) &&
-=======
       (!item.deleteOldToolCallsOnly || availability.hasDeleteOldToolCallsEnvironment === true) &&
->>>>>>> upstream/main
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true) &&

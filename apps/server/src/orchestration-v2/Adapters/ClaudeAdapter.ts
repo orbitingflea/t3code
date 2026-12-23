@@ -112,8 +112,7 @@ import {
   MCP_APP_OUTPUT_KEY,
   mcpAppToolResourceUri,
 } from "@t3tools/shared/mcpApp";
-<<<<<<< origin/main
-import { AgentScope } from "@t3tools/shared/AgentScope";
+import { AgentScope, createScopeStopper } from "@t3tools/shared/AgentScope";
 import {
   LaunchHookSessionContext,
   applyLaunchHookClaudeEnvironment,
@@ -121,9 +120,6 @@ import {
   claudeHostEnvironment,
 } from "../../fork/launchHook/launchHook.ts";
 import { CLAUDE_READ_ONLY_TREE_CHAT_MCP_TOOLS } from "../../fork/treeChat/TreeChatMcpAccess.ts";
-=======
-import { AgentScope, createScopeStopper } from "@t3tools/shared/AgentScope";
->>>>>>> upstream/main
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
@@ -182,10 +178,7 @@ import {
   type ThreadId,
   resolveIdleCompaction,
   isDelegatedAppThread,
-<<<<<<< origin/main
   isSilentTriggerMessageId,
-=======
->>>>>>> upstream/main
 } from "@t3tools/contracts";
 
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";

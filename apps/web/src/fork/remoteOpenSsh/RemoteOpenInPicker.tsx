@@ -1,5 +1,5 @@
 import type { EditorId, EnvironmentId } from "@t3tools/contracts";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { use, useRef, useState } from "react";
 import { ChevronDownIcon, SquareArrowOutUpRightIcon } from "lucide-react";
 
@@ -21,9 +21,6 @@ import {
   MenuItemLabel,
   MenuPopup,
   MenuShortcut,
-  MenuSub,
-  MenuSubPopup,
-  MenuSubTrigger,
   MenuTrigger,
 } from "~/components/ui/menu";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
@@ -68,7 +65,6 @@ interface RemoteOpenInPickerProps {
   readonly openFavoriteEditorShortcutLabel: string | null;
   readonly openInCwd: string | null;
   readonly openInCwdIsFile?: boolean;
-  readonly presentation?: "toolbar" | "menu";
   readonly compact?: boolean;
   readonly enableShortcut?: boolean;
   readonly displayMode?: "toolbar" | "panel";
@@ -80,7 +76,6 @@ export function RemoteOpenInPicker({
   openFavoriteEditorShortcutLabel,
   openInCwd,
   openInCwdIsFile = false,
-  presentation = "toolbar",
   compact = false,
   enableShortcut = true,
   displayMode = "toolbar",
@@ -111,7 +106,7 @@ export function RemoteOpenInPicker({
     return (
       <>
         <RemoteOpenSshTouchControl
-          presentation={presentation}
+          presentation="toolbar"
           isPanel={isPanel}
           compact={compact}
           disabled={!openInCwd}
@@ -153,19 +148,19 @@ export function RemoteOpenInPicker({
   const editorItems = (
     <>
       {unavailableReason !== null ? (
-        <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
+        <MenuItem density="default" disabled>
           {unavailableReason}
         </MenuItem>
       ) : (
         <>
           {options.length === 0 && !remoteSsh.webVscodeAvailable && (
-            <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
+            <MenuItem density="default" disabled>
               <T>No installed editors found</T>
             </MenuItem>
           )}
           {options.map(({ label, Icon, value, kind }) => (
             <MenuItem
-              density={presentation === "menu" ? "touch" : "default"}
+              density="default"
               disabled={!openInCwd || !canOpenEditor}
               key={value}
               onClick={() => {
@@ -182,14 +177,14 @@ export function RemoteOpenInPicker({
             </MenuItem>
           ))}
           <RemoteOpenSshWebMenuItem
-            density={presentation === "menu" ? "touch" : "default"}
+            density="default"
             disabled={!openInCwd}
             selected={remoteSsh.webEditorSelected}
             visible={remoteSsh.webVscodeAvailable}
             onSelect={() => remoteSsh.openWebEditor(true)}
           />
           {remote.mode === "remote-links" && !remoteHintSeen && !remoteSsh.identitiesSupported && (
-            <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
+            <MenuItem density="default" disabled>
               {environmentLabel !== null
                 ? gt`Opens over SSH. Needs your key on ${{ environment: environmentLabel }}`
                 : gt`Opens over SSH. Needs your key on this machine`}
@@ -200,49 +195,11 @@ export function RemoteOpenInPicker({
       <RemoteOpenSshMenuItem
         remote={remote}
         hasEditors={remoteCapableEditors.length > 0}
-        density={presentation === "menu" ? "touch" : "default"}
+        density="default"
         onManageKeys={remoteSsh.openManageKeys}
       />
     </>
   );
-
-  if (presentation === "menu") {
-    return (
-      <>
-        {primaryOption && (
-          <MenuItem
-            density="touch"
-            disabled={remoteSsh.webEditorSelected ? !openInCwd : !openInCwd || !canOpenEditor}
-            onClick={() => remoteSsh.handleRemotePrimaryClick()}
-          >
-            <primaryOption.Icon className={cn("size-4", getOpenInIconClass(primaryOption.kind))} />
-            <MenuItemLabel>
-              {remoteSsh.webEditorSelected ? (
-                remoteSsh.openInWebLabel
-              ) : (
-                <T>
-                  Open in <Var>{primaryOption.label}</Var>
-                </T>
-              )}
-            </MenuItemLabel>
-            {openFavoriteEditorShortcutLabel && (
-              <MenuShortcut>{openFavoriteEditorShortcutLabel}</MenuShortcut>
-            )}
-          </MenuItem>
-        )}
-        <MenuSub>
-          <MenuSubTrigger density="touch">
-            <SquareArrowOutUpRightIcon className="size-4" />
-            <MenuItemLabel>
-              <T>Open in…</T>
-            </MenuItemLabel>
-          </MenuSubTrigger>
-          <MenuSubPopup>{editorItems}</MenuSubPopup>
-        </MenuSub>
-        {remoteSsh.dialogNode}
-      </>
-    );
-  }
 
   const primaryControlLabel = compact ? gt`Open file in preferred editor` : primaryLabel;
   const primaryControl = (
