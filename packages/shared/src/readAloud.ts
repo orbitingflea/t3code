@@ -227,6 +227,8 @@ export interface ReadAloudWords {
   readonly windowsDrivePaths?: boolean | undefined;
   /** Origins whose thread routes the reply shows as the thread's title; see `parseThreadLinkHref`. */
   readonly appOrigins?: ReadonlyArray<string> | undefined;
+  /** Skip markdown tables completely (used by spoken voice calls). */
+  readonly skipTables?: boolean | undefined;
 }
 
 const EMOJI =
@@ -644,13 +646,14 @@ function speechOf(
     } else if (!visible) {
       if ("children" in node) for (const child of node.children) block(child, false);
     } else if (node.type === "paragraph" || node.type === "heading") speak(inline(node), node);
-    else if (node.type === "table")
-      for (const row of node.children) {
-        const cells = row.children.slice(0, node.align?.length || undefined);
-        const runs = cells.map((cell) => trim(inline(cell))).filter((cell) => cell.text);
-        speak(concat(runs.flatMap((cell, index) => (index ? [added(", "), cell] : [cell]))), row);
-      }
-    else if (node.type === "math" || (speakMath && node.type === "code" && node.lang === "math"))
+    else if (node.type === "table") {
+      if (!words.skipTables)
+        for (const row of node.children) {
+          const cells = row.children.slice(0, node.align?.length || undefined);
+          const runs = cells.map((cell) => trim(inline(cell))).filter((cell) => cell.text);
+          speak(concat(runs.flatMap((cell, index) => (index ? [added(", "), cell] : [cell]))), row);
+        }
+    } else if (node.type === "math" || (speakMath && node.type === "code" && node.lang === "math"))
       speak(spread(formula(node.value, node), node), node);
     else if (node.type === "code") {
       // A diagram's source says nothing a listener can follow.
