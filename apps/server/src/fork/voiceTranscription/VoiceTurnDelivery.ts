@@ -4,7 +4,6 @@ import type {
   ModelSelection,
   OrchestrationMessageContext,
   OrchestrationV2ConversationMessage,
-  OrchestrationV2TurnItem,
   RunId,
   ThreadId,
   VoiceMessageTranscripts,
@@ -32,22 +31,12 @@ import type * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 const MIN_VOICE_TRANSCRIPTION_WAIT_MS = 10 * 60_000;
 const PER_RECORDING_VOICE_TRANSCRIPTION_WAIT_MS = 3 * 60_000;
 
-export type UserMessageTurnItem = Extract<
-  OrchestrationV2TurnItem,
-  { readonly type: "user_message" }
->;
-
 export type VoiceTurnMessageResolution =
   | {
       readonly _tag: "ready";
       readonly message: OrchestrationV2ConversationMessage;
       readonly nativeAudio: boolean;
     }
-  | { readonly _tag: "failed"; readonly error: string }
-  | { readonly _tag: "cancelled" };
-
-export type VoiceCarriedItemResolution =
-  | { readonly _tag: "ready"; readonly item: UserMessageTurnItem }
   | { readonly _tag: "failed"; readonly error: string }
   | { readonly _tag: "cancelled" };
 
@@ -268,14 +257,9 @@ export const waitForPendingVoiceTranscriptsBeforeLease = Effect.fn(
   readonly eventSink: EventSink.EventSinkV2["Service"];
   readonly projectionStore: ProjectionStore.ProjectionStoreV2["Service"];
 }): Effect.fn.Return<void> {
-  const { runs, turnItems } = yield* input.projectionStore
-    .getThreadRecords(input.threadId, ["runs", "turnItems"], {
-      runIds: [input.runId],
-      turnItemTypes: ["user_message"],
-      turnItemStatuses: ["pending"],
-      turnItemRunIds: [input.runId],
-    })
-    .pipe(Effect.orElseSucceed(() => ({ runs: [], turnItems: [] })));
+  const { runs } = yield* input.projectionStore
+    .getThreadRecords(input.threadId, ["runs"], { runIds: [input.runId] })
+    .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
   const run = runs[0];
   if (run === undefined || run.status !== "starting") return;
   const nativeAudio = yield* resolveTargetModelSupportsNativeAudio({
@@ -291,11 +275,6 @@ export const waitForPendingVoiceTranscriptsBeforeLease = Effect.fn(
       .pipe(Effect.orElseSucceed(() => ({ runs: [], attempts: [], providerTurns: [] })));
     const source = unsentManualContinuationSource(run, continuation);
     if (source !== undefined) messageIds.add(source.userMessageId);
-  }
-  for (const item of turnItems) {
-    if (item.type === "user_message" && needsVoiceTranscripts(item)) {
-      messageIds.add(item.messageId);
-    }
   }
   const { messages } = yield* input.projectionStore
     .getThreadRecords(input.threadId, ["messages"], { messageIds: [...messageIds] })
@@ -314,15 +293,6 @@ export const waitForPendingVoiceTranscriptsBeforeLease = Effect.fn(
     const outcome = yield* awaitVoiceTranscripts({ ...input, isActive }, message.id, message);
     if (outcome._tag === "cancelled") return;
   }
-});
-
-export const prepareCarriedVoiceItemForNonAudioModel = Effect.fn(
-  "VoiceTurnDelivery.prepareCarriedVoiceItemForNonAudioModel",
-)(function* (
-  input: VoiceTranscriptWait & { readonly item: UserMessageTurnItem },
-): Effect.fn.Return<VoiceCarriedItemResolution> {
-  const resolved = yield* transcribeVoiceMessage(input, input.item.messageId, input.item);
-  return resolved._tag === "ready" ? { _tag: "ready", item: resolved.message } : resolved;
 });
 
 /**

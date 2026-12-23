@@ -40,7 +40,9 @@ See [images and videos](#images-and-videos-in-messages) for previewing and savin
 Choose your default follow-up behavior in **Settings → Chat → Follow-up behavior** (per client):
 
 - **Queue**: Holds the message on the server for the next turn.
-- **Steer**: Injects the message into the running turn (when supported by the agent).
+- **Steer**: Injects the message into the running turn (when supported by the agent). If the turn cannot take it yet, for example while the agent compacts its context, the message waits and goes in by itself, before any queued message.
+
+Messages always reach the agent in the order you sent them, with steered messages ahead of queued ones.
 
 Shortcuts while a turn is running:
 
@@ -157,7 +159,7 @@ Dictate into the composer with the microphone button or `mod+shift+d` (web and d
 
 Queued messages appear at the end of the thread (web/desktop) or above the composer (mobile). From a queued message you can:
 
-- **Send now**: Injects it immediately into a running turn (or moves a slash command to the front of the queue).
+- **Send now**: Injects it into the running turn, behind steered messages that are still waiting (or moves a slash command to the front of the queue). A spoken message sent in parts goes in whole.
 - **Edit**: Opens the message and its attachments in the composer without losing your existing draft.
 - **Remove**: Cancels the queued message.
 

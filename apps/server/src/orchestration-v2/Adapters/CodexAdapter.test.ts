@@ -4,7 +4,6 @@ import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
 import { ServerConfig } from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
-import { recordCodexSteers } from "./CodexSteerReceipts.ts";
 import {
   makeProviderTextDeltaCoalescer,
   type ProviderTextDeltaUpdate,
@@ -117,39 +116,6 @@ describe("CodexAdapter context usage", () => {
       reasoningOutputTokens: 1_000,
       updatedAt: "2026-08-29T00:00:00.000Z",
     });
-  });
-});
-
-describe("CodexAdapter restart steer receipts", () => {
-  it("only the replacement prompt's own receipt consumes its pending steers, once", () => {
-    const messageId = MessageId.make("replacement");
-    const carriedSteerMessageIds = [MessageId.make("one"), MessageId.make("two")];
-    const turn = {
-      subagent: null,
-      input: {
-        threadId: ThreadId.make("thread"),
-        runId: RunId.make("run"),
-        message: {
-          messageId,
-          carriedSteerMessageIds,
-          text: "one\n\ntwo\n\nreplace",
-          attachments: [],
-          createdBy: "user",
-          creationSource: "web",
-        },
-      },
-    } as const;
-    assert.deepEqual(recordCodexSteers({ ...turn, subagent: {} }, messageId), []);
-    assert.deepEqual(recordCodexSteers(turn, "another-message"), []);
-    assert.deepEqual(recordCodexSteers(turn, null), []);
-    assert.deepEqual(
-      recordCodexSteers(turn, messageId).map((event) => [event.messageId, event.status]),
-      [
-        ["one", "completed"],
-        ["two", "completed"],
-      ],
-    );
-    assert.deepEqual(recordCodexSteers(turn, messageId), []);
   });
 });
 
@@ -1547,14 +1513,6 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     { codex: "records it", recorded: true, rejected: false, end: "completed" as const },
     { codex: "drops it on Stop", recorded: false, rejected: false, end: "interrupted" as const },
     { codex: "rejects it", recorded: false, rejected: true, end: "completed" as const },
-    // The orchestrator requeues this one, so it must see it as unread.
-    {
-      codex: "rejects a requeued notice",
-      recorded: false,
-      rejected: true,
-      requeuedIfUnread: true,
-      end: "completed" as const,
-    },
   ])("a steer stays pending until Codex records it: Codex $codex", (scenario) =>
     Effect.gen(function* () {
       const steerMessageId = MessageId.make("message-steer-delivery");
@@ -1612,7 +1570,6 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       const steered = yield* turn
         .steer("Use the smaller change.", {
           messageId: steerMessageId,
-          ...("requeuedIfUnread" in scenario ? { requeuedIfUnread: true } : {}),
         })
         .pipe(Effect.exit);
       assert.equal(Exit.isFailure(steered), scenario.rejected);
@@ -1633,7 +1590,8 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
             ? [
                 {
                   messageId: steerMessageId,
-                  status: "requeuedIfUnread" in scenario ? "cancelled" : "completed",
+                  // The orchestrator requeues a rejected one, so it must see it as unread.
+                  status: scenario.rejected ? "cancelled" : "completed",
                   runId: turn.runId,
                 },
               ]

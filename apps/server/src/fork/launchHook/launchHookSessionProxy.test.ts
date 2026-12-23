@@ -4204,10 +4204,6 @@ rl.on("close", () => process.exit(0));
               resume: true,
               restartContinuationOfRunId: RunId.make("run-prior"),
               inlineContextLength: 12,
-              message: {
-                ...baseInput.message,
-                carriedSteerMessageIds: [MessageId.make("steer-carried-1")],
-              },
             });
             yield* collectUntilMatch(observed, (list) =>
               list.some((e) => e.type === "provider_turn.updated" && e.providerTurn.id === turn1Id),
@@ -4234,7 +4230,6 @@ rl.on("close", () => process.exit(0));
             assert.isUndefined(seg2Input.resume);
             assert.isUndefined(seg2Input.restartContinuationOfRunId);
             assert.isUndefined(seg2Input.inlineContextLength);
-            assert.isUndefined(seg2Input.message.carriedSteerMessageIds);
             assert.deepStrictEqual(seg2Input.message.attachments, []);
             assert.match(seg2Input.message.text, /system maintenance/i);
             assert.match(seg2Input.message.text, /ignore/i);

@@ -1,5 +1,4 @@
 import {
-  type MessageId,
   type NodeId,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderThread,
@@ -73,7 +72,6 @@ export interface StubTurn {
   >;
   /** The turn this one replaced on the thread, so a story can replay its late events. */
   readonly previous: StubTurn | undefined;
-  readonly carriedSteerMessageIds: ReadonlyArray<MessageId>;
 }
 
 const capabilitiesOf = (config: StoryProviderConfig): OrchestrationV2ProviderCapabilities => ({
@@ -169,8 +167,6 @@ export const make = (input: {
           runOrdinal: turn.runOrdinal,
           startedAt,
           session: events,
-          carriedSteerMessageIds:
-            "message" in turn ? (turn.message.carriedSteerMessageIds ?? []) : [],
           previous: replaced === undefined ? undefined : { ...replaced, previous: undefined },
         });
       };
@@ -187,7 +183,6 @@ export const make = (input: {
           capabilities,
         }),
         prefersMessageReferences: input.config.prefersMessageReferences === true,
-        supportsRestartSteerReceipts: () => driver === "codex",
         reportsSteerAcceptance: input.config.reportsSteerAcceptance === true,
         ...(input.config.backgroundTasksEndWithProcess === true
           ? { backgroundTasksEndWithProcess: true as const }
@@ -280,7 +275,6 @@ export const make = (input: {
               providerTurnId: steer.providerTurnId,
               messageId: steer.message.messageId,
               text: steer.message.text,
-              requeuedIfUnread: steer.requeuedIfUnread === true,
               raw: steer,
             })
             .pipe(Effect.asVoid),
