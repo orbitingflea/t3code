@@ -8,6 +8,7 @@ import {
 import type {
   EnvironmentId,
   LiveVoiceChunkRole,
+  LiveVoiceReplyMode,
   MessageId,
   ModelSelection,
   ProviderInteractionMode,
@@ -31,7 +32,6 @@ import type {
   SpokenCallPlaybackSnapshot,
   SpokenCallPlaybackStatus,
 } from "./spokenCallPlayback";
-import type { LiveVoiceReplyMode } from "./spokenCallPromptCompat";
 import type { SpokenCallThreadObserver } from "./spokenCallThreadObserver";
 
 const VOICE_LEVEL_HISTORY = 512;

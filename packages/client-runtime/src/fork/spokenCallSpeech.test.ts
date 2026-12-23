@@ -1,12 +1,14 @@
 import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId } from "@t3tools/contracts";
+import {
+  isSilentSpokenCallReply,
+  SPOKEN_CALL_SILENT_REPLY,
+} from "@t3tools/shared/fork/liveVoicePrompt";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   isPotentialSilentSpokenCallPrefix,
-  isSilentSpokenCallReply,
   resolveSpokenCallSpeechSettings,
   sanitizeSpokenCallText,
-  SPOKEN_CALL_SILENT_REPLY,
   SpokenCallSentenceExtractor,
 } from "./spokenCallSpeech.ts";
 

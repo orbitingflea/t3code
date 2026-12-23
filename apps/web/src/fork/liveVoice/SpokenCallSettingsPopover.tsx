@@ -1,0 +1,281 @@
+import { resolveSpokenCallSpeechSettings } from "@t3tools/client-runtime/fork/spoken-call-speech";
+import { getSpeechSynthesisModels } from "@t3tools/client-runtime/voice-input";
+import {
+  EMPTY_SPEECH_SYNTHESIS_CATALOG,
+  READ_ALOUD_LABELS,
+  READ_ALOUD_SPEEDS,
+  type EnvironmentId,
+  type ReadAloudSettings,
+  type SpeechSynthesisCatalog,
+} from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import { SlidersHorizontalIcon } from "lucide-react";
+import { useEffect, useState } from "react";
+
+import { Button } from "../../components/ui/button";
+import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "../../components/ui/select";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
+import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
+import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
+import { usePreparedConnection } from "../../state/session";
+import type { LiveVoiceSessionController } from "./liveVoiceSession";
+
+type ActiveSpeechProvider = Exclude<ReadAloudSettings["provider"], "off">;
+
+const PREFERRED_PROVIDER_ORDER: ReadonlyArray<ActiveSpeechProvider> = [
+  "openai-realtime",
+  "google-chirp",
+  "local",
+  "system",
+];
+
+const SPOKEN_CALL_PROVIDERS: ReadonlyArray<ActiveSpeechProvider> = [
+  ...PREFERRED_PROVIDER_ORDER,
+  ...(Object.keys(READ_ALOUD_LABELS) as ReadonlyArray<ReadAloudSettings["provider"]>).filter(
+    (provider): provider is ActiveSpeechProvider =>
+      provider !== "off" && !PREFERRED_PROVIDER_ORDER.includes(provider),
+  ),
+];
+
+const DEFAULT_VOICE_VALUE = "__default__";
+
+export function SpokenCallSettingsPopover(props: {
+  readonly environmentId: EnvironmentId;
+  readonly controller: LiveVoiceSessionController;
+  readonly triggerSize: "icon-xs" | "icon-sm-pill";
+  readonly side: "top" | "bottom";
+}) {
+  const [open, setOpen] = useState(false);
+  const readAloud = useClientSettings((value) => value.readAloud);
+  const effective = resolveSpokenCallSpeechSettings({
+    settings: readAloud,
+    boundEnvironmentId: props.environmentId,
+  });
+
+  const activeProvider: ActiveSpeechProvider =
+    effective.provider === "off" ? "system" : effective.provider;
+  const targetEnvironmentId =
+    activeProvider === "system" ? null : (effective.environmentId ?? props.environmentId);
+  const preparedOption = usePreparedConnection(targetEnvironmentId);
+  const prepared = Option.getOrNull(preparedOption);
+
+  const [catalogState, setCatalogState] = useState<{
+    readonly key: string;
+    readonly catalog: SpeechSynthesisCatalog;
+  }>({
+    key: "",
+    catalog: EMPTY_SPEECH_SYNTHESIS_CATALOG,
+  });
+  const [systemVoices, setSystemVoices] = useState<ReadonlyArray<SpeechSynthesisVoice>>([]);
+
+  const catalogKey =
+    open && activeProvider !== "system" && targetEnvironmentId
+      ? `${targetEnvironmentId}:${activeProvider}`
+      : "";
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads speech models/voices for the selected provider while the popover is open
+  useEffect(() => {
+    if (!catalogKey || !prepared || activeProvider === "system") return;
+    const abort = new AbortController();
+    void runEnvironmentSpeech(getSpeechSynthesisModels(prepared, activeProvider), {
+      signal: abort.signal,
+    }).then(
+      (catalog) => {
+        if (!abort.signal.aborted) {
+          setCatalogState({ key: catalogKey, catalog });
+        }
+      },
+      () => {
+        if (!abort.signal.aborted) {
+          setCatalogState({ key: catalogKey, catalog: EMPTY_SPEECH_SYNTHESIS_CATALOG });
+        }
+      },
+    );
+    return () => abort.abort();
+  }, [activeProvider, catalogKey, prepared]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to browser speechSynthesis voice list while system voice settings are open
+  useEffect(() => {
+    if (!open || activeProvider !== "system" || typeof speechSynthesis === "undefined") return;
+    const syncVoices = () => setSystemVoices(speechSynthesis.getVoices());
+    syncVoices();
+    speechSynthesis.addEventListener("voiceschanged", syncVoices);
+    return () => speechSynthesis.removeEventListener("voiceschanged", syncVoices);
+  }, [activeProvider, open]);
+
+  const catalog =
+    catalogState.key === catalogKey ? catalogState.catalog : EMPTY_SPEECH_SYNTHESIS_CATALOG;
+  const activeModel = effective.model || catalog.defaultModel;
+  const modelEntry = catalog.models.find((entry) => entry.id === activeModel);
+  const voices =
+    activeProvider === "system"
+      ? systemVoices.map((voice) => ({ id: voice.voiceURI, name: voice.name }))
+      : (modelEntry?.voices ?? []).map((voice) => ({
+          id: voice,
+          name: modelEntry?.voiceNames?.[voice] ?? voice,
+        }));
+
+  const applyReadAloud = (patch: Partial<ReadAloudSettings>) => {
+    const next: ReadAloudSettings = {
+      ...effective,
+      ...patch,
+    };
+    void updateClientSettings({ readAloud: next }).finally(() => {
+      props.controller.notifySpeechSettingsChanged();
+    });
+    props.controller.notifySpeechSettingsChanged();
+  };
+
+  const applySpeed = (speed: number) => {
+    void updateClientSettings({
+      readAloud: {
+        ...readAloud,
+        speed,
+      },
+    }).finally(() => {
+      props.controller.notifySpeechSettingsChanged();
+    });
+    props.controller.notifySpeechSettingsChanged();
+  };
+
+  const selectedVoiceValue = effective.voice.length > 0 ? effective.voice : DEFAULT_VOICE_VALUE;
+  const selectedVoiceLabel =
+    effective.voice.length > 0
+      ? (voices.find((entry) => entry.id === effective.voice)?.name ?? effective.voice)
+      : "Default";
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <SharedTooltipTrigger
+        render={
+          <PopoverTrigger
+            render={
+              <Button
+                type="button"
+                size={props.triggerSize}
+                variant="ghost"
+                aria-label="Voice call audio settings"
+                className="shrink-0"
+              />
+            }
+          />
+        }
+        label="Call audio settings"
+      >
+        <SlidersHorizontalIcon />
+      </SharedTooltipTrigger>
+      <PopoverPopup side={props.side} align="end" width="sm" padding="compact">
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-1">
+            <span className="text-xs font-medium text-muted-foreground">Speech engine</span>
+            <Select
+              value={activeProvider}
+              onValueChange={(value) => {
+                if (!value) return;
+                const provider = value as ActiveSpeechProvider;
+                applyReadAloud({
+                  provider,
+                  environmentId:
+                    provider === "system" ? null : (effective.environmentId ?? props.environmentId),
+                  model: "",
+                  voice: "",
+                });
+              }}
+            >
+              <SelectTrigger size="sm" aria-label="Voice call speech engine">
+                <SelectValue>{READ_ALOUD_LABELS[activeProvider]}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                {SPOKEN_CALL_PROVIDERS.map((provider) => (
+                  <SelectItem key={provider} value={provider}>
+                    {READ_ALOUD_LABELS[provider]}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          </div>
+
+          {activeProvider !== "system" &&
+          catalog.supportsModelSelection &&
+          catalog.models.length > 0 ? (
+            <div className="flex flex-col gap-1">
+              <span className="text-xs font-medium text-muted-foreground">Model</span>
+              <Select
+                value={activeModel}
+                onValueChange={(value) => {
+                  if (!value || value === activeModel) return;
+                  applyReadAloud({ model: value, voice: "" });
+                }}
+              >
+                <SelectTrigger size="sm" aria-label="Voice call speech model">
+                  <SelectValue>{modelEntry?.name ?? activeModel}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  {catalog.models.map((model) => (
+                    <SelectItem key={model.id} value={model.id}>
+                      {model.name}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+          ) : null}
+
+          {voices.length > 0 ? (
+            <div className="flex flex-col gap-1">
+              <span className="text-xs font-medium text-muted-foreground">Voice</span>
+              <Select
+                value={selectedVoiceValue}
+                onValueChange={(value) => {
+                  if (!value) return;
+                  applyReadAloud({ voice: value === DEFAULT_VOICE_VALUE ? "" : value });
+                }}
+              >
+                <SelectTrigger size="sm" aria-label="Voice call voice">
+                  <SelectValue>{selectedVoiceLabel}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  <SelectItem value={DEFAULT_VOICE_VALUE}>Default</SelectItem>
+                  {voices.map((voice) => (
+                    <SelectItem key={voice.id} value={voice.id}>
+                      {voice.name}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+          ) : null}
+
+          <div className="flex flex-col gap-1">
+            <span className="text-xs font-medium text-muted-foreground">Speed</span>
+            <Select
+              value={String(effective.speed)}
+              onValueChange={(value) => {
+                if (!value) return;
+                applySpeed(Number(value));
+              }}
+            >
+              <SelectTrigger size="sm" aria-label="Voice call speech speed">
+                <SelectValue>{effective.speed}×</SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                {READ_ALOUD_SPEEDS.map((speed) => (
+                  <SelectItem key={speed} value={String(speed)}>
+                    {speed}×
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          </div>
+        </div>
+      </PopoverPopup>
+    </Popover>
+  );
+}

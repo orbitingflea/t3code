@@ -11,8 +11,14 @@ import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts
 import { Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import {
+  __resetClientSettingsPersistenceForTests,
+  __setClientSettingsForTests,
+  getClientSettings,
+} from "../../hooks/useSettings";
 import { claimVoiceMicrophone, presentVoiceOwner } from "../../speech/voiceInputSession";
 import { serverEnvironment } from "../../state/server";
 import { DockedLiveVoiceBar, GlobalLiveVoiceBar } from "./LiveVoiceCallBar";
@@ -477,7 +483,7 @@ describe("Live voice UI", () => {
     }
   });
 
-  it("starts a spoken voice call from the third phone button, shows Stop speaking, and stops playback on click or Esc", async () => {
+  it("starts a spoken voice call from the third phone button, supports mid-call audio settings, and stops playback on click or Esc", async () => {
     const callbacks: {
       playbackState:
         | ((snapshot: {
@@ -489,6 +495,9 @@ describe("Live voice UI", () => {
         | null;
     } = { playbackState: null };
     let interrupts = 0;
+    let settingsChanges = 0;
+
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
 
     const h = createControllerHarness({
       createSpokenPlayback: ({ onStateChange }) => {
@@ -498,7 +507,9 @@ describe("Live voice UI", () => {
           interrupt: () => {
             interrupts += 1;
           },
-          notifySettingsChanged: () => {},
+          notifySettingsChanged: () => {
+            settingsChanges += 1;
+          },
           dispose: () => {},
         };
       },
@@ -573,38 +584,59 @@ describe("Live voice UI", () => {
       </div>,
     );
 
-    await screen.getByRole("button", { name: "Start voice call" }).click();
-    await expect.element(screen.getByRole("button", { name: "End voice call" })).toBeVisible();
+    try {
+      await screen.getByRole("button", { name: "Start voice call" }).click();
+      await expect.element(screen.getByRole("button", { name: "End voice call" })).toBeVisible();
 
-    callbacks.playbackState?.({
-      status: "speaking",
-      usesSystemVoice: false,
-      queuedCount: 0,
-      error: null,
-    });
-    await expect.element(screen.getByText("Assistant speaking")).toBeVisible();
-    await expect.element(screen.getByRole("button", { name: "Stop speaking" })).toBeVisible();
+      // Mid-call settings popover switches engine and speed without hanging up.
+      await screen.getByRole("button", { name: "Voice call audio settings" }).click();
+      await expect
+        .element(screen.getByRole("combobox", { name: "Voice call speech engine" }))
+        .toBeVisible();
+      await screen.getByRole("combobox", { name: "Voice call speech engine" }).click();
+      await screen.getByRole("option", { name: "OpenAI Realtime" }).click();
+      await expect
+        .element(screen.getByRole("combobox", { name: "Voice call speech speed" }))
+        .toBeVisible();
+      await screen.getByRole("combobox", { name: "Voice call speech speed" }).click();
+      await screen.getByRole("option", { name: "1.5×" }).click();
+      expect(getClientSettings().readAloud.provider).toBe("openai-realtime");
+      expect(getClientSettings().readAloud.speed).toBe(1.5);
+      expect(settingsChanges).toBeGreaterThanOrEqual(2);
+      await screen.getByRole("button", { name: "Voice call audio settings" }).click();
 
-    // Clicking Stop speaking interrupts playback without hanging up.
-    await screen.getByRole("button", { name: "Stop speaking" }).click();
-    expect(interrupts).toBe(1);
-    await expect.element(screen.getByText("Listening")).toBeVisible();
+      callbacks.playbackState?.({
+        status: "speaking",
+        usesSystemVoice: false,
+        queuedCount: 0,
+        error: null,
+      });
+      await expect.element(screen.getByText("Assistant speaking")).toBeVisible();
+      await expect.element(screen.getByRole("button", { name: "Stop speaking" })).toBeVisible();
 
-    // Esc while assistant is speaking also interrupts playback.
-    callbacks.playbackState?.({
-      status: "speaking",
-      usesSystemVoice: false,
-      queuedCount: 0,
-      error: null,
-    });
-    await expect.element(screen.getByText("Assistant speaking")).toBeVisible();
-    const escEvent = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
-    window.dispatchEvent(escEvent);
-    expect(escEvent.defaultPrevented).toBe(true);
-    expect(interrupts).toBe(2);
-    await expect.element(screen.getByText("Listening")).toBeVisible();
+      // Clicking Stop speaking interrupts playback without hanging up.
+      await screen.getByRole("button", { name: "Stop speaking" }).click();
+      expect(interrupts).toBe(1);
+      await expect.element(screen.getByText("Listening")).toBeVisible();
 
-    await screen.getByRole("button", { name: "End voice call" }).click();
-    await expect.element(screen.getByRole("button", { name: "Start voice call" })).toBeVisible();
+      // Esc while assistant is speaking also interrupts playback.
+      callbacks.playbackState?.({
+        status: "speaking",
+        usesSystemVoice: false,
+        queuedCount: 0,
+        error: null,
+      });
+      await expect.element(screen.getByText("Assistant speaking")).toBeVisible();
+      const escEvent = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+      window.dispatchEvent(escEvent);
+      expect(escEvent.defaultPrevented).toBe(true);
+      expect(interrupts).toBe(2);
+      await expect.element(screen.getByText("Listening")).toBeVisible();
+
+      await screen.getByRole("button", { name: "End voice call" }).click();
+      await expect.element(screen.getByRole("button", { name: "Start voice call" })).toBeVisible();
+    } finally {
+      __resetClientSettingsPersistenceForTests();
+    }
   });
 });

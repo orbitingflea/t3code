@@ -10,6 +10,7 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import {
+  createLiveVoiceContextRecord,
   LIVE_VOICE_FINALIZE_ONLY_TEXT,
   normalizeLiveVoiceSelectedText,
 } from "@t3tools/shared/fork/liveVoicePrompt";
@@ -53,7 +54,6 @@ import {
   createBrowserSpokenCallPlaybackDeps,
   SpokenCallPlaybackController,
 } from "./spokenCallPlayback";
-import { createVoiceCallContextRecord } from "./spokenCallPromptCompat";
 import { observeBoundThreadAssistantSpeech } from "./spokenCallThreadObserver";
 
 export function errorText(error: unknown, fallback: string): string {
@@ -302,7 +302,7 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps {
               context: {
                 version: 1,
                 records: [
-                  createVoiceCallContextRecord({
+                  createLiveVoiceContextRecord({
                     ...(replyMode === undefined ? {} : { replyMode }),
                     ...(selectedText === undefined ? {} : { selectedText }),
                     ...(chunkRole === undefined ? {} : { chunkRole }),

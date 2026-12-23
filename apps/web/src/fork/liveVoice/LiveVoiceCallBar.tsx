@@ -34,6 +34,7 @@ import {
   type LiveVoiceSessionSnapshot,
   type LiveVoiceTarget,
 } from "./liveVoiceSession";
+import { SpokenCallSettingsPopover } from "./SpokenCallSettingsPopover";
 
 function liveVoicePhaseLabel(snapshot: LiveVoiceSessionSnapshot): string {
   const isSpoken = snapshot.mode === "spoken";
@@ -225,6 +226,14 @@ export function DockedLiveVoiceBar(props: {
                     <VolumeXIcon />
                   </SharedTooltipTrigger>
                 ) : null}
+                {isSpoken ? (
+                  <SpokenCallSettingsPopover
+                    environmentId={props.environmentId}
+                    controller={controller}
+                    triggerSize="icon-xs"
+                    side="top"
+                  />
+                ) : null}
                 <SharedTooltipTrigger
                   render={
                     <Button
@@ -414,6 +423,14 @@ export function GlobalLiveVoiceBar(props: {
               >
                 <VolumeXIcon />
               </SharedTooltipTrigger>
+            ) : null}
+            {isSpoken ? (
+              <SpokenCallSettingsPopover
+                environmentId={target.environmentId}
+                controller={controller}
+                triggerSize="icon-sm-pill"
+                side="bottom"
+              />
             ) : null}
             <SharedTooltipTrigger
               render={
