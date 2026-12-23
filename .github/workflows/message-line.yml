@@ -1,0 +1,72 @@
+name: Message line
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/message-line.yml
+      - packages/message-line/**
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/message-line.yml
+      - packages/message-line/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: message-line-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  prove:
+    name: Prove and compile
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: packages/message-line
+
+      - name: Install Rattle
+        uses: mikamika06/rattleup@42b966a2ca8f69924090d3b66606c5a963564931 # v1
+
+      - name: Check the proofs
+        run: packages/message-line/scripts/prove.sh
+
+      - name: Check that the committed module comes from the source
+        run: |
+          packages/message-line/scripts/build.sh
+          git diff --exit-code --text -- packages/message-line/src/lineWasm.generated.ts
+
+  run:
+    name: Run on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+
+      - name: Install
+        run: vp install --filter=@t3tools/shared --filter=@t3tools/message-line...
+
+      - name: Test
+        run: vp run --filter "@t3tools/message-line" test

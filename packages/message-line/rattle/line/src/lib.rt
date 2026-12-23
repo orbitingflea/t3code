@@ -1,0 +1,295 @@
+//! The one line in which a thread's messages wait for its agent.
+//!
+//! `specs/Lib.antt` says what a step may do, and `proofs/Story.antt` what that means for every
+//! history of steps.
+
+#![targets("x86_64-linux")]
+#![total]
+
+/// Messages are named by tickets, which `step` hands out in send order and never reuses.
+/// The whole order is `handed`, then `flight`, then `now`, then `later`.
+#[derive(Drop)]
+pub struct Line {
+    pub next: u64,
+    /// Accepted by the running turn, and not yet read by the agent.
+    pub handed: Vec<u64>,
+    /// Given to the running turn, which has not answered yet.
+    pub flight: Option<u64>,
+    /// Waiting for the first chance to reach the agent.
+    pub now: Vec<u64>,
+    /// Waiting for a turn of their own.
+    pub later: Vec<u64>,
+}
+
+#[derive(Drop)]
+pub enum Event {
+    SendNow,
+    SendLater,
+    /// Send now, for a message that waits for its own turn.
+    Promote(u64),
+    Remove(u64),
+    /// Puts the first message directly before the second, or last in its part of the line.
+    Move(u64, Option<u64>),
+    /// The running turn can take a message.
+    Steer,
+    /// No turn is running, and one may start.
+    Start,
+    /// The turn's answers to `Steer`.
+    Accepted(u64),
+    Refused(u64),
+    /// The agent has read this message, and so all that were handed over before it.
+    Read(u64),
+    /// No turn is running.
+    Ended,
+}
+
+#[derive(Drop)]
+pub enum Reply {
+    Sent(u64),
+    Full,
+    Done,
+    /// The event did not fit the line, which did not change.
+    Ignored,
+    Steered(u64),
+    Started(u64),
+    Wait,
+    Delivered(Vec<u64>),
+}
+
+pub fn new_line() -> Line
+    ensures { result ≡ specs.empty }
+{
+    Line { next: 0, handed: Vec::new(), flight: None, now: Vec::new(), later: Vec::new() }
+}
+
+fn find(items: &[u64], ticket: u64) -> Option<usize>
+    ensures hit { (i : ℕ) → result ≡ Some i → specs.At items.now i ticket }
+    ensures within { (i : ℕ) → result ≡ Some i → i < length items.now }
+    ensures miss { result ≡ None → specs.has ticket items.now ≡ false }
+{
+    let mut i = 0;
+    while i < items.len() {
+        if items[i] == ticket {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Moves `front` before everything in `items`.
+fn put_before(items: &mut Vec<u64>, front: &mut Vec<u64>)
+    ensures all { items.new ≡ front.old ++ items.old }
+    ensures emptied { front.new ≡ [] }
+{
+    front.append(items);
+    core::mem::swap(items, front);
+}
+
+fn holds(flight: Option<u64>, ticket: u64) -> bool
+    ensures held { result ≡ true → flight ≡ Some ticket }
+    ensures free { result ≡ false → flight ≢ Some ticket }
+{
+    match flight {
+        Some(other) => other == ticket,
+        None => false,
+    }
+}
+
+/// Takes the first message out of a part of the line.
+fn take_first(items: &mut Vec<u64>) -> Option<u64>
+    ensures some { (t : ℕ) → result ≡ Some t → items.old ≡ t ∷ items.new }
+    ensures none { result ≡ None → (items.old ≡ []) × (items.new ≡ []) }
+{
+    if items.len() == 0 {
+        return None;
+    }
+    let first = items[0];
+    items.remove(0);
+    Some(first)
+}
+
+/// Takes one message out of a part of the line.
+fn take_out(items: &mut Vec<u64>, ticket: u64) -> bool
+    ensures found { result ≡ true → specs.Cut items.old ticket items.new }
+    ensures missing { result ≡ false → (specs.has ticket items.old ≡ false) × (items.new ≡ items.old) }
+{
+    match find(items, ticket) {
+        Some(i) => {
+            items.remove(i);
+            true
+        }
+        None => false,
+    }
+}
+
+fn move_in(items: &mut Vec<u64>, ticket: u64, before: Option<u64>) -> bool
+    ensures moved { result ≡ true → specs.Moved items.old ticket before items.new }
+    ensures kept { result ≡ false → (items.new ≡ items.old) × specs.CannotMove items.old ticket before }
+{
+    let Some(from) = find(items, ticket) else {
+        return false;
+    };
+    items.remove(from);
+    let Some(anchor) = before else {
+        items.push(ticket);
+        return true;
+    };
+    match find(items, anchor) {
+        Some(to) => {
+            items.insert(to, ticket);
+            true
+        }
+        None => {
+            items.insert(from, ticket);
+            false
+        }
+    }
+}
+
+fn send_now(line: &mut Line) -> Reply
+    ensures { specs.Rules line.old types.SendNow result line.new }
+{
+    let ticket = line.next;
+    if ticket == u64::MAX {
+        return Reply::Full;
+    }
+    line.next = ticket + 1;
+    line.now.push(ticket);
+    Reply::Sent(ticket)
+}
+
+fn send_later(line: &mut Line) -> Reply
+    ensures { specs.Rules line.old types.SendLater result line.new }
+{
+    let ticket = line.next;
+    if ticket == u64::MAX {
+        return Reply::Full;
+    }
+    line.next = ticket + 1;
+    line.later.push(ticket);
+    Reply::Sent(ticket)
+}
+
+fn promote(line: &mut Line, ticket: u64) -> Reply
+    ensures { specs.Rules line.old (types.Promote ticket) result line.new }
+{
+    if !take_out(&mut line.later, ticket) {
+        return Reply::Ignored;
+    }
+    line.now.push(ticket);
+    Reply::Done
+}
+
+fn remove(line: &mut Line, ticket: u64) -> Reply
+    ensures { specs.Rules line.old (types.Remove ticket) result line.new }
+{
+    if take_out(&mut line.now, ticket) {
+        return Reply::Done;
+    }
+    if take_out(&mut line.later, ticket) {
+        return Reply::Done;
+    }
+    Reply::Ignored
+}
+
+fn move_to(line: &mut Line, ticket: u64, before: Option<u64>) -> Reply
+    ensures { specs.Rules line.old (types.Move ticket before) result line.new }
+{
+    if move_in(&mut line.now, ticket, before) {
+        return Reply::Done;
+    }
+    if move_in(&mut line.later, ticket, before) {
+        return Reply::Done;
+    }
+    Reply::Ignored
+}
+
+fn steer(line: &mut Line) -> Reply
+    ensures { specs.Rules line.old types.Steer result line.new }
+{
+    if line.flight.is_some() {
+        return Reply::Wait;
+    }
+    let Some(ticket) = take_first(&mut line.now) else {
+        return Reply::Wait;
+    };
+    line.flight = Some(ticket);
+    Reply::Steered(ticket)
+}
+
+fn start(line: &mut Line) -> Reply
+    ensures { specs.Rules line.old types.Start result line.new }
+{
+    if line.flight.is_some() {
+        return Reply::Wait;
+    }
+    put_before(&mut line.now, &mut line.handed);
+    if let Some(ticket) = take_first(&mut line.now) {
+        return Reply::Started(ticket);
+    }
+    if let Some(ticket) = take_first(&mut line.later) {
+        return Reply::Started(ticket);
+    }
+    Reply::Wait
+}
+
+fn accepted(line: &mut Line, ticket: u64) -> Reply
+    ensures { specs.Rules line.old (types.Accepted ticket) result line.new }
+{
+    if !holds(line.flight, ticket) {
+        return Reply::Ignored;
+    }
+    line.flight = None;
+    line.handed.push(ticket);
+    Reply::Done
+}
+
+fn refused(line: &mut Line, ticket: u64) -> Reply
+    ensures { specs.Rules line.old (types.Refused ticket) result line.new }
+{
+    if !holds(line.flight, ticket) {
+        return Reply::Ignored;
+    }
+    line.flight = None;
+    line.now.insert(0, ticket);
+    Reply::Done
+}
+
+fn read(line: &mut Line, ticket: u64) -> Reply
+    ensures { specs.Rules line.old (types.Read ticket) result line.new }
+{
+    let Some(last) = find(&line.handed, ticket) else {
+        return Reply::Ignored;
+    };
+    let rest = line.handed.split_off(last + 1);
+    Reply::Delivered(core::mem::replace(&mut line.handed, rest))
+}
+
+fn ended(line: &mut Line) -> Reply
+    ensures { specs.Rules line.old types.Ended result line.new }
+{
+    if line.flight.is_some() {
+        return Reply::Ignored;
+    }
+    put_before(&mut line.now, &mut line.handed);
+    Reply::Done
+}
+
+pub fn step(line: &mut Line, event: Event) -> Reply
+    ensures { specs.Rules line.old event result line.new }
+{
+    match event {
+        Event::SendNow => send_now(line),
+        Event::SendLater => send_later(line),
+        Event::Promote(ticket) => promote(line, ticket),
+        Event::Remove(ticket) => remove(line, ticket),
+        Event::Move(ticket, before) => move_to(line, ticket, before),
+        Event::Steer => steer(line),
+        Event::Start => start(line),
+        Event::Accepted(ticket) => accepted(line, ticket),
+        Event::Refused(ticket) => refused(line, ticket),
+        Event::Read(ticket) => read(line, ticket),
+        Event::Ended => ended(line),
+    }
+}

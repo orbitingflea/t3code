@@ -82,7 +82,7 @@ export function isRequeuedNotice(
   return isLaunchCompletion(message) || isCommandCompletion(message);
 }
 
-export function isRequeuedNoticeItem(item: OrchestrationV2TurnItem) {
+function isRequeuedNoticeItem(item: OrchestrationV2TurnItem) {
   return (
     item.type === "notification" &&
     ((item.source.kind === "system" && item.source.launchedThreadId !== undefined) ||

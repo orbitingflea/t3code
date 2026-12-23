@@ -44,7 +44,6 @@ describe("Command completion notice steering", () => {
         Story.call(Provider.steerTurn, {
           threadId: thread,
           text: "Background job job_1 completed (exit 0)",
-          requeuedIfUnread: true,
         }),
         Story.succeed(Provider.steerTurn),
         Story.emit(Provider.steerUpdated(thread, { status: "completed" })),
@@ -136,7 +135,6 @@ describe("Command completion notice steering", () => {
         Story.call(Provider.steerTurn, {
           threadId: thread,
           text: "Background job job_1 completed (exit 0)",
-          requeuedIfUnread: true,
         }),
         Story.emit(Provider.steerUpdated(thread, { status: "cancelled" })),
         Story.fail(Provider.steerTurn, Provider.steerError("delivery failed")),

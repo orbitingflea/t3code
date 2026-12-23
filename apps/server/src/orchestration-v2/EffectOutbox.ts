@@ -5,7 +5,6 @@ import {
   MessageId,
   ModelSelection,
   NodeId,
-  NonNegativeInt,
   OrchestrationV2ProviderThread,
   ProviderSessionId,
   RunAttemptId,
@@ -77,7 +76,6 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     providerTurnId: ProviderTurnId,
     messageId: MessageId,
     modelSelection: Schema.optional(ModelSelection),
-    steerFollowUpAfterRunOrdinal: Schema.optional(NonNegativeInt),
   }),
   Schema.Struct({
     type: Schema.Literal("provider-turn.restart"),
@@ -300,15 +298,17 @@ export interface EffectOutboxV2Shape {
     threadId: ThreadId,
   ) => Effect.Effect<boolean, EffectOutboxError>;
   /** With a message id, only the steers that deliver that message. */
-  readonly listUnsettledSteerEffectIds: (
+  readonly listUnsettledSteers: (
     threadId: ThreadId,
     messageId?: MessageId,
-  ) => Effect.Effect<ReadonlyArray<string>, EffectOutboxError>;
+  ) => Effect.Effect<
+    ReadonlyArray<{ readonly effectId: string; readonly messageId: MessageId }>,
+    EffectOutboxError
+  >;
   readonly listByCommandId: (
     commandId: CommandId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationEffectV2>, EffectOutboxError>;
-  /** Each message's first steer effect: it records which runs were queued before the message. */
-  readonly firstSteers: (
+  readonly lastSteers: (
     threadId: ThreadId,
     messageIds: ReadonlyArray<MessageId>,
   ) => Effect.Effect<ReadonlyMap<MessageId, OrchestrationEffectV2>, EffectOutboxError>;
@@ -626,10 +626,10 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             ),
           ),
       ),
-      listUnsettledSteerEffectIds: Effect.fn("EffectOutbox.listUnsettledSteerEffectIds")(
+      listUnsettledSteers: Effect.fn("EffectOutbox.listUnsettledSteers")(
         (threadId, messageId) =>
-          sql<{ readonly effect_id: string }>`
-            SELECT effect_id
+          sql<{ readonly effectId: string; readonly messageId: MessageId }>`
+            SELECT effect_id AS "effectId", json_extract(payload_json, '$.messageId') AS "messageId"
             FROM orchestration_v2_effect_outbox
             WHERE thread_id = ${threadId}
               AND status IN ('pending', 'running')
@@ -640,7 +640,6 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         (effect) =>
           effect.pipe(
             NodeSqliteClient.readOnly,
-            Effect.map((rows) => rows.map(({ effect_id }) => effect_id)),
             Effect.mapError(
               (cause) => new EffectOutboxError({ operation: "list-unsettled-steers", cause }),
             ),
@@ -663,14 +662,14 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               : new EffectOutboxError({ operation: "list", cause }),
           ),
         ),
-      firstSteers: (threadId, messageIds) =>
+      lastSteers: (threadId, messageIds) =>
         (messageIds.length === 0
           ? Effect.succeed([])
           : sql<EffectRow>`
               SELECT *
               FROM orchestration_v2_effect_outbox
               WHERE rowid IN (
-                SELECT MIN(rowid)
+                SELECT MAX(rowid)
                 FROM orchestration_v2_effect_outbox
                 WHERE thread_id = ${threadId}
                   AND effect_type = 'provider-turn.steer'
@@ -680,7 +679,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             `
         ).pipe(
           NodeSqliteClient.readOnly,
-          Effect.flatMap((rows) => decodeRows("first-steer", rows)),
+          Effect.flatMap((rows) => decodeRows("last-steer", rows)),
           Effect.map(
             (effects) =>
               new Map(
@@ -694,7 +693,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           Effect.mapError((cause) =>
             isEffectOutboxError(cause)
               ? cause
-              : new EffectOutboxError({ operation: "first-steer", cause }),
+              : new EffectOutboxError({ operation: "last-steer", cause }),
           ),
         ),
       cancelUnsettled: Effect.fn("EffectOutbox.cancelUnsettled")(

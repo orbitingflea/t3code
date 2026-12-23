@@ -2607,7 +2607,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const threadsAwaitingContextRestore = yield* Ref.make(new Set<string>());
         // Codex 0.171 began keeping additionalContext in the compacted history; restoring it there duplicates it.
         let compactionKeepsAdditionalContext = false;
-        let supportsRestartSteerReceipts = false;
         let supportsCompactionThreshold = false;
         // Older Codex drops client developer messages during compaction but only resends additionalContext
         // when it changes. Restore after turn/completed: items injected mid-turn make the turn sample again.
@@ -2701,7 +2700,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (parsedVersion) {
               compactionKeepsAdditionalContext =
                 parsedVersion.major > 0 || parsedVersion.minor >= 171;
-              supportsRestartSteerReceipts = parsedVersion.major > 0 || parsedVersion.minor >= 166;
               // The first 0.163 prereleases still take only a boolean.
               supportsCompactionThreshold =
                 parsedVersion.major > 0 ||
@@ -9445,10 +9443,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ...turnStartParams,
                 input,
                 ...(turnTrigger === undefined ? {} : { turnTrigger }),
-                // Retries and continuations resend no prompt, so they carry no steers to confirm.
-                ...(turnInput.message.carriedSteerMessageIds === undefined || input.length === 0
-                  ? {}
-                  : { clientUserMessageId: turnInput.message.messageId }),
               })
               .pipe(withAppServerDeadline("turn/start"), (request) =>
                 continuation === undefined
@@ -10266,7 +10260,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }),
           resumeTurn: (input) => runtime.startTurn(ProviderAdapter.resumeTurnInput(input)),
           prefersMessageReferences: true,
-          supportsRestartSteerReceipts: () => supportsRestartSteerReceipts,
           reportsSteerAcceptance: true,
           startTurn: (turnInput) => {
             const continuation =
@@ -10404,13 +10397,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   threadId,
                 })
                 .pipe(
-                  // A steer Codex did not take is not waiting to be read; the caller handles the
-                  // failure. One the orchestrator requeues is reported unread instead.
                   Effect.onError(() =>
                     pendingSteers.delete(clientUserMessageId)
                       ? emitProviderEvent({
                           ...pendingSteer,
-                          status: turnInput.requeuedIfUnread === true ? "cancelled" : "completed",
+                          status: "cancelled",
                         })
                       : Effect.void,
                   ),

@@ -118,8 +118,6 @@ export const ProviderAdapterTurnMessage = Schema.Struct({
   creationSource: OrchestrationV2ConversationMessage.fields.creationSource,
   scheduledTaskId: OrchestrationV2ConversationMessage.fields.scheduledTaskId,
   senderThreadId: OrchestrationV2ConversationMessage.fields.senderThreadId,
-  /** Pending steers included in this prompt, in delivery order. */
-  carriedSteerMessageIds: Schema.optional(Schema.Array(MessageId)),
 });
 export type ProviderAdapterTurnMessage = typeof ProviderAdapterTurnMessage.Type;
 
@@ -703,11 +701,6 @@ export interface ProviderAdapterSteerInput {
   readonly modelSelection?: ModelSelection;
   /** The thread's MCP app notes; the adapter sends those the agent has not seen yet. */
   readonly appContext?: ProviderAdapterTurnInput["appContext"];
-  /**
-   * The orchestrator sends this steer again as a turn if the provider never reads it. Report one
-   * that could not be submitted as `cancelled`, and tell nobody to resend one dropped unread.
-   */
-  readonly requeuedIfUnread?: boolean;
 }
 
 export interface ProviderAdapterInterruptInput {
@@ -1009,8 +1002,6 @@ export interface ProviderAdapterSessionRuntime {
    * arrive as references the agent reads with a tool.
    */
   readonly prefersMessageReferences?: boolean;
-  /** Whether the running provider can confirm which restart prompt it recorded. */
-  readonly supportsRestartSteerReceipts?: () => boolean;
   /** Native steers stay pending from submission until this session reports a receipt. */
   readonly reportsSteerAcceptance?: boolean;
   readonly steerTurn: (

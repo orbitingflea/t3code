@@ -26,7 +26,6 @@ import {
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
@@ -80,7 +79,6 @@ import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
 import * as SilentGuestShare from "./silentGuestShare.ts";
 import {
   idleOnlyDispatchRefusal,
-  omitSilentSteerStopNotice,
   shouldSkipIdleOnlyWorktreeRestore,
   validateThreadSendOptions,
 } from "./threadSend.ts";
@@ -1017,99 +1015,6 @@ it.layer(makeIntegrationLayer())("t3_thread_send idleOnly and silent integration
   );
 
   it.effect(
-    "suppresses unread-steer Stop system_notice for silent triggers while cancelling the steer item",
-    () =>
-      Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const sink = yield* EventSink.EventSinkV2;
-        const { threadId } = yield* createThreadFixture("silent-steer-stop");
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make("cmd:user-start:silent-steer"),
-          threadId,
-          messageId: MessageId.make("msg:user-start:silent-steer"),
-          text: "Active work",
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
-        });
-        const before = yield* orchestrator.getThreadProjection(threadId);
-        const run = before.runs[0]!;
-        const userItem = before.turnItems.find((item) => item.type === "user_message")!;
-        const userMessage = before.messages[0]!;
-        if (userItem.type !== "user_message") throw new Error("expected user item");
-        const silentId = silentTriggerMessageId(MessageId.make("msg:silent-steer"));
-        const now = yield* DateTime.now;
-        yield* sink.write({
-          events: [
-            {
-              id: EventId.make("ev:silent-steer:msg"),
-              type: "message.updated",
-              threadId,
-              occurredAt: now,
-              payload: {
-                ...userMessage,
-                id: silentId,
-                text: "SECRET-SILENT-STEER",
-                createdBy: "agent",
-                creationSource: "mcp",
-                runId: run.id,
-              },
-            },
-            {
-              id: EventId.make("ev:silent-steer:item"),
-              type: "turn-item.updated",
-              threadId,
-              runId: run.id,
-              providerInstanceId: codex,
-              occurredAt: now,
-              payload: {
-                ...userItem,
-                id: IdAllocator.derive.userTurnItem({ messageId: silentId }),
-                messageId: silentId,
-                text: "SECRET-SILENT-STEER",
-                createdBy: "agent",
-                creationSource: "mcp",
-                inputIntent: "steer",
-                status: "pending",
-                ordinal: userItem.ordinal + 1,
-                completedAt: null,
-              },
-            },
-          ],
-        });
-        yield* orchestrator.dispatch({
-          type: "thread.stop",
-          commandId: CommandId.make("cmd:stop:silent-steer"),
-          threadId,
-        });
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make("cmd:user-next:silent-steer"),
-          threadId,
-          messageId: MessageId.make("msg:user-next:silent-steer"),
-          text: "Next turn",
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
-        });
-        const after = yield* orchestrator.getThreadProjection(threadId);
-        const steerItem = after.turnItems.find(
-          (item) => item.type === "user_message" && item.messageId === silentId,
-        );
-        assert.strictEqual(steerItem?.status, "cancelled");
-        assert.isFalse(
-          after.turnItems.some(
-            (item) =>
-              item.type === "system_notice" && JSON.stringify(item).includes("SECRET-SILENT-STEER"),
-          ),
-        );
-      }),
-  );
-
-  it.effect(
     "idleOnly skips before queue reconciliation without starting existing queued runs or awaiting held worktrees",
     () =>
       Effect.gen(function* () {
@@ -1285,27 +1190,4 @@ describe("t3 thread send CLI flags (--idle-only, --silent)", () => {
       ),
     ),
   );
-});
-
-describe("omitSilentSteerStopNotice", () => {
-  it("keeps only the first cancel event for silent trigger message ids", () => {
-    const forwarded: Array<ReadonlyArray<string>> = [];
-    const write = (events: ReadonlyArray<string>) => {
-      forwarded.push(events);
-      return events.length;
-    };
-
-    const silentResult = omitSilentSteerStopNotice(
-      write,
-      silentTriggerMessageId(MessageId.make("stop-check")),
-    )(["cancel", "notice"]);
-    const userResult = omitSilentSteerStopNotice(
-      write,
-      MessageId.make("msg-user-1"),
-    )(["cancel", "notice"]);
-
-    assert.strictEqual(silentResult, 1);
-    assert.strictEqual(userResult, 2);
-    assert.deepStrictEqual(forwarded, [["cancel"], ["cancel", "notice"]]);
-  });
 });

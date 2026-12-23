@@ -2,6 +2,7 @@ import {
   VOICE_TRANSCRIPTION_FAILED_ERROR_CODE,
   WORKSPACE_MISSING_ERROR_CODE,
   missingWorkspaceMessage,
+  withMessageSenderNote,
 } from "@t3tools/contracts";
 import {
   classifyCodexManagedError,
@@ -10,6 +11,7 @@ import {
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import { appendLiveVoicePromptContext } from "@t3tools/shared/fork/liveVoicePrompt";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
   CommandId,
@@ -117,7 +119,6 @@ import { isProviderCommand, outputInstructions } from "./runOutput.ts";
 import { canSuggestPrompt } from "@t3tools/provider-core/server/promptSuggestion";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { restartSteerPrompt } from "./restartSteerPrompt.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
@@ -1994,28 +1995,18 @@ export const layer: Layer.Layer<
                 ? { ...item, text: promptMessage.text }
                 : item,
             );
-      const restartPrompt = yield* restartSteerPrompt({
-        attempt,
-        attempts: projection.attempts,
-        providerMessage: promptMessage,
-        manualResume,
-        session,
-        nativeAudio: targetSupportsNativeAudio,
-        eventSink,
-        isActive: isStartingAttemptActive,
-      }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
-      if (restartPrompt._tag === "cancelled") return;
-      if (restartPrompt._tag === "failed") {
-        yield* settleStartFailure({
-          signal: "voice-transcription-failed",
-          title: "Voice transcription failed",
-          error: new Error(restartPrompt.error),
-          code: VOICE_TRANSCRIPTION_FAILED_ERROR_CODE,
-          message: restartPrompt.error,
-        });
-        return;
-      }
-      const { promptText, promptAttachments, carriedSteerMessageIds } = restartPrompt;
+      const projectedText = projectComposerContextForProvider({
+        text: promptMessage.text,
+        records: promptMessage.context?.records ?? [],
+      });
+      const promptText = withMessageSenderNote(
+        promptMessage,
+        isProviderCommand(promptMessage) ||
+          (promptMessage.attachments.length === 0 &&
+            isSlashCommandMessage({ role: "user", text: promptMessage.text }))
+          ? projectedText
+          : appendLiveVoicePromptContext(projectedText, promptMessage.context),
+      );
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const baseUserText =
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
@@ -2325,7 +2316,7 @@ export const layer: Layer.Layer<
               tokenCap,
               modelContextWindow,
               userText: turnContext === "" ? userText : `${turnContext}\n\n${userText}`,
-              attachments: promptAttachments,
+              attachments: promptMessage.attachments,
               providerThread: budgetProviderThread,
               nativeContextEstimate:
                 budgetProviderThread.contextUsage?.usedTokens === undefined
@@ -3829,8 +3820,7 @@ export const layer: Layer.Layer<
         message: {
           messageId: message.id,
           text: userText,
-          attachments: promptAttachments,
-          ...(carriedSteerMessageIds.length === 0 ? {} : { carriedSteerMessageIds }),
+          attachments: promptMessage.attachments,
           createdBy: message.createdBy,
           creationSource: message.creationSource,
           ...(message.scheduledTaskId === undefined

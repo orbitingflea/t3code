@@ -61,10 +61,7 @@ import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import { antigravityModelSupportsAudioInput } from "@t3tools/shared/fork/voiceTranscription";
 import { transcribeVoiceAttachment } from "./voiceTranscriptionRunner.ts";
 import * as ChatVoiceTranscriptionService from "./ChatVoiceTranscriptionService.ts";
-import {
-  prepareCarriedVoiceItemForNonAudioModel,
-  prepareVoiceMessageForDelivery,
-} from "./VoiceTurnDelivery.ts";
+import { prepareVoiceMessageForDelivery } from "./VoiceTurnDelivery.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const antigravityInstanceId = ProviderInstanceId.make("antigravity");
@@ -845,30 +842,6 @@ it.effect(
           assert.strictEqual(resolution.message.text, "Transcribed before non-audio dispatch");
           assert.deepStrictEqual(resolution.message.attachments, []);
           assert.isUndefined(resolution.message.context);
-        }
-
-        const carriedTurnItem = (yield* projections.getThreadRecords(threadId, [
-          "turnItems",
-        ])).turnItems.find(
-          (candidate) => candidate.type === "user_message" && candidate.messageId === messageId,
-        );
-        assert.isDefined(carriedTurnItem);
-        if (carriedTurnItem?.type === "user_message") {
-          const { voiceTranscripts: _omitted, ...staleCarried } = carriedTurnItem;
-          const carriedResolution = yield* prepareCarriedVoiceItemForNonAudioModel({
-            threadId,
-            item: staleCarried,
-            eventSink,
-            projectionStore: projections,
-          });
-          assert.strictEqual(carriedResolution._tag, "ready");
-          if (carriedResolution._tag === "ready") {
-            assert.strictEqual(
-              carriedResolution.item.text,
-              "Transcribed before non-audio dispatch",
-            );
-            assert.deepStrictEqual(carriedResolution.item.attachments, []);
-          }
         }
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),

@@ -1,0 +1,125 @@
+//! Answers one line on standard output for each line on standard input. Keeps no state itself.
+//!
+//! In:  `NEXT HANDED FLIGHT NOW LATER EVENT [TICKET [BEFORE]]`
+//! Out: `NEXT HANDED FLIGHT NOW LATER REPLY [TICKET | TICKETS]`
+//!
+//! A list is its tickets with commas between them, and `-` stands for none.
+#![dialect(Rust)]
+
+use line::{Event, Line, Reply, step};
+use std::io::{self, BufRead, Write};
+use std::process::ExitCode;
+
+fn number(text: &str) -> Result<u64, String> {
+    text.parse::<u64>().map_err(|_| format!("not a ticket: {text}"))
+}
+
+fn optional(text: &str) -> Result<Option<u64>, String> {
+    if text == "-" { Ok(None) } else { Ok(Some(number(text)?)) }
+}
+
+fn list(text: &str) -> Result<Vec<u64>, String> {
+    let mut tickets = Vec::new();
+    if text != "-" {
+        for part in text.split(',') {
+            tickets.push(number(part)?);
+        }
+    }
+    Ok(tickets)
+}
+
+fn show(tickets: &[u64]) -> String {
+    let mut text = String::new();
+    for ticket in tickets {
+        if !text.is_empty() {
+            text.push(',');
+        }
+        text.push_str(&ticket.to_string());
+    }
+    if text.is_empty() {
+        text.push('-');
+    }
+    text
+}
+
+fn show_optional(ticket: Option<u64>) -> String {
+    match ticket {
+        Some(ticket) => ticket.to_string(),
+        None => String::from("-"),
+    }
+}
+
+fn event(words: &[&str]) -> Result<Event, String> {
+    match words {
+        ["send-now"] => Ok(Event::SendNow),
+        ["send-later"] => Ok(Event::SendLater),
+        ["promote", ticket] => Ok(Event::Promote(number(ticket)?)),
+        ["remove", ticket] => Ok(Event::Remove(number(ticket)?)),
+        ["move", ticket, before] => Ok(Event::Move(number(ticket)?, optional(before)?)),
+        ["steer"] => Ok(Event::Steer),
+        ["start"] => Ok(Event::Start),
+        ["accepted", ticket] => Ok(Event::Accepted(number(ticket)?)),
+        ["refused", ticket] => Ok(Event::Refused(number(ticket)?)),
+        ["read", ticket] => Ok(Event::Read(number(ticket)?)),
+        ["ended"] => Ok(Event::Ended),
+        _ => Err(String::from("unknown event")),
+    }
+}
+
+fn show_reply(reply: &Reply) -> String {
+    match reply {
+        Reply::Sent(ticket) => format!("sent {ticket}"),
+        Reply::Full => String::from("full"),
+        Reply::Done => String::from("done"),
+        Reply::Ignored => String::from("ignored"),
+        Reply::Steered(ticket) => format!("steered {ticket}"),
+        Reply::Started(ticket) => format!("started {ticket}"),
+        Reply::Wait => String::from("wait"),
+        Reply::Delivered(tickets) => format!("delivered {}", show(tickets)),
+    }
+}
+
+fn answer(text: &str) -> Result<String, String> {
+    let words: Vec<&str> = text.split(' ').collect();
+    let [next, handed, flight, now, later, rest @ ..] = words.as_slice() else {
+        return Err(String::from("too few words"));
+    };
+    let mut line = Line {
+        next: number(next)?,
+        handed: list(handed)?,
+        flight: optional(flight)?,
+        now: list(now)?,
+        later: list(later)?,
+    };
+    let reply = step(&mut line, event(rest)?);
+    Ok(format!(
+        "{} {} {} {} {} {}\n",
+        line.next,
+        show(&line.handed),
+        show_optional(line.flight),
+        show(&line.now),
+        show(&line.later),
+        show_reply(&reply),
+    ))
+}
+
+fn run() -> Result<(), String> {
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut out = stdout.lock();
+    for text in stdin.lock().lines() {
+        let text = text.map_err(|err| format!("read failed: {err}"))?;
+        out.write_all(answer(&text)?.as_bytes()).map_err(|err| format!("write failed: {err}"))?;
+    }
+    out.flush().map_err(|err| format!("write failed: {err}"))
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("{err}");
+            ExitCode::FAILURE
+        }
+    }
+}

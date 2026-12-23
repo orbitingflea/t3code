@@ -91,6 +91,20 @@
       ]
     },
     {
+      "bundles": ["server"],
+      "license": "Apache-2.0",
+      "name": "Rattle standard library",
+      "sourceUrl": "https://github.com/anthropics/rattle",
+      "generatedNotices": [
+        {
+          "licenseId": "Apache-2.0",
+          "preamble": [
+            "Rattle\nCopyright 2026 Anthropic PBC\n\nThis product includes software developed at Anthropic PBC."
+          ]
+        }
+      ]
+    },
+    {
       "bundles": ["device-tools"],
       "includeInBundles": ["mobile", "web"],
       "license": "MIT",

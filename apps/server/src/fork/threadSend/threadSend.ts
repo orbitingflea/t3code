@@ -1,10 +1,8 @@
 import {
   CommandId,
   IdleOnlySkipReason,
-  isSilentTriggerMessageId,
   resolveProjectProviderInstanceEnabled,
   ThreadId,
-  type MessageId,
   type ModelSelection,
   type OrchestrationV2Command,
   type OrchestrationV2Run,
@@ -82,14 +80,6 @@ export function validateThreadSendOptions(
     return `mode "fyi" cannot be combined with freshContext or outputSchema.`;
   }
   return undefined;
-}
-
-/** Keeps the cancel update for an unread silent steer while omitting the user-visible Stop notice. */
-export function omitSilentSteerStopNotice<TEvent, TResult>(
-  writeEvents: (events: ReadonlyArray<TEvent>) => TResult,
-  messageId: MessageId,
-): (events: ReadonlyArray<TEvent>) => TResult {
-  return (events) => writeEvents(isSilentTriggerMessageId(messageId) ? events.slice(0, 1) : events);
 }
 
 export function loadThreadSendTarget<E>(

@@ -27,7 +27,7 @@ import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as EventSink from "./EventSink.ts";
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
-import { isRequeuedNotice, withMessageReferences } from "./NotificationMailbox.ts";
+import { withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { isProviderCommand } from "./runOutput.ts";
@@ -486,7 +486,6 @@ export const layer: Layer.Layer<
                 ? {}
                 : { modelSelection: input.modelSelection }),
               ...(appContext.length === 0 ? {} : { appContext }),
-              ...(isRequeuedNotice(deliveryMessage) ? { requeuedIfUnread: true } : {}),
               message: {
                 messageId: message.id,
                 text: (() => {

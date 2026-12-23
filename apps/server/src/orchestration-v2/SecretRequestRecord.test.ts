@@ -377,9 +377,17 @@ it.effect(
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       const seeded = yield* seedRunningTurn("secret-steer-dismiss", true);
+      const settleSteers = Effect.gen(function* () {
+        const settled = yield* outbox.cancelUnsettled({
+          threadId: seeded.threadId,
+          effectTypes: ["provider-turn.steer"],
+          reason: "settled in test",
+        });
+        yield* outbox.signalCancellations(settled);
+        return settled;
+      });
 
-      // Queued messages, agent steers, and scheduled steers leave the pending card open;
-      // promoting the queued message to a user steer dismisses it immediately.
+      // A queued message leaves the pending card open; promoting it to a user steer dismisses it.
       const promotedCard = TurnItemId.make("turn-item:secret:promoted");
       yield* seeded.record("open:promoted", seeded.rootNodeId, promotedCard);
       assert.isNotNull(
@@ -397,29 +405,6 @@ it.effect(
         createdBy: "user",
         creationSource: "web",
       });
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("agent-steer-while-secret"),
-        threadId: seeded.threadId,
-        messageId: MessageId.make("message:agent-steer"),
-        text: "background agent update",
-        attachments: [],
-        dispatchMode: { type: "steer_active", targetRunId: seeded.runId },
-        createdBy: "agent",
-        creationSource: "mcp",
-      });
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("scheduled-steer-while-secret"),
-        threadId: seeded.threadId,
-        messageId: MessageId.make("message:scheduled-steer"),
-        text: "scheduled reminder",
-        attachments: [],
-        dispatchMode: { type: "steer_active", targetRunId: seeded.runId },
-        createdBy: "user",
-        creationSource: "server",
-        scheduledTaskId: ScheduledTaskId.make("task:scheduled-secret"),
-      });
       assert.equal((yield* seeded.readCard(promotedCard))?.secretStatus, "pending");
 
       const queuedRun = (yield* orchestrator.getThreadProjection(seeded.threadId)).runs.find(
@@ -434,6 +419,8 @@ it.effect(
       });
       assert.equal((yield* seeded.readCard(promotedCard))?.secretStatus, "cancelled");
       assert.isNull((yield* orchestrator.getThreadShell(seeded.threadId))?.pendingRuntimeRequest);
+
+      yield* settleSteers;
 
       // Direct active user steer dismisses the card and `awaitActiveSteerDelivery` waits until settled.
       const directCard = TurnItemId.make("turn-item:secret:direct");
@@ -457,18 +444,39 @@ it.effect(
         .pipe(Effect.forkChild({ startImmediately: true }));
       yield* Effect.yieldNow;
       assert.isUndefined(waiter.pollUnsafe());
-      const cancelledIds = yield* outbox.cancelUnsettled({
-        threadId: seeded.threadId,
-        effectTypes: ["provider-turn.steer"],
-        reason: "settled in test",
-      });
-      assert.isAbove(cancelledIds.length, 0);
-      yield* outbox.signalCancellations(cancelledIds);
+      assert.isAbove((yield* settleSteers).length, 0);
       yield* Fiber.join(waiter);
 
-      // Interrupt-restart steer dismisses pending cards before the worker runs.
+      // Agent and scheduled steers leave the card open; an interrupt-restart steer dismisses it
+      // before the worker runs.
       const restartCard = TurnItemId.make("turn-item:secret:restart");
       yield* seeded.record("open:restart", seeded.rootNodeId, restartCard);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("agent-steer-while-secret"),
+        threadId: seeded.threadId,
+        messageId: MessageId.make("message:agent-steer"),
+        text: "background agent update",
+        attachments: [],
+        dispatchMode: { type: "steer_active", targetRunId: seeded.runId },
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      yield* settleSteers;
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("scheduled-steer-while-secret"),
+        threadId: seeded.threadId,
+        messageId: MessageId.make("message:scheduled-steer"),
+        text: "scheduled reminder",
+        attachments: [],
+        dispatchMode: { type: "steer_active", targetRunId: seeded.runId },
+        createdBy: "user",
+        creationSource: "server",
+        scheduledTaskId: ScheduledTaskId.make("task:scheduled-secret"),
+      });
+      yield* settleSteers;
+      assert.equal((yield* seeded.readCard(restartCard))?.secretStatus, "pending");
       yield* orchestrator.dispatch({
         type: "message.dispatch",
         commandId: CommandId.make("restart-steer"),

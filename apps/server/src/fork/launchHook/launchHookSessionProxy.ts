@@ -1377,15 +1377,13 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
                 inlineContextLength: _inlineContextLength,
                 ...baseTurnInput
               } = turn.turnInput;
-              const { carriedSteerMessageIds: _carriedSteerMessageIds, ...baseMessage } =
-                turn.turnInput.message;
               yield* next.runtime.startTurn({
                 ...baseTurnInput,
                 providerThread: threadForSegment,
                 providerTurnOrdinal: turn.currentProviderTurnOrdinal,
                 nativeThreadHasTurns: true,
                 message: {
-                  ...baseMessage,
+                  ...turn.turnInput.message,
                   text: buildLaunchHookRolloverPrompt(stoppedSubagents, {
                     ignoreTurnAbortedNotice: turn.needsInterruptedContinuationPrompt,
                   }),

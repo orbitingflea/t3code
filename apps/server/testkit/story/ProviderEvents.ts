@@ -1038,20 +1038,6 @@ export const ProviderEvents = {
       }),
     ),
 
-  restartPromptRecorded: (threadId: ThreadId) =>
-    builder(threadId, "restart prompt recorded", (turn) =>
-      Effect.succeed({
-        events: turn.carriedSteerMessageIds.map((messageId) => ({
-          type: "steer.updated" as const,
-          driver: turn.driver,
-          threadId,
-          runId: turn.runId,
-          messageId,
-          status: "completed" as const,
-        })),
-      }),
-    ),
-
   /** The provider reports the thread's latest steer as queued (`pending`), read (`completed`) or dropped (`cancelled`). */
   steerUpdated: (
     threadId: ThreadId,
@@ -1095,9 +1081,10 @@ export const ProviderEvents = {
               ...(input.atPromptStart === undefined ? {} : { atPromptStart: input.atPromptStart }),
             },
           ],
-          // A repeated status, or a launch notice dropped unread, changes nothing.
+          // A repeated status, or a steer dropped unread, changes nothing.
           ...(steer.status === input.status ||
-          (steer.type === "notification" && input.status === "cancelled")
+          (input.status === "cancelled" &&
+            (steer.type === "notification" || steer.status === "pending"))
             ? {}
             : {
                 ingested: (event: OrchestrationV2DomainEvent) =>

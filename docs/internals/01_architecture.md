@@ -74,6 +74,33 @@ provider cannot roll back its conversation, reject the revert before touching th
 Thread settlement is server-owned. Clients render persisted settlement state rather than deriving it
 from local clocks or PR caches.
 
+## Message order
+
+A thread has one line of messages, and only its head is delivered. A message is `now` (it joins the
+running turn as soon as that turn can take it) or `later` (it needs a turn of its own). Every `now`
+message goes before every `later` one. Compaction, a starting turn or a slow provider make the head
+wait and so block everything behind it; they never change what a message is. Delivering a later
+message "because it can go in already" is how a split spoken message once arrived without its start.
+
+The rules live in [`packages/message-line`](../../packages/message-line/src/index.ts): written in
+Rattle, proved there against a plain queue (linearizable, in order, nothing lost or sent twice), and
+compiled to WebAssembly. To change a rule, change its contract and proof with it, run
+`scripts/prove.sh`, then `scripts/build.sh`. Never add a second way to queue, steer, promote, reorder
+or retry beside it: [`MessageLine.ts`](../../apps/server/src/orchestration-v2/MessageLine.ts) reads
+the line from the thread's runs, applies one step, and writes the places back in the same commit.
+
+The proof assumes these facts from outside our code:
+
+- A provider's answer to a steer is true: accepted, declined or read means just that.
+- An agent reads what it was given in the order it was given.
+- The Rattle to WebAssembly translator and the JavaScript engine are right.
+
+These are our own duties, which the proof does not cover: reading and writing the line faithfully,
+handling one command at a time per thread, and committing the new line together with its effects.
+
+Delegated completions leave the line once a turn accepts them. If that turn ends without reading
+one, the mailbox offers it again as a new message.
+
 ## Desktop process isolation
 
 Native modules never load on the Electron main process startup path. Native capabilities that can

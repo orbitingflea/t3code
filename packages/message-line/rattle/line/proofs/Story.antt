@@ -1,0 +1,528 @@
+-- What the rules of `specs` mean for every history of steps.
+from Prim.Native.Nat use suc, zero
+from Rattle.line.specs use
+    Cut, Does, DoesAll, Moved, Op, Placed, Queue, Rules, empty, move, promote, remove, send-later, send-now, take, view
+from Rattle.line.types use Event, Line, Reply
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, ltb, true, ℕ, ⊤, ◌++◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from std.List use append-nil, append_assoc
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- Every way in which a line can come about, with what its steps did to the plain queue.
+pub data History : List Op → Line → Type 0 where
+  new : History [] empty
+  after : {ops : List Op} {l : Line} → History ops l → (event : Event) (reply : Reply) (m : Line) (rules : Rules l event reply m)
+      → History (ops ++ rules.0.0) m
+
+-- 1. The line is linearizable: its history is one that the plain queue has too, one operation at
+-- a time, in the order of the steps.
+
+does_both : {q m r : Queue} (first second : List Op) → DoesAll q first m → DoesAll m second r → DoesAll q (first ++ second) r
+does_both {r = r} [] second same then = subst (λ q. DoesAll q second r) same then
+does_both (op ∷ first) second (between, does, rest) then = (between, does, does_both first second rest then)
+
+pub linearizable : {ops : List Op} {l : Line} → History ops l → DoesAll (view empty) ops (view l)
+linearizable new = refl
+linearizable (after {ops} history _ _ _ rules) = does_both ops rules.0.0 (linearizable history) rules.0.2
+
+-- 2. Nothing is lost and nothing comes twice: a message that was sent either waits, or was
+-- delivered, or was removed, and only one of these, once.
+
+abbrev pub one_if : Bool → ℕ
+one_if b = cond b 1 0
+
+abbrev pub count : ℕ → List ℕ → ℕ
+count _ [] = 0
+count k (x ∷ rest) = one_if (eqb x k) + count k rest
+
+abbrev pub delivered : ℕ → List Op → ℕ
+delivered _ [] = 0
+delivered k (take t ∷ ops) = one_if (eqb t k) + delivered k ops
+delivered k (_ ∷ ops) = delivered k ops
+
+abbrev pub removed : ℕ → List Op → ℕ
+removed _ [] = 0
+removed k (remove t ∷ ops) = one_if (eqb t k) + removed k ops
+removed k (_ ∷ ops) = removed k ops
+
+abbrev waiting : ℕ → Queue → ℕ
+waiting k q = count k q.now + count k q.later
+
+count-append : (k : ℕ) (a b : List ℕ) → count k (a ++ b) ≡ count k a + count k b
+count-append _ [] _ = omega
+count-append k (x ∷ a) b = omega (count-append k a b)
+
+count-cut : (k : ℕ) {items rest : List ℕ} {t : ℕ} → Cut items t rest → count k items ≡ one_if (eqb t k) + count k rest
+count-cut k {t} (x, y, is, less) =
+  omega (ap (count k) is, ap (count k) less, count-append k x (t ∷ y), count-append k x y)
+
+count-placed : (k : ℕ) {rest moved : List ℕ} {t : ℕ} (before : Option ℕ) → Placed rest t before moved
+    → count k moved ≡ one_if (eqb t k) + count k rest
+count-placed k {rest} {t} None is = omega (ap (count k) is, count-append k rest [ t ])
+count-placed k {t} (Some b) (x, y, is, now) =
+  omega (ap (count k) is, ap (count k) now, count-append k x (b ∷ y), count-append k x (t ∷ b ∷ y))
+
+count-moved : (k : ℕ) {items moved : List ℕ} {t : ℕ} (before : Option ℕ) → Moved items t before moved → count k moved ≡ count k items
+count-moved k before (rest, cut, placed) = omega (count-cut k cut, count-placed k before placed)
+
+abbrev pub sent : ℕ → ℕ → ℕ
+sent k next = one_if (ltb k next)
+
+one_more : (k next : ℕ) → sent k (next + 1) ≡ one_if (eqb next k) + sent k next
+one_more k next = grind
+
+accounts : (k : ℕ) {q r : Queue} (op : Op) → Does q op r
+    → delivered k [ op ] + removed k [ op ] + waiting k r + sent k q.next ≡ waiting k q + sent k r.next
+accounts k {q} (send-now t) (fresh, is) =
+  omega (ap (waiting k) is, ap (λ q. sent k q.next) is, ap (λ t. count k [ t ]) fresh, count-append k q.now [ t ], one_more k q.next)
+accounts k {q} (send-later t) (fresh, is) =
+  omega (ap (waiting k) is, ap (λ q. sent k q.next) is, ap (λ t. count k [ t ]) fresh, count-append k q.later [ t ], one_more k q.next)
+accounts k {q} (promote t) (rest, cut, is) =
+  omega (ap (waiting k) is, ap (λ q. sent k q.next) is, count-append k q.now [ t ], count-cut k cut)
+accounts k (remove t) (rest, inl (cut, is)) = omega (ap (waiting k) is, ap (λ q. sent k q.next) is, count-cut k cut)
+accounts k (remove t) (rest, inr (cut, is)) = omega (ap (waiting k) is, ap (λ q. sent k q.next) is, count-cut k cut)
+accounts k (move t before) (other, inl (moved, is)) =
+  omega (ap (waiting k) is, ap (λ q. sent k q.next) is, count-moved k before moved)
+accounts k (move t before) (other, inr (moved, is)) =
+  omega (ap (waiting k) is, ap (λ q. sent k q.next) is, count-moved k before moved)
+accounts k (take t) (rest, inl (first, is)) =
+  omega (ap (waiting k) is, ap (λ q. sent k q.next) is, ap (count k) first)
+accounts k (take t) (rest, inr (none, first, is)) =
+  omega (ap (waiting k) is, ap (λ q. sent k q.next) is, ap (count k) none, ap (count k) first)
+
+delivered-cons : (k : ℕ) (op : Op) (ops : List Op) → delivered k (op ∷ ops) ≡ delivered k [ op ] + delivered k ops
+delivered-cons k (send-now _) ops = omega
+delivered-cons k (send-later _) ops = omega
+delivered-cons k (promote _) ops = omega
+delivered-cons k (remove _) ops = omega
+delivered-cons k (move _ _) ops = omega
+delivered-cons k (take _) ops = omega
+
+removed-cons : (k : ℕ) (op : Op) (ops : List Op) → removed k (op ∷ ops) ≡ removed k [ op ] + removed k ops
+removed-cons k (send-now _) ops = omega
+removed-cons k (send-later _) ops = omega
+removed-cons k (promote _) ops = omega
+removed-cons k (remove _) ops = omega
+removed-cons k (move _ _) ops = omega
+removed-cons k (take _) ops = omega
+
+all_accounted : (k : ℕ) {q r : Queue} (ops : List Op) → DoesAll q ops r
+    → delivered k ops + removed k ops + waiting k r + sent k q.next ≡ waiting k q + sent k r.next
+all_accounted k [] same = omega (ap (waiting k) same, ap (λ q. sent k q.next) same)
+all_accounted k (op ∷ ops) (m, does, rest) =
+  omega (accounts k op does, all_accounted k ops rest, delivered-cons k op ops, removed-cons k op ops)
+
+pub exactly_once : {ops : List Op} {l : Line} → History ops l → (k : ℕ)
+    → delivered k ops + removed k ops + (count k (view l).now + count k (view l).later) ≡ one_if (ltb k l.next)
+exactly_once {ops} history k =
+  let none : sent k 0 ≡ 0 = grind in
+  omega (all_accounted k ops (linearizable history), none)
+
+-- 3. The agent gets the messages in order. Only the user changes the order, who can move or remove
+-- a message, or have one that waits for a turn of its own sent now.
+
+abbrev pub EntersNow : ℕ → Op → Type 0
+EntersNow k (send-now t) = t ≡ k
+EntersNow k (promote t) = t ≡ k
+EntersNow _ _ = ⊥
+
+abbrev pub EntersLater : ℕ → Op → Type 0
+EntersLater k (send-later t) = t ≡ k
+EntersLater _ _ = ⊥
+
+abbrev pub NotRemoved : ℕ → Op → Type 0
+NotRemoved k (remove t) = t ≢ k
+NotRemoved _ _ = ⊤
+
+abbrev pub NotPromoted : ℕ → Op → Type 0
+NotPromoted k (promote t) = t ≢ k
+NotPromoted _ _ = ⊤
+
+-- The user leaves the order of `x` before `y` alone.
+abbrev pub Left : ℕ → ℕ → Op → Type 0
+Left x _ (remove t) = t ≢ x
+Left x y (move t _) = (t ≢ x) × (t ≢ y)
+Left _ y (promote t) = t ≢ y
+Left _ _ _ = ⊤
+
+abbrev pub Every : (Op → Type 0) → List Op → Type 0
+Every _ [] = ⊤
+Every P (op ∷ ops) = P op × Every P ops
+
+-- `x` stands in the list, and `y` not before it.
+abbrev Ahead : ℕ → ℕ → List ℕ → Type 0
+Ahead _ _ [] = ⊥
+Ahead x y (t ∷ rest) = (t ≡ x) ⊎ ((t ≢ y) × Ahead x y rest)
+
+abbrev whole : Queue → List ℕ
+whole q = q.now ++ q.later
+
+ahead-append : {x y : ℕ} (a b : List ℕ) → Ahead x y a → Ahead x y (a ++ b)
+ahead-append [] _ h = absurd h
+ahead-append (t ∷ a) b (inl here) = inl here
+ahead-append (t ∷ a) b (inr (other, h)) = inr (other, ahead-append a b h)
+
+ahead-insert : {x y t : ℕ} (a b : List ℕ) → t ≢ y → Ahead x y (a ++ b) → Ahead x y (a ++ t ∷ b)
+ahead-insert [] _ other h = inr (other, h)
+ahead-insert (_ ∷ a) b other (inl here) = inl here
+ahead-insert (_ ∷ a) b other (inr (o, h)) = inr (o, ahead-insert a b other h)
+
+ahead-cut : {x y t : ℕ} (a b : List ℕ) → t ≢ x → Ahead x y (a ++ t ∷ b) → Ahead x y (a ++ b)
+ahead-cut [] _ other (inl here) = absurd (other here)
+ahead-cut [] _ other (inr (_, h)) = h
+ahead-cut (_ ∷ a) b other (inl here) = inl here
+ahead-cut (_ ∷ a) b other (inr (o, h)) = inr (o, ahead-cut a b other h)
+
+ahead-counted : {x y : ℕ} (a : List ℕ) → 1 ≤ count x a → count y a ≡ 0 → Ahead x y a
+ahead-counted [] some _ = absurd omega
+ahead-counted {x} {y} (t ∷ a) some none =
+  let cases : (t ≡ x) ⊎ (t ≢ x) = grind in
+  elim cases [
+    inl here ↦ inl here
+  | inr other ↦
+      let there : t ≢ y = grind in
+      let some : 1 ≤ count x a = grind in
+      let none : count y a ≡ 0 = grind in
+      inr (there, ahead-counted a some none)
+  ]
+
+ahead-promoted : {x y : ℕ} (a b c : List ℕ) → Ahead x y (a ++ b) → Ahead x y (a ++ x ∷ c)
+ahead-promoted [] _ _ _ = inl refl
+ahead-promoted (_ ∷ a) b c (inl here) = inl here
+ahead-promoted (_ ∷ a) b c (inr (o, h)) = inr (o, ahead-promoted a b c h)
+
+around : (front a b back : List ℕ) → front ++ (a ++ b) ++ back ≡ front ++ a ++ (b ++ back)
+around front a b back = ap (λ l. l ++ back) (sym (append_assoc front a b)) ∙ append_assoc (front ++ a) b back
+
+ahead-less : {x y t : ℕ} (front back : List ℕ) {items rest : List ℕ} → Cut items t rest → t ≢ x
+    → Ahead x y (front ++ items ++ back)
+    → Ahead x y (front ++ rest ++ back)
+ahead-less {x} {y} {t} front back (a, b, is, less) other h =
+  subst (λ l. Ahead x y (front ++ l ++ back)) (sym less)
+    (subst (Ahead x y) (sym (around front a b back))
+      (ahead-cut (front ++ a) (b ++ back) other
+        (subst (Ahead x y) (around front a (t ∷ b) back) (subst (λ l. Ahead x y (front ++ l ++ back)) is h))))
+
+ahead-more : {x y t : ℕ} (front back : List ℕ) {rest moved : List ℕ} (before : Option ℕ) → Placed rest t before moved → t ≢ y
+    → Ahead x y (front ++ rest ++ back)
+    → Ahead x y (front ++ moved ++ back)
+ahead-more {x} {y} {t} front back {rest} None is other h =
+  subst (λ l. Ahead x y (front ++ l ++ back)) (sym is)
+    (subst (Ahead x y) (sym (around front rest [ t ] back)) (ahead-insert (front ++ rest) back other h))
+ahead-more {x} {y} {t} front back (Some n) (a, b, is, now) other h =
+  subst (λ l. Ahead x y (front ++ l ++ back)) (sym now)
+    (subst (Ahead x y) (sym (around front a (t ∷ n ∷ b) back))
+      (ahead-insert (front ++ a) (n ∷ b ++ back) other
+        (subst (Ahead x y) (around front a (n ∷ b) back) (subst (λ l. Ahead x y (front ++ l ++ back)) is h))))
+
+in_later : {x y : ℕ} (now : List ℕ) {before after : List ℕ}
+    → (Ahead x y (now ++ before ++ []) → Ahead x y (now ++ after ++ []))
+    → Ahead x y (now ++ before)
+    → Ahead x y (now ++ after)
+in_later {x} {y} now {before} {after} change h =
+  subst (Ahead x y) (append-nil (now ++ after)) (change (subst (Ahead x y) (sym (append-nil (now ++ before))) h))
+
+one_step : {x y : ℕ} {q r : Queue} (op : Op) → Does q op r → y < q.next → Left x y op → Ahead x y (whole q)
+    → (1 ≤ delivered x [ op ]) ⊎ Ahead x y (whole r)
+one_step {x} {y} {q} (send-now t) (fresh, is) old _ h =
+  let other : t ≢ y = grind in
+  inr (subst (λ r. Ahead x y (whole r)) (sym is) (ahead-more [] q.later {rest = q.now} None refl other h))
+one_step {x} {y} {q} (send-later t) (fresh, is) old _ h =
+  inr (subst (λ r. Ahead x y (whole r)) (sym is)
+    (subst (Ahead x y) (append_assoc q.now q.later [ t ]) (ahead-append (whole q) [ t ] h)))
+one_step {x} {y} {q} (promote t) (rest, cut, is) _ other h =
+  let cases : (x ≡ t) ⊎ (t ≢ x) = grind in
+  let moved : Ahead x y (q.now ++ t ∷ rest) =
+    elim cases [
+      inl same ↦ subst (λ t. Ahead x y (q.now ++ t ∷ rest)) same (ahead-promoted q.now q.later rest h)
+    | inr apart ↦ ahead-insert q.now rest other (in_later q.now (ahead-less q.now [] cut apart) h)
+    ] in
+  inr (subst (λ r. Ahead x y (whole r)) (sym is) (subst (Ahead x y) (sym (append_assoc q.now [ t ] rest)) moved))
+one_step {x} {y} {q} (remove t) (rest, inl (cut, is)) _ other h =
+  inr (subst (λ r. Ahead x y (whole r)) (sym is) (ahead-less [] q.later cut other h))
+one_step {x} {y} {q} (remove t) (rest, inr (cut, is)) _ other h =
+  inr (subst (λ r. Ahead x y (whole r)) (sym is) (in_later q.now (ahead-less q.now [] cut other) h))
+one_step {x} {y} {q} (move t before) (moved, inl ((rest, cut, placed), is)) _ (not_x, not_y) h =
+  inr (subst (λ r. Ahead x y (whole r)) (sym is)
+    (ahead-more [] q.later before placed not_y (ahead-less [] q.later cut not_x h)))
+one_step {x} {y} {q} (move t before) (moved, inr ((rest, cut, placed), is)) _ (not_x, not_y) h =
+  inr (subst (λ r. Ahead x y (whole r)) (sym is)
+    (in_later q.now (λ h. ahead-more q.now [] before placed not_y (ahead-less q.now [] cut not_x h)) h))
+one_step {x} {y} {q} (take t) (rest, inl (first, is)) _ _ h =
+  let cases : (t ≡ x) ⊎ (t ≢ x) = grind in
+  elim cases [
+    inl same ↦ inl grind
+  | inr apart ↦
+      inr (subst (λ r. Ahead x y (whole r)) (sym is)
+        (ahead-cut [] (rest ++ q.later) apart (subst (λ now. Ahead x y (now ++ q.later)) first h)))
+  ]
+one_step {x} {y} {q} (take t) (rest, inr (none, first, is)) _ _ h =
+  let cases : (t ≡ x) ⊎ (t ≢ x) = grind in
+  elim cases [
+    inl same ↦ inl grind
+  | inr apart ↦
+      inr (subst (λ r. Ahead x y (whole r)) (sym is)
+        (ahead-cut [] rest apart
+          (subst (λ later. Ahead x y later) first (subst (λ now. Ahead x y (now ++ q.later)) none h))))
+  ]
+
+next_grows : {q r : Queue} (op : Op) → Does q op r → q.next ≤ r.next
+next_grows (send-now _) (_, is) = omega (ap (λ q. q.next) is)
+next_grows (send-later _) (_, is) = omega (ap (λ q. q.next) is)
+next_grows (promote _) (_, _, is) = omega (ap (λ q. q.next) is)
+next_grows (remove _) (_, inl (_, is)) = omega (ap (λ q. q.next) is)
+next_grows (remove _) (_, inr (_, is)) = omega (ap (λ q. q.next) is)
+next_grows (move _ _) (_, inl (_, is)) = omega (ap (λ q. q.next) is)
+next_grows (move _ _) (_, inr (_, is)) = omega (ap (λ q. q.next) is)
+next_grows (take _) (_, inl (_, is)) = omega (ap (λ q. q.next) is)
+next_grows (take _) (_, inr (_, _, is)) = omega (ap (λ q. q.next) is)
+
+not_first : {x y : ℕ} {q r : Queue} → x ≢ y → Does q (take y) r → Ahead x y (whole q) → ⊥
+not_first {x} {y} {q} apart (_, inl (first, _)) h =
+  elim (subst (λ now. Ahead x y (now ++ q.later)) first h) [ inl same ↦ apart (sym same) | inr (other, _) ↦ other refl ]
+not_first {x} {y} {q} apart (_, inr (none, first, _)) h =
+  elim (subst (λ later. Ahead x y later) first (subst (λ now. Ahead x y (now ++ q.later)) none h)) [
+    inl same ↦ apart (sym same) | inr (other, _) ↦ other refl
+  ]
+
+-- As long as the user leaves the order alone, `y` can't come out before `x`.
+waits : {x y : ℕ} {q r : Queue} (d g : List Op) → DoesAll q (d ++ take y ∷ g) r → x ≢ y → y < q.next
+    → Every (Left x y) d
+    → Ahead x y (whole q)
+    → 1 ≤ delivered x d
+waits [] _ (_, does, _) apart _ _ h = absurd (not_first apart does h)
+waits {x} {y} (op ∷ d) g (_, does, rest) apart old (left, all_left) h =
+  elim (one_step op does old left h) [
+    inl got ↦ omega (delivered-cons x op d)
+  | inr still ↦ omega (delivered-cons x op d, waits d g rest apart (omega (next_grows op does)) all_left still)
+  ]
+
+split_at : {q r : Queue} (a b : List Op) → DoesAll q (a ++ b) r → (m : Queue) × DoesAll q a m × DoesAll m b r
+split_at {q} [] b all = (q, refl, all)
+split_at (op ∷ a) b (between, does, rest) =
+  let (m, before, behind) = split_at a b rest in (m, (between, does, before), behind)
+
+-- What a queue looks like that some history led to.
+abbrev Sound : Queue → Type 0
+Sound q = (k : ℕ) → waiting k q ≤ sent k q.next
+
+sound : {q : Queue} (ops : List Op) → DoesAll (view empty) ops q → Sound q
+sound ops all k =
+  let none : sent k 0 ≡ 0 = grind in
+  omega (all_accounted k ops all, none)
+
+sound_next : {q r : Queue} (op : Op) → Sound q → Does q op r → Sound r
+sound_next {q} op before does k =
+  omega (before k, accounts k op does)
+
+sound_all : {q r : Queue} (ops : List Op) → Sound q → DoesAll q ops r → Sound r
+sound_all ops before all k = omega (before k, all_accounted k ops all)
+
+all_grow : {q r : Queue} (ops : List Op) → DoesAll q ops r → q.next ≤ r.next
+all_grow [] same = omega (ap (λ q. q.next) same)
+all_grow (op ∷ ops) (_, does, rest) = omega (next_grows op does, all_grow ops rest)
+
+counted : {t k : ℕ} → t ≡ k → one_if (eqb t k) ≡ 1
+counted same = grind
+
+not_counted : {t k : ℕ} → t ≢ k → one_if (eqb t k) ≡ 0
+not_counted other = grind
+
+entered_now : {q r : Queue} {k : ℕ} (op : Op) → Sound q → Does q op r → EntersNow k op
+    → (count k q.now ≡ 0) × (r.now ≡ q.now ++ [ k ]) × (k < r.next)
+entered_now {q} {r} {k} (send-now t) known (fresh, is) same =
+  let here : k ≡ q.next = omega (fresh, same) in
+  let none : sent k q.next ≡ 0 = grind in
+  (omega (known k, none), ap (λ q. q.now) is ∙ ap (λ t. q.now ++ [ t ]) same, omega (ap (λ q. q.next) is, here))
+entered_now {q} {r} {k} (promote t) known (rest, cut, is) same =
+  let one = counted same in
+  let there : 1 ≤ count k q.later = omega (count-cut k cut, one) in
+  let old : k < q.next = grind (known k, there) in
+  let single : sent k q.next ≤ 1 = grind in
+  (omega (known k, there, single), ap (λ q. q.now) is ∙ ap (λ t. q.now ++ [ t ]) same, omega (ap (λ q. q.next) is, old))
+entered_now (send-later _) _ _ same = elim same [ ]
+entered_now (remove _) _ _ same = elim same [ ]
+entered_now (move _ _) _ _ same = elim same [ ]
+entered_now (take _) _ _ same = elim same [ ]
+
+entered_later : {q r : Queue} {k : ℕ} (op : Op) → Sound q → Does q op r → EntersLater k op
+    → (count k (whole q) ≡ 0) × (whole r ≡ whole q ++ [ k ]) × (k < r.next) × (count k r.now ≡ 0)
+entered_later {q} {r} {k} (send-later t) known (fresh, is) same =
+  let here : k ≡ q.next = omega (fresh, same) in
+  let none : sent k q.next ≡ 0 = grind in
+  (omega (known k, none, count-append k q.now q.later),
+    ap whole is ∙ sym (append_assoc q.now q.later [ t ]) ∙ ap (λ t. whole q ++ [ t ]) same,
+    omega (ap (λ q. q.next) is, here),
+    omega (ap (λ q. count k q.now) is, known k, none))
+entered_later (send-now _) _ _ same = elim same [ ]
+entered_later (promote _) _ _ same = elim same [ ]
+entered_later (remove _) _ _ same = elim same [ ]
+entered_later (move _ _) _ _ same = elim same [ ]
+entered_later (take _) _ _ same = elim same [ ]
+
+now_stays : {x : ℕ} {q r : Queue} (op : Op) → Does q op r → NotRemoved x op → 1 ≤ count x q.now
+    → (1 ≤ delivered x [ op ]) ⊎ (1 ≤ count x r.now)
+now_stays {x} {q} (send-now t) (_, is) _ here = inr (omega (ap (λ q. count x q.now) is, count-append x q.now [ t ], here))
+now_stays {x} (send-later _) (_, is) _ here = inr (omega (ap (λ q. count x q.now) is, here))
+now_stays {x} {q} (promote t) (_, _, is) _ here =
+  inr (omega (ap (λ q. count x q.now) is, count-append x q.now [ t ], here))
+now_stays {x} (remove t) (_, inl (cut, is)) other here =
+  inr (omega (ap (λ q. count x q.now) is, count-cut x cut, not_counted other, here))
+now_stays {x} (remove _) (_, inr (_, is)) _ here = inr (omega (ap (λ q. count x q.now) is, here))
+now_stays {x} (move _ before) (_, inl (moved, is)) _ here =
+  inr (omega (ap (λ q. count x q.now) is, count-moved x before moved, here))
+now_stays {x} (move _ _) (_, inr (_, is)) _ here = inr (omega (ap (λ q. count x q.now) is, here))
+now_stays {x} {q} {r} (take t) (rest, inl (first, is)) _ here =
+  let split : (1 ≤ one_if (eqb t x)) ⊎ (1 ≤ count x rest) = omega (ap (count x) first, here) in
+  elim split [ inl got ↦ inl (omega got) | inr still ↦ inr (omega (ap (λ q. count x q.now) is, still)) ]
+now_stays {x} (take _) (_, inr (none, _, _)) _ here = absurd (omega (ap (count x) none, here))
+
+now_stays_all : {x : ℕ} {q r : Queue} (ops : List Op) → DoesAll q ops r → Every (NotRemoved x) ops → 1 ≤ count x q.now
+    → (1 ≤ delivered x ops) ⊎ (1 ≤ count x r.now)
+now_stays_all {x} [] same _ here = inr (omega (ap (λ q. count x q.now) same, here))
+now_stays_all {x} (op ∷ ops) (_, does, rest) (kept, all_kept) here =
+  elim (now_stays op does kept here) [
+    inl got ↦ inl (omega (delivered-cons x op ops, got))
+  | inr still ↦
+      elim (now_stays_all ops rest all_kept still) [
+        inl got ↦ inl (omega (delivered-cons x op ops, got)) | inr end ↦ inr end
+      ]
+  ]
+
+none_removed : {x : ℕ} (ops : List Op) → Every (NotRemoved x) ops → removed x ops ≡ 0
+none_removed [] _ = refl
+none_removed (send-now _ ∷ ops) (_, rest) = none_removed ops rest
+none_removed (send-later _ ∷ ops) (_, rest) = none_removed ops rest
+none_removed (promote _ ∷ ops) (_, rest) = none_removed ops rest
+none_removed {x} (remove t ∷ ops) (other, rest) =
+  omega (not_counted other, none_removed ops rest)
+none_removed (move _ _ ∷ ops) (_, rest) = none_removed ops rest
+none_removed (take _ ∷ ops) (_, rest) = none_removed ops rest
+
+delivered-append : (k : ℕ) (a b : List Op) → delivered k (a ++ b) ≡ delivered k a + delivered k b
+delivered-append _ [] _ = omega
+delivered-append k (op ∷ a) b = omega (delivered-cons k op (a ++ b), delivered-cons k op a, delivered-append k a b)
+
+now_absent : {y : ℕ} {q r : Queue} (op : Op) → Does q op r → NotPromoted y op → y < q.next → count y q.now ≡ 0 → count y r.now ≡ 0
+now_absent {y} {q} (send-now t) (fresh, is) _ old none =
+  let other : t ≢ y = grind in
+  omega (ap (λ q. count y q.now) is, count-append y q.now [ t ], not_counted other, none)
+now_absent {y} (send-later _) (_, is) _ _ none = omega (ap (λ q. count y q.now) is, none)
+now_absent {y} {q} (promote t) (_, _, is) other _ none =
+  omega (ap (λ q. count y q.now) is, count-append y q.now [ t ], not_counted other, none)
+now_absent {y} (remove _) (_, inl (cut, is)) _ _ none = omega (ap (λ q. count y q.now) is, count-cut y cut, none)
+now_absent {y} (remove _) (_, inr (_, is)) _ _ none = omega (ap (λ q. count y q.now) is, none)
+now_absent {y} (move _ before) (_, inl (moved, is)) _ _ none =
+  omega (ap (λ q. count y q.now) is, count-moved y before moved, none)
+now_absent {y} (move _ _) (_, inr (_, is)) _ _ none = omega (ap (λ q. count y q.now) is, none)
+now_absent {y} (take _) (_, inl (first, is)) _ _ none = omega (ap (λ q. count y q.now) is, ap (count y) first, none)
+now_absent {y} (take _) (_, inr (_, _, is)) _ _ _ = omega (ap (λ q. count y q.now) is)
+
+now_absent_all : {y : ℕ} {q r : Queue} (ops : List Op) → DoesAll q ops r → Every (NotPromoted y) ops → y < q.next → count y q.now ≡ 0
+    → count y r.now ≡ 0
+now_absent_all {y} [] same _ _ none = omega (ap (λ q. count y q.now) same, none)
+now_absent_all (op ∷ ops) (_, does, rest) (kept, all_kept) old none =
+  now_absent_all ops rest all_kept (omega (next_grows op does, old)) (now_absent op does kept old none)
+
+-- The claims below are all about one message that `e` puts into the line, another that `f` puts
+-- there later, and the moment when `z` comes out.
+parts : {ops : List Op} {l : Line} → History ops l → (a b d g : List Op) (e f : Op) {z : ℕ}
+    → ops ≡ a ++ e ∷ (b ++ f ∷ (d ++ take z ∷ g))
+    → (q0 q1 q2 q3 : Queue)
+      × Sound q0
+      × Does q0 e q1
+      × DoesAll q1 b q2
+      × Does q2 f q3
+      × DoesAll q3 (d ++ take z ∷ g) (view l)
+parts {l} history a b d g e f {z} is =
+  let all = subst (λ ops. DoesAll (view empty) ops (view l)) is (linearizable history) in
+  let (q0, before, (q1, enters, rest)) = split_at a (e ∷ (b ++ f ∷ (d ++ take z ∷ g))) all in
+  let (q2, meanwhile, (q3, follows, last)) = split_at b (f ∷ (d ++ take z ∷ g)) rest in
+  (q0, q1, q2, q3, sound a before, enters, meanwhile, follows, last)
+
+-- A message that was sent now first is delivered first.
+pub now_in_order : {ops : List Op} {l : Line} → History ops l → {x y : ℕ} {a b d g : List Op} {e f : Op}
+    → ops ≡ a ++ e ∷ (b ++ f ∷ (d ++ take y ∷ g))
+    → x ≢ y
+    → EntersNow x e
+    → EntersNow y f ⊎ EntersLater y f
+    → Every (NotRemoved x) b
+    → Every (Left x y) d
+    → 1 ≤ delivered x (b ++ d)
+now_in_order history {x} {y} {a} {b} {d} {g} {e} {f} is apart e_is f_is kept left =
+  let (q0, q1, q2, q3, sound0, does_e, does_b, does_f, last)  = parts history a b d g e f is in
+  let sound2 = sound_all b (sound_next e sound0 does_e) does_b in
+  let (_, now1, _) = entered_now e sound0 does_e e_is in
+  let one : one_if (eqb x x) ≡ 1 = counted refl in
+  let here : 1 ≤ count x q1.now = omega (ap (count x) now1, count-append x q0.now [ x ], one) in
+  elim (now_stays_all b does_b kept here) [
+    inl got ↦ omega (delivered-append x b d, got)
+  | inr still ↦
+      let (behind, old) : Ahead x y (whole q3) × (y < q3.next) =
+        elim f_is [
+          inl f_now ↦
+            let (none, now3, old) = entered_now f sound2 does_f f_now in
+            (subst (λ now. Ahead x y (now ++ q3.later)) (sym now3)
+                (ahead-append (q2.now ++ [ y ]) q3.later (ahead-append q2.now [ y ] (ahead-counted q2.now still none))),
+              old)
+        | inr f_later ↦
+            let (none, all3, old, _) = entered_later f sound2 does_f f_later in
+            let some : 1 ≤ count x (whole q2) = omega (count-append x q2.now q2.later, still) in
+            (subst (Ahead x y) (sym all3) (ahead-append (whole q2) [ y ] (ahead-counted (whole q2) some none)), old)
+        ] in
+      omega (delivered-append x b d, waits d g last apart old left behind)
+  ]
+
+-- Among the messages that wait for a turn of their own, the first sent is delivered first.
+pub later_in_order : {ops : List Op} {l : Line} → History ops l → {x y : ℕ} {a b d g : List Op} {e f : Op}
+    → ops ≡ a ++ e ∷ (b ++ f ∷ (d ++ take y ∷ g))
+    → x ≢ y
+    → EntersLater x e
+    → EntersLater y f
+    → Every (NotRemoved x) b
+    → Every (Left x y) d
+    → 1 ≤ delivered x (b ++ d)
+later_in_order history {x} {y} {a} {b} {d} {g} {e} {f} is apart e_is f_is kept left =
+  let (q0, q1, q2, q3, sound0, does_e, does_b, does_f, last)  = parts history a b d g e f is in
+  let sound2 = sound_all b (sound_next e sound0 does_e) does_b in
+  let (_, all1, old1, _) = entered_later e sound0 does_e e_is in
+  let one : one_if (eqb x x) ≡ 1 = counted refl in
+  let sent1 : sent x q1.next ≡ 1 = grind only (old1) in
+  let older : x < q2.next = omega (all_grow b does_b, old1) in
+  let sent2 : sent x q2.next ≡ 1 = grind only (older) in
+  let here : 1 ≤ waiting x q1 =
+    omega (ap (count x) all1, count-append x (whole q0) [ x ], count-append x q1.now q1.later, one) in
+  let cases : (1 ≤ delivered x b) ⊎ (1 ≤ waiting x q2) =
+    omega (all_accounted x b does_b, none_removed b kept, sent1, sent2, here) in
+  elim cases [
+    inl got ↦ omega (delivered-append x b d, got)
+  | inr still ↦
+      let (none, all3, old, _) = entered_later f sound2 does_f f_is in
+      let some : 1 ≤ count x (whole q2) = omega (count-append x q2.now q2.later, still) in
+      let behind = subst (Ahead x y) (sym all3) (ahead-append (whole q2) [ y ] (ahead-counted (whole q2) some none)) in
+      omega (delivered-append x b d, waits d g last apart old left behind)
+  ]
+
+-- A message that waits for a turn of its own lets every message pass that is sent now.
+pub now_goes_first : {ops : List Op} {l : Line} → History ops l → {x y : ℕ} {a b d g : List Op} {e f : Op}
+    → ops ≡ a ++ e ∷ (b ++ f ∷ (d ++ take y ∷ g))
+    → x ≢ y
+    → EntersLater y e
+    → EntersNow x f
+    → Every (NotPromoted y) b
+    → Every (Left x y) d
+    → 1 ≤ delivered x d
+now_goes_first history {x} {y} {a} {b} {d} {g} {e} {f} is apart e_is f_is kept left =
+  let (q0, q1, q2, q3, sound0, does_e, does_b, does_f, last)  = parts history a b d g e f is in
+  let sound2 = sound_all b (sound_next e sound0 does_e) does_b in
+  let (_, _, old1, none1) = entered_later e sound0 does_e e_is in
+  let none = now_absent_all b does_b kept old1 none1 in
+  let (_, now3, _) = entered_now f sound2 does_f f_is in
+  let one : one_if (eqb x x) ≡ 1 = counted refl in
+  let some : 1 ≤ count x (q2.now ++ [ x ]) = omega (count-append x q2.now [ x ], one) in
+  let absent : count y (q2.now ++ [ x ]) ≡ 0 = omega (count-append y q2.now [ x ], not_counted apart, none) in
+  let behind =
+    subst (λ now. Ahead x y (now ++ q3.later)) (sym now3)
+      (ahead-append (q2.now ++ [ x ]) q3.later (ahead-counted (q2.now ++ [ x ]) some absent)) in
+  waits d g last apart (omega (all_grow b does_b, next_grows f does_f, old1)) left behind
