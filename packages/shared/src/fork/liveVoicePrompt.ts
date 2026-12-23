@@ -3,6 +3,7 @@ import {
   LIVE_VOICE_CONTEXT_KIND,
   LIVE_VOICE_MAX_SELECTED_TEXT_CHARS,
   LiveVoiceContextPayload,
+  type LiveVoiceChunkRole,
   type OrchestrationMessageContext,
   type UnknownContextRecord,
 } from "@t3tools/contracts";
@@ -15,6 +16,30 @@ export const LIVE_VOICE_SYSTEM_PROMPT = [
   "Before making code edits, deleting files, or running commands with side effects, confirm briefly in text first unless the user explicitly asked you to proceed.",
   "If selected screen text is attached, treat it as optional reference only; the user may not have selected it intentionally.",
 ].join("\n");
+
+export const LIVE_VOICE_FINALIZE_ONLY_TEXT = "Finished speaking.";
+
+export function formatLiveVoiceChunkPrompt(
+  chunkRole: LiveVoiceChunkRole,
+  utteranceId?: string | undefined,
+): string {
+  if (chunkRole === "preliminary") {
+    const opening =
+      utteranceId === undefined
+        ? "This audio clip is an early part of a longer spoken message; the user is still speaking and more will follow shortly."
+        : `This audio clip is an early part of spoken message ${utteranceId}; the user is still speaking and more will follow shortly.`;
+    return [
+      opening,
+      "Start read-only preparation now (such as reading mentioned files, searching code, or checking context) so you are ready when the rest arrives.",
+      "Do not edit files, run commands with side effects, or assume the request is complete yet.",
+      "If you finish read-only preparation before the rest arrives, reply briefly in one short sentence that you are ready for the rest.",
+    ].join("\n");
+  }
+
+  return utteranceId === undefined
+    ? "This is the final part of the spoken message that started in the preceding early clip(s). Combine it with the earlier part(s) and respond to the complete request now, even if this closing clip is brief or contains no new words."
+    : `This is the final part of spoken message ${utteranceId}. Combine it only with the earlier clip(s) of spoken message ${utteranceId} (ignore any older uncompleted early clips) and respond to the complete request now, even if this closing clip is brief or contains no new words.`;
+}
 
 const DEFAULT_LIVE_VOICE_CONTEXT_ID = ComposerContextId.make("fork_live_voice");
 
@@ -36,9 +61,15 @@ export function normalizeLiveVoiceSelectedText(raw: string | null | undefined): 
 export function createLiveVoiceContextRecord(input?: {
   readonly contextId?: ComposerContextId;
   readonly selectedText?: string | null;
+  readonly chunkRole?: LiveVoiceChunkRole | undefined;
+  readonly utteranceId?: string | undefined;
 }): UnknownContextRecord {
   const selectedText = normalizeLiveVoiceSelectedText(input?.selectedText);
-  const payload: LiveVoiceContextPayload = selectedText === undefined ? {} : { selectedText };
+  const payload: LiveVoiceContextPayload = {
+    ...(selectedText === undefined ? {} : { selectedText }),
+    ...(input?.chunkRole === undefined ? {} : { chunkRole: input.chunkRole }),
+    ...(input?.utteranceId === undefined ? {} : { utteranceId: input.utteranceId }),
+  };
   return {
     version: 1,
     contextId: input?.contextId ?? DEFAULT_LIVE_VOICE_CONTEXT_ID,
@@ -74,8 +105,12 @@ export function appendLiveVoicePromptContext(
   if (liveVoice === null) return text;
 
   const selectedText = normalizeLiveVoiceSelectedText(liveVoice.selectedText);
+  const promptLines = [LIVE_VOICE_SYSTEM_PROMPT];
+  if (liveVoice.chunkRole !== undefined) {
+    promptLines.push(formatLiveVoiceChunkPrompt(liveVoice.chunkRole, liveVoice.utteranceId));
+  }
   const blocks = [
-    `<live_voice_discussion_mode>\n${LIVE_VOICE_SYSTEM_PROMPT}\n</live_voice_discussion_mode>`,
+    `<live_voice_discussion_mode>\n${promptLines.join("\n")}\n</live_voice_discussion_mode>`,
   ];
   if (selectedText !== undefined) {
     blocks.push(

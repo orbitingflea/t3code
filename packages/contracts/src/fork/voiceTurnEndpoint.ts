@@ -8,10 +8,15 @@ export const VOICE_VAD_MODEL_HTTP_PATH = "/api/fork/voice/vad-model" as const;
 export const LIVE_VOICE_CONTEXT_KIND = "fork-live-voice" as const;
 export const LIVE_VOICE_MAX_SELECTED_TEXT_CHARS = 2_000 as const;
 
+export const LiveVoiceChunkRole = Schema.Literals(["preliminary", "final"]);
+export type LiveVoiceChunkRole = typeof LiveVoiceChunkRole.Type;
+
 export const LiveVoiceContextPayload = Schema.Struct({
   selectedText: Schema.optionalKey(
     Schema.String.check(Schema.isMaxLength(LIVE_VOICE_MAX_SELECTED_TEXT_CHARS)),
   ),
+  chunkRole: Schema.optionalKey(LiveVoiceChunkRole),
+  utteranceId: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,64}$/))),
 });
 export type LiveVoiceContextPayload = typeof LiveVoiceContextPayload.Type;
 
@@ -30,6 +35,7 @@ export type VoiceTurnEndpointResult = typeof VoiceTurnEndpointResult.Type;
 
 export const VoiceTurnEndpointPrepareResult = Schema.Struct({
   ready: Schema.Literal(true),
+  earlyChunkSupported: Schema.optionalKey(Schema.Boolean),
 });
 export type VoiceTurnEndpointPrepareResult = typeof VoiceTurnEndpointPrepareResult.Type;
 

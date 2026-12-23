@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, type LiveVoiceChunkRole } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { claimVoiceMicrophone, type VoiceMicrophoneOwner } from "../../speech/voiceInputSession";
@@ -44,14 +44,16 @@ function createHarness(overrides?: Partial<LiveVoiceSessionDeps>) {
 
   const sent: Array<{
     target: LiveVoiceTarget;
-    wav: Uint8Array;
+    wav: Uint8Array | null;
     selectedText: string | undefined;
+    chunkRole?: LiveVoiceChunkRole | undefined;
+    utteranceId?: string | undefined;
   }> = [];
   const drafted: Array<{ target: LiveVoiceTarget; wav: Uint8Array }> = [];
   const detectResults: Array<{ complete: boolean } | Error> = [];
 
   const controller = new LiveVoiceSessionController({
-    prepareEndpoint: async () => {},
+    prepareEndpoint: async () => ({ earlyChunkSupported: true }),
     fetchVadModel: async () => Uint8Array.from([1, 2, 3]),
     detectTurnEndpoint: async () => {
       const next = detectResults.shift() ?? { complete: true };
@@ -137,7 +139,7 @@ describe("LiveVoiceSessionController", () => {
     });
     expect(h.sent[0]!.target.threadId).toBe(target.threadId);
     expect(h.sent[0]!.selectedText).toBe("  selected code line  ");
-    expect(h.sent[0]!.wav.byteLength).toBeGreaterThan(44);
+    expect(h.sent[0]!.wav?.byteLength).toBeGreaterThan(44);
 
     selected = undefined;
     h.emitSpeech(20, 0.9);
@@ -319,5 +321,96 @@ describe("LiveVoiceSessionController", () => {
 
     expect(liveVoiceSession.getSnapshot().phase).toBe("idle");
     expect(readBoundThreadSelectedText("not-presented")).toBeUndefined();
+  });
+
+  it("dispatches preliminary and final chunk roles across long speech and aborts stale pause checks on resumption", async () => {
+    const detectSignals: AbortSignal[] = [];
+    const resolveDetect: Array<(result: { complete: boolean }) => void> = [];
+    const h = createHarness({
+      detectTurnEndpoint: (_envId, _wav, signal) => {
+        detectSignals.push(signal);
+        if (detectSignals.length === 1) {
+          return new Promise<{ complete: boolean }>((resolve) => {
+            resolveDetect.push(resolve);
+          });
+        }
+        return Promise.resolve({ complete: true });
+      },
+    });
+    const target = makeTarget("thread-early");
+
+    await h.controller.start(target);
+    h.emitSpeech(380, 0.9);
+    h.emitSpeech(19, 0.05);
+    expect(detectSignals).toHaveLength(1);
+    expect(detectSignals[0]!.aborted).toBe(false);
+
+    h.emitSpeech(1, 0.9);
+    expect(detectSignals[0]!.aborted).toBe(true);
+    expect(h.controller.getSnapshot().phase).toBe("speaking");
+    resolveDetect[0]?.({ complete: true });
+
+    await vi.waitFor(() => {
+      expect(h.sent).toHaveLength(1);
+    });
+    expect(h.sent[0]!.chunkRole).toBe("preliminary");
+    expect(h.sent[0]!.utteranceId).toMatch(/^lv_[a-f0-9-]+-1$/);
+
+    h.emitSpeech(1, 0.9);
+    h.emitSpeech(19, 0.05);
+    await vi.waitFor(() => {
+      expect(h.sent).toHaveLength(2);
+    });
+    expect(h.sent[1]!.chunkRole).toBe("final");
+    expect(h.sent[1]!.utteranceId).toBe(h.sent[0]!.utteranceId);
+    expect(h.sent[1]!.wav).toBeNull();
+    expect(h.controller.getSnapshot().phase).toBe("listening");
+
+    await h.controller.hangUp();
+  });
+
+  it("disables early splitting on older servers and drafts remaining chunks when a preliminary upload fails", async () => {
+    const legacy = createHarness({
+      prepareEndpoint: async () => {},
+    });
+    await legacy.controller.start(makeTarget("thread-legacy"));
+    legacy.emitSpeech(380, 0.9);
+    legacy.emitSpeech(8, 0.05);
+    legacy.emitSpeech(20, 0.9);
+    expect(legacy.sent).toHaveLength(0);
+    legacy.emitSpeech(19, 0.05);
+    await vi.waitFor(() => {
+      expect(legacy.sent).toHaveLength(1);
+    });
+    expect(legacy.sent[0]!.chunkRole).toBeUndefined();
+    await legacy.controller.hangUp();
+
+    let failFirst = true;
+    const h = createHarness({
+      dispatchVoiceTurn: async (input) => {
+        if (failFirst) {
+          failFirst = false;
+          throw new Error("Preliminary upload failed");
+        }
+        h.sent.push(input);
+      },
+    });
+    await h.controller.start(makeTarget("thread-fail-early"));
+    h.emitSpeech(380, 0.9);
+    h.emitSpeech(8, 0.05);
+    h.emitSpeech(20, 0.9);
+    h.emitSpeech(19, 0.05);
+    await vi.waitFor(() => {
+      expect(h.drafted).toHaveLength(2);
+    });
+    expect(h.sent).toHaveLength(0);
+
+    h.emitSpeech(20, 0.9);
+    h.emitSpeech(19, 0.05);
+    await vi.waitFor(() => {
+      expect(h.sent).toHaveLength(1);
+    });
+    expect(h.sent[0]!.chunkRole).toBeUndefined();
+    await h.controller.hangUp();
   });
 });
