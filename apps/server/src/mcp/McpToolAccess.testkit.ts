@@ -1,5 +1,4 @@
 import {
-  type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   ProjectId,
   type ProviderInteractionMode,
@@ -13,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 
 const EPOCH = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
@@ -74,7 +74,7 @@ export const liveThreadsLayer = Layer.effect(
 
 export const idleThreadProjection = (
   shell: OrchestrationV2ThreadShell,
-): OrchestrationV2ThreadProjection => {
+): ProjectionStore.ServerThreadRecords => {
   const {
     status: _status,
     activeRunId: _activeRunId,
@@ -96,6 +96,7 @@ export const idleThreadProjection = (
     subagents: [],
     providerSessions: [],
     providerThreads: [],
+    backgroundJobs: [],
     providerTurns: [],
     runtimeRequests: [],
     messages: [],

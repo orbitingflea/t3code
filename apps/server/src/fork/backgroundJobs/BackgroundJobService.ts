@@ -250,13 +250,13 @@ const makeWithPendingWork = Effect.gen(function* () {
         Effect.provideService(HostProcess.Platform, platform),
       );
 
-  // Only running commands block a thread. Keep the id until notification succeeds.
+  // A command blocks its thread until its wake is delivered. Null: its record could not be read.
   const pending = new Map<
     string,
     { readonly threadId: ThreadId; readonly task: OrchestrationV2PendingBackgroundTask } | null
   >();
 
-  const addActiveRecord = (record: BackgroundJobRecord) => {
+  const addPendingRecord = (record: BackgroundJobRecord) => {
     pending.set(record.id, { threadId: record.threadId, task: toPendingBackgroundTask(record) });
   };
 
@@ -367,8 +367,7 @@ const makeWithPendingWork = Effect.gen(function* () {
       }
       const item = yield* inspectRecord(record, nowMs);
       if (pending.get(id) !== prior) continue;
-      if (item.state.kind === "running") addActiveRecord(record);
-      else pending.set(id, null);
+      addPendingRecord(record);
       inspected.push(item);
     }
     return inspected;
@@ -530,6 +529,7 @@ const makeWithPendingWork = Effect.gen(function* () {
     const record: BackgroundJobRecord = {
       id,
       threadId: input.threadId,
+      ...(input.caller.runId === null ? {} : { runId: input.caller.runId }),
       command: input.command,
       cwd: actualCwd,
       ...(trimmedName && trimmedName.length > 0 ? { name: trimmedName } : {}),
@@ -554,7 +554,7 @@ const makeWithPendingWork = Effect.gen(function* () {
       yield* persist(record);
       yield* handle.unref.pipe(Effect.orDie, Effect.asVoid);
       handedOff = true;
-      addActiveRecord(record);
+      addPendingRecord(record);
     }).pipe(Effect.uninterruptible);
     const started: StartedBackgroundJob = {
       id,
@@ -716,7 +716,7 @@ const makeWithPendingWork = Effect.gen(function* () {
       } satisfies StoppedBackgroundJob;
     }
     if (inspected.state.kind === "exited") {
-      if (needsInspection(record)) pending.set(record.id, null);
+      if (needsInspection(record)) addPendingRecord(record);
       return {
         id: record.id,
         status: "already_exited",
@@ -749,7 +749,7 @@ const makeWithPendingWork = Effect.gen(function* () {
       if (record.limits && agentScope.reapScope) {
         if (!(yield* agentScope.reapScope(record.unit)).reaped) {
           yield* writeRecord(record).pipe(Effect.ignore({ log: true }));
-          addActiveRecord(record);
+          addPendingRecord(record);
           return yield* new BackgroundJobStartError({
             message: "Stop was requested, but process group termination could not be confirmed.",
           });

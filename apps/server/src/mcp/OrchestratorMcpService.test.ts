@@ -39,7 +39,6 @@ import {
   ThreadId,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
-  type OrchestrationV2ThreadProjection,
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -131,10 +130,10 @@ const makeStubAdapter = (
 
 const makeThreadProjection = (
   id: ThreadId,
-  overrides: Partial<Omit<OrchestrationV2ThreadProjection, "thread">> & {
-    readonly thread?: Partial<OrchestrationV2ThreadProjection["thread"]>;
+  overrides: Partial<Omit<ProjectionStore.ServerThreadRecords, "thread">> & {
+    readonly thread?: Partial<ProjectionStore.ServerThreadRecords["thread"]>;
   } = {},
-): OrchestrationV2ThreadProjection => {
+): ProjectionStore.ServerThreadRecords => {
   const base = idleThreadProjection(liveThreadShell(id));
   const { thread: threadOverrides, ...rest } = overrides;
   return {
@@ -1425,7 +1424,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
         });
       // Older tasks the parent and child dispatched and that have long settled.
       const settledThreadId = ThreadId.make("thread:mcp-cancel-grandchild-settled");
-      const projections = new Map<ThreadId, OrchestrationV2ThreadProjection>([
+      const projections = new Map<ThreadId, ProjectionStore.ServerThreadRecords>([
         [
           parentThreadId,
           makeThreadProjection(parentThreadId, {
@@ -1638,7 +1637,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
   const parentProjection = (
     subagents: ReadonlyArray<OrchestrationV2Subagent>,
     modelSelection: ModelSelection = { instanceId: codexInstanceId, model: "gpt-5.4" },
-  ): OrchestrationV2ThreadProjection =>
+  ): ProjectionStore.ServerThreadRecords =>
     makeThreadProjection(parentThreadId, {
       thread: {
         projectId,

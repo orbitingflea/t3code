@@ -10,6 +10,7 @@ import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2CreationSource,
   OrchestrationV2DomainEvent,
+  OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderRef,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
@@ -423,22 +424,36 @@ export function subagentHoldsCompletion(
   );
 }
 
+interface OpenBackgroundWork {
+  readonly providerThreads: ReadonlyArray<
+    Pick<OrchestrationV2ThreadProjection["providerThreads"][number], "pendingBackgroundTasks">
+  >;
+  readonly backgroundJobs: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
+}
+
+/** Background work a thread left open, whether its provider or the server runs it. */
+export function openBackgroundTasks(
+  thread: OpenBackgroundWork,
+): ReadonlyArray<OrchestrationV2PendingBackgroundTask> {
+  return [
+    ...thread.providerThreads.flatMap((row) => row.pendingBackgroundTasks ?? []),
+    ...thread.backgroundJobs,
+  ];
+}
+
 /**
  * `unsettled`: the task has no result and no cancel, so a Monitor-woken run that completed
  * continued its wait and is its work, not an acknowledgement after its report. A cancel keeps
  * the run it stopped as the result.
  */
 export function delegatedTaskProgress(
-  projection: {
+  projection: OpenBackgroundWork & {
     readonly runs: OrchestrationV2ThreadProjection["runs"];
     readonly messages: ReadonlyArray<
       Pick<OrchestrationV2ConversationMessage, "runId" | "notification" | "createdBy">
     >;
     readonly subagents: ReadonlyArray<
       Pick<OrchestrationV2ThreadProjection["subagents"][number], "status" | "completionDelivery">
-    >;
-    readonly providerThreads: ReadonlyArray<
-      Pick<OrchestrationV2ThreadProjection["providerThreads"][number], "pendingBackgroundTasks">
     >;
   },
   options?: { readonly unsettled?: boolean },
@@ -467,9 +482,7 @@ export function delegatedTaskProgress(
   const awaitsUserRun = workRuns.some((run) => held(run) && userRunIds.has(run.id));
   const children =
     projection.subagents.some(subagentHoldsCompletion) ||
-    projection.providerThreads.some((thread) =>
-      backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []),
-    );
+    backgroundWorkHoldsCompletion(openBackgroundTasks(projection));
   const resultRun = workRuns
     .filter((run) => terminal(run.status) && (run.startedAt !== null || run.ordinal === 1))
     .toSorted((a, b) => (runRanAfter(a, b) ? -1 : runRanAfter(b, a) ? 1 : 0))[0];

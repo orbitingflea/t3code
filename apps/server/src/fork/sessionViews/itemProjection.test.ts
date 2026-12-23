@@ -20,6 +20,7 @@ import * as Layer from "effect/Layer";
 
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as OrchestratorMcpService from "../../mcp/OrchestratorMcpService.ts";
+import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadLaunchService from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
@@ -241,8 +242,9 @@ it.effect(
         messages: [],
         contextTransfers: [],
         subagents: [],
+        backgroundJobs: [],
         updatedAt: now,
-      } as unknown as OrchestrationV2ThreadProjection;
+      } as unknown as ProjectionStore.ServerThreadRecords;
 
       const serviceLayer = OrchestratorMcpService.layer.pipe(
         Layer.provide(

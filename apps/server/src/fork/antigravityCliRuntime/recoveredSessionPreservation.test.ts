@@ -411,7 +411,7 @@ it.effect(
               getForkSourceRunIds: () => Effect.succeed([]),
               getInheritedBackgroundTurnItems: () => Effect.succeed([]),
               getThread: () => Effect.succeed(projection.thread),
-              getThreadRecords: () => Effect.succeed(projection),
+              getThreadRecords: () => Effect.succeed({ ...projection, backgroundJobs: [] }),
               getTurnStartContext: () =>
                 Effect.succeed({
                   ...projection,

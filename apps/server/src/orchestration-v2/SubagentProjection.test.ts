@@ -95,7 +95,7 @@ function taskFixture() {
     checkpointId: null,
     contextHandoffId: null,
   };
-  return { projection: { ...projection, runs: [run] }, run };
+  return { projection: { ...projection, backgroundJobs: [], runs: [run] }, run };
 }
 
 it("starts a subagent child with none of the parent's issue links", () => {

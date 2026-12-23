@@ -1,4 +1,4 @@
-import { ThreadId } from "@t3tools/contracts";
+import { RunId, ThreadId } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -20,6 +20,8 @@ const DEFAULT_TAIL_MAX_LINES = 40;
 export const BackgroundJobRecord = Schema.Struct({
   id: Schema.String,
   threadId: ThreadId,
+  /** The run that started it. */
+  runId: Schema.optional(RunId),
   command: Schema.String,
   cwd: Schema.String,
   name: Schema.optional(Schema.String),

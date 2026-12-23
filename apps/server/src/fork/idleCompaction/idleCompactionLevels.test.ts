@@ -9,7 +9,6 @@ import {
   idleCompactionOf,
   MessageId,
   NodeId,
-  type OrchestrationV2ThreadProjection,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -56,7 +55,9 @@ const nodeId = NodeId.make("root-node");
 const decodeServerSettings = Schema.decodeUnknownOption(ServerSettingsSchema);
 
 type Projection = {
-  -readonly [Key in keyof OrchestrationV2ThreadProjection]: OrchestrationV2ThreadProjection[Key];
+  -readonly [
+    Key in keyof ProjectionStore.ServerThreadRecords
+  ]: ProjectionStore.ServerThreadRecords[Key];
 };
 
 /** Appends a completed run at `offset`, as its run.updated event reports it. */
@@ -236,6 +237,7 @@ function projection(): Projection {
     contextTransfers: [],
     attempts: [],
     nodes: [],
+    backgroundJobs: [],
     subagents: [],
     providerSessions: [],
     plans: [],

@@ -6,6 +6,7 @@ import {
   type OrchestrationV2ThreadShell,
   ProjectId,
   ProviderInstanceId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import { AgentScope } from "@t3tools/shared/AgentScope";
@@ -78,6 +79,7 @@ function makeThreadShell(
 
 interface FakeThreadsHarness {
   readonly dispatched: Array<DispatchedMessage>;
+  readonly settled: Array<ThreadId>;
   readonly setFailDispatch: (error: Error | null) => void;
   readonly layer: Layer.Layer<ThreadManagementService.ThreadManagementService>;
 }
@@ -86,6 +88,7 @@ function makeFakeThreads(
   shells: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>,
 ): FakeThreadsHarness {
   const dispatched: Array<DispatchedMessage> = [];
+  const settled: Array<ThreadId> = [];
   let failError: Error | null = null;
 
   const service = {
@@ -105,10 +108,12 @@ function makeFakeThreads(
       }
       return Effect.succeed({ sequence: dispatched.length, storedEvents: [] });
     },
+    recoverDelegatedTask: (threadId: ThreadId) => Effect.sync(() => void settled.push(threadId)),
   } as unknown as ThreadManagementService.ThreadManagementService["Service"];
 
   return {
     dispatched,
+    settled,
     setFailDispatch: (error) => {
       failError = error;
     },
@@ -186,6 +191,7 @@ it.effect("wakes the thread with exit code, log path, and tail once, then marks 
           record: {
             id: "job_0001",
             threadId,
+            runId: RunId.make("run-starter"),
             command: "pnpm test",
             cwd: dir,
             name: "unit-tests",
@@ -211,6 +217,7 @@ it.effect("wakes the thread with exit code, log path, and tail once, then marks 
         expect(wake.createdBy).toBe("agent");
         expect(wake.creationSource).toBe("server");
         expect(wake.notification).toEqual({
+          sourceRunId: "run-starter",
           source: { kind: "command", commandCount: 1 },
           outcome: "completed",
           summary: 'Command "unit-tests" finished (exit 0)',
@@ -261,6 +268,7 @@ it.effect("retries after a transient dispatch failure and delivers once dispatch
 
         yield* reactor.sweep;
         expect(threads.dispatched).toHaveLength(0);
+        expect(threads.settled).toEqual([]);
         expect((yield* service.list(threadId))[0]!.delivered).toBe(false);
 
         threads.setFailDispatch(null);
@@ -268,6 +276,7 @@ it.effect("retries after a transient dispatch failure and delivers once dispatch
         expect(threads.dispatched).toHaveLength(1);
         expect(threads.dispatched[0]!.notification?.outcome).toBe("failed");
         expect(threads.dispatched[0]!.text).toContain("exit 2");
+        expect(threads.settled).toEqual([threadId]);
         expect((yield* service.list(threadId))[0]!.delivered).toBe(true);
       }).pipe(Effect.provide(makeReactorTestLayer(dir, threads.layer)));
     }),
@@ -344,6 +353,8 @@ it.effect(
           expect(wake.notification?.outcome).toBe("unknown");
           expect(wake.text).toContain("exited without an exit code");
 
+          // A wake the thread never gets must not hold a delegated task open.
+          expect(threads.settled).toContain(archivedThreadId);
           const archivedJobs = yield* service.list(archivedThreadId);
           expect(archivedJobs[0]!.delivered).toBe(true);
         }).pipe(Effect.provide(makeReactorTestLayer(dir, threads.layer)));

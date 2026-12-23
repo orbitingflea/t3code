@@ -2267,6 +2267,7 @@ const make = Effect.gen(function* () {
           "contextTransfers",
           "subagents",
           "providerThreads",
+          "backgroundJobs",
           "providerTurns",
           "runtimeRequests",
           "nodes",
