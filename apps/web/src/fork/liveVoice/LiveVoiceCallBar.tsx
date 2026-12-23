@@ -19,6 +19,8 @@ import { VoiceLevelLine } from "../../components/chat/VoiceLevelLine";
 import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Spinner } from "../../components/ui/spinner";
+import { useComposerDraftStore } from "../../composerDraftStore";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "../../lib/utils";
 import { useVoiceOwnerPresented } from "../../speech/voiceInputSession";
 import { textDirection } from "../../textDirection";
@@ -51,8 +53,44 @@ function liveVoicePhaseLabel(phase: LiveVoiceSessionPhase): string {
   }
 }
 
+function useLiveVoiceEscapeListener(
+  targetWindow: Window | null,
+  controller: LiveVoiceSessionController,
+  enabled: boolean,
+): void {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to capture-phase Escape only while live voice is active in this window
+  useEffect(() => {
+    if (!enabled || !targetWindow) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      if (controller.cancelUtteranceToDraft()) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    targetWindow.addEventListener("keydown", onKeyDown, true);
+    return () => targetWindow.removeEventListener("keydown", onKeyDown, true);
+  }, [controller, enabled, targetWindow]);
+}
+
 function useLiveVoiceTargetPresented(target: LiveVoiceTarget | null): boolean {
-  const ownerPresented = useVoiceOwnerPresented(target?.ownerKey ?? null);
+  const draftStillMatchesEnv = useComposerDraftStore((store) => {
+    if (!target) return false;
+    if (typeof target.draftTarget !== "string") return true;
+    const draft = store.getDraftThread(target.draftTarget);
+    return draft !== null && draft.environmentId === target.environmentId;
+  });
+  const ownerPresented = useVoiceOwnerPresented(
+    target && draftStillMatchesEnv ? target.ownerKey : null,
+  );
   const threadPresented = useVoiceOwnerPresented(
     target ? scopedThreadKey(scopeThreadRef(target.environmentId, target.threadId)) : null,
   );
@@ -62,16 +100,23 @@ function useLiveVoiceTargetPresented(target: LiveVoiceTarget | null): boolean {
 export function DockedLiveVoiceBar(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId | null;
-  readonly ownerKey: string;
   readonly controller?: LiveVoiceSessionController;
 }) {
   const controller = props.controller ?? liveVoiceSession;
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+  const ownerWindow = useOwnerWindow();
 
-  if (
-    snapshot.phase === "idle" ||
-    !matchesLiveVoiceTarget(snapshot.target, props.ownerKey, props.environmentId, props.threadId)
-  ) {
+  const matchesHere =
+    snapshot.phase !== "idle" &&
+    matchesLiveVoiceTarget(snapshot.target, props.environmentId, props.threadId);
+  const isPopoutWindow = typeof window !== "undefined" && ownerWindow !== window;
+  useLiveVoiceEscapeListener(
+    ownerWindow,
+    controller,
+    isPopoutWindow && matchesHere && snapshot.phase !== "error",
+  );
+
+  if (!matchesHere) {
     return null;
   }
 
@@ -80,10 +125,7 @@ export function DockedLiveVoiceBar(props: {
   const isPreparing = snapshot.phase === "preparing";
   const isBusy = isPreparing || snapshot.phase === "checking_pause" || snapshot.phase === "sending";
   const showMeter = !isError && !isPreparing && !isMuted;
-  const showEscHint =
-    snapshot.hasBufferedSpeech ||
-    snapshot.phase === "speaking" ||
-    snapshot.phase === "checking_pause";
+  const showEscHint = snapshot.hasBufferedSpeech;
   const statusText = snapshot.error ?? liveVoicePhaseLabel(snapshot.phase);
 
   return (
@@ -200,7 +242,7 @@ export function DockedLiveVoiceBar(props: {
 
 /**
  * Floating global call bar shown when live voice is bound to an off-screen thread or while a modal
- * is open, plus the single Escape listener that turns active speech into a composer draft.
+ * is open, plus the main-window Escape listener that turns active speech into a composer draft.
  */
 export function GlobalLiveVoiceBar(props: {
   readonly hidden?: boolean;
@@ -212,27 +254,11 @@ export function GlobalLiveVoiceBar(props: {
   const presented = useLiveVoiceTargetPresented(snapshot.target);
   const listenEscape = !hidden && snapshot.phase !== "idle" && snapshot.phase !== "error";
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to global Escape only while a live voice call is active
-  useEffect(() => {
-    if (!listenEscape) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.key !== "Escape" ||
-        event.defaultPrevented ||
-        event.metaKey ||
-        event.ctrlKey ||
-        event.altKey
-      ) {
-        return;
-      }
-      if (controller.cancelUtteranceToDraft()) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [controller, listenEscape]);
+  useLiveVoiceEscapeListener(
+    typeof window === "undefined" ? null : window,
+    controller,
+    listenEscape,
+  );
 
   if (hidden || snapshot.phase === "idle" || !snapshot.target || presented) {
     return null;
@@ -240,9 +266,10 @@ export function GlobalLiveVoiceBar(props: {
 
   const { target } = snapshot;
   const isError = snapshot.phase === "error";
+  const hasError = isError || snapshot.error !== null;
   const isMuted = snapshot.phase === "muted";
   const isPreparing = snapshot.phase === "preparing";
-  const showMeter = !isError && !isPreparing && !isMuted;
+  const showMeter = !hasError && !isPreparing && !isMuted;
 
   return (
     <div
@@ -276,7 +303,11 @@ export function GlobalLiveVoiceBar(props: {
           </span>
         </SharedTooltipTrigger>
 
-        {isPreparing ? (
+        {hasError ? (
+          <span role="status" className="min-w-0 max-w-44 truncate px-1.5 text-xs text-destructive">
+            {snapshot.error ?? "Live voice error"}
+          </span>
+        ) : isPreparing ? (
           <span
             role="status"
             aria-label="Preparing live voice…"
@@ -291,15 +322,29 @@ export function GlobalLiveVoiceBar(props: {
             fadeEdges="symmetric"
             className={cn(VOICE_LEVEL_PILL_METER, "w-14 text-foreground sm:w-20")}
           />
-        ) : isMuted ? (
+        ) : (
           <span role="status" className="px-1.5 text-xs text-muted-foreground">
             Muted
           </span>
-        ) : (
-          <span role="status" className="min-w-0 max-w-44 truncate px-1.5 text-xs text-destructive">
-            {snapshot.error ?? "Live voice error"}
-          </span>
         )}
+
+        {snapshot.error && !isError ? (
+          <SharedTooltipTrigger
+            render={
+              <Button
+                type="button"
+                size="icon-sm-pill"
+                variant="ghost"
+                aria-label="Dismiss error"
+                onClick={() => controller.dismissError()}
+                className="shrink-0"
+              />
+            }
+            label="Dismiss error"
+          >
+            <XIcon />
+          </SharedTooltipTrigger>
+        ) : null}
 
         {isError ? (
           <SharedTooltipTrigger

@@ -59,7 +59,11 @@ import {
   type VoiceMicrophoneOwner,
 } from "../../speech/voiceInputSession";
 import { readPreparedConnection } from "../../state/session";
-import { environmentThreadDetails, startComposerTurn } from "../../state/threads";
+import {
+  environmentThreadDetails,
+  startComposerTurn,
+  threadEnvironment,
+} from "../../state/threads";
 import {
   createSileroVadClient,
   type CreateSileroVadClientOptions,
@@ -84,6 +88,7 @@ export interface LiveVoiceSendOptions {
   readonly interactionMode: ProviderInteractionMode;
   readonly titleSeed?: string | undefined;
   readonly bootstrap?: Parameters<typeof startComposerTurn.run>[1]["input"]["bootstrap"];
+  readonly onDispatched?: () => void;
 }
 
 export interface LiveVoiceTarget {
@@ -159,22 +164,30 @@ function isEditableSelectionNode(node: Node | null): boolean {
 
 export function matchesLiveVoiceTarget(
   target: LiveVoiceTarget | null,
-  ownerKey: string,
   environmentId: EnvironmentId,
   threadId: ThreadId | null,
 ): boolean {
-  if (!target) return false;
-  if (target.ownerKey === ownerKey) return true;
   return (
-    threadId !== null && target.environmentId === environmentId && target.threadId === threadId
+    target !== null &&
+    threadId !== null &&
+    target.environmentId === environmentId &&
+    target.threadId === threadId
   );
 }
 
+function isDraftOwnerOnTargetEnvironment(target: LiveVoiceTarget): boolean {
+  if (typeof target.draftTarget !== "string") return true;
+  const draft = useComposerDraftStore.getState().getDraftThread(target.draftTarget);
+  return draft !== null && draft.environmentId === target.environmentId;
+}
+
 function isLiveVoiceTargetPresented(target: LiveVoiceTarget): boolean {
-  return (
-    isVoiceOwnerPresented(target.ownerKey) ||
+  if (
     isVoiceOwnerPresented(scopedThreadKey(scopeThreadRef(target.environmentId, target.threadId)))
-  );
+  ) {
+    return true;
+  }
+  return isDraftOwnerOnTargetEnvironment(target) && isVoiceOwnerPresented(target.ownerKey);
 }
 
 export function readBoundThreadSelectedText(
@@ -292,6 +305,36 @@ function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps {
           );
         }
 
+        const createdAt = new Date().toISOString();
+        if (!sendOptions.bootstrap?.createThread) {
+          const details = appAtomRegistry.get(
+            environmentThreadDetails.stateAtom({
+              environmentId: target.environmentId,
+              threadId: target.threadId,
+            }),
+          );
+          const serverRuntimeMode = Option.getOrUndefined(details.data)?.thread.runtimeMode;
+          if (serverRuntimeMode !== sendOptions.runtimeMode) {
+            const modeResult = await runAtomCommand(
+              appAtomRegistry,
+              threadEnvironment.setRuntimeMode,
+              {
+                environmentId: target.environmentId,
+                input: {
+                  threadId: target.threadId,
+                  runtimeMode: sendOptions.runtimeMode,
+                  createdAt,
+                },
+              },
+            );
+            if (modeResult._tag === "Failure") {
+              throw new Error(
+                errorText(Cause.squash(modeResult.cause), "Could not update thread permissions."),
+              );
+            }
+          }
+        }
+
         const dispatchMode = isBoundThreadBusy(target.environmentId, target.threadId)
           ? "steer"
           : "auto";
@@ -319,7 +362,7 @@ function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps {
             interactionMode: sendOptions.interactionMode,
             dispatchMode,
             ...(sendOptions.bootstrap ? { bootstrap: sendOptions.bootstrap } : {}),
-            createdAt: new Date().toISOString(),
+            createdAt,
             waitForSession: true,
           },
         });
@@ -328,6 +371,7 @@ function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps {
             errorText(Cause.squash(result.cause), "Could not send live voice message."),
           );
         }
+        sendOptions.onDispatched?.();
       } finally {
         releaseAttachmentUpload(attachment.id);
       }
@@ -506,10 +550,9 @@ export class LiveVoiceSessionController {
       try {
         this.deps.attachUtteranceToDraft(this.target, encodeSpeechWav(pcm));
       } catch (error) {
-        this.publish({
-          ...this.snapshot,
-          error: errorText(error, "Could not save draft voice recording."),
-        });
+        const message = errorText(error, "Could not save draft voice recording.");
+        this.publish({ ...this.snapshot, error: message });
+        this.deps.notifyError(message);
         return false;
       }
     }
@@ -596,10 +639,9 @@ export class LiveVoiceSessionController {
         try {
           this.deps.attachUtteranceToDraft(target, encodeSpeechWav(action.pcm));
         } catch (error) {
-          this.publish({
-            ...this.snapshot,
-            error: errorText(error, "Could not save draft voice recording."),
-          });
+          const message = errorText(error, "Could not save draft voice recording.");
+          this.publish({ ...this.snapshot, error: message });
+          this.deps.notifyError(message);
         }
       }
     }
@@ -661,11 +703,10 @@ export class LiveVoiceSessionController {
           } catch {
             // Keep the original send failure message when draft fallback also fails.
           }
-          if (this.target?.ownerKey === target.ownerKey) {
+          if (matchesLiveVoiceTarget(this.target, target.environmentId, target.threadId)) {
             this.publish({ ...this.snapshot, error: message });
-          } else {
-            this.deps.notifyError(message);
           }
+          this.deps.notifyError(message);
         }
       })
       .finally(() => {

@@ -5211,11 +5211,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
           <ReadAloudBar />
-          <DockedLiveVoiceBar
-            environmentId={environmentId}
-            threadId={activeThreadId}
-            ownerKey={composerDraftTargetKey}
-          />
+          <DockedLiveVoiceBar environmentId={environmentId} threadId={activeThreadId} />
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>
               <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="info">
@@ -5682,7 +5678,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         ownerKey={composerDraftTargetKey}
                         label={activeThread?.title ?? null}
                         draftTarget={composerDraftTarget}
-                        disabled={dictationDisabled || multipleModelSelections !== null}
+                        disabled={dictationDisabled || !acceptsAudio}
                         modelSelection={selectedModelSelection}
                         runtimeMode={compatibleRuntimeMode}
                         draftSeed={{

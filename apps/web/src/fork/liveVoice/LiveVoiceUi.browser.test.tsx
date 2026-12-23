@@ -91,7 +91,6 @@ describe("Live voice UI", () => {
         <DockedLiveVoiceBar
           environmentId={environmentId}
           threadId={threadId}
-          ownerKey={ownerKey}
           controller={h.controller}
         />
         <LiveVoiceToggleButton
@@ -154,5 +153,84 @@ describe("Live voice UI", () => {
     await screen.getByRole("button", { name: "Hang up live voice" }).first().click();
     await expect.element(screen.getByRole("button", { name: "Start live voice" })).toBeVisible();
     expect(document.querySelector('[data-live-voice-bar="floating"]')).toBeNull();
+  });
+
+  it("shows active-call send errors on the floating bar and reads fresh model choice after remount", async () => {
+    const observedModels: string[] = [];
+    let shouldFailSend = true;
+    const h = createControllerHarness({
+      dispatchVoiceTurn: async ({ target }) => {
+        const opts = target.readSendOptions();
+        if (opts) observedModels.push(opts.modelSelection.model);
+        if (shouldFailSend) {
+          shouldFailSend = false;
+          throw new Error("Upload rejected");
+        }
+      },
+    });
+    const environmentId = EnvironmentId.make("env-ui-2");
+    const otherEnvironmentId = EnvironmentId.make("env-ui-other");
+    const threadId = ThreadId.make("thread-ui-2");
+    const ownerKey = `${environmentId}:${threadId}`;
+    const firstModel: ModelSelection = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5.3-codex",
+    };
+    const updatedModel: ModelSelection = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5.4-codex",
+    };
+
+    const renderToggle = (modelSelection: ModelSelection) => (
+      <div>
+        <GlobalLiveVoiceBar controller={h.controller} />
+        <DockedLiveVoiceBar
+          environmentId={otherEnvironmentId}
+          threadId={threadId}
+          controller={h.controller}
+        />
+        <LiveVoiceToggleButton
+          environmentId={environmentId}
+          threadId={threadId}
+          ownerKey={ownerKey}
+          label="Backend audit"
+          draftTarget={{ environmentId, threadId }}
+          disabled={false}
+          modelSelection={modelSelection}
+          runtimeMode="full-access"
+          draftSeed={{
+            projectId: null,
+            isLocalDraft: false,
+            title: "Backend audit",
+            branch: null,
+            worktreePath: null,
+            createdAt: "2026-12-22T00:00:00.000Z",
+          }}
+          openDraftRoute={() => {}}
+          controller={h.controller}
+        />
+      </div>
+    );
+
+    await using screen = await render(renderToggle(firstModel));
+    await screen.getByRole("button", { name: "Start live voice" }).click();
+
+    // Different environment must not dock the call bar.
+    expect(document.querySelector('[data-live-voice-bar="docked"]')).toBeNull();
+    expect(document.querySelector('[data-live-voice-bar="floating"]')).not.toBeNull();
+
+    // Unmount and remount the toggle button with a new model selection (simulating returning to the thread).
+    await screen.rerender(<GlobalLiveVoiceBar controller={h.controller} />);
+    await screen.rerender(renderToggle(updatedModel));
+
+    // Trigger a failed utterance send while off-screen (floating bar visible) and verify error + dismiss.
+    h.emitSpeech(20, 0.9);
+    await screen.getByRole("button", { name: "Mute live voice" }).click();
+    await expect.element(screen.getByText(/Upload rejected/)).toBeVisible();
+    expect(observedModels).toEqual(["gpt-5.4-codex"]);
+    await screen.getByRole("button", { name: "Dismiss error" }).click();
+    await expect.element(screen.getByText("Muted")).toBeVisible();
+
+    await screen.getByRole("button", { name: "Hang up live voice" }).click();
   });
 });
