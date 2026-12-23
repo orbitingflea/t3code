@@ -2,6 +2,7 @@ import { RegistryContext } from "@effect/atom-react";
 import type { EnvironmentPresentationWithProviders } from "@t3tools/client-runtime/state/presentation";
 import {
   EnvironmentId,
+  type GetQuotaForecastBudgetsResult,
   type GetQuotaForecastHistoryResult,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -18,7 +19,7 @@ import { removeLocalStorageItem } from "../../hooks/useLocalStorage";
 import { environmentPresentations } from "../../state/presentation";
 import { QuotaForecastTab } from "./QuotaForecastTab";
 import { SEVEN_DAY_HORIZON } from "./quotaForecastMath";
-import { quotaForecastHistoryAtom } from "./quotaForecastState";
+import { quotaForecastBudgetsAtom, quotaForecastHistoryAtom } from "./quotaForecastState";
 
 const NOW_MS = Date.parse("2026-12-20T12:00:00.000Z");
 const FORECAST_NOW_MS = Date.parse("2030-06-15T12:00:00.000Z");
@@ -71,6 +72,7 @@ interface RegistryOptions {
     Record<string, { readonly kind: string; readonly enabled: boolean }>
   >;
   readonly historyResult?: AsyncResult.AsyncResult<GetQuotaForecastHistoryResult, unknown>;
+  readonly budgetsResult?: AsyncResult.AsyncResult<GetQuotaForecastBudgetsResult, unknown>;
 }
 
 function makeRegistry(providers: ReadonlyArray<ServerProvider>, options?: RegistryOptions) {
@@ -100,24 +102,24 @@ function makeRegistry(providers: ReadonlyArray<ServerProvider>, options?: Regist
     environmentId: ENV_ID,
     input: SEVEN_DAY_QUERY_INPUT,
   });
-  const registry = AtomRegistry.make({
-    initialValues:
-      options?.historyResult !== undefined
-        ? [
-            Atom.initialValue(
-              environmentPresentations.presentationsWithProvidersAtom,
-              presentations,
-            ),
-            Atom.initialValue(historyAtom, options.historyResult),
-          ]
-        : [
-            Atom.initialValue(
-              environmentPresentations.presentationsWithProvidersAtom,
-              presentations,
-            ),
-          ],
+  const budgetsAtom = quotaForecastBudgetsAtom({
+    environmentId: ENV_ID,
+    input: ENV_ID,
   });
+  const initialValues = [
+    Atom.initialValue(environmentPresentations.presentationsWithProvidersAtom, presentations),
+    ...(options?.historyResult !== undefined
+      ? [Atom.initialValue(historyAtom, options.historyResult)]
+      : []),
+    ...(options?.budgetsResult !== undefined
+      ? [Atom.initialValue(budgetsAtom, options.budgetsResult)]
+      : []),
+  ];
+  const registry = AtomRegistry.make({ initialValues });
   registry.mount(environmentPresentations.presentationsWithProvidersAtom);
+  if (options?.budgetsResult !== undefined) {
+    registry.mount(budgetsAtom);
+  }
   if (options?.historyResult !== undefined) {
     registry.mount(historyAtom);
   }
@@ -620,6 +622,113 @@ describe("QuotaForecastTab loading and shared history cache", () => {
     await expect.element(screen.getByText("10.0%/h")).toBeVisible();
     await expect.element(screen.getByText("Measured from history")).toBeVisible();
     expect(screen.container.textContent).not.toContain("Offline environment");
+    window.localStorage.clear();
+  });
+
+  it("renders a monthly budget provider tab with remaining cap, burn rate, and billing accounts", async () => {
+    using _guest = visitGuestPage();
+    window.localStorage.clear();
+    const claude = makeProvider("claudeAgent", forecastWindows);
+    const budgetNowMs = Date.parse("2030-06-23T07:00:00.000Z");
+    const budgetResult: GetQuotaForecastBudgetsResult = {
+      now: budgetNowMs / 1000,
+      budgets: [
+        {
+          id: "gcp",
+          label: "GCP",
+          currency: "USD",
+          periodLabel: "2030-06 (PT)",
+          periodStartAt: "2030-06-01T07:00:00Z",
+          periodEndAt: "2030-07-01T07:00:00Z",
+          checkedAt: "2030-06-23T07:00:00Z",
+          billingEnabled: true,
+          accounts: [
+            {
+              id: "acct-primary",
+              label: "Primary Billing",
+              active: false,
+              spent: 36,
+              cap: 80,
+              credit: 100,
+              rotateAt: 70,
+            },
+            {
+              id: "acct-secondary",
+              label: "Secondary Billing",
+              active: true,
+              spent: 32,
+              cap: 80,
+              credit: 100,
+              rotateAt: 70,
+            },
+          ],
+          points: [
+            { ts: Date.parse("2030-06-01T07:00:00Z") / 1000, spent: 0 },
+            { ts: Date.parse("2030-06-16T07:00:00Z") / 1000, spent: 47 },
+            { ts: Date.parse("2030-06-23T07:00:00Z") / 1000, spent: 68 },
+          ],
+        },
+      ],
+    };
+
+    using stack = new DisposableStack();
+    const registry = stack.adopt(
+      makeRegistry([claude], {
+        usageLimitSources: [{ kind: "pool" }],
+        historyResult: AsyncResult.success(multiProviderHistory),
+        budgetsResult: AsyncResult.success(budgetResult),
+      }),
+      (value) => value.dispose(),
+    );
+
+    await using screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <QuotaForecastTab now={budgetNowMs} refreshRef={null} />
+      </RegistryContext.Provider>,
+      { router: false },
+    );
+
+    await screen.getByRole("button", { name: "GCP" }).click();
+
+    await expect.element(screen.getByText("Budget remaining")).toBeVisible();
+    await expect.element(screen.getByText("58%")).toBeVisible();
+    await expect.element(screen.getByText("$92 of $160 cap")).toBeVisible();
+    await expect.element(screen.getByText("$3/d")).toBeVisible();
+    await expect.element(screen.getByText("+$92")).toBeVisible();
+    await expect.element(screen.getByText("2030-06 (PT)")).toBeVisible();
+    await expect.element(screen.getByText("Secondary Billing")).toBeVisible();
+    await expect.element(screen.getByText("Primary Billing")).toBeVisible();
+    await expect.element(screen.getByText("Active")).toBeVisible();
+    await expect.element(screen.getByRole("img", { name: /GCP pooled quota/i })).toBeVisible();
+    expect(screen.container.querySelector('[aria-label="Forecast horizon"]')).toBeNull();
+    window.localStorage.clear();
+  });
+
+  it("falls back instead of hanging when a saved budget fails to load", async () => {
+    using _guest = visitGuestPage();
+    window.localStorage.setItem(
+      "t3code:quota-forecast-preferences",
+      JSON.stringify({ provider: "budget:gcp", horizon: "7d", family: null }),
+    );
+    const claude = makeProvider("claudeAgent", forecastWindows);
+    using stack = new DisposableStack();
+    const registry = stack.adopt(
+      makeRegistry([claude], {
+        usageLimitSources: [{ kind: "pool" }],
+        historyResult: AsyncResult.success(multiProviderHistory),
+        budgetsResult: AsyncResult.failure(Cause.fail(new Error("Budget request failed"))),
+      }),
+      (value) => value.dispose(),
+    );
+
+    await using screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <QuotaForecastTab now={FORECAST_NOW_MS} refreshRef={null} />
+      </RegistryContext.Provider>,
+      { router: false },
+    );
+
+    await expect.element(screen.getByText("Pool remaining")).toBeVisible();
     window.localStorage.clear();
   });
 });

@@ -1,4 +1,3 @@
-import { QuotaForecastProvider } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { useLocalStorage, writeLocalStorageValue } from "../../hooks/useLocalStorage";
@@ -7,7 +6,7 @@ import { HORIZON_OPTIONS, SEVEN_DAY_HORIZON } from "./quotaForecastMath";
 const STORAGE_KEY = "t3code:quota-forecast-preferences:v1";
 
 const QuotaForecastPreferencesSchema = Schema.Struct({
-  provider: Schema.NullOr(QuotaForecastProvider),
+  provider: Schema.NullOr(Schema.String),
   horizon: Schema.Literals(HORIZON_OPTIONS.map((option) => option.label)),
   family: Schema.NullOr(Schema.String),
 });

@@ -5039,6 +5039,7 @@ const layerWsRpc = (
           ),
           [HOST_MONITOR_WS_METHODS.getSnapshot]: (input) => hostMonitor.getSnapshot(input),
           [QUOTA_FORECAST_WS_METHODS.getHistory]: (input) => quotaForecast.getHistory(input),
+          [QUOTA_FORECAST_WS_METHODS.getBudgets]: (input) => quotaForecast.getBudgets(input),
           [WS_METHODS.previewStopLocalServer]: (input) => portDiscovery.stopServer(input),
           [WS_METHODS.subscribeDiscoveredLocalServers]: (input) =>
             Stream.callback<DiscoveredLocalServerList>((queue) =>

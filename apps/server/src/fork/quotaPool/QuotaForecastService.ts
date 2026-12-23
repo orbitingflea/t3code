@@ -1,4 +1,6 @@
 import {
+  type GetQuotaForecastBudgetsInput,
+  type GetQuotaForecastBudgetsResult,
   type GetQuotaForecastHistoryInput,
   type GetQuotaForecastHistoryResult,
   type QuotaForecastHistorySource,
@@ -14,15 +16,20 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import * as ProcessRunner from "../../processRunner.ts";
 import * as SecretResolverLayer from "../../secrets/SecretResolver.ts";
 import { resolveSettingsSecrets } from "../../secrets/settingsSecretValue.ts";
 import * as Settings from "../../serverSettings.ts";
+import { makeMonthlyBudgetSource } from "./monthlyBudgetSource.ts";
 import { makeQuotaPoolApi } from "./quotaPoolApi.ts";
 
 export interface QuotaForecastShape {
   readonly getHistory: (
     input: GetQuotaForecastHistoryInput,
   ) => Effect.Effect<GetQuotaForecastHistoryResult>;
+  readonly getBudgets: (
+    input: GetQuotaForecastBudgetsInput,
+  ) => Effect.Effect<GetQuotaForecastBudgetsResult>;
 }
 
 export class QuotaForecastService extends Context.Service<
@@ -48,10 +55,18 @@ const unavailable: QuotaForecastShape = {
         sources: [],
       })),
     ),
+  getBudgets: () =>
+    DateTime.now.pipe(
+      Effect.map((now) => ({
+        now: DateTime.toEpochMillis(now) / 1000,
+        budgets: [],
+      })),
+    ),
 };
 
 export const make = Effect.gen(function* () {
   const poolApi = yield* makeQuotaPoolApi;
+  const budgetSource = yield* makeMonthlyBudgetSource();
   const settingsService = yield* Settings.ServerSettingsService;
   const secrets = yield* SecretResolver.SecretResolver;
 
@@ -114,11 +129,12 @@ export const make = Effect.gen(function* () {
     return { now: nowSeconds, sources };
   });
 
-  return QuotaForecastService.of({ getHistory });
+  return QuotaForecastService.of({ getHistory, getBudgets: budgetSource.getBudgets });
 });
 
 export const layer = Layer.effect(QuotaForecastService, make).pipe(
   Layer.provide(SecretResolverLayer.layer),
+  Layer.provide(ProcessRunner.layer),
 );
 
 /** Server test layers that do not build this service still answer with empty history. */

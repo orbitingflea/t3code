@@ -305,6 +305,7 @@ const RPC_AGGREGATES = {
   ...VOICE_TRANSCRIPTION_RPC_AGGREGATES,
   [HOST_MONITOR_WS_METHODS.getSnapshot]: "hostMonitor",
   [QUOTA_FORECAST_WS_METHODS.getHistory]: "quotaForecast",
+  [QUOTA_FORECAST_WS_METHODS.getBudgets]: "quotaForecast",
   [WS_METHODS.subscribeServerConfig]: "server",
   [WS_METHODS.subscribeServerLifecycle]: "server",
   [WS_METHODS.subscribeAuthAccess]: "auth",
@@ -320,6 +321,7 @@ const RPC_METHODS_WITH_TRACING_DISABLED: ReadonlySet<string> = new Set([
   WS_METHODS.serverGetProcessDiagnostics,
   HOST_MONITOR_WS_METHODS.getSnapshot,
   QUOTA_FORECAST_WS_METHODS.getHistory,
+  QUOTA_FORECAST_WS_METHODS.getBudgets,
   WS_METHODS.serverGetProcessResourceHistory,
   WS_METHODS.serverSignalProcess,
 ]);
