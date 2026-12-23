@@ -5,7 +5,12 @@ import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { loadCaller } from "../../threadAccess.ts";
-import { HtmlPreviewToolkit, HtmlRenderToolkit, type HtmlToolkit } from "./tools.ts";
+import {
+  HTML_RENDER_SHOWN_MESSAGE,
+  HtmlPreviewToolkit,
+  HtmlRenderToolkit,
+  type HtmlToolkit,
+} from "./tools.ts";
 
 const INVALID_PAGE_ERRORS = new Set([
   "HtmlRenderFileError",
@@ -92,8 +97,7 @@ const handlers = {
         .pipe(Effect.mapError(toFailure));
       return {
         htmlRender: reference,
-        message:
-          "Shown to the reader above your reply. Don't mention or describe the page; reply with only what it doesn't already say.",
+        message: HTML_RENDER_SHOWN_MESSAGE,
       };
     }),
   ),

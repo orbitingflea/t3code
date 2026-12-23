@@ -28,6 +28,9 @@ const PAGE_RULES = [
   "Let content set height: vh, vb, vmax and their s/d/l variants are rejected; height:100% on html/body loops.",
 ].join(" ");
 
+export const HTML_RENDER_SHOWN_MESSAGE =
+  "Shown to the reader above your reply. Don't mention or describe the page; reply with only what it doesn't already say.";
+
 export const HtmlPreviewTool = Tool.make("html_preview", {
   description: `Check HTML before html_render. Returns PNG, contentHeight, and console output. ${PAGE_RULES} Theme and layout rules are in html_render.`,
   parameters: Schema.Struct({
