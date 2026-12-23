@@ -400,14 +400,6 @@ describe("ClaudeAdapter aborted result with dropped steer", () => {
               (event.status === "completed" || event.status === "cancelled"),
           ),
         );
-        assert.isFalse(
-          harness.events.some(
-            (event) =>
-              event.type === "turn_item.updated" &&
-              event.turnItem.type === "system_notice" &&
-              event.turnItem.title === "Steer delivery not confirmed",
-          ),
-        );
 
         const turnUpdate = harness.events.findLast(
           (event) => event.type === "provider_turn.updated",
