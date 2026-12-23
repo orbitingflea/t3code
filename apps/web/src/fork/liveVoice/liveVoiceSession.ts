@@ -565,7 +565,7 @@ export class LiveVoiceSessionController {
     const pauseMicEnabled = this.deps.readPauseMicWhileSpeaking?.() === true;
     const shouldGate =
       this.mode === "spoken" &&
-      this.assistantPlayback !== "idle" &&
+      this.assistantPlayback === "speaking" &&
       (this.assistantUsesSystemVoice || pauseMicEnabled) &&
       !userMidUtterance;
 

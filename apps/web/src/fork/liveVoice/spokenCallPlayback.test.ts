@@ -73,6 +73,12 @@ describe("SpokenCallPlaybackController", () => {
     expect(requests[1]!.text).toBe("Second sentence.");
     expect(requests[1]!.model).toBe("gpt-realtime-2.1-mini");
 
+    // Non-speech setting changes (such as mic pause toggle) keep the prefetched sentence intact.
+    playback.notifySettingsChanged();
+    expect(requests[1]!.signal.aborted).toBe(false);
+    expect(requests).toHaveLength(2);
+    expect(requests[0]!.speeds).toEqual([]);
+
     settings = {
       ...settings,
       model: "gpt-realtime-2.1",

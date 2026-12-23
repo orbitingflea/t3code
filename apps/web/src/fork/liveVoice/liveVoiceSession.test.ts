@@ -684,9 +684,19 @@ describe("LiveVoiceSessionController", () => {
     expect(h.controller.getSnapshot().phase).toBe("listening");
     expect(h.controller.getSnapshot().assistantPlayback).toBe("idle");
 
-    // Manual "Pause mic while speaking" gates the mic for cloud/local playback and updates mid-call.
+    // Manual "Pause mic while speaking" gates the mic only while audio plays (not during synthesis) and updates mid-call.
     const pausesBefore = h.capturePauses();
     const startsBefore = h.captureStarts();
+    pauseMicWhileSpeaking = true;
+    callbacks.playbackState?.({
+      status: "synthesizing",
+      usesSystemVoice: false,
+      queuedCount: 0,
+      error: null,
+    });
+    expect(h.capturePauses()).toBe(pausesBefore);
+
+    pauseMicWhileSpeaking = false;
     callbacks.playbackState?.({
       status: "speaking",
       usesSystemVoice: false,

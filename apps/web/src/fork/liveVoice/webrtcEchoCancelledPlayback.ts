@@ -1,3 +1,17 @@
+const SETUP_TIMEOUT_MS = 3_000;
+
+function isUnhealthyPeerState(pc: RTCPeerConnection | null): boolean {
+  if (!pc) return true;
+  return (
+    pc.connectionState === "failed" ||
+    pc.connectionState === "disconnected" ||
+    pc.connectionState === "closed" ||
+    pc.iceConnectionState === "failed" ||
+    pc.iceConnectionState === "disconnected" ||
+    pc.iceConnectionState === "closed"
+  );
+}
+
 /**
  * Routes HTMLAudioElement TTS output through a local WebRTC loopback (`RTCPeerConnection` pair)
  * so Chromium and Electron register the audio in their built-in AEC3 echo-cancellation reference.
@@ -10,7 +24,7 @@ export class WebRtcEchoCancelledAudioSink {
   private receiverPc: RTCPeerConnection | null = null;
   private sinkAudio: HTMLAudioElement | null = null;
   private initPromise: Promise<boolean> | null = null;
-  private cancelPendingWait: (() => void) | null = null;
+  private initAbort: AbortController | null = null;
   private ready = false;
   private unavailable = false;
   private disposed = false;
@@ -18,11 +32,20 @@ export class WebRtcEchoCancelledAudioSink {
   async unlock(): Promise<boolean> {
     if (this.disposed || this.unavailable) return false;
     if (this.ready) {
-      await this.audioContext?.resume().catch(() => undefined);
-      if (this.sinkAudio?.paused) {
-        await this.sinkAudio.play().catch(() => undefined);
+      if (
+        !this.audioContext ||
+        this.audioContext.state === "closed" ||
+        isUnhealthyPeerState(this.senderPc) ||
+        isUnhealthyPeerState(this.receiverPc)
+      ) {
+        this.markUnavailable();
+        return false;
       }
-      return true;
+      void this.audioContext.resume().catch(() => undefined);
+      if (this.sinkAudio?.paused) {
+        void this.sinkAudio.play().catch(() => undefined);
+      }
+      return this.ready;
     }
     if (this.initPromise) return this.initPromise;
     this.initPromise = this.initialize().finally(() => {
@@ -37,8 +60,11 @@ export class WebRtcEchoCancelledAudioSink {
       !this.ready ||
       !this.audioContext ||
       this.audioContext.state === "closed" ||
-      !this.destination
+      !this.destination ||
+      isUnhealthyPeerState(this.senderPc) ||
+      isUnhealthyPeerState(this.receiverPc)
     ) {
+      if (this.ready) this.markUnavailable();
       return null;
     }
     try {
@@ -66,8 +92,14 @@ export class WebRtcEchoCancelledAudioSink {
   dispose(): void {
     this.disposed = true;
     this.ready = false;
-    this.cancelPendingWait?.();
-    this.cancelPendingWait = null;
+    this.initAbort?.abort();
+    this.initAbort = null;
+    this.teardownGraph();
+  }
+
+  private markUnavailable(): void {
+    this.ready = false;
+    this.unavailable = true;
     this.teardownGraph();
   }
 
@@ -81,103 +113,124 @@ export class WebRtcEchoCancelledAudioSink {
       return false;
     }
 
-    let context: AudioContext | null = null;
-    let destination: MediaStreamAudioDestinationNode | null = null;
-    let sender: RTCPeerConnection | null = null;
-    let receiver: RTCPeerConnection | null = null;
-    let sinkAudio: HTMLAudioElement | null = null;
+    const setupAbort = new AbortController();
+    this.initAbort = setupAbort;
+    const timeout = window.setTimeout(() => setupAbort.abort(), SETUP_TIMEOUT_MS);
 
-    const cleanupLocal = () => {
-      if (sinkAudio) {
-        sinkAudio.pause();
-        sinkAudio.srcObject = null;
+    const raceWithAbort = <T>(promise: Promise<T>): Promise<T> => {
+      if (setupAbort.signal.aborted) {
+        return Promise.reject(new Error("WebRTC loopback setup aborted"));
       }
-      sender?.close();
-      receiver?.close();
-      destination?.stream.getTracks().forEach((track) => track.stop());
-      void context?.close().catch(() => undefined);
+      return new Promise<T>((resolve, reject) => {
+        const onAbort = () => reject(new Error("WebRTC loopback setup aborted"));
+        setupAbort.signal.addEventListener("abort", onAbort, { once: true });
+        promise.then(
+          (value) => {
+            setupAbort.signal.removeEventListener("abort", onAbort);
+            resolve(value);
+          },
+          (error) => {
+            setupAbort.signal.removeEventListener("abort", onAbort);
+            reject(error);
+          },
+        );
+      });
     };
 
     try {
-      context = new AudioContext();
-      destination = context.createMediaStreamDestination();
+      const context = new AudioContext();
+      this.audioContext = context;
+      const destination = context.createMediaStreamDestination();
+      this.destination = destination;
       const track = destination.stream.getAudioTracks()[0];
       if (!track) {
-        cleanupLocal();
-        this.unavailable = true;
+        this.markUnavailable();
         return false;
       }
 
-      sender = new RTCPeerConnection();
-      receiver = new RTCPeerConnection();
+      const sender = new RTCPeerConnection();
+      const receiver = new RTCPeerConnection();
+      this.senderPc = sender;
+      this.receiverPc = receiver;
 
-      const remoteStreamReady = new Promise<MediaStream>((resolve, reject) => {
-        const timeout = window.setTimeout(() => {
-          this.cancelPendingWait = null;
-          reject(new Error("WebRTC loopback track timed out"));
-        }, 3_000);
-        this.cancelPendingWait = () => {
-          window.clearTimeout(timeout);
-          this.cancelPendingWait = null;
-          reject(new Error("WebRTC loopback disposed"));
-        };
-        receiver!.ontrack = (event) => {
-          window.clearTimeout(timeout);
-          this.cancelPendingWait = null;
+      const remoteStreamReady = new Promise<MediaStream>((resolve) => {
+        receiver.ontrack = (event) => {
           const stream = event.streams[0] ?? new MediaStream([event.track]);
           resolve(stream);
         };
       });
 
       sender.onicecandidate = (event) => {
-        if (event.candidate && receiver) {
+        if (event.candidate && this.receiverPc === receiver) {
           void receiver.addIceCandidate(event.candidate).catch(() => undefined);
         }
       };
       receiver.onicecandidate = (event) => {
-        if (event.candidate && sender) {
+        if (event.candidate && this.senderPc === sender) {
           void sender.addIceCandidate(event.candidate).catch(() => undefined);
         }
       };
 
-      sender.addTrack(track, destination.stream);
-      const offer = await sender.createOffer();
-      await sender.setLocalDescription(offer);
-      await receiver.setRemoteDescription(offer);
-      const answer = await receiver.createAnswer();
-      await receiver.setLocalDescription(answer);
-      await sender.setRemoteDescription(answer);
+      const onConnectionLoss = () => {
+        if (
+          this.ready &&
+          (isUnhealthyPeerState(this.senderPc) || isUnhealthyPeerState(this.receiverPc))
+        ) {
+          this.markUnavailable();
+        }
+      };
+      sender.onconnectionstatechange = onConnectionLoss;
+      sender.oniceconnectionstatechange = onConnectionLoss;
+      receiver.onconnectionstatechange = onConnectionLoss;
+      receiver.oniceconnectionstatechange = onConnectionLoss;
 
-      const remoteStream = await remoteStreamReady;
-      if (this.disposed) {
-        cleanupLocal();
+      sender.addTrack(track, destination.stream);
+      const offer = await raceWithAbort(sender.createOffer());
+      await raceWithAbort(sender.setLocalDescription(offer));
+      await raceWithAbort(receiver.setRemoteDescription(offer));
+      const answer = await raceWithAbort(receiver.createAnswer());
+      await raceWithAbort(receiver.setLocalDescription(answer));
+      await raceWithAbort(sender.setRemoteDescription(answer));
+
+      const remoteStream = await raceWithAbort(remoteStreamReady);
+      if (this.disposed || setupAbort.signal.aborted) {
+        this.teardownGraph();
         return false;
       }
 
-      sinkAudio = new Audio();
+      const sinkAudio = new Audio();
       sinkAudio.autoplay = true;
       sinkAudio.setAttribute("playsinline", "true");
       sinkAudio.srcObject = remoteStream;
+      this.sinkAudio = sinkAudio;
 
-      await context.resume().catch(() => undefined);
-      await sinkAudio.play();
+      await raceWithAbort(context.resume());
+      await raceWithAbort(sinkAudio.play());
 
-      if (this.disposed) {
-        cleanupLocal();
+      if (
+        this.disposed ||
+        setupAbort.signal.aborted ||
+        isUnhealthyPeerState(sender) ||
+        isUnhealthyPeerState(receiver)
+      ) {
+        this.markUnavailable();
         return false;
       }
 
-      this.audioContext = context;
-      this.destination = destination;
-      this.senderPc = sender;
-      this.receiverPc = receiver;
-      this.sinkAudio = sinkAudio;
       this.ready = true;
       return true;
     } catch {
-      cleanupLocal();
-      this.unavailable = true;
+      if (this.disposed) {
+        this.teardownGraph();
+      } else {
+        this.markUnavailable();
+      }
       return false;
+    } finally {
+      window.clearTimeout(timeout);
+      if (this.initAbort === setupAbort) {
+        this.initAbort = null;
+      }
     }
   }
 
@@ -187,10 +240,21 @@ export class WebRtcEchoCancelledAudioSink {
       this.sinkAudio.srcObject = null;
       this.sinkAudio = null;
     }
-    this.senderPc?.close();
-    this.senderPc = null;
-    this.receiverPc?.close();
-    this.receiverPc = null;
+    if (this.senderPc) {
+      this.senderPc.onconnectionstatechange = null;
+      this.senderPc.oniceconnectionstatechange = null;
+      this.senderPc.onicecandidate = null;
+      this.senderPc.close();
+      this.senderPc = null;
+    }
+    if (this.receiverPc) {
+      this.receiverPc.onconnectionstatechange = null;
+      this.receiverPc.oniceconnectionstatechange = null;
+      this.receiverPc.onicecandidate = null;
+      this.receiverPc.ontrack = null;
+      this.receiverPc.close();
+      this.receiverPc = null;
+    }
     this.destination?.stream.getTracks().forEach((track) => track.stop());
     this.destination = null;
     if (this.audioContext) {
