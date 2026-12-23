@@ -4,6 +4,7 @@ import type {
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
+import { extractLiveVoiceContext } from "@t3tools/shared/fork/liveVoicePrompt";
 import * as DateTime from "effect/DateTime";
 
 // Stored queue positions only order runs within one of these lanes; nothing keeps them comparable
@@ -70,4 +71,37 @@ export function queuedRunsInDeliveryOrder(
     ordered.push(next.run);
     next.lane.index += 1;
   }
+}
+
+/**
+ * The queued runs that carry this message, in delivery order. A spoken message sent in parts is one
+ * message here: its parts move, start and steer together, so none is delivered ahead of another.
+ */
+export function queuedRunsOfMessage(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+  message: Pick<OrchestrationV2ConversationMessage, "id" | "context">,
+): ReadonlyArray<OrchestrationV2Run> {
+  const utteranceId = extractLiveVoiceContext(message.context)?.utteranceId;
+  return queuedRunsInDeliveryOrder(projection).filter(
+    (run) =>
+      run.userMessageId === message.id ||
+      (utteranceId !== undefined &&
+        extractLiveVoiceContext(
+          projection.messages.find((candidate) => candidate.id === run.userMessageId)?.context,
+        )?.utteranceId === utteranceId),
+  );
+}
+
+/** The movable queued runs in delivery order once this message goes first. */
+export function queuedRunsStartingWith(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+  message: Pick<OrchestrationV2ConversationMessage, "id" | "context">,
+): ReadonlyArray<OrchestrationV2Run> {
+  const first = queuedRunsOfMessage(projection, message);
+  return [
+    ...first,
+    ...queuedRunsInDeliveryOrder(projection).filter(
+      (run) => !first.includes(run) && !isAutomaticCompletionRun(projection, run),
+    ),
+  ];
 }

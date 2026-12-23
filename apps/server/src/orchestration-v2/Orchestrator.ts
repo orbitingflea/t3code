@@ -129,6 +129,7 @@ import {
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { extractLiveVoiceContext } from "@t3tools/shared/fork/liveVoicePrompt";
 import { buildInitialVoiceTranscripts } from "@t3tools/shared/fork/voiceTranscription";
 import * as ChatVoiceTranscriptCommands from "../fork/voiceTranscription/ChatVoiceTranscriptCommands.ts";
 import {
@@ -291,7 +292,12 @@ import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import { BackgroundCompactions } from "./BackgroundCompactionService.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
-import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
+import {
+  isAutomaticCompletionRun,
+  queuedRunsInDeliveryOrder,
+  queuedRunsOfMessage,
+  queuedRunsStartingWith,
+} from "./QueuedRunOrder.ts";
 import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
 import {
   endOrphanedNativeSubagent,
@@ -3154,12 +3160,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         return;
       }
+      const selectedMessage =
+        options?.queuedRunId === undefined
+          ? undefined
+          : projection.messages.find(
+              (message) =>
+                message.id ===
+                projection.runs.find(
+                  (run) => run.id === options.queuedRunId && run.status === "queued",
+                )?.userMessageId,
+            );
       let storedQueuedRun =
         options?.queuedRunId === undefined
           ? nextQueuedRun(projection)
-          : projection.runs.find(
-              (run) => run.id === options.queuedRunId && run.status === "queued",
-            );
+          : selectedMessage && queuedRunsOfMessage(projection, selectedMessage)[0];
       while (
         storedQueuedRun !== undefined &&
         isStalePullRequestWatchWake(projection, storedQueuedRun)
@@ -9344,6 +9358,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       dispatchMode = { type: "queue_after_active" };
     }
+    // A later part of a spoken message waits behind the parts still queued, and steers with them.
+    const earlierVoicePart =
+      command.steerFollowUpOfRunId === undefined
+        ? queuedRunsOfMessage(projection, { id: command.messageId, context: command.context }).at(
+            -1,
+          )
+        : undefined;
+    if (
+      earlierVoicePart !== undefined &&
+      (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
+    ) {
+      dispatchMode = { type: "queue_after_active" };
+    }
     const freshContext = command.freshContext === true;
     // A result is asked of one whole turn, so a send that declares one never joins a running turn.
     // A run that continues one cut short still owes that run's result.
@@ -9660,7 +9687,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             payload: { ...sourcePlan, status: "completed" },
           });
 
-    let steerWhenReadyRunId: RunId | undefined;
+    let steerWhenReadyRunId = earlierVoicePart?.steerWhenReadyRunId;
     if (dispatchMode.type === "steer_active") {
       const targetRunId = dispatchMode.targetRunId;
       const target = projection.runs.find((run) => run.id === targetRunId);
@@ -9770,7 +9797,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       deferred === undefined || command.restartContinuationOfRunId !== undefined
         ? undefined
         : projection.runs.find((run) => run.id === deferred.runId && run.status === "queued");
-    const queueBehindRun = activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? deferredRun;
+    const queueBehindRun =
+      activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? deferredRun ?? earlierVoicePart;
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
     const startsOrQueuesRun =
       dispatchMode.type === "defer_start" ||
@@ -10247,7 +10275,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           events,
           effects,
           projection: yield* getProjectionWithPendingEvents(command.threadId, events),
-          queuedRunId: runId,
+          queuedMessage: message,
           targetRunId: queuedRunStop.runId,
           reason: queuedRunStop.reason,
           now,
@@ -14542,15 +14570,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (goalCommand !== null) {
         yield* ensureGoalCommandSupported(command, queuedMessage, modelSelection.instanceId);
       }
-      yield* emitEvent({
-        type: "run.updated",
-        threadId: command.threadId,
-        runId: queuedRun.id,
-        nodeId: queuedRootNode.id,
-        providerInstanceId: queuedRun.providerInstanceId,
-        occurredAt: now,
-        payload: { ...queuedRun, queuePosition: 1 },
-      });
       const stops =
         isLiveRun(target) && !(yield* stopReachedRun(command, command.threadId, target.id));
       return yield* stopRunForQueuedCommand({
@@ -14558,7 +14577,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         events,
         effects,
         projection,
-        queuedRunId: queuedRun.id,
+        queuedMessage,
         targetRunId: stops ? target.id : undefined,
         reason: "Skipped compaction to send a queued message",
         now,
@@ -14626,21 +14645,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : "Skills can't join a running turn; this message will run when the turn ends.",
         });
       }
-      yield* emitEvent({
-        type: "run.updated",
-        threadId: command.threadId,
-        runId: queuedRun.id,
-        nodeId: queuedRootNode.id,
-        providerInstanceId: queuedRun.providerInstanceId,
-        occurredAt: now,
-        payload: { ...queuedRun, queuePosition: 1 },
-      });
       return yield* stopRunForQueuedCommand({
         command,
         events,
         effects,
         projection,
-        queuedRunId: queuedRun.id,
+        queuedMessage,
         targetRunId: stops ? target.id : undefined,
         reason: "Stopped to apply /goal",
         now,
@@ -14800,7 +14810,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const reorderableRuns = queuedRuns.filter((run) => !isAutomaticCompletionRun(projection, run));
-    const withoutMoving = reorderableRuns.filter((run) => run.id !== command.runId);
+    const movingRuns =
+      movingMessage === undefined ? [moving] : queuedRunsOfMessage(projection, movingMessage);
+    if (movingRuns.some((run) => run.id === command.beforeRunId)) return;
+    const withoutMoving = reorderableRuns.filter((run) => !movingRuns.includes(run));
     const beforeIndex =
       command.beforeRunId === null
         ? withoutMoving.length
@@ -14815,7 +14828,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const reordered = [
       ...automaticRuns,
       ...withoutMoving.slice(0, beforeIndex),
-      moving,
+      ...movingRuns,
       ...withoutMoving.slice(beforeIndex),
     ];
     const now = yield* DateTime.now;
@@ -17275,17 +17288,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
       readonly effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>;
       readonly projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">;
-      readonly queuedRunId: RunId;
+      readonly queuedMessage: Pick<OrchestrationV2ConversationMessage, "id" | "context">;
       readonly targetRunId: RunId | undefined;
       readonly reason: string;
       readonly now: DateTime.Utc;
     }) {
       const { command, events, effects, projection, now, targetRunId } = input;
-      const others = queuedRunsInDeliveryOrder(projection).filter(
-        (run) => run.id !== input.queuedRunId && !isAutomaticCompletionRun(projection, run),
-      );
-      for (const [index, run] of others.entries()) {
-        const queuePosition = index + 2;
+      const order = queuedRunsStartingWith(projection, input.queuedMessage);
+      for (const [index, run] of order.entries()) {
+        const queuePosition = index + 1;
         if (run.queuePosition === queuePosition) continue;
         yield* emit(
           events,
@@ -19501,10 +19512,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const projection = { thread, runs, messages };
         const selectedRunId = command.type === "queued-run.start" ? command.runId : undefined;
         const selectedRun = queued.find((run) => run.id === selectedRunId);
+        const selectedMessage = projection.messages.find(
+          (message) => message.id === selectedRun?.userMessageId,
+        );
         if (selectedRunId !== undefined) {
-          const selectedMessage = projection.messages.find(
-            (message) => message.id === selectedRun?.userMessageId,
-          );
           if (
             selectedRun === undefined ||
             selectedMessage === undefined ||
@@ -19576,14 +19587,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const now = yield* DateTime.now;
         // A turn-end capture can defer the start; the selected message stays next in line.
         const messageOrder =
-          selectedRun === undefined
-            ? []
-            : [
-                selectedRun,
-                ...queuedRunsInDeliveryOrder(projection).filter(
-                  (run) => run.id !== selectedRun.id && !isAutomaticCompletionRun(projection, run),
-                ),
-              ];
+          selectedMessage === undefined ? [] : queuedRunsStartingWith(projection, selectedMessage);
         for (const run of queued) {
           const position = messageOrder.indexOf(run);
           yield* emit(
@@ -19949,6 +19953,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // Closing a share again, or after it ended, is not an error.
           command.type === "thread.guest-share.close" ||
           command.type === "queued-run.reorder" ||
+          // The message can already be first in line behind a turn that is stopping.
+          command.type === "queued-message.promote-to-steer" ||
           // A group the thread already has changes nothing; a launch claims its command id this way.
           command.type === "thread.group.set" ||
           command.type === "thread.voice-transcript.apply" ||
@@ -20174,6 +20180,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
       );
     }
+    // A later part of a spoken message can release a held queue it then waits in.
+    if (
+      command.type === "message.dispatch" &&
+      extractLiveVoiceContext(command.context)?.precedingMessageIds !== undefined
+    ) {
+      yield* mapDispatchError(command)(startNextQueuedRun(command.threadId, { userStarted: true }));
+    }
     if (
       command.type === "notification.delivery.accept" ||
       // A restart or cancellation can reserve a new wake for a sibling.
@@ -20277,6 +20290,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
+  /** Steering takes one message at a time, so the parts of a spoken message are steered in order. */
+  const steerQueuedMessage = Effect.fn("Orchestrator.steerQueuedMessage")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "queued-message.promote-to-steer" }>,
+  ) {
+    const { runs } = yield* loadProjectionForCommand(command, ["runs"], {
+      runStatuses: ["queued"],
+    });
+    const { messages } = yield* loadProjectionForCommand(command, ["messages"], {
+      messageIds: runs.map((run) => run.userMessageId),
+    });
+    const selectedRun = runs.find((run) => run.id === command.queuedRunId);
+    const selectedMessage = messages.find((message) => message.id === selectedRun?.userMessageId);
+    const parts =
+      selectedMessage === undefined ? [] : queuedRunsOfMessage({ runs, messages }, selectedMessage);
+    const selectedIndex = parts.findIndex((run) => run.id === command.queuedRunId);
+    const steer = (run: OrchestrationV2Run) =>
+      dispatchWithReceiptEffect({
+        ...command,
+        commandId: CommandId.make(`${command.commandId}:${run.id}`),
+        queuedRunId: run.id,
+      });
+    yield* Effect.forEach(parts.slice(0, Math.max(0, selectedIndex)), steer, { discard: true });
+    const result = yield* dispatchWithReceiptEffect(command);
+    yield* Effect.forEach(parts.slice(selectedIndex + 1), steer, { discard: true });
+    return result;
+  });
+
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
   const dispatchWithReceipt = Effect.fnUntraced(function* (command: DispatchCommand) {
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
@@ -20297,7 +20337,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const dispatch = threadDispatch.withLock(
       commandThreadId(command),
-      dispatchWithReceiptEffect(command),
+      command.type === "queued-message.promote-to-steer"
+        ? steerQueuedMessage(command)
+        : dispatchWithReceiptEffect(command),
     );
     if (command.type === "thread.create" && command.importedNativeThread !== undefined) {
       // Separate app thread locks cannot serialize the check and write of a shared provider ID.
