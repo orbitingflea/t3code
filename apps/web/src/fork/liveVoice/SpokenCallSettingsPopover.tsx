@@ -189,6 +189,9 @@ export function SpokenCallSettingsPopover(props: {
                   return;
                 }
                 setPendingCloudProvider(null);
+                if (provider === activeProvider) {
+                  return;
+                }
                 updateReadAloud({
                   provider,
                   environmentId:
