@@ -507,7 +507,9 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
           `inset(-2px -2px ${Math.max(0, before - after) - 2}px round 12px)`,
         ],
       },
-      timing,
+      // "add" looks the same but stays off the compositor. Chromium 156 keeps a stale mask when a
+      // composited clip-path animation ends under a hidden stage, then crashes on the next repaint.
+      { ...timing, composite: "add" },
     );
     const stop = observeResize(observed, () => {
       if (!hold || hold.playState === "finished") report();
