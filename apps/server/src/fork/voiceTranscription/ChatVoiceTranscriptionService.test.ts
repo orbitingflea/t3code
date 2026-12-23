@@ -1226,7 +1226,10 @@ it.effect(
         const delivered = yield* prepareFinal;
         assert.strictEqual(delivered._tag, "ready");
         if (delivered._tag === "ready") {
-          assert.strictEqual(delivered.message.text, LIVE_VOICE_FINALIZE_ONLY_TEXT);
+          assert.strictEqual(
+            delivered.message.text,
+            `The first half\n\n${LIVE_VOICE_FINALIZE_ONLY_TEXT}`,
+          );
         }
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),

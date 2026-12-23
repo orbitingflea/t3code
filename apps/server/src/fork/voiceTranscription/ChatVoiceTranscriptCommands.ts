@@ -52,7 +52,7 @@ type EmitEvent<EEmit> = (
 const updateVoiceTranscripts = Effect.fn("ChatVoiceTranscriptCommands.updateVoiceTranscripts")(
   function* <EEmit, EProj>(input: {
     readonly threadId: ThreadId;
-    readonly messageId: MessageId;
+    readonly messageIds: ReadonlyArray<MessageId>;
     readonly update: (
       voiceTranscripts: VoiceMessageTranscripts | undefined,
       nowIso: string,
@@ -64,54 +64,48 @@ const updateVoiceTranscripts = Effect.fn("ChatVoiceTranscriptCommands.updateVoic
     const { threadId, emit } = input;
     const projection = yield* input.projectionStore
       .getThreadRecords(threadId, ["messages", "turnItems"], {
-        messageIds: [input.messageId],
+        messageIds: input.messageIds,
         turnItemTypes: ["user_message"],
       })
       .pipe(Effect.mapError(input.onProjectionError));
-
-    const message = projection.messages.find(
-      (candidate) => candidate.id === input.messageId && candidate.role === "user",
-    );
-    if (message === undefined || !hasVoiceTranscripts(message.voiceTranscripts)) {
-      return;
-    }
-
     const now = yield* DateTime.now;
-    const updated = input.update(message.voiceTranscripts, DateTime.formatIso(now));
-    if (updated === null) {
-      return;
-    }
 
-    yield* emit({
-      type: "message.updated",
-      threadId,
-      ...(message.runId === null ? {} : { runId: message.runId }),
-      ...(message.nodeId === null ? {} : { nodeId: message.nodeId }),
-      occurredAt: now,
-      payload: {
-        ...message,
-        voiceTranscripts: updated,
-      },
-    });
+    for (const message of projection.messages) {
+      if (message.role !== "user" || !hasVoiceTranscripts(message.voiceTranscripts)) continue;
+      const updated = input.update(message.voiceTranscripts, DateTime.formatIso(now));
+      if (updated === null) continue;
 
-    const userTurnItem = projection.turnItems.find(
-      (
-        candidate,
-      ): candidate is Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> =>
-        candidate.type === "user_message" && candidate.messageId === message.id,
-    );
-    if (userTurnItem !== undefined) {
       yield* emit({
-        type: "turn-item.updated",
+        type: "message.updated",
         threadId,
-        ...(userTurnItem.runId === null ? {} : { runId: userTurnItem.runId }),
-        ...(userTurnItem.nodeId === null ? {} : { nodeId: userTurnItem.nodeId }),
+        ...(message.runId === null ? {} : { runId: message.runId }),
+        ...(message.nodeId === null ? {} : { nodeId: message.nodeId }),
         occurredAt: now,
         payload: {
-          ...userTurnItem,
+          ...message,
           voiceTranscripts: updated,
         },
       });
+
+      const userTurnItem = projection.turnItems.find(
+        (
+          candidate,
+        ): candidate is Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> =>
+          candidate.type === "user_message" && candidate.messageId === message.id,
+      );
+      if (userTurnItem !== undefined) {
+        yield* emit({
+          type: "turn-item.updated",
+          threadId,
+          ...(userTurnItem.runId === null ? {} : { runId: userTurnItem.runId }),
+          ...(userTurnItem.nodeId === null ? {} : { nodeId: userTurnItem.nodeId }),
+          occurredAt: now,
+          payload: {
+            ...userTurnItem,
+            voiceTranscripts: updated,
+          },
+        });
+      }
     }
   },
 );
@@ -127,7 +121,7 @@ export const dispatchChatVoiceTranscriptCommand = Effect.fn("ChatVoiceTranscript
     yield* updateVoiceTranscripts({
       ...rest,
       threadId: command.threadId,
-      messageId: command.messageId,
+      messageIds: [command.messageId],
       update: (voiceTranscripts, nowIso) =>
         command.type === "thread.voice-transcript.apply"
           ? applyVoiceTranscriptOutcome({
@@ -162,11 +156,9 @@ export const retryVoiceFailedManualContinuation = Effect.fn(
   const { messages } = yield* input.projectionStore
     .getThreadRecords(input.threadId, ["messages"], { messageIds: [source.userMessageId] })
     .pipe(Effect.mapError(input.onProjectionError));
-  for (const messageId of [...messages.flatMap(precedingVoiceMessageIds), source.userMessageId]) {
-    yield* updateVoiceTranscripts({
-      ...rest,
-      messageId,
-      update: (voiceTranscripts, nowIso) => retryVoiceTranscripts({ voiceTranscripts, nowIso }),
-    });
-  }
+  yield* updateVoiceTranscripts({
+    ...rest,
+    messageIds: [...messages.flatMap(precedingVoiceMessageIds), source.userMessageId],
+    update: (voiceTranscripts, nowIso) => retryVoiceTranscripts({ voiceTranscripts, nowIso }),
+  });
 });

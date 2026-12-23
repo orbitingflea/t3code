@@ -632,7 +632,7 @@ export const SLASH_COMMAND_PATTERN = /^\/[^\s/]+(?:\s|$)/u;
  * word joiner on each side of the slash keeps a command in quoted or spoken text inert for both.
  */
 export function disarmSlashCommands(text: string): string {
-  return text.replace(/(?<=^|\s)\/(?=[^\s/]+(?:\s|$))/gu, "\u2060/\u2060");
+  return text.replace(/(?<=^|[\s([{'"`])\/(?=[^\s/]+(?:\s|$))/gu, "\u2060/\u2060");
 }
 
 /**

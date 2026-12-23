@@ -58,7 +58,12 @@ interface VoiceMessage {
 }
 
 type VoiceTranscriptSettlement =
-  | { readonly _tag: "completed"; readonly voiceTranscripts: VoiceMessageTranscripts | undefined }
+  | {
+      readonly _tag: "completed";
+      readonly voiceTranscripts: VoiceMessageTranscripts | undefined;
+      /** Earlier parts whose own turn failed. */
+      readonly unsentParts: ReadonlyArray<OrchestrationV2ConversationMessage>;
+    }
   | { readonly _tag: "failed"; readonly error: string }
   | { readonly _tag: "cancelled" };
 
@@ -123,14 +128,29 @@ const inspectVoiceTranscripts = Effect.fn("VoiceTurnDelivery.inspectVoiceTranscr
   const { messages } = yield* input.projectionStore.getThreadRecords(input.threadId, ["messages"], {
     messageIds: [...precedingMessageIds, messageId],
   });
-  const byId = new Map(messages.map((message) => [message.id, message]));
-  const own = byId.get(messageId);
+  const own = messages.find((message) => message.id === messageId);
   if (own === undefined) {
     return { _tag: "failed" as const, error: "Voice message is no longer available." };
   }
-  const pendingRunIds: Array<RunId> = [];
-  for (const id of precedingMessageIds) {
-    const preceding = byId.get(id);
+  const precedingMessages = precedingMessageIds.map((id) =>
+    messages.find((message) => message.id === id),
+  );
+  const runIds = precedingMessages.flatMap((message) =>
+    message == null || message.runId === null ? [] : [message.runId],
+  );
+  const { runs } =
+    runIds.length === 0
+      ? { runs: [] }
+      : yield* input.projectionStore.getThreadRecords(input.threadId, ["runs"], { runIds });
+  if (runs.some(cancelledBeforeStart)) {
+    return {
+      _tag: "failed" as const,
+      error: "An earlier part of this voice message was stopped before it was sent.",
+    };
+  }
+  // A part still in transcription resumes a failed turn once it completes, so all must settle first.
+  if (messages.some((message) => hasPendingVoiceTranscripts(message.voiceTranscripts))) return null;
+  for (const preceding of precedingMessages) {
     const error =
       preceding === undefined ? "It is no longer available." : voiceTranscriptError(preceding);
     if (error !== null) {
@@ -139,27 +159,18 @@ const inspectVoiceTranscripts = Effect.fn("VoiceTurnDelivery.inspectVoiceTranscr
         error: `An earlier part of this voice message could not be transcribed: ${error}`,
       };
     }
-    if (hasPendingVoiceTranscripts(preceding?.voiceTranscripts) && preceding?.runId != null) {
-      pendingRunIds.push(preceding.runId);
-    }
-  }
-  if (pendingRunIds.length > 0) {
-    // Transcription skips messages whose run was cancelled before it started.
-    const { runs } = yield* input.projectionStore.getThreadRecords(input.threadId, ["runs"], {
-      runIds: pendingRunIds,
-    });
-    if (runs.some(cancelledBeforeStart)) {
-      return {
-        _tag: "failed" as const,
-        error: "An earlier part of this voice message was stopped before it was transcribed.",
-      };
-    }
   }
   const error = voiceTranscriptError(own);
   if (error !== null) return { _tag: "failed" as const, error };
-  return messages.some((message) => hasPendingVoiceTranscripts(message.voiceTranscripts))
-    ? null
-    : { _tag: "completed" as const, voiceTranscripts: own.voiceTranscripts };
+  const failedRunIds = new Set(runs.filter((run) => run.status === "failed").map((run) => run.id));
+  return {
+    _tag: "completed" as const,
+    voiceTranscripts: own.voiceTranscripts,
+    unsentParts: messages.filter(
+      (message) =>
+        message.id !== messageId && message.runId !== null && failedRunIds.has(message.runId),
+    ),
+  };
 });
 
 /** Settles once this message and every earlier part of its utterance are transcribed. */
@@ -215,16 +226,30 @@ const transcribeVoiceMessage = Effect.fn("VoiceTurnDelivery.transcribeVoiceMessa
   if (!needsVoiceTranscripts(message)) return { _tag: "ready" as const, message };
   const settled = yield* awaitVoiceTranscripts(input, messageId, message);
   if (settled._tag !== "completed") return settled;
-  if (!hasChatVoiceAttachments(message.attachments)) return { _tag: "ready" as const, message };
   const voiceTranscripts = settled.voiceTranscripts ?? {};
   const { text, attachments, context } = rewriteVoiceMessageForNonAudioModel({
     ...message,
     messageId,
     voiceTranscripts,
   });
+  // History may lack these words or already hold them as a failed clip, which it never sends again.
+  const unsentTexts = settled.unsentParts.map(
+    (part) =>
+      rewriteVoiceMessageForNonAudioModel({
+        ...part,
+        messageId: part.id,
+        voiceTranscripts: part.voiceTranscripts ?? {},
+      }).text,
+  );
   return {
     _tag: "ready" as const,
-    message: { ...message, text, attachments: [...attachments], context, voiceTranscripts },
+    message: {
+      ...message,
+      text: [...unsentTexts, text].join("\n\n"),
+      attachments: [...attachments],
+      context,
+      voiceTranscripts,
+    },
   };
 });
 

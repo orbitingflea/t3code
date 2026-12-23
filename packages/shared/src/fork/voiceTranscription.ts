@@ -461,6 +461,17 @@ export function splitVoiceMessageSegments(input: {
   return segments;
 }
 
+function voiceEntryText(
+  entry: Pick<VoiceMessageTranscriptEntry, "status" | "transcript">,
+  mode: "display" | "completed-only",
+): string {
+  if (entry.status === "completed") return entry.transcript ?? "";
+  if (mode === "completed-only") return "";
+  return entry.status === "failed"
+    ? VOICE_TRANSCRIPTION_FAILED_MARKER
+    : VOICE_TRANSCRIPTION_PENDING_MARKER;
+}
+
 export function renderVoiceMessageText(input: {
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
@@ -477,14 +488,7 @@ export function renderVoiceMessageText(input: {
       output += segment.text;
       continue;
     }
-    const piece =
-      segment.entry.status === "completed"
-        ? (segment.entry.transcript ?? "")
-        : input.mode === "completed-only"
-          ? ""
-          : segment.entry.status === "failed"
-            ? VOICE_TRANSCRIPTION_FAILED_MARKER
-            : VOICE_TRANSCRIPTION_PENDING_MARKER;
+    const piece = voiceEntryText(segment.entry, input.mode);
     if (piece.length === 0) continue;
     if (output.length > 0 && !/[\s\n]$/.test(output)) {
       output += "\n\n";
@@ -535,14 +539,7 @@ export function formatTreeChatNodeText(
   const voice = node.voice;
   if (voice === undefined) return node.text;
   const typed = node.text.trim();
-  const voiceText =
-    voice.status === "completed"
-      ? (voice.transcript?.trim() ?? "")
-      : mode === "completed-only"
-        ? ""
-        : voice.status === "failed"
-          ? VOICE_TRANSCRIPTION_FAILED_MARKER
-          : VOICE_TRANSCRIPTION_PENDING_MARKER;
+  const voiceText = voiceEntryText(voice, mode);
   if (typed.length === 0) return voiceText;
   if (voiceText.length === 0) return typed;
   return `${typed}\n\n${voiceText}`;
@@ -585,8 +582,8 @@ export function rewriteVoiceMessageForNonAudioModel(input: {
 
   if (parseTreeChatVoiceNodeId(input.messageId) !== null) {
     const transcript = [...voiceAttachmentIds]
-      .map((id) => input.voiceTranscripts[id]?.transcript?.trim() ?? "")
-      .filter((part) => part.length > 0)
+      .flatMap((id) => input.voiceTranscripts[id] ?? [])
+      .map((entry) => voiceEntryText(entry, "display"))
       .join("\n\n");
     let text = input.text;
     const placeholder = TREE_CHAT_VOICE_PLACEHOLDERS.find((entry) => text.includes(entry));
