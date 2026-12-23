@@ -1,26 +1,9 @@
-import {
-  VOICE_TRANSCRIPTION_WS_METHODS,
-  type EnvironmentId,
-  type RetryChatVoiceTranscriptionInput,
-} from "@t3tools/contracts";
-import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { createChatVoiceTranscriptionRetry } from "@t3tools/client-runtime/fork/chat-voice-transcription";
 
 import { connectionAtomRuntime } from "~/connection/runtime";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 
-const retryChatVoiceTranscriptionCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
-  label: "fork:voice-transcription:retry-chat-message",
-  tag: VOICE_TRANSCRIPTION_WS_METHODS.retryChatMessage,
-});
-
-export function retryChatVoiceTranscription(
-  environmentId: EnvironmentId,
-  input: RetryChatVoiceTranscriptionInput,
-) {
-  return runAtomCommand(
-    appAtomRegistry,
-    retryChatVoiceTranscriptionCommand,
-    { environmentId, input },
-    { reportFailure: false },
-  );
-}
+export const retryChatVoiceTranscription = createChatVoiceTranscriptionRetry(
+  connectionAtomRuntime,
+  appAtomRegistry,
+);

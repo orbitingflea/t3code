@@ -1758,7 +1758,13 @@ export const Composer = memo(function Composer(props: {
       {expanded ? <View layout={{ flex: 1 }} /> : null}
       {dictation.isAvailable || dictating ? (
         <RoundButton
-          icon={phase === "recording" ? "stop.fill" : "mic"}
+          icon={
+            phase === "recording"
+              ? "stop.fill"
+              : dictation.state.retainsRecording
+                ? "arrow.clockwise"
+                : "mic"
+          }
           onPress={phase === "recording" ? dictation.stop : () => void dictation.start()}
           filled={false}
           large={usesLargeControls}

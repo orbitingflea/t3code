@@ -309,6 +309,7 @@ export function ComposerDictationButton(props: {
   const openSettings = phase === "error" && props.state.errorAction === "settings";
   const busy = phase === "preparing" || phase === "transcribing" || phase === "post-processing";
   const recording = phase === "recording";
+  const retriesRecording = phase === "error" && props.state.retainsRecording === true;
 
   return (
     <VoiceActionButton
@@ -320,12 +321,14 @@ export function ComposerDictationButton(props: {
             ? gt`Stop voice input`
             : openSettings
               ? gt`Open microphone settings`
-              : props.rawAudio
-                ? gt`Raw audio`
-                : gt`Start dictation`
+              : retriesRecording
+                ? gt`Retry`
+                : props.rawAudio
+                  ? gt`Raw audio`
+                  : gt`Start dictation`
       }
       disabled={busy || (!recording && props.disabled)}
-      icon={recording ? "stop.fill" : "mic"}
+      icon={recording ? "stop.fill" : retriesRecording ? "arrow.clockwise" : "mic"}
       loading={busy}
       onCancel={busy || recording ? props.onCancel : undefined}
       onPress={

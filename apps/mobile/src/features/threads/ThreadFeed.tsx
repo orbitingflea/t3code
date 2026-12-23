@@ -84,7 +84,6 @@ import {
   resolveUserMessageFileCards,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
-  withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
@@ -379,7 +378,10 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { serverEnvironment } from "../../state/server";
 import { useModelMentions } from "../../state/model-mentions";
+import { voiceMessageDisplayText } from "@t3tools/client-runtime/fork/chat-voice-transcription";
+import { hasVoiceTranscripts } from "@t3tools/shared/fork/voiceTranscription";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { ChatVoiceMessageBody } from "../../fork/voiceTranscription/ChatVoiceMessageBody";
 import { composerDocumentAttachmentRecord } from "../../lib/composerContext";
 import * as Option from "effect/Option";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -2685,12 +2687,14 @@ function renderFeedEntry(
     const styles = isUser ? markdownStyles.user : markdownStyles.assistant;
     const attachments = message.attachments ?? [];
     const pendingAttachments = entry.pendingMessage?.attachments ?? [];
+    const voiceTranscripts = isUser ? message.voiceTranscripts : undefined;
     const renderedText = isUser
-      ? withoutVoiceReferences(
-          presentation.text,
-          message.context,
-          attachments.length > 0 ? attachments : pendingAttachments,
-        )
+      ? voiceMessageDisplayText({
+          text: presentation.text,
+          context: message.context,
+          attachments: attachments.length > 0 ? attachments : pendingAttachments,
+          voiceTranscripts,
+        })
       : presentation.text;
     const hasReviewCommentContext = presentation.text.includes("<review_comment");
     // Android does not reposition children after maxWidth clamps bubbles; definite width prevents wide-block overlap.
@@ -2839,6 +2843,7 @@ function renderFeedEntry(
       const visibleAttachments = attachments.filter(
         (attachment) =>
           !(standaloneMedia && isMediaAttachment(attachment)) &&
+          voiceTranscripts?.[attachment.id] === undefined &&
           (isImageAttachment(attachment) || !inlineAttachmentIds.has(attachment.id)),
       );
       const pendingMedia = standaloneMedia ? pendingAttachments.filter(isMediaAttachment) : [];
@@ -2864,7 +2869,42 @@ function renderFeedEntry(
         fileCards === null &&
         (foldRowId !== null ||
           renderedText.trim().length > 0 ||
+          hasVoiceTranscripts(voiceTranscripts) ||
           visibleAttachments.length + pendingBubbleAttachments.length > 0);
+      const renderBody = (text: string, segment = "") => {
+        const rowId = `message:${message.id}${segment}`;
+        return (
+          <MarkdownImageAvailableWidthContext value={bubbleContentMaxWidth}>
+            <CollapsibleUserMessageBody
+              foldKey={
+                // Linked titles can change the line count without updating the message.
+                hasThreadLinks(text)
+                  ? null
+                  : `${props.environmentId}\0${message.id}${segment}\0${message.updatedAt}\0${text.length}\0${message.context?.records.length ?? 0}`
+              }
+              availableWidth={bubbleContentMaxWidth}
+              typographyKey={`${props.workRowSizing.textSizeKey}:${styles.nativeTextStyle.fontFamily ?? ""}:${styles.nativeTextStyle.monoFontFamily}`}
+              collapsible={foldRowId === null}
+              expanded={props.expandedWorkRows[rowId] ?? false}
+              onToggle={() => props.onToggleUserMessage(rowId, entry.id)}
+              bubbleColor={userBubbleColor}
+            >
+              <UserMessageContent
+                text={text}
+                environmentId={props.environmentId}
+                context={message.context}
+                markdownStyles={styles}
+                reviewCommentColors={props.reviewCommentColors}
+                skills={props.skills}
+                linkHandlers={props.markdownLinkHandlers}
+                renderImage={props.renderMarkdownImage}
+                onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}
+                reply={message.projectedItem}
+              />
+            </CollapsibleUserMessageBody>
+          </MarkdownImageAvailableWidthContext>
+        );
+      };
       return (
         <Animated.View
           // A prompt sits close to its own response; the answer's margin separates turns.
@@ -3040,38 +3080,33 @@ function renderFeedEntry(
                       })}
                     </View>
                   ) : null}
-                  {renderedText.trim().length > 0 ? (
-                    <MarkdownImageAvailableWidthContext value={bubbleContentMaxWidth}>
-                      <CollapsibleUserMessageBody
-                        foldKey={
-                          // Linked titles can change the line count without updating the message.
-                          hasThreadLinks(renderedText)
-                            ? null
-                            : `${props.environmentId}\0${message.id}\0${message.updatedAt}\0${renderedText.length}\0${message.context?.records.length ?? 0}`
-                        }
-                        availableWidth={bubbleContentMaxWidth}
-                        typographyKey={`${props.workRowSizing.textSizeKey}:${styles.nativeTextStyle.fontFamily ?? ""}:${styles.nativeTextStyle.monoFontFamily}`}
-                        collapsible={foldRowId === null}
-                        expanded={props.expandedWorkRows[`message:${message.id}`] ?? false}
-                        onToggle={() =>
-                          props.onToggleUserMessage(`message:${message.id}`, entry.id)
-                        }
-                        bubbleColor={userBubbleColor}
-                      >
-                        <UserMessageContent
-                          text={renderedText}
-                          environmentId={props.environmentId}
-                          context={message.context}
-                          markdownStyles={styles}
-                          reviewCommentColors={props.reviewCommentColors}
-                          skills={props.skills}
-                          linkHandlers={props.markdownLinkHandlers}
-                          renderImage={props.renderMarkdownImage}
-                          onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}
-                          reply={message.projectedItem}
-                        />
-                      </CollapsibleUserMessageBody>
-                    </MarkdownImageAvailableWidthContext>
+                  {voiceTranscripts && hasVoiceTranscripts(voiceTranscripts) ? (
+                    <ChatVoiceMessageBody
+                      environmentId={props.environmentId}
+                      threadId={message.projectedItem?.sourceThreadId ?? props.threadId}
+                      messageId={message.id}
+                      text={presentation.text}
+                      context={message.context}
+                      attachments={attachments}
+                      voiceTranscripts={voiceTranscripts}
+                      tone={voiceOnly ? "plain" : "bubble"}
+                      renderPlayer={(attachment, onPlaybackStart) =>
+                        isFileAttachment(attachment) ? (
+                          <MessageAttachmentFile
+                            environmentId={props.environmentId}
+                            attachment={attachment}
+                            onPressPreview={props.onPressPreview}
+                            onPlaybackStart={() => {
+                              onPlaybackStart();
+                              props.onPlaybackStart();
+                            }}
+                          />
+                        ) : null
+                      }
+                      renderText={renderBody}
+                    />
+                  ) : renderedText.trim().length > 0 ? (
+                    renderBody(renderedText)
                   ) : null}
                 </View>
               ) : null}
@@ -3132,11 +3167,14 @@ function renderFeedEntry(
                   onCopy={
                     message.context && presentation.attribution !== "guest"
                       ? () =>
-                          writeComposerContextClipboard(message.text, {
-                            version: 1,
-                            source: { environmentId: props.environmentId, messageId: message.id },
-                            records: message.context!.records,
-                          })
+                          writeComposerContextClipboard(
+                            voiceTranscripts ? renderedText : message.text,
+                            {
+                              version: 1,
+                              source: { environmentId: props.environmentId, messageId: message.id },
+                              records: message.context!.records,
+                            },
+                          )
                       : undefined
                   }
                   tintColor={iconSubtleColor}

@@ -607,19 +607,22 @@ describe("VoiceInputController", () => {
 
   it("retains a failed raw recording only when the handler opts in, and deletes it after success or dismiss", async () => {
     let shouldFail = true;
-    const handled: string[] = [];
+    const handled: Array<[string, number | undefined]> = [];
     const harness = createHarness({
       retryFailedRecording: true,
       retryFailedRecordingHandler: () => true,
-      getRecordingHandler: () => async (uri) => {
-        handled.push(uri);
-        if (shouldFail) {
-          throw new VoiceTranscriptionError({
-            code: "unavailable",
-            message: "You can attach up to 100 files per message.",
-          });
-        }
-      },
+      recordingDurationMillis: () => 1234,
+      getRecordingHandler:
+        () =>
+        async (uri, { durationMillis }) => {
+          handled.push([uri, durationMillis]);
+          if (shouldFail) {
+            throw new VoiceTranscriptionError({
+              code: "unavailable",
+              message: "You can attach up to 100 files per message.",
+            });
+          }
+        },
     });
     await harness.controller.start();
     await harness.controller.stop();
@@ -638,7 +641,10 @@ describe("VoiceInputController", () => {
     expect(harness.controller.currentState.phase).toBe("idle");
     expect(harness.controller.currentState.retainsRecording).toBeUndefined();
     expect(harness.recorder.record).toHaveBeenCalledTimes(1);
-    expect(handled).toEqual(["file:///voice.m4a", "file:///voice.m4a"]);
+    expect(handled).toEqual([
+      ["file:///voice.m4a", 1234],
+      ["file:///voice.m4a", 1234],
+    ]);
     expect(harness.deleted).toEqual(["file:///voice.m4a"]);
 
     shouldFail = true;

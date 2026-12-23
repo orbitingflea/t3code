@@ -1,3 +1,4 @@
+import { resolveVoiceStartMode } from "@t3tools/client-runtime/fork/voice-start-mode";
 import {
   voiceInputBlocksSubmission,
   type VoiceInputState,
@@ -14,7 +15,6 @@ import {
   type VoiceInputTarget,
 } from "../voice/voiceSession.ts";
 
-const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 const EMPTY_LEVELS: ReadonlyArray<number> = [];
 
 export type Dictation = {
@@ -54,7 +54,10 @@ export function useDictation(draft: VoiceInputTarget & { readonly disabled: bool
   }, [draft.ownerKey, isFocused]);
 
   const isOwner = global.ownerKey === draft.ownerKey;
-  const state = isOwner ? global.state : IDLE_STATE;
+  const { state } = resolveVoiceStartMode(global, {
+    ownerKey: draft.ownerKey,
+    acceptsRawAudio: draft.recordingHandler !== null,
+  });
   const isAvailable = global.isBusy ? isOwner : global.isAvailable || !!draft.recordingHandler;
   const micVisible = global.isAvailable && isFocused && !draft.recordingHandler;
   const prewarmConnection = useAtomValue(voicePrewarmConnectionAtom);
@@ -78,7 +81,11 @@ export function useDictation(draft: VoiceInputTarget & { readonly disabled: bool
         voiceInputBlocksSubmission(snapshot.state)
       )
         return;
-      void globalVoiceSession.start(captured);
+      const { rawAudio } = resolveVoiceStartMode(snapshot, {
+        ownerKey: captured.ownerKey,
+        acceptsRawAudio: captured.recordingHandler !== null,
+      });
+      void globalVoiceSession.start(rawAudio ? captured : { ...captured, recordingHandler: null });
     },
     stop: () => globalVoiceSession.stop(),
     cancel: () => globalVoiceSession.cancel(draft.ownerKey),

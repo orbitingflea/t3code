@@ -136,6 +136,8 @@ export class VoiceInputSession {
       ...dependencies,
       canStart: () => dependencies.canStart(this.snapshot.rawAudio),
       getRecordingHandler: () => this.target?.recordingHandler ?? null,
+      retryFailedRecording: true,
+      retryFailedRecordingHandler: () => true,
       onStateChange: (state) => this.handleStateChange(state),
       waitForDraft: (signal) => this.target?.waitForDraft?.(signal),
       readDraft: () => {
@@ -248,9 +250,10 @@ export class VoiceInputSession {
   }
 
   retry(): Promise<void> {
+    const { state } = this.snapshot;
+    if (!this.target || state.phase !== "error") return Promise.resolve();
     // A fresh recording needs the composer's current model and attachment limits.
-    if (!this.target || this.target.recordingHandler || this.snapshot.state.phase !== "error")
-      return Promise.resolve();
+    if (this.target.recordingHandler && !state.retainsRecording) return Promise.resolve();
     return this.start(this.target);
   }
 

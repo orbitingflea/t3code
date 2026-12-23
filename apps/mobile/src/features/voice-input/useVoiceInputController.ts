@@ -5,6 +5,7 @@ import {
   voiceInputBlocksSubmission,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
+import { resolveVoiceStartMode } from "@t3tools/client-runtime/fork/voice-start-mode";
 
 import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import { rootNavigationRef } from "../../lib/rootNavigation";
@@ -85,7 +86,12 @@ export function useVoiceInputController(input: {
       readResetGeneration: captured.readResetGeneration,
       waitForDraft: captured.waitForDraft,
       label: captured.label,
-      recordingHandler: captured.recordingHandler ?? null,
+      recordingHandler: resolveVoiceStartMode(session.getSnapshot(), {
+        ownerKey,
+        acceptsRawAudio: Boolean(captured.recordingHandler),
+      }).rawAudio
+        ? (captured.recordingHandler ?? null)
+        : null,
       dictationContext: captured.dictationContext,
       open: () => {
         // The inspector's private stack can still report its thread after the pane closes.
@@ -126,7 +132,11 @@ export function useVoiceInputController(input: {
   }, [input.ownerKey, route.key, route.name, route.params, session]);
   const owns = global.ownerKey === input.ownerKey;
   const globalNote = !global.ownerFocused && global.state.errorCode === "no-speech";
-  const state = owns && !globalNote ? global.state : IDLE_STATE;
+  const startMode = resolveVoiceStartMode(global, {
+    ownerKey: input.ownerKey,
+    acceptsRawAudio: Boolean(input.recordingHandler),
+  });
+  const state = globalNote ? IDLE_STATE : startMode.state;
   const isBusy = voiceInputBlocksSubmission(state);
   const sendPending =
     global.pendingSendOwnerKey !== null && global.pendingSendOwnerKey === input.ownerKey;

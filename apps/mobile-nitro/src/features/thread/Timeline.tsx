@@ -5,6 +5,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { voiceMessageDisplayText } from "@t3tools/client-runtime/fork/chat-voice-transcription";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
@@ -17,7 +18,6 @@ import {
   resolveUserMessageFileCards,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
-  withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
 import {
   isJsonToolText,
@@ -75,6 +75,10 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
+import {
+  ChatVoiceMessageBody,
+  voiceTextContent,
+} from "../../fork/voiceTranscription/ChatVoiceMessageBody.tsx";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openScheduledTask } from "../../navigation/rootNavigation.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
@@ -91,6 +95,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { Shimmer } from "../../ui/Shimmer.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { alert, prompt } from "../../ui/uikit.ts";
+import { openAttachment } from "../files/openAttachment.ts";
 import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
 import { VoiceMessage } from "./AttachmentStrip.tsx";
 import {
@@ -746,9 +751,15 @@ const UserMessage = memo(function UserMessage(props: {
     );
   }
   const presentation = resolveUserMessagePresentation(message);
+  const { voiceTranscripts } = message;
   const body = splitUserMessageFileQuotes(
     withSecretNames(
-      withoutVoiceReferences(presentation.text, message.context, message.attachments ?? []),
+      voiceMessageDisplayText({
+        text: presentation.text,
+        context: message.context,
+        attachments: message.attachments ?? [],
+        voiceTranscripts,
+      }),
     ),
     message.context?.records,
   );
@@ -863,7 +874,11 @@ const UserMessage = memo(function UserMessage(props: {
             <UserMessageBubbleContent
               threadRef={threadRef}
               citations={citations}
-              bubbleAttachments={bubbleAttachments}
+              bubbleAttachments={
+                voiceTranscripts
+                  ? bubbleAttachments.filter(({ id }) => voiceTranscripts[id] === undefined)
+                  : bubbleAttachments
+              }
               inlineAttachmentIds={inlineAttachmentIds}
               bubbleViews={bubbleViews}
               mediaWidth={mediaWidth}
@@ -872,7 +887,34 @@ const UserMessage = memo(function UserMessage(props: {
               shown={shown}
               quotes={body.quotes}
               reply={message.projectedItem}
+              {...(voiceTranscripts ? voiceTextContent("", undefined) : {})}
             />
+            {voiceTranscripts ? (
+              <ChatVoiceMessageBody
+                threadRef={{
+                  environmentId: threadRef.environmentId,
+                  threadId: message.projectedItem?.sourceThreadId ?? threadRef.threadId,
+                }}
+                messageId={message.id}
+                text={presentation.text}
+                context={message.context}
+                attachments={attachments}
+                voiceTranscripts={voiceTranscripts}
+                tone={voiceOnly ? "plain" : "bubble"}
+                onOpen={(attachment) => openAttachment(navigation, threadRef, attachment)}
+                renderText={(segment) => (
+                  <UserMessageBubbleContent
+                    threadRef={threadRef}
+                    bubbleAttachments={[]}
+                    inlineAttachmentIds={inlineAttachmentIds}
+                    bubbleViews={bubbleViews}
+                    mediaWidth={mediaWidth}
+                    reply={message.projectedItem}
+                    {...voiceTextContent(segment, message.context?.records)}
+                  />
+                )}
+              />
+            ) : null}
           </View>
         ) : null}
         {modelSwitch ? (

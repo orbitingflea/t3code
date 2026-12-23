@@ -4,6 +4,7 @@ import {
   composerModelMentionsToPlainText,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
+import { voiceMessageDisplayText } from "@t3tools/client-runtime/fork/chat-voice-transcription";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
@@ -11,6 +12,7 @@ import {
 } from "@t3tools/client-runtime/user-message";
 import {
   AuthOrchestrationOperateScope,
+  type ChatAttachment,
   type EnvironmentId,
   type RunId,
   type ScheduledTaskId,
@@ -27,15 +29,19 @@ import {
   composerFileLinksToPlainText,
   restoreTrailingTokenSpace,
 } from "@t3tools/shared/composerInlineTokens";
+import { hasVoiceTranscripts } from "@t3tools/shared/fork/voiceTranscription";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { T3UIKit } from "app-t3uikit";
 import * as Cause from "effect/Cause";
 import { Atom } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
+import { ChatVoiceMessageBody } from "../../fork/voiceTranscription/ChatVoiceMessageBody.tsx";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope, useScheduledTaskTitle } from "../../state/server.ts";
 import {
@@ -56,14 +62,19 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { openAttachment } from "../files/openAttachment.ts";
 import { useMentionedModels } from "./mentionLinks.ts";
 import { useMissingWorkspace } from "./useThreadWorkspace.ts";
 
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+/** The sheet's React root is outside the navigator, so its opener opens attachments. */
+type QueueSheetTarget = QueueTarget & {
+  readonly onOpenAttachment: (attachment: ChatAttachment) => void;
+};
 
 type QueueAction = "steer" | "edit" | "moveUp" | "moveDown" | "remove";
 
-const targetAtom = Atom.make<QueueTarget | null>(null).pipe(Atom.keepAlive);
+const targetAtom = Atom.make<QueueSheetTarget | null>(null).pipe(Atom.keepAlive);
 
 function QueuedAutomationSender(props: {
   readonly environmentId: EnvironmentId;
@@ -106,7 +117,7 @@ function QueueContent() {
 }
 
 /** apps/mobile's ThreadQueueSheet: the thread's queued messages, to send now, edit or remove. */
-function ThreadQueue(props: { readonly target: QueueTarget }) {
+function ThreadQueue(props: { readonly target: QueueSheetTarget }) {
   const theme = useTheme();
   const m = useMessages();
   const { target } = props;
@@ -263,101 +274,171 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           editBlockedReason === null;
         const presentation = message ? resolveUserMessagePresentation(message) : null;
         const attribution = presentation?.attribution ?? null;
-        const displayText = composerModelMentionsToPlainText(
-          queuedDisplayText(
-            withoutVoiceReferences(presentation?.text ?? text, context, attachments),
-          ),
-          (source) => mentionedModels.find((model) => model.source === source)?.label,
+        const voiceTranscripts = hasVoiceTranscripts(message?.voiceTranscripts)
+          ? message?.voiceTranscripts
+          : undefined;
+        const plainText = (value: string) =>
+          composerModelMentionsToPlainText(
+            queuedDisplayText(value),
+            (source) => mentionedModels.find((model) => model.source === source)?.label,
+          );
+        const displayText = plainText(
+          voiceMessageDisplayText({
+            text: presentation?.text ?? text,
+            context,
+            attachments,
+            voiceTranscripts,
+          }),
         );
         const title =
           displayText ||
           (attachments.length > 0 ? m(msg("Attachments")) : m(msg("Queued message")));
+        const sender =
+          attribution === "automation" ? (
+            <QueuedAutomationSender
+              environmentId={target.environmentId}
+              scheduledTaskId={presentation?.scheduledTaskId}
+            />
+          ) : attribution === "t3code" ? (
+            <Text fontSize={11} fontWeight="medium" color={theme.muted}>
+              {m(msg("Sent by T3 Code"))}
+            </Text>
+          ) : null;
+        const editingBadge = isEditing ? (
+          <Text fontSize={11} color={theme.primary}>
+            {m(
+              msg({ context: "status badge on the queued message being edited" })`Editing`,
+            ).toUpperCase()}
+          </Text>
+        ) : null;
+        const menu = (
+          <MenuOverlay
+            accessibilityTitle={m(msg`Actions for queued message ${{ number: index + 1 }}`)}
+            items={[
+              ...(offersSend
+                ? [
+                    {
+                      id: "steer",
+                      title: m(msg("Send now")),
+                      systemImage: "arrow.up",
+                      disabled: !canSend,
+                      group: "",
+                      on: false,
+                    },
+                  ]
+                : []),
+              ...movesFor(index).map(({ id, title, beforeRunId }) => ({
+                id,
+                title,
+                systemImage: id === "moveUp" ? "chevron.up" : "chevron.down",
+                disabled: busy || beforeRunId === undefined,
+                group: "",
+                on: false,
+              })),
+              {
+                id: "edit",
+                title: m(msg({ context: "verb, menu action" })`Edit`),
+                systemImage: "pencil",
+                disabled: !canEdit,
+                group: "",
+                on: false,
+              },
+              {
+                id: "remove",
+                title: m(msg({ context: "verb, menu action" })`Remove`),
+                destructive: true,
+                disabled: busy,
+                group: "",
+                on: false,
+              },
+            ]}
+            onSelect={(id) => void act(run.id, id as QueueAction)}
+            onPress={() => void act(run.id, "edit")}
+          />
+        );
+        // Each passage opens the edit on its own: the menu overlay would take a recording's taps.
+        const voicePassage = (passage: string) =>
+          passage.length === 0 ? null : (
+            <Pressable
+              onPress={() => void act(run.id, "edit")}
+              layout={{ minHeight: 36, justifyContent: "center" }}
+            >
+              <Text
+                fontSize={14}
+                color={isEditing ? theme.muted : theme.foreground}
+                iosRenderer="label"
+              >
+                {passage}
+              </Text>
+              {menu}
+            </Pressable>
+          );
         return (
           <View key={run.id}>
             <View layout={{ flexDirection: "row", alignItems: "center" }}>
-              <Pressable
-                onPress={() => void act(run.id, "edit")}
-                layout={{
-                  flex: 1,
-                  minHeight: 56,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 10,
-                  paddingTop: 10,
-                  paddingBottom: 10,
-                }}
-              >
-                <View layout={{ flex: 1, gap: 2 }}>
-                  {attribution === "automation" ? (
-                    <QueuedAutomationSender
-                      environmentId={target.environmentId}
-                      scheduledTaskId={presentation?.scheduledTaskId}
+              {message && voiceTranscripts ? (
+                <View
+                  layout={{
+                    flex: 1,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 10,
+                    paddingTop: 10,
+                    paddingBottom: 10,
+                  }}
+                >
+                  <View layout={{ flex: 1, gap: 2 }}>
+                    {sender}
+                    {voicePassage(
+                      [context?.guest?.name, displayText ? undefined : "Voice message"]
+                        .filter(Boolean)
+                        .join("  "),
+                    )}
+                    <ChatVoiceMessageBody
+                      threadRef={target}
+                      messageId={message.id}
+                      text={presentation?.text ?? text}
+                      context={context}
+                      attachments={attachments}
+                      voiceTranscripts={voiceTranscripts}
+                      tone="plain"
+                      onOpen={(attachment) => {
+                        uikit().dismissSheet();
+                        target.onOpenAttachment(attachment);
+                      }}
+                      renderText={(segment) => voicePassage(plainText(segment))}
                     />
-                  ) : attribution === "t3code" ? (
-                    <Text fontSize={11} fontWeight="medium" color={theme.muted}>
-                      {m(msg("Sent by T3 Code"))}
-                    </Text>
-                  ) : null}
-                  <Text
-                    fontSize={14}
-                    color={isEditing ? theme.muted : theme.foreground}
-                    numberOfLines={1}
-                    iosRenderer="label"
-                  >
-                    {context?.guest === undefined ? title : `${context.guest.name}  ${title}`}
-                  </Text>
+                  </View>
+                  {editingBadge}
                 </View>
-                {isEditing ? (
-                  <Text fontSize={11} color={theme.primary}>
-                    {m(
-                      msg({ context: "status badge on the queued message being edited" })`Editing`,
-                    ).toUpperCase()}
-                  </Text>
-                ) : null}
-                <MenuOverlay
-                  accessibilityTitle={m(msg`Actions for queued message ${{ number: index + 1 }}`)}
-                  items={[
-                    ...(offersSend
-                      ? [
-                          {
-                            id: "steer",
-                            title: m(msg("Send now")),
-                            systemImage: "arrow.up",
-                            disabled: !canSend,
-                            group: "",
-                            on: false,
-                          },
-                        ]
-                      : []),
-                    ...movesFor(index).map(({ id, title, beforeRunId }) => ({
-                      id,
-                      title,
-                      systemImage: id === "moveUp" ? "chevron.up" : "chevron.down",
-                      disabled: busy || beforeRunId === undefined,
-                      group: "",
-                      on: false,
-                    })),
-                    {
-                      id: "edit",
-                      title: m(msg({ context: "verb, menu action" })`Edit`),
-                      systemImage: "pencil",
-                      disabled: !canEdit,
-                      group: "",
-                      on: false,
-                    },
-                    {
-                      id: "remove",
-                      title: m(msg({ context: "verb, menu action" })`Remove`),
-                      destructive: true,
-                      disabled: busy,
-                      group: "",
-                      on: false,
-                    },
-                  ]}
-                  onSelect={(id) => void act(run.id, id as QueueAction)}
+              ) : (
+                <Pressable
                   onPress={() => void act(run.id, "edit")}
-                />
-              </Pressable>
+                  layout={{
+                    flex: 1,
+                    minHeight: 56,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 10,
+                    paddingTop: 10,
+                    paddingBottom: 10,
+                  }}
+                >
+                  <View layout={{ flex: 1, gap: 2 }}>
+                    {sender}
+                    <Text
+                      fontSize={14}
+                      color={isEditing ? theme.muted : theme.foreground}
+                      numberOfLines={1}
+                      iosRenderer="label"
+                    >
+                      {context?.guest === undefined ? title : `${context.guest.name}  ${title}`}
+                    </Text>
+                  </View>
+                  {editingBadge}
+                  {menu}
+                </Pressable>
+              )}
               {offersSend ? (
                 <Pressable
                   onPress={() => {
@@ -401,7 +482,7 @@ const uikit = () => (native ??= new T3UIKit());
 let sheet: ViewController | undefined;
 
 /** Opens the native "Queued" sheet for a thread. Its React root is created once and reused. */
-export function openQueueSheet(target: QueueTarget): void {
+function openQueueSheet(target: QueueSheetTarget): void {
   appAtomRegistry.set(targetAtom, target);
   if (sheet === undefined) {
     sheet = new ViewController();
@@ -425,10 +506,18 @@ export function openQueueSheet(target: QueueTarget): void {
 export function QueuedPill(props: { readonly target: QueueTarget; readonly count: number }) {
   const theme = useTheme();
   const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   if (props.count === 0) return null;
   return (
     <View layout={{ alignItems: "center" }}>
-      <Pressable onPress={() => openQueueSheet(props.target)}>
+      <Pressable
+        onPress={() =>
+          openQueueSheet({
+            ...props.target,
+            onOpenAttachment: (attachment) => openAttachment(navigation, props.target, attachment),
+          })
+        }
+      >
         <GlassSurface
           cornerRadius={22}
           interactive
