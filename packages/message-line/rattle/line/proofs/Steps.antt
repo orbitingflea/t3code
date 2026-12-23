@@ -1,0 +1,153 @@
+-- That each change that the code makes to the parts of a line keeps to `specs.Rules`.
+from RattleGenerated.Prelude use List, None, Option, Some, [], ℕ, ◌++◌, ◌+◌, ◌∷◌, ◌≡◌
+from Rattle.line.crate.proofs.Facts use all_taken, cut_behind, moved_behind
+from Rattle.line.specs use
+    Cut, DoesAll, Moved, Op, Queue, Rules, flying, move, promote, remove, send-later, send-now, take, takes, view
+from Rattle.line.types use
+    Accepted, Delivered, Done, Ended, Line, Move, Promote, Read, Refused, Remove, SendLater, SendNow, Sent,
+    Start, Started, Steer, Steered
+from std.List use append-nil, append_assoc
+from std.Logic use inl, inr
+from std.Path use Path, ap, refl, subst, sym, ◌∙◌
+
+-- What waits in front of `now`.
+abbrev ahead : Line → List ℕ
+ahead l = l.handed ++ flying l.flight
+
+with_now : (l : Line) {now other : List ℕ} → now ≡ other
+    → Path Queue (record { next = l.next; now = now; later = l.later }) (record { next = l.next; now = other; later = l.later })
+with_now l is = λ i. record { next = l.next; now = is i; later = l.later }
+
+pub sent_now : (l : Line) {now : List ℕ} → now ≡ l.now ++ [ l.next ]
+    → Rules l SendNow (Sent l.next) (record l { next = l.next + 1; now = now })
+sent_now l {now} is =
+  (([ send-now l.next ], refl,
+      (view (record l { next = l.next + 1; now = now }),
+        (refl, λ i. record { next = l.next + 1; now = same i; later = l.later }), refl)), tt)
+  where
+    same : ahead l ++ now ≡ ahead l ++ l.now ++ [ l.next ]
+    same = ap (λ n. ahead l ++ n) is ∙ sym (append_assoc (ahead l) l.now [ l.next ])
+
+pub sent_later : (l : Line) {later : List ℕ} → later ≡ l.later ++ [ l.next ]
+    → Rules l SendLater (Sent l.next) (record l { next = l.next + 1; later = later })
+sent_later l {later} is =
+  (([ send-later l.next ], refl,
+      (view (record l { next = l.next + 1; later = later }),
+        (refl, λ i. record { next = l.next + 1; now = ahead l ++ l.now; later = is i }), refl)), tt)
+
+pub promoted : (l : Line) (t : ℕ) {now later : List ℕ} → Cut l.later t later → now ≡ l.now ++ [ t ]
+    → Rules l (Promote t) Done (record l { now = now; later = later })
+promoted l t {now} {later} cut is =
+  (([ promote t ], refl,
+      (view (record l { now = now; later = later }),
+        (later, cut, λ i. record { next = l.next; now = same i; later = later }), refl)), (refl, refl))
+  where
+    same : ahead l ++ now ≡ ahead l ++ l.now ++ [ t ]
+    same = ap (λ n. ahead l ++ n) is ∙ sym (append_assoc (ahead l) l.now [ t ])
+
+pub removed_now : (l : Line) (t : ℕ) {now : List ℕ} → Cut l.now t now → Rules l (Remove t) Done (record l { now = now })
+removed_now l t {now} cut =
+  (([ remove t ], refl,
+      (view (record l { now = now }), (ahead l ++ now, inl (cut_behind (ahead l) cut, refl)), refl)), (refl, refl))
+
+pub removed_later : (l : Line) (t : ℕ) {later : List ℕ} → Cut l.later t later
+    → Rules l (Remove t) Done (record l { later = later })
+removed_later l t {later} cut =
+  (([ remove t ], refl, (view (record l { later = later }), (later, inr (cut, refl)), refl)), (refl, refl))
+
+pub moved_now : (l : Line) (t : ℕ) (before : Option ℕ) {now : List ℕ} → Moved l.now t before now
+    → Rules l (Move t before) Done (record l { now = now })
+moved_now l t before {now} moved =
+  (([ move t before ], refl,
+      (view (record l { now = now }), (ahead l ++ now, inl (moved_behind (ahead l) before moved, refl)), refl)),
+    (refl, refl))
+
+pub moved_later : (l : Line) (t : ℕ) (before : Option ℕ) {later : List ℕ} → Moved l.later t before later
+    → Rules l (Move t before) Done (record l { later = later })
+moved_later l t before {later} moved =
+  (([ move t before ], refl, (view (record l { later = later }), (later, inr (moved, refl)), refl)), (refl, refl))
+
+pub steered : (l : Line) (t : ℕ) {now : List ℕ} → l.flight ≡ None → l.now ≡ t ∷ now
+    → Rules l Steer (Steered t) (record l { flight = Some t; now = now })
+steered l t {now} free first =
+  (([], refl, with_now l same), (free, first, refl))
+  where
+    same : l.handed ++ [ t ] ++ now ≡ ahead l ++ l.now
+    same =
+      append_assoc l.handed [ t ] now
+      ∙ sym (ap (λ f. l.handed ++ flying f ++ l.now) free ∙ ap (λ h. h ++ l.now) (append-nil l.handed)
+        ∙ ap (λ n. l.handed ++ n) first)
+
+all_wait : (l : Line) → l.flight ≡ None → ahead l ++ l.now ≡ l.handed ++ l.now
+all_wait l free = ap (λ f. l.handed ++ flying f ++ l.now) free ∙ ap (λ h. h ++ l.now) (append-nil l.handed)
+
+none_ahead : (l : Line) (handed : List ℕ) → l.flight ≡ None → handed ≡ [] → handed ++ flying l.flight ≡ []
+none_ahead l handed free none = ap (λ f. handed ++ flying f) free ∙ append-nil handed ∙ none
+
+pub started_now : (l : Line) (t : ℕ) {handed all now : List ℕ} → l.flight ≡ None → handed ≡ []
+    → all ≡ l.handed ++ l.now
+    → all ≡ t ∷ now
+    → Rules l Start (Started t) (record l { handed = handed; now = now })
+started_now l t {handed} {now = now} free none all first =
+  (([ take t ], refl,
+      (view (record l { handed = handed; now = now }),
+        (now, inl (all_wait l free ∙ sym all ∙ first, with_now l (ap (λ h. h ++ now) (none_ahead l handed free none)))),
+        refl)),
+    (free, free, none))
+
+pub started_later : (l : Line) (t : ℕ) {handed all now later : List ℕ} → l.flight ≡ None → handed ≡ []
+    → all ≡ l.handed ++ l.now
+    → all ≡ []
+    → now ≡ []
+    → l.later ≡ t ∷ later
+    → Rules l Start (Started t) (record l { handed = handed; now = now; later = later })
+started_later l t {handed} {now = now} {later = later} free none all empty nothing first =
+  (([ take t ], refl,
+      (view (record l { handed = handed; now = now; later = later }),
+        (later,
+          inr (all_wait l free ∙ sym all ∙ empty, first,
+            λ i. record { next = l.next; now = same i; later = later })),
+        refl)),
+    (free, free, none))
+  where
+    same : handed ++ flying l.flight ++ now ≡ []
+    same = ap (λ h. h ++ now) (none_ahead l handed free none) ∙ nothing
+
+pub was_accepted : (l : Line) (t : ℕ) {handed : List ℕ} → l.flight ≡ Some t → handed ≡ l.handed ++ [ t ]
+    → Rules l (Accepted t) Done (record l { handed = handed; flight = None })
+was_accepted l t {handed} flies is =
+  (([], refl, with_now l same), (flies, λ i. record l { handed = is i; flight = None }))
+  where
+    same : handed ++ [] ++ l.now ≡ ahead l ++ l.now
+    same = ap (λ h. h ++ l.now) (append-nil handed ∙ is ∙ ap (λ f. l.handed ++ flying f) (sym flies))
+
+pub was_refused : (l : Line) (t : ℕ) {now : List ℕ} → l.flight ≡ Some t → now ≡ t ∷ l.now
+    → Rules l (Refused t) Done (record l { flight = None; now = now })
+was_refused l t {now} flies is =
+  (([], refl, with_now l same), (flies, λ i. record l { flight = None; now = is i }))
+  where
+    same : l.handed ++ [] ++ now ≡ ahead l ++ l.now
+    same =
+      ap (λ h. h ++ now) (append-nil l.handed) ∙ ap (λ n. l.handed ++ n) is ∙ sym (append_assoc l.handed [ t ] l.now)
+      ∙ ap (λ f. l.handed ++ flying f ++ l.now) (sym flies)
+
+pub were_read : (l : Line) (t : ℕ) {got handed : List ℕ} → l.handed ≡ got ++ handed → (x : List ℕ) × (got ≡ x ++ [ t ])
+    → Rules l (Read t) (Delivered got) (record l { handed = handed })
+were_read l t {got} {handed} split last =
+  ((takes got, (refl, last),
+      subst (λ all. DoesAll (record { next = l.next; now = all; later = l.later }) (takes got) (view (record l { handed = handed })))
+        (sym same) (all_taken l.next got (handed ++ flying l.flight ++ l.now) l.later)),
+    (split, refl))
+  where
+    same : ahead l ++ l.now ≡ got ++ (handed ++ flying l.flight ++ l.now)
+    same =
+      ap (λ h. h ++ flying l.flight ++ l.now) split ∙ ap (λ h. h ++ l.now) (append_assoc got handed (flying l.flight))
+      ∙ append_assoc got (handed ++ flying l.flight) l.now
+
+pub has_ended : (l : Line) {handed now : List ℕ} → l.flight ≡ None → handed ≡ [] → now ≡ l.handed ++ l.now
+    → Rules l Ended Done (record l { handed = handed; now = now })
+has_ended l {handed} {now} free none all =
+  (([], refl, with_now l same), (free, λ i. record l { handed = none i; now = all i }))
+  where
+    same : handed ++ flying l.flight ++ now ≡ ahead l ++ l.now
+    same = ap (λ h. h ++ now) (none_ahead l handed free none) ∙ all ∙ sym (all_wait l free)

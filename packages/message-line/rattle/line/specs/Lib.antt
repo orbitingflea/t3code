@@ -1,0 +1,143 @@
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, true, ℕ, ⊤, ◌++◌, ◌+◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from Rattle.line.types use
+    Accepted, Delivered, Done, Ended, Event, Full, Ignored, Line, Move, Promote, Read, Refused, Remove,
+    Reply, SendLater, SendNow, Sent, Start, Started, Steer, Steered, Wait
+from native.List use get_elem?
+
+abbrev pub MaxU64 : ℕ
+MaxU64 = 18446744073709551615
+
+abbrev pub has : ℕ → List ℕ → Bool
+has _ [] = false
+has t (x ∷ rest) = cond (eqb x t) true (has t rest)
+
+abbrev pub At : List ℕ → ℕ → ℕ → Type 0
+At items i t = get_elem? items i ≡ Some t
+
+-- `rest` is `items` without one message `t`.
+abbrev pub Cut : List ℕ → ℕ → List ℕ → Type 0
+Cut items t rest = (x y : List ℕ) × (items ≡ x ++ t ∷ y) × (rest ≡ x ++ y)
+
+-- `t` left its place and now stands directly before `before`, or last.
+abbrev pub Placed : List ℕ → ℕ → Option ℕ → List ℕ → Type 0
+Placed rest t None moved = moved ≡ rest ++ [ t ]
+Placed rest t (Some b) moved =
+  (x y : List ℕ) × (rest ≡ x ++ b ∷ y) × (moved ≡ x ++ t ∷ b ∷ y)
+
+abbrev pub Moved : List ℕ → ℕ → Option ℕ → List ℕ → Type 0
+Moved items t before moved = (rest : List ℕ) × Cut items t rest × Placed rest t before moved
+
+abbrev pub CannotMove : List ℕ → ℕ → Option ℕ → Type 0
+CannotMove items t None = has t items ≡ false
+CannotMove items t (Some b) =
+  (has t items ≡ false) ⊎ ((rest : List ℕ) × Cut items t rest × (has b rest ≡ false))
+
+-- The plain queue. Everything that `step` does must look as if this queue did it, one operation at
+-- a time. It knows nothing of turns, answers or messages on their way.
+
+pub record Queue : Type 0 where
+  pub next : ℕ
+  pub now : List ℕ
+  pub later : List ℕ
+
+pub data Op : Type 0 where
+  send-now : ℕ → Op
+  send-later : ℕ → Op
+  promote : ℕ → Op
+  remove : ℕ → Op
+  move : ℕ → Option ℕ → Op
+  -- The agent gets the message.
+  take : ℕ → Op
+
+abbrev pub Does : Queue → Op → Queue → Type 0
+Does q (send-now t) r =
+  (t ≡ q.next) × (r ≡ record { next = q.next + 1; now = q.now ++ [ t ]; later = q.later })
+Does q (send-later t) r =
+  (t ≡ q.next) × (r ≡ record { next = q.next + 1; now = q.now; later = q.later ++ [ t ] })
+Does q (promote t) r =
+  (rest : List ℕ)
+    × Cut q.later t rest
+    × (r ≡ record { next = q.next; now = q.now ++ [ t ]; later = rest })
+Does q (remove t) r =
+  (rest : List ℕ)
+    × ((Cut q.now t rest × (r ≡ record { next = q.next; now = rest; later = q.later }))
+        ⊎ (Cut q.later t rest × (r ≡ record { next = q.next; now = q.now; later = rest })))
+Does q (move t before) r =
+  (moved : List ℕ)
+    × ((Moved q.now t before moved × (r ≡ record { next = q.next; now = moved; later = q.later }))
+        ⊎ (Moved q.later t before moved
+            × (r ≡ record { next = q.next; now = q.now; later = moved })))
+Does q (take t) r =
+  (rest : List ℕ)
+    × (((q.now ≡ t ∷ rest) × (r ≡ record { next = q.next; now = rest; later = q.later }))
+        ⊎ ((q.now ≡ [])
+            × (q.later ≡ t ∷ rest)
+            × (r ≡ record { next = q.next; now = []; later = rest })))
+
+abbrev pub DoesAll : Queue → List Op → Queue → Type 0
+DoesAll q [] r = r ≡ q
+DoesAll q (op ∷ ops) r = (m : Queue) × Does q op m × DoesAll m ops r
+
+abbrev pub flying : Option ℕ → List ℕ
+flying None = []
+flying (Some t) = [ t ]
+
+-- The queue that a line stands for: a message is in it until the agent got it.
+abbrev pub view : Line → Queue
+view l =
+  record { next = l.next; now = l.handed ++ flying l.flight ++ l.now; later = l.later }
+
+abbrev pub takes : List ℕ → List Op
+takes [] = []
+takes (t ∷ ts) = take t ∷ takes ts
+
+-- What an event and its answer mean for the plain queue.
+abbrev pub Means : Event → Reply → List Op → Type 0
+Means SendNow (Sent t) ops = ops ≡ [ send-now t ]
+Means SendLater (Sent t) ops = ops ≡ [ send-later t ]
+Means (Promote t) Done ops = ops ≡ [ promote t ]
+Means (Remove t) Done ops = ops ≡ [ remove t ]
+Means (Move t before) Done ops = ops ≡ [ move t before ]
+Means Start (Started t) ops = ops ≡ [ take t ]
+Means (Read t) (Delivered ts) ops = (ops ≡ takes ts) × ((x : List ℕ) × (ts ≡ x ++ [ t ]))
+Means _ _ ops = ops ≡ []
+
+abbrev pub empty : Line
+empty = record { next = 0; handed = []; flight = None; now = []; later = [] }
+
+-- An answer that changes nothing has a reason, and a message that leaves the waiting part is the
+-- first one there.
+abbrev pub Reason : Line → Event → Reply → Line → Type 0
+Reason l SendNow (Sent _) _ = ⊤
+Reason l SendNow Full m = (l.next ≡ MaxU64) × (m ≡ l)
+Reason l SendLater (Sent _) _ = ⊤
+Reason l SendLater Full m = (l.next ≡ MaxU64) × (m ≡ l)
+Reason l (Promote _) Done m = (m.handed ≡ l.handed) × (m.flight ≡ l.flight)
+Reason l (Promote t) Ignored m = (has t l.later ≡ false) × (m ≡ l)
+Reason l (Remove _) Done m = (m.handed ≡ l.handed) × (m.flight ≡ l.flight)
+Reason l (Remove t) Ignored m = (has t l.now ≡ false) × (has t l.later ≡ false) × (m ≡ l)
+Reason l (Move _ _) Done m = (m.handed ≡ l.handed) × (m.flight ≡ l.flight)
+Reason l (Move t before) Ignored m =
+  CannotMove l.now t before × CannotMove l.later t before × (m ≡ l)
+Reason l Steer (Steered t) m =
+  (l.flight ≡ None) × (l.now ≡ t ∷ m.now) × (m ≡ record l { flight = Some t; now = m.now })
+Reason l Steer Wait m = ((l.flight ≢ None) ⊎ (l.now ≡ [])) × (m ≡ l)
+Reason l Start (Started _) m = (l.flight ≡ None) × (m.flight ≡ None) × (m.handed ≡ [])
+Reason l Start Wait m =
+  ((l.flight ≢ None) ⊎ ((l.handed ≡ []) × (l.now ≡ []) × (l.later ≡ []))) × (m ≡ l)
+Reason l (Accepted t) Done m =
+  (l.flight ≡ Some t) × (m ≡ record l { handed = l.handed ++ [ t ]; flight = None })
+Reason l (Accepted t) Ignored m = (l.flight ≢ Some t) × (m ≡ l)
+Reason l (Refused t) Done m = (l.flight ≡ Some t) × (m ≡ record l { flight = None; now = t ∷ l.now })
+Reason l (Refused t) Ignored m = (l.flight ≢ Some t) × (m ≡ l)
+Reason l (Read _) (Delivered ts) m =
+  (l.handed ≡ ts ++ m.handed) × (m ≡ record l { handed = m.handed })
+Reason l (Read t) Ignored m = (has t l.handed ≡ false) × (m ≡ l)
+Reason l Ended Done m = (l.flight ≡ None) × (m ≡ record l { handed = []; now = l.handed ++ l.now })
+Reason l Ended Ignored m = (l.flight ≢ None) × (m ≡ l)
+Reason _ _ _ _ = ⊥
+
+abbrev pub Rules : Line → Event → Reply → Line → Type 0
+Rules l event reply m =
+  ((ops : List Op) × Means event reply ops × DoesAll (view l) ops (view m)) × Reason l event reply m

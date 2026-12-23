@@ -1,0 +1,74 @@
+-- What the steps need to know about lists and about `specs`, apart from any code.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, None, Option, Some, [], false, true, ℕ, ◌++◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+from Rattle.line.specs use
+    At, Cut, Does, DoesAll, Moved, Op, Placed, Queue, flying, has, move, promote, remove, send-later,
+    send-now, take, takes
+from native.List use drop, get_elem?, length, take as first, take-append-drop
+from std.List use append_assoc
+from std.Logic use inl
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub absent : (t : ℕ) (items : List ℕ) → ((j : ℕ) → j < length items → get_elem? items j ≢ Some t) → has t items ≡ false
+absent _ [] _ = refl
+absent t (x ∷ rest) none = grind (none 0, absent t rest (λ j small. none (suc j) (omega small)))
+
+pub cut_at : (items : List ℕ) (i : ℕ) {t : ℕ} → At items i t → Cut items t (first i items ++ drop (i + 1) items)
+cut_at items i {t} at =
+  (first i items, drop (i + 1) items,
+    sym (take-append-drop i items) ∙ ap (λ back. first i items ++ back) (drop_next items i at), refl)
+
+pub cut_behind : (front : List ℕ) {items rest : List ℕ} {t : ℕ} → Cut items t rest → Cut (front ++ items) t (front ++ rest)
+cut_behind front {t} (x, y, is, less) =
+  (front ++ x, y, ap (λ l. front ++ l) is ∙ sym (append_assoc front x (t ∷ y)),
+    ap (λ l. front ++ l) less ∙ sym (append_assoc front x y))
+
+pub placed_behind : (front : List ℕ) {rest moved : List ℕ} {t : ℕ} (before : Option ℕ)
+    → Placed rest t before moved
+    → Placed (front ++ rest) t before (front ++ moved)
+placed_behind front {rest} {t} None is = ap (λ l. front ++ l) is ∙ sym (append_assoc front rest [ t ])
+placed_behind front {t} (Some b) (x, y, is, now) =
+  (front ++ x, y, ap (λ l. front ++ l) is ∙ sym (append_assoc front x (b ∷ y)),
+    ap (λ l. front ++ l) now ∙ sym (append_assoc front x (t ∷ b ∷ y)))
+
+pub moved_behind : (front : List ℕ) {items moved : List ℕ} {t : ℕ} (before : Option ℕ)
+    → Moved items t before moved
+    → Moved (front ++ items) t before (front ++ moved)
+moved_behind front before (rest, cut, placed) = (front ++ rest, cut_behind front cut, placed_behind front before placed)
+
+pub all_taken : (next : ℕ) (got rest later : List ℕ)
+    → DoesAll (record { next = next; now = got ++ rest; later = later }) (takes got) (record { next = next; now = rest; later = later })
+all_taken _ [] _ _ = refl
+all_taken next (t ∷ got) rest later =
+  (record { next = next; now = got ++ rest; later = later }, (got ++ rest, inl (refl, refl)), all_taken next got rest later)
+
+pub moved_to : {items rest moved : List ℕ} {t b : ℕ} (i : ℕ) → Cut items t rest → At rest i b
+    → moved ≡ first i rest ++ t ∷ drop i rest
+    → Moved items t (Some b) moved
+moved_to {rest = rest} {t = t} i cut at is =
+  (rest, cut,
+    (first i rest, drop (i + 1) rest,
+      sym (take-append-drop i rest) ∙ ap (λ back. first i rest ++ back) (drop_next rest i at),
+      is ∙ ap (λ back. first i rest ++ t ∷ back) (drop_next rest i at)))
+
+pub back_in_place : (items : List ℕ) (i : ℕ) {t : ℕ} → At items i t
+    → let rest = first i items ++ drop (i + 1) items in first i rest ++ t ∷ drop i rest ≡ items
+back_in_place items i {t} at =
+  let next : suc i ≡ i + 1 = omega in
+  subst (λ n. first i (first i items ++ drop n items) ++ t ∷ drop i (first i items ++ drop n items) ≡ items) next (back items i at)
+  where
+    back : (items : List ℕ) (i : ℕ) {t : ℕ} → At items i t
+        → let rest = first i items ++ drop (suc i) items in first i rest ++ t ∷ drop i rest ≡ items
+    back [] _ at = absurd grind
+    back (x ∷ items) zero at = grind
+    back (x ∷ items) (suc i) at = ap (λ rest. x ∷ rest) (back items i at)
+
+pub flight_free : (flight : Option ℕ) → elim flight [ Some _ ↦ true | None ↦ false ] ≡ false → flight ≡ None
+flight_free None _ = refl
+flight_free (Some _) h = absurd grind
+
+pub ends_with : (items : List ℕ) (i : ℕ) {t : ℕ} {got : List ℕ} → At items i t → got ≡ first (i + 1) items
+    → (x : List ℕ) × (got ≡ x ++ [ t ])
+ends_with items i at is = (first i items, is ∙ take_next items i at)

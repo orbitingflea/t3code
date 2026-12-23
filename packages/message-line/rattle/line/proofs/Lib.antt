@@ -1,0 +1,169 @@
+from RattleGenerated.Prelude use ThisTarget, false, ◌++◌, ◌∷◌, ◌≡◌
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Facts
+pub mod Steps
+pub mod Story
+
+from Prim.Native.Nat use ◌+◌
+from Rattle.line.crate.needs use
+    accepted-returns-goal,
+    ended-returns-goal,
+    find-returns-clause-miss-goal,
+    move_in-returns-clause-kept-goal,
+    move_in-returns-clause-moved-goal,
+    move_in-returns-else-before-clause-moved-goal,
+    move_to-returns-then-move_in-goal,
+    promote-returns-goal,
+    read-returns-goal,
+    refused-returns-goal,
+    remove-returns-then-take_out-goal,
+    send_now-returns-goal,
+    start-returns-in-Some-goal,
+    steer-returns-goal,
+    take_out-returns-clause-found-goal
+from Rattle.line.crate.proofs.Facts use absent, back_in_place, cut_at, ends_with, flight_free, moved_to
+from Rattle.line.crate.proofs.Steps use
+    has_ended, moved_now, promoted, removed_now, sent_later, sent_now, started_now, steered, was_accepted, was_refused,
+    were_read
+from Rattle.line.specs use At, CannotMove, Cut, Moved, Rules, has
+from Rattle.line.types use
+    Accepted, Delivered, Done, Ended, Move, Promote, Read, Refused, Remove, SendNow, Sent, Start, Started, Steer, Steered
+from native.List use drop, take as first, take-append-drop
+from std.Logic use inl, inr
+from std.Path use refl, subst, sym, ◌∙◌
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+pub find-returns-clause-miss {𝓁} : find-returns-clause-miss-goal {𝓁}
+find-returns-clause-miss known _ =
+  absent known.args.ticket known.args.items.now
+    (λ j small. known.loop-i.invariant j (omega (known.loop-i-test.is, known.len.ensures.value, small)))
+
+pub take_out-returns-clause-found {𝓁} : take_out-returns-clause-found-goal {𝓁}
+take_out-returns-clause-found known found =
+  elim known.match-find.branch [
+    inl way ↦
+      let items = known.args.items.old in
+      let at =
+        subst (λ l. At l way.in-Some.field-0 known.args.ticket) known.deref.ensures.value
+          (known.find.ensures.hit way.in-Some.field-0 way.in-Some.is) in
+      subst (Cut items known.args.ticket) (sym way.remove.ensures.rest) (cut_at items way.in-Some.field-0 at)
+  | inr way ↦ absurd (grind_qf only (found, way.value-is))
+  ]
+
+pub move_in-returns-else-before-clause-moved {𝓁} : move_in-returns-else-before-clause-moved-goal {𝓁}
+move_in-returns-else-before-clause-moved known _ =
+  let items = known.args.items.old in
+  let from_at =
+    subst (λ l. At l known.in-Some.field-0 known.args.ticket) known.deref.ensures.value
+      (known.find-from.ensures.hit known.in-Some.field-0 known.in-Some.is) in
+  let cut = subst (Cut items known.args.ticket) (sym known.remove.ensures.rest) (cut_at items known.in-Some.field-0 from_at) in
+  subst (λ before. Moved items known.args.ticket before known.args.items.new) (sym known.in-None-before.is)
+    (known.borrow-remove.new, cut, known.push.ensures.value)
+
+pub move_in-returns-clause-moved {𝓁} : move_in-returns-clause-moved-goal {𝓁}
+move_in-returns-clause-moved known found =
+  let items = known.args.items.old in
+  let from_at =
+    subst (λ l. At l known.in-Some.field-0 known.args.ticket) known.deref.ensures.value
+      (known.find-from.ensures.hit known.in-Some.field-0 known.in-Some.is) in
+  let cut = subst (Cut items known.args.ticket) (sym known.remove.ensures.rest) (cut_at items known.in-Some.field-0 from_at) in
+  elim known.match-find-2.branch [
+    inl way ↦
+      let to_at =
+        subst (λ l. At l way.in-Some-find.field-0 known.in-Some-before.field-0) known.deref-2.ensures.value
+          (known.find.ensures.hit way.in-Some-find.field-0 way.in-Some-find.is) in
+      subst (λ before. Moved items known.args.ticket before known.args.items.new) (sym known.in-Some-before.is)
+        (moved_to way.in-Some-find.field-0 cut to_at way.insert.ensures.value)
+  | inr way ↦ absurd (grind_qf only (found, way.value-is))
+  ]
+
+pub move_in-returns-clause-kept {𝓁} : move_in-returns-clause-kept-goal {𝓁}
+move_in-returns-clause-kept known missing =
+  let items = known.args.items.old in
+  let t = known.args.ticket in
+  let i = known.in-Some.field-0 in
+  let from_at = subst (λ l. At l i t) known.deref.ensures.value (known.find-from.ensures.hit i known.in-Some.is) in
+  let cut = subst (Cut items t) (sym known.remove.ensures.rest) (cut_at items i from_at) in
+  elim known.match-find-2.branch [
+    inl way ↦ absurd (grind_qf only (missing, way.value-is))
+  | inr way ↦
+      let same =
+        subst (λ rest. first i rest ++ t ∷ drop i rest ≡ items) (sym known.remove.ensures.rest) (back_in_place items i from_at) in
+      (way.insert-in-None.ensures.value ∙ same,
+        subst (CannotMove items t) (sym known.in-Some-before.is)
+          (inr (known.borrow-remove.new, cut,
+            subst (λ l. has known.in-Some-before.field-0 l ≡ false) known.deref-2.ensures.value
+              (known.find.ensures.miss way.in-None-find.is))))
+  ]
+
+pub send_now-returns {𝓁} : send_now-returns-goal {𝓁}
+send_now-returns known =
+  let line = known.args.line.old in
+  subst (Rules line SendNow (Sent line.next)) (sym known.end-line)
+    (sent_now line known.push.ensures.value)
+
+pub promote-returns {𝓁} : promote-returns-goal {𝓁}
+promote-returns known =
+  let line = known.args.line.old in
+  subst (Rules line (Promote known.args.ticket) Done) (sym known.end-line)
+    (promoted line known.args.ticket (known.take_out.ensures.found known.if-not-take_out.is) known.push.ensures.value)
+
+pub remove-returns-then-take_out {𝓁} : remove-returns-then-take_out-goal {𝓁}
+remove-returns-then-take_out known =
+  let line = known.args.line.old in
+  subst (Rules line (Remove known.args.ticket) Done) (sym known.end-line)
+    (removed_now line known.args.ticket (known.take_out.ensures.found known.if-take_out.is))
+
+pub move_to-returns-then-move_in {𝓁} : move_to-returns-then-move_in-goal {𝓁}
+move_to-returns-then-move_in known =
+  let line = known.args.line.old in
+  subst (Rules line (Move known.args.ticket known.args.before) Done) (sym known.end-line)
+    (moved_now line known.args.ticket known.args.before (known.move_in.ensures.moved known.if-move_in.is))
+
+pub steer-returns {𝓁} : steer-returns-goal {𝓁}
+steer-returns known =
+  let line = known.args.line.old in
+  let free = flight_free line.flight (sym known.is_some.ensures.value ∙ known.if-is_some.is) in
+  subst (Rules line Steer (Steered known.in-Some.field-0)) (sym known.end-line)
+    (steered line known.in-Some.field-0 free
+      (known.take_first-ticket.ensures.some known.in-Some.field-0 known.in-Some.is))
+
+pub start-returns-in-Some {𝓁} : start-returns-in-Some-goal {𝓁}
+start-returns-in-Some known =
+  let line = known.args.line.old in
+  let free = flight_free line.flight (sym known.is_some.ensures.value ∙ known.if-is_some.is) in
+  subst (Rules line Start (Started known.in-Some.field-0)) (sym known.end-line)
+    (started_now line known.in-Some.field-0 free known.put_before.ensures.emptied known.put_before.ensures.all
+      (known.take_first.ensures.some known.in-Some.field-0 known.in-Some.is))
+
+pub accepted-returns {𝓁} : accepted-returns-goal {𝓁}
+accepted-returns known =
+  let line = known.args.line.old in
+  subst (Rules line (Accepted known.args.ticket) Done) (sym known.end-line)
+    (was_accepted line known.args.ticket (known.holds.ensures.held known.if-not-holds.is) known.push.ensures.value)
+
+pub refused-returns {𝓁} : refused-returns-goal {𝓁}
+refused-returns known =
+  let line = known.args.line.old in
+  subst (Rules line (Refused known.args.ticket) Done) (sym known.end-line)
+    (was_refused line known.args.ticket (known.holds.ensures.held known.if-not-holds.is) known.insert.ensures.value)
+
+pub read-returns {𝓁} : read-returns-goal {𝓁}
+read-returns known =
+  let line = known.args.line.old in
+  let i = known.in-Some.field-0 in
+  let at = subst (λ l. At l i known.args.ticket) known.deref.ensures.value (known.find-last.ensures.hit i known.in-Some.is) in
+  let got = known.replace.ensures.value ∙ known.split_off-rest.ensures.front in
+  let rest = known.replace.ensures.unnamed-2 ∙ known.split_off-rest.ensures.rest in
+  let split = sym (take-append-drop (i + 1) line.handed) ∙ (λ j. sym got j ++ sym rest j) in
+  subst (Rules line (Read known.args.ticket) (Delivered known.replace.result)) (sym known.end-line)
+    (were_read line known.args.ticket split (ends_with line.handed i at got))
+
+pub ended-returns {𝓁} : ended-returns-goal {𝓁}
+ended-returns known =
+  let line = known.args.line.old in
+  let free = flight_free line.flight (sym known.is_some.ensures.value ∙ known.if-is_some.is) in
+  subst (Rules line Ended Done) (sym known.end-line)
+    (has_ended line free known.put_before.ensures.emptied known.put_before.ensures.all)
