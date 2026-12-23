@@ -1,6 +1,7 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type {
   EnvironmentId,
+  LiveVoiceReplyMode,
   ModelSelection,
   ProjectId,
   ProviderDriverKind,
@@ -30,7 +31,6 @@ import {
   type LiveVoiceSendOptions,
   type LiveVoiceSessionController,
 } from "./liveVoiceSession";
-import type { LiveVoiceReplyMode } from "./spokenCallPromptCompat";
 
 const keepFocus = (event: PointerEvent) => event.preventDefault();
 

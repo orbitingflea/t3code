@@ -3,13 +3,11 @@ import {
   type EnvironmentId,
   type ReadAloudSettings,
 } from "@t3tools/contracts";
+import {
+  isSilentSpokenCallReply,
+  SPOKEN_CALL_SILENT_REPLY,
+} from "@t3tools/shared/fork/liveVoicePrompt";
 import { readAloudSpeech } from "@t3tools/shared/read-aloud";
-
-export const SPOKEN_CALL_SILENT_REPLY = "[SILENT]";
-
-export function isSilentSpokenCallReply(reply: string): boolean {
-  return reply.trim() === SPOKEN_CALL_SILENT_REPLY;
-}
 
 export function isPotentialSilentSpokenCallPrefix(reply: string): boolean {
   const trimmed = reply.trimStart();
@@ -238,7 +236,7 @@ export function resolveSpokenCallSpeechSettings(input: {
     provider: "system",
     environmentId: null,
     model: "",
-    voice: "",
+    voice: settings.environmentId === null ? settings.voice : "",
     speed,
   };
 }

@@ -13,6 +13,7 @@ import {
 import { useEffect, useSyncExternalStore } from "react";
 
 import { ComposerBanner } from "../../components/chat/ComposerBanner";
+import { ESCAPE_LAYER_SELECTOR } from "../../components/chat/composerFocusRedirect";
 import {
   VOICE_LEVEL_PILL_METER,
   VOICE_LEVEL_PILL_SURFACE,
@@ -34,6 +35,7 @@ import {
   type LiveVoiceSessionSnapshot,
   type LiveVoiceTarget,
 } from "./liveVoiceSession";
+import { SpokenCallSettingsPopover } from "./SpokenCallSettingsPopover";
 
 function liveVoicePhaseLabel(snapshot: LiveVoiceSessionSnapshot): string {
   const isSpoken = snapshot.mode === "spoken";
@@ -75,7 +77,8 @@ function useLiveVoiceEscapeListener(
         event.keyCode === 229 ||
         event.metaKey ||
         event.ctrlKey ||
-        event.altKey
+        event.altKey ||
+        targetWindow.document.querySelector(ESCAPE_LAYER_SELECTOR) !== null
       ) {
         return;
       }
@@ -224,6 +227,14 @@ export function DockedLiveVoiceBar(props: {
                   >
                     <VolumeXIcon />
                   </SharedTooltipTrigger>
+                ) : null}
+                {isSpoken ? (
+                  <SpokenCallSettingsPopover
+                    environmentId={props.environmentId}
+                    controller={controller}
+                    triggerSize="icon-xs"
+                    side="top"
+                  />
                 ) : null}
                 <SharedTooltipTrigger
                   render={
@@ -414,6 +425,14 @@ export function GlobalLiveVoiceBar(props: {
               >
                 <VolumeXIcon />
               </SharedTooltipTrigger>
+            ) : null}
+            {isSpoken ? (
+              <SpokenCallSettingsPopover
+                environmentId={target.environmentId}
+                controller={controller}
+                triggerSize="icon-sm-pill"
+                side="bottom"
+              />
             ) : null}
             <SharedTooltipTrigger
               render={
