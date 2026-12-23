@@ -10,6 +10,11 @@ import {
   READ_ALOUD_LABELS,
   READ_ALOUD_SPEEDS,
   EMPTY_SPEECH_SYNTHESIS_CATALOG,
+  cloudSpeechSynthesisApiKeyProvider,
+  cloudSpeechSynthesisCompanyName,
+  cloudSpeechSynthesisHostAuthSummary,
+  cloudSpeechSynthesisRemoveKeyHostAuthDescription,
+  cloudSpeechSynthesisSupportsHostAuth,
   type CloudSpeechKeys,
   type EnvironmentId,
   type ReadAloudSettings,
@@ -232,7 +237,7 @@ export function ReadAloudSection() {
   const keyProvider = catalogState.key === catalogKey ? catalog.apiKeyProvider : null;
   const keySaved = keyProvider ? catalogState.keys?.[keyProvider] : undefined;
   const keyWarning =
-    keyProvider && keySaved === false
+    keyProvider && !catalog.hostAuthAvailable && keySaved === false
       ? canManage
         ? gt`${{ environment: providerEnvironment?.label ?? gt`This environment` }} has no ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[keyProvider] }} API key. Add one under Speech API key.`
         : gt`${{ environment: providerEnvironment?.label ?? gt`This environment` }} has no ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[keyProvider] }} API key. Ask an administrator there to add one.`
@@ -243,9 +248,18 @@ export function ReadAloudSection() {
     const label = environments.find((entry) => entry.environmentId === environmentId)?.label;
     setSheet(null);
     if (settings.provider === provider && settings.environmentId === environmentId) return;
+    const company = cloudSpeechSynthesisCompanyName(provider);
+    const supportsHostAuth = cloudSpeechSynthesisSupportsHostAuth(provider);
+    const usesSharedApiKey = cloudSpeechSynthesisApiKeyProvider(provider) !== null;
     Dialog.confirm({
       title: gt`Read replies aloud with ${{ name: READ_ALOUD_LABELS[provider] }}?`,
-      message: gt`Replies you play are sent to ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[provider] }} through ${{ environment: label ?? gt`this environment` }}, which bills its API key. The key is shared with dictation.`,
+      message: supportsHostAuth
+        ? cloudSpeechSynthesisHostAuthSummary(
+            company,
+            label ?? gt`this environment`,
+            usesSharedApiKey,
+          )
+        : gt`Replies you play are sent to ${{ company }} through ${{ environment: label ?? gt`this environment` }}, which bills its API key. The key is shared with dictation.`,
       confirmText: gt`Use ${{ provider: READ_ALOUD_LABELS[provider] }}`,
       onConfirm: () => change({ provider, environmentId, model: "", voice: "" }),
     });
@@ -483,7 +497,12 @@ export function ReadAloudSection() {
                 onPress={() =>
                   Dialog.confirm({
                     title: gt`Remove the ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[keyProvider] }} key?`,
-                    message: gt`Everyone using ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[keyProvider] }} for dictation or read aloud on ${{ environment: providerEnvironment?.label ?? gt`this environment` }} will lose access.`,
+                    message: catalog.hostAuthAvailable
+                      ? cloudSpeechSynthesisRemoveKeyHostAuthDescription(
+                          CLOUD_SPEECH_PROVIDER_NAMES[keyProvider],
+                          providerEnvironment?.label ?? gt`this environment`,
+                        )
+                      : gt`Everyone using ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[keyProvider] }} for dictation or read aloud on ${{ environment: providerEnvironment?.label ?? gt`this environment` }} will lose access.`,
                     confirmText: gt`Remove key`,
                     destructive: true,
                     onConfirm: removeKey,

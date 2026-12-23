@@ -3,8 +3,18 @@ import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import { EnvironmentId, NonNegativeInt } from "./baseSchemas.ts";
 import { CloudSpeechProvider } from "./speech.ts";
-/** Hosted read-aloud APIs. OpenAI is left out: its speech models shut down on 6 January 2027. */
-export const CloudSpeechSynthesisProvider = Schema.Literals(["xai", "openrouter", "elevenlabs"]);
+import {
+  DEFAULT_READ_ALOUD_SPEED,
+  FORK_CLOUD_SPEECH_SYNTHESIS_PROVIDERS,
+  FORK_READ_ALOUD_LABELS,
+} from "./fork/cloudSpeechSynthesis.ts";
+/** Hosted read-aloud APIs. Legacy OpenAI `/v1/audio/speech` stays excluded; OpenAI uses Realtime. */
+export const CloudSpeechSynthesisProvider = Schema.Literals([
+  "xai",
+  "openrouter",
+  "elevenlabs",
+  ...FORK_CLOUD_SPEECH_SYNTHESIS_PROVIDERS,
+]);
 export type CloudSpeechSynthesisProvider = typeof CloudSpeechSynthesisProvider.Type;
 /** `local` runs a downloaded model on the selected environment; the rest are hosted APIs. */
 export const SpeechSynthesisProvider = Schema.Union([
@@ -19,6 +29,7 @@ export const READ_ALOUD_LABELS = {
   xai: "Grok TTS",
   openrouter: "OpenRouter",
   elevenlabs: "ElevenLabs",
+  ...FORK_READ_ALOUD_LABELS,
 } as const;
 
 export const ReadAloudSettings = Schema.Struct({
@@ -31,9 +42,18 @@ export const ReadAloudSettings = Schema.Struct({
     "xai",
     "openrouter",
     "elevenlabs",
+    ...FORK_CLOUD_SPEECH_SYNTHESIS_PROVIDERS,
   ]).pipe(
     Schema.decodeTo(
-      Schema.Literals(["off", "system", "local", "xai", "openrouter", "elevenlabs"]),
+      Schema.Literals([
+        "off",
+        "system",
+        "local",
+        "xai",
+        "openrouter",
+        "elevenlabs",
+        ...FORK_CLOUD_SPEECH_SYNTHESIS_PROVIDERS,
+      ]),
       SchemaTransformation.transform({
         decode: (value) => (value === "chatgpt" || value === "openai" ? ("off" as const) : value),
         encode: (value) => value,
@@ -50,13 +70,13 @@ export const ReadAloudSettings = Schema.Struct({
 });
 export type ReadAloudSettings = typeof ReadAloudSettings.Type;
 /** The speeds clients offer, within the settings' range. */
-export const READ_ALOUD_SPEEDS = [0.75, 1, 1.25, 1.5] as const;
+export const READ_ALOUD_SPEEDS = [0.75, 1, 1.25, DEFAULT_READ_ALOUD_SPEED, 1.5] as const;
 export const DEFAULT_READ_ALOUD_SETTINGS: ReadAloudSettings = {
   provider: "off",
   environmentId: null,
   model: "",
   voice: "",
-  speed: 1,
+  speed: DEFAULT_READ_ALOUD_SPEED,
   language: "auto",
   skipCodeBlocks: true,
   backgroundPlayback: true,
@@ -72,7 +92,9 @@ export const SpeechSynthesisRequest = Schema.Struct({
   text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(SPEECH_SYNTHESIS_MAX_TEXT)),
   model: Schema.String.check(Schema.isMaxLength(160)),
   voice: Schema.String.check(Schema.isMaxLength(160)),
-  speed: Schema.Number.check(Schema.isBetween({ minimum: 0.7, maximum: 1.5 })),
+  speed: Schema.Number.check(Schema.isBetween({ minimum: 0.7, maximum: 1.5 })).pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_READ_ALOUD_SPEED)),
+  ),
   language: Schema.String.check(Schema.isMinLength(2), Schema.isMaxLength(16)),
   /**
    * UTF-16 offset of the word the audio starts at. The text before it is still synthesized, so a
@@ -158,6 +180,7 @@ export const SpeechSynthesisModelRequest = Schema.Struct({
 export const SpeechSynthesisCatalog = Schema.Struct({
   defaultModel: Schema.String,
   apiKeyProvider: Schema.NullOr(CloudSpeechProvider),
+  hostAuthAvailable: Schema.optionalKey(Schema.Boolean),
   supportsModelSelection: Schema.Boolean,
   supportsVoiceSelection: Schema.Boolean,
   speedAppliedByProvider: Schema.Boolean,
@@ -225,13 +248,17 @@ export class SpeechSynthesisError extends Schema.TaggedError<SpeechSynthesisErro
     const name = READ_ALOUD_LABELS[this.provider];
     switch (this.reason) {
       case "missing-key":
-        return `Add your ${name} API key in Settings → Voice.`;
+        return this.provider === "google-chirp"
+          ? "Configure Google Cloud credentials on the selected environment."
+          : `Add your ${name} API key in Settings → Voice.`;
       case "unreadable-key":
         return `Unlock the API key vault on the selected environment. No text was sent to ${name}.`;
       case "key-changed":
         return `The ${name} API key changed. Start reading again.`;
       case "rejected-key":
-        return `${name} rejected the API key. Check its permissions and billing.`;
+        return this.provider === "google-chirp"
+          ? `${name} rejected the Google Cloud credentials. Check API access and permissions.`
+          : `${name} rejected the API key. Check its permissions and billing.`;
       case "rate-limit":
         return `${name} reached a usage limit. Try again later.`;
       case "model-unavailable":
