@@ -16,7 +16,7 @@ import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { claimVoiceMicrophone, presentVoiceOwner } from "../../speech/voiceInputSession";
 import { serverEnvironment } from "../../state/server";
 import { DockedLiveVoiceBar, GlobalLiveVoiceBar } from "./LiveVoiceCallBar";
-import { LiveVoiceToggleButton } from "./LiveVoiceToggleButton";
+import { LiveVoiceToggleButton, SpokenCallToggleButton } from "./LiveVoiceToggleButton";
 import {
   LiveVoiceSessionController,
   type LiveVoiceSendOptions,
@@ -475,5 +475,136 @@ describe("Live voice UI", () => {
       useComposerDraftStore.getState().clearDraftThread(draftId);
       useComposerDraftStore.getState().setRuntimeMode({ environmentId, threadId }, undefined);
     }
+  });
+
+  it("starts a spoken voice call from the third phone button, shows Stop speaking, and stops playback on click or Esc", async () => {
+    const callbacks: {
+      playbackState:
+        | ((snapshot: {
+            readonly status: "idle" | "synthesizing" | "speaking";
+            readonly usesSystemVoice: boolean;
+            readonly queuedCount: number;
+            readonly error: string | null;
+          }) => void)
+        | null;
+    } = { playbackState: null };
+    let interrupts = 0;
+
+    const h = createControllerHarness({
+      createSpokenPlayback: ({ onStateChange }) => {
+        callbacks.playbackState = onStateChange;
+        return {
+          enqueue: () => {},
+          interrupt: () => {
+            interrupts += 1;
+          },
+          notifySettingsChanged: () => {},
+          dispose: () => {},
+        };
+      },
+      observeThreadSpeech: () => ({
+        suppressActive: () => {},
+        dispose: () => {},
+      }),
+    });
+    const environmentId = EnvironmentId.make("env-spoken-1");
+    const threadId = ThreadId.make("thread-spoken-1");
+    const ownerKey = `${environmentId}:${threadId}`;
+    const modelSelection: ModelSelection = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5.3-codex",
+    };
+
+    const unpresent = presentVoiceOwner(ownerKey);
+    using _owner = {
+      [Symbol.dispose]() {
+        unpresent();
+      },
+    };
+
+    await using screen = await render(
+      <div>
+        <GlobalLiveVoiceBar controller={h.controller} />
+        <DockedLiveVoiceBar
+          environmentId={environmentId}
+          threadId={threadId}
+          controller={h.controller}
+        />
+        <LiveVoiceToggleButton
+          environmentId={environmentId}
+          threadId={threadId}
+          ownerKey={ownerKey}
+          label="Spoken call"
+          draftTarget={{ environmentId, threadId }}
+          disabled={false}
+          modelSelection={modelSelection}
+          runtimeMode="full-access"
+          draftSeed={{
+            projectId: null,
+            isLocalDraft: false,
+            title: "Spoken call",
+            branch: null,
+            worktreePath: null,
+            createdAt: "2026-12-23T00:00:00.000Z",
+          }}
+          openDraftRoute={() => {}}
+          controller={h.controller}
+        />
+        <SpokenCallToggleButton
+          environmentId={environmentId}
+          threadId={threadId}
+          ownerKey={ownerKey}
+          label="Spoken call"
+          draftTarget={{ environmentId, threadId }}
+          disabled={false}
+          modelSelection={modelSelection}
+          runtimeMode="full-access"
+          draftSeed={{
+            projectId: null,
+            isLocalDraft: false,
+            title: "Spoken call",
+            branch: null,
+            worktreePath: null,
+            createdAt: "2026-12-23T00:00:00.000Z",
+          }}
+          openDraftRoute={() => {}}
+          controller={h.controller}
+        />
+      </div>,
+    );
+
+    await screen.getByRole("button", { name: "Start voice call" }).click();
+    await expect.element(screen.getByRole("button", { name: "End voice call" })).toBeVisible();
+
+    callbacks.playbackState?.({
+      status: "speaking",
+      usesSystemVoice: false,
+      queuedCount: 0,
+      error: null,
+    });
+    await expect.element(screen.getByText("Assistant speaking")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Stop speaking" })).toBeVisible();
+
+    // Clicking Stop speaking interrupts playback without hanging up.
+    await screen.getByRole("button", { name: "Stop speaking" }).click();
+    expect(interrupts).toBe(1);
+    await expect.element(screen.getByText("Listening")).toBeVisible();
+
+    // Esc while assistant is speaking also interrupts playback.
+    callbacks.playbackState?.({
+      status: "speaking",
+      usesSystemVoice: false,
+      queuedCount: 0,
+      error: null,
+    });
+    await expect.element(screen.getByText("Assistant speaking")).toBeVisible();
+    const escEvent = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+    window.dispatchEvent(escEvent);
+    expect(escEvent.defaultPrevented).toBe(true);
+    expect(interrupts).toBe(2);
+    await expect.element(screen.getByText("Listening")).toBeVisible();
+
+    await screen.getByRole("button", { name: "End voice call" }).click();
+    await expect.element(screen.getByRole("button", { name: "Start voice call" })).toBeVisible();
   });
 });

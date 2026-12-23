@@ -12,7 +12,7 @@ import { createModelSelection } from "@t3tools/shared/model";
 import { projectScriptCwd } from "@t3tools/shared/projectScripts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Option from "effect/Option";
-import { AudioLinesIcon } from "lucide-react";
+import { AudioLinesIcon, PhoneIcon } from "lucide-react";
 import { useSyncExternalStore, type PointerEvent } from "react";
 
 import { resolveCompatibleRuntimeMode } from "../../components/chat/runtimeModeConfig";
@@ -39,6 +39,7 @@ import {
   type LiveVoiceSendOptions,
   type LiveVoiceSessionController,
 } from "./liveVoiceSession";
+import type { LiveVoiceReplyMode } from "./spokenCallPromptCompat";
 
 const keepFocus = (event: PointerEvent) => event.preventDefault();
 
@@ -66,24 +67,32 @@ export interface LiveVoiceToggleButtonProps {
   readonly openDraftRoute: () => void;
   readonly openServerThread?: (params: ReturnType<typeof buildThreadRouteParams>) => void;
   readonly controller?: LiveVoiceSessionController;
+  readonly mode?: LiveVoiceReplyMode;
 }
 
 export function LiveVoiceToggleButton(props: LiveVoiceToggleButtonProps) {
   const controller = props.controller ?? liveVoiceSession;
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const pendingNewWorktree = props.pendingNewWorktree === true;
+  const mode: LiveVoiceReplyMode = props.mode ?? "text";
+  const isSpoken = mode === "spoken";
 
   const isActiveHere =
     snapshot.phase !== "idle" &&
     snapshot.phase !== "error" &&
+    snapshot.mode === mode &&
     matchesLiveVoiceTarget(snapshot.target, props.environmentId, props.threadId);
   const isDisabled =
     !isActiveHere && (props.disabled || props.threadId === null || pendingNewWorktree);
+  const startLabel = isSpoken ? "Start voice call" : "Start live voice";
+  const endLabel = isSpoken ? "End voice call" : "End live voice";
   const label = isActiveHere
-    ? "End live voice"
+    ? endLabel
     : pendingNewWorktree
-      ? "Send a first message to create the worktree before starting live voice"
-      : "Start live voice";
+      ? isSpoken
+        ? "Send a first message to create the worktree before starting a voice call"
+        : "Send a first message to create the worktree before starting live voice"
+      : startLabel;
 
   const handleClick = () => {
     if (isActiveHere) {
@@ -274,15 +283,19 @@ export function LiveVoiceToggleButton(props: LiveVoiceToggleButtonProps) {
       openDraftRoute();
     };
 
-    void controller.start({
-      environmentId,
-      threadId,
-      ownerKey,
-      label: threadLabel,
-      draftTarget,
-      open,
-      readSendOptions,
-    });
+    void controller.start(
+      {
+        environmentId,
+        threadId,
+        ownerKey,
+        label: threadLabel,
+        draftTarget,
+        isLocalDraft: draftSeed.isLocalDraft,
+        open,
+        readSendOptions,
+      },
+      { mode },
+    );
   };
 
   return (
@@ -292,7 +305,7 @@ export function LiveVoiceToggleButton(props: LiveVoiceToggleButtonProps) {
           type="button"
           size="icon-sm"
           variant={isActiveHere ? "secondary" : "ghost"}
-          aria-label={isActiveHere ? "End live voice" : "Start live voice"}
+          aria-label={isActiveHere ? endLabel : startLabel}
           aria-pressed={isActiveHere}
           disabled={isDisabled}
           onPointerDown={keepFocus}
@@ -302,7 +315,20 @@ export function LiveVoiceToggleButton(props: LiveVoiceToggleButtonProps) {
       }
       label={label}
     >
-      <AudioLinesIcon />
+      {isSpoken ? <PhoneIcon /> : <AudioLinesIcon />}
     </SharedTooltipTrigger>
+  );
+}
+
+export function SpokenCallToggleButton(props: Omit<LiveVoiceToggleButtonProps, "mode">) {
+  return <LiveVoiceToggleButton {...props} mode="spoken" />;
+}
+
+export function LiveVoiceModeButtons(props: Omit<LiveVoiceToggleButtonProps, "mode">) {
+  return (
+    <>
+      <LiveVoiceToggleButton {...props} mode="text" />
+      <SpokenCallToggleButton {...props} />
+    </>
   );
 }

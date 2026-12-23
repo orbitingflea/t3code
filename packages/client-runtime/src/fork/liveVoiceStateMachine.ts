@@ -34,6 +34,9 @@ export interface LiveVoiceSegmenterConfig {
 }
 
 const EARLY_CHUNK_TAIL_MIN_SPEECH_MS = 96;
+/** Sustained voiced speech required to barge in over assistant playback without coughing false triggers. */
+export const LIVE_VOICE_BARGE_IN_MIN_SPEECH_MS = 320;
+const BARGE_IN_SILENCE_RESET_MS = 128;
 
 const DEFAULT_LIVE_VOICE_SEGMENTER_CONFIG: LiveVoiceSegmenterConfig = {
   sampleRate: VOICE_TURN_ENDPOINT_SAMPLE_RATE,
@@ -60,6 +63,7 @@ export interface LiveVoiceSegmenterSnapshot {
   readonly hasDispatchedEarlyChunk: boolean;
   readonly utteranceDurationMs: number;
   readonly voicedDurationMs: number;
+  readonly continuousVoicedMs: number;
   readonly trailingSilenceMs: number;
   readonly pendingCheckId: number | null;
 }
@@ -168,6 +172,7 @@ export class LiveVoiceStateMachine {
   private readonly earlyChunkNextMinUtteranceSamples: number;
   private readonly earlyChunkMinSpeechSamples: number;
   private readonly earlyChunkMinPauseSamples: number;
+  private readonly bargeInSilenceResetSamples: number;
 
   private phase: LiveVoiceSegmenterPhase = "listening";
   private pendingMute: null | "mute" | "unmute" = null;
@@ -178,6 +183,7 @@ export class LiveVoiceStateMachine {
   private smartTurnChunks: Float32Array[] = [];
   private smartTurnSamples = 0;
   private voicedSamples = 0;
+  private continuousVoicedSamples = 0;
   private trailingSilenceSamples = 0;
   private inVoicedRun = false;
   private checkedCurrentPause = false;
@@ -213,6 +219,7 @@ export class LiveVoiceStateMachine {
     );
     this.earlyChunkMinSpeechSamples = msToSamples(this.config.earlyChunkMinSpeechMs, sr);
     this.earlyChunkMinPauseSamples = msToSamples(this.config.earlyChunkMinPauseMs, sr);
+    this.bargeInSilenceResetSamples = msToSamples(BARGE_IN_SILENCE_RESET_MS, sr);
   }
 
   getSnapshot(): LiveVoiceSegmenterSnapshot {
@@ -225,6 +232,7 @@ export class LiveVoiceStateMachine {
       hasDispatchedEarlyChunk: this.activeUtteranceId !== null,
       utteranceDurationMs: samplesToMs(this.totalUtteranceSamples, this.config.sampleRate),
       voicedDurationMs: samplesToMs(this.voicedSamples, this.config.sampleRate),
+      continuousVoicedMs: samplesToMs(this.continuousVoicedSamples, this.config.sampleRate),
       trailingSilenceMs: samplesToMs(this.trailingSilenceSamples, this.config.sampleRate),
       pendingCheckId: this.pendingCheckId,
     };
@@ -266,6 +274,7 @@ export class LiveVoiceStateMachine {
       this.totalUtteranceSamples = this.preRollSamples + frame.length;
       this.resetSmartTurnTail(this.utteranceChunks);
       this.voicedSamples = frame.length;
+      this.continuousVoicedSamples = frame.length;
       this.trailingSilenceSamples = 0;
       this.inVoicedRun = true;
       this.checkedCurrentPause = false;
@@ -296,6 +305,7 @@ export class LiveVoiceStateMachine {
     if (isVoiced) {
       this.inVoicedRun = true;
       this.voicedSamples += frame.length;
+      this.continuousVoicedSamples += frame.length;
       this.trailingSilenceSamples = 0;
       this.checkedCurrentPause = false;
       if (this.phase === "checking_pause") {
@@ -305,6 +315,9 @@ export class LiveVoiceStateMachine {
     } else {
       this.inVoicedRun = false;
       this.trailingSilenceSamples += frame.length;
+      if (this.trailingSilenceSamples >= this.bargeInSilenceResetSamples) {
+        this.continuousVoicedSamples = 0;
+      }
     }
 
     if (this.totalUtteranceSamples >= this.maxUtteranceSamples) {
@@ -628,6 +641,7 @@ export class LiveVoiceStateMachine {
     this.smartTurnChunks = [];
     this.smartTurnSamples = 0;
     this.voicedSamples = 0;
+    this.continuousVoicedSamples = 0;
     this.trailingSilenceSamples = 0;
     this.inVoicedRun = false;
     this.checkedCurrentPause = false;

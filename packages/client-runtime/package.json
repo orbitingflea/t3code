@@ -260,7 +260,8 @@
     "./composer-editor/attachment-insertion": "./src/composerEditor/attachmentInsertion.ts",
     "./composer-editor/markdown-math": "./src/composerEditor/markdownMath.ts",
     "./fork/voice-turn-endpoint": "./src/fork/voiceTurnEndpoint.ts",
-    "./fork/live-voice-state-machine": "./src/fork/liveVoiceStateMachine.ts"
+    "./fork/live-voice-state-machine": "./src/fork/liveVoiceStateMachine.ts",
+    "./fork/spoken-call-speech": "./src/fork/spokenCallSpeech.ts"
   },
   "scripts": {
     "test": "vp test run"

@@ -1,5 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { insertInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { resolveSpokenCallSpeechSettings } from "@t3tools/client-runtime/fork/spoken-call-speech";
 import {
   detectEnvironmentVoiceTurnEndpoint,
   fetchEnvironmentVoiceVadModel,
@@ -9,7 +10,6 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import {
-  createLiveVoiceContextRecord,
   LIVE_VOICE_FINALIZE_ONLY_TEXT,
   normalizeLiveVoiceSelectedText,
 } from "@t3tools/shared/fork/liveVoicePrompt";
@@ -20,6 +20,7 @@ import { createComposerFileAttachment } from "../../components/chat/composerAtta
 import { recordingFile } from "../../components/files/voiceWaveform";
 import { toastManager } from "../../components/ui/toast";
 import { resolveLiveComposerDraftTarget, useComposerDraftStore } from "../../composerDraftStore";
+import { getClientSettings } from "../../hooks/useSettings";
 import {
   awaitAttachmentUploads,
   getUploadedAttachments,
@@ -32,6 +33,7 @@ import { saveVoiceRecording } from "../../lib/voiceRecordingStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { chooseRecordingMicrophone } from "../../speech/browserMicrophones";
 import { prepareBrowserPcmStream } from "../../speech/browserPcmCapture";
+import { readAloudController } from "../../speech/readAloud";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
 import {
   claimVoiceMicrophone,
@@ -47,6 +49,12 @@ import {
 } from "../../state/threads";
 import type { LiveVoiceSessionDeps, LiveVoiceTarget } from "./liveVoiceSession";
 import { createSileroVadClient } from "./sileroVadClient";
+import {
+  createBrowserSpokenCallPlaybackDeps,
+  SpokenCallPlaybackController,
+} from "./spokenCallPlayback";
+import { createVoiceCallContextRecord } from "./spokenCallPromptCompat";
+import { observeBoundThreadAssistantSpeech } from "./spokenCallThreadObserver";
 
 export function errorText(error: unknown, fallback: string): string {
   if (error instanceof Error && error.message.trim().length > 0) return error.message;
@@ -155,11 +163,18 @@ function isBoundThreadBusy(environmentId: EnvironmentId, threadId: ThreadId): bo
 
 export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps {
   const vadModelCache = new Map<EnvironmentId, Uint8Array>();
+
   const requirePrepared = (environmentId: EnvironmentId) => {
     const prepared = readPreparedConnection(environmentId);
     if (!prepared) throw new Error("Environment connection is not ready.");
     return prepared;
   };
+
+  const getEffectiveSpokenCallSettings = (environmentId: EnvironmentId) =>
+    resolveSpokenCallSpeechSettings({
+      settings: getClientSettings().readAloud,
+      boundEnvironmentId: environmentId,
+    });
 
   return {
     prepareEndpoint: async (environmentId, signal) => {
@@ -205,6 +220,7 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps {
       messageId,
       wav,
       selectedText,
+      replyMode,
       chunkRole,
       utteranceId,
       precedingMessageIds,
@@ -286,7 +302,8 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps {
               context: {
                 version: 1,
                 records: [
-                  createLiveVoiceContextRecord({
+                  createVoiceCallContextRecord({
+                    ...(replyMode === undefined ? {} : { replyMode }),
                     ...(selectedText === undefined ? {} : { selectedText }),
                     ...(chunkRole === undefined ? {} : { chunkRole }),
                     ...(utteranceId === undefined ? {} : { utteranceId }),
@@ -323,5 +340,23 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps {
     notifyError: (message) => {
       toastManager.add({ type: "error", title: "Live voice", description: message });
     },
+    stopManualReadAloud: () => {
+      readAloudController.stop();
+    },
+    createSpokenPlayback: ({ environmentId, onStateChange, onError }) =>
+      new SpokenCallPlaybackController(
+        createBrowserSpokenCallPlaybackDeps({
+          getSettings: () => getEffectiveSpokenCallSettings(environmentId),
+          onStateChange,
+          onError,
+        }),
+      ),
+    observeThreadSpeech: ({ target, onSentences }) =>
+      observeBoundThreadAssistantSpeech({
+        environmentId: target.environmentId,
+        threadId: target.threadId,
+        isLocalDraft: target.isLocalDraft,
+        onSentences,
+      }),
   };
 }

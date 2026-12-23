@@ -4,7 +4,10 @@ import {
   AudioLinesIcon,
   MicIcon,
   MicOffIcon,
+  PhoneIcon,
   PhoneOffIcon,
+  Volume2Icon,
+  VolumeXIcon,
   XIcon,
 } from "lucide-react";
 import { useEffect, useSyncExternalStore } from "react";
@@ -28,14 +31,17 @@ import {
   liveVoiceSession,
   matchesLiveVoiceTarget,
   type LiveVoiceSessionController,
-  type LiveVoiceSessionPhase,
+  type LiveVoiceSessionSnapshot,
   type LiveVoiceTarget,
 } from "./liveVoiceSession";
 
-function liveVoicePhaseLabel(phase: LiveVoiceSessionPhase): string {
-  switch (phase) {
+function liveVoicePhaseLabel(snapshot: LiveVoiceSessionSnapshot): string {
+  const isSpoken = snapshot.mode === "spoken";
+  if (isSpoken && snapshot.assistantPlayback === "speaking") return "Assistant speaking";
+  if (isSpoken && snapshot.assistantPlayback === "synthesizing") return "Preparing reply…";
+  switch (snapshot.phase) {
     case "preparing":
-      return "Preparing live voice…";
+      return isSpoken ? "Preparing voice call…" : "Preparing live voice…";
     case "listening":
       return "Listening";
     case "speaking":
@@ -47,7 +53,7 @@ function liveVoicePhaseLabel(phase: LiveVoiceSessionPhase): string {
     case "muted":
       return "Muted";
     case "error":
-      return "Live voice error";
+      return isSpoken ? "Voice call error" : "Live voice error";
     case "idle":
       return "";
   }
@@ -73,7 +79,7 @@ function useLiveVoiceEscapeListener(
       ) {
         return;
       }
-      if (controller.cancelUtteranceToDraft()) {
+      if (controller.cancelUtteranceToDraft() || controller.stopAssistantPlayback()) {
         event.preventDefault();
         event.stopPropagation();
       }
@@ -116,12 +122,18 @@ export function DockedLiveVoiceBar(props: {
     return null;
   }
 
+  const isSpoken = snapshot.mode === "spoken";
   const isError = snapshot.phase === "error";
   const isMuted = snapshot.phase === "muted";
   const isPreparing = snapshot.phase === "preparing";
-  const isBusy = isPreparing || snapshot.phase === "checking_pause" || snapshot.phase === "sending";
+  const isAssistantBusy = isSpoken && snapshot.assistantPlayback !== "idle";
+  const isBusy =
+    isPreparing ||
+    snapshot.phase === "checking_pause" ||
+    snapshot.phase === "sending" ||
+    snapshot.assistantPlayback === "synthesizing";
   const showMeter = !isError && !isPreparing && !isMuted;
-  const statusText = snapshot.error ?? liveVoicePhaseLabel(snapshot.phase);
+  const statusText = snapshot.error ?? liveVoicePhaseLabel(snapshot);
 
   return (
     <ComposerBanner.Attachment
@@ -130,7 +142,7 @@ export function DockedLiveVoiceBar(props: {
     >
       <ComposerBanner.Root
         role="toolbar"
-        aria-label="Live voice"
+        aria-label={isSpoken ? "Voice call" : "Live voice"}
         variant={isError || snapshot.error ? "error" : "default"}
       >
         <ComposerBanner.Row>
@@ -139,8 +151,12 @@ export function DockedLiveVoiceBar(props: {
               <AlertCircleIcon className="size-3.5 shrink-0 text-destructive" aria-hidden />
             ) : isBusy ? (
               <Spinner aria-hidden size="sm" tone="muted" />
+            ) : snapshot.assistantPlayback === "speaking" ? (
+              <Volume2Icon className="size-3.5 shrink-0 text-foreground" aria-hidden />
             ) : isMuted ? (
               <MicOffIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            ) : isSpoken ? (
+              <PhoneIcon className="size-3.5 shrink-0 text-foreground" aria-hidden />
             ) : (
               <AudioLinesIcon className="size-3.5 shrink-0 text-foreground" aria-hidden />
             )}
@@ -193,6 +209,22 @@ export function DockedLiveVoiceBar(props: {
               </SharedTooltipTrigger>
             ) : (
               <>
+                {isAssistantBusy ? (
+                  <SharedTooltipTrigger
+                    render={
+                      <Button
+                        type="button"
+                        size="icon-xs"
+                        variant="ghost"
+                        aria-label="Stop speaking"
+                        onClick={() => controller.stopAssistantPlayback()}
+                      />
+                    }
+                    label="Stop speaking"
+                  >
+                    <VolumeXIcon />
+                  </SharedTooltipTrigger>
+                ) : null}
                 <SharedTooltipTrigger
                   render={
                     <Button
@@ -257,11 +289,13 @@ export function GlobalLiveVoiceBar(props: {
   }
 
   const { target } = snapshot;
+  const isSpoken = snapshot.mode === "spoken";
   const isError = snapshot.phase === "error";
   const hasError = isError || snapshot.error !== null;
   const isMuted = snapshot.phase === "muted";
   const isPreparing = snapshot.phase === "preparing";
-  const showMeter = !hasError && !isPreparing && !isMuted;
+  const isAssistantBusy = isSpoken && snapshot.assistantPlayback !== "idle";
+  const showMeter = !hasError && !isPreparing && !isMuted && !isAssistantBusy;
 
   return (
     <div
@@ -270,7 +304,7 @@ export function GlobalLiveVoiceBar(props: {
     >
       <div
         role="toolbar"
-        aria-label="Live voice"
+        aria-label={isSpoken ? "Voice call" : "Live voice"}
         className={cn(
           VOICE_LEVEL_PILL_SURFACE,
           "pointer-events-auto flex max-w-full items-center gap-1 rounded-full p-0.5 [-webkit-app-region:no-drag]",
@@ -289,7 +323,11 @@ export function GlobalLiveVoiceBar(props: {
           }
           label={`Open ${target.label}`}
         >
-          <AudioLinesIcon className="shrink-0" aria-hidden />
+          {isSpoken ? (
+            <PhoneIcon className="shrink-0" aria-hidden />
+          ) : (
+            <AudioLinesIcon className="shrink-0" aria-hidden />
+          )}
           <span className="truncate" dir={textDirection(target.label)}>
             {target.label}
           </span>
@@ -297,15 +335,19 @@ export function GlobalLiveVoiceBar(props: {
 
         {hasError ? (
           <span role="status" className="min-w-0 max-w-44 truncate px-1.5 text-xs text-destructive">
-            {snapshot.error ?? "Live voice error"}
+            {snapshot.error ?? (isSpoken ? "Voice call error" : "Live voice error")}
           </span>
         ) : isPreparing ? (
           <span
             role="status"
-            aria-label="Preparing live voice…"
+            aria-label={isSpoken ? "Preparing voice call…" : "Preparing live voice…"}
             className="flex size-8 shrink-0 items-center justify-center sm:size-7"
           >
             <Spinner aria-hidden size="sm" tone="muted" />
+          </span>
+        ) : isAssistantBusy ? (
+          <span role="status" className="px-1.5 text-xs text-foreground">
+            {snapshot.assistantPlayback === "synthesizing" ? "Preparing reply…" : "Speaking"}
           </span>
         ) : showMeter ? (
           <VoiceLevelLine
@@ -356,6 +398,23 @@ export function GlobalLiveVoiceBar(props: {
           </SharedTooltipTrigger>
         ) : (
           <>
+            {isAssistantBusy ? (
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    size="icon-sm-pill"
+                    variant="ghost"
+                    aria-label="Stop speaking"
+                    onClick={() => controller.stopAssistantPlayback()}
+                    className="shrink-0"
+                  />
+                }
+                label="Stop speaking"
+              >
+                <VolumeXIcon />
+              </SharedTooltipTrigger>
+            ) : null}
             <SharedTooltipTrigger
               render={
                 <Button
