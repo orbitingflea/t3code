@@ -60,7 +60,7 @@ describe("reapAgentScope", () => {
 
       yield* TestClock.adjust("100 millis");
       const result = yield* Fiber.join(fiber);
-      assert.isTrue(result);
+      assert.deepEqual(result, { reaped: true, hadLiveProcesses: true });
       assert.deepEqual(cgroupKills, ["/user.slice/t3code-acp-1.scope"]);
       assert.deepEqual(sigkills, []);
       assert.strictEqual(reads, 3);
@@ -102,8 +102,53 @@ describe("reapAgentScope", () => {
       );
 
       const result = yield* Fiber.join(fiber);
-      assert.isTrue(result);
+      assert.deepEqual(result, { reaped: true, hadLiveProcesses: true });
       assert.deepEqual(sigkills, ["t3code-acp-2.scope"]);
+    }),
+  );
+
+  it.effect("reports no live processes when scope is already gone or populated is unknown", () =>
+    Effect.gen(function* () {
+      const gone = yield* reapAgentScope(
+        {
+          readScope: () =>
+            Effect.succeed({
+              loadState: "not-found",
+              activeState: "inactive",
+              populated: undefined,
+            }),
+          writeCgroupKill: () => Effect.succeed(true),
+          sendSigkill: () => Effect.succeed(true),
+        },
+        "t3code-job-gone.scope",
+      );
+      assert.deepEqual(gone, { reaped: true, hadLiveProcesses: false });
+
+      let reads = 0;
+      const raced = yield* reapAgentScope(
+        {
+          readScope: () =>
+            Effect.sync(() => {
+              reads += 1;
+              return reads === 1
+                ? {
+                    loadState: "loaded",
+                    activeState: "active",
+                    populated: undefined,
+                    controlGroup: "/user.slice/t3code-job-race.scope",
+                  }
+                : {
+                    loadState: "not-found",
+                    activeState: "inactive",
+                    populated: undefined,
+                  };
+            }),
+          writeCgroupKill: () => Effect.succeed(false),
+          sendSigkill: () => Effect.succeed(true),
+        },
+        "t3code-job-race.scope",
+      );
+      assert.deepEqual(raced, { reaped: true, hadLiveProcesses: false });
     }),
   );
 
@@ -126,7 +171,7 @@ describe("reapAgentScope", () => {
 
         yield* TestClock.adjust("250 millis");
         const result = yield* Fiber.join(fiber);
-        assert.isFalse(result);
+        assert.deepEqual(result, { reaped: false, hadLiveProcesses: false });
       }),
   );
 
@@ -140,7 +185,7 @@ describe("reapAgentScope", () => {
         },
         "user.slice",
       );
-      assert.isFalse(result);
+      assert.deepEqual(result, { reaped: false, hadLiveProcesses: false });
     }),
   );
 });

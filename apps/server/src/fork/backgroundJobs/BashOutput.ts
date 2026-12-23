@@ -34,6 +34,14 @@ export const scopeUnavailable = (memoryMiB: number) =>
 export const waitExceeded = (wait: number) =>
   `Requested wait (${wait}s) exceeds the maximum foreground wait (30s). Retry with wait <= 30, or pass wait: 0 to start in the background immediately.`;
 
+export function leftoverProcessesNotice(exitCode: number | null, terminated: boolean) {
+  const exitSummary = exitCode === null ? "no exit code" : `exit code ${exitCode}`;
+  const action = terminated
+    ? "detected and terminated on command exit"
+    : "detected on command exit (termination could not be confirmed)";
+  return `Leftover background processes were ${action} (${exitSummary}). For background work, run the command directly with wait: 0 instead of detaching it in the shell (&, nohup, setsid).`;
+}
+
 export function finished(exitCode: number | null, output: string, failure?: string) {
   const header =
     failure ??

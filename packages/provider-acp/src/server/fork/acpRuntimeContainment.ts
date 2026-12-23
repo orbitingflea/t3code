@@ -39,7 +39,7 @@ export function makeAcpRuntimeContainment(input: {
     }
     if (input.scopeUnit !== undefined) {
       if (input.agentScope.reapScope !== undefined) {
-        const reaped = yield* input.agentScope.reapScope(input.scopeUnit, reapTimeoutMs);
+        const { reaped } = yield* input.agentScope.reapScope(input.scopeUnit, reapTimeoutMs);
         if (!reaped) {
           return yield* new EffectAcpErrors.AcpTransportError({
             detail: `Timed out reaping ACP systemd scope ${input.scopeUnit}.`,

@@ -386,3 +386,53 @@ it.live("Stop interrupts the waiting command but leaves a handed-off job owned b
     }).pipe(Effect.provide(makeTestLayer(dir, bashTestScope))),
   ),
 );
+
+it.live(
+  "reports reaped leftover processes on foreground bash exit while keeping clean exits and limit failures unchanged",
+  () =>
+    withTempDir((dir) =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.make("thread-bash-leftover");
+        const input = { threadId, caller: bashCaller, cwd: dir };
+        const reapCalls: Array<string> = [];
+        let nextReap = { reaped: true, hadLiveProcesses: false };
+        let nextExitReason: "timeout" | "oom-kill" | undefined;
+        const scope: AgentScopeShape = {
+          ...bashTestScope,
+          exitReason: () => Effect.sync(() => nextExitReason),
+          reapScope: (unit) =>
+            Effect.sync(() => {
+              reapCalls.push(unit);
+              return nextReap;
+            }),
+        };
+
+        yield* Effect.gen(function* () {
+          const jobs = yield* BackgroundJobService;
+
+          const clean = yield* jobs.bash({ ...input, command: "printf ok" });
+          expect(clean).toBe("Exit code: 0\n\nok");
+          expect(reapCalls).toHaveLength(1);
+
+          nextReap = { reaped: true, hadLiveProcesses: true };
+          const leftoverZero = yield* jobs.bash({ ...input, command: "printf started" });
+          expect(leftoverZero).not.toContain("Exit code: 0");
+          expect(leftoverZero).toContain("detected and terminated on command exit (exit code 0)");
+          expect(leftoverZero).toContain("wait: 0");
+          expect(leftoverZero).toContain("\n\nstarted");
+          expect(reapCalls).toHaveLength(2);
+
+          const leftoverNonZero = yield* jobs.bash({ ...input, command: "exit 3" });
+          expect(leftoverNonZero).toContain(
+            "detected and terminated on command exit (exit code 3)",
+          );
+          expect(leftoverNonZero).toContain("wait: 0");
+
+          nextExitReason = "timeout";
+          const timedOut = yield* jobs.bash({ ...input, command: "true", timeout: 5 });
+          expect(timedOut).toContain("Command killed: exceeded timeout limit (5s;");
+          expect(timedOut).not.toContain("Leftover background processes");
+        }).pipe(Effect.provide(makeTestLayer(dir, scope)));
+      }),
+    ),
+);
