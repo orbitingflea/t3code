@@ -66,7 +66,7 @@ jobs:
           run-install: false
 
       - name: Install
-        run: vp install --filter=@t3tools/message-line...
+        run: vp install --filter=@t3tools/shared --filter=@t3tools/message-line...
 
       - name: Test
         run: vp run --filter "@t3tools/message-line" test
