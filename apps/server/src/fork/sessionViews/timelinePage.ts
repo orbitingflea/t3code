@@ -10,6 +10,7 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2TurnItem,
   OrchestrationV2TurnItemJson,
+  type RunId,
   type ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -32,6 +33,7 @@ export interface SessionTimelineIndexRow {
   readonly visibility: OrchestrationV2ProjectedTurnItem["visibility"];
   readonly item: {
     readonly type: OrchestrationV2TurnItem["type"];
+    readonly runId?: RunId | null | undefined;
     readonly messageId?: MessageId | undefined;
   };
   readonly synthetic?: OrchestrationV2TurnItem | undefined;
@@ -365,6 +367,11 @@ const readLocalTotalItems = (sql: SqlClient.SqlClient, threadId: ThreadId, hidde
     WHERE thread_id = ${threadId} AND level = 1
   `.pipe(Effect.map((rows) => Math.max(0, (rows[0]?.count ?? 0) - hiddenCount)));
 
+const readLocalFilteredTotalItems = (sql: SqlClient.SqlClient, allItems: Statement.Fragment) =>
+  sql<{ readonly count: number }>`SELECT COUNT(*) AS count ${allItems}`.pipe(
+    Effect.map((rows) => Math.max(0, rows[0]?.count ?? 0)),
+  );
+
 const lookupLocalBoundary = (
   sql: SqlClient.SqlClient,
   allItems: Statement.Fragment,
@@ -437,16 +444,20 @@ const readLocalTracePage = Effect.fn("SessionViews.readLocalTracePage")(function
   options: ProjectionTimelinePageOptions,
   hiddenIds: ReadonlyArray<string>,
 ): Effect.fn.Return<ProjectionTimelinePage, SqlError.SqlError | Schema.SchemaError> {
-  const totalItems = yield* readLocalTotalItems(sql, threadId, hiddenIds.length);
-  if (totalItems === 0) {
-    return { items: [], totalItems: 0, hasMore: false, hasEarlier: false };
-  }
   const visiblePlain =
     hiddenIds.length === 0
       ? sql``
       : sql`AND turn_item_id NOT IN (SELECT value FROM json_each(${encodeIdList(hiddenIds)}))`;
+  const runFilter = options.runId === undefined ? sql`` : sql`AND run_id = ${options.runId}`;
   const allItems = sql`FROM orchestration_v2_projection_turn_items
-    WHERE thread_id = ${threadId} ${visiblePlain}`;
+    WHERE thread_id = ${threadId} ${runFilter} ${visiblePlain}`;
+  const totalItems =
+    options.runId === undefined
+      ? yield* readLocalTotalItems(sql, threadId, hiddenIds.length)
+      : yield* readLocalFilteredTotalItems(sql, allItems);
+  if (totalItems === 0) {
+    return { items: [], totalItems: 0, hasMore: false, hasEarlier: false };
+  }
   const traceExcludedTypes = sql.literal(
     `(${[...TRACE_OMITTED_TYPES].map((type) => `'${type}'`).join(", ")})`,
   );
@@ -553,11 +564,6 @@ const readLocalClassicMessagesPage = Effect.fn("SessionViews.readLocalClassicMes
     subagent: SubagentOpenerContext,
     hiddenIds: ReadonlyArray<string>,
   ): Effect.fn.Return<ProjectionTimelinePage, SqlError.SqlError | Schema.SchemaError> {
-    const totalItems = yield* readLocalTotalItems(sql, threadId, hiddenIds.length);
-    if (totalItems === 0) {
-      return { items: [], totalItems: 0, hasMore: false, hasEarlier: false };
-    }
-
     const visiblePlain =
       hiddenIds.length === 0
         ? sql``
@@ -566,11 +572,25 @@ const readLocalClassicMessagesPage = Effect.fn("SessionViews.readLocalClassicMes
       hiddenIds.length === 0
         ? sql``
         : sql`AND item.turn_item_id NOT IN (SELECT value FROM json_each(${encodeIdList(hiddenIds)}))`;
+    const runFilterPlain = options.runId === undefined ? sql`` : sql`AND run_id = ${options.runId}`;
+    const runFilterItem =
+      options.runId === undefined ? sql`` : sql`AND item.run_id = ${options.runId}`;
     const allItems = sql`FROM orchestration_v2_projection_turn_items
-      WHERE thread_id = ${threadId} ${visiblePlain}`;
+      WHERE thread_id = ${threadId} ${runFilterPlain} ${visiblePlain}`;
+    const totalItems =
+      options.runId === undefined
+        ? yield* readLocalTotalItems(sql, threadId, hiddenIds.length)
+        : yield* readLocalFilteredTotalItems(sql, allItems);
+    if (totalItems === 0) {
+      return { items: [], totalItems: 0, hasMore: false, hasEarlier: false };
+    }
     const conversationExcludedTypes = sql.literal(
       `(${DEFERRED_WORK_ITEM_TYPES.map((type) => `'${type}'`).join(", ")})`,
     );
+    const indexHint =
+      options.runId === undefined
+        ? sql`INDEXED BY orchestration_v2_projection_turn_items_conversation_idx`
+        : sql``;
 
     const lookupBoundary = (edge: number) => lookupLocalBoundary(sql, allItems, totalItems, edge);
 
@@ -615,12 +635,13 @@ const readLocalClassicMessagesPage = Effect.fn("SessionViews.readLocalClassicMes
             item.payload_json AS item_payload_json,
             msg.payload_json AS message_payload_json
           FROM orchestration_v2_projection_turn_items AS item
-            INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
+            ${indexHint}
           LEFT JOIN orchestration_v2_projection_messages AS msg
             ON item.type = 'user_message'
             AND msg.thread_id = item.thread_id
             AND msg.message_id = json_extract(item.payload_json, '$.messageId')
           WHERE item.thread_id = ${threadId}
+            ${runFilterItem}
             ${visibleItem}
             AND item.type NOT IN ${conversationExcludedTypes}
             AND item.type IN ('user_message', 'assistant_message', 'proposed_plan')
@@ -794,7 +815,11 @@ export const tryTimelinePage = Effect.fn("SessionViews.tryTimelinePage")(functio
         localTimeline.hidden.map((row) => row.turn_item_id),
       );
     }
-    const visibleRows = yield* readVisible();
+    const allVisibleRows = yield* readVisible();
+    const visibleRows =
+      options.runId === undefined
+        ? allVisibleRows
+        : allVisibleRows.filter((row) => row.item.runId === options.runId);
     const { earlier, inRange, afterBefore } = partitionCandidates(
       visibleRows,
       after,
@@ -837,7 +862,11 @@ export const tryTimelinePage = Effect.fn("SessionViews.tryTimelinePage")(functio
     );
   }
 
-  const visibleRows = yield* readVisible();
+  const allVisibleRows = yield* readVisible();
+  const visibleRows =
+    options.runId === undefined
+      ? allVisibleRows
+      : allVisibleRows.filter((row) => row.item.runId === options.runId);
   const { earlier, inRange, afterBefore } = partitionCandidates(visibleRows, after, before, (row) =>
     CLASSIC_MESSAGE_TYPES.has(row.item.type),
   );

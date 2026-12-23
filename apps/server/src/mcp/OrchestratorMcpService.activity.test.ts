@@ -1597,6 +1597,16 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           message: "follow-up",
         });
         expect(sends).toEqual([delegatedChildId]);
+
+        const badRead = yield* service
+          .readThread(makeScope(), {
+            threadId: delegatedChildId,
+            runId: activeRunId,
+            itemId: TurnItemId.make("item:any"),
+          })
+          .pipe(Effect.flip);
+        expect(badRead.code).toBe("invalid_request");
+        expect(badRead.message).toContain("runId cannot be combined with itemId");
       }).pipe(Effect.provide(layer));
     }),
   );

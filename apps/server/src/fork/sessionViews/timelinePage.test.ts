@@ -593,3 +593,209 @@ it.effect(
       assert.strictEqual(beforeAsst.hasEarlier, false);
     }).pipe(Effect.provide(makeProjectionLayer())),
 );
+
+it.effect(
+  "scopes trace, messages, and activity pages to a single runId without leaking other runs",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const tid = ThreadId.make("thread:run-scope");
+      const run1 = RunId.make("run:scope-1");
+      const run2 = RunId.make("run:scope-2");
+      const run3 = RunId.make("run:scope-3");
+
+      yield* store.apply({
+        id: nextEventId(),
+        type: "thread.created",
+        threadId: tid,
+        occurredAt: now,
+        payload: makeThreadPayload({ id: tid }),
+      });
+
+      for (const [ordinal, runId, label] of [
+        [1, run1, "first"],
+        [2, run2, "second"],
+        [3, run3, "third"],
+      ] as const) {
+        const uMsg = MessageId.make(`msg:${label}-u`);
+        const aMsg = MessageId.make(`msg:${label}-a`);
+        yield* store.apply({
+          id: nextEventId(),
+          type: "message.updated",
+          threadId: tid,
+          runId,
+          occurredAt: now,
+          payload: {
+            id: uMsg,
+            threadId: tid,
+            runId,
+            nodeId: null,
+            role: "user",
+            text: `${label} prompt`,
+            attachments: [],
+            streaming: false,
+            createdBy: "user",
+            creationSource: "web",
+            createdAt: now,
+            updatedAt: now,
+          },
+        });
+        yield* store.apply({
+          id: nextEventId(),
+          type: "turn-item.updated",
+          threadId: tid,
+          runId,
+          occurredAt: now,
+          payload: {
+            ...baseTurnItem(tid, runId, ordinal * 100 + 1, `item:${label}-user`),
+            type: "user_message",
+            messageId: uMsg,
+            inputIntent: "turn_start",
+            text: `${label} prompt`,
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* store.apply({
+          id: nextEventId(),
+          type: "turn-item.updated",
+          threadId: tid,
+          runId,
+          occurredAt: now,
+          payload: {
+            ...baseTurnItem(tid, runId, ordinal * 100 + 2, `item:${label}-reason`),
+            type: "reasoning",
+            text: `${label} thought`,
+            streaming: false,
+          },
+        });
+        yield* store.apply({
+          id: nextEventId(),
+          type: "message.updated",
+          threadId: tid,
+          runId,
+          occurredAt: now,
+          payload: {
+            id: aMsg,
+            threadId: tid,
+            runId,
+            nodeId: null,
+            role: "assistant",
+            text: `${label} reply`,
+            attachments: [],
+            streaming: false,
+            createdBy: "agent",
+            creationSource: "provider",
+            createdAt: now,
+            updatedAt: now,
+          },
+        });
+        yield* store.apply({
+          id: nextEventId(),
+          type: "turn-item.updated",
+          threadId: tid,
+          runId,
+          occurredAt: now,
+          payload: {
+            ...baseTurnItem(tid, runId, ordinal * 100 + 3, `item:${label}-asst`),
+            type: "assistant_message",
+            messageId: aMsg,
+            text: `${label} reply`,
+            streaming: false,
+          },
+        });
+      }
+
+      const traceFirst = yield* store.getTimelinePage(tid, {
+        view: "trace",
+        runId: run2,
+        afterPosition: -1,
+        limit: 1,
+      });
+      assert.strictEqual(traceFirst.totalItems, 3);
+      assert.strictEqual(traceFirst.hasMore, true);
+      assert.strictEqual(traceFirst.hasEarlier, false);
+      assert.deepStrictEqual(
+        traceFirst.items.map((row) => [row.sourceItemId, row.position]),
+        [[TurnItemId.make("item:second-user"), 0]],
+      );
+
+      const traceSecond = yield* store.getTimelinePage(tid, {
+        view: "trace",
+        runId: run2,
+        afterPosition: 0,
+        limit: 10,
+      });
+      assert.strictEqual(traceSecond.totalItems, 3);
+      assert.strictEqual(traceSecond.hasMore, false);
+      assert.strictEqual(traceSecond.hasEarlier, true);
+      assert.deepStrictEqual(
+        traceSecond.items.map((row) => [row.sourceItemId, row.position]),
+        [[TurnItemId.make("item:second-asst"), 2]],
+      );
+
+      const messagesPage = yield* store.getTimelinePage(tid, {
+        view: "messages",
+        runId: run2,
+        limit: 10,
+      });
+      assert.strictEqual(messagesPage.totalItems, 3);
+      assert.deepStrictEqual(
+        messagesPage.items.map((row) => [row.sourceItemId, row.position]),
+        [
+          [TurnItemId.make("item:second-user"), 0],
+          [TurnItemId.make("item:second-asst"), 2],
+        ],
+      );
+
+      const activityPage = yield* store.getTimelinePage(tid, {
+        view: "activity",
+        runId: run2,
+        afterPosition: -1,
+        limit: 10,
+      });
+      assert.strictEqual(activityPage.totalItems, 3);
+      assert.deepStrictEqual(
+        activityPage.items.map((row) => [row.sourceItemId, row.position]),
+        [
+          [TurnItemId.make("item:second-user"), 0],
+          [TurnItemId.make("item:second-reason"), 1],
+          [TurnItemId.make("item:second-asst"), 2],
+        ],
+      );
+
+      const missingRun = yield* store.getTimelinePage(tid, {
+        view: "trace",
+        runId: RunId.make("run:nonexistent"),
+        afterPosition: -1,
+        limit: 10,
+      });
+      assert.strictEqual(missingRun.totalItems, 0);
+      assert.deepStrictEqual(missingRun.items, []);
+      assert.strictEqual(missingRun.hasMore, false);
+      assert.strictEqual(missingRun.hasEarlier, false);
+
+      const wrongRunItem = yield* store.getTimelinePage(tid, {
+        view: "activity",
+        runId: run2,
+        itemId: TurnItemId.make("item:first-asst"),
+        limit: 1,
+      });
+      assert.strictEqual(wrongRunItem.totalItems, 3);
+      assert.deepStrictEqual(wrongRunItem.items, []);
+
+      const matchingRunItem = yield* store.getTimelinePage(tid, {
+        view: "activity",
+        runId: run2,
+        itemId: TurnItemId.make("item:second-asst"),
+        limit: 1,
+      });
+      assert.strictEqual(matchingRunItem.totalItems, 3);
+      assert.deepStrictEqual(
+        matchingRunItem.items.map((row) => [row.sourceItemId, row.position]),
+        [[TurnItemId.make("item:second-asst"), 2]],
+      );
+    }).pipe(Effect.provide(makeProjectionLayer())),
+);

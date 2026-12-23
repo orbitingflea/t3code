@@ -4,6 +4,7 @@ import {
   type OrchestratorMcpThreadReadInput,
   type OrchestratorMcpThreadReadResult,
   type OrchestratorMcpThreadTimelineItem,
+  type RunId,
   type SessionViewItemKind,
   type SessionViewMode,
   type ThreadId,
@@ -53,6 +54,7 @@ export interface SessionViewOutput {
 
 export interface SessionViewReadRequest {
   readonly threadId: ThreadId;
+  readonly runId?: RunId | undefined;
   readonly view?: SessionViewMode | undefined;
   readonly all?: boolean | undefined;
   readonly afterPosition?: number | undefined;
@@ -310,6 +312,7 @@ const readForwardViewItems = Effect.fn("sessionViews.readForwardViewItems")(func
   threadId: ThreadId,
   view: SessionViewMode,
   environmentId: EnvironmentId | undefined,
+  runId: RunId | undefined,
   startAfterPosition: number,
   limit: number | undefined,
 ) {
@@ -320,6 +323,7 @@ const readForwardViewItems = Effect.fn("sessionViews.readForwardViewItems")(func
     (afterPosition) =>
       readThread({
         ...(environmentId === undefined ? {} : { environmentId }),
+        ...(runId === undefined ? {} : { runId }),
         threadId,
         view,
         limit:
@@ -363,10 +367,12 @@ const readLatestViewItems = Effect.fn("sessionViews.readLatestViewItems")(functi
   view: SessionViewMode,
   count: number,
   environmentId?: EnvironmentId,
+  runId?: RunId,
 ) {
   if (count <= 0) {
     const first = yield* readThread({
       ...(environmentId === undefined ? {} : { environmentId }),
+      ...(runId === undefined ? {} : { runId }),
       threadId,
       view,
       limit: 1,
@@ -384,6 +390,7 @@ const readLatestViewItems = Effect.fn("sessionViews.readLatestViewItems")(functi
     (beforePosition) =>
       readThread({
         ...(environmentId === undefined ? {} : { environmentId }),
+        ...(runId === undefined ? {} : { runId }),
         threadId,
         view,
         limit: Math.min(count - collected.length, READ_PAGE_LIMIT),
@@ -409,6 +416,7 @@ export const readLatestRunError = Effect.fn("sessionViews.readLatestRunError")(f
   readThread: SessionViewThreadReader<E>,
   thread: Pick<OrchestratorMcpThreadDetail, "threadId" | "status" | "latestRunId">,
   environmentId?: EnvironmentId,
+  runId?: RunId,
 ) {
   const { status, latestRunId } = thread;
   if (latestRunId === null || status !== "failed") {
@@ -420,6 +428,7 @@ export const readLatestRunError = Effect.fn("sessionViews.readLatestRunError")(f
   ) =>
     readThread({
       ...(environmentId === undefined ? {} : { environmentId }),
+      ...(runId === undefined ? {} : { runId }),
       threadId: thread.threadId,
       view: "activity",
       limit: READ_PAGE_LIMIT,
@@ -488,6 +497,7 @@ export const readSessionView = Effect.fn("sessionViews.readSessionView")(functio
           request.threadId,
           view,
           environmentId,
+          request.runId,
           request.afterPosition ?? -1,
           request.limit,
         )
@@ -497,6 +507,7 @@ export const readSessionView = Effect.fn("sessionViews.readSessionView")(functio
           view,
           request.messagesLimit ?? 10,
           environmentId,
+          request.runId,
         );
 
   const items: Array<SessionViewNormalizedItem> = [];
@@ -529,11 +540,12 @@ export const readSessionView = Effect.fn("sessionViews.readSessionView")(functio
     }
   }
 
-  const error = hasMore
-    ? null
-    : yield* readLatestRunError(readThread, thread, environmentId).pipe(
-        Effect.orElseSucceed(() => null),
-      );
+  const error =
+    hasMore || (request.runId !== undefined && request.runId !== thread.latestRunId)
+      ? null
+      : yield* readLatestRunError(readThread, thread, environmentId, request.runId).pipe(
+          Effect.orElseSucceed(() => null),
+        );
 
   return {
     thread,

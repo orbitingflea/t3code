@@ -1,6 +1,7 @@
 import {
   isProviderNativeSubagentThread,
   type OrchestrationV2StoredEvent,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
@@ -28,6 +29,7 @@ interface PublicAgentSessionRecord {
   readonly sessionId: string;
   readonly threadId: ThreadId;
   readonly scheduledFresh: boolean;
+  readonly runId?: RunId | undefined;
 }
 
 const encodePublicAgentSessionRecord = Schema.encodeEffect(
@@ -37,6 +39,7 @@ const encodePublicAgentSessionRecord = Schema.encodeEffect(
       sessionId: Schema.String,
       threadId: ThreadId,
       scheduledFresh: Schema.Boolean,
+      runId: Schema.optional(RunId),
     }),
   ),
 );
@@ -51,7 +54,7 @@ export const makeCommitHook = Effect.gen(function* () {
 
   const publishRecords = Effect.fn("AgentSessionRegistry.publishRecords")(
     function* (records: ReadonlyArray<PublicAgentSessionRecord>) {
-      for (const { agent, sessionId, threadId, scheduledFresh } of records) {
+      for (const { agent, sessionId, threadId, scheduledFresh, runId } of records) {
         yield* Effect.gen(function* () {
           const hash = Hex.encode(
             yield* digest.digest(Digest.sha256, new TextEncoder().encode(sessionId)),
@@ -62,6 +65,7 @@ export const makeCommitHook = Effect.gen(function* () {
             sessionId,
             threadId,
             scheduledFresh,
+            ...(runId === undefined ? {} : { runId }),
           });
           yield* writeFileStringAtomically({
             filePath,
@@ -98,10 +102,12 @@ export const makeCommitHook = Effect.gen(function* () {
         continue;
       }
       const threadId = providerThread.appThreadId ?? event.threadId;
-      const scheduledFresh = yield* Effect.gen(function* () {
+      const resolved = yield* Effect.gen(function* () {
         if (providerThread.lastRunOrdinal === null) {
           const { thread } = yield* projections.getThreadRecords(threadId, []);
-          return isProviderNativeSubagentThread(thread) ? undefined : false;
+          return isProviderNativeSubagentThread(thread)
+            ? undefined
+            : { scheduledFresh: false, runId: undefined };
         }
         const { thread, runs } = yield* projections.getThreadRecords(threadId, ["runs"], {
           runOrdinal: providerThread.lastRunOrdinal,
@@ -114,7 +120,7 @@ export const makeCommitHook = Effect.gen(function* () {
           return undefined;
         }
         if (run.freshContext !== true) {
-          return isScheduledFreshRun(run, []);
+          return { scheduledFresh: isScheduledFreshRun(run, []), runId: undefined };
         }
         const { turnItems: runPrompts } = yield* projections.getThreadRecords(
           threadId,
@@ -130,7 +136,11 @@ export const makeCommitHook = Effect.gen(function* () {
             : (yield* projections.getThreadRecords(threadId, ["turnItems"], {
                 firstUserMessageItemForMessageId: run.userMessageId,
               })).turnItems;
-        return isScheduledFreshRun(run, turnItems);
+        const scheduledFresh = isScheduledFreshRun(run, turnItems);
+        return {
+          scheduledFresh,
+          runId: scheduledFresh ? run.id : undefined,
+        };
       }).pipe(
         Effect.catch((error) =>
           Effect.logWarning("Failed to prepare public agent session file", {
@@ -140,10 +150,16 @@ export const makeCommitHook = Effect.gen(function* () {
           }).pipe(Effect.as(undefined)),
         ),
       );
-      if (scheduledFresh === undefined) {
+      if (resolved === undefined) {
         continue;
       }
-      records.push({ agent, sessionId, threadId, scheduledFresh });
+      records.push({
+        agent,
+        sessionId,
+        threadId,
+        scheduledFresh: resolved.scheduledFresh,
+        runId: resolved.runId,
+      });
     }
     return records.length === 0 ? Effect.void : publishRecords(records);
   });

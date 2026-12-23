@@ -4189,6 +4189,12 @@ const make = Effect.gen(function* () {
       } satisfies OrchestratorMcpThreadListResult;
     }),
     readThread: Effect.fn("OrchestratorMcpService.readThread")(function* (scope, input, options) {
+      if (input.runId !== undefined && input.itemId !== undefined) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "runId cannot be combined with itemId.",
+        });
+      }
       const requestedRunLimit =
         input.runLimit ??
         (input.itemId !== undefined || input.afterPosition !== undefined
@@ -4209,6 +4215,7 @@ const make = Effect.gen(function* () {
           ...(newestFirst
             ? { beforePosition: input.beforePosition ?? Number.POSITIVE_INFINITY }
             : {}),
+          ...(input.runId === undefined ? {} : { runId: input.runId }),
           limit,
           view,
           ...(input.itemId === undefined ? {} : { itemId: input.itemId }),
