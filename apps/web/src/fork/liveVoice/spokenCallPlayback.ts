@@ -3,6 +3,7 @@ import { SPEECH_SYNTHESIS_MAX_TEXT, type ReadAloudSettings } from "@t3tools/cont
 import { splitReadAloudText } from "@t3tools/shared/read-aloud";
 
 import { prepareWebReadAloudPlayback } from "../../speech/readAloud";
+import { WebRtcEchoCancelledAudioSink } from "./webrtcEchoCancelledPlayback";
 
 export type SpokenCallPlaybackStatus = "idle" | "synthesizing" | "speaking";
 
@@ -22,6 +23,7 @@ export interface SpokenCallPlaybackDeps {
   ) => Promise<SpeechPlayback>;
   readonly onStateChange?: (snapshot: SpokenCallPlaybackSnapshot) => void;
   readonly onError?: (message: string) => void;
+  readonly dispose?: () => void;
 }
 
 interface QueuedSentence {
@@ -60,12 +62,26 @@ export function createBrowserSpokenCallPlaybackDeps(input: {
   readonly onStateChange?: (snapshot: SpokenCallPlaybackSnapshot) => void;
   readonly onError?: (message: string) => void;
 }): SpokenCallPlaybackDeps {
+  const echoSink = new WebRtcEchoCancelledAudioSink();
+  if (input.getSettings().provider !== "system") {
+    void echoSink.unlock();
+  }
   return {
     getSettings: input.getSettings,
-    preparePlayback: (text, settings, signal) =>
-      prepareWebReadAloudPlayback(text, settings, signal),
+    preparePlayback: async (text, settings, signal) => {
+      if (settings.provider !== "system") {
+        await echoSink.unlock();
+        signal.throwIfAborted();
+      }
+      return prepareWebReadAloudPlayback(text, settings, signal, undefined, {
+        attachAudio: (audio) => echoSink.attachAudioElement(audio),
+      });
+    },
     ...(input.onStateChange ? { onStateChange: input.onStateChange } : {}),
     ...(input.onError ? { onError: input.onError } : {}),
+    dispose: () => {
+      echoSink.dispose();
+    },
   };
 }
 
@@ -81,6 +97,7 @@ export class SpokenCallPlaybackController {
   private epoch = 0;
   private activeAbort: AbortController | null = null;
   private activePlayback: SpeechPlayback | null = null;
+  private activeSpeed: number | null = null;
   private prefetched: PrefetchedPlayback | null = null;
   private disposed = false;
 
@@ -116,9 +133,15 @@ export class SpokenCallPlaybackController {
 
   notifySettingsChanged(): void {
     if (this.disposed) return;
-    this.discardPrefetch();
     const nextSettings = this.deps.getSettings();
-    this.activePlayback?.setSpeed?.(nextSettings.speed);
+    const nextKey = settingsCacheKey(nextSettings);
+    if (this.prefetched && this.prefetched.settingsKey !== nextKey) {
+      this.discardPrefetch();
+    }
+    if (this.activePlayback && this.activeSpeed !== nextSettings.speed) {
+      this.activeSpeed = nextSettings.speed;
+      this.activePlayback.setSpeed?.(nextSettings.speed);
+    }
     if (this.drainRunning && this.snapshot.status === "speaking") {
       this.maybePrefetchNext();
     }
@@ -132,6 +155,7 @@ export class SpokenCallPlaybackController {
     this.activeAbort = null;
     const playback = this.activePlayback;
     this.activePlayback = null;
+    this.activeSpeed = null;
     playback?.stop();
     this.publish(IDLE_PLAYBACK_SNAPSHOT);
   }
@@ -140,6 +164,7 @@ export class SpokenCallPlaybackController {
     if (this.disposed) return;
     this.disposed = true;
     this.interrupt();
+    this.deps.dispose?.();
   }
 
   private discardPrefetch(): void {
@@ -235,6 +260,7 @@ export class SpokenCallPlaybackController {
 
         this.activeAbort = null;
         this.activePlayback = playback;
+        this.activeSpeed = settings.speed;
         this.publish({
           status: "speaking",
           usesSystemVoice,
@@ -264,6 +290,7 @@ export class SpokenCallPlaybackController {
         } finally {
           if (this.activePlayback === playback) {
             this.activePlayback = null;
+            this.activeSpeed = null;
           }
           playback.stop();
         }

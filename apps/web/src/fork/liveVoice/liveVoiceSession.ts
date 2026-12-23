@@ -36,6 +36,11 @@ import type { SpokenCallThreadObserver } from "./spokenCallThreadObserver";
 
 const VOICE_LEVEL_HISTORY = 512;
 const PLAYBACK_MIC_GATE_TAIL_MS = 150;
+const SPOKEN_CALL_AUDIO_CONSTRAINTS: MediaTrackConstraints = {
+  echoCancellation: true,
+  noiseSuppression: true,
+  autoGainControl: true,
+};
 
 export type LiveVoiceSessionPhase =
   | "idle"
@@ -116,6 +121,7 @@ export interface LiveVoiceSessionDeps {
   ) => (() => void) | Promise<(() => void) | null>;
   readonly notifyError: (message: string) => void;
   readonly stopManualReadAloud?: () => void;
+  readonly readPauseMicWhileSpeaking?: () => boolean;
   readonly createSpokenPlayback?: (input: {
     readonly environmentId: EnvironmentId;
     readonly onStateChange: (snapshot: SpokenCallPlaybackSnapshot) => void;
@@ -322,6 +328,7 @@ export class LiveVoiceSessionController {
 
       const capture = await this.deps.startCapture({
         signal: abort.signal,
+        ...(mode === "spoken" ? { audioConstraints: SPOKEN_CALL_AUDIO_CONSTRAINTS } : {}),
         onPcm: (pcm) => {
           if (
             generation !== this.sessionGeneration ||
@@ -554,11 +561,12 @@ export class LiveVoiceSessionController {
     const fsmPhase = this.fsm?.getSnapshot().phase;
     const userMidUtterance = fsmPhase === "speaking" || fsmPhase === "checking_pause";
     // System speechSynthesis plays outside browser audio routing so gate the mic while it speaks,
-    // except while the user is mid-utterance (e.g. an early-chunk preliminary reply arrives).
+    // and also gate whenever the user enables "Pause mic while speaking", except mid-utterance.
+    const pauseMicEnabled = this.deps.readPauseMicWhileSpeaking?.() === true;
     const shouldGate =
       this.mode === "spoken" &&
-      this.assistantPlayback !== "idle" &&
-      this.assistantUsesSystemVoice &&
+      this.assistantPlayback === "speaking" &&
+      (this.assistantUsesSystemVoice || pauseMicEnabled) &&
       !userMidUtterance;
 
     if (shouldGate) {

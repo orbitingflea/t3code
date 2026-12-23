@@ -82,6 +82,9 @@ export async function prepareWebReadAloudPlayback(
   settings: ReadAloudSettings,
   signal: AbortSignal,
   from?: number,
+  options?: {
+    readonly attachAudio?: (audio: HTMLAudioElement) => (() => void) | null;
+  },
 ): Promise<SpeechPlayback> {
   if (settings.provider === "system")
     return systemPlayback(text, settings.voice, settings.speed, settings.language);
@@ -91,13 +94,25 @@ export async function prepareWebReadAloudPlayback(
   audio.crossOrigin = "anonymous";
   audio.src = speech.url;
   audio.defaultPlaybackRate = audio.playbackRate = speech.rate(settings.speed);
+  let detachAudio = options?.attachAudio?.(audio) ?? null;
+  const releaseAttachedAudio = () => {
+    const detach = detachAudio;
+    detachAudio = null;
+    detach?.();
+  };
   // Where in the speech the element's audio starts, once a seek opened it again.
   let opensAt = 0;
   let done: () => void = () => {};
   const finished = new Promise<void>((resolve, reject) => {
     done = resolve;
-    audio.onended = () => resolve();
-    audio.onerror = () => reject(new Error("Could not play the generated speech."));
+    audio.onended = () => {
+      releaseAttachedAudio();
+      resolve();
+    };
+    audio.onerror = () => {
+      releaseAttachedAudio();
+      reject(new Error("Could not play the generated speech."));
+    };
   });
   let timed: ReturnType<typeof speech.timedWords> | null = null;
   // Safari cannot capture the audio element's output, so the meter follows the loudness the
@@ -125,6 +140,7 @@ export async function prepareWebReadAloudPlayback(
       audio.pause();
       audio.removeAttribute("src");
       audio.load();
+      releaseAttachedAudio();
       done();
     },
     finished,

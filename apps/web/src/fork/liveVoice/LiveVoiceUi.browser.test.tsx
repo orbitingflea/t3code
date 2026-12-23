@@ -1,3 +1,5 @@
+import "~/index.css";
+
 import {
   EnvironmentId,
   ProjectId,
@@ -612,6 +614,14 @@ describe("Live voice UI", () => {
       });
       expect(getClientSettings().readAloud.speed).toBe(1.5);
 
+      const pauseMicSwitch = screen.getByRole("switch", { name: "Pause mic while speaking" });
+      await expect.element(pauseMicSwitch).toBeVisible();
+      await pauseMicSwitch.click();
+      await vi.waitFor(() => {
+        expect(settingsChanges).toBe(3);
+      });
+      expect(getClientSettings().voiceCallPauseMicWhileSpeaking).toBe(true);
+
       // Escape while the settings popover is open must dismiss the popover instead of interrupting speech.
       callbacks.playbackState?.({
         status: "speaking",
@@ -625,6 +635,9 @@ describe("Live voice UI", () => {
       expect(popupEsc.defaultPrevented).toBe(false);
       expect(interrupts).toBe(0);
       await screen.getByRole("button", { name: "Voice call audio settings" }).click();
+      await expect
+        .element(screen.getByRole("combobox", { name: "Voice call speech engine" }))
+        .not.toBeInTheDocument();
       await expect.element(screen.getByRole("button", { name: "Stop speaking" })).toBeVisible();
 
       // Clicking Stop speaking interrupts playback without hanging up.
