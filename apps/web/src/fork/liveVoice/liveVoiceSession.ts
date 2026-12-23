@@ -472,20 +472,25 @@ export class LiveVoiceSessionController {
   cancelUtteranceToDraft(): boolean {
     const fsm = this.fsm;
     if (!fsm || !this.target || this.pendingHangUp) return false;
+    const phase = fsm.getSnapshot().phase;
+    if (phase !== "speaking" && phase !== "checking_pause") return false;
     const pcm = fsm.peekBufferedSpeech();
-    if (!pcm) return false;
-    try {
-      this.deps.attachUtteranceToDraft(this.target, encodeSpeechWav(pcm));
-    } catch (error) {
-      this.publish({
-        ...this.snapshot,
-        error: errorText(error, "Could not save draft voice recording."),
-      });
-      return false;
+    if (pcm) {
+      try {
+        this.deps.attachUtteranceToDraft(this.target, encodeSpeechWav(pcm));
+      } catch (error) {
+        this.publish({
+          ...this.snapshot,
+          error: errorText(error, "Could not save draft voice recording."),
+        });
+        return false;
+      }
     }
     const generation = this.sessionGeneration;
     this.abortPauseCheck();
     fsm.cancelToDraft();
+    this.capture?.pause();
+    this.capture?.start();
     this.vadClient?.reset();
     this.syncActiveSnapshot(generation);
     return true;

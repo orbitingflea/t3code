@@ -147,6 +147,16 @@ describe("LiveVoiceSessionController", () => {
     expect(h.controller.getSnapshot().phase).toBe("listening");
     expect(h.controller.cancelUtteranceToDraft()).toBe(false);
 
+    // Esc while speaking before reaching minSpeechMs still cancels active speech and resets capture/VAD so nothing auto-sends.
+    h.emitSpeech(5, 0.9);
+    expect(h.controller.getSnapshot().phase).toBe("speaking");
+    expect(h.controller.getSnapshot().hasBufferedSpeech).toBe(false);
+    expect(h.controller.cancelUtteranceToDraft()).toBe(true);
+    expect(h.drafted).toHaveLength(1);
+    expect(h.sent).toHaveLength(1);
+    expect(h.controller.getSnapshot().phase).toBe("listening");
+    expect(h.controller.cancelUtteranceToDraft()).toBe(false);
+
     await h.controller.hangUp();
     expect(h.controller.getSnapshot().phase).toBe("idle");
   });
