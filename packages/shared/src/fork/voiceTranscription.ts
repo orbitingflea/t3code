@@ -317,6 +317,13 @@ export function hasPendingVoiceTranscripts(
   return Object.values(voiceTranscripts).some((entry) => entry.status === "pending");
 }
 
+export function hasCompletedVoiceTranscripts(
+  voiceTranscripts: VoiceMessageTranscripts | undefined,
+): boolean {
+  if (voiceTranscripts === undefined) return false;
+  return Object.values(voiceTranscripts).some((entry) => entry.status === "completed");
+}
+
 export function normalizeVoiceTranscriptText(text: string): string {
   return text.replace(/\r\n?/g, "\n").trim();
 }
