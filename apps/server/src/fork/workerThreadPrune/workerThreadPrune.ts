@@ -19,6 +19,7 @@ import {
   getPrunedWorkerRecord,
   hasPrunedWorkerLedgerTable,
 } from "./sealedWorkerThreads.ts";
+import { isThreadVerifiedAtSequence, type VerifiedPruneTargets } from "./verifiedPruneTargets.ts";
 
 export const PROJECTION_RECOVERY_PREDICATES = {
   activeRunStatuses: ["preparing", "starting", "running", "waiting"] as const,
@@ -78,6 +79,7 @@ export class WorkerThreadPruneOwnershipError extends Schema.TaggedError<WorkerTh
 
 export interface WorkerThreadPruneOptions {
   readonly idleDays?: number;
+  readonly verifiedTargets?: VerifiedPruneTargets;
 }
 
 export interface WorkerThreadPruneExecutionOptions {
@@ -88,6 +90,7 @@ export interface WorkerThreadPruneExecutionOptions {
 export interface WorkerThreadPrunePlan {
   readonly now: DateTime.Utc;
   readonly idleDays: number;
+  readonly verifiedTargets?: VerifiedPruneTargets;
   readonly workerThreadCount: number;
   /** Idle workers that keep their transcript because recovery, holds, schedules, a child, or a fork reads it. */
   readonly keptThreadCount: number;
@@ -885,7 +888,9 @@ const canPruneWorkerInTransaction = Effect.fnUntraced(function* (
   now: DateTime.Utc,
   idleDays: number,
   scheduledTasksSchema?: { readonly hasTable: boolean; readonly hasPendingOutcomeColumn: boolean },
+  verifiedTargets?: VerifiedPruneTargets,
 ) {
+  if (!(yield* isThreadVerifiedAtSequence(sql, threadId, verifiedTargets))) return false;
   const base = yield* checkBaseWorkerEligibility(sql, threadId, now, idleDays);
   if (!base.eligible) return false;
   if (yield* hasLiveUnsealedDescendant(sql, threadId)) return false;
@@ -912,6 +917,7 @@ export const planWorkerThreadPrune = Effect.fn("WorkerThreadPrune.plan")(functio
 ) {
   const sql = yield* SqlClient.SqlClient;
   const idleDays = normalizeIdleDays(options?.idleDays);
+  const verifiedTargets = options?.verifiedTargets;
   const now = yield* DateTime.now;
 
   return yield* sql
@@ -957,6 +963,9 @@ export const planWorkerThreadPrune = Effect.fn("WorkerThreadPrune.plan")(functio
             sealedOverride: simulatedSealed,
           });
           if (!base.idle) continue;
+          if (!(yield* isThreadVerifiedAtSequence(sql, threadId, verifiedTargets))) {
+            continue;
+          }
           const blocked =
             !base.eligible ||
             hasLiveUnsealedDescendantInMemory(threadId, byId, childrenOf, simulatedSealed) ||
@@ -994,6 +1003,7 @@ export const planWorkerThreadPrune = Effect.fn("WorkerThreadPrune.plan")(functio
         return {
           now,
           idleDays,
+          ...(verifiedTargets === undefined ? {} : { verifiedTargets }),
           workerThreadCount,
           keptThreadCount,
           threadIds,
@@ -1045,6 +1055,7 @@ export const prunePlannedThreads = Effect.fnUntraced(function* <R = never>(
             plan.now,
             plan.idleDays,
             scheduledTasksSchema,
+            plan.verifiedTargets,
           ))
         ) {
           return null;

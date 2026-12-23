@@ -17,6 +17,10 @@ import type * as ThreadCommandExecutor from "../../orchestration-v2/ThreadComman
 import { planThreadDeletion } from "../../orchestration-v2/ThreadDeletion.ts";
 import { ensureSealedWorkerThreadsSchema } from "../workerThreadPrune/sealedWorkerThreads.ts";
 import {
+  isThreadVerifiedAtSequence,
+  type VerifiedPruneTargets,
+} from "../workerThreadPrune/verifiedPruneTargets.ts";
+import {
   buildPostOrderThreadDag,
   isThreadInRecovery,
   LOCK_HANDOFF_PAUSE,
@@ -49,12 +53,14 @@ export type TopLevelContentRows = Readonly<Record<TopLevelContentTable, number>>
 export interface TopLevelThreadPruneOptions {
   readonly idleDays?: number;
   readonly includePinned?: boolean;
+  readonly verifiedTargets?: VerifiedPruneTargets;
 }
 
 export interface TopLevelThreadPrunePlan {
   readonly now: DateTime.Utc;
   readonly idleDays: number;
   readonly includePinned: boolean;
+  readonly verifiedTargets?: VerifiedPruneTargets;
   readonly topLevelThreadCount: number;
   /** Idle top-level threads kept due to active runs, holds, recovery, schedules, PR watches, or active children/forks. */
   readonly keptThreadCount: number;
@@ -516,6 +522,58 @@ const sameThreadIdSet = (
   return left.every((id) => rightSet.has(id));
 };
 
+const readDeletedRunForkAncestors = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  startIds: ReadonlyArray<string>,
+) {
+  const visited = new Set<string>(startIds);
+  const queue = [...startIds];
+  const deletedAncestors: Array<string> = [];
+
+  while (queue.length > 0) {
+    const currentId = queue.shift()!;
+    const rows = yield* sql<{
+      readonly source_id: string | null;
+      readonly source_deleted_at: string | null;
+    }>`
+      SELECT
+        src.thread_id AS source_id,
+        src.deleted_at AS source_deleted_at
+      FROM orchestration_v2_projection_threads AS fork
+      JOIN orchestration_v2_projection_threads AS src
+        ON src.thread_id = json_extract(fork.payload_json, '$.forkedFrom.threadId')
+      WHERE fork.thread_id = ${currentId}
+        AND json_valid(fork.payload_json)
+        AND json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
+      LIMIT 1
+    `;
+    const row = rows[0];
+    if (row === undefined || row.source_id === null || visited.has(row.source_id)) continue;
+    visited.add(row.source_id);
+    if (row.source_deleted_at !== null) {
+      deletedAncestors.push(row.source_id);
+    }
+    queue.push(row.source_id);
+  }
+
+  return deletedAncestors;
+});
+
+const areDeletedRunForkAncestorsVerified = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  startIds: ReadonlyArray<string>,
+  verifiedTargets: VerifiedPruneTargets | undefined,
+) {
+  if (verifiedTargets === undefined) return true;
+  const deletedAncestors = yield* readDeletedRunForkAncestors(sql, startIds);
+  for (const ancestorId of deletedAncestors) {
+    if (!(yield* isThreadVerifiedAtSequence(sql, ancestorId, verifiedTargets))) {
+      return false;
+    }
+  }
+  return true;
+});
+
 /**
  * Atomic in-transaction safety verification for removing a top-level thread and its exact cascaded
  * children. Runs inside BEGIN IMMEDIATE so concurrent runs, forks, schedules, or holds cannot slip
@@ -529,7 +587,9 @@ const canPruneTopLevelThreadInTransaction = Effect.fnUntraced(function* (
   idleDays: number,
   includePinned: boolean,
   holdTables: HoldTablesInfo,
+  verifiedTargets?: VerifiedPruneTargets,
 ) {
+  if (!(yield* isThreadVerifiedAtSequence(sql, threadId, verifiedTargets))) return false;
   const rootCheck = yield* checkSingleThreadEligibility(sql, threadId, now, idleDays, {
     includePinned,
     expectTopLevel: true,
@@ -542,12 +602,23 @@ const canPruneTopLevelThreadInTransaction = Effect.fnUntraced(function* (
   if (!sameThreadIdSet(descendants.cascadedIds, expectedCascadeIds)) return false;
 
   for (const childId of descendants.cascadedIds) {
+    if (!(yield* isThreadVerifiedAtSequence(sql, childId, verifiedTargets))) return false;
     const childCheck = yield* checkSingleThreadEligibility(sql, childId, now, idleDays, {
       includePinned,
       expectTopLevel: false,
       holdTables,
     });
     if (!childCheck.eligible) return false;
+  }
+
+  if (
+    !(yield* areDeletedRunForkAncestorsVerified(
+      sql,
+      [threadId, ...descendants.cascadedIds],
+      verifiedTargets,
+    ))
+  ) {
+    return false;
   }
 
   return true;
@@ -584,6 +655,7 @@ export const planTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.plan")(fun
   const sql = yield* SqlClient.SqlClient;
   const idleDays = normalizeIdleDays(options?.idleDays);
   const includePinned = options?.includePinned ?? false;
+  const verifiedTargets = options?.verifiedTargets;
   const now = yield* DateTime.now;
 
   return yield* sql
@@ -632,6 +704,10 @@ export const planTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.plan")(fun
           });
           if (!base.idle) continue;
 
+          if (!(yield* isThreadVerifiedAtSequence(sql, threadId, verifiedTargets))) {
+            continue;
+          }
+
           if (!base.eligible) {
             keptThreadCount += 1;
             continue;
@@ -649,8 +725,13 @@ export const planTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.plan")(fun
             continue;
           }
 
+          let childUnverified = false;
           let childBlocked = false;
           for (const childId of descendants.cascadedIds) {
+            if (!(yield* isThreadVerifiedAtSequence(sql, childId, verifiedTargets))) {
+              childUnverified = true;
+              break;
+            }
             const childCheck = yield* checkSingleThreadEligibility(sql, childId, now, idleDays, {
               includePinned,
               expectTopLevel: false,
@@ -661,12 +742,18 @@ export const planTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.plan")(fun
               break;
             }
           }
+          if (childUnverified) {
+            continue;
+          }
           if (childBlocked) {
             keptThreadCount += 1;
             continue;
           }
 
           const groupIds = [ThreadId.make(threadId), ...descendants.cascadedIds];
+          if (!(yield* areDeletedRunForkAncestorsVerified(sql, groupIds, verifiedTargets))) {
+            continue;
+          }
           for (const table of TOP_LEVEL_CONTENT_TABLES) {
             const expr = columns.get(table);
             if (expr === undefined) continue;
@@ -690,6 +777,7 @@ export const planTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.plan")(fun
           now,
           idleDays,
           includePinned,
+          ...(verifiedTargets === undefined ? {} : { verifiedTargets }),
           topLevelThreadCount,
           keptThreadCount,
           threadIds,
@@ -1015,6 +1103,7 @@ export const executeTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.execute
             plan.idleDays,
             plan.includePinned,
             holdTables,
+            plan.verifiedTargets,
           ),
           events: deletion.events,
           // Offline mode has no EffectWorker running, so it purges and cleans attachments directly
