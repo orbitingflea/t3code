@@ -15,7 +15,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
-  type ProviderSessionId,
+  ProviderSessionId,
   ThreadId,
   ServerSettingsError,
   type ThreadToolOverrides,
@@ -270,6 +270,25 @@ const layerGatedToolCallSweepProjectionStore = (sweeps: ToolCallSweepGate) =>
                 Effect.andThen(delegate.getThreadRecords(threadId, fields, filter)),
               )
             : delegate.getThreadRecords(threadId, fields, filter),
+      });
+    }),
+  ).pipe(Layer.provide(layerTestStores));
+
+const layerUnreadableThreadProjectionStore = (unreadable: Ref.Ref<boolean>) =>
+  Layer.effect(
+    ProjectionStore.ProjectionStoreV2,
+    Effect.gen(function* () {
+      const delegate = yield* ProjectionStore.ProjectionStoreV2;
+      return ProjectionStore.ProjectionStoreV2.of({
+        ...delegate,
+        getThread: (threadId) =>
+          Ref.get(unreadable).pipe(
+            Effect.flatMap((failing) =>
+              failing
+                ? Effect.fail(new ProjectionStore.ProjectionStoreReadError({ threadId }))
+                : delegate.getThread(threadId),
+            ),
+          ),
       });
     }),
   ).pipe(Layer.provide(layerTestStores));
@@ -749,6 +768,7 @@ function layerTest(input: {
   readonly portDiscoveryLayer?: Layer.Layer<PortScanner.PortDiscovery>;
   readonly commandOutputLayer?: Layer.Layer<CommandOutputHub.CommandOutputHub>;
   readonly toolCallSweepGate?: ToolCallSweepGate;
+  readonly unreadableThread?: Ref.Ref<boolean>;
 }) {
   const layerConfiguredEventSink =
     input.flakyReleaseWrites !== undefined
@@ -889,6 +909,9 @@ function layerTest(input: {
           ...(input.toolCallSweepGate === undefined
             ? []
             : [layerGatedToolCallSweepProjectionStore(input.toolCallSweepGate)]),
+          ...(input.unreadableThread === undefined
+            ? []
+            : [layerUnreadableThreadProjectionStore(input.unreadableThread)]),
         ),
       ),
     ),
@@ -2429,6 +2452,73 @@ it.effect.each([false, true])(
           ...AgentScope.defaultValue(),
           supportsBashLimits: Effect.succeed(supportsLimits),
         }),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 gives top-level MCP access only to threads it read as top-level",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const unreadableThread = yield* Ref.make(false);
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const now = yield* DateTime.now;
+        const topLevel = ThreadId.make("thread-mcp-access-top-level");
+        const linkedDelegate = ThreadId.make("thread-mcp-access-linked-delegate");
+        const unread = ThreadId.make("thread-mcp-access-unread");
+        const delegateCreated = yield* makeThreadCreatedEvent({
+          idAllocator,
+          threadId: linkedDelegate,
+          now,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: topLevel, now }),
+            {
+              ...delegateCreated,
+              payload: {
+                ...delegateCreated.payload,
+                delegatedFrom: {
+                  environmentId: EnvironmentId.make("environment-linked"),
+                  threadId: ThreadId.make("thread-linked-parent"),
+                  title: "Linked parent",
+                },
+              },
+            },
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: unread, now }),
+          ],
+        });
+        const openAs = Effect.fn(function* (threadId: ThreadId) {
+          yield* manager.open({
+            threadId,
+            providerSessionId: ProviderSessionId.make(`session:${threadId}`),
+            modelSelection,
+            runtimePolicy,
+          });
+          const header = (yield* mcpSessions.read(threadId))?.authorizationHeader;
+          const resolved = yield* registry.resolve(header!.replace(/^Bearer\s+/, ""));
+          return { header, subagent: resolved?.thread.subagent };
+        });
+
+        assert.isFalse((yield* openAs(topLevel)).subagent);
+        assert.isTrue((yield* openAs(linkedDelegate)).subagent);
+
+        yield* Ref.set(unreadableThread, true);
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(openAs(unread))));
+        assert.isUndefined(yield* mcpSessions.read(unread));
+
+        yield* Ref.set(unreadableThread, false);
+        assert.isFalse((yield* openAs(unread)).subagent);
+      });
+
+      yield* effect.pipe(
+        Effect.provide(layerTest({ state, idleTimeoutMs: 60_000, unreadableThread })),
       );
     }),
 );
