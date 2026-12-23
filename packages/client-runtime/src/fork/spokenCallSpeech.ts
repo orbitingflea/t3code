@@ -26,6 +26,7 @@ export interface SpokenCallAssistantItem {
   readonly id: string;
   readonly text: string;
   readonly completed: boolean;
+  readonly turnKey?: string | undefined;
 }
 
 export interface SpokenCallSentence {
@@ -83,6 +84,7 @@ interface TrackedItemState {
   emittedCount: number;
   suppressed: boolean;
   finished: boolean;
+  turnKey: string | undefined;
 }
 
 /**
@@ -91,6 +93,7 @@ interface TrackedItemState {
  */
 export class SpokenCallSentenceExtractor {
   private readonly items = new Map<string, TrackedItemState>();
+  private readonly suppressedTurnKeys = new Set<string>();
 
   seedExisting(items: ReadonlyArray<SpokenCallAssistantItem>): void {
     for (const item of items) {
@@ -98,6 +101,7 @@ export class SpokenCallSentenceExtractor {
         emittedCount: Number.MAX_SAFE_INTEGER,
         suppressed: true,
         finished: item.completed,
+        turnKey: item.turnKey,
       });
     }
   }
@@ -105,11 +109,15 @@ export class SpokenCallSentenceExtractor {
   suppressActive(): void {
     for (const state of this.items.values()) {
       state.suppressed = true;
+      if (state.turnKey) {
+        this.suppressedTurnKeys.add(state.turnKey);
+      }
     }
   }
 
   reset(): void {
     this.items.clear();
+    this.suppressedTurnKeys.clear();
   }
 
   pushItems(items: ReadonlyArray<SpokenCallAssistantItem>): ReadonlyArray<SpokenCallSentence> {
@@ -127,16 +135,27 @@ export class SpokenCallSentenceExtractor {
       const item = items[index]!;
       let state = this.items.get(item.id);
       if (!state) {
-        if (index < highestKnownIndex) {
+        if (
+          index < highestKnownIndex ||
+          (item.turnKey !== undefined && this.suppressedTurnKeys.has(item.turnKey))
+        ) {
           this.items.set(item.id, {
             emittedCount: Number.MAX_SAFE_INTEGER,
             suppressed: true,
             finished: item.completed,
+            turnKey: item.turnKey,
           });
           continue;
         }
-        state = { emittedCount: 0, suppressed: false, finished: false };
+        state = {
+          emittedCount: 0,
+          suppressed: false,
+          finished: false,
+          turnKey: item.turnKey,
+        };
         this.items.set(item.id, state);
+      } else if (item.turnKey !== undefined && state.turnKey === undefined) {
+        state.turnKey = item.turnKey;
       }
       if (state.suppressed || state.finished) {
         if (item.completed) state.finished = true;

@@ -138,24 +138,40 @@ describe("spokenCallSpeech", () => {
     ]);
   });
 
-  it("suppresses interrupted active messages while still speaking future turns", () => {
+  it("suppresses interrupted active turns across follow-up messages while still speaking future turns", () => {
     const extractor = new SpokenCallSentenceExtractor();
     expect(
-      extractor.pushItems([{ id: "msg-a", text: "First sentence. Second", completed: false }]),
+      extractor.pushItems([
+        { id: "msg-a", text: "First sentence. Second", completed: false, turnKey: "u1:r1" },
+      ]),
     ).toEqual([{ itemId: "msg-a", text: "First sentence." }]);
 
     extractor.suppressActive();
 
+    // Remaining text in the interrupted message and a post-tool-call message in the same turn stay silent.
     expect(
       extractor.pushItems([
-        { id: "msg-a", text: "First sentence. Second sentence is done.", completed: true },
+        {
+          id: "msg-a",
+          text: "First sentence. Second sentence is done.",
+          completed: true,
+          turnKey: "u1:r1",
+        },
+        { id: "msg-a2", text: "Done.", completed: true, turnKey: "u1:r1" },
       ]),
     ).toEqual([]);
 
+    // Next user turn speaks normally.
     expect(
       extractor.pushItems([
-        { id: "msg-a", text: "First sentence. Second sentence is done.", completed: true },
-        { id: "msg-b", text: "Got it, switching now.", completed: true },
+        {
+          id: "msg-a",
+          text: "First sentence. Second sentence is done.",
+          completed: true,
+          turnKey: "u1:r1",
+        },
+        { id: "msg-a2", text: "Done.", completed: true, turnKey: "u1:r1" },
+        { id: "msg-b", text: "Got it, switching now.", completed: true, turnKey: "u2:r2" },
       ]),
     ).toEqual([{ itemId: "msg-b", text: "Got it, switching now." }]);
   });

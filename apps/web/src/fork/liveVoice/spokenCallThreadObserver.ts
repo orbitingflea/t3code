@@ -21,12 +21,20 @@ function readAssistantItems(
     environmentThreadDetails.visibleTurnItemsAtom({ environmentId, threadId }),
   );
   const items: SpokenCallAssistantItem[] = [];
+  let latestUserMessageId = "";
   for (const row of rows) {
+    if (row.item.type === "user_message") {
+      latestUserMessageId = String(row.item.id);
+      continue;
+    }
     if (row.item.type !== "assistant_message") continue;
+    const runId = row.item.runId ? String(row.item.runId) : "";
+    const turnKey = latestUserMessageId || runId ? `${latestUserMessageId}:${runId}` : undefined;
     items.push({
       id: String(row.item.id),
       text: row.item.text,
       completed: !row.item.streaming && row.item.status !== "running",
+      ...(turnKey !== undefined ? { turnKey } : {}),
     });
   }
   return items;
