@@ -636,7 +636,11 @@ const makeWithPendingWork = Effect.gen(function* () {
             (reapResult.hadLiveProcesses
               ? BashOutput.leftoverProcessesNotice(exitCode, reapResult.reaped)
               : undefined);
-          return BashOutput.finished(exitCode, output.output, notice);
+          const note =
+            notice === undefined && exitCode === 0 && BashOutput.isStandaloneCd(input.command)
+              ? BashOutput.STANDALONE_CD_NOTE
+              : undefined;
+          return BashOutput.finished(exitCode, output.output, notice, note);
         }),
       );
       return yield* foreground.run(input.threadId, runId, execute);
