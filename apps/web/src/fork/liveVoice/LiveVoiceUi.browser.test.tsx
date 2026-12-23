@@ -588,23 +588,31 @@ describe("Live voice UI", () => {
       await screen.getByRole("button", { name: "Start voice call" }).click();
       await expect.element(screen.getByRole("button", { name: "End voice call" })).toBeVisible();
 
-      // Mid-call settings popover switches engine and speed without hanging up.
+      // Mid-call settings popover requires confirmation before enabling a cloud engine and notifies once per change.
       await screen.getByRole("button", { name: "Voice call audio settings" }).click();
       await expect
         .element(screen.getByRole("combobox", { name: "Voice call speech engine" }))
         .toBeVisible();
       await screen.getByRole("combobox", { name: "Voice call speech engine" }).click();
       await screen.getByRole("option", { name: "OpenAI Realtime" }).click();
+      expect(getClientSettings().readAloud.provider).toBe("off");
+      await screen.getByRole("button", { name: "Use OpenAI Realtime" }).click();
+      await vi.waitFor(() => {
+        expect(settingsChanges).toBe(1);
+      });
+      expect(getClientSettings().readAloud.provider).toBe("openai-realtime");
+
       await expect
         .element(screen.getByRole("combobox", { name: "Voice call speech speed" }))
         .toBeVisible();
       await screen.getByRole("combobox", { name: "Voice call speech speed" }).click();
       await screen.getByRole("option", { name: "1.5×" }).click();
-      expect(getClientSettings().readAloud.provider).toBe("openai-realtime");
+      await vi.waitFor(() => {
+        expect(settingsChanges).toBe(2);
+      });
       expect(getClientSettings().readAloud.speed).toBe(1.5);
-      expect(settingsChanges).toBeGreaterThanOrEqual(2);
-      await screen.getByRole("button", { name: "Voice call audio settings" }).click();
 
+      // Escape while the settings popover is open must dismiss the popover instead of interrupting speech.
       callbacks.playbackState?.({
         status: "speaking",
         usesSystemVoice: false,
@@ -612,6 +620,11 @@ describe("Live voice UI", () => {
         error: null,
       });
       await expect.element(screen.getByText("Assistant speaking")).toBeVisible();
+      const popupEsc = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+      window.dispatchEvent(popupEsc);
+      expect(popupEsc.defaultPrevented).toBe(false);
+      expect(interrupts).toBe(0);
+      await screen.getByRole("button", { name: "Voice call audio settings" }).click();
       await expect.element(screen.getByRole("button", { name: "Stop speaking" })).toBeVisible();
 
       // Clicking Stop speaking interrupts playback without hanging up.

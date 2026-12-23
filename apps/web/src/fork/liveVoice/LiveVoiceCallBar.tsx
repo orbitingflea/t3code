@@ -13,6 +13,7 @@ import {
 import { useEffect, useSyncExternalStore } from "react";
 
 import { ComposerBanner } from "../../components/chat/ComposerBanner";
+import { ESCAPE_LAYER_SELECTOR } from "../../components/chat/composerFocusRedirect";
 import {
   VOICE_LEVEL_PILL_METER,
   VOICE_LEVEL_PILL_SURFACE,
@@ -76,7 +77,8 @@ function useLiveVoiceEscapeListener(
         event.keyCode === 229 ||
         event.metaKey ||
         event.ctrlKey ||
-        event.altKey
+        event.altKey ||
+        targetWindow.document.querySelector(ESCAPE_LAYER_SELECTOR) !== null
       ) {
         return;
       }

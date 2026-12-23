@@ -1,6 +1,7 @@
 import { resolveSpokenCallSpeechSettings } from "@t3tools/client-runtime/fork/spoken-call-speech";
 import { getSpeechSynthesisModels } from "@t3tools/client-runtime/voice-input";
 import {
+  CloudSpeechSynthesisProvider,
   EMPTY_SPEECH_SYNTHESIS_CATALOG,
   READ_ALOUD_LABELS,
   READ_ALOUD_SPEEDS,
@@ -9,6 +10,7 @@ import {
   type SpeechSynthesisCatalog,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { SlidersHorizontalIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -46,6 +48,8 @@ const SPOKEN_CALL_PROVIDERS: ReadonlyArray<ActiveSpeechProvider> = [
 
 const DEFAULT_VOICE_VALUE = "__default__";
 
+const isCloudProvider = Schema.is(CloudSpeechSynthesisProvider);
+
 export function SpokenCallSettingsPopover(props: {
   readonly environmentId: EnvironmentId;
   readonly controller: LiveVoiceSessionController;
@@ -53,6 +57,8 @@ export function SpokenCallSettingsPopover(props: {
   readonly side: "top" | "bottom";
 }) {
   const [open, setOpen] = useState(false);
+  const [pendingCloudProvider, setPendingCloudProvider] =
+    useState<CloudSpeechSynthesisProvider | null>(null);
   const readAloud = useClientSettings((value) => value.readAloud);
   const effective = resolveSpokenCallSpeechSettings({
     settings: readAloud,
@@ -63,7 +69,7 @@ export function SpokenCallSettingsPopover(props: {
     effective.provider === "off" ? "system" : effective.provider;
   const targetEnvironmentId =
     activeProvider === "system" ? null : (effective.environmentId ?? props.environmentId);
-  const preparedOption = usePreparedConnection(targetEnvironmentId);
+  const preparedOption = usePreparedConnection(targetEnvironmentId ?? props.environmentId);
   const prepared = Option.getOrNull(preparedOption);
 
   const [catalogState, setCatalogState] = useState<{
@@ -112,8 +118,11 @@ export function SpokenCallSettingsPopover(props: {
 
   const catalog =
     catalogState.key === catalogKey ? catalogState.catalog : EMPTY_SPEECH_SYNTHESIS_CATALOG;
+  const selectableModels = catalog.models.filter(
+    (model) => !model.install || model.install.state === "installed",
+  );
   const activeModel = effective.model || catalog.defaultModel;
-  const modelEntry = catalog.models.find((entry) => entry.id === activeModel);
+  const modelEntry = selectableModels.find((entry) => entry.id === activeModel);
   const voices =
     activeProvider === "system"
       ? systemVoices.map((voice) => ({ id: voice.voiceURI, name: voice.name }))
@@ -122,27 +131,15 @@ export function SpokenCallSettingsPopover(props: {
           name: modelEntry?.voiceNames?.[voice] ?? voice,
         }));
 
-  const applyReadAloud = (patch: Partial<ReadAloudSettings>) => {
-    const next: ReadAloudSettings = {
-      ...effective,
-      ...patch,
-    };
-    void updateClientSettings({ readAloud: next }).finally(() => {
-      props.controller.notifySpeechSettingsChanged();
-    });
-    props.controller.notifySpeechSettingsChanged();
-  };
-
-  const applySpeed = (speed: number) => {
+  const updateReadAloud = (patch: Partial<ReadAloudSettings>) => {
     void updateClientSettings({
       readAloud: {
         ...readAloud,
-        speed,
+        ...patch,
       },
     }).finally(() => {
       props.controller.notifySpeechSettingsChanged();
     });
-    props.controller.notifySpeechSettingsChanged();
   };
 
   const selectedVoiceValue = effective.voice.length > 0 ? effective.voice : DEFAULT_VOICE_VALUE;
@@ -150,9 +147,16 @@ export function SpokenCallSettingsPopover(props: {
     effective.voice.length > 0
       ? (voices.find((entry) => entry.id === effective.voice)?.name ?? effective.voice)
       : "Default";
+  const environmentLabel = prepared?.label ?? "this environment";
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(nextOpen) => {
+        setOpen(nextOpen);
+        if (!nextOpen) setPendingCloudProvider(null);
+      }}
+    >
       <SharedTooltipTrigger
         render={
           <PopoverTrigger
@@ -176,11 +180,16 @@ export function SpokenCallSettingsPopover(props: {
           <div className="flex flex-col gap-1">
             <span className="text-xs font-medium text-muted-foreground">Speech engine</span>
             <Select
-              value={activeProvider}
+              value={pendingCloudProvider ?? activeProvider}
               onValueChange={(value) => {
                 if (!value) return;
                 const provider = value as ActiveSpeechProvider;
-                applyReadAloud({
+                if (isCloudProvider(provider) && provider !== readAloud.provider) {
+                  setPendingCloudProvider(provider);
+                  return;
+                }
+                setPendingCloudProvider(null);
+                updateReadAloud({
                   provider,
                   environmentId:
                     provider === "system" ? null : (effective.environmentId ?? props.environmentId),
@@ -190,7 +199,9 @@ export function SpokenCallSettingsPopover(props: {
               }}
             >
               <SelectTrigger size="sm" aria-label="Voice call speech engine">
-                <SelectValue>{READ_ALOUD_LABELS[activeProvider]}</SelectValue>
+                <SelectValue>
+                  {READ_ALOUD_LABELS[pendingCloudProvider ?? activeProvider]}
+                </SelectValue>
               </SelectTrigger>
               <SelectPopup>
                 {SPOKEN_CALL_PROVIDERS.map((provider) => (
@@ -202,23 +213,58 @@ export function SpokenCallSettingsPopover(props: {
             </Select>
           </div>
 
+          {pendingCloudProvider ? (
+            <div className="flex flex-col gap-2 rounded-md border border-border bg-muted/40 p-2">
+              <p className="text-xs text-muted-foreground">
+                Send replies to {READ_ALOUD_LABELS[pendingCloudProvider]} via {environmentLabel}?
+              </p>
+              <div className="flex items-center justify-end gap-1.5">
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => setPendingCloudProvider(null)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="default"
+                  onClick={() => {
+                    const provider = pendingCloudProvider;
+                    setPendingCloudProvider(null);
+                    updateReadAloud({
+                      provider,
+                      environmentId: effective.environmentId ?? props.environmentId,
+                      model: "",
+                      voice: "",
+                    });
+                  }}
+                >
+                  Use {READ_ALOUD_LABELS[pendingCloudProvider]}
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
           {activeProvider !== "system" &&
           catalog.supportsModelSelection &&
-          catalog.models.length > 0 ? (
+          selectableModels.length > 0 ? (
             <div className="flex flex-col gap-1">
               <span className="text-xs font-medium text-muted-foreground">Model</span>
               <Select
                 value={activeModel}
                 onValueChange={(value) => {
                   if (!value || value === activeModel) return;
-                  applyReadAloud({ model: value, voice: "" });
+                  updateReadAloud({ model: value, voice: "" });
                 }}
               >
                 <SelectTrigger size="sm" aria-label="Voice call speech model">
                   <SelectValue>{modelEntry?.name ?? activeModel}</SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
-                  {catalog.models.map((model) => (
+                  {selectableModels.map((model) => (
                     <SelectItem key={model.id} value={model.id}>
                       {model.name}
                     </SelectItem>
@@ -235,7 +281,7 @@ export function SpokenCallSettingsPopover(props: {
                 value={selectedVoiceValue}
                 onValueChange={(value) => {
                   if (!value) return;
-                  applyReadAloud({ voice: value === DEFAULT_VOICE_VALUE ? "" : value });
+                  updateReadAloud({ voice: value === DEFAULT_VOICE_VALUE ? "" : value });
                 }}
               >
                 <SelectTrigger size="sm" aria-label="Voice call voice">
@@ -259,7 +305,7 @@ export function SpokenCallSettingsPopover(props: {
               value={String(effective.speed)}
               onValueChange={(value) => {
                 if (!value) return;
-                applySpeed(Number(value));
+                updateReadAloud({ speed: Number(value) });
               }}
             >
               <SelectTrigger size="sm" aria-label="Voice call speech speed">

@@ -236,7 +236,7 @@ export function resolveSpokenCallSpeechSettings(input: {
     provider: "system",
     environmentId: null,
     model: "",
-    voice: "",
+    voice: settings.environmentId === null ? settings.voice : "",
     speed,
   };
 }
