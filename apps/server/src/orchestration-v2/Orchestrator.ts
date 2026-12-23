@@ -1272,6 +1272,16 @@ function legacyPullRequestLink(
 const DELEGATED_RESULT_INLINE_BYTES = 16_000;
 const QUEUED_TURN_STEER_WINDOW_MS = 5 * 60_000;
 
+/** The run whose work a wake reports. */
+function wokenRunId(
+  command: Pick<
+    Extract<OrchestrationV2ServerCommand, { type: "message.dispatch" }>,
+    "delegatedCompletion" | "notification"
+  >,
+) {
+  return command.delegatedCompletion?.parentRunId ?? command.notification?.sourceRunId;
+}
+
 function delegatedCompletionWakeDetail(
   taskIds: ReadonlyArray<string>,
   tasks: ReadonlyArray<OrchestrationV2Subagent>,
@@ -8803,7 +8813,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.restartContinuationOfRunId,
       command.usageLimitContinuationOfRunId,
       command.steerFollowUpOfRunId,
-      command.delegatedCompletion?.parentRunId,
+      wokenRunId(command),
       ...(command.dispatchMode.type === "steer_active" ||
       command.dispatchMode.type === "restart_active"
         ? [command.dispatchMode.targetRunId]
@@ -9538,10 +9548,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const activeMessage = projection.messages.find(
         (message) => message.id === active?.userMessageId,
       );
+      const wokenTaskId = projection.runs.find(
+        (run) => run.id === wokenRunId(command),
+      )?.delegatedTaskId;
       if (
         active !== undefined &&
         activeTurn !== undefined &&
         providerThread?.providerSessionId != null &&
+        // A result one follow-up task waits for never joins another's turn; it goes on in its own.
+        (wokenTaskId === undefined || wokenTaskId === active.delegatedTaskId) &&
         (!goalNotice || providerThread.goal?.status === "active") &&
         (!requeuedNotice ||
           unattendedSteerAllowed(
@@ -12224,11 +12239,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A wake continues the open follow-up whose run started the work it reports, as it continues
     // the original task. One that names no run belongs to the run of the held work, else the latest.
     let continuedFollowupId: NodeId | undefined;
-    const wakeSourceRunId =
-      command.delegatedCompletion?.parentRunId ?? command.notification?.sourceRunId;
-    if (wakeSourceRunId !== undefined) {
+    const sourceRunId = wokenRunId(command);
+    if (sourceRunId !== undefined) {
       const { runs } = yield* projectionStore
-        .getThreadRecords(command.threadId, ["runs"], { runIds: [wakeSourceRunId] })
+        .getThreadRecords(command.threadId, ["runs"], { runIds: [sourceRunId] })
         .pipe(mapDispatchError(command));
       continuedFollowupId = runs[0]?.delegatedTaskId;
     } else if (command.notification !== undefined) {

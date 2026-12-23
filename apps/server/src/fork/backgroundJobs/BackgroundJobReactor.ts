@@ -160,12 +160,15 @@ const make = Effect.gen(function* () {
       .pipe(Effect.result);
 
     if (Result.isFailure(dispatched)) {
-      if (dispatched.failure._tag === "ThreadManagementProviderInstanceDisabledError") {
-        yield* Effect.logInfo("background-jobs.wake-instance-disabled", {
+      // The orchestrator keeps a rejection, so sending this wake again can never deliver it.
+      if (
+        dispatched.failure._tag === "ThreadManagementProviderInstanceDisabledError" ||
+        dispatched.failure._tag === "OrchestratorCommandPreviouslyRejectedError"
+      ) {
+        yield* Effect.logWarning("background-jobs.wake-undeliverable", {
           jobId: record.id,
           threadId: record.threadId,
-          projectId: dispatched.failure.projectId,
-          instanceId: dispatched.failure.instanceId,
+          error: dispatched.failure,
         });
         yield* settle({ record, exitCode, deliveredAt: nowIso });
         return;

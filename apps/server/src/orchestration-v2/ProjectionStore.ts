@@ -10263,7 +10263,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     ) =>
       Effect.suspend(() => {
         // Read first: a job leaves this list only once the run it woke is in the projection.
-        const backgroundJobs = backgroundJobPendingWork.forThread(threadId);
+        const backgroundJobs = fields.some((field) => field === "backgroundJobs")
+          ? backgroundJobPendingWork.forThread(threadId)
+          : [];
         return sql
           .withTransaction(readCanonicalProjection(threadId, undefined, fields, filter))
           .pipe(
