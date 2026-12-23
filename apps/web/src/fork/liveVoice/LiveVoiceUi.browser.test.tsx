@@ -635,6 +635,9 @@ describe("Live voice UI", () => {
       expect(popupEsc.defaultPrevented).toBe(false);
       expect(interrupts).toBe(0);
       await screen.getByRole("button", { name: "Voice call audio settings" }).click();
+      await expect
+        .element(screen.getByRole("combobox", { name: "Voice call speech engine" }))
+        .not.toBeInTheDocument();
       await expect.element(screen.getByRole("button", { name: "Stop speaking" })).toBeVisible();
 
       // Clicking Stop speaking interrupts playback without hanging up.
