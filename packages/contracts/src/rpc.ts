@@ -106,7 +106,10 @@ import { WsAnytaskGetBoardRpc, WsAnytaskReadTaskRpc } from "./fork/anytaskDashbo
 import { WS_TREE_CHAT_RPCS } from "./fork/treeChat.ts";
 import { WS_VOICE_TRANSCRIPTION_RPCS } from "./fork/voiceTranscription.ts";
 import { WsHostMonitorGetSnapshotRpc } from "./fork/hostMonitor.ts";
-import { WsQuotaForecastGetHistoryRpc } from "./fork/quotaForecast.ts";
+import {
+  WsQuotaForecastGetBudgetsRpc,
+  WsQuotaForecastGetHistoryRpc,
+} from "./fork/quotaForecast.ts";
 import {
   AuthAccessStreamError,
   AuthAccessStreamEvent,
@@ -3042,6 +3045,7 @@ export const WsRpcGroup = RpcGroup.make(
   ...WS_VOICE_TRANSCRIPTION_RPCS,
   WsHostMonitorGetSnapshotRpc,
   WsQuotaForecastGetHistoryRpc,
+  WsQuotaForecastGetBudgetsRpc,
   WsSubscribeServerConfigRpc,
   WsSubscribeServerLifecycleRpc,
   WsSubscribeAuthAccessRpc,

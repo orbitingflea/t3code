@@ -7,6 +7,7 @@ import { UsageLimitSourceId } from "../usageLimitSourceId.ts";
 
 export const QUOTA_FORECAST_WS_METHODS = {
   getHistory: "fork.quotaForecast.getHistory",
+  getBudgets: "fork.quotaForecast.getBudgets",
 } as const;
 
 export const QuotaForecastProvider = Schema.Literals(["claude", "codex", "agy"]);
@@ -68,5 +69,54 @@ export type GetQuotaForecastHistoryResult = typeof GetQuotaForecastHistoryResult
 export const WsQuotaForecastGetHistoryRpc = Rpc.make(QUOTA_FORECAST_WS_METHODS.getHistory, {
   payload: GetQuotaForecastHistoryInput,
   success: GetQuotaForecastHistoryResult,
+  error: EnvironmentAuthorizationError,
+});
+
+export const QuotaForecastBudgetAccount = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  label: TrimmedNonEmptyString,
+  active: Schema.Boolean,
+  spent: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
+  cap: Schema.Number.check(Schema.isGreaterThan(0)),
+  credit: Schema.optional(Schema.Number.check(Schema.isGreaterThan(0))),
+  rotateAt: Schema.optional(Schema.Number.check(Schema.isGreaterThan(0))),
+});
+export type QuotaForecastBudgetAccount = typeof QuotaForecastBudgetAccount.Type;
+
+export const QuotaForecastBudgetPoint = Schema.Struct({
+  ts: Schema.Number,
+  spent: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+export type QuotaForecastBudgetPoint = typeof QuotaForecastBudgetPoint.Type;
+
+export const QuotaForecastBudgetSnapshot = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  label: TrimmedNonEmptyString,
+  currency: TrimmedNonEmptyString,
+  periodLabel: Schema.optional(TrimmedNonEmptyString),
+  periodStartAt: IsoDateTime,
+  periodEndAt: IsoDateTime,
+  checkedAt: IsoDateTime,
+  billingEnabled: Schema.optional(Schema.Boolean),
+  accounts: Schema.Array(QuotaForecastBudgetAccount),
+  points: Schema.Array(QuotaForecastBudgetPoint),
+  error: Schema.optional(TrimmedNonEmptyString),
+});
+export type QuotaForecastBudgetSnapshot = typeof QuotaForecastBudgetSnapshot.Type;
+
+const GetQuotaForecastBudgetsInput = Schema.Struct({
+  force: Schema.optional(Schema.Boolean),
+});
+export type GetQuotaForecastBudgetsInput = typeof GetQuotaForecastBudgetsInput.Type;
+
+export const GetQuotaForecastBudgetsResult = Schema.Struct({
+  now: Schema.Number,
+  budgets: Schema.Array(QuotaForecastBudgetSnapshot),
+});
+export type GetQuotaForecastBudgetsResult = typeof GetQuotaForecastBudgetsResult.Type;
+
+export const WsQuotaForecastGetBudgetsRpc = Rpc.make(QUOTA_FORECAST_WS_METHODS.getBudgets, {
+  payload: GetQuotaForecastBudgetsInput,
+  success: GetQuotaForecastBudgetsResult,
   error: EnvironmentAuthorizationError,
 });

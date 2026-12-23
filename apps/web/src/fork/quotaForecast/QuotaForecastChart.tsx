@@ -91,6 +91,8 @@ function computeXTicks(
     48 * 3_600_000,
     4 * 24 * 3_600_000,
     7 * 24 * 3_600_000,
+    10 * 24 * 3_600_000,
+    14 * 24 * 3_600_000,
   ];
   let step = candidates[candidates.length - 1]!;
   for (const candidate of candidates) {
@@ -191,10 +193,12 @@ export function QuotaForecastChart({
   series,
   color,
   providerLabel,
+  formatHoverValue,
 }: {
   readonly series: ForecastSeriesResult;
   readonly color: string;
   readonly providerLabel: string;
+  readonly formatHoverValue?: (remainingPct: number) => string;
 }) {
   const gradientPrefix = useId().replace(/:/g, "");
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
@@ -432,7 +436,9 @@ export function QuotaForecastChart({
               <span>{hover.phase === "history" ? "History" : "Forecast"}</span>
             </div>
             <div className="mt-0.5 text-sm font-semibold text-foreground tabular-nums">
-              {Math.round(hover.remainingPct)}% left
+              {formatHoverValue
+                ? formatHoverValue(hover.remainingPct)
+                : `${Math.round(hover.remainingPct)}% left`}
             </div>
             {hover.resetEvents.length > 0 ? (
               <div className="mt-1 space-y-0.5 border-t border-border/60 pt-1 text-muted-foreground">

@@ -283,6 +283,7 @@ export const RPC_REQUIRED_SCOPES = {
   [VOICE_TRANSCRIPTION_WS_METHODS.retryChatMessage]: AuthOrchestrationOperateScope,
   [HOST_MONITOR_WS_METHODS.getSnapshot]: AuthEnvironmentMaintainScope,
   [QUOTA_FORECAST_WS_METHODS.getHistory]: AuthOrchestrationReadScope,
+  [QUOTA_FORECAST_WS_METHODS.getBudgets]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeServerConfig]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeServerLifecycle]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeAuthAccess]: AuthAccessReadScope,
