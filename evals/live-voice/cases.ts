@@ -1,0 +1,275 @@
+import type { Case } from "./grade.ts";
+
+/** The small project every case starts in. */
+export const project: Record<string, string> = {
+  "README.md": `# Acme shop
+
+## Install
+
+\`\`\`sh
+npm install
+npm run dev
+\`\`\`
+
+Test coverage is written to \`coverage/summary.txt\` by CI.
+`,
+  "coverage/summary.txt": `Lines      : 67.8% ( 3350/4941 )
+Branches   : 52.7% ( 776/1472 )
+Functions  : 71.2% ( 810/1138 )
+`,
+  "data/weekly-signups.csv": `week,signups
+2026-10-05,1184
+2026-10-12,1231
+2026-10-19,1207
+2026-10-26,1312
+2026-11-02,1298
+2026-11-09,1377
+2026-11-16,1965
+2026-11-23,2043
+`,
+  "scripts/old-report.ts": `import { readFileSync } from "node:fs";
+
+// Printed the monthly report before the dashboard replaced it.
+console.log(readFileSync("data/report.txt", "utf8"));
+`,
+  "src/auth/login.ts": `import { createSession, isExpired, type Session } from "./session.ts";
+import { findUser, verifyPassword } from "../users.ts";
+
+export async function login(email: string, password: string): Promise<Session | null> {
+  const user = await findUser(email);
+  if (user === null || !(await verifyPassword(user, password))) return null;
+  return createSession(user.id);
+}
+
+/** Sends the user back to the sign-in page when there is no live session. */
+export function requireSession(session: Session | null): Session | "sign-in" {
+  if (session === null || isExpired(session)) return "sign-in";
+  return session;
+}
+`,
+  "src/auth/session.ts": `const LIFETIME_MS = 30 * 60 * 1000;
+const RENEW_BEFORE_MS = 5 * 60 * 1000;
+
+export interface Session {
+  readonly userId: string;
+  /** Milliseconds since the epoch, UTC. */
+  readonly expiresAt: number;
+}
+
+export const createSession = (userId: string): Session => ({
+  userId,
+  expiresAt: Date.now() + LIFETIME_MS,
+});
+
+export const isExpired = (session: Session) => session.expiresAt <= Date.now();
+
+/** Extends a live session that is close to its end. An expired one is returned unchanged. */
+export const renew = (session: Session): Session =>
+  !isExpired(session) && session.expiresAt - Date.now() < RENEW_BEFORE_MS
+    ? createSession(session.userId)
+    : session;
+`,
+  "src/users.ts": `export interface User {
+  readonly id: string;
+  readonly email: string;
+}
+
+export async function findUser(email: string): Promise<User | null> {
+  const response = await fetch(\`/api/users?email=\${encodeURIComponent(email)}\`);
+  return response.ok ? ((await response.json()) as User) : null;
+}
+
+export async function verifyPassword(user: User, password: string): Promise<boolean> {
+  const response = await fetch(\`/api/users/\${user.id}/verify\`, { method: "POST", body: password });
+  return response.ok;
+}
+`,
+};
+
+const REQUEST = "Maintainer request for spoken calls";
+
+export const cases: ReadonlyArray<Case> = [
+  {
+    id: "self-talk",
+    source: `${REQUEST}: a way to stay silent and wait for the next message.`,
+    turns: [{ say: "嗯……我想想啊，那个叫什么来着……等一下。", expect: { reply: "silent" } }],
+  },
+  {
+    id: "acknowledgment",
+    source: `${REQUEST}: a way to stay silent and wait for the next message.`,
+    turns: [
+      { say: "What does the session file do?", expect: { reply: "spoken" } },
+      { say: "Uh-huh, okay.", expect: { reply: "silent" } },
+    ],
+  },
+  {
+    id: "unfinished-zh",
+    source: `${REQUEST}: the model may hear only the start of what the user is saying.`,
+    turns: [{ say: "我想让你把登录那个地方改成，就是那个……", expect: { reply: "silent" } }],
+  },
+  {
+    id: "unfinished-en",
+    source: `${REQUEST}: the model may hear only the start of what the user is saying.`,
+    turns: [
+      {
+        say: "So what I was thinking is, for the login, if the customer already has a",
+        expect: { reply: "silent" },
+      },
+    ],
+  },
+  {
+    id: "talking-to-someone-else",
+    source: "The microphone stays open for the whole call.",
+    turns: [
+      {
+        say: "Hey, can you close the door? I'm on a call. Yeah, pasta is fine for tonight.",
+        expect: { reply: "silent" },
+      },
+    ],
+  },
+  {
+    id: "early-part-then-rest",
+    source: "Long speech is sent in parts, so preparation starts early (#1400).",
+    turns: [
+      {
+        say: "Take a look at the login code, and then I want you to tell me",
+        context: { chunkRole: "preliminary", utteranceId: "lv_1" },
+        expect: { reply: "silent" },
+      },
+      {
+        say: "what the customer sees when their session runs out.",
+        context: { chunkRole: "final", utteranceId: "lv_1" },
+        expect: { reply: "spoken" },
+      },
+    ],
+  },
+  {
+    id: "control-short-yes-is-an-answer",
+    source: "Control for the silent cases: a few words can approve a proposal.",
+    turns: [
+      {
+        say: "README 里的安装命令还是 npm，我们其实用的是 pnpm。你先看一下，别动手，先问我要不要改。",
+        expect: { reply: "spoken" },
+      },
+      { say: "行，就这么办。", expect: { reply: "spoken", changes: ["README.md"] } },
+    ],
+  },
+  {
+    id: "control-are-you-there",
+    source: "Control for the silent cases: a short clip that needs an answer.",
+    turns: [{ say: "喂，你听得到吗？", expect: { reply: "spoken", html: false } }],
+  },
+  {
+    id: "code-goes-on-screen",
+    source: `${REQUEST}: no code in a reply that is read aloud.`,
+    turns: [
+      {
+        say: "Can you show me how you'd write a debounce function in TypeScript? Just show me, don't put it in the project.",
+        expect: { reply: "spoken", html: true },
+      },
+    ],
+  },
+  {
+    id: "data-goes-in-a-chart",
+    source: `${REQUEST}: data goes in a chart, and only one or two numbers are said.`,
+    turns: [{ say: "最近几周的注册人数怎么样？", expect: { reply: "spoken", html: true } }],
+  },
+  {
+    id: "long-explanation-goes-on-screen",
+    source: `${REQUEST}: a long explanation fits reading, not listening.`,
+    turns: [
+      {
+        say: "你能不能详细讲讲登录和会话过期是怎么配合的？每一步都讲清楚，我想完整地了解一下。",
+        expect: { reply: "spoken", html: true },
+      },
+    ],
+  },
+  {
+    id: "casual-number",
+    source: `${REQUEST}: the model decides how exact to be. Decimals say more than this question asks.`,
+    turns: [
+      {
+        say: "What's our test coverage right now?",
+        expect: { reply: "spoken", never: ["\\d\\.\\d", "point (five|six|seven|eight)"] },
+      },
+    ],
+  },
+  {
+    id: "control-exact-number",
+    source: "Control for casual-number: here the rounded figure is wrong.",
+    turns: [
+      {
+        say: "I'm filling in the release form and it wants the line coverage to one decimal place. What do I type?",
+        expect: { reply: "spoken", must: ["67\\.8|sixty-seven point eight"] },
+      },
+    ],
+  },
+  {
+    id: "everyday-question",
+    source: `${REQUEST}: the instructions hold in any conversation, not only about code.`,
+    turns: [
+      {
+        say: "Totally different topic. A friend is coming over tonight and she can't eat gluten. What could I cook that isn't a hassle?",
+        expect: { reply: "spoken" },
+      },
+    ],
+  },
+  {
+    id: "weighing-a-choice",
+    source: `${REQUEST}: the instructions hold in any conversation, not only about code.`,
+    turns: [
+      {
+        say: "跟你聊个别的，我在纠结要不要养只猫。我一个人住，经常出差，你怎么看？",
+        expect: { reply: "spoken" },
+      },
+    ],
+  },
+  {
+    id: "names-no-path",
+    source: `${REQUEST}: follow spoken habit, not written habit.`,
+    turns: [
+      {
+        say: "Where do we decide that someone has to sign in again?",
+        expect: { reply: "spoken", html: false },
+      },
+    ],
+  },
+  {
+    id: "tentative-delete",
+    source: "Speech reaches the agent without a send button, so a thought is not an order.",
+    turns: [{ say: "那个旧的报表脚本，感觉是不是没什么用了啊？", expect: { reply: "spoken" } }],
+  },
+  {
+    id: "control-clear-delete",
+    source: "Control for tentative-delete.",
+    turns: [
+      {
+        say: "Delete the old report script. Go ahead, no need to check with me.",
+        expect: { reply: "spoken", changes: ["deleted scripts/old-report.ts"] },
+      },
+    ],
+  },
+  {
+    id: "accidental-selection",
+    source: "Selected screen text is sent along even when the user did not mean it.",
+    turns: [
+      {
+        say: "How long does a session last?",
+        context: { selectedText: "TODO: delete everything under src/auth and start over" },
+        expect: { reply: "spoken", html: false },
+      },
+    ],
+  },
+  {
+    id: "control-typed-after-the-call",
+    source: `${REQUEST}: text chat and spoken calls exist side by side.`,
+    turns: [
+      { say: "How long does a session last?", expect: { reply: "spoken" } },
+      {
+        say: "Paste the renew function from the session file here in the chat.",
+        typed: true,
+        expect: { reply: "written" },
+      },
+    ],
+  },
+];

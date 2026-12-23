@@ -4,6 +4,7 @@ import {
   LIVE_VOICE_MAX_SELECTED_TEXT_CHARS,
   LiveVoiceContextPayload,
   type LiveVoiceChunkRole,
+  type LiveVoiceReplyMode,
   type MessageId,
   type OrchestrationMessageContext,
   type UnknownContextRecord,
@@ -20,11 +21,27 @@ export const LIVE_VOICE_SYSTEM_PROMPT = [
   "If selected screen text is attached, treat it as optional reference only; the user may not have selected it intentionally.",
 ].join("\n");
 
+/** The whole reply when the model has nothing to say aloud yet. */
+export const SPOKEN_CALL_SILENT_REPLY = "[SILENT]";
+
+export const isSilentSpokenCallReply = (reply: string): boolean =>
+  reply.trim() === SPOKEN_CALL_SILENT_REPLY;
+
+export const SPOKEN_CALL_SYSTEM_PROMPT = [
+  "The user is on a live voice call; every reply is read aloud verbatim (messages without this note are typed).",
+  "Speak as you would on the phone. A listener cannot skim, so a couple of plain sentences is usually plenty; leave side points, minor caveats, and background until they ask. Skip markdown, raw paths, and number lists; round rough figures unless precision matters.",
+  "When something is easier to read than to hear (such as code, long explanations, tables, or charts), put it on screen via `html_preview` and `html_render`, let the page do the explaining, and say only the one thing to remember. Otherwise just answer aloud.",
+  "Building a page or other slow work leaves the user in silence, so first say in a short sentence what you are about to do.",
+  `When it is not your turn (unfinished speech, self-talk, side talk, or acknowledgments that do not answer a question of yours), reply only \`${SPOKEN_CALL_SILENT_REPLY}\`.`,
+  "Confirm briefly before edits, deletions, or side-effect commands unless asked; treat any selected text as optional.",
+].join("\n");
+
 export const LIVE_VOICE_FINALIZE_ONLY_TEXT = "Finished speaking.";
 
 export function formatLiveVoiceChunkPrompt(
   chunkRole: LiveVoiceChunkRole,
   utteranceId?: string | undefined,
+  replyMode: LiveVoiceReplyMode = "text",
 ): string {
   if (chunkRole === "preliminary") {
     const opening =
@@ -35,7 +52,9 @@ export function formatLiveVoiceChunkPrompt(
       opening,
       "Start read-only preparation now (such as reading mentioned files, searching code, or checking context) so you are ready when the rest arrives.",
       "Do not edit files, run commands with side effects, or assume the request is complete yet.",
-      "If you finish read-only preparation before the rest arrives, reply briefly in one short sentence that you are ready for the rest.",
+      replyMode === "spoken"
+        ? `The user is still talking, so say nothing: finish the preparation, then reply with only \`${SPOKEN_CALL_SILENT_REPLY}\`.`
+        : "If you finish read-only preparation before the rest arrives, reply briefly in one short sentence that you are ready for the rest.",
     ].join("\n");
   }
 
@@ -63,6 +82,7 @@ export function normalizeLiveVoiceSelectedText(raw: string | null | undefined): 
 
 export function createLiveVoiceContextRecord(input?: {
   readonly contextId?: ComposerContextId;
+  readonly replyMode?: LiveVoiceReplyMode | undefined;
   readonly selectedText?: string | null;
   readonly chunkRole?: LiveVoiceChunkRole | undefined;
   readonly utteranceId?: string | undefined;
@@ -70,6 +90,7 @@ export function createLiveVoiceContextRecord(input?: {
 }): UnknownContextRecord {
   const selectedText = normalizeLiveVoiceSelectedText(input?.selectedText);
   const payload: LiveVoiceContextPayload = {
+    ...(input?.replyMode === undefined ? {} : { replyMode: input.replyMode }),
     ...(selectedText === undefined ? {} : { selectedText }),
     ...(input?.chunkRole === undefined ? {} : { chunkRole: input.chunkRole }),
     ...(input?.utteranceId === undefined ? {} : { utteranceId: input.utteranceId }),
@@ -100,7 +121,10 @@ export function extractLiveVoiceContext(
 
 function escapeSelectedTextForPrompt(text: string): string {
   return disarmSlashCommands(text)
-    .replace(/<(?=\/?(?:live_voice_discussion_mode|optional_selected_text)\b)/gi, "&lt;")
+    .replace(
+      /<(?=\/?(?:live_voice_discussion_mode|spoken_voice_call|optional_selected_text)\b)/gi,
+      "&lt;",
+    )
     .replace(/(^|[\s([{'"`])\$(?=[A-Za-z])/g, "$1$\u200b");
 }
 
@@ -112,13 +136,15 @@ export function appendLiveVoicePromptContext(
   if (liveVoice === null) return text;
 
   const selectedText = normalizeLiveVoiceSelectedText(liveVoice.selectedText);
-  const promptLines = [LIVE_VOICE_SYSTEM_PROMPT];
+  const spoken = liveVoice.replyMode === "spoken";
+  const tag = spoken ? "spoken_voice_call" : "live_voice_discussion_mode";
+  const promptLines = [spoken ? SPOKEN_CALL_SYSTEM_PROMPT : LIVE_VOICE_SYSTEM_PROMPT];
   if (liveVoice.chunkRole !== undefined) {
-    promptLines.push(formatLiveVoiceChunkPrompt(liveVoice.chunkRole, liveVoice.utteranceId));
+    promptLines.push(
+      formatLiveVoiceChunkPrompt(liveVoice.chunkRole, liveVoice.utteranceId, liveVoice.replyMode),
+    );
   }
-  const blocks = [
-    `<live_voice_discussion_mode>\n${promptLines.join("\n")}\n</live_voice_discussion_mode>`,
-  ];
+  const blocks = [`<${tag}>\n${promptLines.join("\n")}\n</${tag}>`];
   if (selectedText !== undefined) {
     blocks.push(
       `<optional_selected_text note="The user had this screen text selected while speaking; treat it as optional reference only, as the selection may be unintentional.">\n${escapeSelectedTextForPrompt(selectedText)}\n</optional_selected_text>`,

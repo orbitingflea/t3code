@@ -13,7 +13,13 @@ export const LIVE_VOICE_MAX_SELECTED_TEXT_CHARS = 2_000 as const;
 export const LiveVoiceChunkRole = Schema.Literals(["preliminary", "final"]);
 export type LiveVoiceChunkRole = typeof LiveVoiceChunkRole.Type;
 
+/** How the user takes in replies: reading them on screen, or hearing them on a voice call. */
+export const LiveVoiceReplyMode = Schema.Literals(["text", "spoken"]);
+export type LiveVoiceReplyMode = typeof LiveVoiceReplyMode.Type;
+
 export const LiveVoiceContextPayload = Schema.Struct({
+  /** Absent means "text". */
+  replyMode: Schema.optionalKey(LiveVoiceReplyMode),
   selectedText: Schema.optionalKey(
     Schema.String.check(Schema.isMaxLength(LIVE_VOICE_MAX_SELECTED_TEXT_CHARS)),
   ),

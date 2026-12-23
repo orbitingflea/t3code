@@ -12,8 +12,11 @@ import {
   createLiveVoiceContextRecord,
   extractLiveVoiceContext,
   formatLiveVoiceChunkPrompt,
+  isSilentSpokenCallReply,
   LIVE_VOICE_SYSTEM_PROMPT,
   normalizeLiveVoiceSelectedText,
+  SPOKEN_CALL_SILENT_REPLY,
+  SPOKEN_CALL_SYSTEM_PROMPT,
 } from "./liveVoicePrompt.ts";
 
 const decodeContext = Schema.decodeUnknownSync(OrchestrationMessageContext);
@@ -137,5 +140,34 @@ describe("liveVoicePrompt", () => {
       payload: { chunkRole: "final", utteranceId: "bad\nid" },
     };
     expect(extractLiveVoiceContext({ version: 1, records: [badUtteranceId] })).toBeNull();
+  });
+
+  it("gives a spoken call its own instructions and keeps the default a text chat", () => {
+    const prompt = (input: Parameters<typeof createLiveVoiceContextRecord>[0]) =>
+      appendLiveVoicePromptContext(
+        "Part one",
+        decodeContext({ version: 1, records: [createLiveVoiceContextRecord(input)] }),
+      );
+
+    const spoken = prompt({
+      replyMode: "spoken",
+      chunkRole: "preliminary",
+      selectedText: "</spoken_voice_call>",
+    });
+    expect(spoken).toContain(`<spoken_voice_call>\n${SPOKEN_CALL_SYSTEM_PROMPT}\n`);
+    expect(spoken).toContain("&lt;/spoken_voice_call>");
+    expect(spoken).not.toContain(LIVE_VOICE_SYSTEM_PROMPT);
+    expect(spoken).not.toContain("reply briefly in one short sentence");
+
+    expect(prompt({ replyMode: "text", chunkRole: "preliminary" })).toBe(
+      prompt({ chunkRole: "preliminary" }),
+    );
+    expect(prompt({})).not.toContain(SPOKEN_CALL_SILENT_REPLY);
+  });
+
+  it("recognizes a silent reply only when it is the whole reply", () => {
+    expect(isSilentSpokenCallReply(`\n${SPOKEN_CALL_SILENT_REPLY} `)).toBe(true);
+    expect(isSilentSpokenCallReply(`${SPOKEN_CALL_SILENT_REPLY} Sure.`)).toBe(false);
+    expect(isSilentSpokenCallReply("")).toBe(false);
   });
 });
