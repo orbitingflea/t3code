@@ -42,11 +42,75 @@ export function leftoverProcessesNotice(exitCode: number | null, terminated: boo
   return `Leftover background processes were ${action} (${exitSummary}). For background work, run the command directly with wait: 0 instead of detaching it in the shell (&, nohup, setsid).`;
 }
 
-export function finished(exitCode: number | null, output: string, failure?: string) {
+export const STANDALONE_CD_NOTE =
+  "Note: Each `bash` call runs in a fresh shell, so a standalone `cd` does not persist across calls. Pass the `cwd` parameter or chain commands in one call (`cd <dir> && <cmd>`).";
+
+export function isStandaloneCd(command: string): boolean {
+  const trimmed = command.trim();
+  if (trimmed === "cd") return true;
+  if (!/^cd[ \t]/.test(trimmed)) return false;
+
+  let quote: "'" | '"' | null = null;
+  let atWordStart = true;
+
+  for (let i = 2; i < trimmed.length; i += 1) {
+    const ch = trimmed[i]!;
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === "\\" && i + 1 < trimmed.length) {
+        i += 1;
+      } else if (ch === '"') {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === "\\" && i + 1 < trimmed.length) {
+      i += 1;
+      atWordStart = false;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      atWordStart = false;
+      continue;
+    }
+    if (ch === " " || ch === "\t") {
+      atWordStart = true;
+      continue;
+    }
+    if (ch === "#" && atWordStart) {
+      return !trimmed.includes("\n", i) && !trimmed.includes("\r", i);
+    }
+    if (
+      ch === ";" ||
+      ch === "&" ||
+      ch === "|" ||
+      ch === "\n" ||
+      ch === "\r" ||
+      ch === "`" ||
+      ch === "(" ||
+      ch === ")" ||
+      ch === "<" ||
+      ch === ">"
+    ) {
+      return false;
+    }
+    atWordStart = false;
+  }
+
+  return quote === null;
+}
+
+export function finished(exitCode: number | null, output: string, failure?: string, note?: string) {
   const header =
     failure ??
     (exitCode === null ? "Command exited without an exit code." : `Exit code: ${exitCode}`);
-  return [header, output || "(no output)"].join("\n\n");
+  const parts = [header, output || "(no output)"];
+  if (note) parts.push(note);
+  return parts.join("\n\n");
 }
 
 export function background(id: string, logPath: string, wait: number, output: string) {
@@ -57,7 +121,7 @@ export function background(id: string, logPath: string, wait: number, output: st
   return [
     header,
     `Log: ${logPath}`,
-    "T3 will wake this thread when it exits. Stop it with t3_background_job_stop if needed.",
+    "T3 will wake this thread when it exits. If you have no other independent work, end your turn to wait passively; do not run sleep or poll the log. Stop it with t3_background_job_stop if needed.",
     output,
   ].join("\n");
 }

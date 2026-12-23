@@ -25,6 +25,7 @@ import {
   layerWithPendingWork as backgroundJobServiceLayer,
 } from "./BackgroundJobService.ts";
 import { JOB_LOG_FILE, JOBS_DIR_NAME, makeBackgroundJobStore } from "./BackgroundJobStore.ts";
+import * as BashOutput from "./BashOutput.ts";
 
 const caller = {
   environmentId: EnvironmentId.make("env-1"),
@@ -358,6 +359,9 @@ it.live("Stop interrupts the waiting command but leaves a handed-off job owned b
       const response = yield* jobs.bash({ ...input, command: "printf done", wait: 0 });
       const [job] = yield* jobs.list(threadId);
       expect(response).toContain(job!.id);
+      expect(response).toContain(
+        "T3 will wake this thread when it exits. If you have no other independent work, end your turn to wait passively; do not run sleep or poll the log. Stop it with t3_background_job_stop if needed.",
+      );
       const fs = yield* FileSystem.FileSystem;
       const fg = yield* jobs
         .bash({ ...input, command: "touch ready; exec sleep 30" })
@@ -432,6 +436,68 @@ it.live(
           const timedOut = yield* jobs.bash({ ...input, command: "true", timeout: 5 });
           expect(timedOut).toContain("Command killed: exceeded timeout limit (5s;");
           expect(timedOut).not.toContain("Leftover background processes");
+        }).pipe(Effect.provide(makeTestLayer(dir, scope)));
+      }),
+    ),
+);
+
+it.live(
+  "adds a non-persistent shell note only for successful standalone cd foreground commands",
+  () =>
+    withTempDir((dir) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const subDir = path.join(dir, "sub;dir");
+        yield* fs.makeDirectory(subDir, { recursive: true });
+
+        const threadId = ThreadId.make("thread-bash-cd");
+        const input = { threadId, caller: bashCaller, cwd: dir };
+        let nextReap = { reaped: true, hadLiveProcesses: false };
+        const scope: AgentScopeShape = {
+          ...bashTestScope,
+          reapScope: () => Effect.sync(() => nextReap),
+        };
+
+        yield* Effect.gen(function* () {
+          const jobs = yield* BackgroundJobService;
+
+          const standalone = yield* jobs.bash({ ...input, command: `cd "${subDir}"` });
+          expect(standalone).toBe(
+            `Exit code: 0\n\n(no output)\n\n${BashOutput.STANDALONE_CD_NOTE}`,
+          );
+
+          const bareCd = yield* jobs.bash({ ...input, command: "cd" });
+          expect(bareCd).toContain("Exit code: 0");
+          expect(bareCd).toContain(BashOutput.STANDALONE_CD_NOTE);
+
+          const withComment = yield* jobs.bash({ ...input, command: `cd "${subDir}" # move` });
+          expect(withComment).toContain(BashOutput.STANDALONE_CD_NOTE);
+
+          for (const chained of [
+            `cd "${subDir}" && pwd`,
+            `cd "${subDir}"; pwd`,
+            `cd "${subDir}" || pwd`,
+            `cd "${subDir}" | cat`,
+            `cd "${subDir}"\npwd`,
+            `cd "${subDir}" # comment\npwd`,
+          ]) {
+            const result = yield* jobs.bash({ ...input, command: chained });
+            expect(result).toContain("Exit code: 0");
+            expect(result).not.toContain(BashOutput.STANDALONE_CD_NOTE);
+          }
+
+          const failed = yield* jobs.bash({
+            ...input,
+            command: `cd "${path.join(dir, "missing")}"`,
+          });
+          expect(failed).toContain("Exit code: 1");
+          expect(failed).not.toContain(BashOutput.STANDALONE_CD_NOTE);
+
+          nextReap = { reaped: true, hadLiveProcesses: true };
+          const withLeftover = yield* jobs.bash({ ...input, command: `cd "${subDir}"` });
+          expect(withLeftover).toContain("Leftover background processes");
+          expect(withLeftover).not.toContain(BashOutput.STANDALONE_CD_NOTE);
         }).pipe(Effect.provide(makeTestLayer(dir, scope)));
       }),
     ),
