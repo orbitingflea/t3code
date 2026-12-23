@@ -7,7 +7,7 @@ import {
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
-import { presentVoiceOwner } from "../../speech/voiceInputSession";
+import { claimVoiceMicrophone, presentVoiceOwner } from "../../speech/voiceInputSession";
 import { DockedLiveVoiceBar, GlobalLiveVoiceBar } from "./LiveVoiceCallBar";
 import { LiveVoiceToggleButton } from "./LiveVoiceToggleButton";
 import { LiveVoiceSessionController, type LiveVoiceSessionDeps } from "./liveVoiceSession";
@@ -232,5 +232,28 @@ describe("Live voice UI", () => {
     await expect.element(screen.getByText("Muted")).toBeVisible();
 
     await screen.getByRole("button", { name: "Hang up live voice" }).click();
+  });
+
+  it("stops an active voice microphone claim when another browser tab claims the microphone", async () => {
+    let stopped = 0;
+    const claim = claimVoiceMicrophone({
+      stop: () => {
+        stopped += 1;
+      },
+    });
+    const release = typeof claim === "function" ? claim : await claim;
+    expect(release).not.toBeNull();
+
+    const remoteTabChannel = new BroadcastChannel("t3-voice-microphone");
+    try {
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel is scoped to the origin
+      remoteTabChannel.postMessage({ type: "claim", tabId: "remote-tab-id" });
+      await vi.waitFor(() => {
+        expect(stopped).toBe(1);
+      });
+    } finally {
+      remoteTabChannel.close();
+      release?.();
+    }
   });
 });
