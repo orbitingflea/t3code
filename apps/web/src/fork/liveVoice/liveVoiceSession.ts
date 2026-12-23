@@ -233,14 +233,20 @@ export class LiveVoiceSessionController {
       const capture = await this.deps.startCapture({
         signal: abort.signal,
         onPcm: (pcm) => {
-          if (generation !== this.sessionGeneration || this.fsm?.getSnapshot().phase === "muted") {
+          if (
+            generation !== this.sessionGeneration ||
+            this.fsm?.isPendingMute() ||
+            this.fsm?.getSnapshot().phase === "muted"
+          ) {
             return;
           }
           vadClient.feedPcm(pcm);
         },
         onLevel: (level) => {
           if (generation !== this.sessionGeneration) return;
-          this.pushLevel(this.fsm?.getSnapshot().phase === "muted" ? 0 : level);
+          this.pushLevel(
+            this.fsm?.isPendingMute() || this.fsm?.getSnapshot().phase === "muted" ? 0 : level,
+          );
         },
         onError: (failure) => {
           if (generation === this.sessionGeneration) {
@@ -275,6 +281,15 @@ export class LiveVoiceSessionController {
     const generation = this.sessionGeneration;
     const nextMuted = fsm.getSnapshot().phase !== "muted";
     this.abortPauseCheck();
+    if (fsm.isPendingMute()) {
+      if (nextMuted) {
+        fsm.beginMute();
+      } else {
+        fsm.setMuted(false);
+      }
+      this.syncActiveSnapshot(generation);
+      return;
+    }
     if (!nextMuted) {
       const actions = fsm.setMuted(false);
       this.vadClient?.reset();
@@ -294,8 +309,9 @@ export class LiveVoiceSessionController {
         return;
       }
       const actions = fsm.finishMute();
-      if (fsm.getSnapshot().phase === "muted") {
-        this.vadClient?.reset();
+      this.vadClient?.reset();
+      if (fsm.getSnapshot().phase !== "muted") {
+        this.capture?.start();
       }
       this.handleActions(actions, generation);
       this.syncActiveSnapshot(generation);

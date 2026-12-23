@@ -1,17 +1,27 @@
 import {
   EnvironmentId,
+  ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
   type ModelSelection,
+  type ServerProvider,
 } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
+import { Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
-import { useComposerDraftStore } from "../../composerDraftStore";
+import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { claimVoiceMicrophone, presentVoiceOwner } from "../../speech/voiceInputSession";
+import { serverEnvironment } from "../../state/server";
 import { DockedLiveVoiceBar, GlobalLiveVoiceBar } from "./LiveVoiceCallBar";
 import { LiveVoiceToggleButton } from "./LiveVoiceToggleButton";
-import { LiveVoiceSessionController, type LiveVoiceSessionDeps } from "./liveVoiceSession";
+import {
+  LiveVoiceSessionController,
+  type LiveVoiceSendOptions,
+  type LiveVoiceSessionDeps,
+} from "./liveVoiceSession";
 import type { SileroVadFrame } from "./sileroVadClient";
 
 const FRAME_SAMPLES = 512;
@@ -269,6 +279,201 @@ describe("Live voice UI", () => {
     } finally {
       remoteTabChannel.close();
       release?.();
+    }
+  });
+
+  it("uses the composer fallback model instead of a disabled stored draft provider (#1364)", async () => {
+    const observedOptions: LiveVoiceSendOptions[] = [];
+    const h = createControllerHarness({
+      dispatchVoiceTurn: async ({ target }) => {
+        const opts = target.readSendOptions();
+        if (opts) observedOptions.push(opts);
+      },
+    });
+    const environmentId = EnvironmentId.make("env-ui-1364");
+    const threadId = ThreadId.make("thread-ui-1364");
+    const disabledInstanceId = ProviderInstanceId.make("disabled-provider");
+    const fallbackInstanceId = ProviderInstanceId.make("fallback-provider");
+    const disabledProvider: ServerProvider = {
+      instanceId: disabledInstanceId,
+      driver: ProviderDriverKind.make("codex"),
+      displayName: "Disabled Provider",
+      enabled: false,
+      installed: true,
+      version: "1.0.0",
+      status: "disabled",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-12-22T00:00:00.000Z",
+      models: [
+        {
+          slug: "disabled-model",
+          name: "Disabled Model",
+          isCustom: false,
+          supportsAudioInput: true,
+          capabilities: null,
+        },
+      ],
+      slashCommands: [],
+      skills: [],
+    };
+    const fallbackProvider: ServerProvider = {
+      instanceId: fallbackInstanceId,
+      driver: ProviderDriverKind.make("codex"),
+      displayName: "Fallback Provider",
+      enabled: true,
+      installed: true,
+      version: "1.0.0",
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-12-22T00:00:00.000Z",
+      models: [
+        {
+          slug: "fallback-model",
+          name: "Fallback Model",
+          isCustom: false,
+          supportsAudioInput: true,
+          capabilities: null,
+        },
+      ],
+      slashCommands: [],
+      skills: [],
+    };
+    const providersAtom = Atom.make<ReadonlyArray<ServerProvider> | null>([
+      disabledProvider,
+      fallbackProvider,
+    ]);
+    const settingsAtom = Atom.make<ServerSettings | null>({
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: {
+        ...DEFAULT_SERVER_SETTINGS.providerInstances,
+        [disabledInstanceId]: { driver: ProviderDriverKind.make("codex"), enabled: false },
+        [fallbackInstanceId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+      },
+    });
+    const providersSpy = vi
+      .spyOn(serverEnvironment, "providersValueAtom")
+      .mockReturnValue(providersAtom);
+    const settingsSpy = vi
+      .spyOn(serverEnvironment, "settingsValueAtom")
+      .mockReturnValue(settingsAtom);
+
+    useComposerDraftStore
+      .getState()
+      .setModelSelection(
+        { environmentId, threadId },
+        { instanceId: disabledInstanceId, model: "disabled-model" },
+      );
+
+    try {
+      await using screen = await render(
+        <LiveVoiceToggleButton
+          environmentId={environmentId}
+          threadId={threadId}
+          ownerKey={`${environmentId}:${threadId}`}
+          label="Fallback test"
+          draftTarget={{ environmentId, threadId }}
+          disabled={false}
+          modelSelection={{ instanceId: fallbackInstanceId, model: "fallback-model" }}
+          runtimeMode="full-access"
+          draftSeed={{
+            projectId: null,
+            isLocalDraft: false,
+            title: "Fallback test",
+            branch: null,
+            worktreePath: null,
+            createdAt: "2026-12-22T00:00:00.000Z",
+          }}
+          openDraftRoute={() => {}}
+          controller={h.controller}
+        />,
+      );
+
+      await screen.getByRole("button", { name: "Start live voice" }).click();
+      h.emitSpeech(20, 0.9);
+      await h.controller.hangUp();
+
+      await vi.waitFor(() => {
+        expect(observedOptions).toHaveLength(1);
+      });
+      expect(observedOptions[0]!.modelSelection.instanceId).toBe(fallbackInstanceId);
+      expect(observedOptions[0]!.modelSelection.model).toBe("fallback-model");
+    } finally {
+      providersSpy.mockRestore();
+      settingsSpy.mockRestore();
+      useComposerDraftStore.getState().setModelSelection({ environmentId, threadId }, null);
+    }
+  });
+
+  it("reads updated permissions from the server thread key after a draft is promoted (#1365)", async () => {
+    const observedOptions: LiveVoiceSendOptions[] = [];
+    const h = createControllerHarness({
+      dispatchVoiceTurn: async ({ target }) => {
+        const opts = target.readSendOptions();
+        if (opts) {
+          observedOptions.push(opts);
+          opts.onDispatched?.();
+        }
+      },
+    });
+    const environmentId = EnvironmentId.make("env-ui-1365");
+    const projectId = ProjectId.make("project-ui-1365");
+    const threadId = ThreadId.make("thread-ui-1365");
+    const draftId = DraftId.make("draft-ui-1365");
+    const modelSelection: ModelSelection = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5.3-codex",
+    };
+
+    const store = useComposerDraftStore.getState();
+    store.setLogicalProjectDraftThreadId("logical-1365", { environmentId, projectId }, draftId, {
+      threadId,
+      runtimeMode: "full-access",
+    });
+    store.setRuntimeMode(draftId, "full-access");
+
+    try {
+      await using screen = await render(
+        <LiveVoiceToggleButton
+          environmentId={environmentId}
+          threadId={threadId}
+          ownerKey={draftId}
+          label="Promoted draft"
+          draftTarget={draftId}
+          disabled={false}
+          modelSelection={modelSelection}
+          runtimeMode="full-access"
+          draftSeed={{
+            projectId,
+            isLocalDraft: true,
+            title: "Promoted draft",
+            branch: null,
+            worktreePath: null,
+            createdAt: "2026-12-22T00:00:00.000Z",
+          }}
+          openDraftRoute={() => {}}
+          controller={h.controller}
+        />,
+      );
+
+      await screen.getByRole("button", { name: "Start live voice" }).click();
+
+      const latestStore = useComposerDraftStore.getState();
+      latestStore.markDraftThreadPromoting(draftId, { environmentId, threadId });
+      latestStore.finalizePromotedDraftThread(draftId);
+      useComposerDraftStore
+        .getState()
+        .setRuntimeMode({ environmentId, threadId }, "approval-required");
+
+      h.emitSpeech(20, 0.9);
+      await h.controller.hangUp();
+
+      await vi.waitFor(() => {
+        expect(observedOptions).toHaveLength(1);
+      });
+      expect(observedOptions[0]!.runtimeMode).toBe("approval-required");
+    } finally {
+      useComposerDraftStore.getState().clearDraftThread(draftId);
+      useComposerDraftStore.getState().setRuntimeMode({ environmentId, threadId }, undefined);
     }
   });
 });

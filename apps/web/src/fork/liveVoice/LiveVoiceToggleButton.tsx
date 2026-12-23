@@ -1,24 +1,34 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type {
   EnvironmentId,
   ModelSelection,
   ProjectId,
+  ProviderDriverKind,
   RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
+import { createModelSelection } from "@t3tools/shared/model";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Option from "effect/Option";
 import { AudioLinesIcon } from "lucide-react";
 import { useSyncExternalStore, type PointerEvent } from "react";
 
 import { resolveCompatibleRuntimeMode } from "../../components/chat/runtimeModeConfig";
+import { resolveComposerProviderModel } from "../../components/chat/useComposerProviderModel";
 import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
-import { useComposerDraftStore, type ComposerThreadTarget } from "../../composerDraftStore";
+import {
+  resolveLiveComposerDraftTarget,
+  useComposerDraftStore,
+  type ComposerThreadTarget,
+} from "../../composerDraftStore";
+import { readEnvironmentSettings } from "../../hooks/useSettings";
 import { draftModelSelectionApplies, threadHasStarted } from "../../lib/chatThreadActions";
 import { draftSendGroup } from "../../lib/draftThreadGroup";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { readThreadShell } from "../../state/entities";
+import { readProject, readThreadShell } from "../../state/entities";
 import { readEnvironmentProviders } from "../../state/environments";
+import { serverEnvironment } from "../../state/server";
 import { environmentThreadDetails } from "../../state/threads";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import {
@@ -48,6 +58,7 @@ export interface LiveVoiceToggleButtonProps {
   readonly disabled: boolean;
   readonly pendingNewWorktree?: boolean | undefined;
   readonly modelSelection: ModelSelection;
+  readonly lockedProvider?: ProviderDriverKind | null | undefined;
   readonly runtimeMode: RuntimeMode;
   readonly draftSeed: LiveVoiceDraftSeed;
   readonly openDraftRoute: () => void;
@@ -81,6 +92,7 @@ export function LiveVoiceToggleButton(props: LiveVoiceToggleButtonProps) {
     if (isDisabled || threadId === null) return;
 
     const initialSelection = props.modelSelection;
+    const lockedProvider = props.lockedProvider ?? null;
     const initialRuntimeMode = props.runtimeMode;
     const threadLabel = props.label?.trim() || "Untitled thread";
     const openServerThread = props.openServerThread;
@@ -89,52 +101,111 @@ export function LiveVoiceToggleButton(props: LiveVoiceToggleButtonProps) {
 
     const readSendOptions = (): LiveVoiceSendOptions | null => {
       const store = useComposerDraftStore.getState();
-      const composerDraft = store.getComposerDraft(draftTarget);
-      const draftSession = store.getDraftThread(draftTarget);
       const threadRef = scopeThreadRef(environmentId, threadId);
       const details = appAtomRegistry.get(
         environmentThreadDetails.stateAtom({ environmentId, threadId }),
       );
       const serverThread = Option.getOrUndefined(details.data)?.thread;
+      const threadShell = readThreadShell(threadRef);
+      const draftSession = store.getDraftThread(draftTarget);
+      const promotedTarget =
+        typeof draftTarget === "string" ? store.getPromotedDraftRedirect(draftTarget) : null;
       if (
-        !serverThread &&
-        !threadCreated &&
+        promotedTarget &&
+        (promotedTarget.environmentId !== environmentId || promotedTarget.threadId !== threadId)
+      ) {
+        return null;
+      }
+      const isServerBound = Boolean(serverThread || threadShell || threadCreated || promotedTarget);
+      if (
+        !isServerBound &&
         draftSession &&
-        draftSession.environmentId !== environmentId
+        (draftSession.environmentId !== environmentId || draftSession.threadId !== threadId)
       ) {
         return null;
       }
 
-      const threadStarted = threadHasStarted(readThreadShell(threadRef));
-      const draftModelSelection =
-        draftModelSelectionApplies(composerDraft, threadStarted) && composerDraft?.activeProvider
-          ? (composerDraft.modelSelectionByProvider[composerDraft.activeProvider] ?? null)
+      const liveTarget = resolveLiveComposerDraftTarget(draftTarget);
+      const composerDraft = store.getComposerDraft(
+        isServerBound ? threadRef : (liveTarget ?? draftTarget),
+      );
+      const threadStarted = threadHasStarted(threadShell);
+      const threadModelSelection = serverThread?.modelSelection ?? threadShell?.modelSelection;
+      const activeProjectId =
+        serverThread?.projectId ??
+        threadShell?.projectId ??
+        draftSession?.projectId ??
+        draftSeed.projectId;
+      const providers =
+        appAtomRegistry.get(serverEnvironment.providersValueAtom(environmentId)) ??
+        readEnvironmentProviders(environmentId);
+      let modelSelection: ModelSelection;
+      if (providers && providers.length > 0) {
+        const settings = readEnvironmentSettings(environmentId);
+        const project = activeProjectId
+          ? readProject(scopeProjectRef(environmentId, activeProjectId))
           : null;
-      const modelSelection =
-        draftModelSelection ?? serverThread?.modelSelection ?? initialSelection;
+        const projectDefaultModelSelection = resolveProjectSettings(
+          settings,
+          activeProjectId,
+          project ?? undefined,
+        ).settings.defaultModelSelection;
+        const resolved = resolveComposerProviderModel({
+          providerStatuses: providers,
+          settings,
+          activeProjectId,
+          draftModelState: composerDraft,
+          threadModelSelection,
+          projectModelSelection: projectDefaultModelSelection,
+          threadStarted,
+          candidateInstanceIds: [
+            threadModelSelection?.instanceId,
+            threadShell?.providerInstanceId,
+            projectDefaultModelSelection?.instanceId,
+            initialSelection.instanceId,
+          ],
+          lockedProvider,
+          lockedInstanceId: threadModelSelection?.instanceId ?? threadShell?.providerInstanceId,
+        });
+        if (!resolved.selectedProviderEntry) {
+          return null;
+        }
+        modelSelection = createModelSelection(
+          resolved.selectedInstanceId,
+          resolved.selectedModel,
+          resolved.composerProviderState.modelOptionsForDispatch,
+        );
+      } else {
+        const draftModelSelection =
+          draftModelSelectionApplies(composerDraft, threadStarted) && composerDraft?.activeProvider
+            ? (composerDraft.modelSelectionByProvider[composerDraft.activeProvider] ?? null)
+            : null;
+        modelSelection = draftModelSelection ?? threadModelSelection ?? initialSelection;
+      }
       const rawRuntimeMode =
         composerDraft?.runtimeMode ??
         serverThread?.runtimeMode ??
+        threadShell?.runtimeMode ??
         draftSession?.runtimeMode ??
         initialRuntimeMode;
-      const supportedRuntimeModes = readEnvironmentProviders(environmentId)?.find(
+      const supportedRuntimeModes = providers?.find(
         (provider) => provider.instanceId === modelSelection.instanceId,
       )?.supportedRuntimeModes;
       const runtimeMode = resolveCompatibleRuntimeMode(rawRuntimeMode, supportedRuntimeModes).mode;
       const interactionMode =
         composerDraft?.interactionMode ??
         serverThread?.interactionMode ??
+        threadShell?.interactionMode ??
         draftSession?.interactionMode ??
         "default";
 
-      if (serverThread || threadCreated) {
+      if (isServerBound) {
         return {
           modelSelection,
           runtimeMode,
           interactionMode,
         };
       }
-      const activeProjectId = draftSession?.projectId ?? draftSeed.projectId;
       if (!activeProjectId) return null;
       if (draftSession?.envMode === "worktree" && !draftSession.worktreePath) {
         return null;
@@ -167,11 +238,21 @@ export function LiveVoiceToggleButton(props: LiveVoiceToggleButtonProps) {
 
     const open = () => {
       if (openServerThread) {
+        const threadRef = scopeThreadRef(environmentId, threadId);
         const details = appAtomRegistry.get(
           environmentThreadDetails.stateAtom({ environmentId, threadId }),
         );
-        if (Option.isSome(details.data) || threadCreated) {
-          openServerThread(buildThreadRouteParams(scopeThreadRef(environmentId, threadId)));
+        const promotedTarget =
+          typeof draftTarget === "string"
+            ? useComposerDraftStore.getState().getPromotedDraftRedirect(draftTarget)
+            : null;
+        if (
+          Option.isSome(details.data) ||
+          readThreadShell(threadRef) !== null ||
+          threadCreated ||
+          (promotedTarget?.environmentId === environmentId && promotedTarget.threadId === threadId)
+        ) {
+          openServerThread(buildThreadRouteParams(threadRef));
           return;
         }
       }

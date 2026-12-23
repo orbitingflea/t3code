@@ -170,7 +170,7 @@ export class LiveVoiceStateMachine {
   private readonly earlyChunkMinPauseSamples: number;
 
   private phase: LiveVoiceSegmenterPhase = "listening";
-  private pendingMute = false;
+  private pendingMute: null | "mute" | "unmute" = null;
   private preRollChunks: Float32Array[] = [];
   private preRollSamples = 0;
   private utteranceChunks: Float32Array[] = [];
@@ -217,9 +217,14 @@ export class LiveVoiceStateMachine {
 
   getSnapshot(): LiveVoiceSegmenterSnapshot {
     return {
-      phase: this.pendingMute ? "muted" : this.phase,
+      phase:
+        this.pendingMute === "mute"
+          ? "muted"
+          : this.pendingMute === "unmute"
+            ? "listening"
+            : this.phase,
       hasBufferedSpeech:
-        !this.pendingMute &&
+        this.pendingMute === null &&
         (this.phase === "speaking" || this.phase === "checking_pause") &&
         this.voicedSamples >= this.activeMinSpeechSamples(),
       hasDispatchedEarlyChunk: this.activeUtteranceId !== null,
@@ -231,11 +236,11 @@ export class LiveVoiceStateMachine {
   }
 
   isPendingMute(): boolean {
-    return this.pendingMute;
+    return this.pendingMute !== null;
   }
 
   reset(): void {
-    this.pendingMute = false;
+    this.pendingMute = null;
     this.clearUtterance();
     this.clearPreRoll();
     this.phase = "listening";
@@ -312,7 +317,7 @@ export class LiveVoiceStateMachine {
       return actions;
     }
 
-    if (this.pendingMute) {
+    if (this.pendingMute !== null) {
       return actions;
     }
 
@@ -367,27 +372,32 @@ export class LiveVoiceStateMachine {
   }
 
   beginMute(): void {
-    if (this.phase === "muted" || this.pendingMute) {
+    if (this.pendingMute !== null) {
+      this.pendingMute = "mute";
       return;
     }
-    this.pendingMute = true;
+    if (this.phase === "muted") {
+      return;
+    }
+    this.pendingMute = "mute";
     this.pendingCheckId = null;
   }
 
   finishMute(): ReadonlyArray<LiveVoiceSegmenterAction> {
-    if (!this.pendingMute) {
+    if (this.pendingMute === null) {
       return [];
     }
-    this.pendingMute = false;
+    const nextPhase: LiveVoiceSegmenterPhase = this.pendingMute === "mute" ? "muted" : "listening";
+    this.pendingMute = null;
     const actions = this.finalizeOrDiscard("mute");
     this.clearPreRoll();
-    this.phase = "muted";
+    this.phase = nextPhase;
     return actions;
   }
 
   setMuted(muted: boolean): ReadonlyArray<LiveVoiceSegmenterAction> {
     if (muted) {
-      this.pendingMute = false;
+      this.pendingMute = null;
       if (this.phase === "muted") {
         return [];
       }
@@ -397,12 +407,9 @@ export class LiveVoiceStateMachine {
       return actions;
     }
 
-    if (this.pendingMute) {
-      this.pendingMute = false;
-      const actions = this.finalizeOrDiscard("mute");
-      this.clearPreRoll();
-      this.phase = "listening";
-      return actions;
+    if (this.pendingMute !== null) {
+      this.pendingMute = "unmute";
+      return [];
     }
 
     if (this.phase === "muted") {
@@ -414,7 +421,7 @@ export class LiveVoiceStateMachine {
   }
 
   hangUp(): ReadonlyArray<LiveVoiceSegmenterAction> {
-    this.pendingMute = false;
+    this.pendingMute = null;
     const actions = this.finalizeOrDiscard("hangup");
     this.clearPreRoll();
     this.phase = "listening";
@@ -422,7 +429,10 @@ export class LiveVoiceStateMachine {
   }
 
   cancelToDraft(): ReadonlyArray<LiveVoiceSegmenterAction> {
-    if (this.pendingMute || (this.phase !== "speaking" && this.phase !== "checking_pause")) {
+    if (
+      this.pendingMute !== null ||
+      (this.phase !== "speaking" && this.phase !== "checking_pause")
+    ) {
       return [];
     }
     if (this.voicedSamples < this.activeMinSpeechSamples()) {
@@ -460,7 +470,7 @@ export class LiveVoiceStateMachine {
   }
 
   private shouldEmitEarlyChunk(isVoiced: boolean): boolean {
-    if (!this.config.earlyChunkEnabled || this.pendingMute || !isVoiced) {
+    if (!this.config.earlyChunkEnabled || this.pendingMute !== null || !isVoiced) {
       return false;
     }
     if (this.trailingSilenceSamples < this.earlyChunkMinPauseSamples) {

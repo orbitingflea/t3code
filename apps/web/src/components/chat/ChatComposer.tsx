@@ -5691,6 +5691,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         }
                         pendingNewWorktree={props.pendingNewWorktree}
                         modelSelection={selectedModelSelection}
+                        lockedProvider={lockedProvider}
                         runtimeMode={compatibleRuntimeMode}
                         draftSeed={{
                           projectId: activeProjectId,

@@ -346,4 +346,38 @@ describe("LiveVoiceStateMachine", () => {
       expect(hangUpFinal[0]!.pcm).toBeNull();
     }
   });
+
+  it("preserves queued frames across rapid unmute and re-mute while pending mute flushes", () => {
+    const fsm = new LiveVoiceStateMachine();
+
+    expect(pushMany(fsm, 10, 0.9, 0.4)).toEqual([]);
+    fsm.beginMute();
+    expect(fsm.isPendingMute()).toBe(true);
+    expect(fsm.getSnapshot().phase).toBe("muted");
+
+    expect(fsm.setMuted(false)).toEqual([]);
+    expect(fsm.isPendingMute()).toBe(true);
+    expect(fsm.getSnapshot().phase).toBe("listening");
+
+    expect(pushMany(fsm, 12, 0.9, 0.5)).toEqual([]);
+    const flushed = fsm.finishMute();
+    expect(flushed).toHaveLength(1);
+    expect(flushed[0]!.type).toBe("send");
+    if (flushed[0]!.type === "send") {
+      expect(flushed[0]!.pcm?.length).toBe(22 * FRAME_SAMPLES);
+    }
+    expect(fsm.isPendingMute()).toBe(false);
+    expect(fsm.getSnapshot().phase).toBe("listening");
+
+    expect(pushMany(fsm, 20, 0.9, 0.3)).toEqual([]);
+    fsm.beginMute();
+    expect(fsm.setMuted(false)).toEqual([]);
+    fsm.beginMute();
+    expect(fsm.getSnapshot().phase).toBe("muted");
+
+    const reMuted = fsm.finishMute();
+    expect(reMuted).toHaveLength(1);
+    expect(fsm.isPendingMute()).toBe(false);
+    expect(fsm.getSnapshot().phase).toBe("muted");
+  });
 });
