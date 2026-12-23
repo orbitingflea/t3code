@@ -8,9 +8,11 @@ import {
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
   CloudSpeechApiKey,
-  CLOUD_SPEECH_PROVIDER_NAMES,
   READ_ALOUD_LABELS,
+  cloudSpeechSynthesisCompanyName,
+  cloudSpeechSynthesisRemoveKeyHostAuthDescription,
   isSecretReference,
+  type CloudSpeechProvider,
   type CloudSpeechSynthesisProvider,
   type SecretProviderId,
   type SettingsSecretValue,
@@ -46,12 +48,16 @@ const isApiKey = Schema.is(CloudSpeechApiKey);
 export function ReadAloudKeyDialog({
   environment,
   provider,
+  apiKeyProvider,
+  hostAuthAvailable = false,
   active,
   onEnable,
   close,
 }: {
   environment: Pick<EnvironmentPresentation, "environmentId" | "label" | "serverConfig">;
   provider: CloudSpeechSynthesisProvider;
+  apiKeyProvider: CloudSpeechProvider;
+  hostAuthAvailable?: boolean;
   /** Read-aloud already uses this provider here, so the dialog only manages its key. */
   active: boolean;
   onEnable: () => void;
@@ -59,7 +65,7 @@ export function ReadAloudKeyDialog({
 }) {
   const id = environment.environmentId;
   const name = READ_ALOUD_LABELS[provider];
-  const company = CLOUD_SPEECH_PROVIDER_NAMES[provider];
+  const company = cloudSpeechSynthesisCompanyName(provider);
   const gt = useGT();
   const messages = useMessages();
   const formId = useId();
@@ -70,8 +76,8 @@ export function ReadAloudKeyDialog({
   const [remove, setRemove] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const saved = AsyncResult.isSuccess(presence) ? presence.value?.[provider] : undefined;
-  const existing = environment.serverConfig?.settings?.cloudSpeechCredentials?.[provider];
+  const saved = AsyncResult.isSuccess(presence) ? presence.value?.[apiKeyProvider] : undefined;
+  const existing = environment.serverConfig?.settings?.cloudSpeechCredentials?.[apiKeyProvider];
   const sources =
     hasFeatureFlag(environment.serverConfig, "secretProviders") &&
     environment.serverConfig?.secretReferences
@@ -98,7 +104,7 @@ export function ReadAloudKeyDialog({
     setError("");
     setBusy(true);
     try {
-      await runEnvironmentSpeech(setCloudSpeechKey(prepared, provider, value));
+      await runEnvironmentSpeech(setCloudSpeechKey(prepared, apiKeyProvider, value));
       refresh();
       if (thenEnable) onEnable();
       close();
@@ -126,13 +132,17 @@ export function ReadAloudKeyDialog({
           </DialogTitle>
           <DialogDescription>
             {remove ? (
-              <T>
-                Everyone using <Var>{company}</Var> for dictation or read aloud on{" "}
-                <strong className="font-medium text-foreground">
-                  <Var>{environment.label}</Var>
-                </strong>{" "}
-                will lose access.
-              </T>
+              hostAuthAvailable ? (
+                cloudSpeechSynthesisRemoveKeyHostAuthDescription(company, environment.label)
+              ) : (
+                <T>
+                  Everyone using <Var>{company}</Var> for dictation or read aloud on{" "}
+                  <strong className="font-medium text-foreground">
+                    <Var>{environment.label}</Var>
+                  </strong>{" "}
+                  will lose access.
+                </T>
+              )
             ) : (
               <T>
                 Replies you play are sent to <Var>{company}</Var> through{" "}

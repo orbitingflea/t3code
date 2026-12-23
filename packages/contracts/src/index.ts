@@ -105,4 +105,5 @@ export * from "./secretReference.ts";
 export * from "./settingsSecretValue.ts";
 export * from "./clientRpcPermissions.ts";
 
+export * from "./fork/cloudSpeechSynthesis.ts";
 export * from "./readAloud.ts";

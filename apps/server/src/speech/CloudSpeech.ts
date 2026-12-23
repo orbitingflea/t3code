@@ -1,6 +1,8 @@
 import {
   SpeechSynthesisError,
+  isForkCloudSpeechSynthesisProvider,
   type CloudSpeechSynthesisProvider,
+  type ForkCloudSpeechSynthesisProvider,
   type SpeechSynthesisProvider,
   type SpeechSynthesisRequest,
   type SpeechSynthesisCatalog,
@@ -45,6 +47,7 @@ import { applySpeechAliases, speechRecognitionWords } from "./customWords.ts";
 import { removeSpeechFillerWords } from "./fillerWords.ts";
 import { decodeSpeechPcm, SpeechInvalidAudioError } from "./SpeechService.ts";
 import { alignedWords, mp3Duration, type CharacterAlignment } from "./synthesisTimings.ts";
+import { makeForkCloudSpeechBackends } from "../fork/speechSynthesis/forkCloudSpeechBackends.ts";
 
 const isSynthesisError = Schema.is(SpeechSynthesisError);
 
@@ -589,10 +592,23 @@ export const layer = Layer.effect(
             })),
           ),
       },
-    } satisfies Record<CloudSpeechSynthesisProvider, SynthesisBackend>;
+    } satisfies Record<
+      Exclude<CloudSpeechSynthesisProvider, ForkCloudSpeechSynthesisProvider>,
+      SynthesisBackend
+    >;
+    const forkSynthesisBackends = yield* makeForkCloudSpeechBackends({
+      execute,
+      readSynthesisBody,
+      synthesisErrorReason,
+      credentials,
+      resolveKey,
+      sameCredential,
+    });
     const synthesisModels = Effect.fn("CloudSpeech.synthesisCatalog")(function* (
       provider: CloudSpeechSynthesisProvider,
     ) {
+      if (isForkCloudSpeechSynthesisProvider(provider))
+        return yield* forkSynthesisBackends[provider].resolveCatalog;
       const backend = synthesisBackends[provider];
       return yield* backend.models.pipe(
         Effect.map(({ models }) => ({
@@ -612,6 +628,8 @@ export const layer = Layer.effect(
     });
     const synthesizePiece = Effect.fn("CloudSpeech.synthesizePiece")(
       function* (provider: CloudSpeechSynthesisProvider, input: SpeechSynthesisRequest) {
+        if (isForkCloudSpeechSynthesisProvider(provider))
+          return yield* forkSynthesisBackends[provider].streamPiece(input);
         const unavailable = (cause?: unknown) =>
           isSynthesisError(cause)
             ? cause

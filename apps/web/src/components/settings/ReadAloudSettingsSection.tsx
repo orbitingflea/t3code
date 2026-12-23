@@ -18,9 +18,11 @@ import {
   CloudSpeechSynthesisProvider,
   AuthFilesystemReadScope,
   AuthSettingsWriteScope,
-  CLOUD_SPEECH_PROVIDER_NAMES,
   READ_ALOUD_LABELS,
   READ_ALOUD_SPEEDS,
+  cloudSpeechSynthesisApiKeyProvider,
+  cloudSpeechSynthesisCompanyName,
+  cloudSpeechSynthesisSupportsHostAuth,
   type EnvironmentId,
   EMPTY_SPEECH_SYNTHESIS_CATALOG,
   type ReadAloudSettings,
@@ -76,6 +78,7 @@ import { CatalogCombobox } from "./CatalogCombobox";
 import { ModelCatalogToolbar } from "./ModelCatalogToolbar";
 import { orderSpeechLanguages, useSpeechModelSizeFormatter } from "./SpeechModelComparison";
 import { preferredSpeechLanguages } from "../../speech/preferredSpeechLanguages";
+import { ReadAloudHostAuthDialog } from "../../fork/speechSynthesis/ReadAloudHostAuthDialog";
 import { ReadAloudKeyDialog } from "./ReadAloudKeyDialog";
 import { SpeechProviderIcon } from "./SpeechProviderIcon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -674,12 +677,15 @@ export function ReadAloudSettingsSection() {
     remote && settings.provider !== "local"
       ? (settings.provider as CloudSpeechSynthesisProvider)
       : null;
-  const [keys, refreshKeys] = useCloudRead(cloudProvider ? prepared : null, getCloudSpeechKeys);
+  const apiKeyProvider = cloudProvider ? cloudSpeechSynthesisApiKeyProvider(cloudProvider) : null;
+  const hostAuthAvailable = catalogState.key === catalogKey && Boolean(catalog.hostAuthAvailable);
+  const [keys, refreshKeys] = useCloudRead(apiKeyProvider ? prepared : null, getCloudSpeechKeys);
   const keyMissing =
-    cloudProvider !== null &&
+    apiKeyProvider !== null &&
+    !hostAuthAvailable &&
     AsyncResult.isSuccess(keys) &&
     !keys.waiting &&
-    keys.value?.[cloudProvider] === false;
+    keys.value?.[apiKeyProvider] === false;
   const pendingEnvironment = environments.find(
     (entry) => entry.environmentId === pendingCloud?.environmentId,
   );
@@ -695,8 +701,8 @@ export function ReadAloudSettingsSection() {
             keyMissing && cloudProvider ? (
               <span className="text-destructive">
                 {selectedEnvironment
-                  ? gt`${{ environment: selectedEnvironment.label }} has no ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[cloudProvider] }} API key. Add one with the key button.`
-                  : gt`This environment has no ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[cloudProvider] }} API key. Add one with the key button.`}
+                  ? gt`${{ environment: selectedEnvironment.label }} has no ${{ company: cloudSpeechSynthesisCompanyName(cloudProvider) }} API key. Add one with the key button.`
+                  : gt`This environment has no ${{ company: cloudSpeechSynthesisCompanyName(cloudProvider) }} API key. Add one with the key button.`}
               </span>
             ) : remote && error ? (
               <span className="text-destructive">{error}</span>
@@ -832,7 +838,7 @@ export function ReadAloudSettingsSection() {
                   </SelectPopup>
                 </Select>
               </DeviceSelectionLock>
-              {cloudProvider && selectedEnvironment && (
+              {cloudProvider && selectedEnvironment && apiKeyProvider !== null && (
                 <Tooltip>
                   <TooltipTrigger
                     render={
@@ -861,30 +867,49 @@ export function ReadAloudSettingsSection() {
           }
         />
       </SettingsSearchTarget>
-      {pendingCloud && pendingEnvironment && (
-        <ReadAloudKeyDialog
-          key={`${pendingCloud.environmentId}:${pendingCloud.provider}`}
-          environment={pendingEnvironment}
-          provider={pendingCloud.provider}
-          active={
+      {pendingCloud &&
+        pendingEnvironment &&
+        (() => {
+          const pendingKeyProvider = cloudSpeechSynthesisApiKeyProvider(pendingCloud.provider);
+          const pendingActive =
             settings.provider === pendingCloud.provider &&
-            settings.environmentId === pendingCloud.environmentId
-          }
-          onEnable={() =>
+            settings.environmentId === pendingCloud.environmentId;
+          const enablePending = () =>
             change({
               provider: pendingCloud.provider,
               environmentId: pendingCloud.environmentId,
               model: "",
               voice: "",
-            })
-          }
-          close={() => {
+            });
+          const closePending = () => {
             setPendingCloud(null);
             refreshCatalog();
             refreshKeys();
-          }}
-        />
-      )}
+          };
+          const dialogKey = `${pendingCloud.environmentId}:${pendingCloud.provider}`;
+          return pendingKeyProvider === null ||
+            (!pendingActive && cloudSpeechSynthesisSupportsHostAuth(pendingCloud.provider)) ? (
+            <ReadAloudHostAuthDialog
+              key={dialogKey}
+              environment={pendingEnvironment}
+              provider={pendingCloud.provider}
+              supportsSettingsKey={pendingKeyProvider !== null}
+              onEnable={enablePending}
+              close={closePending}
+            />
+          ) : (
+            <ReadAloudKeyDialog
+              key={dialogKey}
+              environment={pendingEnvironment}
+              provider={pendingCloud.provider}
+              apiKeyProvider={pendingKeyProvider}
+              hostAuthAvailable={pendingActive && hostAuthAvailable}
+              active={pendingActive}
+              onEnable={enablePending}
+              close={closePending}
+            />
+          );
+        })()}
       {settings.provider === "off" ? null : (
         <>
           {prepared && localModels.length > 0 && (
@@ -901,7 +926,7 @@ export function ReadAloudSettingsSection() {
             <SettingsRow
               title={gt({ context: "text-to-speech model setting" })`Model`}
               devicePreference
-              description={gt`The ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[cloudProvider] }} model that reads replies aloud.`}
+              description={gt`The ${{ company: cloudSpeechSynthesisCompanyName(cloudProvider) }} model that reads replies aloud.`}
               control={
                 <div className="w-64 max-w-full">
                   <CatalogCombobox
