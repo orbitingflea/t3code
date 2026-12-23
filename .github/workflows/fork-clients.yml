@@ -325,21 +325,28 @@ jobs:
 
       - name: Start emulator
         timeout-minutes: 15
+        env:
+          # By default avdmanager honors the runner's XDG_CONFIG_HOME and the emulator does not.
+          ANDROID_AVD_HOME: ${{ runner.temp }}/avd
         run: |
+          mkdir -p "$ANDROID_AVD_HOME" "$RUNNER_TEMP/launch-check"
           sudo chmod 666 /dev/kvm
           image="system-images;android-35;google_apis;x86_64"
           bin="$ANDROID_HOME/cmdline-tools/latest/bin"
           "$bin/sdkmanager" --install emulator platform-tools "$image" > /dev/null
           echo no | "$bin/avdmanager" create avd --force --name check --package "$image" --device pixel_6
-          "$ANDROID_HOME/emulator/emulator" -avd check -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          "$ANDROID_HOME/emulator/emulator" -avd check -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > "$RUNNER_TEMP/launch-check/emulator.log" 2>&1 &
+          emulator=$!
+          until [ "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null)" = 1 ]; do
+            kill -0 "$emulator" || { cat "$RUNNER_TEMP/launch-check/emulator.log"; exit 1; }
+            sleep 2
+          done
 
       - name: Launch APK
         timeout-minutes: 10
         run: |
           adb="$ANDROID_HOME/platform-tools/adb"
           out="$RUNNER_TEMP/launch-check"
-          mkdir -p "$out"
           "$adb" install "$APK"
           "$adb" logcat -c
           "$adb" shell monkey -p "$PACKAGE" -c android.intent.category.LAUNCHER 1
