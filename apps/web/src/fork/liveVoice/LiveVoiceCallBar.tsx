@@ -1,4 +1,3 @@
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   AlertCircleIcon,
@@ -65,6 +64,8 @@ function useLiveVoiceEscapeListener(
       if (
         event.key !== "Escape" ||
         event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
         event.metaKey ||
         event.ctrlKey ||
         event.altKey
@@ -88,13 +89,7 @@ function useLiveVoiceTargetPresented(target: LiveVoiceTarget | null): boolean {
     const draft = store.getDraftThread(target.draftTarget);
     return draft !== null && draft.environmentId === target.environmentId;
   });
-  const ownerPresented = useVoiceOwnerPresented(
-    target && draftStillMatchesEnv ? target.ownerKey : null,
-  );
-  const threadPresented = useVoiceOwnerPresented(
-    target ? scopedThreadKey(scopeThreadRef(target.environmentId, target.threadId)) : null,
-  );
-  return ownerPresented || threadPresented;
+  return useVoiceOwnerPresented(target && draftStillMatchesEnv ? target.ownerKey : null);
 }
 
 export function DockedLiveVoiceBar(props: {

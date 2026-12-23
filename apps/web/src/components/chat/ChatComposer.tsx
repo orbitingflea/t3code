@@ -555,6 +555,7 @@ export interface ChatComposerProps {
   isRevertingCheckpoint?: boolean;
   sendDisabledReason: string | null;
   isPreparingWorktree: boolean;
+  pendingNewWorktree?: boolean | undefined;
   canSteer: boolean;
   bannerItems: readonly ComposerBannerStackItem[];
   /** The Scroll to end button is showing just above the composer, where the level pill floats. */
@@ -5678,7 +5679,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         ownerKey={composerDraftTargetKey}
                         label={activeThread?.title ?? null}
                         draftTarget={composerDraftTarget}
-                        disabled={dictationDisabled || !acceptsAudio}
+                        disabled={
+                          dictationDisabled ||
+                          isSendDisabled ||
+                          isRevertingCheckpoint ||
+                          isPreparingWorktree ||
+                          environmentUnavailable ||
+                          !acceptsAudio
+                        }
+                        pendingNewWorktree={props.pendingNewWorktree}
                         modelSelection={selectedModelSelection}
                         runtimeMode={compatibleRuntimeMode}
                         draftSeed={{

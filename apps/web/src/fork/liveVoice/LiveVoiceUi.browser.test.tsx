@@ -7,6 +7,7 @@ import {
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
+import { useComposerDraftStore } from "../../composerDraftStore";
 import { claimVoiceMicrophone, presentVoiceOwner } from "../../speech/voiceInputSession";
 import { DockedLiveVoiceBar, GlobalLiveVoiceBar } from "./LiveVoiceCallBar";
 import { LiveVoiceToggleButton } from "./LiveVoiceToggleButton";
@@ -129,9 +130,19 @@ describe("Live voice UI", () => {
     window.dispatchEvent(silentEscape);
     expect(silentEscape.defaultPrevented).toBe(false);
 
-    // Esc while speaking turns buffered speech into a draft and prevents default.
+    // Esc while composing IME text must not be intercepted even while speaking.
     h.emitSpeech(20, 0.9);
     await expect.element(screen.getByText("Speaking")).toBeVisible();
+    const composingEscape = new KeyboardEvent("keydown", {
+      key: "Escape",
+      isComposing: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(composingEscape);
+    expect(composingEscape.defaultPrevented).toBe(false);
+    expect(h.drafted).toHaveLength(0);
+
+    // Esc while speaking turns buffered speech into a draft and prevents default.
     const speechEscape = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
     window.dispatchEvent(speechEscape);
     expect(speechEscape.defaultPrevented).toBe(true);
@@ -219,19 +230,23 @@ describe("Live voice UI", () => {
     expect(document.querySelector('[data-live-voice-bar="docked"]')).toBeNull();
     expect(document.querySelector('[data-live-voice-bar="floating"]')).not.toBeNull();
 
-    // Unmount and remount the toggle button with a new model selection (simulating returning to the thread).
+    // Unmount and update the thread's composer draft store model selection (simulating switching models and leaving the thread).
     await screen.rerender(<GlobalLiveVoiceBar controller={h.controller} />);
-    await screen.rerender(renderToggle(updatedModel));
+    useComposerDraftStore.getState().setModelSelection({ environmentId, threadId }, updatedModel);
 
     // Trigger a failed utterance send while off-screen (floating bar visible) and verify error + dismiss.
-    h.emitSpeech(20, 0.9);
-    await screen.getByRole("button", { name: "Mute live voice" }).click();
-    await expect.element(screen.getByText(/Upload rejected/)).toBeVisible();
-    expect(observedModels).toEqual(["gpt-5.4-codex"]);
-    await screen.getByRole("button", { name: "Dismiss error" }).click();
-    await expect.element(screen.getByText("Muted")).toBeVisible();
+    try {
+      h.emitSpeech(20, 0.9);
+      await screen.getByRole("button", { name: "Mute live voice" }).click();
+      await expect.element(screen.getByText(/Upload rejected/)).toBeVisible();
+      expect(observedModels).toEqual(["gpt-5.4-codex"]);
+      await screen.getByRole("button", { name: "Dismiss error" }).click();
+      await expect.element(screen.getByText("Muted")).toBeVisible();
 
-    await screen.getByRole("button", { name: "Hang up live voice" }).click();
+      await screen.getByRole("button", { name: "Hang up live voice" }).click();
+    } finally {
+      useComposerDraftStore.getState().setModelSelection({ environmentId, threadId }, null);
+    }
   });
 
   it("stops an active voice microphone claim when another browser tab claims the microphone", async () => {

@@ -1,5 +1,7 @@
 import {
   EnvironmentAuthInvalidError,
+  EnvironmentOperationForbiddenError,
+  EnvironmentScopeRequiredError,
   VOICE_TURN_ENDPOINT_HTTP_PATH,
   VOICE_TURN_ENDPOINT_PREPARE_HTTP_PATH,
   VOICE_VAD_MODEL_HTTP_PATH,
@@ -18,14 +20,16 @@ import * as ManagedRelay from "../relay/managedRelay.ts";
 import type { RemoteEnvironmentRequestError } from "../rpc/http.ts";
 import { executeAuthenticatedEnvironmentRawHttpRequest } from "../state/environmentHttpAuth.ts";
 
-const PREPARE_TIMEOUT_MS = 130_000;
+const PREPARE_TIMEOUT_MS = 160_000;
 const DETECT_TIMEOUT_MS = 15_000;
-const VAD_MODEL_TIMEOUT_MS = 130_000;
+const VAD_MODEL_TIMEOUT_MS = 160_000;
 
 const decodeResult = Schema.decodeUnknownEffect(VoiceTurnEndpointResult);
 const decodePrepare = Schema.decodeUnknownEffect(VoiceTurnEndpointPrepareResult);
 const decodeError = Schema.decodeUnknownOption(VoiceTurnEndpointErrorResponse);
 const decodeAuthInvalid = Schema.decodeUnknownOption(EnvironmentAuthInvalidError);
+const decodeScopeRequired = Schema.decodeUnknownOption(EnvironmentScopeRequiredError);
+const decodeOperationForbidden = Schema.decodeUnknownOption(EnvironmentOperationForbiddenError);
 
 type VoicePreparedConnection = Pick<
   PreparedConnection,
@@ -80,6 +84,7 @@ const executeVoiceRequest = Effect.fn("clientRuntime.fork.voiceTurnEndpoint.exec
     readonly path: string;
     readonly timeoutMs: number;
     readonly body?: { readonly bytes: Uint8Array; readonly contentType: string };
+    readonly canSend?: () => boolean;
     readonly parse: (
       response: HttpClientResponse.HttpClientResponse,
     ) => Effect.Effect<VoiceOutcome<A>>;
@@ -99,6 +104,9 @@ const executeVoiceRequest = Effect.fn("clientRuntime.fork.voiceTurnEndpoint.exec
       timeoutMs: input.timeoutMs,
       requestInit: { redirect: "error" },
       request: Effect.fnUntraced(function* ({ url, headers }) {
+        if (input.canSend?.() === false) {
+          return yield* Effect.interrupt;
+        }
         let req = input.method === "GET" ? HttpClientRequest.get(url) : HttpClientRequest.post(url);
         if (headers.authorization !== undefined) {
           req = HttpClientRequest.setHeader(req, "authorization", headers.authorization);
@@ -113,20 +121,17 @@ const executeVoiceRequest = Effect.fn("clientRuntime.fork.voiceTurnEndpoint.exec
           );
         }
         const res = yield* httpClient.execute(req);
-        if (res.status === 401) {
-          const json = yield* res.json.pipe(Effect.orElseSucceed(() => undefined));
-          const authError = decodeAuthInvalid(json);
-          if (Option.isSome(authError)) return yield* authError.value;
-          return {
-            _tag: "error",
-            error: new VoiceTurnEndpointClientError({
-              status: 401,
-              message: "Voice request failed with HTTP 401.",
-            }),
-          } satisfies VoiceOutcome<A>;
-        }
         if (res.status < 200 || res.status >= 300) {
           const json = yield* res.json.pipe(Effect.orElseSucceed(() => undefined));
+          if (res.status === 401) {
+            const authError = decodeAuthInvalid(json);
+            if (Option.isSome(authError)) return yield* authError.value;
+          } else if (res.status === 403) {
+            const scopeError = decodeScopeRequired(json);
+            if (Option.isSome(scopeError)) return yield* scopeError.value;
+            const forbiddenError = decodeOperationForbidden(json);
+            if (Option.isSome(forbiddenError)) return yield* forbiddenError.value;
+          }
           const decoded = decodeError(json);
           if (Option.isSome(decoded)) {
             return {
@@ -193,6 +198,7 @@ export const detectEnvironmentVoiceTurnEndpoint = (
   prepared: VoicePreparedConnection,
   audio: Uint8Array,
   contentType: "application/octet-stream" | "audio/wav" = "application/octet-stream",
+  canSend?: () => boolean,
 ): Effect.Effect<VoiceTurnEndpointResult, VoiceTurnEndpointClientError, HttpClient.HttpClient> =>
   executeVoiceRequest({
     prepared,
@@ -200,6 +206,7 @@ export const detectEnvironmentVoiceTurnEndpoint = (
     path: VOICE_TURN_ENDPOINT_HTTP_PATH,
     timeoutMs: DETECT_TIMEOUT_MS,
     body: { bytes: audio, contentType },
+    ...(canSend ? { canSend } : {}),
     parse: (response) =>
       response.json.pipe(
         Effect.flatMap(decodeResult),

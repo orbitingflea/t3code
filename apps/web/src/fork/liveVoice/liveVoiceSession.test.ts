@@ -131,7 +131,7 @@ describe("LiveVoiceSessionController", () => {
     expect(h.controller.getSnapshot().phase).toBe("speaking");
     expect(h.controller.getSnapshot().hasBufferedSpeech).toBe(true);
 
-    h.emitSpeech(15, 0.05);
+    h.emitSpeech(20, 0.05);
     await vi.waitFor(() => {
       expect(h.sent).toHaveLength(1);
     });
@@ -214,7 +214,7 @@ describe("LiveVoiceSessionController", () => {
     expect(h.sent[2]!.target.threadId).toBe(targetB.threadId);
     expect(h.controller.getSnapshot().phase).toBe("idle");
     expect(h.captureStops()).toBe(2);
-    expect(h.vadFlushes()).toBe(2);
+    expect(h.vadFlushes()).toBe(3);
   });
 
   it("drains final audio on hangUp, keeps speech when draft attach fails, and isolates claim tokens", async () => {
@@ -258,7 +258,7 @@ describe("LiveVoiceSessionController", () => {
       expect(h.sent).toHaveLength(1);
     });
 
-    // If Esc draft attachment fails, return false and preserve buffered speech.
+    // If Esc draft attachment fails, cancel the utterance anyway so speech can never auto-send.
     const h2 = createHarness({
       attachUtteranceToDraft: (target, wav) => {
         if (failDraft) throw new Error("Draft attachment limit reached.");
@@ -267,9 +267,12 @@ describe("LiveVoiceSessionController", () => {
     });
     await h2.controller.start(makeTarget("thread-draft-fail"));
     h2.emitSpeech(20, 0.9);
-    expect(h2.controller.cancelUtteranceToDraft()).toBe(false);
-    expect(h2.controller.getSnapshot().hasBufferedSpeech).toBe(true);
+    expect(h2.controller.cancelUtteranceToDraft()).toBe(true);
+    expect(h2.controller.getSnapshot().hasBufferedSpeech).toBe(false);
+    expect(h2.controller.getSnapshot().error).toContain("Draft attachment limit reached.");
+    expect(h2.sent).toHaveLength(0);
     failDraft = false;
+    h2.emitSpeech(20, 0.9);
     expect(h2.controller.cancelUtteranceToDraft()).toBe(true);
     expect(h2.drafted).toHaveLength(1);
     await h2.controller.hangUp();

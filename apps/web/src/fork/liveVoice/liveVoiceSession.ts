@@ -55,6 +55,7 @@ import {
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
 import {
   claimVoiceMicrophone,
+  getPresentedVoiceOwnerWindow,
   isVoiceOwnerPresented,
   type VoiceMicrophoneOwner,
 } from "../../speech/voiceInputSession";
@@ -181,24 +182,21 @@ function isDraftOwnerOnTargetEnvironment(target: LiveVoiceTarget): boolean {
   return draft !== null && draft.environmentId === target.environmentId;
 }
 
-function isLiveVoiceTargetPresented(target: LiveVoiceTarget): boolean {
-  if (
-    isVoiceOwnerPresented(scopedThreadKey(scopeThreadRef(target.environmentId, target.threadId)))
-  ) {
-    return true;
+function resolvePresentedWindow(ownerOrTarget: string | LiveVoiceTarget): Window | null {
+  const ownerKey = typeof ownerOrTarget === "string" ? ownerOrTarget : ownerOrTarget.ownerKey;
+  if (typeof ownerOrTarget !== "string" && !isDraftOwnerOnTargetEnvironment(ownerOrTarget)) {
+    return null;
   }
-  return isDraftOwnerOnTargetEnvironment(target) && isVoiceOwnerPresented(target.ownerKey);
+  if (!isVoiceOwnerPresented(ownerKey)) return null;
+  return getPresentedVoiceOwnerWindow(ownerKey) ?? (typeof window === "undefined" ? null : window);
 }
 
 export function readBoundThreadSelectedText(
   ownerOrTarget: string | LiveVoiceTarget,
 ): string | undefined {
-  const presented =
-    typeof ownerOrTarget === "string"
-      ? isVoiceOwnerPresented(ownerOrTarget)
-      : isLiveVoiceTargetPresented(ownerOrTarget);
-  if (!presented || typeof window === "undefined") return undefined;
-  const selection = window.getSelection();
+  const ownerWindow = resolvePresentedWindow(ownerOrTarget);
+  if (!ownerWindow) return undefined;
+  const selection = ownerWindow.getSelection();
   if (!selection || selection.isCollapsed) return undefined;
   if (
     isEditableSelectionNode(selection.anchorNode) ||
@@ -270,7 +268,12 @@ function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps {
     },
     detectTurnEndpoint: async (environmentId, wav, signal) => {
       const result = await runEnvironmentSpeech(
-        detectEnvironmentVoiceTurnEndpoint(requirePrepared(environmentId), wav, "audio/wav"),
+        detectEnvironmentVoiceTurnEndpoint(
+          requirePrepared(environmentId),
+          wav,
+          "audio/wav",
+          () => !signal.aborted,
+        ),
         { signal },
       );
       return { complete: result.complete };
@@ -285,8 +288,9 @@ function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps {
       return stream;
     },
     dispatchVoiceTurn: async ({ target, wav, selectedText }) => {
-      const sendOptions = target.readSendOptions();
-      if (!sendOptions) throw new Error("This thread is not ready to send voice messages.");
+      if (!target.readSendOptions()) {
+        throw new Error("This thread is not ready to send voice messages.");
+      }
       const file = recordingFile(wav);
       const attachment = createComposerFileAttachment(file);
       startAttachmentUpload({ environmentId: target.environmentId, image: attachment });
@@ -305,6 +309,11 @@ function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps {
           );
         }
 
+        const sendOptions = target.readSendOptions();
+        if (!sendOptions) {
+          throw new Error("This thread is not ready to send voice messages.");
+        }
+
         const createdAt = new Date().toISOString();
         if (!sendOptions.bootstrap?.createThread) {
           const details = appAtomRegistry.get(
@@ -314,7 +323,7 @@ function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps {
             }),
           );
           const serverRuntimeMode = Option.getOrUndefined(details.data)?.thread.runtimeMode;
-          if (serverRuntimeMode !== sendOptions.runtimeMode) {
+          if (serverRuntimeMode !== undefined && serverRuntimeMode !== sendOptions.runtimeMode) {
             const modeResult = await runAtomCommand(
               appAtomRegistry,
               threadEnvironment.setRuntimeMode,
@@ -403,7 +412,7 @@ export class LiveVoiceSessionController {
   private pendingHangUp: Promise<void> | null = null;
   private sessionGeneration = 0;
   private pendingSends = 0;
-  private sendChain: Promise<void> = Promise.resolve();
+  private readonly sendChains = new Map<string, Promise<void>>();
 
   constructor(deps?: Partial<LiveVoiceSessionDeps>) {
     this.deps = { ...createDefaultLiveVoiceSessionDeps(), ...deps };
@@ -527,42 +536,66 @@ export class LiveVoiceSessionController {
     const generation = this.sessionGeneration;
     const nextMuted = fsm.getSnapshot().phase !== "muted";
     this.abortPauseCheck();
-    if (nextMuted) {
-      this.capture?.pause();
-      this.vadClient?.reset();
-      this.resetLevels();
-    }
-    const actions = fsm.setMuted(nextMuted);
     if (!nextMuted) {
+      const actions = fsm.setMuted(false);
+      this.vadClient?.reset();
       this.capture?.start();
+      this.handleActions(actions, generation);
+      this.syncActiveSnapshot(generation);
+      return;
     }
-    this.handleActions(actions, generation);
+
+    this.capture?.pause();
+    this.resetLevels();
+    fsm.beginMute();
     this.syncActiveSnapshot(generation);
+
+    const finalizeMute = () => {
+      if (generation !== this.sessionGeneration || this.pendingHangUp || this.fsm !== fsm) {
+        return;
+      }
+      const actions = fsm.finishMute();
+      if (fsm.getSnapshot().phase === "muted") {
+        this.vadClient?.reset();
+      }
+      this.handleActions(actions, generation);
+      this.syncActiveSnapshot(generation);
+    };
+
+    const vadClient = this.vadClient;
+    if (!vadClient) {
+      finalizeMute();
+      return;
+    }
+    void vadClient
+      .flush()
+      .catch(() => undefined)
+      .then(finalizeMute);
   }
 
   cancelUtteranceToDraft(): boolean {
     const fsm = this.fsm;
-    if (!fsm || !this.target || this.pendingHangUp) return false;
+    const target = this.target;
+    if (!fsm || !target || this.pendingHangUp) return false;
     const phase = fsm.getSnapshot().phase;
     if (phase !== "speaking" && phase !== "checking_pause") return false;
-    const pcm = fsm.peekBufferedSpeech();
-    if (pcm) {
-      try {
-        this.deps.attachUtteranceToDraft(this.target, encodeSpeechWav(pcm));
-      } catch (error) {
-        const message = errorText(error, "Could not save draft voice recording.");
-        this.publish({ ...this.snapshot, error: message });
-        this.deps.notifyError(message);
-        return false;
-      }
-    }
     const generation = this.sessionGeneration;
     this.abortPauseCheck();
-    fsm.cancelToDraft();
+    const actions = fsm.cancelToDraft();
     this.capture?.pause();
     this.capture?.start();
     this.vadClient?.reset();
     this.syncActiveSnapshot(generation);
+    for (const action of actions) {
+      if (action.type !== "draft") continue;
+      try {
+        this.deps.attachUtteranceToDraft(target, encodeSpeechWav(action.pcm));
+      } catch (error) {
+        const message = errorText(error, "Could not save draft voice recording.");
+        this.publish({ ...this.snapshot, error: message });
+        this.deps.notifyError(message);
+      }
+    }
     return true;
   }
 
@@ -580,7 +613,13 @@ export class LiveVoiceSessionController {
 
       this.abortPauseCheck();
       try {
-        if (capture && vadClient && fsm && target && fsm.getSnapshot().phase !== "muted") {
+        if (
+          capture &&
+          vadClient &&
+          fsm &&
+          target &&
+          (fsm.getSnapshot().phase !== "muted" || fsm.isPendingMute())
+        ) {
           await capture.stop().catch(() => undefined);
           if (generation === this.sessionGeneration) {
             await vadClient.flush().catch(() => undefined);
@@ -691,7 +730,9 @@ export class LiveVoiceSessionController {
           : this.snapshot.phase,
     });
 
-    this.sendChain = this.sendChain
+    const queueKey = scopedThreadKey(scopeThreadRef(target.environmentId, target.threadId));
+    const prevChain = this.sendChains.get(queueKey) ?? Promise.resolve();
+    const nextChain = prevChain
       .then(async () => {
         try {
           await this.deps.dispatchVoiceTurn({ target, wav, selectedText });
@@ -700,8 +741,9 @@ export class LiveVoiceSessionController {
           try {
             this.deps.attachUtteranceToDraft(target, wav);
             message = `${message} Saved recording as a draft attachment.`;
-          } catch {
-            // Keep the original send failure message when draft fallback also fails.
+          } catch (draftError) {
+            const draftReason = errorText(draftError, "Could not save draft voice recording.");
+            message = `${message} ${draftReason}`;
           }
           if (matchesLiveVoiceTarget(this.target, target.environmentId, target.threadId)) {
             this.publish({ ...this.snapshot, error: message });
@@ -710,6 +752,9 @@ export class LiveVoiceSessionController {
         }
       })
       .finally(() => {
+        if (this.sendChains.get(queueKey) === nextChain) {
+          this.sendChains.delete(queueKey);
+        }
         this.pendingSends = Math.max(0, this.pendingSends - 1);
         if (this.fsm && this.target) {
           this.syncActiveSnapshot(this.sessionGeneration);
@@ -717,6 +762,7 @@ export class LiveVoiceSessionController {
           this.publish({ ...this.snapshot, pendingSends: this.pendingSends });
         }
       });
+    this.sendChains.set(queueKey, nextChain);
   }
 
   private failSession(message: string, generation: number): void {

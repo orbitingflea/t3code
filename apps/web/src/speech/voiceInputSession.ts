@@ -266,10 +266,18 @@ export class VoiceInputSession {
         options,
       ).then((result) => result.text);
     };
+    const recorder = {
+      ...platform.recorder,
+      stop: () =>
+        platform.recorder.stop().finally(() => {
+          this.releaseMicrophone?.();
+          this.releaseMicrophone = null;
+        }),
+    };
     this.controller = new VoiceInputController({
       retryFailedRecording: true,
       retryFailedRecordingHandler: () => this.target?.retryFailedRecording === true,
-      recorder: platform.recorder,
+      recorder,
       canStart: () => !this.target?.attachRecording || readRawAudioChoice() === true,
       getRecordingHandler: () => {
         if (!this.target?.attachRecording) return null;
@@ -341,7 +349,7 @@ export class VoiceInputSession {
         }
         if (state.phase !== "recording" && state.phase !== "transcribing")
           this.publishActivity(SILENT_ACTIVITY);
-        if (state.phase !== "preparing" && state.phase !== "recording") {
+        if (state.phase === "idle" || state.phase === "error") {
           this.releaseMicrophone?.();
           this.releaseMicrophone = null;
         }
@@ -427,9 +435,15 @@ export class VoiceInputSession {
 
     const claim = claimVoiceMicrophone(this.micOwner);
     if (typeof claim === "function") return beginStart(claim);
+    this.publish({ ...this.snapshot, target });
     return claim.then((release) => {
       if (release) return beginStart(release);
-      if (this.pendingStartTarget === target) this.pendingStartTarget = null;
+      if (this.pendingStartTarget === target) {
+        this.pendingStartTarget = null;
+        if (this.snapshot.target === target && this.target !== target) {
+          this.publish({ ...this.snapshot, target: this.target });
+        }
+      }
       return undefined;
     });
   }
@@ -478,9 +492,13 @@ export class VoiceInputSession {
   }
 
   abandon(): void {
+    const pendingTarget = this.pendingStartTarget;
     this.startSerial += 1;
     this.pendingStartTarget = null;
     this.pendingAction = null;
+    if (pendingTarget && this.snapshot.target === pendingTarget && this.target !== pendingTarget) {
+      this.publish({ ...this.snapshot, target: this.target });
+    }
     this.controller.cancel();
   }
 
@@ -495,6 +513,9 @@ export class VoiceInputSession {
       if (!pendingTarget.persistent || pendingTarget.readDraft() === null) {
         this.startSerial += 1;
         this.pendingStartTarget = null;
+        if (this.snapshot.target === pendingTarget && this.target !== pendingTarget) {
+          this.publish({ ...this.snapshot, target: this.target });
+        }
       }
     }
     if (this.target?.ownerKey !== ownerKey) return;
@@ -669,7 +690,7 @@ export function useVoiceInputSessionActivity<T>(
 }
 
 // Editors register the owner they show, so the indicator appears only while its draft is off screen.
-const presentedOwners = new Map<string, number>();
+const presentedOwners = new Map<string, Array<Window | null>>();
 const presentationListeners = new Set<() => void>();
 
 export interface VoiceMicrophoneOwner {
@@ -779,16 +800,32 @@ export function claimVoiceMicrophone(
 }
 
 export function isVoiceOwnerPresented(ownerKey: string | null): boolean {
-  return ownerKey !== null && presentedOwners.has(ownerKey);
+  return ownerKey !== null && (presentedOwners.get(ownerKey)?.length ?? 0) > 0;
 }
 
-export function presentVoiceOwner(ownerKey: string): () => void {
-  presentedOwners.set(ownerKey, (presentedOwners.get(ownerKey) ?? 0) + 1);
+export function getPresentedVoiceOwnerWindow(ownerKey: string | null): Window | null {
+  if (ownerKey === null) return null;
+  const windows = presentedOwners.get(ownerKey);
+  if (!windows) return null;
+  for (let i = windows.length - 1; i >= 0; i -= 1) {
+    const candidate = windows[i];
+    if (candidate) return candidate;
+  }
+  return null;
+}
+
+export function presentVoiceOwner(ownerKey: string, ownerWindow: Window | null = null): () => void {
+  const list = presentedOwners.get(ownerKey);
+  if (list) list.push(ownerWindow);
+  else presentedOwners.set(ownerKey, [ownerWindow]);
   for (const listener of presentationListeners) listener();
   return () => {
-    const count = (presentedOwners.get(ownerKey) ?? 1) - 1;
-    if (count > 0) presentedOwners.set(ownerKey, count);
-    else presentedOwners.delete(ownerKey);
+    const current = presentedOwners.get(ownerKey);
+    if (current) {
+      const idx = current.lastIndexOf(ownerWindow);
+      if (idx >= 0) current.splice(idx, 1);
+      if (current.length === 0) presentedOwners.delete(ownerKey);
+    }
     for (const listener of presentationListeners) listener();
   };
 }

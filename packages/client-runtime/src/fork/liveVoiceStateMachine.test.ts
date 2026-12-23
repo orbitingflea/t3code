@@ -32,7 +32,8 @@ describe("LiveVoiceStateMachine", () => {
     expect(fsm.getSnapshot().phase).toBe("speaking");
     expect(fsm.getSnapshot().hasBufferedSpeech).toBe(false);
 
-    const actions = pushMany(fsm, 14, 0.05, 0.09);
+    // 19 frames (608 ms) silence discards brief noise under 0.5 s.
+    const actions = pushMany(fsm, 19, 0.05, 0.09);
     expect(actions).toEqual([]);
     expect(fsm.getSnapshot().phase).toBe("listening");
     expect(fsm.getSnapshot().hasBufferedSpeech).toBe(false);
@@ -67,8 +68,8 @@ describe("LiveVoiceStateMachine", () => {
     // 320 frames (~10.24 s) voiced speech marked with 0.77.
     expect(pushMany(fsm, 320, 0.9, 0.77)).toEqual([]);
 
-    // 13 frames (416 ms) silence triggers Smart Turn check with trailing 8 s (128,000 samples).
-    const pauseActions = pushMany(fsm, 13, 0.05, 0);
+    // 19 frames (608 ms) silence triggers Smart Turn check with trailing 8 s (128,000 samples).
+    const pauseActions = pushMany(fsm, 19, 0.05, 0);
     expect(pauseActions).toHaveLength(1);
     const check = pauseActions[0]!;
     expect(check.type).toBe("check_turn_endpoint");
@@ -96,9 +97,9 @@ describe("LiveVoiceStateMachine", () => {
   it("ignores stale pause-check completions when speech resumes and falls back after 10 s silence", () => {
     const fsm = new LiveVoiceStateMachine();
 
-    // Speak 640 ms, pause 416 ms -> check #1.
+    // Speak 640 ms, pause 608 ms -> check #1.
     pushMany(fsm, 20, 0.9, 0.5);
-    const firstCheck = pushMany(fsm, 13, 0.05, 0);
+    const firstCheck = pushMany(fsm, 19, 0.05, 0);
     expect(firstCheck).toHaveLength(1);
     const check1Id = firstCheck[0]!.type === "check_turn_endpoint" ? firstCheck[0]!.checkId : -1;
 
@@ -107,15 +108,15 @@ describe("LiveVoiceStateMachine", () => {
     expect(fsm.getSnapshot().phase).toBe("speaking");
     expect(fsm.resolvePauseCheck(check1Id, { kind: "result", complete: true })).toEqual([]);
 
-    // Pause 416 ms -> check #2 returns incomplete, so keep recording without re-polling Smart Turn.
-    const secondCheck = pushMany(fsm, 13, 0.05, 0);
+    // Pause 608 ms -> check #2 returns incomplete, so keep recording without re-polling Smart Turn.
+    const secondCheck = pushMany(fsm, 19, 0.05, 0);
     expect(secondCheck).toHaveLength(1);
     const check2Id = secondCheck[0]!.type === "check_turn_endpoint" ? secondCheck[0]!.checkId : -1;
     expect(fsm.resolvePauseCheck(check2Id, { kind: "result", complete: false })).toEqual([]);
     expect(fsm.getSnapshot().phase).toBe("speaking");
 
-    // Continuing silence up to 10 s (313 total silence frames; 13 already pushed) triggers fallback once.
-    const almost = pushMany(fsm, 299, 0.05, 0);
+    // Continuing silence up to 10 s (313 total silence frames; 19 already pushed) triggers fallback once.
+    const almost = pushMany(fsm, 293, 0.05, 0);
     expect(almost).toEqual([]);
     const fallback = pushMany(fsm, 1, 0.05, 0);
     expect(fallback).toHaveLength(1);
@@ -123,7 +124,7 @@ describe("LiveVoiceStateMachine", () => {
     if (fallback[0]!.type === "send") {
       expect(fallback[0]!.reason).toBe("silence_fallback");
       // Trailing 10 s silence is trimmed down to 320 ms (5120 samples).
-      expect(fallback[0]!.pcm.length).toBe((20 + 13 + 5) * FRAME_SAMPLES + 5120);
+      expect(fallback[0]!.pcm.length).toBe((20 + 19 + 5) * FRAME_SAMPLES + 5120);
     }
     expect(fsm.getSnapshot().phase).toBe("listening");
   });
@@ -168,7 +169,8 @@ describe("LiveVoiceStateMachine", () => {
     expect(pushMany(fsm, 31, 0.9, 0.5)).toEqual([]);
     expect(fsm.getSnapshot().phase).toBe("speaking");
 
-    // 32nd frame crosses 1000 ms -> force-send clamped to exact maxUtteranceMs (16,000 samples).
+    // 32nd frame crosses 1000 ms -> force-send clamped to exact maxUtteranceMs (16,000 samples),
+    // carrying the 384 overflow samples and active speech hysteresis into the next utterance.
     const actions = pushMany(fsm, 1, 0.9, 0.5);
     expect(actions).toHaveLength(1);
     expect(actions[0]!.type).toBe("send");
@@ -177,6 +179,13 @@ describe("LiveVoiceStateMachine", () => {
       expect(actions[0]!.pcm.length).toBe(16_000);
       expect(actions[0]!.durationMs).toBe(1_000);
     }
-    expect(fsm.getSnapshot().phase).toBe("listening");
+    expect(fsm.getSnapshot().phase).toBe("speaking");
+    // Continued speech in the 0.35..0.5 hysteresis band stays voiced without dropping samples.
+    expect(pushMany(fsm, 6, 0.4, 0.6)).toEqual([]);
+    const tail = fsm.hangUp();
+    expect(tail).toHaveLength(1);
+    if (tail[0]!.type === "send") {
+      expect(tail[0]!.pcm.length).toBe(384 + 6 * FRAME_SAMPLES);
+    }
   });
 });

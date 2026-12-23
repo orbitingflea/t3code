@@ -24,7 +24,12 @@ export type SileroVadWorkerRequest =
 export type SileroVadWorkerResponse =
   | { readonly type: "ready"; readonly requestId: number }
   | { readonly type: "flushed"; readonly requestId: number }
-  | { readonly type: "error"; readonly requestId: number | null; readonly message: string }
+  | {
+      readonly type: "error";
+      readonly requestId: number | null;
+      readonly generation?: number;
+      readonly message: string;
+    }
   | {
       readonly type: "frames";
       readonly generation: number;
@@ -85,6 +90,72 @@ async function handleInit(requestId: number, modelBytes: ArrayBuffer): Promise<v
   }
 }
 
+async function runSingleFrame(
+  activeSession: ort.InferenceSession,
+  frame: Float32Array,
+  windowBuffer: Float32Array,
+): Promise<number> {
+  windowBuffer.set(contextData, 0);
+  windowBuffer.set(frame, SILERO_CONTEXT_SAMPLES);
+
+  const inputTensor = new ort.Tensor("float32", windowBuffer, [1, SILERO_WINDOW_SAMPLES]);
+  const stateTensor = new ort.Tensor("float32", stateData, [2, 1, 128]);
+  const outputs = await activeSession.run({
+    input: inputTensor,
+    state: stateTensor,
+    sr: srTensor,
+  });
+
+  const probTensor = outputs.output;
+  const nextStateTensor = outputs.stateN;
+  if (!probTensor || probTensor.data.length === 0) {
+    throw new Error("Silero VAD model returned no speech probability output.");
+  }
+  const rawProbability = Number(probTensor.data[0]);
+  if (!Number.isFinite(rawProbability)) {
+    throw new Error("Silero VAD model returned a non-finite speech probability.");
+  }
+  if (
+    !nextStateTensor ||
+    !(nextStateTensor.data instanceof Float32Array) ||
+    nextStateTensor.data.length !== SILERO_STATE_SIZE
+  ) {
+    throw new Error("Silero VAD model returned an unexpected state tensor.");
+  }
+
+  stateData.set(nextStateTensor.data);
+  contextData.set(frame.subarray(SILERO_FRAME_SAMPLES - SILERO_CONTEXT_SAMPLES));
+  return Math.max(0, Math.min(1, rawProbability));
+}
+
+async function handleFlush(requestId: number, generation: number): Promise<void> {
+  const activeSession = session;
+  if (activeSession && generation === currentGeneration && pendingPcm.length > 0) {
+    const trailing = pendingPcm.slice();
+    pendingPcm = new Float32Array(0);
+    const padded = new Float32Array(SILERO_FRAME_SAMPLES);
+    padded.set(trailing, 0);
+    const windowBuffer = new Float32Array(SILERO_WINDOW_SAMPLES);
+    try {
+      const speechProbability = await runSingleFrame(activeSession, padded, windowBuffer);
+      if (generation === currentGeneration) {
+        postResponse(
+          { type: "frames", generation, frames: [{ pcm: trailing.buffer, speechProbability }] },
+          [trailing.buffer],
+        );
+      }
+    } catch (error) {
+      postResponse({
+        type: "error",
+        requestId: null,
+        generation,
+        message: `Silero VAD inference failed: ${errorMessage(error)}`,
+      });
+    }
+  }
+  postResponse({ type: "flushed", requestId });
+}
+
 async function handleProcess(generation: number, pcmBuffer: ArrayBuffer): Promise<void> {
   const activeSession = session;
   if (!activeSession || generation !== currentGeneration) {
@@ -115,39 +186,7 @@ async function handleProcess(generation: number, pcmBuffer: ArrayBuffer): Promis
     for (let i = 0; i < frameCount; i += 1) {
       const start = i * SILERO_FRAME_SAMPLES;
       const frame = combined.slice(start, start + SILERO_FRAME_SAMPLES);
-
-      windowBuffer.set(contextData, 0);
-      windowBuffer.set(frame, SILERO_CONTEXT_SAMPLES);
-
-      const inputTensor = new ort.Tensor("float32", windowBuffer, [1, SILERO_WINDOW_SAMPLES]);
-      const stateTensor = new ort.Tensor("float32", stateData, [2, 1, 128]);
-      const outputs = await activeSession.run({
-        input: inputTensor,
-        state: stateTensor,
-        sr: srTensor,
-      });
-
-      const probTensor = outputs.output;
-      const nextStateTensor = outputs.stateN;
-      if (!probTensor || probTensor.data.length === 0) {
-        throw new Error("Silero VAD model returned no speech probability output.");
-      }
-      const rawProbability = Number(probTensor.data[0]);
-      if (!Number.isFinite(rawProbability)) {
-        throw new Error("Silero VAD model returned a non-finite speech probability.");
-      }
-      if (
-        !nextStateTensor ||
-        !(nextStateTensor.data instanceof Float32Array) ||
-        nextStateTensor.data.length !== SILERO_STATE_SIZE
-      ) {
-        throw new Error("Silero VAD model returned an unexpected state tensor.");
-      }
-
-      const speechProbability = Math.max(0, Math.min(1, rawProbability));
-      stateData.set(nextStateTensor.data);
-      contextData.set(frame.subarray(SILERO_FRAME_SAMPLES - SILERO_CONTEXT_SAMPLES));
-
+      const speechProbability = await runSingleFrame(activeSession, frame, windowBuffer);
       frames.push({ pcm: frame.buffer, speechProbability });
       transfer.push(frame.buffer);
     }
@@ -159,6 +198,7 @@ async function handleProcess(generation: number, pcmBuffer: ArrayBuffer): Promis
     postResponse({
       type: "error",
       requestId: null,
+      generation,
       message: `Silero VAD inference failed: ${errorMessage(error)}`,
     });
   }
@@ -176,7 +216,7 @@ self.addEventListener("message", (event: MessageEvent<SileroVadWorkerRequest>) =
           await handleProcess(request.generation, request.pcm);
           return;
         case "flush":
-          postResponse({ type: "flushed", requestId: request.requestId });
+          await handleFlush(request.requestId, request.generation);
           return;
         case "reset":
           currentGeneration = request.generation;

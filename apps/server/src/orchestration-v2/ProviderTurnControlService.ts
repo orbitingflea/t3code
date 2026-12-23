@@ -489,21 +489,19 @@ export const layer: Layer.Layer<
               ...(isRequeuedNotice(deliveryMessage) ? { requeuedIfUnread: true } : {}),
               message: {
                 messageId: message.id,
-                text: withMessageSenderNote(
-                  message,
-                  isProviderCommand(message) || isSlashCommandMessage(message)
-                    ? projectComposerContextForProvider({
-                        text: message.text,
-                        records: message.context?.records ?? [],
-                      })
-                    : appendLiveVoicePromptContext(
-                        projectComposerContextForProvider({
-                          text: message.text,
-                          records: message.context?.records ?? [],
-                        }),
-                        message.context,
-                      ),
-                ),
+                text: (() => {
+                  const projected = projectComposerContextForProvider({
+                    text: message.text,
+                    records: message.context?.records ?? [],
+                  });
+                  return withMessageSenderNote(
+                    message,
+                    isProviderCommand(message) ||
+                      (message.attachments.length === 0 && isSlashCommandMessage(message))
+                      ? projected
+                      : appendLiveVoicePromptContext(projected, message.context),
+                  );
+                })(),
                 attachments: message.attachments,
                 createdBy: message.createdBy,
                 creationSource: message.creationSource,
