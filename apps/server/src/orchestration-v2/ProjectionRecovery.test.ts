@@ -1796,7 +1796,8 @@ it.effect("a parent resumes its cut turn before it gets a delegated result after
   );
 });
 
-it.effect("a delegated task reports to its parent once, after the work its turns wait for", () => {
+const reportAfterNestedWork = (action: "complete" | "cancel" | "queued") => {
+  let jobOwner: ThreadId;
   const jobs: Array<OrchestrationV2PendingBackgroundTask> = [];
   const parentThreadId = ThreadId.make("reports-once");
   return Effect.gen(function* () {
@@ -1830,6 +1831,7 @@ it.effect("a delegated task reports to its parent once, after the work its turns
     yield* startThread(parentThreadId);
     const child = yield* delegate(parentThreadId);
 
+    jobOwner = child;
     const paused = yield* latestRun(child);
     jobs.push({ taskId: "job", runId: paused.id, kind: "command", awaited: true });
     yield* finishLatestRun(child);
@@ -1847,8 +1849,55 @@ it.effect("a delegated task reports to its parent once, after the work its turns
     // A follow-up that waits for its own delegated task goes on when that task wakes it.
     yield* send(child, "follow-up");
     const grandchild = yield* delegate(child);
-    yield* finishLatestRun(child);
+    const followUp = yield* latestRun(child);
+    if (action === "queued") {
+      yield* send(child, "queued-notice", {
+        source: { kind: "command", commandCount: 1 },
+        outcome: "completed",
+        summary: "Command finished",
+        sourceRunId: followUp.id,
+      });
+      const queued = yield* latestRun(child);
+      assert.equal(queued.status, "queued");
+      assert.equal(queued.delegatedTaskId, followUp.delegatedTaskId);
+      yield* eventSink.write({
+        commandId: CommandId.make("command:runtime-reconcile:paused"),
+        events: finishedRun(followUp, now),
+      });
+    } else {
+      yield* finishLatestRun(child);
+    }
     assert.deepEqual(yield* tasks, ["completed", "running"]);
+    if (action !== "complete") {
+      jobOwner = grandchild;
+      jobs.push({
+        taskId: "server",
+        kind: "command",
+        awaited: true,
+        runId: (yield* latestRun(grandchild)).id,
+      });
+      yield* finishLatestRun(grandchild);
+      const taskId = (yield* latestRun(child)).delegatedTaskId!;
+      yield* orchestrator.cancelDelegatedTask({
+        parentThreadId,
+        taskId,
+        command: {
+          type: "thread.stop",
+          commandId: CommandId.make("stop-child"),
+          threadId: child,
+          stopDelegatedTasks: false,
+        },
+        stopDescendants: (dispatch) =>
+          dispatch({
+            type: "thread.stop",
+            commandId: CommandId.make("stop-grandchild"),
+            threadId: grandchild,
+            stopDelegatedTasks: false,
+          }).pipe(Effect.asVoid),
+      });
+      assert.deepEqual(yield* tasks, ["completed", "interrupted"]);
+      return;
+    }
     const woken = yield* orchestrator.streamDomainEventsFrom(0).pipe(
       Stream.filter(
         (event) =>
@@ -1863,8 +1912,22 @@ it.effect("a delegated task reports to its parent once, after the work its turns
     yield* finishLatestRun(grandchild);
     yield* Fiber.join(woken);
     assert.deepEqual(yield* tasks, ["completed", "running"]);
+    const sourceRunId = (yield* latestRun(child)).id;
+    jobs.push({ taskId: "late", kind: "command", awaited: true, runId: sourceRunId });
     yield* finishLatestRun(child);
-    assert.deepEqual(yield* tasks, ["completed", "completed"]);
+    assert.deepEqual(yield* tasks, ["completed", "running"]);
+    yield* send(child, "other-task");
+    yield* finishLatestRun(child);
+    assert.deepEqual(yield* tasks, ["completed", "running", "completed"]);
+    yield* send(child, "late-job-exited", {
+      sourceRunId,
+      source: { kind: "command", commandCount: 1 },
+      outcome: "completed",
+      summary: "Command finished",
+    });
+    jobs.length = 0;
+    yield* finishLatestRun(child);
+    assert.deepEqual(yield* tasks, ["completed", "completed", "completed"]);
   }).pipe(
     Effect.provide(
       ProviderReplayHarness.layerWithRegistry(
@@ -1874,11 +1937,16 @@ it.effect("a delegated task reports to its parent once, after the work its turns
       ).pipe(
         Layer.provide(
           Layer.succeed(BackgroundJobPendingWork, {
-            forThread: () => jobs,
+            forThread: (id) => (id === jobOwner ? jobs : []),
             activeThreadIds: () => new Set(),
           }),
         ),
       ),
     ),
   );
-});
+};
+
+it.effect.each(["complete", "cancel", "queued"] as const)(
+  "a delegated task reports to its parent once after nested work ($0)",
+  reportAfterNestedWork,
+);

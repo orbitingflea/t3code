@@ -1722,7 +1722,14 @@ function cancelCoversRun(
   if (cancelledRunId === run.id) return true;
   if (cancelledRunId === undefined) return false;
   const cancelled = controls.runs.find((candidate) => candidate.id === cancelledRunId);
-  if (cancelled === undefined || cancelled.completedAt === null) return false;
+  if (cancelled === undefined) return false;
+  if (cancelled.completedAt === null)
+    return (
+      cancelled.status === "queued" &&
+      cancelled.queueHeld === true &&
+      cancelled.delegatedTaskId !== undefined &&
+      cancelled.delegatedTaskId === run.delegatedTaskId
+    );
   const neverResult =
     cancelled.startedAt === null ||
     (cancelled.status === "completed" &&
@@ -4295,14 +4302,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     threadId: ThreadId,
     run: OrchestrationV2Run,
   ) {
-    if (run.status !== "completed" || run.ordinal !== 1) return;
-    const commandId = CommandId.make(`command:voice-thread-title:${run.id}`);
+    if (run.status !== "completed") return;
+    let opening = run;
+    if (run.ordinal !== 1) {
+      const { thread, runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+        runOrdinal: 1,
+        runStatuses: ["interrupted"],
+      });
+      if (runs[0] === undefined || thread.lastTitleRegeneration != null) return;
+      opening = runs[0];
+    }
+    const commandId = CommandId.make(`command:voice-thread-title:${opening.id}`);
     const effect = pendingThreadTitleGenerationEffect(commandId, threadId, { type: "regenerate" });
     if (Option.isSome(yield* effectOutbox.get(effect.id))) return;
     const { thread, messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
-      messageIds: [run.userMessageId],
+      messageIds: [opening.userMessageId, run.userMessageId],
     });
-    const message = messages[0];
+    if (messages.some(isNativeMaintenanceCommand)) return;
+    const message = messages.find((entry) => entry.id === opening.userMessageId);
     if (
       message === undefined ||
       message.attachments.length === 0 ||
@@ -4328,6 +4345,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       !(thread.titleRenamed === false || thread.titleRegeneration != null)
     )
       return;
+    if (thread.titleRegeneration != null) {
+      const pending = yield* effectOutbox.listByCommandId(thread.titleRegeneration.requestId);
+      if (
+        pending.some(
+          ({ request }) =>
+            request.type === "thread-title.generate" && request.kind.type === "regenerate",
+        )
+      )
+        return;
+    }
     const now = yield* DateTime.now;
     yield* writeSystemEvents(
       [
@@ -18256,15 +18283,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ]);
         return;
       }
-      // A follow-up ends with the work it awaits, as the original task does. A cancelled task
-      // does not wait for the background work its cancel is stopping.
       if (
-        delegatedTaskAwaitsWork(
-          taskRuns,
-          options.task.cancelledRunId === undefined
-            ? childControls
-            : { subagents: childControls.subagents, providerThreads: [], backgroundJobs: [] },
-        )
+        options.task.cancelledRunId === undefined &&
+        delegatedTaskAwaitsWork(taskRuns, childControls)
       )
         return;
       if (
