@@ -620,9 +620,19 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     timelineLiveFollowEnabled,
   ]);
 
-  /** Arms the anchor for a message the user just sent, before its run exists. */
+  const hasExistingTurn =
+    loadOldestHistory !== undefined ||
+    activeActivityRun !== null ||
+    (serverProjection !== null && serverProjection.runs.length > 0) ||
+    timelineEntries.some((entry) => entry.kind === "message" && entry.message.role === "user");
+
+  /** Arms the anchor for a first message, or scrolls to the end for a follow-up. */
   const anchorNewTurn = (threadKey: string, messageId: MessageId) => {
     if (boundaryScrollRef.current?.visit === visit) cancelBoundaryScroll();
+    if (hasExistingTurn) {
+      scrollToEnd();
+      return;
+    }
     followStore.dispatch(visit, { type: "followEnd" });
     visitScroll().showScrollDebouncer.cancel();
     setShowScrollToBottom(false);

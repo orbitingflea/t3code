@@ -1,5 +1,5 @@
 diff --git a/react-native.js b/react-native.js
-index 785118ab1ac204e831ea6167331a6e8dbc34ed98..6716f967020436c59ed4626c3096e73d1ef217fd 100644
+index 785118a..3920547 100644
 --- a/react-native.js
 +++ b/react-native.js
 @@ -1344,7 +1344,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
@@ -12,7 +12,89 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..6716f967020436c59ed4626c3096e73d
      const isAtEnd = isContentLess || distanceFromEnd <= EDGE_POSITION_EPSILON;
      const deferEndExit = !isAtEnd && state.measuringContainersInLayout && (maintainingScrollAtEnd === "pending-instant" || maintainingScrollAtEnd === "pending-animated") && !state.endFollowInterrupted && peek$(ctx, "isAtEnd");
      if (!deferEndExit) set$(ctx, "isAtEnd", isAtEnd);
-@@ -7486,6 +7487,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -1913,6 +1914,17 @@ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
+         prevPosition = positions[targetIndex];
+       }
+     }
++    let firstVisibleId;
++    let firstVisiblePrevPosition;
++    if (idsInView.length > 0 && state.didContainersLayout) {
++      firstVisibleId = idsInView.find((id) => previousIndexByKey.get(id) !== void 0);
++      if (firstVisibleId !== void 0) {
++        const firstVisibleIndex = previousIndexByKey.get(firstVisibleId);
++        if (firstVisibleIndex !== void 0) {
++          firstVisiblePrevPosition = positions[firstVisibleIndex];
++        }
++      }
++    }
+     return () => {
+       var _a4, _b2, _c2, _d, _e;
+       if (scrollTarget !== void 0 && state.scrollingTo !== scrollingTo) {
+@@ -2046,10 +2058,36 @@ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
+         const shouldSkipAdjustForMaintainedEnd = (state.maintainingScrollAtEnd === "pending-animated" || state.maintainingScrollAtEnd === "animated") && peek$(ctx, "isWithinMaintainScrollAtEndThreshold") || // Web following retains ownership between animation requests, even when
+         // streaming growth moves the end beyond the threshold before the next frame.
+         isWeb && ((_b2 = props.maintainScrollAtEnd) == null ? void 0 : _b2.animated) && (state.pendingMaintainScrollAtEnd || (dataChanged ? shouldMaintainScrollAtEndOnDataChange(state) : adjustmentSource === "item-size" && props.maintainScrollAtEnd.onItemLayout)) && state.didFinishInitialScroll && !state.endFollowInterrupted && peek$(ctx, "isFollowingEnd") && (!state.scrollingTo || state.scrollingTo.isScrollToEnd) && !((_c2 = ctx.scrollRequestTracker) == null ? void 0 : _c2.isWaitingToRun());
+-        if (!shouldSkipAdjustForMaintainedEnd) {
++        // T3 patch: animated maintainScrollAtEnd only owns bottom growth; shifts above the
++        // viewport must still be compensated immediately so unmeasured earlier rows do not cascade.
++        let adjustDiff = positionDiff;
++        if (shouldSkipAdjustForMaintainedEnd && scrollTarget !== void 0) {
++          adjustDiff = 0;
++          let resolvedVisibleShift = false;
++          if (firstVisibleId !== void 0 && firstVisiblePrevPosition !== void 0) {
++            const firstVisibleIndex = indexByKey.get(firstVisibleId);
++            const nextFirstVisiblePosition = firstVisibleIndex !== void 0 ? positions[firstVisibleIndex] : void 0;
++            if (nextFirstVisiblePosition !== void 0) {
++              adjustDiff = nextFirstVisiblePosition - firstVisiblePrevPosition;
++              resolvedVisibleShift = true;
++            }
++          }
++          if (!resolvedVisibleShift && dataChanged && idsInViewWithPositions.length > 0) {
++            for (let i = 0; i < idsInViewWithPositions.length; i++) {
++              const { id, position } = idsInViewWithPositions[i];
++              const index = indexByKey.get(id);
++              const nextPosition = index !== void 0 ? positions[index] : void 0;
++              if (nextPosition !== void 0) {
++                adjustDiff = nextPosition - position;
++                break;
++              }
++            }
++          }
++        }
++        if (Math.abs(adjustDiff) > MVCP_POSITION_EPSILON) {
+           const isDataAdjustment = dataChanged && mvcpData;
+-          const autoscrollToStart = isWeb && isDataAdjustment && autoscrollToTopThreshold !== void 0 && !shouldMaintainEnd && !state.scrollingTo && !hasNativeScrollToStart(ctx) && ((_e = (_d = state.refScroller.current) == null ? void 0 : _d.isScrollInRange) == null ? void 0 : _e.call(_d)) !== false && getObservedScrollOffset(ctx, prevScroll) <= autoscrollToTopThreshold;
+-          requestAdjust(ctx, positionDiff, isDataAdjustment ? "data" : adjustmentSource);
++          const autoscrollToStart = !shouldSkipAdjustForMaintainedEnd && isWeb && isDataAdjustment && autoscrollToTopThreshold !== void 0 && !shouldMaintainEnd && !state.scrollingTo && !hasNativeScrollToStart(ctx) && ((_e = (_d = state.refScroller.current) == null ? void 0 : _d.isScrollInRange) == null ? void 0 : _e.call(_d)) !== false && getObservedScrollOffset(ctx, prevScroll) <= autoscrollToTopThreshold;
++          requestAdjust(ctx, adjustDiff, isDataAdjustment ? "data" : adjustmentSource);
+           if (autoscrollToStart) {
+             state.scheduledWork.frame(() => {
+               if (!state.scrollingTo && !state.pendingScrollToEnd && !hasNativeScrollToStart(ctx)) {
+@@ -3165,6 +3203,12 @@ function ensureBootstrapInitialScrollFrameTicker(ctx) {
+ function rearmBootstrapInitialScroll(ctx, options) {
+   var _a3, _b;
+   const state = ctx.state;
++  // T3 patch: clear a superseded initial scroll so bootstrap re-evaluation is not blocked until abort.
++  if (state.scrollingTo && state.scrollingTo.isInitialScroll) {
++    cancelScrollCompletionChecks(state);
++    state.scrollingTo = void 0;
++    state.scrollTargetPinnedRange = void 0;
++  }
+   const bootstrapInitialScroll = getBootstrapInitialScrollSession(state);
+   if (bootstrapInitialScroll) {
+     bootstrapInitialScroll.passCount = 0;
+@@ -3332,8 +3376,9 @@ function handleBootstrapInitialScrollDataChange(ctx, options) {
+     setInitialScrollTarget(ctx, target, {
+       resetDidFinish: shouldResetDidFinish
+     });
++    const scroll = target.index !== void 0 && state.positions[target.index] === void 0 ? getObservedBootstrapInitialScrollOffset(state) : resolveInitialScrollOffset(ctx, target);
+     rearmBootstrapInitialScroll(ctx, {
+-      scroll: resolveInitialScrollOffset(ctx, target),
++      scroll,
+       seedContentOffset: shouldResetDidFinish && !bootstrapInitialScroll ? getObservedBootstrapInitialScrollOffset(state) : void 0,
+       targetIndexSeed: target.index
+     });
+@@ -7486,6 +7531,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
      if (state) {
        const crossAxisPadding = state.props.horizontal ? (state.props.stylePaddingTop || 0) + (state.props.stylePaddingBottom || 0) : (state.props.stylePaddingLeft || 0) + (state.props.stylePaddingRight || 0);
        state.needsOtherAxisSize = otherAxisSize - crossAxisPadding < 10;
@@ -23,7 +105,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..6716f967020436c59ed4626c3096e73d
      }
      if (IS_DEV && measuredLength === 0) {
        warnDevOnce(
-@@ -8288,7 +8293,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8288,7 +8337,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -36,7 +118,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..6716f967020436c59ed4626c3096e73d
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react-native.mjs b/react-native.mjs
-index 8aae009e1fcd890150e5f216c488ef8ee1747940..ab32020e23a18cddeb06730786cd6d4ada6bb3cb 100644
+index 8aae009..4d539f5 100644
 --- a/react-native.mjs
 +++ b/react-native.mjs
 @@ -1323,7 +1323,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
@@ -49,7 +131,89 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..ab32020e23a18cddeb06730786cd6d4a
      const isAtEnd = isContentLess || distanceFromEnd <= EDGE_POSITION_EPSILON;
      const deferEndExit = !isAtEnd && state.measuringContainersInLayout && (maintainingScrollAtEnd === "pending-instant" || maintainingScrollAtEnd === "pending-animated") && !state.endFollowInterrupted && peek$(ctx, "isAtEnd");
      if (!deferEndExit) set$(ctx, "isAtEnd", isAtEnd);
-@@ -7465,6 +7466,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -1892,6 +1893,17 @@ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
+         prevPosition = positions[targetIndex];
+       }
+     }
++    let firstVisibleId;
++    let firstVisiblePrevPosition;
++    if (idsInView.length > 0 && state.didContainersLayout) {
++      firstVisibleId = idsInView.find((id) => previousIndexByKey.get(id) !== void 0);
++      if (firstVisibleId !== void 0) {
++        const firstVisibleIndex = previousIndexByKey.get(firstVisibleId);
++        if (firstVisibleIndex !== void 0) {
++          firstVisiblePrevPosition = positions[firstVisibleIndex];
++        }
++      }
++    }
+     return () => {
+       var _a4, _b2, _c2, _d, _e;
+       if (scrollTarget !== void 0 && state.scrollingTo !== scrollingTo) {
+@@ -2025,10 +2037,36 @@ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
+         const shouldSkipAdjustForMaintainedEnd = (state.maintainingScrollAtEnd === "pending-animated" || state.maintainingScrollAtEnd === "animated") && peek$(ctx, "isWithinMaintainScrollAtEndThreshold") || // Web following retains ownership between animation requests, even when
+         // streaming growth moves the end beyond the threshold before the next frame.
+         isWeb && ((_b2 = props.maintainScrollAtEnd) == null ? void 0 : _b2.animated) && (state.pendingMaintainScrollAtEnd || (dataChanged ? shouldMaintainScrollAtEndOnDataChange(state) : adjustmentSource === "item-size" && props.maintainScrollAtEnd.onItemLayout)) && state.didFinishInitialScroll && !state.endFollowInterrupted && peek$(ctx, "isFollowingEnd") && (!state.scrollingTo || state.scrollingTo.isScrollToEnd) && !((_c2 = ctx.scrollRequestTracker) == null ? void 0 : _c2.isWaitingToRun());
+-        if (!shouldSkipAdjustForMaintainedEnd) {
++        // T3 patch: animated maintainScrollAtEnd only owns bottom growth; shifts above the
++        // viewport must still be compensated immediately so unmeasured earlier rows do not cascade.
++        let adjustDiff = positionDiff;
++        if (shouldSkipAdjustForMaintainedEnd && scrollTarget !== void 0) {
++          adjustDiff = 0;
++          let resolvedVisibleShift = false;
++          if (firstVisibleId !== void 0 && firstVisiblePrevPosition !== void 0) {
++            const firstVisibleIndex = indexByKey.get(firstVisibleId);
++            const nextFirstVisiblePosition = firstVisibleIndex !== void 0 ? positions[firstVisibleIndex] : void 0;
++            if (nextFirstVisiblePosition !== void 0) {
++              adjustDiff = nextFirstVisiblePosition - firstVisiblePrevPosition;
++              resolvedVisibleShift = true;
++            }
++          }
++          if (!resolvedVisibleShift && dataChanged && idsInViewWithPositions.length > 0) {
++            for (let i = 0; i < idsInViewWithPositions.length; i++) {
++              const { id, position } = idsInViewWithPositions[i];
++              const index = indexByKey.get(id);
++              const nextPosition = index !== void 0 ? positions[index] : void 0;
++              if (nextPosition !== void 0) {
++                adjustDiff = nextPosition - position;
++                break;
++              }
++            }
++          }
++        }
++        if (Math.abs(adjustDiff) > MVCP_POSITION_EPSILON) {
+           const isDataAdjustment = dataChanged && mvcpData;
+-          const autoscrollToStart = isWeb && isDataAdjustment && autoscrollToTopThreshold !== void 0 && !shouldMaintainEnd && !state.scrollingTo && !hasNativeScrollToStart(ctx) && ((_e = (_d = state.refScroller.current) == null ? void 0 : _d.isScrollInRange) == null ? void 0 : _e.call(_d)) !== false && getObservedScrollOffset(ctx, prevScroll) <= autoscrollToTopThreshold;
+-          requestAdjust(ctx, positionDiff, isDataAdjustment ? "data" : adjustmentSource);
++          const autoscrollToStart = !shouldSkipAdjustForMaintainedEnd && isWeb && isDataAdjustment && autoscrollToTopThreshold !== void 0 && !shouldMaintainEnd && !state.scrollingTo && !hasNativeScrollToStart(ctx) && ((_e = (_d = state.refScroller.current) == null ? void 0 : _d.isScrollInRange) == null ? void 0 : _e.call(_d)) !== false && getObservedScrollOffset(ctx, prevScroll) <= autoscrollToTopThreshold;
++          requestAdjust(ctx, adjustDiff, isDataAdjustment ? "data" : adjustmentSource);
+           if (autoscrollToStart) {
+             state.scheduledWork.frame(() => {
+               if (!state.scrollingTo && !state.pendingScrollToEnd && !hasNativeScrollToStart(ctx)) {
+@@ -3144,6 +3182,12 @@ function ensureBootstrapInitialScrollFrameTicker(ctx) {
+ function rearmBootstrapInitialScroll(ctx, options) {
+   var _a3, _b;
+   const state = ctx.state;
++  // T3 patch: clear a superseded initial scroll so bootstrap re-evaluation is not blocked until abort.
++  if (state.scrollingTo && state.scrollingTo.isInitialScroll) {
++    cancelScrollCompletionChecks(state);
++    state.scrollingTo = void 0;
++    state.scrollTargetPinnedRange = void 0;
++  }
+   const bootstrapInitialScroll = getBootstrapInitialScrollSession(state);
+   if (bootstrapInitialScroll) {
+     bootstrapInitialScroll.passCount = 0;
+@@ -3311,8 +3355,9 @@ function handleBootstrapInitialScrollDataChange(ctx, options) {
+     setInitialScrollTarget(ctx, target, {
+       resetDidFinish: shouldResetDidFinish
+     });
++    const scroll = target.index !== void 0 && state.positions[target.index] === void 0 ? getObservedBootstrapInitialScrollOffset(state) : resolveInitialScrollOffset(ctx, target);
+     rearmBootstrapInitialScroll(ctx, {
+-      scroll: resolveInitialScrollOffset(ctx, target),
++      scroll,
+       seedContentOffset: shouldResetDidFinish && !bootstrapInitialScroll ? getObservedBootstrapInitialScrollOffset(state) : void 0,
+       targetIndexSeed: target.index
+     });
+@@ -7465,6 +7510,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
      if (state) {
        const crossAxisPadding = state.props.horizontal ? (state.props.stylePaddingTop || 0) + (state.props.stylePaddingBottom || 0) : (state.props.stylePaddingLeft || 0) + (state.props.stylePaddingRight || 0);
        state.needsOtherAxisSize = otherAxisSize - crossAxisPadding < 10;
@@ -60,7 +224,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..ab32020e23a18cddeb06730786cd6d4a
      }
      if (IS_DEV && measuredLength === 0) {
        warnDevOnce(
-@@ -8267,7 +8272,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8267,7 +8316,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -73,10 +237,117 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..ab32020e23a18cddeb06730786cd6d4a
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react-native.web.js b/react-native.web.js
-index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..43db6848f3303fe6628e2402ce6d7df6c1b06c53 100644
+index ca0217a..edaca9f 100644
 --- a/react-native.web.js
 +++ b/react-native.web.js
-@@ -9024,7 +9024,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -1863,6 +1863,17 @@ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
+         prevPosition = positions[targetIndex];
+       }
+     }
++    let firstVisibleId;
++    let firstVisiblePrevPosition;
++    if (idsInView.length > 0 && state.didContainersLayout) {
++      firstVisibleId = idsInView.find((id) => previousIndexByKey.get(id) !== void 0);
++      if (firstVisibleId !== void 0) {
++        const firstVisibleIndex = previousIndexByKey.get(firstVisibleId);
++        if (firstVisibleIndex !== void 0) {
++          firstVisiblePrevPosition = positions[firstVisibleIndex];
++        }
++      }
++    }
+     return () => {
+       var _a4, _b2, _c2, _d, _e;
+       if (scrollTarget !== void 0 && state.scrollingTo !== scrollingTo) {
+@@ -1987,10 +1998,36 @@ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
+         const shouldSkipAdjustForMaintainedEnd = (state.maintainingScrollAtEnd === "pending-animated" || state.maintainingScrollAtEnd === "animated") && peek$(ctx, "isWithinMaintainScrollAtEndThreshold") || // Web following retains ownership between animation requests, even when
+         // streaming growth moves the end beyond the threshold before the next frame.
+         ((_b2 = props.maintainScrollAtEnd) == null ? void 0 : _b2.animated) && (state.pendingMaintainScrollAtEnd || (dataChanged ? shouldMaintainScrollAtEndOnDataChange(state) : adjustmentSource === "item-size" && props.maintainScrollAtEnd.onItemLayout)) && state.didFinishInitialScroll && !state.endFollowInterrupted && peek$(ctx, "isFollowingEnd") && (!state.scrollingTo || state.scrollingTo.isScrollToEnd) && !((_c2 = ctx.scrollRequestTracker) == null ? void 0 : _c2.isWaitingToRun());
+-        if (!shouldSkipAdjustForMaintainedEnd) {
++        // T3 patch: animated maintainScrollAtEnd only owns bottom growth; shifts above the
++        // viewport must still be compensated immediately so unmeasured earlier rows do not cascade.
++        let adjustDiff = positionDiff;
++        if (shouldSkipAdjustForMaintainedEnd && scrollTarget !== void 0) {
++          adjustDiff = 0;
++          let resolvedVisibleShift = false;
++          if (firstVisibleId !== void 0 && firstVisiblePrevPosition !== void 0) {
++            const firstVisibleIndex = indexByKey.get(firstVisibleId);
++            const nextFirstVisiblePosition = firstVisibleIndex !== void 0 ? positions[firstVisibleIndex] : void 0;
++            if (nextFirstVisiblePosition !== void 0) {
++              adjustDiff = nextFirstVisiblePosition - firstVisiblePrevPosition;
++              resolvedVisibleShift = true;
++            }
++          }
++          if (!resolvedVisibleShift && dataChanged && idsInViewWithPositions.length > 0) {
++            for (let i = 0; i < idsInViewWithPositions.length; i++) {
++              const { id, position } = idsInViewWithPositions[i];
++              const index = indexByKey.get(id);
++              const nextPosition = index !== void 0 ? positions[index] : void 0;
++              if (nextPosition !== void 0) {
++                adjustDiff = nextPosition - position;
++                break;
++              }
++            }
++          }
++        }
++        if (Math.abs(adjustDiff) > MVCP_POSITION_EPSILON) {
+           const isDataAdjustment = dataChanged && mvcpData;
+-          const autoscrollToStart = isDataAdjustment && autoscrollToTopThreshold !== void 0 && !shouldMaintainEnd && !state.scrollingTo && !hasNativeScrollToStart(ctx) && ((_e = (_d = state.refScroller.current) == null ? void 0 : _d.isScrollInRange) == null ? void 0 : _e.call(_d)) !== false && getObservedScrollOffset(ctx, prevScroll) <= autoscrollToTopThreshold;
+-          requestAdjust(ctx, positionDiff, isDataAdjustment ? "data" : adjustmentSource);
++          const autoscrollToStart = !shouldSkipAdjustForMaintainedEnd && isDataAdjustment && autoscrollToTopThreshold !== void 0 && !shouldMaintainEnd && !state.scrollingTo && !hasNativeScrollToStart(ctx) && ((_e = (_d = state.refScroller.current) == null ? void 0 : _d.isScrollInRange) == null ? void 0 : _e.call(_d)) !== false && getObservedScrollOffset(ctx, prevScroll) <= autoscrollToTopThreshold;
++          requestAdjust(ctx, adjustDiff, isDataAdjustment ? "data" : adjustmentSource);
+           if (autoscrollToStart) {
+             state.scheduledWork.frame(() => {
+               if (!state.scrollingTo && !state.pendingScrollToEnd && !hasNativeScrollToStart(ctx)) {
+@@ -3225,6 +3262,12 @@ function ensureBootstrapInitialScrollFrameTicker(ctx) {
+ function rearmBootstrapInitialScroll(ctx, options) {
+   var _a3, _b;
+   const state = ctx.state;
++  // T3 patch: clear a superseded initial scroll so bootstrap re-evaluation is not blocked until abort.
++  if (state.scrollingTo && state.scrollingTo.isInitialScroll) {
++    cancelScrollCompletionChecks(state);
++    state.scrollingTo = void 0;
++    state.scrollTargetPinnedRange = void 0;
++  }
+   const bootstrapInitialScroll = getBootstrapInitialScrollSession(state);
+   if (bootstrapInitialScroll) {
+     bootstrapInitialScroll.passCount = 0;
+@@ -3391,8 +3434,9 @@ function handleBootstrapInitialScrollDataChange(ctx, options) {
+     setInitialScrollTarget(ctx, target, {
+       resetDidFinish: shouldResetDidFinish
+     });
++    const scroll = target.index !== void 0 && state.positions[target.index] === void 0 ? getObservedBootstrapInitialScrollOffset(state) : resolveInitialScrollOffset(ctx, target);
+     rearmBootstrapInitialScroll(ctx, {
+-      scroll: resolveInitialScrollOffset(ctx, target),
++      scroll,
+       seedContentOffset: shouldResetDidFinish && !bootstrapInitialScroll ? getObservedBootstrapInitialScrollOffset(state) : void 0,
+       targetIndexSeed: target.index
+     });
+@@ -6789,6 +6833,10 @@ var ContainersInner = typedMemo(function ContainersInner2({
+   const columnWrapperStyle = ctx.columnWrapperStyle;
+   const isHorizontalRTLList = isHorizontalRTL(ctx.state);
+   const [otherAxisSize, readyToRender, totalSize] = useArr$(["otherAxisSize", "readyToRender", "totalSize"]);
++  React3__namespace.useLayoutEffect(() => {
++    var _a3;
++    (_a3 = ctx.clearTemporaryScrollAdjust) == null ? void 0 : _a3.call(ctx);
++  }, [ctx, totalSize]);
+   const showEstimatedItems = !!ctx.state.hasEstimatedInitialLayout && !hasActiveInitialScroll(ctx.state);
+   const canShowItems = !!readyToRender || showEstimatedItems;
+   const isVisible = useFreshDataTransitionVisibility(canShowItems, freshDataTransitionEpoch);
+@@ -8909,7 +8957,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+         runScrollRequest(
+           pendingScroll.token,
+           state.pendingScrollResolve,
+-          () => state.props.data.length === 0 ? "unreachable" : scrollToEnd(ctx, pendingScroll.options),
++          () => {
++            var _a3;
++            if (state.props.data.length === 0) return "unreachable";
++            (_a3 = ctx.clearTemporaryScrollAdjust) == null ? void 0 : _a3.call(ctx);
++            return scrollToEnd(ctx, pendingScroll.options);
++          },
+           () => isScrollToIndexReady(state.props.data.length - 1, true)
+         );
+       }
+@@ -9024,7 +9077,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -89,10 +360,117 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..43db6848f3303fe6628e2402ce6d7df6
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react-native.web.mjs b/react-native.web.mjs
-index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..590710611f4ceb3b77d84883d2ac196adb3ba5c0 100644
+index 801cd3d..f0e3291 100644
 --- a/react-native.web.mjs
 +++ b/react-native.web.mjs
-@@ -9003,7 +9003,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -1842,6 +1842,17 @@ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
+         prevPosition = positions[targetIndex];
+       }
+     }
++    let firstVisibleId;
++    let firstVisiblePrevPosition;
++    if (idsInView.length > 0 && state.didContainersLayout) {
++      firstVisibleId = idsInView.find((id) => previousIndexByKey.get(id) !== void 0);
++      if (firstVisibleId !== void 0) {
++        const firstVisibleIndex = previousIndexByKey.get(firstVisibleId);
++        if (firstVisibleIndex !== void 0) {
++          firstVisiblePrevPosition = positions[firstVisibleIndex];
++        }
++      }
++    }
+     return () => {
+       var _a4, _b2, _c2, _d, _e;
+       if (scrollTarget !== void 0 && state.scrollingTo !== scrollingTo) {
+@@ -1966,10 +1977,36 @@ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
+         const shouldSkipAdjustForMaintainedEnd = (state.maintainingScrollAtEnd === "pending-animated" || state.maintainingScrollAtEnd === "animated") && peek$(ctx, "isWithinMaintainScrollAtEndThreshold") || // Web following retains ownership between animation requests, even when
+         // streaming growth moves the end beyond the threshold before the next frame.
+         ((_b2 = props.maintainScrollAtEnd) == null ? void 0 : _b2.animated) && (state.pendingMaintainScrollAtEnd || (dataChanged ? shouldMaintainScrollAtEndOnDataChange(state) : adjustmentSource === "item-size" && props.maintainScrollAtEnd.onItemLayout)) && state.didFinishInitialScroll && !state.endFollowInterrupted && peek$(ctx, "isFollowingEnd") && (!state.scrollingTo || state.scrollingTo.isScrollToEnd) && !((_c2 = ctx.scrollRequestTracker) == null ? void 0 : _c2.isWaitingToRun());
+-        if (!shouldSkipAdjustForMaintainedEnd) {
++        // T3 patch: animated maintainScrollAtEnd only owns bottom growth; shifts above the
++        // viewport must still be compensated immediately so unmeasured earlier rows do not cascade.
++        let adjustDiff = positionDiff;
++        if (shouldSkipAdjustForMaintainedEnd && scrollTarget !== void 0) {
++          adjustDiff = 0;
++          let resolvedVisibleShift = false;
++          if (firstVisibleId !== void 0 && firstVisiblePrevPosition !== void 0) {
++            const firstVisibleIndex = indexByKey.get(firstVisibleId);
++            const nextFirstVisiblePosition = firstVisibleIndex !== void 0 ? positions[firstVisibleIndex] : void 0;
++            if (nextFirstVisiblePosition !== void 0) {
++              adjustDiff = nextFirstVisiblePosition - firstVisiblePrevPosition;
++              resolvedVisibleShift = true;
++            }
++          }
++          if (!resolvedVisibleShift && dataChanged && idsInViewWithPositions.length > 0) {
++            for (let i = 0; i < idsInViewWithPositions.length; i++) {
++              const { id, position } = idsInViewWithPositions[i];
++              const index = indexByKey.get(id);
++              const nextPosition = index !== void 0 ? positions[index] : void 0;
++              if (nextPosition !== void 0) {
++                adjustDiff = nextPosition - position;
++                break;
++              }
++            }
++          }
++        }
++        if (Math.abs(adjustDiff) > MVCP_POSITION_EPSILON) {
+           const isDataAdjustment = dataChanged && mvcpData;
+-          const autoscrollToStart = isDataAdjustment && autoscrollToTopThreshold !== void 0 && !shouldMaintainEnd && !state.scrollingTo && !hasNativeScrollToStart(ctx) && ((_e = (_d = state.refScroller.current) == null ? void 0 : _d.isScrollInRange) == null ? void 0 : _e.call(_d)) !== false && getObservedScrollOffset(ctx, prevScroll) <= autoscrollToTopThreshold;
+-          requestAdjust(ctx, positionDiff, isDataAdjustment ? "data" : adjustmentSource);
++          const autoscrollToStart = !shouldSkipAdjustForMaintainedEnd && isDataAdjustment && autoscrollToTopThreshold !== void 0 && !shouldMaintainEnd && !state.scrollingTo && !hasNativeScrollToStart(ctx) && ((_e = (_d = state.refScroller.current) == null ? void 0 : _d.isScrollInRange) == null ? void 0 : _e.call(_d)) !== false && getObservedScrollOffset(ctx, prevScroll) <= autoscrollToTopThreshold;
++          requestAdjust(ctx, adjustDiff, isDataAdjustment ? "data" : adjustmentSource);
+           if (autoscrollToStart) {
+             state.scheduledWork.frame(() => {
+               if (!state.scrollingTo && !state.pendingScrollToEnd && !hasNativeScrollToStart(ctx)) {
+@@ -3204,6 +3241,12 @@ function ensureBootstrapInitialScrollFrameTicker(ctx) {
+ function rearmBootstrapInitialScroll(ctx, options) {
+   var _a3, _b;
+   const state = ctx.state;
++  // T3 patch: clear a superseded initial scroll so bootstrap re-evaluation is not blocked until abort.
++  if (state.scrollingTo && state.scrollingTo.isInitialScroll) {
++    cancelScrollCompletionChecks(state);
++    state.scrollingTo = void 0;
++    state.scrollTargetPinnedRange = void 0;
++  }
+   const bootstrapInitialScroll = getBootstrapInitialScrollSession(state);
+   if (bootstrapInitialScroll) {
+     bootstrapInitialScroll.passCount = 0;
+@@ -3370,8 +3413,9 @@ function handleBootstrapInitialScrollDataChange(ctx, options) {
+     setInitialScrollTarget(ctx, target, {
+       resetDidFinish: shouldResetDidFinish
+     });
++    const scroll = target.index !== void 0 && state.positions[target.index] === void 0 ? getObservedBootstrapInitialScrollOffset(state) : resolveInitialScrollOffset(ctx, target);
+     rearmBootstrapInitialScroll(ctx, {
+-      scroll: resolveInitialScrollOffset(ctx, target),
++      scroll,
+       seedContentOffset: shouldResetDidFinish && !bootstrapInitialScroll ? getObservedBootstrapInitialScrollOffset(state) : void 0,
+       targetIndexSeed: target.index
+     });
+@@ -6768,6 +6812,10 @@ var ContainersInner = typedMemo(function ContainersInner2({
+   const columnWrapperStyle = ctx.columnWrapperStyle;
+   const isHorizontalRTLList = isHorizontalRTL(ctx.state);
+   const [otherAxisSize, readyToRender, totalSize] = useArr$(["otherAxisSize", "readyToRender", "totalSize"]);
++  React3.useLayoutEffect(() => {
++    var _a3;
++    (_a3 = ctx.clearTemporaryScrollAdjust) == null ? void 0 : _a3.call(ctx);
++  }, [ctx, totalSize]);
+   const showEstimatedItems = !!ctx.state.hasEstimatedInitialLayout && !hasActiveInitialScroll(ctx.state);
+   const canShowItems = !!readyToRender || showEstimatedItems;
+   const isVisible = useFreshDataTransitionVisibility(canShowItems, freshDataTransitionEpoch);
+@@ -8888,7 +8936,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+         runScrollRequest(
+           pendingScroll.token,
+           state.pendingScrollResolve,
+-          () => state.props.data.length === 0 ? "unreachable" : scrollToEnd(ctx, pendingScroll.options),
++          () => {
++            var _a3;
++            if (state.props.data.length === 0) return "unreachable";
++            (_a3 = ctx.clearTemporaryScrollAdjust) == null ? void 0 : _a3.call(ctx);
++            return scrollToEnd(ctx, pendingScroll.options);
++          },
+           () => isScrollToIndexReady(state.props.data.length - 1, true)
+         );
+       }
+@@ -9003,7 +9056,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -105,10 +483,92 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..590710611f4ceb3b77d84883d2ac196a
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react.js b/react.js
-index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee5981322d28 100644
+index ca0217a..0baefa6 100644
 --- a/react.js
 +++ b/react.js
-@@ -6415,7 +6415,8 @@ function useOnLayoutSync({
+@@ -1863,6 +1863,17 @@ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
+         prevPosition = positions[targetIndex];
+       }
+     }
++    let firstVisibleId;
++    let firstVisiblePrevPosition;
++    if (idsInView.length > 0 && state.didContainersLayout) {
++      firstVisibleId = idsInView.find((id) => previousIndexByKey.get(id) !== void 0);
++      if (firstVisibleId !== void 0) {
++        const firstVisibleIndex = previousIndexByKey.get(firstVisibleId);
++        if (firstVisibleIndex !== void 0) {
++          firstVisiblePrevPosition = positions[firstVisibleIndex];
++        }
++      }
++    }
+     return () => {
+       var _a4, _b2, _c2, _d, _e;
+       if (scrollTarget !== void 0 && state.scrollingTo !== scrollingTo) {
+@@ -1987,10 +1998,36 @@ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
+         const shouldSkipAdjustForMaintainedEnd = (state.maintainingScrollAtEnd === "pending-animated" || state.maintainingScrollAtEnd === "animated") && peek$(ctx, "isWithinMaintainScrollAtEndThreshold") || // Web following retains ownership between animation requests, even when
+         // streaming growth moves the end beyond the threshold before the next frame.
+         ((_b2 = props.maintainScrollAtEnd) == null ? void 0 : _b2.animated) && (state.pendingMaintainScrollAtEnd || (dataChanged ? shouldMaintainScrollAtEndOnDataChange(state) : adjustmentSource === "item-size" && props.maintainScrollAtEnd.onItemLayout)) && state.didFinishInitialScroll && !state.endFollowInterrupted && peek$(ctx, "isFollowingEnd") && (!state.scrollingTo || state.scrollingTo.isScrollToEnd) && !((_c2 = ctx.scrollRequestTracker) == null ? void 0 : _c2.isWaitingToRun());
+-        if (!shouldSkipAdjustForMaintainedEnd) {
++        // T3 patch: animated maintainScrollAtEnd only owns bottom growth; shifts above the
++        // viewport must still be compensated immediately so unmeasured earlier rows do not cascade.
++        let adjustDiff = positionDiff;
++        if (shouldSkipAdjustForMaintainedEnd && scrollTarget !== void 0) {
++          adjustDiff = 0;
++          let resolvedVisibleShift = false;
++          if (firstVisibleId !== void 0 && firstVisiblePrevPosition !== void 0) {
++            const firstVisibleIndex = indexByKey.get(firstVisibleId);
++            const nextFirstVisiblePosition = firstVisibleIndex !== void 0 ? positions[firstVisibleIndex] : void 0;
++            if (nextFirstVisiblePosition !== void 0) {
++              adjustDiff = nextFirstVisiblePosition - firstVisiblePrevPosition;
++              resolvedVisibleShift = true;
++            }
++          }
++          if (!resolvedVisibleShift && dataChanged && idsInViewWithPositions.length > 0) {
++            for (let i = 0; i < idsInViewWithPositions.length; i++) {
++              const { id, position } = idsInViewWithPositions[i];
++              const index = indexByKey.get(id);
++              const nextPosition = index !== void 0 ? positions[index] : void 0;
++              if (nextPosition !== void 0) {
++                adjustDiff = nextPosition - position;
++                break;
++              }
++            }
++          }
++        }
++        if (Math.abs(adjustDiff) > MVCP_POSITION_EPSILON) {
+           const isDataAdjustment = dataChanged && mvcpData;
+-          const autoscrollToStart = isDataAdjustment && autoscrollToTopThreshold !== void 0 && !shouldMaintainEnd && !state.scrollingTo && !hasNativeScrollToStart(ctx) && ((_e = (_d = state.refScroller.current) == null ? void 0 : _d.isScrollInRange) == null ? void 0 : _e.call(_d)) !== false && getObservedScrollOffset(ctx, prevScroll) <= autoscrollToTopThreshold;
+-          requestAdjust(ctx, positionDiff, isDataAdjustment ? "data" : adjustmentSource);
++          const autoscrollToStart = !shouldSkipAdjustForMaintainedEnd && isDataAdjustment && autoscrollToTopThreshold !== void 0 && !shouldMaintainEnd && !state.scrollingTo && !hasNativeScrollToStart(ctx) && ((_e = (_d = state.refScroller.current) == null ? void 0 : _d.isScrollInRange) == null ? void 0 : _e.call(_d)) !== false && getObservedScrollOffset(ctx, prevScroll) <= autoscrollToTopThreshold;
++          requestAdjust(ctx, adjustDiff, isDataAdjustment ? "data" : adjustmentSource);
+           if (autoscrollToStart) {
+             state.scheduledWork.frame(() => {
+               if (!state.scrollingTo && !state.pendingScrollToEnd && !hasNativeScrollToStart(ctx)) {
+@@ -3225,6 +3262,12 @@ function ensureBootstrapInitialScrollFrameTicker(ctx) {
+ function rearmBootstrapInitialScroll(ctx, options) {
+   var _a3, _b;
+   const state = ctx.state;
++  // T3 patch: clear a superseded initial scroll so bootstrap re-evaluation is not blocked until abort.
++  if (state.scrollingTo && state.scrollingTo.isInitialScroll) {
++    cancelScrollCompletionChecks(state);
++    state.scrollingTo = void 0;
++    state.scrollTargetPinnedRange = void 0;
++  }
+   const bootstrapInitialScroll = getBootstrapInitialScrollSession(state);
+   if (bootstrapInitialScroll) {
+     bootstrapInitialScroll.passCount = 0;
+@@ -3391,8 +3434,9 @@ function handleBootstrapInitialScrollDataChange(ctx, options) {
+     setInitialScrollTarget(ctx, target, {
+       resetDidFinish: shouldResetDidFinish
+     });
++    const scroll = target.index !== void 0 && state.positions[target.index] === void 0 ? getObservedBootstrapInitialScrollOffset(state) : resolveInitialScrollOffset(ctx, target);
+     rearmBootstrapInitialScroll(ctx, {
+-      scroll: resolveInitialScrollOffset(ctx, target),
++      scroll,
+       seedContentOffset: shouldResetDidFinish && !bootstrapInitialScroll ? getObservedBootstrapInitialScrollOffset(state) : void 0,
+       targetIndexSeed: target.index
+     });
+@@ -6415,7 +6459,8 @@ function useOnLayoutSync({
    onLayoutProp,
    onLayoutChange,
    webLayoutResync,
@@ -118,7 +578,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
  }, deps) {
    const callbacks = useLatestRef({ onLayoutChange, onLayoutProp, webLayoutResync });
    const onExternalLayout = React3.useCallback(
-@@ -6448,7 +6449,7 @@ function useOnLayoutSync({
+@@ -6448,7 +6493,7 @@ function useOnLayoutSync({
        emit(toLayout(rect), true);
        prevRect = rect;
      }
@@ -127,7 +587,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
        var _a4, _b2, _c;
        const target = entry.target instanceof HTMLElement ? entry.target : void 0;
        const borderBoxSize = Array.isArray(entry.borderBoxSize) ? entry.borderBoxSize[0] : entry.borderBoxSize;
-@@ -6466,7 +6467,30 @@ function useOnLayoutSync({
+@@ -6466,7 +6511,30 @@ function useOnLayoutSync({
          emit(toLayout(rectObserved), false);
        }
      });
@@ -159,7 +619,18 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
    return webExternalScroll ? { onLayout: onExternalLayout } : {};
  }
  function toLayout(rect) {
-@@ -7842,10 +7866,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
+@@ -6789,6 +6857,10 @@ var ContainersInner = typedMemo(function ContainersInner2({
+   const columnWrapperStyle = ctx.columnWrapperStyle;
+   const isHorizontalRTLList = isHorizontalRTL(ctx.state);
+   const [otherAxisSize, readyToRender, totalSize] = useArr$(["otherAxisSize", "readyToRender", "totalSize"]);
++  React3__namespace.useLayoutEffect(() => {
++    var _a3;
++    (_a3 = ctx.clearTemporaryScrollAdjust) == null ? void 0 : _a3.call(ctx);
++  }, [ctx, totalSize]);
+   const showEstimatedItems = !!ctx.state.hasEstimatedInitialLayout && !hasActiveInitialScroll(ctx.state);
+   const canShowItems = !!readyToRender || showEstimatedItems;
+   const isVisible = useFreshDataTransitionVisibility(canShowItems, freshDataTransitionEpoch);
+@@ -7842,10 +7914,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
      [mapPropsRef, renderComponentRef]
    );
  }
@@ -172,7 +643,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
    return /* @__PURE__ */ React3__namespace.createElement("div", { ...rest, ref }, children);
  };
  var subscribeScreenReader = () => () => {
-@@ -7922,6 +7946,16 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -7922,6 +7994,16 @@ var ListComponent = typedMemo(function ListComponent2({
    );
    const ScrollComponent = renderScrollComponent ? CustomScrollComponent : ListComponentScrollView;
    const SnapOrScroll = snapToIndices ? SnapWrapper : ScrollComponent;
@@ -189,7 +660,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
    const updateFooterSize = React3.useCallback(
      (size, afterSizeUpdate) => {
        var _a4;
-@@ -7976,7 +8010,7 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -7976,7 +8058,7 @@ var ListComponent = typedMemo(function ListComponent2({
      },
      [horizontal, onLayoutFooter, updateFooterSize]
    );
@@ -198,7 +669,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
    const renderRows = canRender && !ListEmptyComponent;
    const extentFooter = void 0;
    return /* @__PURE__ */ React3__namespace.createElement(
-@@ -8000,7 +8034,7 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -8000,7 +8082,7 @@ var ListComponent = typedMemo(function ListComponent2({
        style: autoOtherAxisStyle ? [autoOtherAxisStyle, style] : style
      },
      Platform.OS !== "web",
@@ -207,21 +678,22 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
      ListEmptyComponent && getComponent(ListEmptyComponent),
      shouldRenderAlignItemsAtEndSpacer && /* @__PURE__ */ React3__namespace.createElement(AlignItemsAtEndSpacer, { horizontal }),
      (renderRows || extentFooter) && /* @__PURE__ */ React3__namespace.createElement(
-@@ -8909,7 +8943,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8909,7 +8991,13 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
          runScrollRequest(
            pendingScroll.token,
            state.pendingScrollResolve,
 -          () => state.props.data.length === 0 ? "unreachable" : scrollToEnd(ctx, pendingScroll.options),
 +          () => {
-+            var _a3;
++            var _a3, _b;
 +            if (state.props.data.length === 0) return "unreachable";
 +            (_a3 = state.measureHeaderAndFooter) == null ? void 0 : _a3.call(state);
++            (_b = ctx.clearTemporaryScrollAdjust) == null ? void 0 : _b.call(ctx);
 +            return scrollToEnd(ctx, pendingScroll.options);
 +          },
            () => isScrollToIndexReady(state.props.data.length - 1, true)
          );
        }
-@@ -9024,7 +9063,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -9024,7 +9112,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -234,10 +706,92 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react.mjs b/react.mjs
-index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc533c597599 100644
+index 801cd3d..701e515 100644
 --- a/react.mjs
 +++ b/react.mjs
-@@ -6394,7 +6394,8 @@ function useOnLayoutSync({
+@@ -1842,6 +1842,17 @@ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
+         prevPosition = positions[targetIndex];
+       }
+     }
++    let firstVisibleId;
++    let firstVisiblePrevPosition;
++    if (idsInView.length > 0 && state.didContainersLayout) {
++      firstVisibleId = idsInView.find((id) => previousIndexByKey.get(id) !== void 0);
++      if (firstVisibleId !== void 0) {
++        const firstVisibleIndex = previousIndexByKey.get(firstVisibleId);
++        if (firstVisibleIndex !== void 0) {
++          firstVisiblePrevPosition = positions[firstVisibleIndex];
++        }
++      }
++    }
+     return () => {
+       var _a4, _b2, _c2, _d, _e;
+       if (scrollTarget !== void 0 && state.scrollingTo !== scrollingTo) {
+@@ -1966,10 +1977,36 @@ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
+         const shouldSkipAdjustForMaintainedEnd = (state.maintainingScrollAtEnd === "pending-animated" || state.maintainingScrollAtEnd === "animated") && peek$(ctx, "isWithinMaintainScrollAtEndThreshold") || // Web following retains ownership between animation requests, even when
+         // streaming growth moves the end beyond the threshold before the next frame.
+         ((_b2 = props.maintainScrollAtEnd) == null ? void 0 : _b2.animated) && (state.pendingMaintainScrollAtEnd || (dataChanged ? shouldMaintainScrollAtEndOnDataChange(state) : adjustmentSource === "item-size" && props.maintainScrollAtEnd.onItemLayout)) && state.didFinishInitialScroll && !state.endFollowInterrupted && peek$(ctx, "isFollowingEnd") && (!state.scrollingTo || state.scrollingTo.isScrollToEnd) && !((_c2 = ctx.scrollRequestTracker) == null ? void 0 : _c2.isWaitingToRun());
+-        if (!shouldSkipAdjustForMaintainedEnd) {
++        // T3 patch: animated maintainScrollAtEnd only owns bottom growth; shifts above the
++        // viewport must still be compensated immediately so unmeasured earlier rows do not cascade.
++        let adjustDiff = positionDiff;
++        if (shouldSkipAdjustForMaintainedEnd && scrollTarget !== void 0) {
++          adjustDiff = 0;
++          let resolvedVisibleShift = false;
++          if (firstVisibleId !== void 0 && firstVisiblePrevPosition !== void 0) {
++            const firstVisibleIndex = indexByKey.get(firstVisibleId);
++            const nextFirstVisiblePosition = firstVisibleIndex !== void 0 ? positions[firstVisibleIndex] : void 0;
++            if (nextFirstVisiblePosition !== void 0) {
++              adjustDiff = nextFirstVisiblePosition - firstVisiblePrevPosition;
++              resolvedVisibleShift = true;
++            }
++          }
++          if (!resolvedVisibleShift && dataChanged && idsInViewWithPositions.length > 0) {
++            for (let i = 0; i < idsInViewWithPositions.length; i++) {
++              const { id, position } = idsInViewWithPositions[i];
++              const index = indexByKey.get(id);
++              const nextPosition = index !== void 0 ? positions[index] : void 0;
++              if (nextPosition !== void 0) {
++                adjustDiff = nextPosition - position;
++                break;
++              }
++            }
++          }
++        }
++        if (Math.abs(adjustDiff) > MVCP_POSITION_EPSILON) {
+           const isDataAdjustment = dataChanged && mvcpData;
+-          const autoscrollToStart = isDataAdjustment && autoscrollToTopThreshold !== void 0 && !shouldMaintainEnd && !state.scrollingTo && !hasNativeScrollToStart(ctx) && ((_e = (_d = state.refScroller.current) == null ? void 0 : _d.isScrollInRange) == null ? void 0 : _e.call(_d)) !== false && getObservedScrollOffset(ctx, prevScroll) <= autoscrollToTopThreshold;
+-          requestAdjust(ctx, positionDiff, isDataAdjustment ? "data" : adjustmentSource);
++          const autoscrollToStart = !shouldSkipAdjustForMaintainedEnd && isDataAdjustment && autoscrollToTopThreshold !== void 0 && !shouldMaintainEnd && !state.scrollingTo && !hasNativeScrollToStart(ctx) && ((_e = (_d = state.refScroller.current) == null ? void 0 : _d.isScrollInRange) == null ? void 0 : _e.call(_d)) !== false && getObservedScrollOffset(ctx, prevScroll) <= autoscrollToTopThreshold;
++          requestAdjust(ctx, adjustDiff, isDataAdjustment ? "data" : adjustmentSource);
+           if (autoscrollToStart) {
+             state.scheduledWork.frame(() => {
+               if (!state.scrollingTo && !state.pendingScrollToEnd && !hasNativeScrollToStart(ctx)) {
+@@ -3204,6 +3241,12 @@ function ensureBootstrapInitialScrollFrameTicker(ctx) {
+ function rearmBootstrapInitialScroll(ctx, options) {
+   var _a3, _b;
+   const state = ctx.state;
++  // T3 patch: clear a superseded initial scroll so bootstrap re-evaluation is not blocked until abort.
++  if (state.scrollingTo && state.scrollingTo.isInitialScroll) {
++    cancelScrollCompletionChecks(state);
++    state.scrollingTo = void 0;
++    state.scrollTargetPinnedRange = void 0;
++  }
+   const bootstrapInitialScroll = getBootstrapInitialScrollSession(state);
+   if (bootstrapInitialScroll) {
+     bootstrapInitialScroll.passCount = 0;
+@@ -3370,8 +3413,9 @@ function handleBootstrapInitialScrollDataChange(ctx, options) {
+     setInitialScrollTarget(ctx, target, {
+       resetDidFinish: shouldResetDidFinish
+     });
++    const scroll = target.index !== void 0 && state.positions[target.index] === void 0 ? getObservedBootstrapInitialScrollOffset(state) : resolveInitialScrollOffset(ctx, target);
+     rearmBootstrapInitialScroll(ctx, {
+-      scroll: resolveInitialScrollOffset(ctx, target),
++      scroll,
+       seedContentOffset: shouldResetDidFinish && !bootstrapInitialScroll ? getObservedBootstrapInitialScrollOffset(state) : void 0,
+       targetIndexSeed: target.index
+     });
+@@ -6394,7 +6438,8 @@ function useOnLayoutSync({
    onLayoutProp,
    onLayoutChange,
    webLayoutResync,
@@ -247,7 +801,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
  }, deps) {
    const callbacks = useLatestRef({ onLayoutChange, onLayoutProp, webLayoutResync });
    const onExternalLayout = useCallback(
-@@ -6427,7 +6428,7 @@ function useOnLayoutSync({
+@@ -6427,7 +6472,7 @@ function useOnLayoutSync({
        emit(toLayout(rect), true);
        prevRect = rect;
      }
@@ -256,7 +810,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
        var _a4, _b2, _c;
        const target = entry.target instanceof HTMLElement ? entry.target : void 0;
        const borderBoxSize = Array.isArray(entry.borderBoxSize) ? entry.borderBoxSize[0] : entry.borderBoxSize;
-@@ -6445,7 +6446,30 @@ function useOnLayoutSync({
+@@ -6445,7 +6490,30 @@ function useOnLayoutSync({
          emit(toLayout(rectObserved), false);
        }
      });
@@ -288,7 +842,18 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
    return webExternalScroll ? { onLayout: onExternalLayout } : {};
  }
  function toLayout(rect) {
-@@ -7821,10 +7845,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
+@@ -6768,6 +6836,10 @@ var ContainersInner = typedMemo(function ContainersInner2({
+   const columnWrapperStyle = ctx.columnWrapperStyle;
+   const isHorizontalRTLList = isHorizontalRTL(ctx.state);
+   const [otherAxisSize, readyToRender, totalSize] = useArr$(["otherAxisSize", "readyToRender", "totalSize"]);
++  React3.useLayoutEffect(() => {
++    var _a3;
++    (_a3 = ctx.clearTemporaryScrollAdjust) == null ? void 0 : _a3.call(ctx);
++  }, [ctx, totalSize]);
+   const showEstimatedItems = !!ctx.state.hasEstimatedInitialLayout && !hasActiveInitialScroll(ctx.state);
+   const canShowItems = !!readyToRender || showEstimatedItems;
+   const isVisible = useFreshDataTransitionVisibility(canShowItems, freshDataTransitionEpoch);
+@@ -7821,10 +7893,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
      [mapPropsRef, renderComponentRef]
    );
  }
@@ -301,7 +866,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
    return /* @__PURE__ */ React3.createElement("div", { ...rest, ref }, children);
  };
  var subscribeScreenReader = () => () => {
-@@ -7901,6 +7925,16 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -7901,6 +7973,16 @@ var ListComponent = typedMemo(function ListComponent2({
    );
    const ScrollComponent = renderScrollComponent ? CustomScrollComponent : ListComponentScrollView;
    const SnapOrScroll = snapToIndices ? SnapWrapper : ScrollComponent;
@@ -318,7 +883,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
    const updateFooterSize = useCallback(
      (size, afterSizeUpdate) => {
        var _a4;
-@@ -7955,7 +7989,7 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -7955,7 +8037,7 @@ var ListComponent = typedMemo(function ListComponent2({
      },
      [horizontal, onLayoutFooter, updateFooterSize]
    );
@@ -327,7 +892,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
    const renderRows = canRender && !ListEmptyComponent;
    const extentFooter = void 0;
    return /* @__PURE__ */ React3.createElement(
-@@ -7979,7 +8013,7 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -7979,7 +8061,7 @@ var ListComponent = typedMemo(function ListComponent2({
        style: autoOtherAxisStyle ? [autoOtherAxisStyle, style] : style
      },
      Platform.OS !== "web",
@@ -336,21 +901,22 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
      ListEmptyComponent && getComponent(ListEmptyComponent),
      shouldRenderAlignItemsAtEndSpacer && /* @__PURE__ */ React3.createElement(AlignItemsAtEndSpacer, { horizontal }),
      (renderRows || extentFooter) && /* @__PURE__ */ React3.createElement(
-@@ -8888,7 +8922,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8888,7 +8970,13 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
          runScrollRequest(
            pendingScroll.token,
            state.pendingScrollResolve,
 -          () => state.props.data.length === 0 ? "unreachable" : scrollToEnd(ctx, pendingScroll.options),
 +          () => {
-+            var _a3;
++            var _a3, _b;
 +            if (state.props.data.length === 0) return "unreachable";
 +            (_a3 = state.measureHeaderAndFooter) == null ? void 0 : _a3.call(state);
++            (_b = ctx.clearTemporaryScrollAdjust) == null ? void 0 : _b.call(ctx);
 +            return scrollToEnd(ctx, pendingScroll.options);
 +          },
            () => isScrollToIndexReady(state.props.data.length - 1, true)
          );
        }
-@@ -9003,7 +9042,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -9003,7 +9091,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
