@@ -20,6 +20,8 @@ import {
 import { claimVoiceMicrophone, presentVoiceOwner } from "../../speech/voiceInputSession";
 import { serverEnvironment } from "../../state/server";
 import { DockedLiveVoiceBar, GlobalLiveVoiceBar } from "./LiveVoiceCallBar";
+import { ComposerVoiceModeButton } from "./ComposerVoiceModeButton";
+import { COMPOSER_VOICE_MODE_STORAGE_KEY } from "./composerVoiceMode";
 import { LiveVoiceToggleButton, SpokenCallToggleButton } from "./LiveVoiceToggleButton";
 import {
   LiveVoiceSessionController,
@@ -719,5 +721,140 @@ describe("Live voice UI", () => {
     expect(rows[1]?.textContent?.indexOf("Stopped here")).toBeLessThan(
       rows[1]?.textContent?.indexOf("Second sentence.") ?? -1,
     );
+  });
+
+  it("persists the 3-in-1 voice mode choice via chevron and right-click, and handles temporary fallbacks", async () => {
+    const previousMode = window.localStorage.getItem(COMPOSER_VOICE_MODE_STORAGE_KEY);
+    window.localStorage.removeItem(COMPOSER_VOICE_MODE_STORAGE_KEY);
+    using _restoreStorage = {
+      [Symbol.dispose]() {
+        if (previousMode === null) {
+          window.localStorage.removeItem(COMPOSER_VOICE_MODE_STORAGE_KEY);
+        } else {
+          window.localStorage.setItem(COMPOSER_VOICE_MODE_STORAGE_KEY, previousMode);
+        }
+      },
+    };
+
+    const h = createControllerHarness({
+      connectSpokenCall: () => ({
+        setUserSpeaking: () => {},
+        reportPlayback: () => {},
+        dispose: () => {},
+      }),
+    });
+    const onStartDictation = vi.fn();
+    const onStopDictation = vi.fn();
+    const environmentId = EnvironmentId.make("env-mode-1");
+    const threadId = ThreadId.make("thread-mode-1");
+    const ownerKey = `${environmentId}:${threadId}`;
+    const modelSelection: ModelSelection = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5.3-codex",
+    };
+
+    const renderModeButton = (overrides?: {
+      readonly dictationPhase?: "idle" | "recording";
+      readonly acceptsAudio?: boolean;
+      readonly pendingNewWorktree?: boolean;
+      readonly liveVoiceAllowed?: boolean;
+    }) => (
+      <ComposerVoiceModeButton
+        dictation={{
+          shown: true,
+          download: null,
+          state: {
+            phase: overrides?.dictationPhase ?? "idle",
+            error: null,
+            errorAction: null,
+          },
+          disabled: false,
+          onStart: onStartDictation,
+          onStop: onStopDictation,
+          onCancel: () => {},
+          onSkipPostProcessing: () => {},
+        }}
+        liveVoice={{
+          allowed: overrides?.liveVoiceAllowed ?? true,
+          acceptsAudio: overrides?.acceptsAudio ?? true,
+          environmentId,
+          threadId,
+          ownerKey,
+          label: "Mode test",
+          draftTarget: { environmentId, threadId },
+          disabled: false,
+          pendingNewWorktree: overrides?.pendingNewWorktree ?? false,
+          modelSelection,
+          runtimeMode: "full-access",
+          draftSeed: {
+            projectId: null,
+            isLocalDraft: false,
+            title: "Mode test",
+            branch: null,
+            worktreePath: null,
+            createdAt: "2026-12-24T00:00:00.000Z",
+          },
+          openDraftRoute: () => {},
+          controller: h.controller,
+        }}
+      />
+    );
+
+    await using screen = await render(renderModeButton());
+
+    // Default starts on Voice input.
+    const dictationButton = screen.getByRole("button", { name: "Start voice input" });
+    await expect.element(dictationButton).toBeVisible();
+    await dictationButton.click();
+    expect(onStartDictation).toHaveBeenCalledOnce();
+
+    // Switch to Live voice via the chevron menu and confirm persistence + primary click starts it.
+    await screen.getByRole("button", { name: "Switch voice mode" }).click();
+    await screen.getByRole("menuitemradio", { name: /Live voice/ }).click();
+    expect(window.localStorage.getItem(COMPOSER_VOICE_MODE_STORAGE_KEY)).toBe('"live-voice"');
+    await expect.element(screen.getByRole("button", { name: "Start live voice" })).toBeVisible();
+
+    await screen.getByRole("button", { name: "Start live voice" }).click();
+    await expect.element(screen.getByRole("button", { name: "End live voice" })).toBeVisible();
+    await screen.getByRole("button", { name: "End live voice" }).click();
+    await expect.element(screen.getByRole("button", { name: "Start live voice" })).toBeVisible();
+
+    // Active shortcut-triggered dictation overrides the button to Stop, then restores Live voice.
+    await screen.rerender(renderModeButton({ dictationPhase: "recording" }));
+    await expect.element(screen.getByRole("button", { name: "Stop voice input" })).toBeVisible();
+    await screen.getByRole("button", { name: "Stop voice input" }).click();
+    expect(onStopDictation).toHaveBeenCalledOnce();
+    await screen.rerender(renderModeButton({ dictationPhase: "idle" }));
+    await expect.element(screen.getByRole("button", { name: "Start live voice" })).toBeVisible();
+
+    // Non-audio model temporarily falls back to Voice input without overwriting saved preference.
+    await screen.rerender(renderModeButton({ acceptsAudio: false }));
+    await expect.element(screen.getByRole("button", { name: "Start voice input" })).toBeVisible();
+    expect(window.localStorage.getItem(COMPOSER_VOICE_MODE_STORAGE_KEY)).toBe('"live-voice"');
+
+    // Pending worktree also falls back temporarily, then restores when ready.
+    await screen.rerender(renderModeButton({ acceptsAudio: true, pendingNewWorktree: true }));
+    await expect.element(screen.getByRole("button", { name: "Start voice input" })).toBeVisible();
+    await screen.rerender(renderModeButton({ acceptsAudio: true, pendingNewWorktree: false }));
+    await expect.element(screen.getByRole("button", { name: "Start live voice" })).toBeVisible();
+
+    // Approval/question state hides switcher and falls back to Voice input without losing preference.
+    await screen.rerender(renderModeButton({ liveVoiceAllowed: false }));
+    await expect.element(screen.getByRole("button", { name: "Start voice input" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Switch voice mode" }).query()).toBeNull();
+    await screen.rerender(renderModeButton({ liveVoiceAllowed: true }));
+    await expect.element(screen.getByRole("button", { name: "Start live voice" })).toBeVisible();
+
+    // Desktop right-click opens the same mode picker and switches to Voice call.
+    const liveVoiceButton = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Start live voice"]',
+    );
+    expect(liveVoiceButton).not.toBeNull();
+    liveVoiceButton!.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+    );
+    await screen.getByRole("menuitemradio", { name: /Voice call/ }).click();
+    expect(window.localStorage.getItem(COMPOSER_VOICE_MODE_STORAGE_KEY)).toBe('"voice-call"');
+    await expect.element(screen.getByRole("button", { name: "Start voice call" })).toBeVisible();
   });
 });

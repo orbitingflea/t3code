@@ -181,7 +181,7 @@ import {
 import { ComposerBanner } from "./ComposerBanner";
 import { ReadAloudBar } from "./ReadAloudBar";
 import { DockedLiveVoiceBar } from "../../fork/liveVoice/LiveVoiceCallBar";
-import { LiveVoiceModeButtons } from "../../fork/liveVoice/LiveVoiceToggleButton";
+import { ComposerVoiceModeButton } from "../../fork/liveVoice/ComposerVoiceModeButton";
 import { composerMainSurfaceClassName } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
@@ -216,11 +216,7 @@ import {
   useEnvironmentSpeechInput,
   type VoiceInputPersistentDraft,
 } from "../../speech/useEnvironmentSpeechInput";
-import {
-  ComposerDictationLevelPill,
-  ComposerSpeechControls,
-  ComposerSpeechNotice,
-} from "./ComposerSpeechButton";
+import { ComposerDictationLevelPill, ComposerSpeechNotice } from "./ComposerSpeechButton";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import {
   type AssistantCitationOccurrence,
@@ -2718,39 +2714,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
   const startSetupRecording = useStableCallback(() => void speechInput.setup.startRecording());
   // Another draft's recording dims this mic in place, so the footer keeps its width.
-  const showMic = speechInput.available || speechDownload || speechInput.busyElsewhere;
-  const speechControls =
+  const showMic = Boolean(speechInput.available || speechDownload || speechInput.busyElsewhere);
+  const speechNotice =
     showMic || speechInput.state.phase === "error" ? (
-      <>
-        <ComposerSpeechNotice
-          state={speechInput.state}
-          download={speechDownload}
-          disabled={
-            dictationDisabled ||
-            (!speechInput.available && speechInput.state.errorAction !== "settings")
-          }
-          onStart={() => void speechInput.start()}
-          onCancel={() => speechInput.cancel()}
-          onCancelDownload={() => void speechInput.setup.cancelDownload()}
-          onSkipPostProcessing={() => speechInput.skipPostProcessing()}
-        />
-        {showMic ? (
-          <ComposerSpeechControls
-            floatingStatus
-            download={speechDownload}
-            state={speechInput.state}
-            shortcutLabel={dictationShortcutLabel}
-            rawAudio={speechInput.rawAudio}
-            recordingEscapeHint={speechInput.rawAudio ? RAW_AUDIO_ESCAPE_HINT : undefined}
-            disabled={dictationDisabled || speechInput.busyElsewhere}
-            onStart={() => void speechInput.start()}
-            onPrewarm={speechInput.prewarm}
-            onStop={() => void speechInput.stop()}
-            onCancel={() => speechInput.cancel()}
-            onSkipPostProcessing={() => speechInput.skipPostProcessing()}
-          />
-        ) : null}
-      </>
+      <ComposerSpeechNotice
+        state={speechInput.state}
+        download={speechDownload}
+        disabled={
+          dictationDisabled ||
+          (!speechInput.available && speechInput.state.errorAction !== "settings")
+        }
+        onStart={() => void speechInput.start()}
+        onCancel={() => speechInput.cancel()}
+        onCancelDownload={() => void speechInput.setup.cancelDownload()}
+        onSkipPostProcessing={() => speechInput.skipPostProcessing()}
+      />
     ) : null;
 
   const resolveActiveComposerTrigger = (): {
@@ -5714,43 +5692,58 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     keepFullHistory={props.keepFullHistory}
                     onToggleKeepFullHistory={props.onToggleKeepFullHistory}
                   >
-                    {speechControls}
-                    {!isComposerApprovalState && !activePendingProgress ? (
-                      <LiveVoiceModeButtons
-                        environmentId={environmentId}
-                        threadId={activeThreadId}
-                        ownerKey={composerDraftTargetKey}
-                        label={activeThread?.title ?? null}
-                        draftTarget={composerDraftTarget}
-                        disabled={
+                    {speechNotice}
+                    <ComposerVoiceModeButton
+                      dictation={{
+                        shown: showMic,
+                        download: speechDownload,
+                        state: speechInput.state,
+                        shortcutLabel: dictationShortcutLabel,
+                        rawAudio: speechInput.rawAudio,
+                        recordingEscapeHint: speechInput.rawAudio
+                          ? RAW_AUDIO_ESCAPE_HINT
+                          : undefined,
+                        disabled: dictationDisabled || speechInput.busyElsewhere,
+                        onStart: () => void speechInput.start(),
+                        onPrewarm: speechInput.prewarm,
+                        onStop: () => void speechInput.stop(),
+                        onCancel: () => speechInput.cancel(),
+                        onSkipPostProcessing: () => speechInput.skipPostProcessing(),
+                      }}
+                      liveVoice={{
+                        allowed: !isComposerApprovalState && !activePendingProgress,
+                        acceptsAudio,
+                        environmentId,
+                        threadId: activeThreadId,
+                        ownerKey: composerDraftTargetKey,
+                        label: activeThread?.title ?? null,
+                        draftTarget: composerDraftTarget,
+                        disabled:
                           dictationDisabled ||
                           isSendDisabled ||
                           isRevertingCheckpoint ||
                           isPreparingWorktree ||
-                          environmentUnavailable ||
-                          !acceptsAudio
-                        }
-                        pendingNewWorktree={props.pendingNewWorktree}
-                        modelSelection={selectedModelSelection}
-                        lockedProvider={lockedProvider}
-                        runtimeMode={compatibleRuntimeMode}
-                        draftSeed={{
+                          environmentUnavailable !== null,
+                        pendingNewWorktree: props.pendingNewWorktree,
+                        modelSelection: selectedModelSelection,
+                        lockedProvider,
+                        runtimeMode: compatibleRuntimeMode,
+                        draftSeed: {
                           projectId: activeProjectId,
                           isLocalDraft: routeKind === "draft",
                           title: activeThread?.title ?? null,
                           branch: activeThread?.branch ?? null,
                           worktreePath: activeThread?.worktreePath ?? null,
                           createdAt: activeThread?.createdAt ?? new Date().toISOString(),
-                        }}
-                        openDraftRoute={openDraftRoute}
-                        openServerThread={(params) =>
+                        },
+                        openDraftRoute,
+                        openServerThread: (params) =>
                           void navigate({
                             to: "/$environmentId/$threadId",
                             params,
-                          })
-                        }
-                      />
-                    ) : null}
+                          }),
+                      }}
+                    />
                     <VoiceInputSetup
                       environmentId={speechInput.transcriptionEnvironmentId}
                       open={speechInput.setup.open}
