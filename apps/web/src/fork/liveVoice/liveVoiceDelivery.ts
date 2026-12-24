@@ -2,18 +2,15 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import { insertInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { resolveSpokenCallSpeechSettings } from "@t3tools/client-runtime/fork/spoken-call-speech";
 import {
-  detectEnvironmentVoiceTurnEndpoint,
-  fetchEnvironmentVoiceVadModel,
-  prepareEnvironmentVoiceTurnEndpoint,
-} from "@t3tools/client-runtime/fork/voice-turn-endpoint";
+  createLiveVoiceEnvironmentDeps,
+  liveVoiceTurnContent,
+} from "@t3tools/client-runtime/fork/live-voice-environment";
+import type { LiveVoiceSessionDeps } from "@t3tools/client-runtime/fork/live-voice-session";
+import { createSpokenCallBridge } from "@t3tools/client-runtime/fork/spoken-call-bridge";
+import { SpokenCallPlaybackController } from "@t3tools/client-runtime/fork/spoken-call-playback";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
-import {
-  createLiveVoiceContextRecord,
-  LIVE_VOICE_FINALIZE_ONLY_TEXT,
-  normalizeLiveVoiceSelectedText,
-} from "@t3tools/shared/fork/liveVoicePrompt";
+import { normalizeLiveVoiceSelectedText } from "@t3tools/shared/fork/liveVoicePrompt";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 
@@ -21,6 +18,7 @@ import { createComposerFileAttachment } from "../../components/chat/composerAtta
 import { recordingFile } from "../../components/files/voiceWaveform";
 import { toastManager } from "../../components/ui/toast";
 import { resolveLiveComposerDraftTarget, useComposerDraftStore } from "../../composerDraftStore";
+import { connectionAtomRuntime } from "../../connection/runtime";
 import { getClientSettings } from "../../hooks/useSettings";
 import {
   awaitAttachmentUploads,
@@ -30,6 +28,7 @@ import {
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
 import { fileContextReference } from "../../lib/composerContextRecords";
+import { randomUUID } from "../../lib/utils";
 import { saveVoiceRecording } from "../../lib/voiceRecordingStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { chooseRecordingMicrophone } from "../../speech/browserMicrophones";
@@ -48,15 +47,23 @@ import {
   startComposerTurn,
   threadEnvironment,
 } from "../../state/threads";
-import type { LiveVoiceSessionDeps, LiveVoiceTarget } from "./liveVoiceSession";
+import { createBrowserSpokenCallPlaybackDeps } from "./browserSpokenCallPlayback";
+import type { LiveVoiceTarget } from "./liveVoiceSession";
 import { createSileroVadClient } from "./sileroVadClient";
-import { connectSpokenCallBridge } from "./spokenCallBridge";
-import {
-  createBrowserSpokenCallPlaybackDeps,
-  SpokenCallPlaybackController,
-} from "./spokenCallPlayback";
 
-export function errorText(error: unknown, fallback: string): string {
+const SPOKEN_CALL_AUDIO_CONSTRAINTS: MediaTrackConstraints = {
+  echoCancellation: true,
+  noiseSuppression: true,
+  autoGainControl: true,
+};
+
+const connectSpokenCallBridge = createSpokenCallBridge({
+  runtime: connectionAtomRuntime,
+  registry: appAtomRegistry,
+  randomUUID,
+});
+
+function errorText(error: unknown, fallback: string): string {
   if (error instanceof Error && error.message.trim().length > 0) return error.message;
   return fallback;
 }
@@ -161,15 +168,7 @@ function isBoundThreadBusy(environmentId: EnvironmentId, threadId: ThreadId): bo
   return Option.exists(state.data, (thread) => thread.runs.some((run) => run.completedAt === null));
 }
 
-export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps {
-  const vadModelCache = new Map<EnvironmentId, Uint8Array>();
-
-  const requirePrepared = (environmentId: EnvironmentId) => {
-    const prepared = readPreparedConnection(environmentId);
-    if (!prepared) throw new Error("Environment connection is not ready.");
-    return prepared;
-  };
-
+export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps<LiveVoiceTarget> {
   const getEffectiveSpokenCallSettings = (environmentId: EnvironmentId) =>
     resolveSpokenCallSpeechSettings({
       settings: getClientSettings().readAloud,
@@ -177,39 +176,16 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps {
     });
 
   return {
-    prepareEndpoint: async (environmentId, signal) => {
-      const result = await runEnvironmentSpeech(
-        prepareEnvironmentVoiceTurnEndpoint(requirePrepared(environmentId)),
-        { signal },
-      );
-      return { earlyChunkSupported: result.earlyChunkSupported === true };
-    },
-    fetchVadModel: async (environmentId, signal) => {
-      const cached = vadModelCache.get(environmentId);
-      if (cached) return cached;
-      const bytes = await runEnvironmentSpeech(
-        fetchEnvironmentVoiceVadModel(requirePrepared(environmentId)),
-        { signal },
-      );
-      vadModelCache.set(environmentId, bytes);
-      return bytes;
-    },
-    detectTurnEndpoint: async (environmentId, wav, signal) => {
-      const result = await runEnvironmentSpeech(
-        detectEnvironmentVoiceTurnEndpoint(
-          requirePrepared(environmentId),
-          wav,
-          "audio/wav",
-          () => !signal.aborted,
-        ),
-        { signal },
-      );
-      return { complete: result.complete };
-    },
+    ...createLiveVoiceEnvironmentDeps({
+      connection: readPreparedConnection,
+      run: (effect, signal) => runEnvironmentSpeech(effect, signal ? { signal } : undefined),
+    }),
+    randomUUID,
     createVadClient: createSileroVadClient,
-    startCapture: async (input) => {
+    startCapture: async ({ mode, ...input }) => {
       const stream = await prepareBrowserPcmStream({
         ...input,
+        ...(mode === "spoken" ? { audioConstraints: SPOKEN_CALL_AUDIO_CONSTRAINTS } : {}),
         getMicrophoneId: chooseRecordingMicrophone,
       });
       stream.start();
@@ -297,20 +273,15 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps {
             message: {
               messageId,
               role: "user",
-              text: wav === null ? LIVE_VOICE_FINALIZE_ONLY_TEXT : ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
               attachments: uploaded,
-              context: {
-                version: 1,
-                records: [
-                  createLiveVoiceContextRecord({
-                    ...(replyMode === undefined ? {} : { replyMode }),
-                    ...(selectedText === undefined ? {} : { selectedText }),
-                    ...(chunkRole === undefined ? {} : { chunkRole }),
-                    ...(utteranceId === undefined ? {} : { utteranceId }),
-                    ...(precedingMessageIds === undefined ? {} : { precedingMessageIds }),
-                  }),
-                ],
-              },
+              ...liveVoiceTurnContent({
+                hasAudio: wav !== null,
+                replyMode,
+                selectedText,
+                chunkRole,
+                utteranceId,
+                precedingMessageIds,
+              }),
             },
             modelSelection: sendOptions.modelSelection,
             ...(sendOptions.titleSeed ? { titleSeed: sendOptions.titleSeed } : {}),

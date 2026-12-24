@@ -1,3 +1,8 @@
+import {
+  LiveVoiceSessionController,
+  type LiveVoiceSessionDeps,
+} from "@t3tools/client-runtime/fork/live-voice-session";
+import type { LiveVoiceReplyMode } from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   SpokenCallUtteranceId,
@@ -17,12 +22,7 @@ import {
   createDefaultLiveVoiceSessionDeps,
   readBoundThreadSelectedText,
 } from "./liveVoiceDelivery";
-import {
-  LiveVoiceSessionController,
-  liveVoiceSession,
-  type LiveVoiceSessionDeps,
-  type LiveVoiceTarget,
-} from "./liveVoiceSession";
+import { liveVoiceSession, type LiveVoiceTarget } from "./liveVoiceSession";
 import type { SileroVadFrame } from "./sileroVadClient";
 
 const FRAME_SAMPLES = 512;
@@ -47,7 +47,7 @@ function makeTarget(id = "thread-1"): LiveVoiceTarget {
   };
 }
 
-function createHarness(overrides?: Partial<LiveVoiceSessionDeps>) {
+function createHarness(overrides?: Partial<LiveVoiceSessionDeps<LiveVoiceTarget>>) {
   let emitFrames: ((frames: ReadonlyArray<SileroVadFrame>) => void) | null = null;
   let emitLevel: ((level: number) => void) | null = null;
   let emitCaptureError: ((message: string) => void) | null = null;
@@ -55,13 +55,14 @@ function createHarness(overrides?: Partial<LiveVoiceSessionDeps>) {
   let capturePauses = 0;
   let captureStops = 0;
   let vadFlushes = 0;
-  let lastAudioConstraints: MediaTrackConstraints | undefined;
+  let captureMode: LiveVoiceReplyMode | undefined;
 
-  const sent: Array<Parameters<LiveVoiceSessionDeps["dispatchVoiceTurn"]>[0]> = [];
+  const sent: Array<Parameters<LiveVoiceSessionDeps<LiveVoiceTarget>["dispatchVoiceTurn"]>[0]> = [];
   const drafted: Array<{ target: LiveVoiceTarget; wav: Uint8Array }> = [];
   const detectResults: Array<{ complete: boolean } | Error> = [];
 
-  const controller = new LiveVoiceSessionController({
+  const controller = new LiveVoiceSessionController<LiveVoiceTarget>({
+    ...createDefaultLiveVoiceSessionDeps(),
     prepareEndpoint: async () => ({ earlyChunkSupported: true }),
     fetchVadModel: async () => Uint8Array.from([1, 2, 3]),
     detectTurnEndpoint: async () => {
@@ -82,8 +83,8 @@ function createHarness(overrides?: Partial<LiveVoiceSessionDeps>) {
     },
     startCapture: async (options) => {
       emitLevel = options.onLevel;
-      emitCaptureError = (message) => options.onError({ message, code: "microphone-disconnected" });
-      lastAudioConstraints = options.audioConstraints;
+      emitCaptureError = (message) => options.onError({ message });
+      captureMode = options.mode;
       captureStarts += 1;
       return {
         start: () => {
@@ -126,7 +127,7 @@ function createHarness(overrides?: Partial<LiveVoiceSessionDeps>) {
     capturePauses: () => capturePauses,
     captureStops: () => captureStops,
     vadFlushes: () => vadFlushes,
-    lastAudioConstraints: () => lastAudioConstraints,
+    captureMode: () => captureMode,
   };
 }
 
@@ -576,7 +577,7 @@ describe("LiveVoiceSessionController", () => {
           }),
         },
         messageId: "msg-runtime-sync" as Parameters<
-          LiveVoiceSessionDeps["dispatchVoiceTurn"]
+          LiveVoiceSessionDeps<LiveVoiceTarget>["dispatchVoiceTurn"]
         >[0]["messageId"],
         wav: null,
         selectedText: undefined,
@@ -669,11 +670,7 @@ describe("LiveVoiceSessionController", () => {
     const target = makeTarget("thread-spoken");
     await h.controller.start(target, { mode: "spoken" });
     expect(h.controller.getSnapshot().mode).toBe("spoken");
-    expect(h.lastAudioConstraints()).toEqual({
-      echoCancellation: true,
-      noiseSuppression: true,
-      autoGainControl: true,
-    });
+    expect(h.captureMode()).toBe("spoken");
 
     // Calling stopAssistantPlayback while idle returns false.
     expect(h.controller.stopAssistantPlayback()).toBe(false);
