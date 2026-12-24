@@ -4338,12 +4338,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (active === undefined) return yield* startNextQueuedRun(threadId, options);
     if (
       active.status !== "running" ||
-      !runs.some((run) => run.deliverNow === true && run.queueHeld !== true)
+      !runs.some((run) => run.deliverNow === true && run.queueHeld !== true) ||
+      (yield* projectionStore.hasRunInterruptRequest(threadId, active.id))
     ) {
       return;
     }
     const projection = yield* readCommandProjection(threadId, {
-      omitOlderCompletedRuns: true,
+      omitOlderCompletedRuns: "dispatch",
       keepRunIds: [active.id],
     });
     const messageOf = (run: OrchestrationV2Run) =>
@@ -4355,8 +4356,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       turn === undefined ||
       resolveMessageDispatchIntent(projection, { type: "queue_after_active" }, "auto").type ===
-        "queue_after_active" ||
-      (yield* projectionStore.hasRunInterruptRequest(threadId, active.id))
+        "queue_after_active"
     ) {
       return;
     }

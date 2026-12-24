@@ -49,6 +49,7 @@ it.effect.each([
       codex: {
         scriptResumeThread: true,
         nativeThreadId: replacement,
+        ...(status === "pending" ? { offerPromptBeforeSuspend: true } : {}),
         ...(status === "injected"
           ? {
               injectHistory: ({ messages }) => {
@@ -217,6 +218,7 @@ it.effect("deferred recovery across native sessions", () => {
     providers: {
       codex: {
         scriptResumeThread: true,
+        offerPromptBeforeSuspend: true,
         nativeThreadId: ({ forceNewNativeThread }) =>
           forceNewNativeThread ? `replacement-${++index}` : undefined,
       },

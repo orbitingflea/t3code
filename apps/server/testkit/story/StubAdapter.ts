@@ -38,6 +38,7 @@ export interface StoryProviderConfig {
     input: ProviderAdapter.ProviderAdapterEnsureThreadInput,
   ) => string | undefined;
   readonly injectHistory?: ProviderAdapter.ProviderAdapterSessionRuntime["injectHistory"];
+  readonly offerPromptBeforeSuspend?: boolean;
   readonly supportsResumeTurn?: boolean;
   readonly reportsSteerAcceptance?: boolean;
   readonly prefersMessageReferences?: boolean;
@@ -242,6 +243,9 @@ export const make = (input: {
           : {}),
         startTurn: Effect.fn("Story.StubAdapter.startTurn")(function* (turn) {
           const startedAt = yield* DateTime.now;
+          if (input.config.offerPromptBeforeSuspend) {
+            yield* turn.onPromptOffer ?? Effect.void;
+          }
           yield* calls.suspend("startTurn", {
             ...base,
             threadId: turn.threadId,
@@ -254,7 +258,9 @@ export const make = (input: {
             providerThreadId: turn.providerThread.id,
             raw: turn,
           });
-          yield* turn.onPromptOffer ?? Effect.void;
+          if (!input.config.offerPromptBeforeSuspend) {
+            yield* turn.onPromptOffer ?? Effect.void;
+          }
           rememberTurn(turn, startedAt);
         }),
         compactThread: Effect.fn("Story.StubAdapter.compactThread")(function* (turn) {
