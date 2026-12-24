@@ -24,9 +24,6 @@ import {
   threadEnvironment,
 } from "../../state/threads.ts";
 
-const errorText = (error: unknown, fallback: string) =>
-  error instanceof Error && error.message.trim() !== "" ? error.message : fallback;
-
 function readThread(target: LiveVoiceTarget) {
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(target));
   if (thread === null) {
@@ -77,23 +74,12 @@ export const sendVoiceTurn: LiveVoiceSessionDeps["dispatchVoiceTurn"] = async ({
       waitForSession: true,
     },
   });
-  if (result._tag === "Failure") {
-    throw new Error(
-      errorText(Cause.squash(result.cause), mNow(msg("Could not send live voice message."))),
-    );
-  }
+  if (result._tag === "Failure") throw Cause.squash(result.cause);
   if (pick) releaseSavedModelPick(target, pick);
 };
 
 /** Keeps an unsent utterance as a voice attachment in the thread's draft. */
-export function saveUtteranceToDraft(
-  target: LiveVoiceTarget,
-  wav: Uint8Array<ArrayBuffer>,
-  onError: (message: string) => void,
-): void {
+export const saveUtteranceToDraft: LiveVoiceSessionDeps["attachUtteranceToDraft"] = (target, wav) =>
   trackDraftImport(target.ownerKey, () =>
     addRecordingToDraft(target.ownerKey, target.environmentId, wav),
-  ).catch((error: unknown) =>
-    onError(errorText(error, mNow(msg("Could not save draft voice recording.")))),
   );
-}

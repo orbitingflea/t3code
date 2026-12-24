@@ -72,7 +72,7 @@ const controller = new LiveVoiceSessionController<LiveVoiceTarget>({
     setAutoMute("interrupted", interrupted);
   }),
   dispatchVoiceTurn: sendVoiceTurn,
-  attachUtteranceToDraft: (target, wav) => saveUtteranceToDraft(target, wav, notifyError),
+  attachUtteranceToDraft: saveUtteranceToDraft,
   readSelectedText: () => undefined,
   claimMicrophone: async (owner) =>
     voiceInputBlocksSubmission(globalVoiceSession.getSnapshot().state)
@@ -114,9 +114,8 @@ const controller = new LiveVoiceSessionController<LiveVoiceTarget>({
 
 let stopActivity: (() => void) | null = null;
 
-/** What a session holds while it runs: the lit screen, and its thread once the user leaves it. */
-function startActivity(target: LiveVoiceTarget) {
-  const releaseThread = appAtomRegistry.mount(environmentThreadDetails.threadAtom(target));
+/** Keeps the screen lit and follows the app in and out of the background while a session runs. */
+function startActivity() {
   getNativeVoice().setKeepAwake(true);
   const stopAppState = onAppStateChange((state) => {
     if (state === "active") {
@@ -131,20 +130,27 @@ function startActivity(target: LiveVoiceTarget) {
   return () => {
     stopAppState();
     getNativeVoice().setKeepAwake(false);
-    releaseThread();
     autoMuteReasons.clear();
     autoMuted = false;
   };
 }
 
 let activeTarget: LiveVoiceTarget | null = null;
+/** Sending needs the thread's data, also after the user leaves the thread or hangs up. */
+const releaseThreads: Array<() => void> = [];
 controller.subscribe(() => {
-  const { phase, target } = controller.getSnapshot();
+  const { phase, target, pendingSends } = controller.getSnapshot();
   const next = phase === "idle" || phase === "error" ? null : target;
+  if (next === null && pendingSends === 0) {
+    for (const release of releaseThreads.splice(0)) release();
+  }
   if (next === activeTarget) return;
   activeTarget = next;
   stopActivity?.();
-  stopActivity = next === null ? null : startActivity(next);
+  stopActivity = next === null ? null : startActivity();
+  if (next !== null) {
+    releaseThreads.push(appAtomRegistry.mount(environmentThreadDetails.threadAtom(next)));
+  }
 });
 
 export const liveVoiceSession = {

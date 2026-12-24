@@ -148,6 +148,7 @@ export async function prepareReplyPlayback(
   signal: AbortSignal,
 ): Promise<SpeechPlayback> {
   const player = new T3SpeechPlayer();
+  signal.addEventListener("abort", () => player.stop());
   let rate: (speed: number) => number;
   if (settings.provider === "system") {
     rate = Platform.OS === "ios" ? appleSystemSpeechRate : (speed) => speed;
@@ -158,13 +159,11 @@ export async function prepareReplyPlayback(
     );
   } else {
     const speech = await environmentReadAloud.start(text, settings, signal);
+    signal.throwIfAborted();
     rate = speech.rate;
     await player.loadUrl(speech.url, rate(settings.speed));
   }
-  if (signal.aborted) {
-    player.stop();
-    signal.throwIfAborted();
-  }
+  signal.throwIfAborted();
   let resolve!: () => void;
   let reject!: (error: unknown) => void;
   const finished = new Promise<void>((settle, fail) => {

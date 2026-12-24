@@ -121,7 +121,10 @@ export interface LiveVoiceSessionDeps<Target extends LiveVoiceTarget = LiveVoice
     readonly utteranceId?: string | undefined;
     readonly precedingMessageIds?: ReadonlyArray<MessageId> | undefined;
   }) => Promise<void>;
-  readonly attachUtteranceToDraft: (target: Target, wav: Uint8Array<ArrayBuffer>) => void;
+  readonly attachUtteranceToDraft: (
+    target: Target,
+    wav: Uint8Array<ArrayBuffer>,
+  ) => Promise<void> | void;
   readonly readSelectedText: (ownerKey: string, target?: Target) => string | undefined;
   readonly claimMicrophone: (
     owner: LiveVoiceMicrophoneOwner,
@@ -526,7 +529,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     this.syncActiveSnapshot(generation);
     for (const action of actions) {
       if (action.type === "draft") {
-        this.attachDraftOrNotify(target, action.pcm);
+        void this.attachDraftOrNotify(target, encodeSpeechWav(action.pcm));
       }
     }
     return true;
@@ -695,14 +698,19 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     }
   }
 
-  private attachDraftOrNotify(target: Target, pcm: Float32Array): void {
+  private async attachDraftOrNotify(target: Target, wav: Uint8Array<ArrayBuffer>): Promise<void> {
     try {
-      this.deps.attachUtteranceToDraft(target, encodeSpeechWav(pcm));
+      await this.deps.attachUtteranceToDraft(target, wav);
     } catch (error) {
-      const message = this.errorText(error, msg("Could not save draft voice recording."));
-      this.publish({ ...this.snapshot, error: message });
-      this.deps.notifyError(message);
+      this.reportError(target, this.errorText(error, msg("Could not save draft voice recording.")));
     }
+  }
+
+  private reportError(target: Target, message: string): void {
+    if (matchesLiveVoiceTarget(this.target, target.environmentId, target.threadId)) {
+      this.publish({ ...this.snapshot, error: message });
+    }
+    this.deps.notifyError(message);
   }
 
   private handleActions(
@@ -719,7 +727,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
       } else if (action.type === "send") {
         this.enqueueSend(target, action.pcm, action.chunkRole, action.utteranceId);
       } else if (action.type === "draft") {
-        this.attachDraftOrNotify(target, action.pcm);
+        void this.attachDraftOrNotify(target, encodeSpeechWav(action.pcm));
       }
     }
   }
@@ -801,20 +809,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
           this.splitUtterances.delete(utteranceId);
         }
         if (preceding === "failed") {
-          if (wav !== null) {
-            try {
-              this.deps.attachUtteranceToDraft(target, wav);
-            } catch (draftError) {
-              const message = this.errorText(
-                draftError,
-                msg("Could not save draft voice recording."),
-              );
-              if (matchesLiveVoiceTarget(this.target, target.environmentId, target.threadId)) {
-                this.publish({ ...this.snapshot, error: message });
-              }
-              this.deps.notifyError(message);
-            }
-          }
+          if (wav !== null) await this.attachDraftOrNotify(target, wav);
           return;
         }
 
@@ -840,7 +835,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
           let message = this.errorText(error, msg("Could not send live voice message."));
           if (wav !== null) {
             try {
-              this.deps.attachUtteranceToDraft(target, wav);
+              await this.deps.attachUtteranceToDraft(target, wav);
               message = `${message} ${this.translate(msg("Saved recording as a draft attachment."))}`;
             } catch (draftError) {
               const draftReason = this.errorText(
@@ -850,10 +845,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
               message = `${message} ${draftReason}`;
             }
           }
-          if (matchesLiveVoiceTarget(this.target, target.environmentId, target.threadId)) {
-            this.publish({ ...this.snapshot, error: message });
-          }
-          this.deps.notifyError(message);
+          this.reportError(target, message);
         }
       })
       .finally(() => {
