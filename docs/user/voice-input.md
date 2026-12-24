@@ -18,7 +18,7 @@ Dictation applies when **Raw audio** is off, in other editors, and when neither 
 
 ## Talk hands-free
 
-On web and desktop, press the live voice button beside the composer microphone to start a call with the thread's agent. Speak normally: each time you finish a thought, T3 Code sends it for you, even while the agent is working. Replies arrive as text in the thread. Calls need a model that supports audio or a server transcription provider.
+On web and desktop, open the voice mode menu next to the composer microphone (click the arrow beside it or right-click it), choose **Live voice** (text replies) or **Voice call** (spoken replies), and press the button to start. T3 Code remembers your last choice. Speak normally: each time you finish a thought, T3 Code sends it for you, even while the agent is working. Calls need a model that supports audio or a server transcription provider.
 
 - If you pause mid-sentence, T3 Code keeps listening. After 10 seconds of silence it sends what you said.
 - When you talk for a while, the agent gets the first part early so it can start reading. It answers once you finish.

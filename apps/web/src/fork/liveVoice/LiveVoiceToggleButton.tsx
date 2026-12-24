@@ -257,7 +257,3 @@ export function LiveVoiceToggleButton(props: LiveVoiceToggleButtonProps) {
     </SharedTooltipTrigger>
   );
 }
-
-export function SpokenCallToggleButton(props: Omit<LiveVoiceToggleButtonProps, "mode">) {
-  return <LiveVoiceToggleButton {...props} mode="spoken" />;
-}

@@ -22,7 +22,7 @@ import { serverEnvironment } from "../../state/server";
 import { DockedLiveVoiceBar, GlobalLiveVoiceBar } from "./LiveVoiceCallBar";
 import { ComposerVoiceModeButton } from "./ComposerVoiceModeButton";
 import { COMPOSER_VOICE_MODE_STORAGE_KEY } from "./composerVoiceMode";
-import { LiveVoiceToggleButton, SpokenCallToggleButton } from "./LiveVoiceToggleButton";
+import { LiveVoiceToggleButton } from "./LiveVoiceToggleButton";
 import {
   LiveVoiceSessionController,
   type LiveVoiceSendOptions,
@@ -566,7 +566,8 @@ describe("Live voice UI", () => {
           openDraftRoute={() => {}}
           controller={h.controller}
         />
-        <SpokenCallToggleButton
+        <LiveVoiceToggleButton
+          mode="spoken"
           environmentId={environmentId}
           threadId={threadId}
           ownerKey={ownerKey}
@@ -754,6 +755,8 @@ describe("Live voice UI", () => {
     };
 
     const renderModeButton = (overrides?: {
+      readonly dictationShown?: boolean;
+      readonly dictationDownload?: { downloaded: number; total: number } | null;
       readonly dictationPhase?: "idle" | "recording";
       readonly acceptsAudio?: boolean;
       readonly pendingNewWorktree?: boolean;
@@ -761,8 +764,8 @@ describe("Live voice UI", () => {
     }) => (
       <ComposerVoiceModeButton
         dictation={{
-          shown: true,
-          download: null,
+          shown: overrides?.dictationShown ?? true,
+          download: overrides?.dictationDownload ?? null,
           state: {
             phase: overrides?.dictationPhase ?? "idle",
             error: null,
@@ -808,15 +811,52 @@ describe("Live voice UI", () => {
     await dictationButton.click();
     expect(onStartDictation).toHaveBeenCalledOnce();
 
+    // When dictation is hidden, the button falls back to Live voice and the menu checks the effective mode.
+    await screen.rerender(renderModeButton({ dictationShown: false }));
+    await expect.element(screen.getByRole("button", { name: "Start live voice" })).toBeVisible();
+    await screen.getByRole("button", { name: "Switch voice mode" }).click();
+    await expect
+      .element(screen.getByRole("menuitemradio", { name: /Live voice/ }))
+      .toHaveAttribute("aria-checked", "true");
+    await expect
+      .element(screen.getByRole("menuitemradio", { name: /Voice input/ }))
+      .toHaveAttribute("aria-checked", "false");
+    await screen.getByRole("button", { name: "Switch voice mode" }).click();
+    await screen.rerender(renderModeButton({ dictationShown: true }));
+
     // Switch to Live voice via the chevron menu and confirm persistence + primary click starts it.
     await screen.getByRole("button", { name: "Switch voice mode" }).click();
     await screen.getByRole("menuitemradio", { name: /Live voice/ }).click();
     expect(window.localStorage.getItem(COMPOSER_VOICE_MODE_STORAGE_KEY)).toBe('"live-voice"');
     await expect.element(screen.getByRole("button", { name: "Start live voice" })).toBeVisible();
 
+    // Idle speech model download does not hijack Live voice into a dictation spinner.
+    await screen.rerender(renderModeButton({ dictationDownload: { downloaded: 50, total: 100 } }));
+    await expect.element(screen.getByRole("button", { name: "Start live voice" })).toBeVisible();
+    await screen.rerender(renderModeButton({ dictationDownload: null }));
+
+    // Start Live voice, then switch mid-call via the menu to Voice call and start it directly.
     await screen.getByRole("button", { name: "Start live voice" }).click();
     await expect.element(screen.getByRole("button", { name: "End live voice" })).toBeVisible();
-    await screen.getByRole("button", { name: "End live voice" }).click();
+
+    // Pending question during an active call falls back to the mic so the user can dictate an answer.
+    await screen.rerender(renderModeButton({ liveVoiceAllowed: false }));
+    await expect.element(screen.getByRole("button", { name: "Start voice input" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Switch voice mode" }).query()).toBeNull();
+    await screen.rerender(renderModeButton({ liveVoiceAllowed: true }));
+    await expect.element(screen.getByRole("button", { name: "End live voice" })).toBeVisible();
+
+    await screen.getByRole("button", { name: "Switch voice mode" }).click();
+    await screen.getByRole("menuitemradio", { name: /Voice call/ }).click();
+    await expect.element(screen.getByRole("button", { name: "Start voice call" })).toBeVisible();
+    await screen.getByRole("button", { name: "Start voice call" }).click();
+    await expect.element(screen.getByRole("button", { name: "End voice call" })).toBeVisible();
+    await screen.getByRole("button", { name: "End voice call" }).click();
+    await expect.element(screen.getByRole("button", { name: "Start voice call" })).toBeVisible();
+
+    // Switch back to Live voice to verify dictation override and temporary fallbacks.
+    await screen.getByRole("button", { name: "Switch voice mode" }).click();
+    await screen.getByRole("menuitemradio", { name: /Live voice/ }).click();
     await expect.element(screen.getByRole("button", { name: "Start live voice" })).toBeVisible();
 
     // Active shortcut-triggered dictation overrides the button to Stop, then restores Live voice.
@@ -836,13 +876,6 @@ describe("Live voice UI", () => {
     await screen.rerender(renderModeButton({ acceptsAudio: true, pendingNewWorktree: true }));
     await expect.element(screen.getByRole("button", { name: "Start voice input" })).toBeVisible();
     await screen.rerender(renderModeButton({ acceptsAudio: true, pendingNewWorktree: false }));
-    await expect.element(screen.getByRole("button", { name: "Start live voice" })).toBeVisible();
-
-    // Approval/question state hides switcher and falls back to Voice input without losing preference.
-    await screen.rerender(renderModeButton({ liveVoiceAllowed: false }));
-    await expect.element(screen.getByRole("button", { name: "Start voice input" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Switch voice mode" }).query()).toBeNull();
-    await screen.rerender(renderModeButton({ liveVoiceAllowed: true }));
     await expect.element(screen.getByRole("button", { name: "Start live voice" })).toBeVisible();
 
     // Desktop right-click opens the same mode picker and switches to Voice call.

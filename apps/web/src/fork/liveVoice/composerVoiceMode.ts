@@ -30,7 +30,6 @@ export interface ComposerVoiceModeResolutionInput {
 export interface ComposerVoiceModeResolution {
   readonly effectiveMode: ComposerVoiceMode | null;
   readonly showSwitcher: boolean;
-  readonly isTemporaryFallback: boolean;
 }
 
 export function resolveComposerVoiceMode(
@@ -42,55 +41,53 @@ export function resolveComposerVoiceMode(
     return {
       effectiveMode: "dictation",
       showSwitcher,
-      isTemporaryFallback: input.preferredMode !== "dictation",
-    };
-  }
-  if (input.activeLiveMode !== null) {
-    return {
-      effectiveMode: input.activeLiveMode,
-      showSwitcher,
-      isTemporaryFallback: input.preferredMode !== input.activeLiveMode,
-    };
-  }
-  if (!input.dictationShown && !input.liveVoiceAllowed) {
-    return {
-      effectiveMode: null,
-      showSwitcher: false,
-      isTemporaryFallback: false,
     };
   }
   if (!input.liveVoiceAllowed) {
+    if (input.dictationShown) {
+      return {
+        effectiveMode: "dictation",
+        showSwitcher: false,
+      };
+    }
+    if (input.activeLiveMode !== null) {
+      return {
+        effectiveMode: input.activeLiveMode,
+        showSwitcher: false,
+      };
+    }
     return {
-      effectiveMode: "dictation",
+      effectiveMode: null,
       showSwitcher: false,
-      isTemporaryFallback: input.preferredMode !== "dictation",
     };
   }
   if (input.preferredMode === "dictation") {
     if (!input.dictationShown) {
       return {
-        effectiveMode: "live-voice",
+        effectiveMode: input.activeLiveMode ?? "live-voice",
         showSwitcher: true,
-        isTemporaryFallback: true,
       };
     }
     return {
       effectiveMode: "dictation",
       showSwitcher: true,
-      isTemporaryFallback: false,
+    };
+  }
+  if (input.activeLiveMode === input.preferredMode) {
+    return {
+      effectiveMode: input.preferredMode,
+      showSwitcher: true,
     };
   }
   if (!input.liveVoiceCanStart && input.dictationCanStart) {
     return {
       effectiveMode: "dictation",
       showSwitcher: true,
-      isTemporaryFallback: true,
     };
   }
   return {
     effectiveMode: input.preferredMode,
     showSwitcher: true,
-    isTemporaryFallback: false,
   };
 }
 

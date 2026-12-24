@@ -19,7 +19,6 @@ describe("resolveComposerVoiceMode", () => {
       ).toEqual({
         effectiveMode: preferredMode,
         showSwitcher: true,
-        isTemporaryFallback: false,
       });
     }
   });
@@ -38,25 +37,53 @@ describe("resolveComposerVoiceMode", () => {
     ).toEqual({
       effectiveMode: "dictation",
       showSwitcher: true,
-      isTemporaryFallback: true,
     });
   });
 
-  it("pins to the active live voice or voice call mode while a session is active on this thread", () => {
+  it("follows the selected mode while a live session is active so users can switch modes directly", () => {
+    expect(
+      resolveComposerVoiceMode({
+        preferredMode: "voice-call",
+        dictationShown: true,
+        dictationCanStart: true,
+        dictationActive: false,
+        liveVoiceAllowed: true,
+        liveVoiceCanStart: true,
+        activeLiveMode: "live-voice",
+      }),
+    ).toEqual({
+      effectiveMode: "voice-call",
+      showSwitcher: true,
+    });
+
     expect(
       resolveComposerVoiceMode({
         preferredMode: "dictation",
         dictationShown: true,
         dictationCanStart: true,
         dictationActive: false,
-        liveVoiceAllowed: false,
-        liveVoiceCanStart: false,
-        activeLiveMode: "voice-call",
+        liveVoiceAllowed: true,
+        liveVoiceCanStart: true,
+        activeLiveMode: "live-voice",
       }),
     ).toEqual({
-      effectiveMode: "voice-call",
-      showSwitcher: false,
-      isTemporaryFallback: true,
+      effectiveMode: "dictation",
+      showSwitcher: true,
+    });
+
+    expect(
+      resolveComposerVoiceMode({
+        preferredMode: "live-voice",
+        dictationShown: true,
+        dictationCanStart: true,
+        dictationActive: false,
+        liveVoiceAllowed: true,
+        liveVoiceCanStart: false,
+        activeLiveMode: "live-voice",
+      }),
+    ).toEqual({
+      effectiveMode: "live-voice",
+      showSwitcher: true,
     });
   });
 
@@ -74,7 +101,6 @@ describe("resolveComposerVoiceMode", () => {
     ).toEqual({
       effectiveMode: "dictation",
       showSwitcher: true,
-      isTemporaryFallback: true,
     });
   });
 
@@ -92,11 +118,10 @@ describe("resolveComposerVoiceMode", () => {
     ).toEqual({
       effectiveMode: "voice-call",
       showSwitcher: true,
-      isTemporaryFallback: false,
     });
   });
 
-  it("hides the switcher and falls back to dictation during approval or pending questions", () => {
+  it("hides the switcher and offers dictation during approval or pending questions even during an active call", () => {
     expect(
       resolveComposerVoiceMode({
         preferredMode: "live-voice",
@@ -105,16 +130,30 @@ describe("resolveComposerVoiceMode", () => {
         dictationActive: false,
         liveVoiceAllowed: false,
         liveVoiceCanStart: false,
-        activeLiveMode: null,
+        activeLiveMode: "live-voice",
       }),
     ).toEqual({
       effectiveMode: "dictation",
       showSwitcher: false,
-      isTemporaryFallback: true,
+    });
+
+    expect(
+      resolveComposerVoiceMode({
+        preferredMode: "live-voice",
+        dictationShown: false,
+        dictationCanStart: false,
+        dictationActive: false,
+        liveVoiceAllowed: false,
+        liveVoiceCanStart: false,
+        activeLiveMode: "voice-call",
+      }),
+    ).toEqual({
+      effectiveMode: "voice-call",
+      showSwitcher: false,
     });
   });
 
-  it("falls back to live-voice when dictation is hidden and returns null when nothing is available", () => {
+  it("falls back to active live mode or live-voice when dictation is hidden and returns null when nothing is available", () => {
     expect(
       resolveComposerVoiceMode({
         preferredMode: "dictation",
@@ -128,7 +167,21 @@ describe("resolveComposerVoiceMode", () => {
     ).toEqual({
       effectiveMode: "live-voice",
       showSwitcher: true,
-      isTemporaryFallback: true,
+    });
+
+    expect(
+      resolveComposerVoiceMode({
+        preferredMode: "dictation",
+        dictationShown: false,
+        dictationCanStart: false,
+        dictationActive: false,
+        liveVoiceAllowed: true,
+        liveVoiceCanStart: true,
+        activeLiveMode: "voice-call",
+      }),
+    ).toEqual({
+      effectiveMode: "voice-call",
+      showSwitcher: true,
     });
 
     expect(
@@ -144,7 +197,6 @@ describe("resolveComposerVoiceMode", () => {
     ).toEqual({
       effectiveMode: null,
       showSwitcher: false,
-      isTemporaryFallback: false,
     });
   });
 });

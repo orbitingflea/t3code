@@ -100,10 +100,7 @@ export function ComposerVoiceModeButton(props: ComposerVoiceModeButtonProps) {
   const groupRef = useRef<HTMLDivElement>(null);
   const composerMenuProps = useComposerMenuProps();
 
-  const dictationDownload = dictation.rawAudio ? null : dictation.download;
-  const dictationActive =
-    (dictation.state.phase !== "idle" && dictation.state.phase !== "error") ||
-    dictationDownload !== null;
+  const dictationActive = dictation.state.phase !== "idle" && dictation.state.phase !== "error";
   const activeLiveMode =
     snapshot.phase !== "idle" &&
     snapshot.phase !== "error" &&
@@ -136,6 +133,7 @@ export function ComposerVoiceModeButton(props: ComposerVoiceModeButtonProps) {
   }
 
   const effectiveMode = resolution.effectiveMode;
+  const primaryIsActiveLive = activeLiveMode !== null && effectiveMode === activeLiveMode;
   const liveToggleProps: Omit<LiveVoiceToggleButtonProps, "mode"> = {
     environmentId: liveVoice.environmentId,
     threadId: liveVoice.threadId,
@@ -204,7 +202,7 @@ export function ComposerVoiceModeButton(props: ComposerVoiceModeButtonProps) {
                 <Button
                   type="button"
                   size="icon-sm"
-                  variant={activeLiveMode !== null ? "secondary" : "ghost"}
+                  variant={primaryIsActiveLive ? "secondary" : "ghost"}
                   aria-label="Switch voice mode"
                   className="w-5 sm:w-4"
                 />
@@ -218,7 +216,7 @@ export function ComposerVoiceModeButton(props: ComposerVoiceModeButtonProps) {
         <MenuPopup side="top" align="end" anchor={groupRef} width="content" {...composerMenuProps}>
           <MenuRadioGroup
             aria-label="Voice mode"
-            value={preferredMode}
+            value={effectiveMode}
             onValueChange={(value) => {
               if (value === "dictation" || value === "live-voice" || value === "voice-call") {
                 setPreferredMode(value);
@@ -232,7 +230,9 @@ export function ComposerVoiceModeButton(props: ComposerVoiceModeButtonProps) {
                 ? dictation.shown
                   ? null
                   : "Unavailable"
-                : liveVoiceDisabledReason;
+                : activeLiveMode === mode
+                  ? null
+                  : liveVoiceDisabledReason;
               const optionDisabled = disabledReason !== null;
               return (
                 <MenuRadioItem key={mode} value={mode} disabled={optionDisabled} closeOnClick>
