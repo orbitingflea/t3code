@@ -1135,7 +1135,6 @@ export function PreviewView({
               deviceToolbarVisible={viewport._tag !== "fill"}
               onToggleDeviceToolbar={handleToggleDeviceToolbar}
               nativePictureInPicture={desktopOverlay?.pictureInPicture ?? false}
-              showRenderMode={isServerTab}
             />
           ) : null
         }
@@ -1180,8 +1179,6 @@ export function PreviewView({
                     : null
                 }
                 visible={visible}
-                domMirror
-                colorScheme={snapshot.colorScheme ?? "system"}
                 onFirstFrame={() => setServerStreamSettledTabId(runtimeTabId)}
                 onNoFrames={() => setServerStreamSettledTabId(runtimeTabId)}
                 onControl={(control) =>

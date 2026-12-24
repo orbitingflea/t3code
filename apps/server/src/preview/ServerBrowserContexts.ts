@@ -7,9 +7,6 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import type { Browser, BrowserContext, BrowserType, CDPSession, Page } from "playwright-core";
 
-import { chromeBrands } from "../fork/previewChrome.ts";
-import { answerPrompts } from "../fork/previewPrompts.ts";
-import { isStartPage, keepStartPage } from "../fork/previewDisplay.ts";
 import { sandboxDisabled } from "./PreviewBrowserHost.ts";
 
 // Playwright needs its files on disk. createRequire also resolves it from a Node SEA executable.
@@ -70,8 +67,6 @@ interface Options {
   readonly env?: NodeJS.ProcessEnv;
   /** Names Chrome in the browser's own user agent, which is all a service worker ever sends. */
   readonly chrome: { readonly version: string; readonly platform: NodeJS.Platform };
-  /** Chrome's environment on a display, or undefined to run headless. */
-  readonly display?: (env: NodeJS.ProcessEnv) => Promise<NodeJS.ProcessEnv | undefined>;
   /** Closes the shared browser once it has held no context for this long. */
   readonly idleBrowserMs?: number;
   readonly onContextClose?: (context: BrowserContext) => void;
@@ -112,7 +107,11 @@ const chromeIdentity = (
   const fullVersion = version?.[1];
   const major = version?.[2];
   if (!version || !fullVersion || !major) return null;
-  const brands = (names: (version: string) => string) => chromeBrands(Number(major), names);
+  const brands = (names: (version: string) => string) => [
+    { brand: "Chromium", version: names(major) },
+    { brand: "Google Chrome", version: names(major) },
+    { brand: "Not A(Brand", version: names("99") },
+  ];
   return {
     userAgent: browser.userAgent.replace(/HeadlessChrome\/[\d.]+/, chromeToken(major)),
     userAgentMetadata: {
@@ -236,7 +235,6 @@ export class ServerBrowserContexts {
   private readonly clearing = new Map<string, Promise<void>>();
   private browser: Promise<Browser> | undefined;
   private closing: Promise<void> | undefined;
-  private restarting: Promise<void> | undefined;
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
   private pendingSharedContexts = 0;
 
@@ -257,10 +255,9 @@ export class ServerBrowserContexts {
     const env = this.options.env ?? process.env;
     // A page's override never reaches its workers, so the browser itself must name Chrome.
     const userAgent = chromeUserAgent(this.options.chrome);
-    const display = await this.options.display?.(env);
     return {
       executable,
-      env: display ?? env,
+      env,
       args: [
         "--disable-gpu",
         "--force-device-scale-factor=2",
@@ -268,7 +265,7 @@ export class ServerBrowserContexts {
         ...(userAgent ? [`--user-agent=${userAgent}`] : []),
       ],
       ignoreDefaultArgs: ["--enable-automation"],
-      headless: display === undefined,
+      headless: true,
       // Only an explicit operator opt-out disables sandboxing. Launch errors never do.
       chromiumSandbox: !sandboxDisabled(env),
     };
@@ -295,7 +292,6 @@ export class ServerBrowserContexts {
           chromium.launch({ ...options, executablePath }),
         );
         stubWorkerBadges(browser);
-        answerPrompts(browser);
         browser.on("disconnected", () => {
           if (this.browser === launched) this.browser = undefined;
         });
@@ -345,10 +341,7 @@ export class ServerBrowserContexts {
     const key = JSON.stringify([profileId, isolationKey ?? null]);
     const cached = this.contexts.get(key);
     if (cached) return cached;
-    const cleared = Promise.all([
-      this.clearing.get(key)?.catch(Function.constVoid),
-      this.restarting,
-    ]);
+    const cleared = this.clearing.get(key)?.catch(Function.constVoid) ?? Promise.resolve();
     const pending = cleared
       .then(() => {
         if (this.closing) throw new Error("The preview browser is closed.");
@@ -359,9 +352,7 @@ export class ServerBrowserContexts {
           if (this.contexts.get(key) === pending) this.contexts.delete(key);
           this.options.onContextClose?.(context);
         });
-        for (const page of context.pages()) {
-          if (!isStartPage(page)) await page.close().catch(Function.constVoid);
-        }
+        for (const page of context.pages()) await page.close().catch(Function.constVoid);
         if (this.closing) {
           await context.close().catch(Function.constVoid);
           throw new Error("The preview browser is closed.");
@@ -392,8 +383,6 @@ export class ServerBrowserContexts {
       }),
     );
     stubWorkerBadges(context);
-    answerPrompts(context);
-    if (!options.headless) keepStartPage(context);
     return context;
   }
 
@@ -457,24 +446,14 @@ export class ServerBrowserContexts {
     return this.closing;
   }
 
-  /** Closes every context and the shared browser. Later requests reopen only what they need. */
-  restart() {
-    const pending = [...this.contexts.values()];
-    this.contexts.clear();
-    // New `contextFor` calls wait until the old browsers close,
-    // since two Chromes cannot share a profile directory.
-    this.restarting = (async () => {
-      await Promise.allSettled(pending.map(async (context) => (await context).close()));
-      const browser = await this.browser?.catch(() => undefined);
-      this.browser = undefined;
-      await browser?.close().catch(Function.constVoid);
-    })();
-    return this.restarting;
-  }
-
   private async dispose() {
     clearTimeout(this.idleTimer);
-    await Promise.allSettled(this.clearing.values());
-    await this.restart();
+    await Promise.allSettled([
+      ...this.clearing.values(),
+      ...[...this.contexts.values()].map(async (pending) => (await pending).close()),
+    ]);
+    const browser = await this.browser?.catch(() => undefined);
+    await browser?.close().catch(Function.constVoid);
+    this.contexts.clear();
   }
 }

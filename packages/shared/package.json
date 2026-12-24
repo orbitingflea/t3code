@@ -218,8 +218,6 @@
     "./agentEnvironment": "./src/fork/agentEnvironment.ts",
     "./taskboardCitations": "./src/fork/taskboardCitations.ts",
     "./fork/cjkLinkEnd": "./src/fork/cjkLinkEnd.ts",
-    "./fork/previewDomMirror/collector": "./src/fork/previewDomMirror/collector.ts",
-    "./fork/previewDomMirror/cssUrls": "./src/fork/previewDomMirror/cssUrls.ts",
     "./fork/voiceTranscription": "./src/fork/voiceTranscription.ts",
     "./fork/liveVoicePrompt": "./src/fork/liveVoicePrompt.ts",
     "./fork/spokenCallSentences": "./src/fork/spokenCallSentences.ts"

@@ -91,12 +91,6 @@ import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
-import * as PreviewBrowserMode from "../fork/previewBrowserMode.ts";
-import * as PreviewDisplay from "../fork/previewDisplay.ts";
-import * as PreviewDomMirror from "../fork/previewDomMirror/PreviewDomMirror.ts";
-import * as PreviewLoopbackRouting from "../fork/previewLoopbackRouting.ts";
-import * as PreviewNavigationTimeout from "../fork/previewNavigationTimeout.ts";
-import * as PreviewPageCopy from "../fork/previewPageCopy.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import {
@@ -111,7 +105,7 @@ import { rawAsset } from "../rawAsset.ts";
 
 type ServerBrowserContextsLike = Pick<
   ServerBrowserContexts,
-  "contextFor" | "scratchPage" | "connectDesktopPage" | "clearProfile" | "close" | "restart"
+  "contextFor" | "scratchPage" | "connectDesktopPage" | "clearProfile" | "close"
 >;
 
 interface ServerBrowserContextsFactory {
@@ -353,8 +347,6 @@ export class ServerBrowser extends Context.Service<
     readonly clearProfile: (profileId: string) => Effect.Effect<void, PreviewClearProfileError>;
 
     readonly profileReporter: Effect.Effect<ProfileReporter, never, Scope.Scope>;
-
-    readonly domMirror?: PreviewDomMirror.Api;
   }
 >()("t3/preview/ServerBrowser") {}
 
@@ -650,15 +642,9 @@ const make = Effect.gen(function* () {
   let hostConnectionId: string | null = null;
   let viewerResizeOrder = 0;
 
-  const display = yield* PreviewDisplay.make(
-    NodePath.join(config.stateDir, "server-browser", "display"),
-    { enabled: yield* PreviewBrowserMode.displayEnabled },
-  );
-  const loopbackRouter = yield* PreviewLoopbackRouting.make();
   const contextsProvider = yield* ServerBrowserContextsProvider;
   const contexts = contextsProvider.create({
     profilesDir: NodePath.join(config.stateDir, "server-browser", "profiles"),
-    display: (env) => display.env(env),
     idleBrowserMs: 5 * 60_000,
     executable: () => runPromise(previewBrowser.executable),
     chrome: { version: PreviewBrowser.VERSION, platform: host.platform },
@@ -690,8 +676,6 @@ const make = Effect.gen(function* () {
       }
     },
   });
-
-  yield* PreviewBrowserMode.restartOnChange(() => contexts.restart());
 
   // Playwright cannot reload a crashed page, so a fresh page takes over its tab.
   const reopenCrashedTab = async (tab: ServerTab) => {
@@ -895,12 +879,7 @@ const make = Effect.gen(function* () {
   const reportLoaded = async (tab: ServerTab) => {
     const url = tab.page.url();
     // Chromium's error page loads after `requestfailed` and must not clear LoadFailed.
-    if (
-      url === "about:blank" ||
-      url.startsWith("chrome-error://") ||
-      PreviewNavigationTimeout.timedOutLoadError(tab) !== undefined
-    )
-      return;
+    if (url === "about:blank" || url.startsWith("chrome-error://")) return;
     // A navigation that starts and fails during the title read leaves the URL unchanged.
     const generation = tab.navigationGeneration;
     const loadError = tab.loadError;
@@ -1307,7 +1286,6 @@ const make = Effect.gen(function* () {
     const page = adopted?.page ?? desktop?.page ?? (await context.newPage());
     if (!desktop) opened.push(() => page.close());
     if (!desktop) await contextsProvider.grantPreviewPermissions(context, page);
-    if (!desktop) await loopbackRouter.install(context, page);
     const cdp = await context.newCDPSession(page);
     // Tried on Linux only. A page that does not draw again after a stop is lost to everyone.
     const setPainting = desktop || host.platform !== "linux" ? undefined : await pagePainting(page);
@@ -1628,7 +1606,6 @@ const make = Effect.gen(function* () {
       tab.pendingInitialRequestUrl = initialUrl?.href ?? null;
       const options = { waitUntil: "commit", timeout: NAVIGATION_TIMEOUT_MS } as const;
       const url = snapshot.navStatus.url;
-      const timeoutAttempt = PreviewNavigationTimeout.begin(tab, url);
       tab.initialNavigation = settleOnAuth(tab, () =>
         ((desktop || adopted) && page.url() === url
           ? page.reload(options)
@@ -1639,7 +1616,7 @@ const make = Effect.gen(function* () {
       );
 
       if (tab.control.agentId !== null) tab.control.track(tab.initialNavigation);
-      else void navigationTimeout.handleFailure(tab, timeoutAttempt, tab.initialNavigation);
+      else void tab.initialNavigation.catch(Function.constVoid);
     }
     return tab;
   };
@@ -1665,13 +1642,6 @@ const make = Effect.gen(function* () {
     if (tab.abortedNavigation !== null) clearTimeout(tab.abortedNavigation.timer);
     tab.abortedNavigation = null;
   };
-
-  const navigationTimeout = PreviewNavigationTimeout.make({
-    clearAbortedNavigation,
-    report,
-    settleOnAuth,
-    navigationOptions: VIEWER_NAVIGATION_OPTIONS,
-  });
 
   const settleStoppedNavigation = (tab: ServerTab, generation: number) => {
     if (tab.navigationGeneration !== generation || !tab.loading) return;
@@ -1892,7 +1862,6 @@ const make = Effect.gen(function* () {
       worldName: CLIPBOARD_WORLD,
       runImmediately: true,
     });
-    await PreviewPageCopy.recordPageCopies(cdp, CLIPBOARD_WORLD);
   };
 
   /** Out-of-process frames need their own copy-recording session until target closure. */
@@ -2025,19 +1994,6 @@ const make = Effect.gen(function* () {
       try: () => ensureTab(snapshot),
       catch: (cause) => (isTabNotFound(cause) ? cause : new ServerBrowserLaunchError({ cause })),
     });
-  });
-
-  const domMirror = yield* PreviewDomMirror.make({
-    findPage: (threadId, tabId) =>
-      findTab(threadId, tabId).pipe(
-        Effect.map((tab): PreviewDomMirror.PageLookupOutcome =>
-          tab.desktop
-            ? { _tag: "unsupported" }
-            : { _tag: "page", page: tab.page, profileScope: tab.profileId ?? "default" },
-        ),
-        Effect.orElseSucceed((): PreviewDomMirror.PageLookupOutcome => ({ _tag: "gone" })),
-      ),
-    loopbackRouter,
   });
 
   const openingReservations = () =>
@@ -2366,8 +2322,7 @@ const make = Effect.gen(function* () {
 
   const loadErrorOf = (tab: ServerTab): PreviewAutomationLoadError | undefined => {
     if (tab.crash) return tab.crash;
-    if (!tab.page.url().startsWith("chrome-error://"))
-      return PreviewNavigationTimeout.timedOutLoadError(tab);
+    if (!tab.page.url().startsWith("chrome-error://")) return undefined;
     // A desktop failure from before CDP attached is superseded by any navigation we observe.
     if (tab.loadError || !tab.desktop || tab.navigationGeneration > 0) return tab.loadError;
     const reported = desktopChannel.loadFailure({ threadId: tab.threadId, tabId: tab.tabId });
@@ -2894,7 +2849,7 @@ const make = Effect.gen(function* () {
     (tab: ServerTab): ServerBrowserPage.PointerReporter =>
     async ({ x, y }, phase) => {
       const encoder = tab.recording?.encoder;
-      const hasViewer = hasActiveViewer(tab) || domMirror.watching(tab.page);
+      const hasViewer = hasActiveViewer(tab);
       if (!hasViewer && !encoder && !tab.desktop) return;
       // A desktop tab off screen still gets the cursor's position, but nobody sees it glide there.
       const watched =
@@ -2904,7 +2859,6 @@ const make = Effect.gen(function* () {
         for (const viewer of tab.viewers) {
           if (!viewer.paused) viewer.push({ _tag: "pointer", phase: next, x, y, sequence });
         }
-        domMirror.pointer(tab.page, { phase: next, x, y, sequence });
         if (tab.desktop)
           runFork(
             desktopChannel.pointer(
@@ -3497,9 +3451,6 @@ const make = Effect.gen(function* () {
             const request = event.request;
             if (request?.clear === "cookies") await tab.cdp.send("Network.clearBrowserCookies");
             if (request?.clear === "cache") await tab.cdp.send("Network.clearBrowserCache");
-            if (request?.clear === "cookies" || request?.clear === "cache") {
-              domMirror.clearProfileCache(tab.profileId ?? "default");
-            }
             if (request?.hardReload) {
               tab.pendingInitialRequestUrl = null;
               await leaveBusyPage(tab, tab.cdp);
@@ -3588,13 +3539,6 @@ const make = Effect.gen(function* () {
   ) => {
     const message = asRecord(raw);
     if (!message) return;
-    if (
-      await domMirror.input(tab.page, viewer.id, message, (standard) =>
-        dispatchViewerInput(tab, session, viewer, standard),
-      )
-    ) {
-      return;
-    }
     const modifiers = modifiersOf(message);
     switch (message.type) {
       case "mouse": {
@@ -3643,8 +3587,6 @@ const make = Effect.gen(function* () {
             viewer.pressedButtons.set(button, { x: num(message.x), y: num(message.y) });
           else if (action === "up") viewer.pressedButtons.delete(button);
         }
-        if (action === "up")
-          void PreviewPageCopy.forwardPressCopy(tab, viewer, button, CLIPBOARD_WORLD);
         const press = left && action === "up" ? viewer.selectPress : null;
         if (press) {
           viewer.selectPress = null;
@@ -3745,9 +3687,7 @@ const make = Effect.gen(function* () {
           tab.pendingInitialRequestUrl = null;
           await leaveBusyPage(tab, session);
           tab.control.trackUntilHandoff(
-            navigationTimeout.track(tab, url, () =>
-              settleOnAuth(tab, () => tab.page.goto(url, VIEWER_NAVIGATION_OPTIONS)),
-            ),
+            settleOnAuth(tab, () => tab.page.goto(url, VIEWER_NAVIGATION_OPTIONS)),
           );
         }
         return;
@@ -3783,16 +3723,13 @@ const make = Effect.gen(function* () {
           );
           return;
         }
-        if (navigationTimeout.retryReload(tab)) return;
         await leaveBusyPage(tab, session);
         if (message.ignoreCache === true) {
           await session.send("Page.reload", { ignoreCache: true });
           return;
         }
         tab.control.trackUntilHandoff(
-          navigationTimeout.track(tab, tab.page.url(), () =>
-            settleOnAuth(tab, () => tab.page.reload(VIEWER_NAVIGATION_OPTIONS)),
-          ),
+          settleOnAuth(tab, () => tab.page.reload(VIEWER_NAVIGATION_OPTIONS)),
         );
         return;
       case "selectMenu": {
@@ -4020,8 +3957,6 @@ const make = Effect.gen(function* () {
       scrolledAt: 0,
       requestedSize: null,
     };
-    // A tab dropped while this session opened told only the viewers it already had.
-    if (tabs.get(tabKey(input.threadId, input.tabId)) !== tab) return yield* attachViewer(input);
     yield* Effect.acquireRelease(
       Effect.sync(() => {
         tab.viewers.add(viewer);
@@ -4032,19 +3967,21 @@ const make = Effect.gen(function* () {
       () =>
         Effect.promise(async () => {
           tab.viewers.delete(viewer);
-          const releasing = tab.control.disconnect(viewer.id, async () => {
+          await tab.control.disconnect(viewer.id, async () => {
             await releaseViewerInput(viewer, session);
             viewer.requestedSize = null;
           });
-          // The drain can wait on a dialog that only the next controller can answer.
-          broadcastControl(tab);
-          await releasing;
           syncPainting(tab);
           if (tab.desktop && !tab.closing) await applySetting(tab, tab.setting);
           broadcastControl(tab);
           reportLiveTabs();
         }),
     );
+    if (input.canOperate && tab.control.agentId === null && tab.control.controller === null) {
+      yield* Effect.promise(() => tab.control.take(viewer.id));
+    }
+    broadcastControl(tab);
+    pushFileChooser(tab);
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         viewerClosed = true;
@@ -4108,14 +4045,6 @@ const make = Effect.gen(function* () {
         yield* Effect.forkScoped(Effect.promise(() => pushStill(false)));
       }
     }
-    // Claimed only once setup is done, so a connect stuck in setup holds nothing, and not
-    // awaited: the drain can wait on a dialog that this viewer must be connected to answer.
-    const taking =
-      input.canOperate && tab.control.agentId === null && tab.control.controller === null
-        ? tab.control.take(viewer.id)
-        : Promise.resolve();
-    broadcastControl(tab);
-    void taking.then(() => pushFileChooser(tab)).catch(Function.constVoid);
     const setPaused: ServerBrowserViewer["setPaused"] = Effect.fn("ServerBrowser.setPaused")(
       (paused: boolean) =>
         Effect.promise(async () => {
@@ -4225,16 +4154,7 @@ const make = Effect.gen(function* () {
               const dispatch = async (input: Record<string, unknown>) => {
                 await dispatchViewerInput(tab, session, viewer, input);
               };
-              const mirrorKey = domMirror.coalesceKey(message);
-              if (mirrorKey !== null) {
-                await tab.control.humanLatest(
-                  viewer.id,
-                  mirrorKey,
-                  message,
-                  dispatch,
-                  domMirror.mergeCoalesced,
-                );
-              } else if (
+              if (
                 message.type === "mouse" &&
                 message.action === "move" &&
                 message.button === "none" &&
@@ -4364,7 +4284,7 @@ const make = Effect.gen(function* () {
     Effect.tryPromise({
       try: () => contexts.clearProfile(profileId),
       catch: (cause) => new PreviewClearProfileError({ profileId, cause }),
-    }).pipe(Effect.tap(() => Effect.sync(() => domMirror.clearProfileCache(profileId))));
+    });
 
   return ServerBrowser.of({
     attachViewer,
@@ -4372,7 +4292,6 @@ const make = Effect.gen(function* () {
     profileReporter,
     openDownload,
     answerFileChooser,
-    domMirror,
   });
 });
 

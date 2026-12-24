@@ -40,7 +40,6 @@
     "./fork/fileLinkPathDepth": "./src/fork/fileLinkPathDepth.ts",
     "./fork/hostMonitor": "./src/fork/hostMonitor.ts",
     "./fork/idleCompactionLevels": "./src/fork/idleCompactionLevels.ts",
-    "./fork/previewDomMirror": "./src/fork/previewDomMirror.ts",
     "./fork/quotaForecast": "./src/fork/quotaForecast.ts",
     "./fork/recoveryHandoff": "./src/fork/recoveryHandoff.ts",
     "./fork/remoteOpenSshTarget": "./src/fork/remoteOpenSshTarget.ts",

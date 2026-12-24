@@ -1469,13 +1469,6 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("address bar duckduckgo google bing brave kagi ecosia custom url")],
   },
   {
-    id: "preview-browser-mode",
-    title: FORK_SETTING_TITLES.previewBrowserMode,
-    to: "/settings/browser",
-    searchTerms: ["preview browser chrome native headless fast slow"],
-    scope: "environment-defaults",
-  },
-  {
     id: "pull-request-links-open-in-app",
     title: msg("Open pull requests in T3 Code"),
     to: "/settings/diffs",

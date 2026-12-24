@@ -44,8 +44,6 @@ const runSetupAsRoot = (input: {
     [USERNS_RESTRICTION, input.missingAudioLibrary ? "0\n" : "1\n"],
     [BROWSER, ""],
     ["/usr/bin/apt-get", ""],
-    // The fork's setup also asks for Xvfb, which full Chrome's headed mode runs in.
-    ["/usr/bin/Xvfb", ""],
   ]);
   if (input.profile !== undefined) {
     files.set(PreviewBrowserHost.APPARMOR_PROFILE_PATH, input.profile);
