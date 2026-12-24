@@ -1,3 +1,4 @@
+import { matchesLiveVoiceTarget } from "@t3tools/client-runtime/fork/live-voice-session";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { LiveVoiceReplyMode } from "@t3tools/contracts/fork/voiceTurnEndpoint";
@@ -23,9 +24,8 @@ import { buildThreadRouteParams } from "../../threadRoutes";
 import { buildForkDraftCreateThread, resolveForkComposerSendConfig } from "../draftThreadSend";
 import {
   liveVoiceSession,
-  matchesLiveVoiceTarget,
   type LiveVoiceSendOptions,
-  type LiveVoiceSessionController,
+  type WebLiveVoiceSession,
 } from "./liveVoiceSession";
 
 const keepFocus = (event: PointerEvent) => event.preventDefault();
@@ -53,7 +53,7 @@ export interface LiveVoiceToggleButtonProps {
   readonly draftSeed: LiveVoiceDraftSeed;
   readonly openDraftRoute: () => void;
   readonly openServerThread?: (params: ReturnType<typeof buildThreadRouteParams>) => void;
-  readonly controller?: LiveVoiceSessionController;
+  readonly controller?: WebLiveVoiceSession;
   readonly mode?: LiveVoiceReplyMode;
 }
 

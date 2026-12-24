@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import {
   SpokenCallPlaybackController,
   type SpokenCallPlaybackSnapshot,
-} from "./spokenCallPlayback";
+} from "@t3tools/client-runtime/fork/spoken-call-playback";
 import { prepareSpokenCallPcmPlayback } from "./spokenCallPcmPlayback";
 
 describe("SpokenCallPlaybackController", () => {
