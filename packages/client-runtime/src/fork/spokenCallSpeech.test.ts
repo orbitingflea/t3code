@@ -178,6 +178,62 @@ describe("spokenCallSpeech", () => {
     ).toEqual([{ itemId: "msg-b", text: "Got it, switching now." }]);
   });
 
+  it("splits a long opening sentence at its first clause boundary without breaking short replies", () => {
+    const extractor = new SpokenCallSentenceExtractor();
+    expect(
+      extractor.pushItems([
+        {
+          id: "msg-long",
+          text: "我已经把你刚才提到的语音延迟日志拉出来了，",
+          completed: false,
+        },
+      ]),
+    ).toEqual([]);
+
+    expect(
+      extractor.pushItems([
+        {
+          id: "msg-long",
+          text: "我已经把你刚才提到的语音延迟日志拉出来了，最主要卡在服务端整句等待",
+          completed: false,
+        },
+      ]),
+    ).toEqual([{ itemId: "msg-long", text: "我已经把你刚才提到的语音延迟日志拉出来了，" }]);
+
+    expect(
+      extractor.pushItems([
+        {
+          id: "msg-long",
+          text: "我已经把你刚才提到的语音延迟日志拉出来了，最主要卡在服务端整句等待。后面改成流式就快多了。",
+          completed: true,
+        },
+      ]),
+    ).toEqual([
+      { itemId: "msg-long", text: "最主要卡在服务端整句等待。" },
+      { itemId: "msg-long", text: "后面改成流式就快多了。" },
+    ]);
+
+    expect(
+      extractor.pushItems([
+        {
+          id: "msg-bold",
+          text: "**Please confirm, then proceed",
+          completed: false,
+        },
+      ]),
+    ).toEqual([{ itemId: "msg-bold", text: "**Please confirm," }]);
+
+    expect(
+      extractor.pushItems([
+        {
+          id: "msg-bold",
+          text: "**Please confirm, then proceed**",
+          completed: true,
+        },
+      ]),
+    ).toEqual([{ itemId: "msg-bold", text: "then proceed." }]);
+  });
+
   it("defaults to on-device system voice when Read Aloud is Off and preserves explicit cloud providers", () => {
     const envId = EnvironmentId.make("env-1");
 

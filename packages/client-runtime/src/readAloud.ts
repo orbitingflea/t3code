@@ -35,6 +35,25 @@ import { prepareReadAloudEmoji } from "./readAloudEmoji.ts";
 import { mSource, msg, type M } from "gt-i18n";
 
 const WARM_INTERVAL_MS = 4 * 60_000;
+const CATALOG_CACHE_TTL_MS = 60_000;
+
+function awaitWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
 
 /**
  * Scales playback speed above 1× for Apple WebKit (`0.5 + (rate - 1) * 0.5`) and `expo-speech` on
@@ -286,9 +305,13 @@ export type RunEnvironmentSpeech = <A, E>(
 export function createEnvironmentReadAloud(options: {
   readonly connection: (environmentId: EnvironmentId) => PreparedConnection | null;
   readonly run: RunEnvironmentSpeech;
+  readonly now?: () => number;
 }) {
-  // A reply read in chunks asks for the catalog once, keyed by the reading's signal.
-  const catalogs = new WeakMap<AbortSignal, Promise<SpeechSynthesisCatalog>>();
+  const now = options.now ?? Date.now;
+  const catalogs = new Map<
+    string,
+    { readonly expiresAt: number; readonly promise: Promise<SpeechSynthesisCatalog> }
+  >();
   const connected = (environmentId: EnvironmentId | null) => {
     const prepared = environmentId ? options.connection(environmentId) : null;
     if (!prepared)
@@ -306,18 +329,32 @@ export function createEnvironmentReadAloud(options: {
       text: string,
       settings: ReadAloudSettings,
       signal: AbortSignal,
-      from: number | undefined,
+      from?: number,
     ) => {
       const { provider } = settings;
       if (provider === "off") throw new Error("Enable read aloud in Settings → Voice.");
       if (provider === "system") throw new Error("System voices are read on this device.");
+      signal.throwIfAborted();
       const prepared = connected(settings.environmentId);
-      let pending = catalogs.get(signal);
+      const cacheKey = JSON.stringify([settings.environmentId, provider]);
+      const currentTime = now();
+      const cached = catalogs.get(cacheKey);
+      let pending = cached && cached.expiresAt > currentTime ? cached.promise : undefined;
       if (!pending) {
-        pending = options.run(getSpeechSynthesisModels(prepared, provider), signal);
-        catalogs.set(signal, pending);
+        pending = options.run(getSpeechSynthesisModels(prepared, provider)).then(
+          (resolved) => {
+            if (resolved.error) catalogs.delete(cacheKey);
+            return resolved;
+          },
+          (error) => {
+            catalogs.delete(cacheKey);
+            throw error;
+          },
+        );
+        void pending.catch(() => {});
+        catalogs.set(cacheKey, { expiresAt: currentTime + CATALOG_CACHE_TTL_MS, promise: pending });
       }
-      const catalog = await pending;
+      const catalog = await awaitWithSignal(pending, signal);
       signal.throwIfAborted();
       if (catalog.error) throw new Error(catalog.error);
       const model = settings.model || catalog.defaultModel;

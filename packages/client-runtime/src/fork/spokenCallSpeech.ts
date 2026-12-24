@@ -33,6 +33,8 @@ export interface SpokenCallSentence {
 }
 
 const SENTENCE_BREAK_RE = /(?:(?<!\.)\.(?!\.)|[!?؟۔।॥])["'”’)\]]*(?=\s+)|[。！？]["'”’）」』]*/gu;
+const CLAUSE_BREAK_RE = /[,;:]["'”’)\]]*(?=\s+)|[，；：]["'”’）」』]*/gu;
+const FIRST_CLAUSE_MIN_CHARS = 12;
 const TRAILING_COMPLETE_RE =
   /(?:\n\s*\n\s*|[。！？]["'”’）」』]*\s*|(?:(?<!\.)\.(?!\.)|[!?؟۔।॥])["'”’)\]]*\s+)$/u;
 
@@ -54,6 +56,20 @@ function trimTrailingStreamingTable(markdown: string): string {
     return markdown;
   }
   return lines.slice(0, start).join("\n");
+}
+
+function splitLeadingClause(sentence: string): string[] {
+  for (const match of sentence.matchAll(CLAUSE_BREAK_RE)) {
+    const end = match.index + match[0].length;
+    const head = sentence.slice(0, end).trim();
+    if ((head.match(/[\p{L}\p{N}]/gu)?.length ?? 0) < FIRST_CLAUSE_MIN_CHARS) continue;
+    const tail = sentence.slice(end).trim();
+    if (head && /[\p{L}\p{N}]/u.test(tail)) {
+      return [head, tail];
+    }
+    break;
+  }
+  return [sentence];
 }
 
 function splitBlockSentences(blockText: string): string[] {
@@ -179,6 +195,12 @@ export class SpokenCallSentenceExtractor {
         sentences.push(
           ...splitBlockSentences(speech.text.slice(block.spokenStart, block.spokenEnd)),
         );
+      }
+      if (sentences.length > 0) {
+        const leading = splitLeadingClause(sentences[0]!);
+        if (leading.length > 1) {
+          sentences.splice(0, 1, ...leading);
+        }
       }
 
       const lastBlock = speech.blocks.at(-1);
