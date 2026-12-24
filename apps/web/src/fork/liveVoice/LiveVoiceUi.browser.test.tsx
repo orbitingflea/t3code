@@ -761,6 +761,7 @@ describe("Live voice UI", () => {
       readonly acceptsAudio?: boolean;
       readonly pendingNewWorktree?: boolean;
       readonly liveVoiceAllowed?: boolean;
+      readonly liveVoiceDisabled?: boolean;
     }) => (
       <ComposerVoiceModeButton
         dictation={{
@@ -785,7 +786,7 @@ describe("Live voice UI", () => {
           ownerKey,
           label: "Mode test",
           draftTarget: { environmentId, threadId },
-          disabled: false,
+          disabled: overrides?.liveVoiceDisabled ?? false,
           pendingNewWorktree: overrides?.pendingNewWorktree ?? false,
           modelSelection,
           runtimeMode: "full-access",
@@ -877,6 +878,11 @@ describe("Live voice UI", () => {
     await expect.element(screen.getByRole("button", { name: "Start voice input" })).toBeVisible();
     await screen.rerender(renderModeButton({ acceptsAudio: true, pendingNewWorktree: false }));
     await expect.element(screen.getByRole("button", { name: "Start live voice" })).toBeVisible();
+
+    // A short-lived block, such as loading messages, disables Live voice in place.
+    await screen.rerender(renderModeButton({ liveVoiceDisabled: true }));
+    await expect.element(screen.getByRole("button", { name: "Start live voice" })).toBeDisabled();
+    await screen.rerender(renderModeButton());
 
     // Desktop right-click opens the same mode picker and switches to Voice call.
     const liveVoiceButton = document.querySelector<HTMLButtonElement>(
