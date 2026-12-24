@@ -24,22 +24,28 @@ const MOBILE_TARGETS: ReadonlyArray<ClientAppTarget> = [
     id: "android-nitro",
     buttonLabel: "Open in Nitro",
     linkLabel: "Open Nitro",
-    pairingLabel: "Android Nitro",
+    pairingLabel: "T3 Nitro",
   },
   {
     id: "android-mobile",
     buttonLabel: "Open in Mobile",
     linkLabel: "Open Mobile",
-    pairingLabel: "Android app",
+    pairingLabel: "T3 Mobile",
   },
 ];
 
-export function isMobileClientBrowser(userAgent: string): boolean {
-  return /Android|iPhone|iPad|iPod/iu.test(userAgent);
+export function isMobileClientBrowser(userAgent: string, maxTouchPoints = 0): boolean {
+  return (
+    /Android|iPhone|iPad|iPod/iu.test(userAgent) ||
+    (/Macintosh/iu.test(userAgent) && maxTouchPoints > 1)
+  );
 }
 
-export function clientAppTargetsForBrowser(userAgent: string): ReadonlyArray<ClientAppTarget> {
-  return isMobileClientBrowser(userAgent) ? MOBILE_TARGETS : DESKTOP_TARGETS;
+export function clientAppTargetsForBrowser(
+  userAgent: string,
+  maxTouchPoints = 0,
+): ReadonlyArray<ClientAppTarget> {
+  return isMobileClientBrowser(userAgent, maxTouchPoints) ? MOBILE_TARGETS : DESKTOP_TARGETS;
 }
 
 export function canOpenCurrentOriginInClientApp(currentHref: string): boolean {

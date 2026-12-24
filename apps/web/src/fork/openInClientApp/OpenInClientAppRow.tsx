@@ -1,5 +1,9 @@
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
-import { pairingScopePreset } from "@t3tools/client-runtime/environment-access";
+import {
+  type AccessPairingLink,
+  pairingScopePreset,
+} from "@t3tools/client-runtime/environment-access";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -11,6 +15,7 @@ import {
   type AuthPairingCredentialResult,
 } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as DateTime from "effect/DateTime";
 import { useMessages } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 import { useState } from "react";
@@ -18,6 +23,7 @@ import { useState } from "react";
 import { SettingsRow } from "~/components/settings/settingsLayout";
 import { Button } from "~/components/ui/button";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
+import { useNowSecond } from "~/hooks/useNowSecond";
 import { authEnvironment } from "~/state/auth";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { readEnvironmentScope } from "~/state/session";
@@ -33,8 +39,10 @@ import {
 } from "./openInClientApp";
 
 interface ReadyClientAppLink {
+  readonly id: string;
   readonly label: string;
   readonly href: string;
+  readonly expiresAtMs: number;
 }
 
 function triggerClientAppLink(href: string) {
@@ -45,13 +53,38 @@ function triggerClientAppLink(href: string) {
   }
 }
 
+function ReadyClientAppLinkStatus({
+  environmentId,
+  link,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly link: ReadyClientAppLink;
+}) {
+  const nowMs = toServerClock(environmentId, useNowSecond());
+  if (link.expiresAtMs <= nowMs) return null;
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
+      <span>Pairing link ready.</span>
+      <a
+        href={link.href}
+        target="_top"
+        className="font-medium text-foreground underline underline-offset-2"
+      >
+        {link.label}
+      </a>
+    </span>
+  );
+}
+
 export function OpenInClientAppRow({
   environmentId,
   delegatableScopes,
+  activePairingLinks,
   onPairingLinkCreated,
 }: {
   readonly environmentId: EnvironmentId;
   readonly delegatableScopes: ReadonlyArray<AuthEnvironmentScope>;
+  readonly activePairingLinks: ReadonlyArray<AccessPairingLink> | null;
   readonly onPairingLinkCreated: (result: AuthPairingCredentialResult) => void;
 }) {
   const m = useMessages();
@@ -65,6 +98,18 @@ export function OpenInClientAppRow({
   });
   const [openingTargetId, setOpeningTargetId] = useState<ClientAppTargetId | null>(null);
   const [readyLink, setReadyLink] = useState<ReadyClientAppLink | null>(null);
+  const [seenReadyLinkId, setSeenReadyLinkId] = useState<string | null>(null);
+
+  const isReadyLinkInActiveList =
+    readyLink !== null && activePairingLinks?.some((link) => link.id === readyLink.id) === true;
+  if (readyLink !== null && isReadyLinkInActiveList && seenReadyLinkId !== readyLink.id) {
+    setSeenReadyLinkId(readyLink.id);
+  }
+
+  const activeReadyLink =
+    readyLink !== null && !(seenReadyLinkId === readyLink.id && !isReadyLinkInActiveList)
+      ? readyLink
+      : null;
 
   const scopes = pairingScopePreset("standard", delegatableScopes);
   if (
@@ -77,8 +122,9 @@ export function OpenInClientAppRow({
   }
 
   const userAgent = typeof navigator === "undefined" ? "" : navigator.userAgent;
-  const targets = clientAppTargetsForBrowser(userAgent);
-  const isMobile = isMobileClientBrowser(userAgent);
+  const maxTouchPoints = typeof navigator === "undefined" ? 0 : (navigator.maxTouchPoints ?? 0);
+  const targets = clientAppTargetsForBrowser(userAgent, maxTouchPoints);
+  const isMobile = isMobileClientBrowser(userAgent, maxTouchPoints);
 
   const handleOpenInApp = async (target: ClientAppTarget) => {
     if (
@@ -89,6 +135,7 @@ export function OpenInClientAppRow({
       return;
     }
 
+    setReadyLink(null);
     setOpeningTargetId(target.id);
     const result = await createPairingCredential({
       environmentId,
@@ -104,7 +151,12 @@ export function OpenInClientAppRow({
         window.location.href,
       );
       if (href !== null) {
-        setReadyLink({ label: target.linkLabel, href });
+        setReadyLink({
+          id: result.value.id,
+          label: target.linkLabel,
+          href,
+          expiresAtMs: DateTime.toEpochMillis(result.value.expiresAt),
+        });
         triggerClientAppLink(href);
       }
       return;
@@ -135,17 +187,8 @@ export function OpenInClientAppRow({
           : "Creates a one-time pairing link and hands this environment to the desktop app."
       }
       status={
-        readyLink ? (
-          <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
-            <span>Pairing link ready.</span>
-            <a
-              href={readyLink.href}
-              target="_top"
-              className="font-medium text-foreground underline underline-offset-2"
-            >
-              {readyLink.label}
-            </a>
-          </span>
+        activeReadyLink ? (
+          <ReadyClientAppLinkStatus environmentId={environmentId} link={activeReadyLink} />
         ) : null
       }
       control={
