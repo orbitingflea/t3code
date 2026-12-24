@@ -175,6 +175,7 @@ import {
   type RevokeStep,
   sessionRevokeRun,
 } from "./AccessRevokeDialog";
+import { OpenInClientAppRow } from "../../fork/openInClientApp/OpenInClientAppRow";
 
 const DEFAULT_TAILSCALE_SERVE_PORT = 443;
 const EMPTY_ADVERTISED_ENDPOINTS: ReadonlyArray<AdvertisedEndpoint> = [];
@@ -1441,6 +1442,13 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             ) : null}
             {isPrimaryAccess && accessEnvironment ? (
               <LocalEnvironmentMcpUrlRow entry={accessEnvironment.entry} />
+            ) : null}
+            {!desktopBridge && isPrimaryAccess && canWriteAccess ? (
+              <OpenInClientAppRow
+                environmentId={accessEnvironmentId}
+                delegatableScopes={delegatableScopes(accessSessionState.data)}
+                onPairingLinkCreated={handlePairingLinkCreated}
+              />
             ) : null}
             {accessServerConfig?.environment.capabilities.previewTunnelSetting ? (
               <SettingsRow
