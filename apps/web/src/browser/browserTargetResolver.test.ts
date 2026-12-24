@@ -19,17 +19,22 @@ describe("browser target resolver", () => {
   });
 
   it("refuses a system-browser localhost URL the client has no route to", async () => {
-    const { resolveReachableExternalServerUrl } = await import("./browserTargetResolver");
+    const { canOpenUrlInSystemBrowser, resolveReachableExternalServerUrl } =
+      await import("./browserTargetResolver");
     const environmentId = EnvironmentId.make("environment-1");
     readPreparedConnection.mockReturnValue({ httpBaseUrl: "https://relay.example.com" });
     expect(() =>
       resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs"),
     ).toThrow();
     expect(() => resolveReachableExternalServerUrl(environmentId, "http://[::]:8000/")).toThrow();
+    expect(canOpenUrlInSystemBrowser(environmentId, "http://localhost:3000/docs")).toBe(false);
+    expect(canOpenUrlInSystemBrowser(environmentId, "http://[::]:8000/")).toBe(false);
+    expect(canOpenUrlInSystemBrowser(environmentId, "https://example.com/docs")).toBe(true);
     readPreparedConnection.mockReturnValue(undefined);
     expect(() =>
       resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs"),
     ).toThrow();
+    expect(canOpenUrlInSystemBrowser(environmentId, "http://localhost:3000/docs")).toBe(false);
     readPreparedConnection.mockReturnValue({ httpBaseUrl: "http://192.168.1.25:3773" });
     expect(
       resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs?x=1#top"),
@@ -37,6 +42,7 @@ describe("browser target resolver", () => {
     expect(resolveReachableExternalServerUrl(environmentId, "http://[::]:8000/")).toBe(
       "http://192.168.1.25:8000/",
     );
+    expect(canOpenUrlInSystemBrowser(environmentId, "http://localhost:3000/docs")).toBe(true);
   });
 
   it("maps discovered loopback servers onto a remote environment host", async () => {
@@ -64,10 +70,14 @@ describe("browser target resolver", () => {
 
   it("keeps localhost for servers on the desktop's own WSL or primary backend", async () => {
     // WSL NAT advertises a distro IP, but loopback-bound servers only answer on localhost.
-    const { resolveDiscoveredServerUrl, resolveExternalServerUrl } =
+    const { canOpenUrlInSystemBrowser, resolveDiscoveredServerUrl, resolveExternalServerUrl } =
       await import("./browserTargetResolver");
     env.isElectron = true;
     try {
+      readPreparedConnection.mockReturnValue({ httpBaseUrl: "https://relay.example.com" });
+      expect(
+        canOpenUrlInSystemBrowser(EnvironmentId.make("environment-1"), "http://localhost:3001/"),
+      ).toBe(true);
       for (const target of [
         { _tag: "BearerConnectionTarget", connectionId: "local:wsl:Ubuntu" },
         { _tag: "PrimaryConnectionTarget" },
