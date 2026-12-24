@@ -17,7 +17,6 @@ import {
 } from "@t3tools/client-runtime/preview/server-browser-stream";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PreviewStreamHostSetup, PreviewViewportSetting } from "@t3tools/contracts/preview";
-import type { DesktopPreviewColorScheme } from "@t3tools/contracts/ipc";
 import {
   type ClipboardEvent,
   type FormEvent,
@@ -46,7 +45,6 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
 import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
 import { observeResize } from "~/lib/observeResize";
-import { usePreviewDomMirror } from "~/fork/domMirror/PreviewDomMirrorView";
 
 export interface ServerBrowserHandle {
   readonly navigate: (url: string) => void;
@@ -207,8 +205,6 @@ export function ServerBrowserSurface(props: {
   readonly onPopup?: (tabId: string) => void;
   readonly className?: string;
   readonly pdfUrl?: string | null;
-  readonly domMirror?: boolean;
-  readonly colorScheme?: DesktopPreviewColorScheme;
   readonly ref?: Ref<ServerBrowserHandle>;
 }) {
   const {
@@ -225,8 +221,6 @@ export function ServerBrowserSurface(props: {
     onPopup,
     className,
     pdfUrl = null,
-    domMirror = false,
-    colorScheme = "system",
     ref,
   } = props;
   const gt = useGT();
@@ -279,7 +273,6 @@ export function ServerBrowserSurface(props: {
   const access = usePreviewStreamAccess(environmentId, { retry: visible && !accessDenied });
   const [hostSetup, setHostSetup] = useState<PreviewStreamHostSetup | null>(null);
   const [unavailable, setUnavailable] = useState<string | null>(null);
-  const [streamViewport, setStreamViewport] = useState<PreviewStreamViewport | null>(null);
   const pendingMoveRef = useRef<MouseInput | null>(null);
   const pendingWheelRef = useRef<WheelInput | null>(null);
   const inputFrameRef = useRef<number | null>(null);
@@ -321,30 +314,6 @@ export function ServerBrowserSurface(props: {
   // Bumping the generation reconnects with it when the stream cannot take it in place.
   const capRef = useRef<{ width: number; height: number } | null>(null);
   const [capGeneration, setCapGeneration] = useState(0);
-
-  const mirror = usePreviewDomMirror({
-    enabled: domMirror && !pdfUrl && !accessDenied && !hostSetup && unavailable === null,
-    environmentId,
-    threadId,
-    tabId,
-    visible,
-    documentHidden,
-    viewport: streamViewport,
-    control,
-    colorScheme,
-    send: (input) => clientRef.current?.send(input) ?? false,
-    onPointer: setAgentCursor,
-    onFirstReady: () => {
-      if (hasFrameRef.current) return;
-      hasFrameRef.current = true;
-      syncNoFrameTimer(true);
-      setFramesStalled(false);
-      firstFrame();
-    },
-  });
-  const streamPaused = documentHidden || mirror.pauseStream;
-  const streamPausedRef = useRef(false);
-  const notifyStreamFramePainted = useEffectEvent(() => mirror.notifyStreamFramePainted());
 
   // Keep clearInput stable: a new identity reconnects the stream.
   const send = (input: PreviewStreamInput) => {
@@ -558,7 +527,6 @@ export function ServerBrowserSurface(props: {
       return;
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
     const painter = createPreviewFramePainter(canvas, () => {
-      notifyStreamFramePainted();
       if (hasFrameRef.current) return;
       hasFrameRef.current = true;
       syncNoFrameTimer(true);
@@ -572,7 +540,7 @@ export function ServerBrowserSurface(props: {
         tabId,
         maxWidth: cap.width,
         maxHeight: cap.height,
-        paused: getDocumentHidden() || streamPausedRef.current,
+        paused: getDocumentHidden(),
       },
       {
         onFrame: (jpeg) => {
@@ -602,7 +570,6 @@ export function ServerBrowserSurface(props: {
         onSelectMenu: setSelectMenu,
         onViewport: (viewport) => {
           viewportRef.current = viewport;
-          setStreamViewport(viewport);
           viewportChanged(viewport);
         },
         onControl: (next) => {
@@ -642,7 +609,7 @@ export function ServerBrowserSurface(props: {
         onConnectedChange: (connected) => {
           connectedRef.current = connected;
           if (connected) {
-            syncNoFrameTimer(getDocumentHidden() || streamPausedRef.current);
+            syncNoFrameTimer(getDocumentHidden());
             return;
           }
           syncNoFrameTimer(true);
@@ -695,16 +662,15 @@ export function ServerBrowserSurface(props: {
     visible,
   ]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pauses frame streaming while the document is hidden or the DOM mirror is active without detaching viewer presence
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pauses frame streaming while the document is hidden without detaching viewer presence
   useEffect(() => {
-    streamPausedRef.current = streamPaused;
     if (documentHidden) {
       releaseHeldInput();
       clearInput();
     }
-    clientRef.current?.setPaused(streamPaused);
-    syncNoFrameTimer(streamPaused);
-  }, [clearInput, documentHidden, releaseHeldInput, streamPaused]);
+    clientRef.current?.setPaused(documentHidden);
+    syncNoFrameTimer(documentHidden);
+  }, [clearInput, documentHidden, releaseHeldInput]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers a non-passive wheel listener on the canvas so it can stop the panel scrolling
   useEffect(() => {
@@ -1029,7 +995,7 @@ export function ServerBrowserSurface(props: {
         ) : null}
         <canvas
           ref={canvasRef}
-          className={cn("block size-full touch-none object-contain", mirror.active && "invisible")}
+          className="block size-full touch-none object-contain"
           onPointerDown={handlePointer}
           onPointerMove={handlePointer}
           onPointerUp={handlePointer}
@@ -1037,7 +1003,6 @@ export function ServerBrowserSurface(props: {
           onMouseDown={(event) => event.preventDefault()}
           onContextMenu={(event) => event.preventDefault()}
         />
-        {mirror.element}
         {!pdfUrl && agentCursor && control?.controller !== "you" ? (
           <AgentCursorMark
             {...agentCursor}

@@ -125,7 +125,6 @@ import { AdvancedSettings } from "./AdvancedSettings";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { BrowserImportWizard, type WizardTarget } from "./BrowserImportWizard";
-import { PreviewBrowserModeSetting } from "~/fork/PreviewBrowserModeSetting";
 import type { ImportOutcome } from "./browserImportWizard.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -1710,7 +1709,6 @@ export function BrowserSettingsPanel() {
         </SettingsUnavailableGroup>
         {/* Not desktop-only: web clients search from server-run browser tabs too. */}
         <BrowserSearchEngineSetting />
-        <PreviewBrowserModeSetting />
         <AdvancedSettings
           targetIds={[
             searchableSetting("browser-default-viewport").id,

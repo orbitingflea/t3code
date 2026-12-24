@@ -20,7 +20,6 @@ import {
   MenuTrigger,
 } from "~/components/ui/menu";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
-import { PreviewRenderModeMenuGroup } from "~/fork/domMirror/PreviewRenderModeMenuGroup";
 
 const COLOR_SCHEME_OPTIONS: ReadonlyArray<{
   value: DesktopPreviewColorScheme;
@@ -55,7 +54,6 @@ interface Props {
   profileLabel: ReactNode;
   findShortcutLabel?: string | null;
   move?: { readonly label: string; readonly onMove: () => void };
-  showRenderMode?: boolean;
 }
 
 const MenuTriggerButton = () => {
@@ -91,7 +89,6 @@ export function PreviewMoreMenu({
   profileLabel,
   findShortcutLabel,
   move,
-  showRenderMode,
 }: Props) {
   const gt = useGT();
   const m = useMessages();
@@ -143,7 +140,6 @@ export function PreviewMoreMenu({
             </MenuRadioGroup>
           </MenuSubPopup>
         </MenuSub>
-        {showRenderMode ? <PreviewRenderModeMenuGroup disabled={disabled} /> : null}
         <MenuSeparator />
         <MenuItem
           closeOnClick={false}

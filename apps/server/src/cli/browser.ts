@@ -21,9 +21,6 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
-import { browserSetupRootWarning } from "../fork/browserSetupRootWarning.ts";
-import { FULL_CHROME_PRODUCT, profileNeedsWrite } from "../fork/previewChrome.ts";
-import { missingDisplayServer } from "../fork/previewDisplay.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
 import { AGENT_THREAD_ENV } from "../preview/PortScanner.ts";
 import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
@@ -112,20 +109,18 @@ const aptOffered = Effect.fn("browserSetup.aptOffered")(function* (names: Readon
 const installedBrowser = Effect.fn("browserSetup.installedBrowser")(function* (baseDir: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  for (const product of [FULL_CHROME_PRODUCT, "chrome-headless-shell"]) {
-    const root = path.join(baseDir, "tools", product);
-    for (const platform of yield* fs.readDirectoryEntries(root).pipe(
+  const root = path.join(baseDir, "tools", "chrome-headless-shell");
+  for (const platform of yield* fs.readDirectoryEntries(root).pipe(
+    Effect.map(directoryCandidateNames),
+    Effect.orElseSucceed(() => []),
+  )) {
+    for (const version of yield* fs.readDirectoryEntries(path.join(root, platform)).pipe(
       Effect.map(directoryCandidateNames),
       Effect.orElseSucceed(() => []),
     )) {
-      for (const version of yield* fs.readDirectoryEntries(path.join(root, platform)).pipe(
-        Effect.map(directoryCandidateNames),
-        Effect.orElseSucceed(() => []),
-      )) {
-        const executable = path.join(root, platform, version, product);
-        if (yield* fs.exists(executable).pipe(Effect.orElseSucceed(() => false))) {
-          return Option.some(executable);
-        }
+      const executable = path.join(root, platform, version, "chrome-headless-shell");
+      if (yield* fs.exists(executable).pipe(Effect.orElseSucceed(() => false))) {
+        return Option.some(executable);
       }
     }
   }
@@ -167,13 +162,16 @@ const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe
       const isRoot = (yield* HostProcess.UserId) === 0;
       const env = yield* HostProcess.Environment;
       const baseDirPath = yield* setupBaseDir(baseDir);
-      const baseDirGiven = Option.isSome(baseDir) || env.T3CODE_HOME !== undefined;
       // sudo resets the environment, so a chosen home has to be on the command line.
       const setupCommand = yield* resolveRootCliCommand(
         PreviewBrowserHost.SETUP_SUBCOMMAND,
-        baseDirGiven ? ["--base-dir", baseDirPath] : [],
+        Option.isSome(baseDir) || env.T3CODE_HOME !== undefined ? ["--base-dir", baseDirPath] : [],
       );
-      const rootWarning = yield* browserSetupRootWarning({ baseDir: baseDirPath, baseDirGiven });
+      // Root, unless sudo came from another user, is likely the server's own account.
+      const rootWarning =
+        isRoot && (env.SUDO_USER ?? "root") === "root" && !PreviewBrowserHost.sandboxDisabled(env)
+          ? new PreviewBrowserHost.PreviewBrowserRootError().message
+          : undefined;
 
       const restricted = yield* PreviewBrowserHost.usernsRestricted;
       // The kernel can lack a profile that is on disk, as on a host restored from an image,
@@ -184,12 +182,9 @@ const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe
           ? `\nIf the browser still reports a blocked sandbox, the AppArmor profile at ${PreviewBrowserHost.APPARMOR_PROFILE_PATH} is not loaded. To load it, run:\n\n  ${setupCommand}\n`
           : "";
       const browser = yield* installedBrowser(baseDirPath);
-      const missing = [
-        ...(Option.isSome(browser)
-          ? yield* PreviewBrowserHost.missingLibraries(browser.value)
-          : []),
-        ...(yield* missingDisplayServer),
-      ];
+      const missing = Option.isSome(browser)
+        ? yield* PreviewBrowserHost.missingLibraries(browser.value)
+        : [];
       const needsFonts = !(yield* fontAvailable);
       const hasApt = yield* fs.exists("/usr/bin/apt-get").pipe(Effect.orElseSucceed(() => false));
 
@@ -221,9 +216,11 @@ const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe
       }
 
       if (needsProfile) {
-        // Any profile but an older T3's may carry an administrator's edits, so it is reloaded as is.
-        const keepProfile = !(yield* profileNeedsWrite(PreviewBrowserHost.APPARMOR_PROFILE_PATH));
-        if (!keepProfile) {
+        // An existing profile may carry an administrator's edits, so it is reloaded as is.
+        const profileOnDisk = yield* fs
+          .exists(PreviewBrowserHost.APPARMOR_PROFILE_PATH)
+          .pipe(Effect.orElseSucceed(() => false));
+        if (!profileOnDisk) {
           yield* fs
             .writeFileString(
               PreviewBrowserHost.APPARMOR_PROFILE_PATH,
@@ -244,7 +241,7 @@ const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe
           PreviewBrowserHost.APPARMOR_PROFILE_PATH,
         ]);
         yield* Console.log(
-          keepProfile
+          profileOnDisk
             ? `Reloaded the AppArmor profile at ${PreviewBrowserHost.APPARMOR_PROFILE_PATH} that allows Chrome's sandbox for T3's browser.`
             : `Wrote and loaded the AppArmor profile at ${PreviewBrowserHost.APPARMOR_PROFILE_PATH} that allows Chrome's sandbox for T3's browser.`,
         );

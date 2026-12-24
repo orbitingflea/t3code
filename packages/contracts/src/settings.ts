@@ -335,8 +335,6 @@ export type DefaultAppearancePreference = typeof DefaultAppearancePreference.Typ
 
 export const DEFAULT_BROWSER_VIEWPORT: PreviewViewportSetting = FILL_PREVIEW_VIEWPORT;
 export const DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW = true;
-export const PreviewBrowserMode = Schema.Literals(["native", "xvfb"]);
-export type PreviewBrowserMode = typeof PreviewBrowserMode.Type;
 export const BrowserLinkTarget = Schema.Literals(["system", "app"]);
 export type BrowserLinkTarget = typeof BrowserLinkTarget.Type;
 export const DEFAULT_BROWSER_LINK_TARGET: BrowserLinkTarget = "system";
@@ -1602,14 +1600,6 @@ export const ServerSettings = Schema.Struct({
   ),
 
   enableAgentBrowserAccess: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  /**
-   * Fork: "native" runs chrome-headless-shell. On Linux and Windows, "xvfb" runs full Chrome for
-   * Testing. On Linux with Xvfb, Chrome opens a window on a private Xvfb display. On macOS "xvfb"
-   * runs chrome-headless-shell, the same browser as "native".
-   */
-  previewBrowserMode: PreviewBrowserMode.pipe(
-    Schema.withDecodingDefault(Effect.succeed("native" as const)),
-  ),
   /** Lets clients reach this machine's loopback ports over `/api/preview/tunnel`. */
   enablePreviewTunnel: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   cloudSpeechCredentials: CloudSpeechCredentials.pipe(
@@ -2429,7 +2419,6 @@ export const ServerSettingsPatch = Schema.Struct({
   keepAwakeWhileAgentsWork: Schema.optionalKey(Schema.Boolean),
   requireConnectDeviceApproval: Schema.optionalKey(Schema.Boolean),
   enableAgentBrowserAccess: Schema.optionalKey(Schema.Boolean),
-  previewBrowserMode: Schema.optionalKey(PreviewBrowserMode),
   enablePreviewTunnel: Schema.optionalKey(Schema.Boolean),
   cloudSpeechCredentials: Schema.optionalKey(
     Schema.Struct({

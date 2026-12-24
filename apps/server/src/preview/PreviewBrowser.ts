@@ -75,13 +75,9 @@ export interface PreviewBrowserRelease {
   readonly url: string;
   readonly bytes: number;
   readonly sha256: string;
-  /** Archive and tools directory name; defaults to chrome-headless-shell. */
-  readonly product?: string;
-  /** Executable inside the archive root; defaults to chrome-headless-shell (.exe on Windows). */
-  readonly executable?: string;
 }
 
-export const previewBrowserRelease = (
+const previewBrowserRelease = (
   platform: NodeJS.Platform,
   arch: NodeJS.Architecture,
 ): PreviewBrowserRelease | null => {
@@ -179,12 +175,11 @@ export const makePreviewBrowser = Effect.fn("PreviewBrowser.make")(function* (
   const installRoot = path.join(
     options.baseDir,
     "tools",
-    release?.product ?? "chrome-headless-shell",
+    "chrome-headless-shell",
     release?.platform ?? `${platform}-${arch}`,
   );
   const executableName =
-    release?.executable ??
-    (platform === "win32" ? "chrome-headless-shell.exe" : "chrome-headless-shell");
+    platform === "win32" ? "chrome-headless-shell.exe" : "chrome-headless-shell";
   const gate = yield* Semaphore.make(1);
   let state: InstallState = { _tag: "idle" };
   const progress = { downloadedBytes: 0, unpacking: false };
@@ -258,7 +253,7 @@ export const makePreviewBrowser = Effect.fn("PreviewBrowser.make")(function* (
       const unsafe = new PreviewBrowserInstallError({
         detail: "The archive contains an unexpected or unsafe entry.",
       });
-      const root = `${release.product ?? "chrome-headless-shell"}-${release.platform}/`;
+      const root = `chrome-headless-shell-${release.platform}/`;
       yield* fs.makeDirectory(destination);
       let foundExecutable = false;
       for (;;) {
@@ -300,7 +295,7 @@ export const makePreviewBrowser = Effect.fn("PreviewBrowser.make")(function* (
       }
       if (!foundExecutable) {
         return yield* new PreviewBrowserInstallError({
-          detail: `The archive does not contain ${executableName}.`,
+          detail: "The archive does not contain chrome-headless-shell.",
         });
       }
     },

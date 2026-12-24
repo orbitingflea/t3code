@@ -2,7 +2,6 @@
 
 export const FORK_SETTING_TITLES = {
   worktreeReflink: "Reflink worktrees",
-  previewBrowserMode: "Preview browser",
   rightPanel: "Right panel",
   fileLinkPathDepth: "File link folders",
   voiceTranscriptionModel: "Voice transcription model",
@@ -74,13 +73,6 @@ export const REMOTE_OPEN_SSH_COPY = {
   configureMenuItem: "Configure SSH host…",
   activeMenuPrefix: "SSH host:",
   searchTerms: "ssh remote open vscode editor host port alias override config",
-};
-
-export const PREVIEW_RENDER_MODE_COPY = {
-  menuLabel: "Rendering",
-  auto: "Auto",
-  dom: "Live page",
-  stream: "Video stream",
 };
 
 export const SERVER_MODEL_DICTATION_COPY = {
