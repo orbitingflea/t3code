@@ -25,38 +25,23 @@ import { translatableMessage } from "@t3tools/client-runtime/errors";
 import { useMessages } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { onFirstThreadRowsLoaded } from "../../platform/startupTrace.ts";
-import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
+import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { dictationEnabledAtom, getNativeVoice, voiceRouteAtom } from "../../state/voice.ts";
 import {
-  type MicrophoneEntry,
-  microphoneOrder,
-  preferredMicrophoneInput,
-  rememberMicrophones,
-} from "./microphonePriority.ts";
+  normalizeDecibels,
+  requestMicrophonePermission,
+  selectMicrophone,
+  stopLiveMicrophone,
+} from "./microphone.ts";
 import { resolvePendingVoiceSend } from "./voiceInputPresentation.ts";
 
 const LEVEL_COUNT = 128;
 const METERING_INTERVAL_MS = 80;
 const NO_SPEECH_NOTE_MS = 2_500;
-const NOISE_FLOOR_DECIBELS = -60;
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 const SILENT_LEVELS: ReadonlyArray<number> = Array<number>(LEVEL_COUNT).fill(0);
 const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
-
-export function deviceMicrophoneOrder(
-  saved?: ReadonlyArray<MicrophoneEntry>,
-): ReadonlyArray<MicrophoneEntry> {
-  return microphoneOrder(saved, Platform.OS === "android" ? "android" : "ios");
-}
-
-/** Decibels to 0–1 above a -60 dB floor, the curve apps/mobile meters with. */
-function normalizeDecibels(decibels: number): number {
-  if (!Number.isFinite(decibels) || decibels <= NOISE_FLOOR_DECIBELS) return 0;
-  if (decibels >= 0) return 1;
-  const floor = 10 ** (NOISE_FLOOR_DECIBELS / 20);
-  return Math.sqrt((10 ** (decibels / 20) - floor) / (1 - floor));
-}
 
 /** The first of the user's languages Apple's on-device model supports. */
 async function prepareAppleLocale(signal: AbortSignal): Promise<string> {
@@ -324,25 +309,11 @@ class GlobalVoiceSession {
         if (route !== null) return route.transcriber?.(this.target?.dictationContext) ?? null;
         return isLocalAppleSpeechAvailable() ? appleTranscriber : null;
       },
-      requestPermission: async () => {
-        const voice = getNativeVoice();
-        const current = voice.microphonePermission();
-        if (current === "granted") return { granted: true, canAskAgain: true };
-        if (current === "denied") return { granted: false, canAskAgain: false };
-        return { granted: await voice.requestMicrophonePermission(), canAskAgain: false };
-      },
+      requestPermission: requestMicrophonePermission,
       configureRecording: async () => {
-        const voice = getNativeVoice();
-        const knownOrder = deviceMicrophoneOrder(readPreferences().microphones);
-        const builtInFirst = Platform.OS === "ios" && knownOrder[0]?.kind === "builtIn";
-        await voice.configureRecordingSession(!builtInFirst);
-        const inputs = voice.availableInputs();
-        const updatedOrder = rememberMicrophones(knownOrder, inputs);
-        if (updatedOrder !== knownOrder) {
-          void savePreferences({ microphones: updatedOrder });
-        }
-        const preferred = preferredMicrophoneInput(inputs, updatedOrder);
-        await voice.setPreferredInput(preferred?.uid ?? "");
+        await stopLiveMicrophone();
+        const { inputUid } = await selectMicrophone();
+        await getNativeVoice().setPreferredInput(inputUid);
       },
       releaseRecording: () => getNativeVoice().releaseRecording(),
       deleteRecording: (path) => getNativeVoice().deleteRecording(path),

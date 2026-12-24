@@ -8,8 +8,10 @@ import type {
   SpokenCallUtteranceId,
 } from "@t3tools/contracts/fork/spokenCall";
 import { encodeSpeechWav } from "@t3tools/shared/speech";
+import { type M, msg, mSource } from "gt-i18n";
 
 import { scopedThreadKey, scopeThreadRef } from "../environment/index.ts";
+import { errorDisplayMessage } from "../errors/translatable.ts";
 import {
   LIVE_VOICE_BARGE_IN_MIN_SPEECH_MS,
   LiveVoiceStateMachine,
@@ -125,8 +127,12 @@ export interface LiveVoiceSessionDeps<Target extends LiveVoiceTarget = LiveVoice
     owner: LiveVoiceMicrophoneOwner,
   ) => (() => void) | Promise<(() => void) | null>;
   readonly notifyError: (message: string) => void;
+  /** Puts the session's own errors in the app's language. */
+  readonly translate?: M;
   readonly stopManualReadAloud?: () => void;
   readonly readPauseMicWhileSpeaking?: () => boolean;
+  /** The system voice plays where echo cancellation hears it, so the user can talk over it. */
+  readonly systemVoiceEchoCancelled?: boolean;
   readonly createSpokenPlayback?: (input: {
     readonly environmentId: EnvironmentId;
     readonly onStateChange: (snapshot: SpokenCallPlaybackSnapshot) => void;
@@ -172,10 +178,6 @@ export function matchesLiveVoiceTarget(
   );
 }
 
-function errorText(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message.trim().length > 0 ? error.message : fallback;
-}
-
 /** One hands-free voice conversation at a time, with its microphone, pause checks and sends. */
 export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoiceTarget> {
   private readonly deps: LiveVoiceSessionDeps<Target>;
@@ -211,6 +213,12 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
 
   constructor(deps: LiveVoiceSessionDeps<Target>) {
     this.deps = deps;
+  }
+
+  private readonly translate: M = (message) => (this.deps.translate ?? mSource)(message);
+
+  private errorText(error: unknown, fallback: string): string {
+    return errorDisplayMessage(error, this.translate) ?? this.translate(fallback);
   }
 
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -396,7 +404,10 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
         },
         onError: (failure) => {
           if (generation === this.sessionGeneration) {
-            this.failSession(failure.message || "Microphone processing failed.", generation);
+            this.failSession(
+              failure.message || this.translate(msg("Microphone processing failed.")),
+              generation,
+            );
           }
         },
       });
@@ -418,7 +429,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
         hasBufferedSpeech: false,
         pendingSends: this.pendingSends,
         assistantPlayback: "idle",
-        error: errorText(error, "Could not start live voice."),
+        error: this.errorText(error, msg("Could not start live voice.")),
       });
     }
   }
@@ -624,13 +635,13 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     if (generation !== this.sessionGeneration) return;
     const fsmPhase = this.fsm?.getSnapshot().phase;
     const userMidUtterance = fsmPhase === "speaking" || fsmPhase === "checking_pause";
-    // System voices play outside the echo-cancelled route, so gate the mic while it speaks,
-    // and also gate whenever the user enables "Pause mic while speaking", except mid-utterance.
     const pauseMicEnabled = this.deps.readPauseMicWhileSpeaking?.() === true;
+    const uncancelledVoice =
+      this.assistantUsesSystemVoice && this.deps.systemVoiceEchoCancelled !== true;
     const shouldGate =
       this.mode === "spoken" &&
       this.assistantPlayback === "speaking" &&
-      (this.assistantUsesSystemVoice || pauseMicEnabled) &&
+      (uncancelledVoice || pauseMicEnabled) &&
       !userMidUtterance;
 
     if (shouldGate) {
@@ -688,7 +699,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     try {
       this.deps.attachUtteranceToDraft(target, encodeSpeechWav(pcm));
     } catch (error) {
-      const message = errorText(error, "Could not save draft voice recording.");
+      const message = this.errorText(error, msg("Could not save draft voice recording."));
       this.publish({ ...this.snapshot, error: message });
       this.deps.notifyError(message);
     }
@@ -794,7 +805,10 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
             try {
               this.deps.attachUtteranceToDraft(target, wav);
             } catch (draftError) {
-              const message = errorText(draftError, "Could not save draft voice recording.");
+              const message = this.errorText(
+                draftError,
+                msg("Could not save draft voice recording."),
+              );
               if (matchesLiveVoiceTarget(this.target, target.environmentId, target.threadId)) {
                 this.publish({ ...this.snapshot, error: message });
               }
@@ -823,13 +837,16 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
           if (utteranceId !== undefined && chunkRole === "preliminary") {
             this.recordSplitUtterance(utteranceId, "failed");
           }
-          let message = errorText(error, "Could not send live voice message.");
+          let message = this.errorText(error, msg("Could not send live voice message."));
           if (wav !== null) {
             try {
               this.deps.attachUtteranceToDraft(target, wav);
-              message = `${message} Saved recording as a draft attachment.`;
+              message = `${message} ${this.translate(msg("Saved recording as a draft attachment."))}`;
             } catch (draftError) {
-              const draftReason = errorText(draftError, "Could not save draft voice recording.");
+              const draftReason = this.errorText(
+                draftError,
+                msg("Could not save draft voice recording."),
+              );
               message = `${message} ${draftReason}`;
             }
           }

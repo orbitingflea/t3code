@@ -237,16 +237,17 @@ final class VoicePillView: UIVisualEffectView {
 
     let isRecording = phase == "recording"
     let isError = phase == "error"
-    let isBusy = !isRecording && !isError
+    let isCall = phase == "call"
+    let isBusy = !isRecording && !isError && !isCall
 
-    collapsedDot.isHidden = !isRecording
+    collapsedDot.isHidden = !isRecording && !isCall
     collapsedTimeLabel.isHidden = !isRecording
     collapsedTimeLabel.text = elapsedText
     collapsedErrorIcon.isHidden = !isError
     collapsedSpinner.isHidden = !isBusy
     if isBusy { collapsedSpinner.startAnimating() } else { collapsedSpinner.stopAnimating() }
 
-    titleButton.setTitle(isError ? statusLabel : label, for: .normal)
+    titleButton.setTitle(isError || isCall ? statusLabel : label, for: .normal)
     titleButton.setTitleColor(isError ? .systemRed : .label, for: .normal)
     expandedTimeLabel.text = elapsedText
     expandedTimeLabel.isHidden = !isRecording
