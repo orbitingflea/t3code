@@ -287,7 +287,8 @@
     "./fork/voice-turn-endpoint": "./src/fork/voiceTurnEndpoint.ts",
     "./fork/live-voice-state-machine": "./src/fork/liveVoiceStateMachine.ts",
     "./fork/spoken-call-speech": "./src/fork/spokenCallSpeech.ts",
-    "./fork/android-app-update": "./src/fork/androidAppUpdate.ts"
+    "./fork/android-app-update": "./src/fork/androidAppUpdate.ts",
+    "./fork/sidebar-hidden": "./src/fork/sidebarHidden.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

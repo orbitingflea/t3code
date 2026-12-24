@@ -4,6 +4,7 @@ import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { mSource, msg } from "gt-react";
 
+import { AUTO_HIDE_COPY } from "../fork/forkCopy";
 import type { MessageResolver } from "../i18n/messages";
 
 export type ThreadActionMenuId =
@@ -665,7 +666,7 @@ export function buildThreadActionMenuItems(
       ? [
           {
             id: "auto-settle" as const,
-            label: resolve(msg("Auto-settle behavior")),
+            label: AUTO_HIDE_COPY.behavior,
             icon: "timer",
             children: [
               {

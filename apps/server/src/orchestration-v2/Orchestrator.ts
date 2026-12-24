@@ -6569,7 +6569,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         case "thread.unsettle": {
           const alreadyPinnedActive = thread.settledOverride === "active";
-          return {
+          return SidebarHidden.unhideUnsettledThread(thread, now, {
             ...thread,
             settledOverride: "active",
             settledAt: null,
@@ -6579,7 +6579,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ? now
                 : restoredUnsettledAt,
             updatedAt: alreadyPinnedActive ? thread.updatedAt : now,
-          };
+          });
         }
         case "thread.snooze": {
           // Re-snoozing acknowledges the latest wake even at the same time; commandId deduplicates retries.

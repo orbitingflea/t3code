@@ -15,7 +15,11 @@ import { mSource, msg, useMessages, type Msg } from "gt-react";
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { CONTROL_DEFAULTS_SEARCH_ITEMS } from "../../fork/controlDefaultsSearch";
 import { REMOTE_OPEN_SSH_SEARCH_ITEMS } from "../../fork/remoteOpenSsh/remoteOpenSshOverride";
-import { FORK_SETTING_TITLES, NAVIGATION_ENTRIES_SEARCH_TERMS } from "../../fork/forkCopy";
+import {
+  AUTO_HIDE_COPY,
+  FORK_SETTING_TITLES,
+  NAVIGATION_ENTRIES_SEARCH_TERMS,
+} from "../../fork/forkCopy";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import type { MessageResolver } from "../../i18n/messages";
@@ -855,9 +859,12 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "auto-settle-inactive-threads",
-    title: msg("Auto-settle inactive threads"),
+    title: AUTO_HIDE_COPY.inactive,
     to: "/settings/threads",
-    searchTerms: [msg("sidebar inactivity days no activity automatically")],
+    searchTerms: [
+      msg("sidebar inactivity days no activity automatically"),
+      AUTO_HIDE_COPY.searchTerms,
+    ],
     requiresThreadAutoSettlement: true,
     scope: "project-defaults",
   },
@@ -870,9 +877,12 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "auto-settle-merged-threads",
-    title: msg("Auto-settle merged threads"),
+    title: AUTO_HIDE_COPY.merged,
     to: "/settings/threads",
-    searchTerms: [msg("pull request merge closed automatically sidebar")],
+    searchTerms: [
+      msg("pull request merge closed automatically sidebar"),
+      AUTO_HIDE_COPY.searchTerms,
+    ],
     requiresThreadAutoSettlement: true,
     scope: "project-defaults",
   },
@@ -881,16 +891,19 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Keep threads with a PR"),
     to: "/settings/threads",
     targetId: "auto-settle-inactive-threads",
-    searchTerms: [msg("pull request inactivity auto-settle merge close sidebar")],
+    searchTerms: [
+      msg("pull request inactivity auto-settle merge close sidebar"),
+      AUTO_HIDE_COPY.searchTerms,
+    ],
     requiresThreadAutoSettlement: true,
     scope: "project-defaults",
   },
   {
     id: "days-before-auto-settle",
-    title: msg("Days of inactivity before auto-settle"),
+    title: AUTO_HIDE_COPY.days,
     to: "/settings/threads",
     targetId: "auto-settle-inactive-threads",
-    searchTerms: [msg("thread timeout activity sidebar")],
+    searchTerms: [msg("thread timeout activity sidebar"), AUTO_HIDE_COPY.searchTerms],
     requiresThreadAutoSettlement: true,
     scope: "project-defaults",
   },
