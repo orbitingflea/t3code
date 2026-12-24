@@ -10,6 +10,7 @@ export interface LiveAudioOptions {
   readonly call: boolean;
   /** The microphone's `VoiceAudioInput.uid`; empty for the system's choice. */
   readonly inputUid: string;
+  /** Android 11 and older always play a call's replies through a wired headset or the loudspeaker. */
   readonly allowBluetooth: boolean;
   /** Android's ongoing notification while a call keeps the app running. */
   readonly notificationTitle: string;
@@ -33,7 +34,7 @@ export declare class T3LiveAudio extends HybridObject {
     onInterrupted: (interrupted: boolean) => void,
     onEnded: () => void,
   ): Promise<void>;
-  /** Drops the microphone's audio while true. */
+  /** Drops the microphone's audio while true, and closes the microphone unless `call` is set. */
   setPaused(paused: boolean): void;
   /** Settles after the last audio reached `onPcm`. */
   stop(): Promise<void>;

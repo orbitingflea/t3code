@@ -38,11 +38,17 @@ final class HybridT3LiveAudio: HybridT3LiveAudioSpec {
         self.take()?.close()
         throw error
       }
+      // `stop` ran while the microphone was opening.
+      if self.lock.withLock({ self.capture !== capture }) { capture.close() }
     }
   }
 
   func setPaused(paused: Bool) throws {
-    lock.withLock { self.paused = paused }
+    let capture = lock.withLock {
+      self.paused = paused
+      return self.capture
+    }
+    DispatchQueue.main.async { capture?.setPaused(paused) }
   }
 
   func stop() throws -> any Promise<Void> {
@@ -66,6 +72,8 @@ private final class LiveCapture: @unchecked Sendable {
   private var observers: [NSObjectProtocol] = []
   private var call = false
   private var closed = false
+  private var paused = false
+  private var interrupted = false
 
   init(
     onSamples: @escaping ([Float]) -> Void,
@@ -81,7 +89,7 @@ private final class LiveCapture: @unchecked Sendable {
     call = options.call
     let session = AVAudioSession.sharedInstance()
     var category: AVAudioSession.CategoryOptions = [.defaultToSpeaker]
-    if options.allowBluetooth { category.insert(.allowBluetoothHFP) }
+    category.insert(options.allowBluetooth ? .allowBluetoothHFP : .allowBluetoothA2DP)
     if !options.call { category.insert(.mixWithOthers) }
     try session.setCategory(
       .playAndRecord, mode: options.call ? .voiceChat : .spokenAudio, options: category)
@@ -100,12 +108,12 @@ private final class LiveCapture: @unchecked Sendable {
         guard let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
           let type = AVAudioSession.InterruptionType(rawValue: raw)
         else { return }
-        if type == .began { self?.onInterrupted(true) } else { self?.resume(interrupted: true) }
+        self?.setInterrupted(type == .began)
       },
       // Plugging in a headset stops the engine and can change the microphone's format.
       center.addObserver(
         forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
-      ) { [weak self] _ in self?.resume(interrupted: false) },
+      ) { [weak self] _ in self?.resume() },
     ]
   }
 
@@ -120,12 +128,24 @@ private final class LiveCapture: @unchecked Sendable {
     try? session.setActive(false, options: .notifyOthersOnDeactivation)
   }
 
-  private func resume(interrupted: Bool) {
-    guard !closed else { return }
+  /** Only a call keeps its microphone open while paused: that is what keeps the app running. */
+  func setPaused(_ paused: Bool) {
+    guard !call, !closed, paused != self.paused else { return }
+    self.paused = paused
+    if paused { engine.pause() } else { resume() }
+  }
+
+  private func setInterrupted(_ interrupted: Bool) {
+    self.interrupted = interrupted
+    resume()
+    if !closed { onInterrupted(interrupted) }
+  }
+
+  private func resume() {
+    guard !closed, !paused, !interrupted else { return }
     do {
       try AVAudioSession.sharedInstance().setActive(true)
       try listen()
-      if interrupted { onInterrupted(false) }
     } catch {
       onEnded()
     }

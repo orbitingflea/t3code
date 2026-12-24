@@ -22,6 +22,8 @@ import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.renderer.AndroidHost
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -30,6 +32,9 @@ class HybridT3LiveAudio : HybridT3LiveAudioSpec() {
   private val manager: AudioManager
     get() = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
+  private val main = Handler(Looper.getMainLooper())
+  private val lock = ReentrantLock()
+  private val wake = lock.newCondition()
   @Volatile private var paused = false
   @Volatile private var capture: Capture? = null
   private var callAudio: CallAudio? = null
@@ -44,14 +49,15 @@ class HybridT3LiveAudio : HybridT3LiveAudioSpec() {
       release()
       paused = false
       try {
-        if (options.call) {
-          T3LiveCallService.start(context, options.notificationTitle, options.notificationText) {
-            release()
-            onEnded.callAndForget()
-          }
-          callAudio = CallAudio(manager, options.allowBluetooth) { onInterrupted.callAndForget(it) }
+        val end: () -> Unit = {
+          release()
+          onEnded.callAndForget()
         }
-        capture = Capture(options, onPcm, onEnded).also { it.start() }
+        if (options.call) {
+          T3LiveCallService.start(context, options.notificationTitle, options.notificationText, end)
+          callAudio = CallAudio(manager, options.allowBluetooth, end) { onInterrupted.callAndForget(it) }
+        }
+        capture = Capture(options, onPcm, end).also { it.start() }
       } catch (error: Throwable) {
         release()
         throw error
@@ -60,7 +66,10 @@ class HybridT3LiveAudio : HybridT3LiveAudioSpec() {
   }
 
   override fun setPaused(paused: Boolean) {
-    this.paused = paused
+    lock.withLock {
+      this.paused = paused
+      wake.signalAll()
+    }
   }
 
   override fun stop(): Promise<Unit> = Promise.async {
@@ -79,9 +88,9 @@ class HybridT3LiveAudio : HybridT3LiveAudioSpec() {
   }
 
   private inner class Capture(
-    options: LiveAudioOptions,
+    private val options: LiveAudioOptions,
     private val onPcm: Callback<(samples: ArrayBuffer) -> Unit>,
-    private val onEnded: Callback<() -> Unit>,
+    private val onFailed: () -> Unit,
   ) {
     @Volatile private var running = true
     private val recorder = openRecorder(options)
@@ -105,11 +114,14 @@ class HybridT3LiveAudio : HybridT3LiveAudioSpec() {
     }
 
     fun cancel() {
-      running = false
+      lock.withLock {
+        running = false
+        wake.signalAll()
+      }
     }
 
     fun finish() {
-      running = false
+      cancel()
       thread.join(1_000)
     }
 
@@ -117,9 +129,15 @@ class HybridT3LiveAudio : HybridT3LiveAudioSpec() {
       val samples = FloatArray(FRAME_SAMPLES)
       try {
         while (running) {
+          if (paused && !options.call) {
+            recorder.stop()
+            lock.withLock { while (paused && running) wake.await() }
+            if (running) recorder.startRecording()
+            continue
+          }
           val count = recorder.read(samples, 0, samples.size, AudioRecord.READ_BLOCKING)
           if (count < 0) {
-            if (running) onEnded.callAndForget()
+            main.post { if (capture === this) onFailed() }
             return
           }
           if (count == 0 || paused) continue
@@ -178,6 +196,7 @@ class HybridT3LiveAudio : HybridT3LiveAudioSpec() {
 private class CallAudio(
   private val manager: AudioManager,
   private val allowBluetooth: Boolean,
+  onLost: () -> Unit,
   onInterrupted: (Boolean) -> Unit,
 ) {
   private val handler = Handler(Looper.getMainLooper())
@@ -191,7 +210,9 @@ private class CallAudio(
     .setOnAudioFocusChangeListener({ change ->
       when (change) {
         AudioManager.AUDIOFOCUS_GAIN -> onInterrupted(false)
-        AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> onInterrupted(true)
+        AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> onInterrupted(true)
+        // Android never gives the audio back after this one.
+        AudioManager.AUDIOFOCUS_LOSS -> onLost()
       }
     }, handler)
     .build()
@@ -201,7 +222,9 @@ private class CallAudio(
   }
 
   init {
-    manager.requestAudioFocus(focus)
+    check(manager.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+      "Another app is using the audio"
+    }
     manager.mode = AudioManager.MODE_IN_COMMUNICATION
     route()
     manager.registerAudioDeviceCallback(devices, handler)
