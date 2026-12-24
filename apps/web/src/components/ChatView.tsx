@@ -1438,7 +1438,7 @@ export default function ChatView(props: ChatViewProps) {
     activeProject ?? undefined,
   );
   const activeProjectScripts = activeProject ? resolveProjectScripts(settings, activeProject) : [];
-  const { projectCloneBannerItem, projectCloneSendBlockReason } =
+  const { projectCloneBannerItem, projectCloneSendBlockReason, isProjectCopying } =
     useProjectCloneBanner(activeProjectRef);
   const activeProjectDefaultModelSelection =
     !isServerThread && draftFallback
@@ -4595,6 +4595,15 @@ export default function ChatView(props: ChatViewProps) {
                                               : worktreeSetupBlocksSend
                                                 ? gt`Preparing worktree`
                                                 : projectCloneSendBlockReason))
+                                }
+                                sendBlockClearsItself={
+                                  activeThreadShell?.handoff?.state === "departing" ||
+                                  isEnvironmentChanging ||
+                                  isRevertingCheckpoint ||
+                                  feedbackUploading ||
+                                  threadDetailLoading ||
+                                  worktreeSetupBlocksSend ||
+                                  isProjectCopying
                                 }
                                 isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
                                 pendingNewWorktree={

@@ -50,6 +50,7 @@ export interface ComposerVoiceLiveProps extends Omit<
   readonly acceptsAudio: boolean;
   readonly pendingNewWorktree?: boolean | undefined;
   readonly sendDisabledReason: string | null;
+  readonly blockClearsItself: boolean;
   readonly disabled: boolean;
 }
 
@@ -121,7 +122,10 @@ export function ComposerVoiceModeButton(props: ComposerVoiceModeButtonProps) {
     disabled: liveVoice.disabled,
     threadId: liveVoice.threadId,
   });
-  const liveVoiceSupported = liveVoice.acceptsAudio && liveVoice.pendingNewWorktree !== true;
+  const liveVoiceAvailable =
+    liveVoice.acceptsAudio &&
+    liveVoice.pendingNewWorktree !== true &&
+    (liveVoiceDisabledReason === null || liveVoice.blockClearsItself);
 
   const resolution = resolveComposerVoiceMode({
     preferredMode,
@@ -129,7 +133,7 @@ export function ComposerVoiceModeButton(props: ComposerVoiceModeButtonProps) {
     dictationCanStart: dictation.shown && !dictation.disabled,
     dictationActive,
     liveVoiceAllowed: liveVoice.allowed,
-    liveVoiceSupported,
+    liveVoiceAvailable,
     activeLiveMode,
   });
 

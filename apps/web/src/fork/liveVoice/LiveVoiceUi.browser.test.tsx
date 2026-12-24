@@ -765,6 +765,7 @@ describe("Live voice UI", () => {
       readonly pendingNewWorktree?: boolean;
       readonly liveVoiceAllowed?: boolean;
       readonly sendDisabledReason?: string;
+      readonly blockClearsItself?: boolean;
     }) => (
       <ComposerVoiceModeButton
         dictation={{
@@ -790,6 +791,7 @@ describe("Live voice UI", () => {
           label: "Mode test",
           draftTarget: { environmentId, threadId },
           sendDisabledReason: overrides?.sendDisabledReason ?? null,
+          blockClearsItself: overrides?.blockClearsItself ?? false,
           disabled: false,
           pendingNewWorktree: overrides?.pendingNewWorktree ?? false,
           modelSelection,
@@ -883,12 +885,18 @@ describe("Live voice UI", () => {
     await screen.rerender(renderModeButton({ acceptsAudio: true, pendingNewWorktree: false }));
     await expect.element(screen.getByRole("button", { name: "Start live voice" })).toBeVisible();
 
-    // Any other block, short or lasting, disables Live voice in place and says why on hover.
+    // A block that lasts until the user acts leaves a working mic.
     await screen.rerender(renderModeButton({ sendDisabledReason: "Workspace folder missing" }));
+    await expect.element(screen.getByRole("button", { name: "Start voice input" })).toBeVisible();
+
+    // A block that clears itself disables Live voice in place and says why on hover.
+    await screen.rerender(
+      renderModeButton({ sendDisabledReason: "Messages loading", blockClearsItself: true }),
+    );
     const blockedLiveVoice = screen.getByRole("button", { name: "Start live voice" });
     await expect.element(blockedLiveVoice).toHaveAttribute("aria-disabled", "true");
     await blockedLiveVoice.hover();
-    await expect.element(page.getByText("Workspace folder missing")).toBeVisible();
+    await expect.element(page.getByText("Messages loading")).toBeVisible();
     await screen.rerender(renderModeButton());
 
     // Desktop right-click opens the same mode picker and switches to Voice call.

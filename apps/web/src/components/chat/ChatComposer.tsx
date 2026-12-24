@@ -1,4 +1,5 @@
 import { copySnapshot } from "./copySnapshot";
+import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
 import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
 import { canRecordRawAudioForModel } from "@t3tools/shared/fork/voiceTranscription";
@@ -552,6 +553,8 @@ export interface ChatComposerProps {
   canResume: boolean;
   isRevertingCheckpoint?: boolean;
   sendDisabledReason: string | null;
+  /** Sending resumes without the user doing anything, such as after messages load. */
+  sendBlockClearsItself: boolean;
   isPreparingWorktree: boolean;
   pendingNewWorktree?: boolean | undefined;
   canSteer: boolean;
@@ -784,6 +787,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     canResume,
     isRevertingCheckpoint = false,
     sendDisabledReason: externalSendDisabledReason,
+    sendBlockClearsItself,
     isPreparingWorktree,
     canSteer,
     environmentUnavailable,
@@ -5719,6 +5723,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         label: activeThread?.title ?? null,
                         draftTarget: composerDraftTarget,
                         sendDisabledReason,
+                        blockClearsItself:
+                          sendBlockClearsItself ||
+                          isPreparingWorktree ||
+                          (providerSendBlockReason !== null &&
+                            selectedProviderStatus !== null &&
+                            isProviderCheckPending(selectedProviderStatus)),
                         disabled:
                           dictationDisabled ||
                           isRevertingCheckpoint ||

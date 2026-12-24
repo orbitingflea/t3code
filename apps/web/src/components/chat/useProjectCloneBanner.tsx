@@ -60,6 +60,8 @@ export function useProjectCloneBanner(activeProjectRef: ScopedProjectRef | null)
         : activeProjectFileCopy?.phase === "copying"
           ? gt`Copying files`
           : null;
+  const isProjectCopying =
+    activeProjectClone?.phase === "running" || activeProjectFileCopy?.phase === "copying";
   const projectCloneBannerItem = (() => {
     if (activeProjectFileCopy?.phase === "failed" && activeProjectRef) {
       return {
@@ -132,5 +134,6 @@ export function useProjectCloneBanner(activeProjectRef: ScopedProjectRef | null)
   return {
     projectCloneBannerItem,
     projectCloneSendBlockReason,
+    isProjectCopying,
   };
 }
