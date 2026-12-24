@@ -3,8 +3,7 @@ import { ActivityIcon } from "lucide-react";
 
 import { SidebarMenuButton, SidebarMenuItem, useSidebarMobile } from "../../components/ui/sidebar";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
-
-const LABEL = "System";
+import { SYSTEM_MONITOR_LABEL } from "../forkCopy";
 
 /** Sidebar footer button that opens the System monitor modal. */
 export function SidebarSystemMonitorItem() {
@@ -18,11 +17,11 @@ export function SidebarSystemMonitorItem() {
     <SidebarMenuItem className="min-w-0 *:max-w-full">
       <SharedTooltipTrigger
         render={
-          <SidebarMenuButton aria-label={LABEL} onClick={open} size="icon">
+          <SidebarMenuButton aria-label={SYSTEM_MONITOR_LABEL} onClick={open} size="icon">
             <ActivityIcon />
           </SidebarMenuButton>
         }
-        label={LABEL}
+        label={SYSTEM_MONITOR_LABEL}
       />
     </SidebarMenuItem>
   );

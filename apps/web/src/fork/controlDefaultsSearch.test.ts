@@ -23,10 +23,7 @@ describe("control defaults settings search", () => {
           ...(hasControlDefaults === undefined ? {} : { hasControlDefaults }),
         }),
       ).map((item) => item.id);
-    expect(ids("sidebar issues")).not.toContain("sidebar-pull-requests-issues");
     expect(ids("linked items")).not.toContain("right-panel-menu");
-    expect(ids("sidebar issues", false)).not.toContain("sidebar-pull-requests-issues");
-    expect(ids("sidebar issues", true)).toContain("sidebar-pull-requests-issues");
     expect(ids("linked items", false)).not.toContain("right-panel-menu");
     expect(ids("linked items", true)).toContain("right-panel-menu");
     expect(ids("terminal drawer")).not.toContain("top-bar-terminal-drawer-button");

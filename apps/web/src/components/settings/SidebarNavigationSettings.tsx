@@ -1,9 +1,10 @@
-import {
-  NAVIGATION_ENTRY_LABELS,
-  OPTIONAL_NAVIGATION_ENTRIES,
-} from "@t3tools/client-runtime/navigation-entries";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { ChartNoAxesColumnIcon, ChevronDownIcon } from "lucide-react";
+import { ActivityIcon, ChartNoAxesColumnIcon, ChevronDownIcon } from "lucide-react";
+import { NAVIGATION_ENTRIES_RESET_LABEL } from "../../fork/forkCopy";
+import {
+  SIDEBAR_NAVIGATION_ENTRIES as OPTIONAL_NAVIGATION_ENTRIES,
+  SIDEBAR_NAVIGATION_ENTRY_LABELS as NAVIGATION_ENTRY_LABELS,
+} from "../../fork/sidebarLinks/navigationEntries";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
@@ -16,13 +17,14 @@ const NAVIGATION_ENTRY_ICONS = {
   pullRequests: PullRequestGlyph.pullRequest,
   issues: IssueGlyph.issue,
   usage: ChartNoAxesColumnIcon,
+  system: ActivityIcon,
 } as const;
 
 export function SidebarNavigationSettings() {
   const gt = useGT();
   const m = useMessages();
   const setting = useSearchableSetting();
-  const [hidden, setHidden] = useHiddenNavigationEntries();
+  const [hidden, setHidden, { changed, reset, showsAll }] = useHiddenNavigationEntries();
   const visibleCount = OPTIONAL_NAVIGATION_ENTRIES.filter(
     (entry) => !hidden.includes(entry),
   ).length;
@@ -37,10 +39,10 @@ export function SidebarNavigationSettings() {
         </T>
       }
       resetAction={
-        hidden.length > 0 ? (
+        changed ? (
           <SettingResetButton
-            ariaLabel={gt`Show all navigation entries`}
-            onClick={() => setHidden([])}
+            ariaLabel={showsAll ? gt`Show all navigation entries` : NAVIGATION_ENTRIES_RESET_LABEL}
+            onClick={reset}
           />
         ) : null
       }

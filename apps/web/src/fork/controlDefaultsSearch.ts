@@ -1,5 +1,5 @@
 import type { SettingsSearchItem } from "../components/settings/settingsSearch";
-import { FORK_SETTING_TITLES, SIDEBAR_LINKS_COPY, TERMINAL_DRAWER_BUTTON_COPY } from "./forkCopy";
+import { FORK_SETTING_TITLES, TERMINAL_DRAWER_BUTTON_COPY } from "./forkCopy";
 
 /** Settings search entries that exist only where the fork hides controls by default. */
 export const CONTROL_DEFAULTS_SEARCH_ITEMS = [
@@ -12,13 +12,6 @@ export const CONTROL_DEFAULTS_SEARCH_ITEMS = [
       "plus menu launcher surface whiteboard board hide show letter shortcut key",
       "diff pull request requests pr prs linked items device",
     ],
-  },
-  {
-    id: "sidebar-pull-requests-issues",
-    title: SIDEBAR_LINKS_COPY.title,
-    to: "/settings/general",
-    controlDefaultsOnly: true,
-    searchTerms: [SIDEBAR_LINKS_COPY.searchTerms],
   },
   {
     id: "top-bar-terminal-drawer-button",

@@ -11,11 +11,11 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
+import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
 import type { RightPanelMenuItemId } from "../rightPanelMenu/menu.logic";
 import { useArrangedSurfaceActions } from "../rightPanelMenu/rightPanelMenu";
-import { useSidebarUtilityLinks } from "../sidebarLinks/sidebarLinks";
 import { useShowTerminalDrawerButton } from "../terminalDrawerButton/terminalDrawerButton";
 import { useBoardHostRole } from "./role";
 
@@ -92,8 +92,6 @@ vi.mock("../../state/environments", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../state/environments")>()),
   readPrimaryEnvironmentId: () => appAtomRegistry.get(harness.primaryEnvironmentIdAtom),
   usePrimaryEnvironmentId: () => appAtomRegistry.get(harness.primaryEnvironmentIdAtom),
-  usePullRequestsSupported: () => true,
-  useIssuesSupported: () => true,
 }));
 
 const ACTIONS = (["browser", "diff", "pull-request", "pull-requests", "device"] as const).map(
@@ -123,15 +121,14 @@ function catalogEntry(
 function Probe() {
   const role = useBoardHostRole();
   const actions = useArrangedSurfaceActions(ACTIONS);
-  const links = useSidebarUtilityLinks();
+  const [hiddenEntries] = useHiddenNavigationEntries();
   const terminal = useShowTerminalDrawerButton();
   return (
     <output>
       {JSON.stringify({
         role: typeof role === "object" ? "host" : role,
         actions: actions.map((action) => action.id),
-        pullRequests: links.pullRequests,
-        issues: links.issues,
+        hiddenEntries,
         terminal,
       })}
     </output>
@@ -174,8 +171,7 @@ describe("boardHostRoleAtom when primary server config is unavailable", () => {
       JSON.stringify({
         role: "unknown",
         actions: ["browser"],
-        pullRequests: false,
-        issues: false,
+        hiddenEntries: ["pullRequests", "issues"],
         terminal: false,
       }),
     );
@@ -195,8 +191,7 @@ describe("boardHostRoleAtom when primary server config is unavailable", () => {
       JSON.stringify({
         role: "off",
         actions: ["browser", "diff", "pull-request", "pull-requests", "device"],
-        pullRequests: true,
-        issues: true,
+        hiddenEntries: [],
         terminal: true,
       }),
     );
@@ -208,8 +203,7 @@ describe("boardHostRoleAtom when primary server config is unavailable", () => {
       JSON.stringify({
         role: "off",
         actions: ["browser", "diff", "pull-request", "pull-requests", "device"],
-        pullRequests: true,
-        issues: true,
+        hiddenEntries: [],
         terminal: true,
       }),
     );
@@ -221,8 +215,7 @@ describe("boardHostRoleAtom when primary server config is unavailable", () => {
       JSON.stringify({
         role: "host",
         actions: ["browser"],
-        pullRequests: false,
-        issues: false,
+        hiddenEntries: ["pullRequests", "issues"],
         terminal: false,
       }),
     );

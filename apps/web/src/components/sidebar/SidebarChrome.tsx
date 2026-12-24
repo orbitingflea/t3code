@@ -17,7 +17,7 @@ import {
 import { hasMcpFailuresAtom } from "../../state/presentation";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
-import { useSidebarUtilityLinks } from "../../fork/sidebarLinks/sidebarLinks";
+import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
 import { SidebarSystemMonitorItem } from "../../fork/hostMonitor/SidebarSystemMonitorItem";
 import { T3Wordmark } from "../T3Wordmark";
 import {
@@ -246,7 +246,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     select: (location) => isSidebarUtilityPage(location.pathname),
   });
   const hasMcpFailures = useAtomValue(hasMcpFailuresAtom);
-  const { pullRequests: pullRequestsSupported, issues: issuesSupported } = useSidebarUtilityLinks();
+  const pullRequestsSupported = usePullRequestsSupported();
+  const issuesSupported = useIssuesSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
   const closeMobileSidebar = () => {
     if (isMobile) {
@@ -331,7 +332,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleUsageClick}
             />
           ) : null}
-          <SidebarSystemMonitorItem />
+          {!hiddenEntries.includes("system") ? <SidebarSystemMonitorItem /> : null}
         </>
       )}
       <SidebarThreadUndoNotice />
