@@ -513,4 +513,37 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))("unsafeNo
         ),
       ),
   );
+
+  it.effect(
+    "unsafe-no-auth sessions can issue pairing credentials through callerSessionId verification",
+    () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const session = yield* serverAuth.authenticateHttpRequest(
+          makeRequest({
+            remoteAddress: "127.0.0.1",
+            headers: { "x-auth-email": "alice@example.com" },
+          }),
+        );
+        expect(session).toEqual(UNSAFE_NO_AUTH_SESSION);
+
+        const pairing = yield* serverAuth.issuePairingCredential(
+          { label: "Phone" },
+          undefined,
+          session.sessionId,
+        );
+        expect(pairing.credential.length).toBeGreaterThan(0);
+
+        const links = yield* serverAuth.listPairingLinks();
+        expect(links.some((link) => link.id === pairing.id && link.label === "Phone")).toBe(true);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerEnvironmentAuth({
+            T3CODE_UNSAFE_NO_AUTH: "1",
+            T3CODE_UNSAFE_NO_AUTH_REQUIRE_HEADER: "x-auth-email",
+          }),
+        ),
+      ),
+  );
 });
