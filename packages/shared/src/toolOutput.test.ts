@@ -8,6 +8,7 @@ import {
   mcpToolResultOutput,
   SEND_TO_USER_MAX_LENGTH,
   sentMessageFromToolItem,
+  spokenMessageFromToolItem,
   toolOutputImages,
   toolOutputIndicatesFailure,
 } from "./toolOutput.ts";
@@ -51,6 +52,51 @@ describe("compactDynamicToolOutput", () => {
       compactT3McpToolOutput("t3-code.preview_recording_stop", { isError: true, id: "ignored" }),
     ).toEqual({ isError: true });
     expect(compactT3McpToolOutput("other.send_to_user", output)).toBeUndefined();
+  });
+
+  it("extracts spoken call progress from voice_speak running and completed outputs while ignoring rejections", () => {
+    const text = "第一句。第二句。";
+    expect(
+      spokenMessageFromToolItem({
+        toolName: "mcp__t3-code__voice_speak",
+        status: "running",
+        input: { text, afterMessageId: "msg-1" },
+      }),
+    ).toEqual({
+      status: "speaking",
+      text,
+      heardCount: 0,
+      totalSentences: 2,
+      cutoffCharIndex: 0,
+    });
+
+    const spokenMessage = {
+      status: "interrupted" as const,
+      text,
+      heardCount: 1,
+      totalSentences: 2,
+      cutoffCharIndex: "第一句。".length,
+      interruptReason: "barge_in" as const,
+    };
+    const wire = compactT3McpToolOutput(
+      "t3-code.voice_speak",
+      JSON.stringify({ spokenMessage, message: "Interrupted." }),
+    );
+    expect(wire).toEqual({ spokenMessage });
+    expect(
+      spokenMessageFromToolItem({
+        toolName: "t3-code.voice_speak",
+        status: "completed",
+        output: wire,
+      }),
+    ).toEqual(spokenMessage);
+    expect(
+      spokenMessageFromToolItem({
+        toolName: "t3-code.voice_speak",
+        status: "completed",
+        output: { isError: true, spokenMessage },
+      }),
+    ).toBeUndefined();
   });
 
   it("keeps a saved widget's id through the server's compaction and the client's", () => {

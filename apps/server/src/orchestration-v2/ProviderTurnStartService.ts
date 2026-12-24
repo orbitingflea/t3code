@@ -2005,7 +2005,7 @@ export const layer: Layer.Layer<
           (promptMessage.attachments.length === 0 &&
             isSlashCommandMessage({ role: "user", text: promptMessage.text }))
           ? projectedText
-          : appendLiveVoicePromptContext(projectedText, promptMessage.context),
+          : appendLiveVoicePromptContext(projectedText, promptMessage.context, promptMessage.id),
       );
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const baseUserText =

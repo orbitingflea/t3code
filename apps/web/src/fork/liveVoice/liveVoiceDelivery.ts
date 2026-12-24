@@ -50,11 +50,11 @@ import {
 } from "../../state/threads";
 import type { LiveVoiceSessionDeps, LiveVoiceTarget } from "./liveVoiceSession";
 import { createSileroVadClient } from "./sileroVadClient";
+import { connectSpokenCallBridge } from "./spokenCallBridge";
 import {
   createBrowserSpokenCallPlaybackDeps,
   SpokenCallPlaybackController,
 } from "./spokenCallPlayback";
-import { observeBoundThreadAssistantSpeech } from "./spokenCallThreadObserver";
 
 export function errorText(error: unknown, fallback: string): string {
   if (error instanceof Error && error.message.trim().length > 0) return error.message;
@@ -352,12 +352,12 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps {
           onError,
         }),
       ),
-    observeThreadSpeech: ({ target, onSentences }) =>
-      observeBoundThreadAssistantSpeech({
+    connectSpokenCall: ({ target, onPlay, onCancel }) =>
+      connectSpokenCallBridge({
         environmentId: target.environmentId,
         threadId: target.threadId,
-        isLocalDraft: target.isLocalDraft,
-        onSentences,
+        onPlay,
+        onCancel,
       }),
   };
 }

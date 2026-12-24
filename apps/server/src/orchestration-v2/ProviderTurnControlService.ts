@@ -498,7 +498,7 @@ export const layer: Layer.Layer<
                     isProviderCommand(message) ||
                       (message.attachments.length === 0 && isSlashCommandMessage(message))
                       ? projected
-                      : appendLiveVoicePromptContext(projected, message.context),
+                      : appendLiveVoicePromptContext(projected, message.context, message.id),
                   );
                 })(),
                 attachments: message.attachments,

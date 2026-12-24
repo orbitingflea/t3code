@@ -81,6 +81,7 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadReference,
 } from "@t3tools/contracts/orchestrationV2";
+import type { SpokenCallMessageResult } from "@t3tools/contracts/fork/spokenCall";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/shell";
@@ -111,7 +112,8 @@ export function timelineEntryRunId(entry: TimelineEntry): RunId | null {
     entry.kind === "html-render" ||
     entry.kind === "home-widget" ||
     entry.kind === "mcp-app" ||
-    entry.kind === "sent-message"
+    entry.kind === "sent-message" ||
+    entry.kind === "spoken-message"
   ) {
     return entry.runId;
   }
@@ -761,6 +763,12 @@ type MessagesTimelineRowContent =
       text: string;
     }
   | {
+      kind: "spoken-message";
+      id: string;
+      createdAt: string;
+      spokenMessage: SpokenCallMessageResult;
+    }
+  | {
       kind: "home-widget";
       id: string;
       createdAt: string;
@@ -956,6 +964,7 @@ function deriveSupersededAttemptFolds(
       entry.kind === "home-widget" ||
       entry.kind === "mcp-app" ||
       entry.kind === "sent-message" ||
+      entry.kind === "spoken-message" ||
       timelineEntryIsPersistentResourceCard(entry) ||
       liveSubagentEntryIds.has(entry.id) ||
       (entry.kind === "work" && entry.entry.itemType === "system_notice")
@@ -2770,6 +2779,17 @@ export function deriveMessagesTimelineRows(
       continue;
     }
 
+    if (timelineEntry.kind === "spoken-message") {
+      nextRows.push({
+        kind: "spoken-message",
+        id: timelineEntry.id,
+        historyEndOrdinal: timelineEntry.historyOrdinal,
+        createdAt: timelineEntry.createdAt,
+        spokenMessage: timelineEntry.spokenMessage,
+      });
+      continue;
+    }
+
     if (timelineEntry.kind === "mcp-app") {
       nextRows.push({
         kind: "mcp-app",
@@ -3452,6 +3472,19 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
     case "sent-message": {
       const bs = b as typeof a;
       return a.createdAt === bs.createdAt && a.text === bs.text;
+    }
+
+    case "spoken-message": {
+      const bsp = b as typeof a;
+      return (
+        a.createdAt === bsp.createdAt &&
+        a.spokenMessage.status === bsp.spokenMessage.status &&
+        a.spokenMessage.text === bsp.spokenMessage.text &&
+        a.spokenMessage.heardCount === bsp.spokenMessage.heardCount &&
+        a.spokenMessage.totalSentences === bsp.spokenMessage.totalSentences &&
+        a.spokenMessage.cutoffCharIndex === bsp.spokenMessage.cutoffCharIndex &&
+        a.spokenMessage.interruptReason === bsp.spokenMessage.interruptReason
+      );
     }
 
     case "home-widget": {

@@ -164,6 +164,7 @@ import {
   HomeWidgetTimelineRow,
   McpAppTimelineRow,
 } from "./TimelineAssistantRows";
+import { SpokenMessageTimelineRow } from "../../fork/liveVoice/SpokenMessageTimelineRow";
 import { V2EventTimelineRow } from "./TimelineV2EventRow";
 import {
   lastUserMessageRowIndex,
@@ -700,7 +701,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
             (entry.kind === "message" &&
               entry.message.role === "assistant" &&
               entry.message.id === citationRequest.citation.messageId) ||
-            ((entry.kind === "sent-message" || entry.kind === "proposed-plan") &&
+            ((entry.kind === "sent-message" ||
+              entry.kind === "spoken-message" ||
+              entry.kind === "proposed-plan") &&
               entry.id === citationRequest.citation.messageId),
         )
       : undefined;
@@ -2164,6 +2167,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
                   row.kind === "attempt-fold" ||
                   row.kind === "html-render" ||
                   row.kind === "sent-message" ||
+                  row.kind === "spoken-message" ||
                   row.kind === "home-widget" ||
                   row.kind === "mcp-app" ||
                   row.kind === "viewed-images"
@@ -2216,6 +2220,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       {row.kind === "proposed-plan" ? <ProposedPlanTimelineRow row={row} /> : null}
       {row.kind === "html-render" ? <HtmlRenderTimelineRow row={row} /> : null}
       {row.kind === "sent-message" ? <SentMessageTimelineRow row={row} /> : null}
+      {row.kind === "spoken-message" ? <SpokenMessageTimelineRow row={row} /> : null}
       {row.kind === "home-widget" ? <HomeWidgetTimelineRow /> : null}
       {row.kind === "viewed-images" ? <ViewedImagesTimelineRow row={row} /> : null}
       {row.kind === "mcp-app" ? <McpAppTimelineRow row={row} /> : null}

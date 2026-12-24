@@ -96,6 +96,7 @@ export type T3McpToolSummaryAction =
   | "html-preview"
   | "html-render"
   | "send-to-user"
+  | "voice-speak"
   | "dashboard"
   | "feedback"
   | "tool-search";
@@ -487,6 +488,7 @@ const T3_MCP_TOOL_DEFINITIONS = {
   html_preview: tool(["Preview", "Previewing", "Previewed", "an HTML page"], "html-preview"),
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
+  voice_speak: tool(["Speak", "Speaking", "Spoke", "aloud"], "voice-speak"),
   dashboard_get: tool(["Read", "Reading", "Read", "the Dashboard"], "dashboard"),
   dashboard_set: tool(["Update", "Updating", "Updated", "the Dashboard"], "dashboard"),
   t3_feedback: tool(["Write", "Writing", "Wrote", "T3 feedback"], "feedback"),

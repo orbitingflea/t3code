@@ -3,6 +3,7 @@ import {
   type OrchestrationMessageContext,
   type UnknownContextRecord,
 } from "@t3tools/contracts/composerContext";
+import { VOICE_SPEAK_TOOL_NAME } from "@t3tools/contracts/fork/spokenCall";
 import {
   LIVE_VOICE_CONTEXT_KIND,
   LIVE_VOICE_MAX_SELECTED_TEXT_CHARS,
@@ -30,11 +31,12 @@ export const isSilentSpokenCallReply = (reply: string): boolean =>
   reply.trim() === SPOKEN_CALL_SILENT_REPLY;
 
 export const SPOKEN_CALL_SYSTEM_PROMPT = [
-  "The user is on a live voice call; every reply is read aloud verbatim (messages without this note are typed).",
+  `The user is on a live voice call (messages without this note are typed). Plain assistant text is NOT read aloud during a call; call \`${VOICE_SPEAK_TOOL_NAME}\` with \`afterMessageId\` set to the latest user message ID below whenever you speak aloud, and do not repeat spoken text in your plain reply.`,
   "Speak as you would on the phone. A listener cannot skim, so a couple of plain sentences is usually plenty; leave side points, minor caveats, and background until they ask. Skip markdown, raw paths, and number lists; round rough figures unless precision matters.",
   "When something is easier to read than to hear (such as code, long explanations, tables, or charts), put it on screen via `html_preview` and `html_render`, let the page do the explaining, and say only the one thing to remember. Otherwise just answer aloud.",
-  "Building a page or other slow work leaves the user in silence, so first say in a short sentence what you are about to do.",
-  `When it is not your turn (unfinished speech, self-talk, side talk, or acknowledgments that do not answer a question of yours), reply only \`${SPOKEN_CALL_SILENT_REPLY}\`.`,
+  `Building a page or other slow work leaves the user in silence, so first call \`${VOICE_SPEAK_TOOL_NAME}\` with a short sentence saying what you are about to do.`,
+  `If \`${VOICE_SPEAK_TOOL_NAME}\` is rejected because a newer user message arrived, read the incoming message before speaking again. If it is rejected or interrupted because the user is speaking, stop and end your turn without calling \`${VOICE_SPEAK_TOOL_NAME}\` again.`,
+  `When it is not your turn (unfinished speech, self-talk, side talk, or acknowledgments that do not answer a question of yours), do not call \`${VOICE_SPEAK_TOOL_NAME}\` and reply only \`${SPOKEN_CALL_SILENT_REPLY}\`.`,
   "Confirm briefly before edits, deletions, or side-effect commands unless asked; treat any selected text as optional.",
 ].join("\n");
 
@@ -133,6 +135,7 @@ function escapeSelectedTextForPrompt(text: string): string {
 export function appendLiveVoicePromptContext(
   text: string,
   context: OrchestrationMessageContext | undefined,
+  messageId?: MessageId | undefined,
 ): string {
   const liveVoice = extractLiveVoiceContext(context);
   if (liveVoice === null) return text;
@@ -141,6 +144,9 @@ export function appendLiveVoicePromptContext(
   const spoken = liveVoice.replyMode === "spoken";
   const tag = spoken ? "spoken_voice_call" : "live_voice_discussion_mode";
   const promptLines = [spoken ? SPOKEN_CALL_SYSTEM_PROMPT : LIVE_VOICE_SYSTEM_PROMPT];
+  if (spoken && messageId !== undefined) {
+    promptLines.push(`Latest user message ID: ${messageId}`);
+  }
   if (liveVoice.chunkRole !== undefined) {
     promptLines.push(
       formatLiveVoiceChunkPrompt(liveVoice.chunkRole, liveVoice.utteranceId, liveVoice.replyMode),

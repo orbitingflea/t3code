@@ -21,6 +21,7 @@ import {
   isHiddenSilentSteerTurnItem,
   isHiddenSilentUserMessage,
 } from "@t3tools/contracts/fork/threadSendOptions";
+import type { SpokenCallMessageResult } from "@t3tools/contracts/fork/spokenCall";
 import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
 import { classifyToolActivity, collectToolFilePaths } from "@t3tools/shared/toolActivity";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivityCopy";
@@ -32,6 +33,7 @@ import {
   htmlRenderFromToolItem,
   mcpAppFromToolItem,
   sentMessageFromToolItem,
+  spokenMessageFromToolItem,
 } from "@t3tools/shared/toolOutput";
 import {
   contextCompactionLabel,
@@ -146,6 +148,13 @@ export type TimelineEntry = (
       readonly createdAt: string;
       readonly runId: RunId | null;
       readonly text: string;
+    }
+  | {
+      readonly id: string;
+      readonly kind: "spoken-message";
+      readonly createdAt: string;
+      readonly runId: RunId | null;
+      readonly spokenMessage: SpokenCallMessageResult;
     }
   | {
       readonly id: string;
@@ -740,6 +749,23 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         historyOrdinal: item.ordinal,
         runId: item.runId,
         widgetId: homeWidgetId,
+        ...attemptMetadata,
+      });
+      continue;
+    }
+
+    const spokenMessage =
+      item.type === "dynamic_tool" && (item.status === "running" || item.status === "completed")
+        ? spokenMessageFromToolItem(item)
+        : undefined;
+    if (spokenMessage !== undefined) {
+      entries.push({
+        id: item.id,
+        kind: "spoken-message",
+        createdAt,
+        historyOrdinal: item.ordinal,
+        runId: item.runId,
+        spokenMessage,
         ...attemptMetadata,
       });
       continue;

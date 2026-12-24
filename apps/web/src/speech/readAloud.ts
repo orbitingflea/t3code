@@ -187,6 +187,11 @@ export function createWebReadAloudAudioPlayback(
       audio.defaultPlaybackRate = audio.playbackRate = speech.rate(speed);
       timed?.refresh();
     },
+    getProgress: () => ({
+      playedSeconds: Number.isFinite(audio.currentTime) ? opensAt + audio.currentTime : 0,
+      totalSeconds:
+        Number.isFinite(audio.duration) && audio.duration > 0 ? opensAt + audio.duration : null,
+    }),
     levels: (listener) =>
       measured ? timedWords().followLevels(listener) : playbackLevels(audio, listener),
   };

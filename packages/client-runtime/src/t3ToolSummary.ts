@@ -1161,6 +1161,17 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "voice-speak": {
+      const count = selected.length;
+      label = done
+        ? count === 1
+          ? "Spoke aloud"
+          : `Spoke aloud ${count} times`
+        : count === 1
+          ? "Voice speech blocked"
+          : `${count} voice speeches blocked`;
+      break;
+    }
     case "dashboard":
       label = forkToolSummaryLabel(selected.length, done);
       break;

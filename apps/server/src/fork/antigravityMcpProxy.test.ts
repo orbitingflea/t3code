@@ -283,6 +283,7 @@ it.effect(
           "task_status",
           "tool_call",
           "tool_search",
+          "voice_speak",
         ]);
         const serializedBytes = tools.reduce(
           (sum, tool) =>

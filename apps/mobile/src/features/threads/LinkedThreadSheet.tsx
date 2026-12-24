@@ -1,3 +1,4 @@
+import { formatSpokenCallMessageDisplay } from "@t3tools/shared/fork/spokenCallSentences";
 import {
   StackActions,
   useIsFocused,
@@ -177,6 +178,14 @@ function LinkedThreadEntry(props: {
   // A message the agent sent with a tool reads as its own words, as on the thread screen.
   if (entry.type === "sent-message") {
     return <SelectableMarkdownText markdown={entry.text} textStyle={styles.nativeTextStyle} />;
+  }
+  if (entry.type === "spoken-message") {
+    return (
+      <SelectableMarkdownText
+        markdown={formatSpokenCallMessageDisplay(entry.spokenMessage).inlineDisplayText}
+        textStyle={styles.nativeTextStyle}
+      />
+    );
   }
   if (entry.type !== "message" || entry.message.text.trim() === "") return null;
   if (isHiddenSilentUserMessage(entry.message)) return null;

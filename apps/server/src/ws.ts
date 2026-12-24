@@ -287,6 +287,7 @@ import * as DeviceService from "./device/DeviceService.ts";
 import * as AnytaskBoard from "./fork/anytask/AnytaskBoard.ts";
 import * as HostMonitor from "./fork/hostMonitor/HostMonitorService.ts";
 import * as QuotaForecast from "./fork/quotaPool/QuotaForecastService.ts";
+import * as SpokenCallService from "./fork/spokenCall/SpokenCallService.ts";
 import * as TreeChatService from "./fork/treeChat/TreeChatService.ts";
 import * as ChatVoiceTranscriptionService from "./fork/voiceTranscription/ChatVoiceTranscriptionService.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
@@ -3516,6 +3517,7 @@ const layerWsRpc = (
         const anytaskBoard = yield* AnytaskBoard.orUnavailable;
         const hostMonitor = yield* HostMonitor.orUnavailable;
         const quotaForecast = yield* QuotaForecast.orUnavailable;
+        const spokenCall = yield* SpokenCallService.orUnavailable;
         const treeChat = yield* TreeChatService.orUnavailable;
         const chatVoiceTranscription = yield* ChatVoiceTranscriptionService.orUnavailable;
         const orchestrationEngine = yield* Orchestrator.OrchestratorV2;
@@ -5132,6 +5134,7 @@ const layerWsRpc = (
           [WS_METHODS.subscribeDeviceState]: (_input) => DeviceService.stateStream(deviceService),
           [ANYTASK_WS_METHODS.getBoard]: () => anytaskBoard.getBoard,
           [ANYTASK_WS_METHODS.readTask]: (input) => anytaskBoard.readTask(input.id),
+          ...SpokenCallService.makeSpokenCallWsRpcHandlers(spokenCall),
           ...TreeChatService.makeTreeChatWsRpcHandlers(treeChat),
           ...ChatVoiceTranscriptionService.makeVoiceTranscriptionWsRpcHandlers(
             chatVoiceTranscription,
@@ -5336,6 +5339,7 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const spokenCall = yield* SpokenCallService.orUnavailable;
     const treeChat = yield* TreeChatService.orUnavailable;
     const chatVoiceTranscription = yield* ChatVoiceTranscriptionService.orUnavailable;
     const sql = yield* SqlClient.SqlClient;
@@ -5355,60 +5359,66 @@ export const layer = Layer.unwrap(
                   connection.directFileAttachments,
                 ),
               ),
-            ).pipe(
-              // Handler-context reporters see only request defects, not server-wide defects.
-              Layer.provide(DefectReporter.layer),
-              Layer.provide(AcpRegistrySessions.layer),
-              Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
-              // Installs outlive the connection that started them and lock across clients.
-              Layer.provide(
-                Layer.succeed(
-                  ProviderMaintenanceRunner.ProviderMaintenanceRunner,
-                  providerMaintenanceRunner,
+            )
+              .pipe(
+                // Handler-context reporters see only request defects, not server-wide defects.
+                Layer.provide(DefectReporter.layer),
+                Layer.provide(AcpRegistrySessions.layer),
+                Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
+                // Installs outlive the connection that started them and lock across clients.
+                Layer.provide(
+                  Layer.succeed(
+                    ProviderMaintenanceRunner.ProviderMaintenanceRunner,
+                    providerMaintenanceRunner,
+                  ),
                 ),
-              ),
-              Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),
-              Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
-              // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
-              Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
-              Layer.provide(Layer.succeed(IssueService.IssueService, issues)),
-              Layer.provide(Layer.succeed(ThreadIssueService.ThreadIssueService, threadIssues)),
-              Layer.provide(
-                Layer.succeed(IssueTrackerConnections.IssueTrackerConnections, issueTrackers),
-              ),
-              Layer.provide(OtlpEndpointCheck.layer),
-              Layer.provide(
-                Layer.succeed(
-                  PullRequestReviewGuideService.PullRequestReviewGuideService,
-                  reviewGuides,
+                Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),
+                Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
+                // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
+                Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
+                Layer.provide(Layer.succeed(IssueService.IssueService, issues)),
+                Layer.provide(Layer.succeed(ThreadIssueService.ThreadIssueService, threadIssues)),
+                Layer.provide(
+                  Layer.succeed(IssueTrackerConnections.IssueTrackerConnections, issueTrackers),
                 ),
-              ),
-              Layer.provide(Layer.succeed(PeerLinks.PeerLinks, peerLinks)),
-              Layer.provide(Layer.succeed(PeerLinkRequests.PeerLinkRequests, peerLinkRequests)),
-              Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
-              Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
-              Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
-              Layer.provide(Layer.succeed(TreeChatService.TreeChatService, treeChat)),
-              Layer.provide(
-                Layer.succeed(
-                  ChatVoiceTranscriptionService.ChatVoiceTranscriptionService,
-                  chatVoiceTranscription,
+                Layer.provide(OtlpEndpointCheck.layer),
+                Layer.provide(
+                  Layer.succeed(
+                    PullRequestReviewGuideService.PullRequestReviewGuideService,
+                    reviewGuides,
+                  ),
                 ),
-              ),
-              Layer.provide(
-                SourceControlDiscovery.layer.pipe(
-                  Layer.provide(
-                    SourceControlProviderRegistry.layer.pipe(
-                      Layer.provide(SourceControlBuiltInDrivers.layer),
-                      Layer.provideMerge(GitVcsDriver.layer),
-                      Layer.provide(
-                        VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer)),
+                Layer.provide(Layer.succeed(PeerLinks.PeerLinks, peerLinks)),
+                Layer.provide(Layer.succeed(PeerLinkRequests.PeerLinkRequests, peerLinkRequests)),
+                Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
+                Layer.provide(
+                  Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing),
+                ),
+                Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
+              )
+              .pipe(
+                Layer.provide(Layer.succeed(SpokenCallService.SpokenCallService, spokenCall)),
+                Layer.provide(Layer.succeed(TreeChatService.TreeChatService, treeChat)),
+                Layer.provide(
+                  Layer.succeed(
+                    ChatVoiceTranscriptionService.ChatVoiceTranscriptionService,
+                    chatVoiceTranscription,
+                  ),
+                ),
+                Layer.provide(
+                  SourceControlDiscovery.layer.pipe(
+                    Layer.provide(
+                      SourceControlProviderRegistry.layer.pipe(
+                        Layer.provide(SourceControlBuiltInDrivers.layer),
+                        Layer.provideMerge(GitVcsDriver.layer),
+                        Layer.provide(
+                          VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer)),
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
           ),
         ),
       ),

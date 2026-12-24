@@ -58,6 +58,7 @@ import * as BackgroundJobService from "./fork/backgroundJobs/BackgroundJobServic
 import * as HostMonitor from "./fork/hostMonitor/HostMonitorService.ts";
 import * as QuotaForecast from "./fork/quotaPool/QuotaForecastService.ts";
 import * as SessionViewHttp from "./fork/sessionViews/sessionViewHttp.ts";
+import * as SpokenCallService from "./fork/spokenCall/SpokenCallService.ts";
 import * as TreeChatService from "./fork/treeChat/TreeChatService.ts";
 import * as ChatVoiceTranscriptionService from "./fork/voiceTranscription/ChatVoiceTranscriptionService.ts";
 import * as SmartTurnService from "./fork/voiceTurnEndpoint/SmartTurnService.ts";
@@ -1138,7 +1139,13 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(layerPullRequestService),
   Layer.provide(layerThreadIssueService),
   Layer.provide(layerIssueService),
-  Layer.provide(Layer.merge(TreeChatService.layer, ChatVoiceTranscriptionService.layer)),
+  Layer.provide(
+    Layer.mergeAll(
+      SpokenCallService.layer,
+      TreeChatService.layer,
+      ChatVoiceTranscriptionService.layer,
+    ),
+  ),
   // The same activity instance RunExecutionService reports to, by layer memoization.
   Layer.provide(
     ServerBrowser.layer.pipe(

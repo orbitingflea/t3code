@@ -1,6 +1,6 @@
 # Live voice
 
-Measures whether an agent on a spoken voice call replies for the ear: short plain speech, code and data shown on screen, silence when the user is not done or not talking to it. It appends the shipped spoken-call prompt to each clip, drives the real agent CLIs in a throwaway project, and offers T3's real `html_preview` and `html_render` tool text from a local server that records the pages.
+Measures whether an agent on a spoken voice call replies for the ear: short plain speech via `voice_speak`, code and data shown on screen, silence when the user is not done or not talking to it. It appends the shipped spoken-call prompt and a message ID to each clip, drives the real agent CLIs in a throwaway project, and offers T3's real `voice_speak`, `html_preview`, and `html_render` tool text from a local server that records the spoken replies and pages.
 
 Run from `evals/`. It uses each CLI's own login, not an API key:
 

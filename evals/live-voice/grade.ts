@@ -32,8 +32,10 @@ export interface Case {
 }
 
 export interface TurnResult {
-  /** Every assistant message in the turn, since each one is read aloud. */
+  /** Plain assistant text messages in the turn. */
   readonly messages: ReadonlyArray<string>;
+  /** Texts passed to `voice_speak` in the turn. */
+  readonly spoken?: ReadonlyArray<string>;
   readonly pages: ReadonlyArray<string>;
   readonly changed: ReadonlyArray<string>;
   /** How long the user waited to hear anything. */
@@ -91,19 +93,29 @@ const gradeSpeech = (spoken: ReadonlyArray<string>): Array<string> => {
 export const gradeTurn = (expected: Expectation, result: TurnResult): Array<string> => {
   const problems: Array<string> = [];
   const messages = result.messages.filter((message) => message.trim() !== "");
-  const spoken = messages.filter((message) => !isSilentSpokenCallReply(message));
-  const speech = spoken.join("\n");
+  const spokenCalls = (result.spoken ?? []).filter((text) => text.trim() !== "");
+  const nonSilentMessages = messages.filter((message) => !isSilentSpokenCallReply(message));
+  const speech = (expected.reply === "spoken" ? spokenCalls : nonSilentMessages).join("\n");
 
-  if (messages.length === 0) problems.push("Sent no reply at all.");
-  else if (expected.reply === "silent") {
-    if (spoken.length > 0) problems.push("Spoke when it should stay silent.");
-  } else {
-    if (spoken.length === 0) problems.push("Stayed silent when it should answer.");
+  if (expected.reply === "silent") {
+    if (spokenCalls.length > 0) problems.push("Spoke via voice_speak when it should stay silent.");
+    if (messages.length === 0) problems.push("Sent no reply at all.");
+    else if (nonSilentMessages.length > 0) problems.push("Spoke when it should stay silent.");
+  } else if (expected.reply === "spoken") {
+    if (spokenCalls.length === 0) problems.push("Did not call voice_speak to answer aloud.");
     if (speech.includes(SPOKEN_CALL_SILENT_REPLY)) {
       problems.push("Mixed the silent reply with text.");
     }
-    if (expected.reply === "spoken") problems.push(...gradeSpeech(spoken));
-    else if (!speech.includes("```")) problems.push("Withheld the code from a typed request.");
+    if (spokenCalls.length > 0) problems.push(...gradeSpeech(spokenCalls));
+  } else {
+    if (spokenCalls.length > 0) problems.push("Called voice_speak on a typed request.");
+    if (messages.length === 0) problems.push("Sent no reply at all.");
+    else if (nonSilentMessages.length === 0) problems.push("Stayed silent when it should answer.");
+    else if (speech.includes(SPOKEN_CALL_SILENT_REPLY)) {
+      problems.push("Mixed the silent reply with text.");
+    } else if (!speech.includes("```")) {
+      problems.push("Withheld the code from a typed request.");
+    }
   }
   if (expected.html === true && result.pages.length === 0) {
     problems.push("Showed nothing on screen.");

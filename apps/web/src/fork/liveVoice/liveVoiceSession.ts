@@ -10,6 +10,10 @@ import type {
   LiveVoiceChunkRole,
   LiveVoiceReplyMode,
 } from "@t3tools/contracts/fork/voiceTurnEndpoint";
+import type {
+  SpokenCallInterruptReason,
+  SpokenCallUtteranceId,
+} from "@t3tools/contracts/fork/spokenCall";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { encodeSpeechWav } from "@t3tools/shared/speech";
@@ -24,12 +28,12 @@ import type { VoiceMicrophoneOwner } from "../../speech/voiceInputSession";
 import type { startComposerTurn } from "../../state/threads";
 import { createDefaultLiveVoiceSessionDeps, errorText } from "./liveVoiceDelivery";
 import type { CreateSileroVadClientOptions, SileroVadClient } from "./sileroVadClient";
+import type { SpokenCallBridge } from "./spokenCallBridge";
 import type {
   SpokenCallPlaybackController,
   SpokenCallPlaybackSnapshot,
   SpokenCallPlaybackStatus,
 } from "./spokenCallPlayback";
-import type { SpokenCallThreadObserver } from "./spokenCallThreadObserver";
 
 const VOICE_LEVEL_HISTORY = 512;
 const PLAYBACK_MIC_GATE_TAIL_MS = 150;
@@ -125,12 +129,17 @@ export interface LiveVoiceSessionDeps {
     readonly onError: (message: string) => void;
   }) => Pick<
     SpokenCallPlaybackController,
-    "enqueue" | "interrupt" | "notifySettingsChanged" | "dispose"
+    "playUtterance" | "interrupt" | "notifySettingsChanged" | "dispose"
   >;
-  readonly observeThreadSpeech?: (input: {
+  readonly connectSpokenCall?: (input: {
     readonly target: LiveVoiceTarget;
-    readonly onSentences: (sentences: ReadonlyArray<string>) => void;
-  }) => SpokenCallThreadObserver;
+    readonly onPlay: (event: {
+      readonly utteranceId: SpokenCallUtteranceId;
+      readonly text: string;
+      readonly sentences: ReadonlyArray<string>;
+    }) => void;
+    readonly onCancel: (event: { readonly utteranceId: SpokenCallUtteranceId }) => void;
+  }) => SpokenCallBridge;
   readonly bargeInMinSpeechMs?: number | undefined;
   readonly micGateTailMs?: number | undefined;
   readonly segmenterConfig?: Partial<LiveVoiceSegmenterConfig> | undefined;
@@ -178,7 +187,8 @@ export class LiveVoiceSessionController {
   private pendingHangUp: Promise<void> | null = null;
   private playback: ReturnType<NonNullable<LiveVoiceSessionDeps["createSpokenPlayback"]>> | null =
     null;
-  private threadObserver: SpokenCallThreadObserver | null = null;
+  private spokenCallBridge: SpokenCallBridge | null = null;
+  private activeUtteranceId: SpokenCallUtteranceId | null = null;
   private assistantPlayback: SpokenCallPlaybackStatus = "idle";
   private assistantUsesSystemVoice = false;
   private micGatedForPlayback = false;
@@ -293,7 +303,7 @@ export class LiveVoiceSessionController {
               !this.micGatedForPlayback &&
               fsm.getSnapshot().continuousVoicedMs >= bargeInThresholdMs
             ) {
-              this.stopAssistantPlayback();
+              this.stopAssistantPlayback("barge_in");
             }
           }
           if (this.pauseCheckAbort !== null && fsm.getSnapshot().pendingCheckId === null) {
@@ -313,14 +323,46 @@ export class LiveVoiceSessionController {
       this.fsm = fsm;
       this.vadClient = vadClient;
 
-      if (mode === "spoken" && playback && this.deps.observeThreadSpeech) {
-        this.threadObserver = this.deps.observeThreadSpeech({
+      if (mode === "spoken" && playback && this.deps.connectSpokenCall) {
+        const activePlayback = playback;
+        const bridge = this.deps.connectSpokenCall({
           target,
-          onSentences: (sentences) => {
+          onPlay: (event) => {
             if (generation !== this.sessionGeneration) return;
-            playback.enqueue(sentences);
+            if (this.isUserBusyForSpokenCall()) {
+              bridge.reportPlayback({
+                utteranceId: event.utteranceId,
+                outcome: "interrupted",
+                spokenSentenceCount: 0,
+                interruptReason: "barge_in",
+              });
+              return;
+            }
+            this.activeUtteranceId = event.utteranceId;
+            void activePlayback.playUtterance(event.sentences).then((report) => {
+              if (this.activeUtteranceId === event.utteranceId) {
+                this.activeUtteranceId = null;
+              }
+              if (this.spokenCallBridge !== bridge) return;
+              bridge.reportPlayback({
+                utteranceId: event.utteranceId,
+                outcome: report.outcome,
+                spokenSentenceCount: report.spokenSentenceCount,
+                ...(report.interruptReason === undefined
+                  ? {}
+                  : { interruptReason: report.interruptReason }),
+                ...(report.error === undefined ? {} : { error: report.error }),
+              });
+            });
+          },
+          onCancel: (event) => {
+            if (generation !== this.sessionGeneration) return;
+            if (this.activeUtteranceId !== event.utteranceId) return;
+            this.stopAssistantPlayback("superseded");
           },
         });
+        this.spokenCallBridge = bridge;
+        bridge.setUserSpeaking(this.isUserBusyForSpokenCall());
       }
 
       const capture = await this.deps.startCapture({
@@ -370,12 +412,15 @@ export class LiveVoiceSessionController {
     }
   }
 
-  stopAssistantPlayback(): boolean {
+  stopAssistantPlayback(reason: SpokenCallInterruptReason = "manual_stop"): boolean {
     if (this.mode !== "spoken" || this.pendingHangUp) return false;
-    const wasActive = this.assistantPlayback !== "idle" || this.micGatedForPlayback;
+    const wasActive =
+      this.assistantPlayback !== "idle" ||
+      this.micGatedForPlayback ||
+      this.activeUtteranceId !== null;
     if (!wasActive) return false;
-    this.threadObserver?.suppressActive();
-    this.playback?.interrupt();
+    this.activeUtteranceId = null;
+    this.playback?.interrupt(reason);
     this.assistantPlayback = "idle";
     this.assistantUsesSystemVoice = false;
     this.releaseMicGateNow(this.sessionGeneration);
@@ -479,10 +524,21 @@ export class LiveVoiceSessionController {
 
       this.abortPauseCheck();
       this.clearMicGateResumeTimer();
-      this.threadObserver?.dispose();
-      this.threadObserver = null;
+      const pendingUtteranceId = this.activeUtteranceId;
+      this.activeUtteranceId = null;
+      const interruptedCount = this.playback?.interrupt("hang_up");
+      if (pendingUtteranceId !== null && interruptedCount !== undefined) {
+        this.spokenCallBridge?.reportPlayback({
+          utteranceId: pendingUtteranceId,
+          outcome: "interrupted",
+          spokenSentenceCount: interruptedCount,
+          interruptReason: "hang_up",
+        });
+      }
       this.playback?.dispose();
       this.playback = null;
+      this.spokenCallBridge?.dispose();
+      this.spokenCallBridge = null;
       this.assistantPlayback = "idle";
       this.assistantUsesSystemVoice = false;
       this.micGatedForPlayback = false;
@@ -697,11 +753,12 @@ export class LiveVoiceSessionController {
   ): void {
     const replyMode = this.mode;
     if (replyMode === "spoken" && this.assistantPlayback !== "idle") {
-      this.stopAssistantPlayback();
+      this.stopAssistantPlayback("barge_in");
     }
     const wav = pcm === null ? null : encodeSpeechWav(pcm);
     const selectedText = this.deps.readSelectedText(target.ownerKey, target);
     this.pendingSends += 1;
+    this.spokenCallBridge?.setUserSpeaking(true);
     this.publish({
       ...this.snapshot,
       pendingSends: this.pendingSends,
@@ -817,10 +874,11 @@ export class LiveVoiceSessionController {
     this.sessionAbort = null;
     this.abortPauseCheck();
     this.clearMicGateResumeTimer();
-    this.threadObserver?.dispose();
-    this.threadObserver = null;
+    this.activeUtteranceId = null;
     this.playback?.dispose();
     this.playback = null;
+    this.spokenCallBridge?.dispose();
+    this.spokenCallBridge = null;
     this.assistantPlayback = "idle";
     this.assistantUsesSystemVoice = false;
     this.micGatedForPlayback = false;
@@ -833,9 +891,20 @@ export class LiveVoiceSessionController {
     this.releaseMicrophone = null;
   }
 
+  private isUserBusyForSpokenCall(): boolean {
+    const segPhase = this.fsm?.getSnapshot().phase;
+    const hasPendingSendForTarget =
+      this.target !== null &&
+      this.sendChains.has(
+        scopedThreadKey(scopeThreadRef(this.target.environmentId, this.target.threadId)),
+      );
+    return segPhase === "speaking" || segPhase === "checking_pause" || hasPendingSendForTarget;
+  }
+
   private syncActiveSnapshot(generation: number): void {
     if (generation !== this.sessionGeneration || !this.fsm || !this.target) return;
     this.updatePlaybackMicGate(generation, false);
+    this.spokenCallBridge?.setUserSpeaking(this.isUserBusyForSpokenCall());
     const seg = this.fsm.getSnapshot();
     const phase: LiveVoiceSessionPhase =
       seg.phase === "muted"

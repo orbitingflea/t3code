@@ -2,7 +2,15 @@ import {
   isProviderSendTurnSupportedImageMimeType,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
 } from "@t3tools/contracts/chatAttachment";
+import {
+  VOICE_SPEAK_MAX_TEXT_LENGTH,
+  VOICE_SPEAK_TOOL_NAME,
+  type SpokenCallInterruptReason,
+  type SpokenCallMessageResult,
+} from "@t3tools/contracts/fork/spokenCall";
 import * as Predicate from "effect/Predicate";
+
+import { splitSpokenCallSentences } from "./fork/spokenCallSentences.ts";
 
 import {
   HTML_RENDER_TOOL_NAME,
@@ -67,7 +75,56 @@ interface CompactToolOutput {
   guides?: Array<{ outcome: "started" | "running" | "failed" }>;
   checks?: Array<{ rerun: boolean }>;
   sentMessage?: string;
+  spokenMessage?: SpokenCallMessageResult;
   homeWidgetId?: string;
+}
+
+const SPOKEN_INTERRUPT_REASONS: ReadonlySet<string> = new Set([
+  "barge_in",
+  "manual_stop",
+  "hang_up",
+  "superseded",
+]);
+
+function readSpokenMessageResult(value: unknown): SpokenCallMessageResult | undefined {
+  if (!Predicate.isObject(value)) return undefined;
+  const status = value.status;
+  if (status !== "speaking" && status !== "completed" && status !== "interrupted") {
+    return undefined;
+  }
+  const text = value.text;
+  if (typeof text !== "string" || text.trim() === "" || text.length > VOICE_SPEAK_MAX_TEXT_LENGTH) {
+    return undefined;
+  }
+  const heardCount = value.heardCount;
+  const totalSentences = value.totalSentences;
+  const cutoffCharIndex = value.cutoffCharIndex;
+  if (
+    typeof heardCount !== "number" ||
+    !Number.isSafeInteger(heardCount) ||
+    heardCount < 0 ||
+    typeof totalSentences !== "number" ||
+    !Number.isSafeInteger(totalSentences) ||
+    totalSentences < 0 ||
+    typeof cutoffCharIndex !== "number" ||
+    !Number.isSafeInteger(cutoffCharIndex) ||
+    cutoffCharIndex < 0 ||
+    cutoffCharIndex > text.length
+  ) {
+    return undefined;
+  }
+  const interruptReason =
+    typeof value.interruptReason === "string" && SPOKEN_INTERRUPT_REASONS.has(value.interruptReason)
+      ? (value.interruptReason as SpokenCallInterruptReason)
+      : undefined;
+  return {
+    status,
+    text,
+    heardCount,
+    totalSentences,
+    cutoffCharIndex,
+    ...(interruptReason === undefined ? {} : { interruptReason }),
+  };
 }
 
 function readResult(value: unknown, budget: ResultReadBudget, depth = 0): ResultEnvelope {
@@ -214,6 +271,10 @@ export function compactDynamicToolOutput(
     ) {
       output.sentMessage = data.sentMessage;
     }
+    const spokenMessage = readSpokenMessageResult(data.spokenMessage);
+    if (spokenMessage !== undefined) {
+      output.spokenMessage = spokenMessage;
+    }
     // The wire carries this compact form, which clients compact again.
     const homeWidgetId = boundedId(
       Predicate.isObject(data.widget) ? data.widget.id : data.homeWidgetId,
@@ -318,6 +379,42 @@ export function sentMessageFromToolItem(item: {
   }
   const output = compactDynamicToolOutput(item.output);
   return output?.isError ? undefined : output?.sentMessage;
+}
+
+/** Spoken text and heard progress from a `voice_speak` tool call (running or completed). */
+export function spokenMessageFromToolItem(item: {
+  readonly toolName: string | null | undefined;
+  readonly status?: string | undefined;
+  readonly input?: unknown;
+  readonly output?: unknown;
+}): SpokenCallMessageResult | undefined {
+  if (
+    item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME &&
+    resolveT3McpToolId(item.toolName) !== VOICE_SPEAK_TOOL_NAME
+  ) {
+    return undefined;
+  }
+  if (item.status === "running") {
+    const rawText = Predicate.isObject(item.input) ? item.input.text : undefined;
+    if (
+      typeof rawText !== "string" ||
+      rawText.trim() === "" ||
+      rawText.length > VOICE_SPEAK_MAX_TEXT_LENGTH
+    ) {
+      return undefined;
+    }
+    const totalSentences = splitSpokenCallSentences(rawText).length;
+    return {
+      status: "speaking",
+      text: rawText,
+      heardCount: 0,
+      totalSentences,
+      cutoffCharIndex: 0,
+    };
+  }
+  if (item.status === "failed") return undefined;
+  const output = compactDynamicToolOutput(item.output);
+  return output?.isError ? undefined : output?.spokenMessage;
 }
 
 /** The thread-owned file `preview_recording_stop` stored for the agent. */
