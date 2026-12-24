@@ -334,6 +334,7 @@ export function createEnvironmentReadAloud(options: {
       const { provider } = settings;
       if (provider === "off") throw new Error("Enable read aloud in Settings → Voice.");
       if (provider === "system") throw new Error("System voices are read on this device.");
+      signal.throwIfAborted();
       const prepared = connected(settings.environmentId);
       const cacheKey = JSON.stringify([settings.environmentId, provider]);
       const currentTime = now();
@@ -350,6 +351,7 @@ export function createEnvironmentReadAloud(options: {
             throw error;
           },
         );
+        void pending.catch(() => {});
         catalogs.set(cacheKey, { expiresAt: currentTime + CATALOG_CACHE_TTL_MS, promise: pending });
       }
       const catalog = await awaitWithSignal(pending, signal);

@@ -33,8 +33,8 @@ export interface SpokenCallSentence {
 }
 
 const SENTENCE_BREAK_RE = /(?:(?<!\.)\.(?!\.)|[!?؟۔।॥])["'”’)\]]*(?=\s+)|[。！？]["'”’）」』]*/gu;
-const CLAUSE_BREAK_RE = /(?:(?<!\d),(?!\d)|[;:])["'”’)\]]*(?=\s+)|[，；：]["'”’）」』]*/gu;
-const FIRST_CLAUSE_MIN_CHARS = 16;
+const CLAUSE_BREAK_RE = /[,;:]["'”’)\]]*(?=\s+)|[，；：]["'”’）」』]*/gu;
+const FIRST_CLAUSE_MIN_CHARS = 12;
 const TRAILING_COMPLETE_RE =
   /(?:\n\s*\n\s*|[。！？]["'”’）」』]*\s*|(?:(?<!\.)\.(?!\.)|[!?؟۔।॥])["'”’)\]]*\s+)$/u;
 
@@ -61,8 +61,8 @@ function trimTrailingStreamingTable(markdown: string): string {
 function splitLeadingClause(sentence: string): string[] {
   for (const match of sentence.matchAll(CLAUSE_BREAK_RE)) {
     const end = match.index + match[0].length;
-    if (end < FIRST_CLAUSE_MIN_CHARS) continue;
     const head = sentence.slice(0, end).trim();
+    if ((head.match(/[\p{L}\p{N}]/gu)?.length ?? 0) < FIRST_CLAUSE_MIN_CHARS) continue;
     const tail = sentence.slice(end).trim();
     if (head && /[\p{L}\p{N}]/u.test(tail)) {
       return [head, tail];

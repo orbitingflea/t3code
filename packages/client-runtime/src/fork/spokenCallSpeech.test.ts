@@ -212,6 +212,26 @@ describe("spokenCallSpeech", () => {
       { itemId: "msg-long", text: "最主要卡在服务端整句等待。" },
       { itemId: "msg-long", text: "后面改成流式就快多了。" },
     ]);
+
+    expect(
+      extractor.pushItems([
+        {
+          id: "msg-bold",
+          text: "**Please confirm, then proceed",
+          completed: false,
+        },
+      ]),
+    ).toEqual([{ itemId: "msg-bold", text: "**Please confirm," }]);
+
+    expect(
+      extractor.pushItems([
+        {
+          id: "msg-bold",
+          text: "**Please confirm, then proceed**",
+          completed: true,
+        },
+      ]),
+    ).toEqual([{ itemId: "msg-bold", text: "then proceed." }]);
   });
 
   it("defaults to on-device system voice when Read Aloud is Off and preserves explicit cloud providers", () => {
