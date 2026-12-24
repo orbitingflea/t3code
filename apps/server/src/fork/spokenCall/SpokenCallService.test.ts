@@ -39,7 +39,8 @@ describe("SpokenCallService", () => {
       );
 
       expect(Exit.isFailure(exit)).toBe(true);
-      expect(String(exit)).toContain("msg-2");
+      expect(String(exit)).toContain("newer user message");
+      expect(String(exit)).not.toContain("msg-2");
       expect(yield* Queue.size(events)).toBe(0);
 
       yield* Fiber.interrupt(subFiber);

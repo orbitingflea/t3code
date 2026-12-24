@@ -78,8 +78,8 @@ export function connectSpokenCallBridge(input: {
         input: { threadId: input.threadId, clientId, userSpeaking },
       },
       { reportFailure: false },
-    ).catch(() => {
-      if (lastReportedUserSpeaking === userSpeaking) {
+    ).then((result) => {
+      if (result._tag === "Failure" && lastReportedUserSpeaking === userSpeaking) {
         lastReportedUserSpeaking = null;
       }
     });

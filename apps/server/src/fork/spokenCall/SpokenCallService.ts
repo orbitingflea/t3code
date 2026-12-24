@@ -318,11 +318,11 @@ const makeSpokenCallService = Effect.fn("SpokenCallService.make")(function* (
     }
 
     const latestUserMessageId = yield* resolveLatestUserMessageId(input.threadId);
-    if (latestUserMessageId !== undefined && latestUserMessageId !== input.afterMessageId) {
+    if (latestUserMessageId === undefined || latestUserMessageId !== input.afterMessageId) {
       return yield* new SpokenCallError({
         code: "unread_user_message",
-        latestUserMessageId,
-        message: `Speech blocked: a newer user message (${latestUserMessageId}) arrived after ${input.afterMessageId}. Nothing was spoken aloud. Read the incoming user message before calling voice_speak again.`,
+        message:
+          "Speech blocked: a newer user message arrived or afterMessageId does not match the latest user message. Nothing was spoken aloud. Read the incoming user message before calling voice_speak again.",
       });
     }
 
