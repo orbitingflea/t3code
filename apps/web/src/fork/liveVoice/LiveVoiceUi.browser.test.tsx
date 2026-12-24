@@ -1,3 +1,7 @@
+import {
+  LiveVoiceSessionController,
+  type LiveVoiceSessionDeps,
+} from "@t3tools/client-runtime/fork/live-voice-session";
 import "~/index.css";
 
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -23,11 +27,8 @@ import { DockedLiveVoiceBar, GlobalLiveVoiceBar } from "./LiveVoiceCallBar";
 import { ComposerVoiceModeButton } from "./ComposerVoiceModeButton";
 import { COMPOSER_VOICE_MODE_STORAGE_KEY } from "./composerVoiceMode";
 import { LiveVoiceToggleButton } from "./LiveVoiceToggleButton";
-import {
-  LiveVoiceSessionController,
-  type LiveVoiceSendOptions,
-  type LiveVoiceSessionDeps,
-} from "./liveVoiceSession";
+import { createDefaultLiveVoiceSessionDeps } from "./liveVoiceDelivery";
+import type { LiveVoiceSendOptions, LiveVoiceTarget } from "./liveVoiceSession";
 import type { SileroVadFrame } from "./sileroVadClient";
 
 const FRAME_SAMPLES = 512;
@@ -36,12 +37,13 @@ function frame(probability: number): SileroVadFrame {
   return { pcm: new Float32Array(FRAME_SAMPLES).fill(0.2), speechProbability: probability };
 }
 
-function createControllerHarness(overrides?: Partial<LiveVoiceSessionDeps>) {
+function createControllerHarness(overrides?: Partial<LiveVoiceSessionDeps<LiveVoiceTarget>>) {
   let emitFrames: ((frames: ReadonlyArray<SileroVadFrame>) => void) | null = null;
   const sent: Array<{ threadId: ThreadId; wavBytes: number }> = [];
   const drafted: Array<{ threadId: ThreadId; wavBytes: number }> = [];
 
-  const controller = new LiveVoiceSessionController({
+  const controller = new LiveVoiceSessionController<LiveVoiceTarget>({
+    ...createDefaultLiveVoiceSessionDeps(),
     prepareEndpoint: async () => {},
     fetchVadModel: async () => Uint8Array.from([1, 2, 3]),
     detectTurnEndpoint: async () => ({ complete: true }),

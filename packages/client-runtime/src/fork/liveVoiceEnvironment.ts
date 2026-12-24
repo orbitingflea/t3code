@@ -1,0 +1,90 @@
+import type { EnvironmentId, MessageId } from "@t3tools/contracts/baseSchemas";
+import type {
+  LiveVoiceChunkRole,
+  LiveVoiceReplyMode,
+} from "@t3tools/contracts/fork/voiceTurnEndpoint";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
+import {
+  createLiveVoiceContextRecord,
+  LIVE_VOICE_FINALIZE_ONLY_TEXT,
+} from "@t3tools/shared/fork/liveVoicePrompt";
+
+import type { PreparedConnection } from "../connection/index.ts";
+import type { RunEnvironmentSpeech } from "../readAloud.ts";
+import type { LiveVoiceSessionDeps } from "./liveVoiceSession.ts";
+import {
+  detectEnvironmentVoiceTurnEndpoint,
+  fetchEnvironmentVoiceVadModel,
+  prepareEnvironmentVoiceTurnEndpoint,
+} from "./voiceTurnEndpoint.ts";
+
+/** The parts of a live session its environment serves: the speech model and the pause check. */
+export function createLiveVoiceEnvironmentDeps(options: {
+  readonly connection: (environmentId: EnvironmentId) => PreparedConnection | null;
+  readonly run: RunEnvironmentSpeech;
+}): Pick<LiveVoiceSessionDeps, "prepareEndpoint" | "fetchVadModel" | "detectTurnEndpoint"> {
+  const vadModels = new Map<EnvironmentId, Uint8Array>();
+  const connected = (environmentId: EnvironmentId) => {
+    const prepared = options.connection(environmentId);
+    if (!prepared) throw new Error("Environment connection is not ready.");
+    return prepared;
+  };
+  return {
+    prepareEndpoint: async (environmentId, signal) => {
+      const result = await options.run(
+        prepareEnvironmentVoiceTurnEndpoint(connected(environmentId)),
+        signal,
+      );
+      return { earlyChunkSupported: result.earlyChunkSupported === true };
+    },
+    fetchVadModel: async (environmentId, signal) => {
+      const cached = vadModels.get(environmentId);
+      if (cached) return cached;
+      const bytes = await options.run(
+        fetchEnvironmentVoiceVadModel(connected(environmentId)),
+        signal,
+      );
+      vadModels.set(environmentId, bytes);
+      return bytes;
+    },
+    detectTurnEndpoint: async (environmentId, wav, signal) => {
+      const result = await options.run(
+        detectEnvironmentVoiceTurnEndpoint(
+          connected(environmentId),
+          wav,
+          "audio/wav",
+          () => !signal.aborted,
+        ),
+        signal,
+      );
+      return { complete: result.complete };
+    },
+  };
+}
+
+/** The text and context of one spoken turn; a turn without audio only closes a split utterance. */
+export function liveVoiceTurnContent(input: {
+  readonly hasAudio: boolean;
+  readonly replyMode?: LiveVoiceReplyMode | undefined;
+  readonly selectedText?: string | undefined;
+  readonly chunkRole?: LiveVoiceChunkRole | undefined;
+  readonly utteranceId?: string | undefined;
+  readonly precedingMessageIds?: ReadonlyArray<MessageId> | undefined;
+}) {
+  const { hasAudio, replyMode, selectedText, chunkRole, utteranceId, precedingMessageIds } = input;
+  return {
+    text: hasAudio ? ATTACHMENT_ONLY_BOOTSTRAP_PROMPT : LIVE_VOICE_FINALIZE_ONLY_TEXT,
+    context: {
+      version: 1 as const,
+      records: [
+        createLiveVoiceContextRecord({
+          ...(replyMode === undefined ? {} : { replyMode }),
+          ...(selectedText === undefined ? {} : { selectedText }),
+          ...(chunkRole === undefined ? {} : { chunkRole }),
+          ...(utteranceId === undefined ? {} : { utteranceId }),
+          ...(precedingMessageIds === undefined ? {} : { precedingMessageIds }),
+        }),
+      ],
+    },
+  };
+}

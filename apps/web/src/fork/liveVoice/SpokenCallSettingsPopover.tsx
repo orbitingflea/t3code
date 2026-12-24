@@ -28,7 +28,7 @@ import { Switch } from "../../components/ui/switch";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
 import { usePreparedConnection } from "../../state/session";
-import type { LiveVoiceSessionController } from "./liveVoiceSession";
+import type { WebLiveVoiceSession } from "./liveVoiceSession";
 
 type ActiveSpeechProvider = Exclude<ReadAloudSettings["provider"], "off">;
 
@@ -53,7 +53,7 @@ const isCloudProvider = Schema.is(CloudSpeechSynthesisProvider);
 
 export function SpokenCallSettingsPopover(props: {
   readonly environmentId: EnvironmentId;
-  readonly controller: LiveVoiceSessionController;
+  readonly controller: WebLiveVoiceSession;
   readonly triggerSize: "icon-xs" | "icon-sm-pill";
   readonly side: "top" | "bottom";
 }) {
