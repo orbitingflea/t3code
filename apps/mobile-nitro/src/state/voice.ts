@@ -6,6 +6,7 @@ import {
   getCloudSpeechModels,
   getEnvironmentSpeechModels,
   getEnvironmentSpeechStatus,
+  getSpeechSynthesisModels,
   installEnvironmentSpeechModel,
   prewarmEnvironmentSpeech,
   removeEnvironmentSpeechModel,
@@ -20,6 +21,7 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SpeechSynthesisProvider } from "@t3tools/contracts/readAloud";
 import type { VoiceTranscriptionDestination } from "@t3tools/contracts/settings";
 import type { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
 import {
@@ -393,6 +395,20 @@ export const voiceModelsAtom = Atom.family((environmentId: EnvironmentId) =>
       return prepared === null ? Effect.succeed(null) : getEnvironmentSpeechModels(prepared);
     })
     .pipe(Atom.withLabel(`nitro:voice-models:${environmentId}`)),
+);
+
+/** The voices `provider` offers for replies, asked of the first connected environment. */
+export const replyVoicesAtom = Atom.family((provider: SpeechSynthesisProvider | null) =>
+  connectionAtomRuntime
+    .atom((get) => {
+      if (provider === null) return Effect.succeed(null);
+      for (const environmentId of get(environmentPresentations.presentationsAtom).keys()) {
+        const prepared = get(liveVoiceConnectionAtom(environmentId));
+        if (prepared !== null) return getSpeechSynthesisModels(prepared, provider);
+      }
+      return Effect.succeed(null);
+    })
+    .pipe(Atom.withLabel(`nitro:reply-voices:${provider ?? "none"}`)),
 );
 
 // Fetched only to recommend a model; download progress polls the lighter list above.

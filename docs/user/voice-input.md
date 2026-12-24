@@ -23,7 +23,7 @@ Dictation applies when **Raw audio** is off, in other editors, and when neither 
 Talk with the thread's agent without touching the composer. Speak normally: each time you finish a thought, T3 Code sends it for you, even while the agent is working. **Live voice** answers with text in the thread; a **Voice call** also answers aloud. Calls need a model that supports audio or a server transcription provider.
 
 - **Web and desktop**: Open the voice mode menu next to the composer microphone (click the arrow beside it or right-click it), choose a mode, and press the button to start. T3 Code remembers your last choice.
-- **Mobile (Nitro app)**: Hold the composer's microphone button to choose a mode, then tap it to start. T3 Code remembers your last choice. Live voice and voice calls start only in a thread that already has a message.
+- **Mobile (Nitro app)**: Hold the composer's microphone button to choose a mode, then tap it to start. T3 Code remembers your last choice. Live voice and voice calls start only in a thread that already has a message. Pick the voice and speed of spoken replies in **Settings → Voice → Voice call**.
 - **Screen**: In the Nitro app the screen stays on while you record or talk. Turn it off during a voice call and the call goes on; live voice mutes until you return.
 
 A few things to know:
