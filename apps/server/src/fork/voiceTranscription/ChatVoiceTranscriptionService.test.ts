@@ -1,3 +1,4 @@
+import * as NodeUtil from "node:util";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
@@ -11,6 +12,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import { VOICE_TRANSCRIPTION_FAILED_ERROR_CODE } from "@t3tools/contracts/fork/voiceTranscription";
 import type { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import type {
@@ -41,11 +43,14 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
@@ -62,7 +67,12 @@ import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.t
 import { buildAntigravityModelsFromSession } from "../../provider/AntigravityProvider.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import { antigravityModelSupportsAudioInput } from "@t3tools/shared/fork/voiceTranscription";
-import { transcribeVoiceAttachment } from "./voiceTranscriptionRunner.ts";
+import {
+  NonRetryableVoiceTranscriptionError,
+  transcribeVoiceAttachment,
+  VOICE_TRANSCRIPTION_MAX_RETRIES,
+  VOICE_TRANSCRIPTION_RETRY_DELAY,
+} from "./voiceTranscriptionRunner.ts";
 import * as ChatVoiceTranscriptionService from "./ChatVoiceTranscriptionService.ts";
 import { prepareVoiceMessageForDelivery } from "./VoiceTurnDelivery.ts";
 
@@ -217,6 +227,16 @@ const writeVoiceAttachmentFile = Effect.fn("voiceTranscriptionTest.writeAttachme
   assert.isNotNull(filePath);
   yield* fs.makeDirectory(path.dirname(filePath!), { recursive: true });
   yield* fs.writeFile(filePath!, wavBytes);
+});
+
+const advanceFailedTranscriptionAttempts = Effect.fn(
+  "voiceTranscriptionTest.advanceFailedAttempts",
+)(function* (attempts: Queue.Queue<number>) {
+  yield* Queue.take(attempts);
+  for (let retry = 0; retry < VOICE_TRANSCRIPTION_MAX_RETRIES; retry += 1) {
+    yield* TestClock.adjust(VOICE_TRANSCRIPTION_RETRY_DELAY);
+    yield* Queue.take(attempts);
+  }
 });
 
 const waitForVoiceMessage = Effect.fn("voiceTranscriptionTest.waitForVoiceMessage")(function* (
@@ -391,20 +411,25 @@ it.effect(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-retry-" });
+      const attempts = yield* Queue.unbounded<number>();
       let attempt = 0;
 
       const layer = makeTestLayer("voice-retry", baseDir, () => {
         attempt += 1;
-        if (attempt === 1) {
-          return Effect.fail(
-            new ProviderDriverError({
-              driver: ProviderDriverKind.make("antigravity"),
-              instanceId: antigravityInstanceId,
-              detail: "Temporary provider failure",
-            }),
-          );
-        }
-        return Effect.succeed("Recovered transcript");
+        const current = attempt;
+        return Queue.offer(attempts, current).pipe(
+          Effect.andThen(
+            current <= VOICE_TRANSCRIPTION_MAX_RETRIES + 1
+              ? Effect.fail(
+                  new ProviderDriverError({
+                    driver: ProviderDriverKind.make("antigravity"),
+                    instanceId: antigravityInstanceId,
+                    detail: "Temporary provider failure",
+                  }),
+                )
+              : Effect.succeed("Recovered transcript"),
+          ),
+        );
       });
 
       yield* Effect.gen(function* () {
@@ -436,6 +461,7 @@ it.effect(
           creationSource: "web",
         });
 
+        yield* advanceFailedTranscriptionAttempts(attempts);
         const failedMsg = yield* waitForVoiceMessage(
           threadId,
           msg1Id,
@@ -912,20 +938,25 @@ it.effect(
       const threadId = ThreadId.make("thread-voice-resume");
       const projectId = ProjectId.make("project-voice-resume");
       const att = makeVoiceAttachment("thread-voice-resume-att", "Voice.wav");
+      const attempts = yield* Queue.unbounded<number>();
       let attempt = 0;
 
       const layer = makeTestLayer("voice-resume", baseDir, () => {
         attempt += 1;
-        if (attempt === 1) {
-          return Effect.fail(
-            new ProviderDriverError({
-              driver: ProviderDriverKind.make("antigravity"),
-              instanceId: antigravityInstanceId,
-              detail: "temporary failure",
-            }),
-          );
-        }
-        return Effect.succeed("Resumed after retry");
+        const current = attempt;
+        return Queue.offer(attempts, current).pipe(
+          Effect.andThen(
+            current <= VOICE_TRANSCRIPTION_MAX_RETRIES + 1
+              ? Effect.fail(
+                  new ProviderDriverError({
+                    driver: ProviderDriverKind.make("antigravity"),
+                    instanceId: antigravityInstanceId,
+                    detail: "temporary failure",
+                  }),
+                )
+              : Effect.succeed("Resumed after retry"),
+          ),
+        );
       });
 
       yield* Effect.gen(function* () {
@@ -950,6 +981,7 @@ it.effect(
           creationSource: "web",
         });
 
+        yield* advanceFailedTranscriptionAttempts(attempts);
         yield* waitForVoiceMessage(
           threadId,
           messageId,
@@ -994,20 +1026,25 @@ it.effect("re-queues failed voice transcripts when manually resuming a voice-fai
     const threadId = ThreadId.make("thread-voice-manual-resume");
     const projectId = ProjectId.make("project-voice-manual-resume");
     const att = makeVoiceAttachment("thread-voice-manual-resume-att", "Voice.wav");
+    const attempts = yield* Queue.unbounded<number>();
     let attempt = 0;
 
     const layer = makeTestLayer("voice-manual-resume", baseDir, () => {
       attempt += 1;
-      if (attempt === 1) {
-        return Effect.fail(
-          new ProviderDriverError({
-            driver: ProviderDriverKind.make("antigravity"),
-            instanceId: antigravityInstanceId,
-            detail: "temporary failure",
-          }),
-        );
-      }
-      return Effect.succeed("Transcribed via manual resume");
+      const current = attempt;
+      return Queue.offer(attempts, current).pipe(
+        Effect.andThen(
+          current <= VOICE_TRANSCRIPTION_MAX_RETRIES + 1
+            ? Effect.fail(
+                new ProviderDriverError({
+                  driver: ProviderDriverKind.make("antigravity"),
+                  instanceId: antigravityInstanceId,
+                  detail: "temporary failure",
+                }),
+              )
+            : Effect.succeed("Transcribed via manual resume"),
+        ),
+      );
     });
 
     yield* Effect.gen(function* () {
@@ -1031,6 +1068,7 @@ it.effect("re-queues failed voice transcripts when manually resuming a voice-fai
         creationSource: "web",
       });
 
+      yield* advanceFailedTranscriptionAttempts(attempts);
       yield* waitForVoiceMessage(
         threadId,
         messageId,
@@ -1078,19 +1116,26 @@ it.effect(
       const att = makeVoiceAttachment("thread-voice-split-att", "Voice.wav");
       const earlierId = MessageId.make("msg-voice-split-earlier");
       const finalId = MessageId.make("msg-voice-split-final");
+      const attempts = yield* Queue.unbounded<number>();
       let attempt = 0;
+      const failedAttemptsPerRound = VOICE_TRANSCRIPTION_MAX_RETRIES + 1;
 
       const layer = makeTestLayer("voice-split", baseDir, () => {
         attempt += 1;
-        return attempt <= 2
-          ? Effect.fail(
-              new ProviderDriverError({
-                driver: ProviderDriverKind.make("antigravity"),
-                instanceId: antigravityInstanceId,
-                detail: "temporary failure",
-              }),
-            )
-          : Effect.succeed("The first half");
+        const current = attempt;
+        return Queue.offer(attempts, current).pipe(
+          Effect.andThen(
+            current <= failedAttemptsPerRound * 2
+              ? Effect.fail(
+                  new ProviderDriverError({
+                    driver: ProviderDriverKind.make("antigravity"),
+                    instanceId: antigravityInstanceId,
+                    detail: "temporary failure",
+                  }),
+                )
+              : Effect.succeed("The first half"),
+          ),
+        );
       });
 
       yield* Effect.gen(function* () {
@@ -1150,6 +1195,7 @@ it.effect(
             ],
           },
         });
+        yield* advanceFailedTranscriptionAttempts(attempts);
         yield* waitForVoiceMessage(
           threadId,
           earlierId,
@@ -1183,8 +1229,9 @@ it.effect(
           attachments: [],
           manualContinuationOfRunId: blockedRun.id,
         });
+        yield* advanceFailedTranscriptionAttempts(attempts);
         assert.strictEqual((yield* prepareFinal)._tag, "failed");
-        assert.strictEqual(attempt, 2);
+        assert.strictEqual(attempt, failedAttemptsPerRound * 2);
         const continuedRun = yield* failLatestRun("voice-split-continue");
 
         const resumed = yield* orchestrator.streamDomainEvents.pipe(
@@ -1330,4 +1377,180 @@ it.effect("uses configured voiceTranscriptionModelSelection when transcribing at
     assert.strictEqual(unavailableOutcome.status, "failed");
     assert.deepStrictEqual(calls, []);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "retries transient transcription failures in place up to 2 times 5 seconds apart and logs the underlying cause",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-auto-retry-" });
+      const att = makeVoiceAttachment("thread-voice-auto-retry-att", "Voice.wav");
+      const serverConfig = ServerConfig.ServerConfig.of({
+        attachmentsDir: `${baseDir}/attachments`,
+      } as never);
+      yield* fs.makeDirectory(`${baseDir}/attachments`, { recursive: true });
+      yield* fs.writeFile(`${baseDir}/attachments/${att.id}.wav`, wavBytes);
+
+      const logs: Array<string> = [];
+      const captureLogger = Logger.layer(
+        [Logger.make(({ message }) => logs.push(NodeUtil.inspect(message, { depth: null })))],
+        { mergeWithExisting: false },
+      );
+
+      const recoverAttempts = yield* Queue.unbounded<number>();
+      let recoverCount = 0;
+      const recoverFiber = yield* transcribeVoiceAttachment({
+        attachment: att,
+        context: [],
+        logContext: { attachmentId: att.id },
+        instances: {
+          listInstances: Effect.succeed([
+            {
+              instanceId: antigravityInstanceId,
+              driverKind: ProviderDriverKind.make("antigravity"),
+              enabled: true,
+              transcribeVoice: () => {
+                recoverCount += 1;
+                const current = recoverCount;
+                return Queue.offer(recoverAttempts, current).pipe(
+                  Effect.andThen(
+                    current <= VOICE_TRANSCRIPTION_MAX_RETRIES
+                      ? Effect.fail(
+                          new ProviderDriverError({
+                            driver: ProviderDriverKind.make("antigravity"),
+                            instanceId: antigravityInstanceId,
+                            detail:
+                              "Could not select Antigravity model 'gemini-helium' for voice transcription.",
+                            cause: new Error(`acp-model-select-glitch-${current}`),
+                          }),
+                        )
+                      : Effect.succeed("Recovered on third attempt"),
+                  ),
+                );
+              },
+            },
+          ]),
+        },
+        config: serverConfig,
+        fileSystem: fs,
+        hostEnv: {},
+      }).pipe(Effect.provide(captureLogger), Effect.forkChild);
+
+      assert.strictEqual(yield* Queue.take(recoverAttempts), 1);
+      yield* TestClock.adjust("4 seconds");
+      assert.strictEqual(recoverCount, 1);
+      yield* TestClock.adjust("1 second");
+      assert.strictEqual(yield* Queue.take(recoverAttempts), 2);
+      yield* TestClock.adjust(VOICE_TRANSCRIPTION_RETRY_DELAY);
+      assert.strictEqual(yield* Queue.take(recoverAttempts), 3);
+
+      const recovered = yield* Fiber.join(recoverFiber);
+      assert.deepStrictEqual(recovered, {
+        status: "completed",
+        transcript: "Recovered on third attempt",
+      });
+      assert.isTrue(logs.some((entry) => entry.includes("acp-model-select-glitch-1")));
+      assert.isTrue(logs.some((entry) => entry.includes("acp-model-select-glitch-2")));
+
+      logs.length = 0;
+      const exhaustAttempts = yield* Queue.unbounded<number>();
+      let exhaustCount = 0;
+      const exhaustFiber = yield* transcribeVoiceAttachment({
+        attachment: att,
+        context: [],
+        logContext: { attachmentId: att.id },
+        instances: {
+          listInstances: Effect.succeed([
+            {
+              instanceId: antigravityInstanceId,
+              driverKind: ProviderDriverKind.make("antigravity"),
+              enabled: true,
+              transcribeVoice: () => {
+                exhaustCount += 1;
+                const current = exhaustCount;
+                return Queue.offer(exhaustAttempts, current).pipe(
+                  Effect.andThen(
+                    Effect.fail(
+                      new ProviderDriverError({
+                        driver: ProviderDriverKind.make("antigravity"),
+                        instanceId: antigravityInstanceId,
+                        detail: "Temporary provider failure",
+                        cause: new Error(`underlying-rpc-error-${current}`),
+                      }),
+                    ),
+                  ),
+                );
+              },
+            },
+          ]),
+        },
+        config: serverConfig,
+        fileSystem: fs,
+        hostEnv: {},
+      }).pipe(Effect.provide(captureLogger), Effect.forkChild);
+
+      yield* advanceFailedTranscriptionAttempts(exhaustAttempts);
+      const exhausted = yield* Fiber.join(exhaustFiber);
+      assert.strictEqual(exhaustCount, VOICE_TRANSCRIPTION_MAX_RETRIES + 1);
+      assert.deepStrictEqual(exhausted, {
+        status: "failed",
+        error: "Temporary provider failure",
+      });
+      assert.isTrue(
+        logs.some(
+          (entry) =>
+            entry.includes("Voice transcription failed") &&
+            entry.includes("underlying-rpc-error-3"),
+        ),
+      );
+
+      for (const nonRetryableCause of [
+        new ProviderSetupError({
+          instanceId: antigravityInstanceId,
+          operation: "start",
+          detail: "Sign in required.",
+        }),
+        new NonRetryableVoiceTranscriptionError({ reason: "output-limit" }),
+      ]) {
+        logs.length = 0;
+        let nonRetryableCalls = 0;
+        const immediate = yield* transcribeVoiceAttachment({
+          attachment: att,
+          context: [],
+          logContext: { attachmentId: att.id },
+          instances: {
+            listInstances: Effect.succeed([
+              {
+                instanceId: antigravityInstanceId,
+                driverKind: ProviderDriverKind.make("antigravity"),
+                enabled: true,
+                transcribeVoice: () => {
+                  nonRetryableCalls += 1;
+                  return Effect.fail(
+                    new ProviderDriverError({
+                      driver: ProviderDriverKind.make("antigravity"),
+                      instanceId: antigravityInstanceId,
+                      detail: "Voice transcription failed.",
+                      cause: nonRetryableCause,
+                    }),
+                  );
+                },
+              },
+            ]),
+          },
+          config: serverConfig,
+          fileSystem: fs,
+          hostEnv: {},
+        }).pipe(Effect.provide(captureLogger));
+
+        assert.strictEqual(nonRetryableCalls, 1);
+        assert.deepStrictEqual(immediate, {
+          status: "failed",
+          error: "Voice transcription failed.",
+        });
+        assert.isFalse(logs.some((entry) => entry.includes("retrying")));
+        assert.isTrue(logs.some((entry) => entry.includes("Voice transcription failed")));
+      }
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
