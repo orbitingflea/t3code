@@ -30,6 +30,10 @@
 	<string>Allow T3 Code to use your camera to scan pairing QR codes and capture photos and videos to attach.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Find NitroUI dev servers on your network.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Allow T3 Code to use your microphone for voice input and video recording.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
