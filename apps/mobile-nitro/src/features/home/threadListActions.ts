@@ -1,3 +1,5 @@
+import { isSettledOrHiddenThread } from "@t3tools/client-runtime/fork/sidebar-hidden";
+import { AUTO_HIDE_COPY, PHONE_HIDE_COPY } from "@t3tools/client-runtime/fork/copy";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -54,15 +56,15 @@ const threadKey = (thread: Pick<Thread, "environmentId" | "id">) =>
 const ACTION_FAILURE_TITLES: Record<ListAction, string> = {
   archive: msg("Could not archive thread"),
   delete: msg("Could not delete thread"),
-  settle: msg("Could not settle thread"),
-  unsettle: msg("Could not un-settle thread"),
+  settle: PHONE_HIDE_COPY.couldNotHide(),
+  unsettle: PHONE_HIDE_COPY.couldNotUnhide(),
 };
 
 const ACTION_FAILURES: Record<ListAction, string> = {
   archive: msg("The thread could not be archived."),
   delete: msg("The thread could not be deleted."),
-  settle: msg("The thread could not be settled."),
-  unsettle: msg("The thread could not be un-settled."),
+  settle: PHONE_HIDE_COPY.notHidden,
+  unsettle: PHONE_HIDE_COPY.notUnhidden,
 };
 
 function failureText(cause: Cause.Cause<unknown>, fallback: string): string {
@@ -127,7 +129,6 @@ async function executeAction(
   thread: Thread,
   options: {
     readonly onStarted?: () => void;
-    readonly restoreUnsettledAt?: string | null;
     readonly onSucceeded?: (value: unknown) => void;
   } = {},
 ): Promise<boolean> {
@@ -140,14 +141,7 @@ async function executeAction(
   impactHaptic();
   const succeeded = await (async () => {
     if ((action === "settle" || action === "unsettle") && !configLoaded(thread)) {
-      alert(
-        title,
-        m(
-          msg(
-            "This environment's server does not support settling yet. Update the server to use Settle.",
-          ),
-        ),
-      );
+      alert(title, PHONE_HIDE_COPY.hideUnsupported);
       return false;
     }
     if (action === "archive" && !threadRuntimeCanArchive(thread.runtime)) {
@@ -157,29 +151,18 @@ async function executeAction(
     if (action === "unsettle") ThreadUndo.invalidate("settle", key);
     options.onStarted?.();
     const target = { environmentId: thread.environmentId, input: { threadId: thread.id } };
-    const result =
-      action === "unsettle"
-        ? await runAtomCommand(appAtomRegistry, threadEnvironment.unsettle, {
-            environmentId: thread.environmentId,
-            input: {
-              threadId: thread.id,
-              // "user" pins the thread active until real activity clears it server-side.
-              reason: "user",
-              ...(options.restoreUnsettledAt === undefined
-                ? {}
-                : { restoreUnsettledAt: options.restoreUnsettledAt }),
-            },
-          })
-        : await runAtomCommand(
-            appAtomRegistry,
-            action === "settle"
-              ? threadEnvironment.settle
-              : action === "archive"
-                ? threadEnvironment.archive
-                : threadEnvironment.delete,
-            target,
-            { reportFailure: false },
-          );
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      action === "settle"
+        ? threadEnvironment.hide
+        : action === "unsettle"
+          ? threadEnvironment.unhide
+          : action === "archive"
+            ? threadEnvironment.archive
+            : threadEnvironment.delete,
+      target,
+      { reportFailure: false },
+    );
     if (result._tag === "Failure") {
       alert(title, failureText(result.cause, m(ACTION_FAILURES[action])));
       return false;
@@ -209,7 +192,6 @@ async function runUndoPlan(
       switch (step.action) {
         case "unsettle":
           return executeAction("unsettle", thread, {
-            restoreUnsettledAt: step.restoreUnsettledAt,
             onSucceeded: (value) => {
               cancelledOnDevice = ThreadUndo.cancelledOnDevice(value);
             },
@@ -237,7 +219,7 @@ async function runUndoPlan(
               ? m(msg("Could not restore snooze"))
               : action === "Unpinned"
                 ? m(msg("Could not undo unpin"))
-                : m(msg("Could not undo settle"));
+                : PHONE_HIDE_COPY.couldNotUndoHide;
           if (!checkPermission(thread, title, true)) return false;
           const result = await ThreadUndo.restoreSnooze(plan, step, () =>
             runAtomCommand(
@@ -607,18 +589,11 @@ export async function unpinThread(input: Thread) {
 
 export async function setThreadAutoSettle(input: Thread, enabled: boolean) {
   const thread = liveThread(input);
-  const title = m(msg("Could not update auto-settle"));
+  const title = PHONE_HIDE_COPY.couldNotUpdateAutoHide;
   const capabilities = appAtomRegistry.get(environmentServerConfigsAtom).get(thread.environmentId)
     ?.environment.capabilities;
   if (capabilities?.threadAutoSettleOptOut !== true) {
-    alert(
-      title,
-      m(
-        msg(
-          "This environment's server does not support turning auto-settle off per thread yet. Update the server to use it.",
-        ),
-      ),
-    );
+    alert(title, AUTO_HIDE_COPY.behaviorUnsupported);
     return false;
   }
   impactHaptic();
@@ -629,10 +604,7 @@ export async function setThreadAutoSettle(input: Thread, enabled: boolean) {
     { reportFailure: false },
   );
   if (result._tag === "Failure") {
-    alert(
-      title,
-      failureText(result.cause, m(msg("The auto-settle setting could not be changed."))),
-    );
+    alert(title, failureText(result.cause, PHONE_HIDE_COPY.autoHideNotChanged));
     return false;
   }
   return true;
@@ -919,19 +891,13 @@ export async function settleThreads(inputThreads: ReadonlyArray<Thread>): Promis
   const failures: string[] = [];
   const eligible: Thread[] = [];
   for (const thread of threads) {
-    if (thread.settledOverride === "settled") continue;
+    if (isSettledOrHiddenThread(thread)) continue;
     if (!hasPermission(thread, true)) {
       failures.push(m(msg("This connection cannot change threads.")));
       continue;
     }
     if (!configLoaded(thread)) {
-      failures.push(
-        m(
-          msg(
-            "This environment's server does not support settling yet. Update the server to use Settle.",
-          ),
-        ),
-      );
+      failures.push(PHONE_HIDE_COPY.hideUnsupported);
       continue;
     }
     eligible.push(thread);
@@ -952,7 +918,7 @@ export async function settleThreads(inputThreads: ReadonlyArray<Thread>): Promis
       const claim = ThreadUndo.begin("settle", key);
       const result = await runAtomCommand(
         appAtomRegistry,
-        threadEnvironment.settle,
+        threadEnvironment.hide,
         { environmentId: thread.environmentId, input: { threadId: thread.id } },
         { reportFailure: false },
       );
@@ -968,17 +934,7 @@ export async function settleThreads(inputThreads: ReadonlyArray<Thread>): Promis
   if (failures.length > 0) {
     const count = failures.length;
     alert(
-      count === 1
-        ? m(ACTION_FAILURE_TITLES.settle)
-        : m(
-            msg`${plural(
-              { count },
-              {
-                one: part`Could not settle ${{ count }} thread`,
-                other: part`Could not settle ${{ count }} threads`,
-              },
-            )}`,
-          ),
+      count === 1 ? m(ACTION_FAILURE_TITLES.settle) : PHONE_HIDE_COPY.couldNotHide(count),
       failures[0]!,
     );
   }
@@ -996,13 +952,7 @@ export async function unsettleThreads(inputThreads: ReadonlyArray<Thread>): Prom
       continue;
     }
     if (!configLoaded(thread)) {
-      failures.push(
-        m(
-          msg(
-            "This environment's server does not support settling yet. Update the server to use Settle.",
-          ),
-        ),
-      );
+      failures.push(PHONE_HIDE_COPY.hideUnsupported);
       continue;
     }
     eligible.push(thread);
@@ -1014,8 +964,8 @@ export async function unsettleThreads(inputThreads: ReadonlyArray<Thread>): Prom
       ThreadUndo.invalidate("settle", threadKey(thread));
       const result = await runAtomCommand(
         appAtomRegistry,
-        threadEnvironment.unsettle,
-        { environmentId: thread.environmentId, input: { threadId: thread.id, reason: "user" } },
+        threadEnvironment.unhide,
+        { environmentId: thread.environmentId, input: { threadId: thread.id } },
         { reportFailure: false },
       );
       if (result._tag === "Failure") {
@@ -1028,17 +978,7 @@ export async function unsettleThreads(inputThreads: ReadonlyArray<Thread>): Prom
   if (failures.length > 0) {
     const count = failures.length;
     alert(
-      count === 1
-        ? m(ACTION_FAILURE_TITLES.unsettle)
-        : m(
-            msg`${plural(
-              { count },
-              {
-                one: part`Could not un-settle ${{ count }} thread`,
-                other: part`Could not un-settle ${{ count }} threads`,
-              },
-            )}`,
-          ),
+      count === 1 ? m(ACTION_FAILURE_TITLES.unsettle) : PHONE_HIDE_COPY.couldNotUnhide(count),
       failures[0]!,
     );
   }

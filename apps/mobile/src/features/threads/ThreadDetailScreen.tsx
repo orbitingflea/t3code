@@ -1,3 +1,4 @@
+import { SIDEBAR_HIDDEN_COPY } from "@t3tools/client-runtime/fork/copy";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -729,7 +730,7 @@ function ThreadDetailBody(
     reportFailure: false,
   });
   const unsnoozeThread = useAtomCommand(threadEnvironment.unsnooze, { reportFailure: false });
-  const unsettleThread = useAtomCommand(threadEnvironment.unsettle, { reportFailure: false });
+  const unhideThread = useAtomCommand(threadEnvironment.unhide, { reportFailure: false });
   const canTriageThread = !useEnvironmentScopeDenied(
     props.environmentId,
     AuthOrchestrationOperateScope,
@@ -850,7 +851,7 @@ function ThreadDetailBody(
         : action === "wake"
           ? await unsnoozeThread({ ...target, input: { ...target.input, reason: "user" } })
           : action === "unsettle"
-            ? await unsettleThread({ ...target, input: { ...target.input, reason: "user" } })
+            ? await unhideThread(target)
             : await visitThread({
                 ...target,
                 input: { ...target.input, visitedAt: wokeAt ?? lifecycleNow },
@@ -943,7 +944,7 @@ function ThreadDetailBody(
     const actionLabel = lifecycleSnoozed
       ? gt`Wake now`
       : settled
-        ? gt({ context: "verb, thread action" })`Un-settle`
+        ? SIDEBAR_HIDDEN_COPY.unhideAction
         : gt`Dismiss`;
     const wake =
       lifecycleSnoozed &&
@@ -960,14 +961,14 @@ function ThreadDetailBody(
           ? gt({ context: "thread state" })`Snoozed`
           : gt`Snoozed, ${{ time: wake }} left`
         : settled
-          ? gt({ context: "thread state" })`Settled`
+          ? SIDEBAR_HIDDEN_COPY.shelfLabel
           : gt`Woke from snooze`,
       action: {
         label: statusPending
           ? lifecycleSnoozed
             ? gt`Waking...`
             : settled
-              ? gt`Un-settling...`
+              ? SIDEBAR_HIDDEN_COPY.unhidingStatus
               : gt`Dismissing...`
           : actionLabel,
         accessibilityLabel: actionLabel,

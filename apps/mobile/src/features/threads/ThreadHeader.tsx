@@ -1,3 +1,4 @@
+import { SIDEBAR_HIDDEN_COPY } from "@t3tools/client-runtime/fork/copy";
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
@@ -118,10 +119,10 @@ export function ThreadHeader(props: {
         ? { title: gt`Wake thread`, icon: "clock" }
         : id === "unsettleThread"
           ? {
-              title: gt({ context: "verb, thread action" })`Un-settle`,
+              title: SIDEBAR_HIDDEN_COPY.unhideAction,
               icon: "arrow.uturn.backward",
             }
-          : { title: gt({ context: "verb, thread action" })`Settle`, icon: "checkmark" };
+          : { title: SIDEBAR_HIDDEN_COPY.hideAction, icon: "checkmark" };
     titleMenu.push({ id, ...action, onPress: () => void triage[id](thread) });
   }
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);

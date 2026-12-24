@@ -2,7 +2,6 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
-import { HIDDEN_THREAD_TAG } from "@t3tools/contracts/fork/sidebarHidden";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -23,8 +22,13 @@ function loadShowThreadUndoNotice() {
 
 function useSidebarHiddenActions() {
   const markThreadVisited = useUiStateStore((store) => store.markThreadVisited);
-  const setThreadTagMutation = useOrchestrationCommand(
-    threadEnvironment.setTag,
+  const hideMutation = useOrchestrationCommand(
+    threadEnvironment.hide,
+    { reportFailure: false },
+    threadTriagePermitted,
+  );
+  const unhideMutation = useOrchestrationCommand(
+    threadEnvironment.unhide,
     { reportFailure: false },
     threadTriagePermitted,
   );
@@ -57,9 +61,9 @@ function useSidebarHiddenActions() {
       );
     }
     ThreadUndo.invalidate("settle", scopedThreadKey(target));
-    return setThreadTagMutation({
+    return unhideMutation({
       environmentId: target.environmentId,
-      input: { threadId: target.threadId, tag: HIDDEN_THREAD_TAG, tagged: false },
+      input: { threadId: target.threadId },
     });
   };
 
@@ -128,9 +132,9 @@ function useSidebarHiddenActions() {
     ThreadUndo.invalidate("pin", scopedThreadKey(target));
     ThreadUndo.invalidate("snooze", scopedThreadKey(target));
     const action = ThreadUndo.begin("settle", scopedThreadKey(target));
-    const result = await setThreadTagMutation({
+    const result = await hideMutation({
       environmentId: target.environmentId,
-      input: { threadId: target.threadId, tag: HIDDEN_THREAD_TAG, tagged: true },
+      input: { threadId: target.threadId },
     });
     if (result._tag !== "Success") {
       action.finish();

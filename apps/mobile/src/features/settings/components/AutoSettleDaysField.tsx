@@ -1,3 +1,4 @@
+import { PHONE_HIDE_COPY } from "@t3tools/client-runtime/fork/copy";
 import { useGT, plural, part } from "gt-react-native";
 import {
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
@@ -18,7 +19,7 @@ export function AutoSettleDaysField(props: AutoSettleDaysFieldProps) {
       {...props}
       min={MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS}
       max={MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS}
-      label={gt`Days before auto-settle`}
+      label={PHONE_HIDE_COPY.daysBeforeAutoHide}
       formatValue={(value) =>
         gt`${plural(
           { count: value },

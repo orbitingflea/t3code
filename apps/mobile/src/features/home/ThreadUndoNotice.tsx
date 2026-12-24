@@ -1,3 +1,4 @@
+import { PHONE_HIDE_COPY } from "@t3tools/client-runtime/fork/copy";
 import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
 import { type ReactNode, use, useRef, useState } from "react";
 import { useKeyboardState } from "react-native-keyboard-controller";
@@ -112,13 +113,7 @@ export function ThreadUndoNotice(props: {
       ? ""
       : noticeCount > 1
         ? notice.action === "Settled"
-          ? gt`${plural(
-              { count: noticeCount },
-              {
-                one: part`Settled ${{ count: noticeCount }} thread`,
-                other: part`Settled ${{ count: noticeCount }} threads`,
-              },
-            )}`
+          ? PHONE_HIDE_COPY.hidNotice(noticeCount)
           : notice.action === "Snoozed"
             ? gt`${plural(
                 { count: noticeCount },
@@ -135,7 +130,7 @@ export function ThreadUndoNotice(props: {
                 },
               )}`
         : notice.action === "Settled"
-          ? gt`Settled thread`
+          ? PHONE_HIDE_COPY.hidNotice(1)
           : notice.action === "Snoozed"
             ? gt`Snoozed thread`
             : gt`Unpinned thread`;

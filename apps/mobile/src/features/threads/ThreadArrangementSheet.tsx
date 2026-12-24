@@ -1,3 +1,4 @@
+import { PHONE_HIDE_COPY, SIDEBAR_HIDDEN_COPY } from "@t3tools/client-runtime/fork/copy";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -14,7 +15,7 @@ import {
   sortInboxThreadsByReturn,
   sortWorkingThreadsBySend,
 } from "@t3tools/client-runtime/state/thread-inbox";
-import { msg, T, useGT, useMessages, plural, part } from "gt-react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Modal, Pressable, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
@@ -80,7 +81,7 @@ const SECTION_LABELS = {
   pinned: msg({ context: "thread list section" })`Pinned`,
   active: msg({ context: "thread list section" })`Active`,
   snoozed: msg({ context: "thread list section" })`Snoozed`,
-  settled: msg({ context: "thread list section" })`Settled`,
+  settled: SIDEBAR_HIDDEN_COPY.shelfLabel,
 } as const;
 
 function ArrangementRow(props: {
@@ -442,7 +443,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                 accessibilityLabel={gt`Close arrange threads`}
               />
               <Text className="px-5 pb-3 text-sm text-foreground-muted">
-                <T>Drag to reorder, pin, or settle. Changes save when you drop.</T>
+                {PHONE_HIDE_COPY.arrangeHint}
               </Text>
               <View
                 onLayout={(event) => {
@@ -600,13 +601,9 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                                 ? gt({ context: "older threads are loading" })`Loading`
                                 : olderSettledFailed
                                   ? gt`Could not load older threads. Retry`
-                                  : gt`${plural(
-                                      { count: settledCount - visibleSettled.length },
-                                      {
-                                        one: part`Show more (${{ count: settledCount - visibleSettled.length }} settled hidden)`,
-                                        other: part`Show more (${{ count: settledCount - visibleSettled.length }} settled hidden)`,
-                                      },
-                                    )}`}
+                                  : PHONE_HIDE_COPY.showMoreCount(
+                                      settledCount - visibleSettled.length,
+                                    )}
                             </Text>
                           </Pressable>
                         ) : (

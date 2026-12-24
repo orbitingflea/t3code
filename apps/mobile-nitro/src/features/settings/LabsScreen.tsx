@@ -1,3 +1,4 @@
+import { AUTO_HIDE_COPY } from "@t3tools/client-runtime/fork/copy";
 import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
@@ -82,11 +83,7 @@ export function LabsScreen() {
       <GroupedSection
         key="sidebar"
         title={m(msg("Sidebar"))}
-        footer={m(
-          msg(
-            "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
-          ),
-        )}
+        footer={AUTO_HIDE_COPY.boringSidebarDescription}
       >
         <ToggleRow
           title={m(msg("Boring sidebar (group by project)"))}

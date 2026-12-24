@@ -1,3 +1,4 @@
+import { SIDEBAR_HIDDEN_COPY } from "@t3tools/client-runtime/fork/copy";
 import type { MenuAction } from "@react-native-menu/menu";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -365,11 +366,11 @@ function ThreadListSelectionBar(props: {
   };
 
   const settleLabel = isSubset(plan.settle.length)
-    ? gt`Settle (${{ count: plan.settle.length }})`
-    : gt({ context: "verb, thread action" })`Settle`;
+    ? SIDEBAR_HIDDEN_COPY.hideCount(plan.settle.length)
+    : SIDEBAR_HIDDEN_COPY.hideAction;
   const unsettleLabel = isSubset(plan.unsettle.length)
-    ? gt`Un-settle (${{ count: plan.unsettle.length }})`
-    : gt({ context: "verb, thread action" })`Un-settle`;
+    ? SIDEBAR_HIDDEN_COPY.unhideCount(plan.unsettle.length)
+    : SIDEBAR_HIDDEN_COPY.unhideAction;
   const archiveLabel = isSubset(plan.archive.length)
     ? gt`Archive (${{ count: plan.archive.length }})`
     : gt({ context: "verb, thread action" })`Archive`;

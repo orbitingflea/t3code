@@ -1,3 +1,4 @@
+import { AUTO_HIDE_COPY } from "@t3tools/client-runtime/fork/copy";
 import { useAtomValue } from "@effect/atom-react";
 import { languageSearchTerms } from "@t3tools/client-runtime/locales";
 import { msg, type Msg } from "gt-i18n";
@@ -445,6 +446,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`tab complete`,
             msg({ context: "settings search keyword" })`autocomplete`,
             msg({ context: "settings search keyword" })`auto-settle`,
+            AUTO_HIDE_COPY.section,
           ],
           open: serverPage("threads"),
         },

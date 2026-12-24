@@ -1,3 +1,5 @@
+import { SIDEBAR_HIDDEN_COPY } from "../fork/forkCopy.ts";
+import { isSettledOrHiddenThread } from "../fork/sidebarHidden.ts";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { mSource, msg, type M } from "gt-i18n";
 
@@ -374,7 +376,7 @@ export function threadDropLifecycle(
   return {
     pin: false,
     unpin: thread.pinnedAt != null,
-    unsettle: thread.settledOverride === "settled",
+    unsettle: isSettledOrHiddenThread(thread),
     unsnooze: effectiveSnoozed(thread, { now }),
   };
 }
@@ -388,10 +390,10 @@ export function threadDragAction(
 ) {
   if (destination === "snoozed") return null;
   if (destination === "settled")
-    return source === "settled" ? null : resolve(msg({ context: "verb, thread action" })`Settle`);
+    return source === "settled" ? null : SIDEBAR_HIDDEN_COPY.hideAction;
   if (source === destination) return resolve(msg({ context: "verb, thread action" })`Reorder`);
   if (destination === "pinned") return resolve(msg({ context: "verb, thread action" })`Pin`);
   if (source === "pinned") return resolve(msg({ context: "verb, thread action" })`Unpin`);
-  if (source === "settled") return resolve(msg({ context: "verb, thread action" })`Unsettle`);
+  if (source === "settled") return SIDEBAR_HIDDEN_COPY.unhideAction;
   return resolve(msg({ context: "verb, thread action" })`Unsnooze`);
 }

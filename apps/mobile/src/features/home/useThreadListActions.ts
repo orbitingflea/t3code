@@ -1,3 +1,5 @@
+import { isSettledOrHiddenThread } from "@t3tools/client-runtime/fork/sidebar-hidden";
+import { AUTO_HIDE_COPY, PHONE_HIDE_COPY } from "@t3tools/client-runtime/fork/copy";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -63,8 +65,8 @@ const ACTION_FAILURES: Record<ThreadListAction, string> = {
   archive: msg("The thread could not be archived."),
   unarchive: msg("The thread could not be unarchived."),
   delete: msg("The thread could not be deleted."),
-  settle: msg("The thread could not be settled."),
-  unsettle: msg("The thread could not be un-settled."),
+  settle: PHONE_HIDE_COPY.notHidden,
+  unsettle: PHONE_HIDE_COPY.notUnhidden,
 };
 
 function actionFailureMessage(action: ThreadListAction, cause: Cause.Cause<unknown>, m: M): string {
@@ -82,8 +84,8 @@ function selectionHaptic(): void {
 function actionFailureTitle(m: M, action: ThreadListAction): string {
   if (action === "archive") return m(msg("Could not archive thread"));
   if (action === "unarchive") return m(msg("Could not unarchive thread"));
-  if (action === "settle") return m(msg("Could not settle thread"));
-  if (action === "unsettle") return m(msg("Could not un-settle thread"));
+  if (action === "settle") return PHONE_HIDE_COPY.couldNotHide();
+  if (action === "unsettle") return PHONE_HIDE_COPY.couldNotUnhide();
   return m(msg("Could not delete thread"));
 }
 
@@ -152,15 +154,14 @@ function useThreadActionExecutor(
   const archiveMutation = useAtomCommand(threadEnvironment.archive, { reportFailure: false });
   const unarchiveMutation = useAtomCommand(threadEnvironment.unarchive, { reportFailure: false });
   const deleteMutation = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
-  const settleMutation = useAtomCommand(threadEnvironment.settle, { reportFailure: false });
-  const unsettleMutation = useAtomCommand(threadEnvironment.unsettle, { reportFailure: false });
+  const hideMutation = useAtomCommand(threadEnvironment.hide, { reportFailure: false });
+  const unhideMutation = useAtomCommand(threadEnvironment.unhide, { reportFailure: false });
   const latestPendingActions = useRef(new Map<string, { readonly action: ThreadListAction }>());
 
   const executeAction = async (
     action: ThreadListAction,
     thread: EnvironmentThreadShell,
     onStarted?: () => void,
-    restoreUnsettledAt?: string | null,
     onSucceeded?: (value: unknown) => void,
   ) => {
     const triage = action === "settle" || action === "unsettle";
@@ -180,14 +181,7 @@ function useThreadActionExecutor(
         (action === "settle" || action === "unsettle") &&
         !environmentConfigLoaded(thread.environmentId)
       ) {
-        Dialog.alert(
-          actionFailureTitle(m, action),
-          m(
-            msg(
-              "This environment's server does not support settling yet. Update the server to use Settle.",
-            ),
-          ),
-        );
+        Dialog.alert(actionFailureTitle(m, action), PHONE_HIDE_COPY.hideUnsupported);
         return false;
       }
       if (action === "archive" && !threadCanArchive(thread.runtime)) {
@@ -202,29 +196,20 @@ function useThreadActionExecutor(
       const result = await withThreadDismissal(
         key,
         async () =>
-          action === "unsettle"
-            ? // reason "user" pins the thread active: auto-settle stays
-              // suppressed until real activity clears the pin server-side.
-              await unsettleMutation({
-                environmentId: thread.environmentId,
-                input: {
-                  threadId: thread.id,
-                  reason: "user",
-                  ...(restoreUnsettledAt === undefined ? {} : { restoreUnsettledAt }),
-                },
-              })
-            : await (
-                action === "settle"
-                  ? settleMutation
-                  : action === "archive"
-                    ? archiveMutation
-                    : action === "unarchive"
-                      ? unarchiveMutation
-                      : deleteMutation
-              )({
-                environmentId: thread.environmentId,
-                input: { threadId: thread.id },
-              }),
+          await (
+            action === "settle"
+              ? hideMutation
+              : action === "unsettle"
+                ? unhideMutation
+                : action === "archive"
+                  ? archiveMutation
+                  : action === "unarchive"
+                    ? unarchiveMutation
+                    : deleteMutation
+          )({
+            environmentId: thread.environmentId,
+            input: { threadId: thread.id },
+          }),
         (result) => result._tag === "Success",
       );
       if (result._tag === "Failure") {
@@ -315,8 +300,8 @@ export function useThreadListActions(): {
   const executeAction = useThreadActionExecutor();
   const archiveMutation = useAtomCommand(threadEnvironment.archive, { reportFailure: false });
   const deleteMutation = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
-  const settleMutation = useAtomCommand(threadEnvironment.settle, { reportFailure: false });
-  const unsettleMutation = useAtomCommand(threadEnvironment.unsettle, { reportFailure: false });
+  const hideMutation = useAtomCommand(threadEnvironment.hide, { reportFailure: false });
+  const unhideMutation = useAtomCommand(threadEnvironment.unhide, { reportFailure: false });
   const snoozeMutation = useAtomCommand(threadEnvironment.snooze, { reportFailure: false });
   const unsnoozeMutation = useAtomCommand(threadEnvironment.unsnooze, { reportFailure: false });
   const pinMutation = useAtomCommand(threadEnvironment.pin, { reportFailure: false });
@@ -360,7 +345,7 @@ export function useThreadListActions(): {
         }
         switch (step.action) {
           case "unsettle":
-            return unsettleThread(thread, step.restoreUnsettledAt, (value) => {
+            return unsettleThread(thread, (value) => {
               cancelledOnDevice = ThreadUndo.cancelledOnDevice(value);
             });
           case "unsnooze":
@@ -381,7 +366,7 @@ export function useThreadListActions(): {
                 ? m(msg("Could not restore snooze"))
                 : action === "Unpinned"
                   ? m(msg("Could not undo unpin"))
-                  : m(msg("Could not undo settle"));
+                  : PHONE_HIDE_COPY.couldNotUndoHide;
             if (!checkThreadOperationPermission(m, thread, failureTitle, true)) return false;
             const result = await ThreadUndo.restoreSnooze(plan, step, () =>
               snoozeMutation({
@@ -614,10 +599,8 @@ export function useThreadListActions(): {
   };
   const unsettleThread = async (
     thread: EnvironmentThreadShell,
-    restoreUnsettledAt?: string | null,
     onSucceeded?: (value: unknown) => void,
-  ) =>
-    (await executeAction("unsettle", thread, undefined, restoreUnsettledAt, onSucceeded)) === true;
+  ) => (await executeAction("unsettle", thread, undefined, onSucceeded)) === true;
   const pinThread = async (thread: EnvironmentThreadShell, restoreOrderKey?: string | null) => {
     if (!checkThreadOperationPermission(m, thread, m(msg("Could not pin thread")))) return false;
     if (!environmentConfigLoaded(thread.environmentId)) {
@@ -709,14 +692,7 @@ export function useThreadListActions(): {
   };
   const setThreadAutoSettle = async (thread: EnvironmentThreadShell, enabled: boolean) => {
     if (!environmentSupportsAutoSettleOptOut(thread.environmentId)) {
-      Dialog.alert(
-        m(msg("Could not update auto-settle")),
-        m(
-          msg(
-            "This environment's server does not support turning auto-settle off per thread yet. Update the server to use it.",
-          ),
-        ),
-      );
+      Dialog.alert(PHONE_HIDE_COPY.couldNotUpdateAutoHide, AUTO_HIDE_COPY.behaviorUnsupported);
       return false;
     }
     selectionHaptic();
@@ -727,10 +703,10 @@ export function useThreadListActions(): {
     if (result._tag === "Failure") {
       const error = Cause.squash(result.cause);
       Dialog.alert(
-        m(msg("Could not update auto-settle")),
+        PHONE_HIDE_COPY.couldNotUpdateAutoHide,
         error instanceof Error && errorDisplayMessage(error, m) !== null
           ? (errorDisplayMessage(error, m) ?? error.message)
-          : m(msg("The auto-settle setting could not be changed.")),
+          : PHONE_HIDE_COPY.autoHideNotChanged,
       );
       return false;
     }
@@ -992,19 +968,13 @@ export function useThreadListActions(): {
     const failures: string[] = [];
     const eligible: EnvironmentThreadShell[] = [];
     for (const thread of threads) {
-      if (thread.settledOverride === "settled") continue;
+      if (isSettledOrHiddenThread(thread)) continue;
       if (!hasThreadOperationPermission(thread, true)) {
         failures.push(m(msg("This connection cannot change threads.")));
         continue;
       }
       if (!environmentConfigLoaded(thread.environmentId)) {
-        failures.push(
-          m(
-            msg(
-              "This environment's server does not support settling yet. Update the server to use Settle.",
-            ),
-          ),
-        );
+        failures.push(PHONE_HIDE_COPY.hideUnsupported);
         continue;
       }
       eligible.push(thread);
@@ -1023,7 +993,7 @@ export function useThreadListActions(): {
         ThreadUndo.invalidate("pin", key);
         ThreadUndo.invalidate("snooze", key);
         const claim = ThreadUndo.begin("settle", key);
-        const result = await settleMutation({
+        const result = await hideMutation({
           environmentId: thread.environmentId,
           input: { threadId: thread.id },
         });
@@ -1039,17 +1009,7 @@ export function useThreadListActions(): {
     if (failures.length > 0) {
       const count = failures.length;
       Dialog.alert(
-        count === 1
-          ? actionFailureTitle(m, "settle")
-          : m(
-              msg`${plural(
-                { count },
-                {
-                  one: part`Could not settle ${{ count }} thread`,
-                  other: part`Could not settle ${{ count }} threads`,
-                },
-              )}`,
-            ),
+        count === 1 ? actionFailureTitle(m, "settle") : PHONE_HIDE_COPY.couldNotHide(count),
         failures[0]!,
       );
     }
@@ -1067,13 +1027,7 @@ export function useThreadListActions(): {
         continue;
       }
       if (!environmentConfigLoaded(thread.environmentId)) {
-        failures.push(
-          m(
-            msg(
-              "This environment's server does not support settling yet. Update the server to use Settle.",
-            ),
-          ),
-        );
+        failures.push(PHONE_HIDE_COPY.hideUnsupported);
         continue;
       }
       eligible.push(thread);
@@ -1084,9 +1038,9 @@ export function useThreadListActions(): {
       eligible.map(async (thread) => {
         const key = scopedThreadKey(thread.environmentId, thread.id);
         ThreadUndo.invalidate("settle", key);
-        const result = await unsettleMutation({
+        const result = await unhideMutation({
           environmentId: thread.environmentId,
-          input: { threadId: thread.id, reason: "user" },
+          input: { threadId: thread.id },
         });
         if (result._tag === "Failure") {
           failures.push(causeErrorText(result.cause, m(ACTION_FAILURES.unsettle), m));
@@ -1098,17 +1052,7 @@ export function useThreadListActions(): {
     if (failures.length > 0) {
       const count = failures.length;
       Dialog.alert(
-        count === 1
-          ? actionFailureTitle(m, "unsettle")
-          : m(
-              msg`${plural(
-                { count },
-                {
-                  one: part`Could not un-settle ${{ count }} thread`,
-                  other: part`Could not un-settle ${{ count }} threads`,
-                },
-              )}`,
-            ),
+        count === 1 ? actionFailureTitle(m, "unsettle") : PHONE_HIDE_COPY.couldNotUnhide(count),
         failures[0]!,
       );
     }

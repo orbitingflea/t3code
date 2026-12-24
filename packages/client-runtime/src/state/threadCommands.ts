@@ -56,7 +56,6 @@ import {
   setThreadInteractionMode,
   setThreadRuntimeMode,
   setThreadGroup,
-  setThreadTag,
   setThreadToolOverrides,
   pinThread,
   reorderPinnedThread,
@@ -85,9 +84,12 @@ import * as ThreadCommandQueue from "./threadCommandQueue.ts";
 import * as ThreadShellUpdates from "./threadShellUpdates.ts";
 import { bumpMcpGatewayRevision } from "./mcpGatewayRevision.ts";
 import {
-  applyOptimisticThreadTag,
+  hideThread,
+  showHidden,
+  showUnhidden,
   stripHiddenTagFromOptimisticPin,
   unhideOptimisticallyUnsettledThread,
+  unhideThread,
 } from "../fork/sidebarHidden.ts";
 
 export type LoadEarlierThreadHistoryInput = {
@@ -299,7 +301,8 @@ export function createThreadEnvironmentAtoms<R, E>(
     linkIssue: threadCommand("link-issue", linkThreadIssue),
     unlinkIssue: threadCommand("unlink-issue", unlinkThreadIssue),
     setGroup: threadCommand("set-group", setThreadGroup),
-    setTag: threadCommand("set-tag", setThreadTag),
+    hide: threadCommand("hide", hideThread),
+    unhide: threadCommand("unhide", unhideThread),
     setRuntimeMode: threadCommand("set-runtime-mode", setThreadRuntimeMode),
     setInteractionMode: threadCommand("set-interaction-mode", setThreadInteractionMode),
     setToolOverrides: threadCommand("set-tool-overrides", setThreadToolOverrides),
@@ -392,7 +395,8 @@ export function createThreadEnvironmentAtoms<R, E>(
     unsnooze: rowAction(sent.unsnooze),
     pin: rowAction(sent.pin),
     unpin: rowAction(sent.unpin),
-    setTag: rowAction(sent.setTag),
+    hide: rowAction(sent.hide),
+    unhide: rowAction(sent.unhide),
     setGroup: rowAction(sent.setGroup),
   };
   const optimistic = createOptimisticThreadLifecycle(runtime, snapshotAtom);
@@ -506,9 +510,13 @@ export function createThreadEnvironmentAtoms<R, E>(
       (input) => (thread, now, accepted) =>
         stripHiddenTagFromOptimisticPin(ThreadShellUpdates.pin(input)(thread, now, accepted)),
     ),
-    setTag: optimistic.wrap(
-      commands.setTag,
-      (input) => (thread, now) => applyOptimisticThreadTag(thread, input, now),
+    hide: optimistic.wrap(
+      optimistic.queueWhenOffline(commands.hide, () => ({ type: "hide" as const })),
+      () => showHidden,
+    ),
+    unhide: optimistic.cancelQueued(
+      optimistic.wrap(commands.unhide, () => showUnhidden),
+      "hide",
     ),
     unpin: optimistic.wrap(commands.unpin, () => ThreadShellUpdates.unpin),
     reorderPin: optimistic.wrap(commands.reorderPin, ThreadShellUpdates.reorderPin),

@@ -1,3 +1,4 @@
+import { SIDEBAR_HIDDEN_COPY } from "@t3tools/client-runtime/fork/copy";
 import {
   changeThreadSwipe,
   hasDefaultThreadSwipes,
@@ -262,7 +263,7 @@ export function SettingsThreadRowsRouteScreen() {
 
   const swipes = (ready ? preferences.value.threadSwipes : undefined) ?? DEFAULT_THREAD_SWIPES;
   const swipeLabels = {
-    settle: gt({ context: "verb, thread action" })`Settle`,
+    settle: SIDEBAR_HIDDEN_COPY.hideAction,
     pin: gt({ context: "verb, thread action" })`Pin`,
     "copy-thread": gt`Copy thread`,
     "mark-unread": gt`Mark unread`,

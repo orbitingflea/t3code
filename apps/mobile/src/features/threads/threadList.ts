@@ -1,3 +1,4 @@
+import { PHONE_HIDE_COPY } from "@t3tools/client-runtime/fork/copy";
 import {
   THREAD_LIST_SETTLED_PAGE_COUNT,
   type ThreadListRowItem as SharedThreadListRowItem,
@@ -9,7 +10,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-settled";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
-import { mSource, msg, part as gtPart, plural } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
@@ -53,19 +54,8 @@ export function resolveThreadListSnoozePresetsByEnvironment(
   );
 }
 
-export function threadListShowMoreAccessibilityLabel(
-  hiddenCount: number,
-  resolve: MessageResolver = mSource,
-): string {
-  return resolve(
-    msg`${plural(
-      { count: Math.min(hiddenCount, THREAD_LIST_SETTLED_PAGE_COUNT) },
-      {
-        one: gtPart`Show ${{ count: Math.min(hiddenCount, THREAD_LIST_SETTLED_PAGE_COUNT) }} more settled thread`,
-        other: gtPart`Show ${{ count: Math.min(hiddenCount, THREAD_LIST_SETTLED_PAGE_COUNT) }} more settled threads`,
-      },
-    )}`,
-  );
+export function threadListShowMoreAccessibilityLabel(hiddenCount: number): string {
+  return PHONE_HIDE_COPY.showMoreHidden(Math.min(hiddenCount, THREAD_LIST_SETTLED_PAGE_COUNT));
 }
 
 export function threadListRowAccessibilityLabel(

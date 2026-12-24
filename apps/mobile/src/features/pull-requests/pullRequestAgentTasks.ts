@@ -1,3 +1,4 @@
+import { AUTO_HIDE_COPY, PHONE_HIDE_COPY } from "@t3tools/client-runtime/fork/copy";
 import type { PullRequestAgentTask } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type { MenuAction } from "@react-native-menu/menu";
@@ -25,7 +26,7 @@ export function pullRequestAgentThreadActions(
       subtitle: thread.archivedAt
         ? resolve(msg("Archived thread"))
         : thread.settled
-          ? resolve(msg("Settled thread"))
+          ? PHONE_HIDE_COPY.hiddenThread
           : resolve(msg("Continue thread")),
       image: "bubble.left.and.bubble.right",
       attributes: { disabled: task !== "ask" && Boolean(thread.archivedAt) },
@@ -38,7 +39,7 @@ export function pullRequestAgentThreadActions(
       : []),
     ...active,
     ...(settled.length
-      ? [{ id: `${task}:settled`, title: resolve(msg("Settled threads")), subactions: settled }]
+      ? [{ id: `${task}:settled`, title: AUTO_HIDE_COPY.archiveTile, subactions: settled }]
       : []),
   ];
 }
