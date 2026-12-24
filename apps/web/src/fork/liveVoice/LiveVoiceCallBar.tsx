@@ -1,3 +1,4 @@
+import { matchesLiveVoiceTarget } from "@t3tools/client-runtime/fork/live-voice-session";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   AlertCircleIcon,
@@ -30,14 +31,13 @@ import { textDirection } from "../../textDirection";
 import { resolveLiveVoicePresentationOwnerKey } from "./liveVoiceDelivery";
 import {
   liveVoiceSession,
-  matchesLiveVoiceTarget,
-  type LiveVoiceSessionController,
-  type LiveVoiceSessionSnapshot,
   type LiveVoiceTarget,
+  type WebLiveVoiceSession,
+  type WebLiveVoiceSnapshot,
 } from "./liveVoiceSession";
 import { SpokenCallSettingsPopover } from "./SpokenCallSettingsPopover";
 
-function liveVoicePhaseLabel(snapshot: LiveVoiceSessionSnapshot): string {
+function liveVoicePhaseLabel(snapshot: WebLiveVoiceSnapshot): string {
   const isSpoken = snapshot.mode === "spoken";
   if (isSpoken && snapshot.assistantPlayback === "speaking") return "Assistant speaking";
   if (isSpoken && snapshot.assistantPlayback === "synthesizing") return "Preparing reply…";
@@ -63,7 +63,7 @@ function liveVoicePhaseLabel(snapshot: LiveVoiceSessionSnapshot): string {
 
 function useLiveVoiceEscapeListener(
   targetWindow: Window | null,
-  controller: LiveVoiceSessionController,
+  controller: WebLiveVoiceSession,
   enabled: boolean,
 ): void {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to capture-phase Escape only while live voice is active in this window
@@ -105,7 +105,7 @@ function useLiveVoiceTargetPresented(target: LiveVoiceTarget | null): boolean {
 export function DockedLiveVoiceBar(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId | null;
-  readonly controller?: LiveVoiceSessionController;
+  readonly controller?: WebLiveVoiceSession;
 }) {
   const controller = props.controller ?? liveVoiceSession;
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
@@ -281,7 +281,7 @@ export function DockedLiveVoiceBar(props: {
  */
 export function GlobalLiveVoiceBar(props: {
   readonly hidden?: boolean;
-  readonly controller?: LiveVoiceSessionController;
+  readonly controller?: WebLiveVoiceSession;
 }) {
   const hidden = props.hidden ?? false;
   const controller = props.controller ?? liveVoiceSession;

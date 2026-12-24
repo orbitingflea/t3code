@@ -1,3 +1,4 @@
+import { matchesLiveVoiceTarget } from "@t3tools/client-runtime/fork/live-voice-session";
 import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { AudioLinesIcon, ChevronDownIcon, MicIcon, PhoneIcon } from "lucide-react";
 import { useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
@@ -21,7 +22,7 @@ import {
   useComposerVoiceMode,
   type ComposerVoiceMode,
 } from "./composerVoiceMode";
-import { liveVoiceSession, matchesLiveVoiceTarget } from "./liveVoiceSession";
+import { liveVoiceSession } from "./liveVoiceSession";
 import { LiveVoiceToggleButton, type LiveVoiceToggleButtonProps } from "./LiveVoiceToggleButton";
 
 type DownloadProgress = { downloaded: number; total: number } | null;
