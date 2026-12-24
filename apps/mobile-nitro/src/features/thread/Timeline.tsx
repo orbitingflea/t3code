@@ -6,6 +6,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { voiceMessageDisplayText } from "@t3tools/client-runtime/fork/chat-voice-transcription";
+import { formatSpokenCallMessageDisplay } from "@t3tools/shared/fork/spokenCallSentences";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
@@ -2119,6 +2120,13 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
       return <ActivityGroup row={props.row} entry={entry} />;
     case "sent-message":
       return <SentMessageEntry itemId={entry.itemId} text={entry.text} />;
+    case "spoken-message":
+      return (
+        <SentMessageEntry
+          itemId={entry.itemId}
+          text={formatSpokenCallMessageDisplay(entry.spokenMessage).inlineDisplayText}
+        />
+      );
     case "viewed-images":
       return <ViewedImagesEntry images={entry.images} />;
     case "html-render":

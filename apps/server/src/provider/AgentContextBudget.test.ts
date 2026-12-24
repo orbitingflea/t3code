@@ -345,7 +345,7 @@ const codexAdditionalContext = () =>
 it.layer(layerAdvertisedTools)("AgentContextBudget", (it) => {
   // Claude Code loads these tools up front instead of behind ToolSearch, outside this budget.
   it.effect(
-    "only bash, t3_background_wait, request_secret, and send_to_user ask Claude Code to load them up front",
+    "only bash, t3_background_wait, request_secret, send_to_user, and voice_speak ask Claude Code to load them up front",
     () =>
       Effect.gen(function* () {
         const mcp = yield* McpServer.McpServer;
@@ -357,6 +357,7 @@ it.layer(layerAdvertisedTools)("AgentContextBudget", (it) => {
           ["request_secret", { "anthropic/alwaysLoad": true }],
           ["send_to_user", { "anthropic/alwaysLoad": true }],
           ["bash", { "anthropic/alwaysLoad": true }],
+          ["voice_speak", { "anthropic/alwaysLoad": true }],
         ]);
       }),
   );

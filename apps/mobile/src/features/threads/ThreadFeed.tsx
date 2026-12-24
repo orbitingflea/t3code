@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { formatSpokenCallMessageDisplay } from "@t3tools/shared/fork/spokenCallSentences";
 import {
   linkPastedSecretReferences,
   secretRequestPrivacyNote,
@@ -2545,6 +2546,40 @@ function renderFeedEntry(
             <CopyTextButton
               accessibilityLabel={m(msg("Copy message"))}
               text={entry.text}
+              onBeforeCopy={props.onCancelPendingWorkRowCopy}
+              tintColor={iconSubtleColor}
+              buttonSize={props.replyActionSize.button}
+              iconSize={props.replyActionSize.icon}
+            />
+          </View>
+        ) : null}
+      </View>
+    );
+  }
+
+  if (entry.type === "spoken-message") {
+    const { spokenMessage } = entry;
+    const display = formatSpokenCallMessageDisplay(spokenMessage);
+    return (
+      <View className="mb-1 px-1">
+        <Text selectable className="text-[15px] leading-[22px] text-foreground">
+          {display.hasCutoff ? (
+            <>
+              {display.heardText}
+              <Text className="text-xs font-medium text-foreground-secondary">
+                {` [${display.markerLabel}] `}
+              </Text>
+              {display.unheardText}
+            </>
+          ) : (
+            spokenMessage.text
+          )}
+        </Text>
+        {spokenMessage.text.trim().length > 0 ? (
+          <View className="mt-1 flex-row items-center gap-1">
+            <CopyTextButton
+              accessibilityLabel={m(msg("Copy message"))}
+              text={spokenMessage.text}
               onBeforeCopy={props.onCancelPendingWorkRowCopy}
               tintColor={iconSubtleColor}
               buttonSize={props.replyActionSize.button}

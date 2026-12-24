@@ -15,6 +15,7 @@ import {
 } from "./auth.ts";
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
+import { SPOKEN_CALL_GUARDED_RPC_SCOPES } from "./fork/spokenCall.ts";
 import { TREE_CHAT_GUARDED_RPC_SCOPES } from "./fork/treeChat.ts";
 import { VOICE_TRANSCRIPTION_GUARDED_RPC_SCOPES } from "./fork/voiceTranscription.ts";
 import { WS_METHODS } from "./rpc.ts";
@@ -120,6 +121,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.threadHandoffAdopt]: AuthOrchestrationOperateScope,
   // Send stores and sends a report from a thread's turn: the bar of running that thread.
   [WS_METHODS.agentFeedbackAnswerRequest]: AuthOrchestrationOperateScope,
+  ...SPOKEN_CALL_GUARDED_RPC_SCOPES,
   ...TREE_CHAT_GUARDED_RPC_SCOPES,
   ...VOICE_TRANSCRIPTION_GUARDED_RPC_SCOPES,
 } as const;

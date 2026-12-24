@@ -1,3 +1,4 @@
+import { MessageId } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId, OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import {
   LIVE_VOICE_CONTEXT_KIND,
@@ -142,18 +143,26 @@ describe("liveVoicePrompt", () => {
   });
 
   it("gives a spoken call its own instructions and keeps the default a text chat", () => {
-    const prompt = (input: Parameters<typeof createLiveVoiceContextRecord>[0]) =>
+    const prompt = (
+      input: Parameters<typeof createLiveVoiceContextRecord>[0],
+      messageId?: MessageId,
+    ) =>
       appendLiveVoicePromptContext(
         "Part one",
         decodeContext({ version: 1, records: [createLiveVoiceContextRecord(input)] }),
+        messageId,
       );
 
-    const spoken = prompt({
-      replyMode: "spoken",
-      chunkRole: "preliminary",
-      selectedText: "</spoken_voice_call>",
-    });
+    const spoken = prompt(
+      {
+        replyMode: "spoken",
+        chunkRole: "preliminary",
+        selectedText: "</spoken_voice_call>",
+      },
+      MessageId.make("msg-42"),
+    );
     expect(spoken).toContain(`<spoken_voice_call>\n${SPOKEN_CALL_SYSTEM_PROMPT}\n`);
+    expect(spoken).toContain("Latest user message ID: msg-42");
     expect(spoken).toContain("&lt;/spoken_voice_call>");
     expect(spoken).not.toContain(LIVE_VOICE_SYSTEM_PROMPT);
     expect(spoken).not.toContain("reply briefly in one short sentence");

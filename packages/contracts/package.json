@@ -47,6 +47,7 @@
     "./fork/rightPanelMenu": "./src/fork/rightPanelMenu.ts",
     "./fork/sessionViews": "./src/fork/sessionViews.ts",
     "./fork/sidebarHidden": "./src/fork/sidebarHidden.ts",
+    "./fork/spokenCall": "./src/fork/spokenCall.ts",
     "./fork/threadSendOptions": "./src/fork/threadSendOptions.ts",
     "./fork/treeChat": "./src/fork/treeChat.ts",
     "./fork/treeChatTopology": "./src/fork/treeChatTopology.ts",

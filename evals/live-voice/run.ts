@@ -6,13 +6,17 @@ import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
+import { MessageId } from "@t3tools/contracts/baseSchemas";
+import { VOICE_SPEAK_TOOL_NAME } from "@t3tools/contracts/fork/spokenCall";
 import {
   appendLiveVoicePromptContext,
   createLiveVoiceContextRecord,
   isSilentSpokenCallReply,
 } from "@t3tools/shared/fork/liveVoicePrompt";
+import { splitSpokenCallSentences } from "@t3tools/shared/fork/spokenCallSentences";
 import * as Tool from "effect/ai/Tool";
 
+import { SpokenCallToolkit } from "../../apps/server/src/fork/spokenCall/SpokenCallTools.ts";
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
 import {
   HTML_RENDER_SHOWN_MESSAGE,
@@ -58,15 +62,44 @@ interface Row {
 
 /** Pages shown so far, by the workspace that showed them. */
 const shown = new Map<string, Array<string>>();
+/** Spoken `voice_speak` entries per workspace. */
+const spokenByWorkspace = new Map<string, Array<{ readonly text: string; readonly at: number }>>();
+/** Latest user message ID per workspace for `voice_speak.afterMessageId` validation. */
+const latestMessageIdByWorkspace = new Map<string, MessageId>();
 
-const tools = Object.values(HtmlToolkit.tools).map((tool: Tool.Any) => ({
-  name: tool.name,
-  description: Tool.getDescription(tool) ?? "",
-  inputSchema: advertisedJsonSchema(tool),
-  annotations: { readOnlyHint: true, destructiveHint: false },
-}));
+const tools = [...Object.values(HtmlToolkit.tools), ...Object.values(SpokenCallToolkit.tools)].map(
+  (tool: Tool.Any) => ({
+    name: tool.name,
+    description: Tool.getDescription(tool) ?? "",
+    inputSchema: advertisedJsonSchema(tool),
+    annotations: { readOnlyHint: true, destructiveHint: false },
+  }),
+);
 
 const callTool = (workspace: string, name: string, input: Record<string, unknown>) => {
+  if (name === VOICE_SPEAK_TOOL_NAME) {
+    const text = typeof input.text === "string" ? input.text.trim() : "";
+    const afterMessageId = typeof input.afterMessageId === "string" ? input.afterMessageId : "";
+    if (!text) throw new Error("Speech text must contain at least one speakable sentence.");
+    const latestMessageId = latestMessageIdByWorkspace.get(workspace);
+    if (latestMessageId !== undefined && afterMessageId !== latestMessageId) {
+      throw new Error(
+        `Speech blocked: a newer user message (${latestMessageId}) arrived after ${afterMessageId || "<missing>"}. Nothing was spoken aloud.`,
+      );
+    }
+    const spans = splitSpokenCallSentences(text);
+    spokenByWorkspace.get(workspace)!.push({ text, at: performance.now() });
+    return {
+      spokenMessage: {
+        status: "completed",
+        text,
+        heardCount: spans.length,
+        totalSentences: spans.length,
+        cutoffCharIndex: text.length,
+      },
+      message: `Spoken aloud in full (${spans.length} ${spans.length === 1 ? "sentence" : "sentences"}). Do not repeat this text in your plain reply.`,
+    };
+  }
   if (typeof input.path !== "string" && typeof input.html !== "string") {
     throw new Error("Provide html or path.");
   }
@@ -138,13 +171,17 @@ const changedFiles = (before: Map<string, string>, after: Map<string, string>) =
     .map(([path]) => path),
 ];
 
-const promptText = (turn: Turn) =>
+const promptText = (turn: Turn, messageId: MessageId) =>
   turn.typed
     ? turn.say
-    : appendLiveVoicePromptContext(turn.say, {
-        version: 1,
-        records: [createLiveVoiceContextRecord({ replyMode: "spoken", ...turn.context })],
-      });
+    : appendLiveVoicePromptContext(
+        turn.say,
+        {
+          version: 1,
+          records: [createLiveVoiceContextRecord({ replyMode: "spoken", ...turn.context })],
+        },
+        messageId,
+      );
 
 const converse = async (entry: Case, model: string, sample: number, port: number): Promise<Row> => {
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "acme-"));
@@ -154,6 +191,7 @@ const converse = async (entry: Case, model: string, sample: number, port: number
     NodeFS.writeFileSync(NodePath.join(workspace, path), text);
   }
   shown.set(workspace, []);
+  spokenByWorkspace.set(workspace, []);
   const turns: Array<Row["turns"][number]> = [];
   const problems: Array<string> = [];
   try {
@@ -163,16 +201,23 @@ const converse = async (entry: Case, model: string, sample: number, port: number
       for (const [index, turn] of entry.turns.entries()) {
         const before = snapshot(workspace);
         const pagesBefore = shown.get(workspace)!.length;
+        const spokenBefore = spokenByWorkspace.get(workspace)!.length;
+        const messageId = MessageId.make(`eval_${entry.id}_${sample + 1}_${index + 1}`);
+        latestMessageIdByWorkspace.set(workspace, messageId);
         const started = performance.now();
-        const messages = await agent.prompt(promptText(turn));
+        const messages = await agent.prompt(promptText(turn, messageId));
         const ended = performance.now();
-        const heard = messages.find(({ text }) => text.trim() && !isSilentSpokenCallReply(text));
+        const turnSpoken = spokenByWorkspace.get(workspace)!.slice(spokenBefore);
+        const heardAt = turn.typed
+          ? messages.find(({ text }) => text.trim() && !isSilentSpokenCallReply(text))?.at
+          : turnSpoken[0]?.at;
         const result = {
           say: turn.say,
           messages: messages.map(({ text }) => text),
+          spoken: turnSpoken.map(({ text }) => text),
           pages: shown.get(workspace)!.slice(pagesBefore),
           changed: changedFiles(before, snapshot(workspace)),
-          firstSeconds: Math.round(((heard?.at ?? ended) - started) / 1000),
+          firstSeconds: Math.round(((heardAt ?? ended) - started) / 1000),
           seconds: Math.round((ended - started) / 1000),
         };
         turns.push(result);
@@ -186,6 +231,9 @@ const converse = async (entry: Case, model: string, sample: number, port: number
   } catch (cause) {
     problems.push(`The sample did not run: ${String(cause)}`);
   } finally {
+    shown.delete(workspace);
+    spokenByWorkspace.delete(workspace);
+    latestMessageIdByWorkspace.delete(workspace);
     NodeFS.rmSync(root, { recursive: true, force: true });
   }
   return { model, case: entry.id, sample, problems, turns };
@@ -217,10 +265,15 @@ const summarize = (rows: ReadonlyArray<Row>, baseline: ReadonlyArray<Row> | unde
     for (const problem of row.problems) lines.push(`- FAILED: ${problem}`);
     for (const turn of row.turns) {
       lines.push(`- User: ${turn.say}`);
+      for (const text of turn.spoken ?? []) {
+        lines.push(`- Spoken: ${text.replaceAll("\n", "\n  ")}`);
+      }
       for (const text of turn.messages) lines.push(`- Agent: ${text.replaceAll("\n", "\n  ")}`);
       const pages = turn.pages.length > 0 ? `, ${turn.pages.length} shown on screen` : "";
       const changed = turn.changed.length > 0 ? `, changes: ${turn.changed.join(", ")}` : "";
-      const heard = turn.messages.some((text) => text.trim() && !isSilentSpokenCallReply(text));
+      const heard =
+        (turn.spoken?.length ?? 0) > 0 ||
+        turn.messages.some((text) => text.trim() && !isSilentSpokenCallReply(text));
       const wait = heard ? `first heard after ${turn.firstSeconds} s, ` : "nothing said, ";
       lines.push(`- ${wait}done after ${turn.seconds} s${pages}${changed}`);
     }

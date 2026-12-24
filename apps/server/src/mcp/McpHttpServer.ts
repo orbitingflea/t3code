@@ -135,6 +135,7 @@ import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
 import * as BackgroundJobTools from "../fork/backgroundJobs/BackgroundJobTools.ts";
+import * as SpokenCallTools from "../fork/spokenCall/SpokenCallTools.ts";
 import * as TreeChatTools from "../fork/treeChat/TreeChatTools.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
 import { requestUrl } from "../requestUrl.ts";
@@ -1660,6 +1661,10 @@ export const layerBackgroundJobToolkit = toolkitRegistration(
   BackgroundJobTools.BackgroundJobToolkit,
   BackgroundJobTools.layerHandlers,
 );
+const layerSpokenCallToolkit = toolkitRegistration(
+  SpokenCallTools.SpokenCallToolkit,
+  SpokenCallTools.layerHandlers,
+);
 export const layerTreeChatToolkit = toolkitRegistration(
   TreeChatTools.TreeChatToolkit,
   TreeChatTools.layerHandlers,
@@ -1788,6 +1793,7 @@ export const layerTools = Layer.mergeAll(
   layerHtmlToolkit,
   layerMessageToolkit,
   layerBackgroundJobToolkit,
+  layerSpokenCallToolkit,
 );
 
 const enabledWhenFallbackClient = {

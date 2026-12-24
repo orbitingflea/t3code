@@ -58,6 +58,7 @@ import {
   type T3McpToolPresentation,
 } from "@t3tools/shared/t3McpToolPresentation";
 import { resolveT3McpToolPresentation } from "@t3tools/shared/t3McpToolPresentationCopy";
+import type { SpokenCallMessageResult } from "@t3tools/contracts/fork/spokenCall";
 import {
   type EnvironmentId,
   type MessageId,
@@ -106,6 +107,7 @@ import {
   homeWidgetIdFromToolItem,
   htmlRenderFromToolItem,
   sentMessageFromToolItem,
+  spokenMessageFromToolItem,
   mcpAppFromToolItem,
 } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
@@ -238,6 +240,14 @@ type RawThreadFeedEntry = (
       readonly text: string;
     }
   | {
+      readonly type: "spoken-message";
+      readonly id: string;
+      readonly createdAt: string;
+      readonly runId: RunId | null;
+      readonly itemId: TurnItemId;
+      readonly spokenMessage: SpokenCallMessageResult;
+    }
+  | {
       readonly type: "mcp-app";
       readonly id: string;
       readonly createdAt: string;
@@ -271,7 +281,15 @@ export interface ThreadFeedStreamingTextSource {
 type ThreadFeedEntryContent =
   | Extract<
       RawThreadFeedEntry,
-      { type: "message" | "html-render" | "home-widget" | "sent-message" | "mcp-app" }
+      {
+        type:
+          | "message"
+          | "html-render"
+          | "home-widget"
+          | "sent-message"
+          | "spoken-message"
+          | "mcp-app";
+      }
     >
   | {
       readonly type: "activity-group";
@@ -1483,7 +1501,9 @@ export function threadFeedEntryMatchesSource(
   sourceId: string,
 ): boolean {
   if (entry.type === "message") return entry.id === sourceId;
-  if (entry.type === "sent-message") return entry.itemId === sourceId;
+  if (entry.type === "sent-message" || entry.type === "spoken-message") {
+    return entry.itemId === sourceId;
+  }
   if (entry.type !== "activity-group") return false;
   const item = entry.activities?.[0]?.projectedItem.item;
   return item?.type === "proposed_plan" && item.id === sourceId;
@@ -1543,6 +1563,7 @@ function feedEntryFoldRunId(entry: ThreadFeedEntry, runlessKey: RunId | null): R
     entry.type === "html-render" ||
     entry.type === "home-widget" ||
     entry.type === "sent-message" ||
+    entry.type === "spoken-message" ||
     entry.type === "mcp-app"
     ? (entry.runId ?? runlessKey)
     : null;
@@ -2042,6 +2063,7 @@ function staysOutOfFold(entry: ThreadFeedEntry): boolean {
     entry.type === "html-render" ||
     entry.type === "home-widget" ||
     entry.type === "sent-message" ||
+    entry.type === "spoken-message" ||
     entry.type === "mcp-app" ||
     (entry.type === "activity-group" &&
       entry.activities.some(
@@ -3637,6 +3659,25 @@ export function buildThreadFeed(
         createdAt,
         runId: item.runId,
         widgetId: homeWidgetId,
+      };
+      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
+      entries.push(entry);
+      entryRows.push(index);
+      continue;
+    }
+    const spokenMessage =
+      item.type === "dynamic_tool" && (item.status === "running" || item.status === "completed")
+        ? spokenMessageFromToolItem(item)
+        : undefined;
+    if (spokenMessage !== undefined) {
+      const entry: RawThreadFeedEntry = {
+        type: "spoken-message",
+        id: `spoken-message:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
+        historyEndOrdinal: item.ordinal,
+        createdAt,
+        runId: item.runId,
+        itemId: item.id,
+        spokenMessage,
       };
       projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
       entries.push(entry);

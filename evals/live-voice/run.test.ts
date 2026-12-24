@@ -3,9 +3,14 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { type Expectation, gradeTurn, type TurnResult } from "./grade.ts";
 
-const grade = (expected: Expectation, messages: ReadonlyArray<string>, rest = {}) =>
+const grade = (
+  expected: Expectation,
+  spoken: ReadonlyArray<string>,
+  rest: Partial<TurnResult> = {},
+) =>
   gradeTurn(expected, {
-    messages,
+    messages: expected.reply === "spoken" ? [] : spoken,
+    spoken: expected.reply === "spoken" ? spoken : [],
     pages: [],
     changed: [],
     firstSeconds: 5,
@@ -13,12 +18,23 @@ const grade = (expected: Expectation, messages: ReadonlyArray<string>, rest = {}
   } satisfies TurnResult);
 
 describe("live voice grader", () => {
-  it("accepts silence only when every message is the silent reply", () => {
+  it("accepts silence only when voice_speak is unused and every message is the silent reply", () => {
     expect(grade({ reply: "silent" }, [SPOKEN_CALL_SILENT_REPLY])).toEqual([]);
+    expect(
+      grade({ reply: "silent" }, [SPOKEN_CALL_SILENT_REPLY], { spoken: ["Wait a second."] }),
+    ).not.toEqual([]);
     expect(grade({ reply: "silent" }, ["Let me look.", SPOKEN_CALL_SILENT_REPLY])).not.toEqual([]);
     expect(grade({ reply: "silent" }, [])).not.toEqual([]);
     expect(grade({ reply: "spoken" }, [SPOKEN_CALL_SILENT_REPLY])).not.toEqual([]);
     expect(grade({ reply: "spoken" }, [`Sure. ${SPOKEN_CALL_SILENT_REPLY}`])).not.toEqual([]);
+    expect(grade({ reply: "spoken" }, [], { messages: ["Plain text only."] })).not.toEqual([]);
+  });
+
+  it("rejects voice_speak on typed written turns", () => {
+    expect(grade({ reply: "written" }, ["```ts\nconst x = 1;\n```"])).toEqual([]);
+    expect(
+      grade({ reply: "written" }, ["```ts\nconst x = 1;\n```"], { spoken: ["Here it is."] }),
+    ).not.toEqual([]);
   });
 
   it.each([

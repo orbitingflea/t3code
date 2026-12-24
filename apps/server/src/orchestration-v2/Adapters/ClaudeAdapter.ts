@@ -119,6 +119,7 @@ import {
   applyLaunchHookCommand,
   claudeHostEnvironment,
 } from "../../fork/launchHook/launchHook.ts";
+import { CLAUDE_READ_ONLY_SPOKEN_CALL_MCP_TOOLS } from "../../fork/spokenCall/SpokenCallMcpAccess.ts";
 import { CLAUDE_READ_ONLY_TREE_CHAT_MCP_TOOLS } from "../../fork/treeChat/TreeChatMcpAccess.ts";
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
@@ -3291,6 +3292,7 @@ export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__t3-code__html_preview",
   "mcp__t3-code__html_render",
   "mcp__t3-code__send_to_user",
+  ...CLAUDE_READ_ONLY_SPOKEN_CALL_MCP_TOOLS,
   ...CLAUDE_READ_ONLY_TREE_CHAT_MCP_TOOLS,
   "mcp__t3-code__t3_submit_output",
 ];

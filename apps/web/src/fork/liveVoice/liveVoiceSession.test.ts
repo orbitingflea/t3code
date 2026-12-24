@@ -1,6 +1,11 @@
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  SpokenCallUtteranceId,
+  type SpokenCallInterruptReason,
+  type SpokenCallPlaybackOutcome,
+} from "@t3tools/contracts/fork/spokenCall";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -594,11 +599,30 @@ describe("LiveVoiceSessionController", () => {
             readonly error: string | null;
           }) => void)
         | null;
-      sentences: ((sentences: ReadonlyArray<string>) => void) | null;
-    } = { playbackState: null, sentences: null };
-    const enqueued: string[] = [];
+      onPlay:
+        | ((event: {
+            readonly utteranceId: SpokenCallUtteranceId;
+            readonly text: string;
+            readonly sentences: ReadonlyArray<string>;
+          }) => void)
+        | null;
+    } = { playbackState: null, onPlay: null };
+    const played: string[] = [];
+    const speakingStates: boolean[] = [];
+    const playbackReports: Array<{
+      readonly utteranceId: SpokenCallUtteranceId;
+      readonly outcome: SpokenCallPlaybackOutcome;
+      readonly spokenSentenceCount: number;
+      readonly interruptReason?: SpokenCallInterruptReason | undefined;
+    }> = [];
+    let activeResolve:
+      | ((report: {
+          readonly outcome: SpokenCallPlaybackOutcome;
+          readonly spokenSentenceCount: number;
+          readonly interruptReason?: SpokenCallInterruptReason | undefined;
+        }) => void)
+      | null = null;
     let interrupts = 0;
-    let suppresses = 0;
     let pauseMicWhileSpeaking = false;
 
     const h = createHarness({
@@ -606,19 +630,35 @@ describe("LiveVoiceSessionController", () => {
       createSpokenPlayback: ({ onStateChange }) => {
         callbacks.playbackState = onStateChange;
         return {
-          enqueue: (sentences) => enqueued.push(...sentences),
-          interrupt: () => {
+          playUtterance: (sentences) => {
+            played.push(...sentences);
+            return new Promise((resolve) => {
+              activeResolve = resolve;
+            });
+          },
+          interrupt: (reason) => {
             interrupts += 1;
+            const resolve = activeResolve;
+            activeResolve = null;
+            resolve?.({
+              outcome: "interrupted",
+              spokenSentenceCount: 0,
+              interruptReason: reason ?? "manual_stop",
+            });
+            return 0;
           },
           notifySettingsChanged: () => {},
           dispose: () => {},
         };
       },
-      observeThreadSpeech: ({ onSentences: cb }) => {
-        callbacks.sentences = cb;
+      connectSpokenCall: ({ onPlay }) => {
+        callbacks.onPlay = onPlay;
         return {
-          suppressActive: () => {
-            suppresses += 1;
+          setUserSpeaking: (userSpeaking) => {
+            speakingStates.push(userSpeaking);
+          },
+          reportPlayback: (report) => {
+            playbackReports.push(report);
           },
           dispose: () => {},
         };
@@ -635,12 +675,16 @@ describe("LiveVoiceSessionController", () => {
       autoGainControl: true,
     });
 
-    // Calling stopAssistantPlayback while idle must NOT suppress incoming replies.
+    // Calling stopAssistantPlayback while idle returns false.
     expect(h.controller.stopAssistantPlayback()).toBe(false);
-    expect(suppresses).toBe(0);
 
-    callbacks.sentences?.(["Hello from the assistant."]);
-    expect(enqueued).toEqual(["Hello from the assistant."]);
+    const utteranceId = SpokenCallUtteranceId.make("utt-1");
+    callbacks.onPlay?.({
+      utteranceId,
+      text: "Hello from the assistant.",
+      sentences: ["Hello from the assistant."],
+    });
+    expect(played).toEqual(["Hello from the assistant."]);
     callbacks.playbackState?.({
       status: "speaking",
       usesSystemVoice: false,
@@ -655,11 +699,20 @@ describe("LiveVoiceSessionController", () => {
     expect(interrupts).toBe(0);
     expect(h.controller.getSnapshot().assistantPlayback).toBe("speaking");
 
-    // Sustained speech (10 frames = 320ms) triggers barge-in and suppresses remaining reply.
+    // Sustained speech (10 frames = 320ms) triggers barge-in and reports interrupted playback.
     h.emitSpeech(10, 0.9);
     expect(interrupts).toBe(1);
-    expect(suppresses).toBe(1);
     expect(h.controller.getSnapshot().assistantPlayback).toBe("idle");
+    await vi.waitFor(() => {
+      expect(playbackReports).toHaveLength(1);
+    });
+    expect(playbackReports[0]).toMatchObject({
+      utteranceId,
+      outcome: "interrupted",
+      spokenSentenceCount: 0,
+      interruptReason: "barge_in",
+    });
+    expect(speakingStates).toContain(true);
 
     // User's interrupting speech continues and sends with replyMode: "spoken".
     h.emitSpeech(10, 0.9);

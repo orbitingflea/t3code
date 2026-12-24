@@ -234,6 +234,8 @@ function entryCellType(entry: TimelineRow["entry"]): EntryCellType {
     case "activity-group":
     case "sent-message":
       return entry.type;
+    case "spoken-message":
+      return "sent-message";
     case "viewed-images":
     case "html-render":
     case "home-widget":
@@ -1861,7 +1863,9 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
               ? entry.message.text
               : entry.type === "sent-message"
                 ? entry.text
-                : null;
+                : entry.type === "spoken-message"
+                  ? entry.spokenMessage.text
+                  : null;
           if (text === null || text.trim().length === 0) continue;
           nextEntries.set(entry.id, text);
           prewarmed += 1;

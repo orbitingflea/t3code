@@ -1,5 +1,13 @@
 import type { SpeechPlayback } from "@t3tools/client-runtime/read-aloud";
+import type {
+  SpokenCallInterruptReason,
+  SpokenCallPlaybackOutcome,
+} from "@t3tools/contracts/fork/spokenCall";
 import { type ReadAloudSettings, SPEECH_SYNTHESIS_MAX_TEXT } from "@t3tools/contracts/readAloud";
+import {
+  shouldCountSentenceHeard,
+  splitLeadingSpokenClause,
+} from "@t3tools/shared/fork/spokenCallSentences";
 import { splitReadAloudText } from "@t3tools/shared/read-aloud";
 
 import { prepareSpokenCallPcmPlayback, type SpokenCallPcmOutput } from "./spokenCallPcmPlayback";
@@ -14,6 +22,13 @@ export interface SpokenCallPlaybackSnapshot {
   readonly error: string | null;
 }
 
+export interface SpokenCallPlaybackReport {
+  readonly outcome: SpokenCallPlaybackOutcome;
+  readonly spokenSentenceCount: number;
+  readonly interruptReason?: SpokenCallInterruptReason | undefined;
+  readonly error?: string | undefined;
+}
+
 export interface SpokenCallPlaybackDeps {
   readonly getSettings: () => ReadAloudSettings;
   readonly preparePlayback: (
@@ -26,17 +41,27 @@ export interface SpokenCallPlaybackDeps {
   readonly dispose?: () => void;
 }
 
-interface QueuedSentence {
+interface QueuedChunk {
   readonly id: number;
   readonly text: string;
+  readonly sentenceIndex: number;
+  readonly isFinalChunkOfSentence: boolean;
 }
 
 interface PrefetchedPlayback {
-  readonly sentenceId: number;
+  readonly chunkId: number;
   readonly settingsKey: string;
   readonly usesSystemVoice: boolean;
   readonly abort: AbortController;
   readonly promise: Promise<SpeechPlayback>;
+}
+
+interface ActiveUtterance {
+  readonly epoch: number;
+  readonly totalSentences: number;
+  completedSentences: number;
+  resolved: boolean;
+  readonly resolve: (report: SpokenCallPlaybackReport) => void;
 }
 
 const IDLE_PLAYBACK_SNAPSHOT: SpokenCallPlaybackSnapshot = {
@@ -106,18 +131,21 @@ export function createBrowserSpokenCallPlaybackDeps(input: {
 }
 
 /**
- * Streams queued sentences back-to-back with single-sentence lookahead on top of `SpeechPlayback`.
+ * Plays one gated spoken-call utterance sentence-by-sentence with single-chunk lookahead
+ * and reports exact sentence-level heard progress on completion or interruption.
  */
 export class SpokenCallPlaybackController {
   private readonly deps: SpokenCallPlaybackDeps;
   private snapshot: SpokenCallPlaybackSnapshot = IDLE_PLAYBACK_SNAPSHOT;
-  private readonly queue: QueuedSentence[] = [];
-  private nextSentenceId = 1;
+  private readonly queue: QueuedChunk[] = [];
+  private nextChunkId = 1;
   private drainRunning = false;
   private epoch = 0;
   private activeAbort: AbortController | null = null;
+  private activeChunk: QueuedChunk | null = null;
   private activePlayback: SpeechPlayback | null = null;
   private activeSpeed: number | null = null;
+  private activeUtterance: ActiveUtterance | null = null;
   private prefetched: PrefetchedPlayback | null = null;
   private disposed = false;
 
@@ -129,26 +157,60 @@ export class SpokenCallPlaybackController {
     return this.snapshot;
   }
 
-  enqueue(sentences: ReadonlyArray<string>): void {
-    if (this.disposed || sentences.length === 0) return;
+  playUtterance(sentences: ReadonlyArray<string>): Promise<SpokenCallPlaybackReport> {
+    if (this.disposed) {
+      return Promise.resolve({
+        outcome: "interrupted",
+        spokenSentenceCount: 0,
+        interruptReason: "hang_up",
+      });
+    }
+    if (this.activeUtterance !== null) {
+      this.interrupt("superseded");
+    }
+
     const settings = this.deps.getSettings();
     const maxChunkLength = settings.provider === "system" ? undefined : SPEECH_SYNTHESIS_MAX_TEXT;
-    let added = false;
-    for (const raw of sentences) {
-      const trimmed = raw.trim();
+    const chunks: QueuedChunk[] = [];
+    for (let sentenceIndex = 0; sentenceIndex < sentences.length; sentenceIndex += 1) {
+      const trimmed = sentences[sentenceIndex]!.trim();
       if (!trimmed) continue;
-      for (const chunk of splitReadAloudText(trimmed, maxChunkLength)) {
-        this.queue.push({ id: this.nextSentenceId++, text: chunk });
-        added = true;
+      const baseParts = splitReadAloudText(trimmed, maxChunkLength);
+      const parts =
+        sentenceIndex === 0 && baseParts.length === 1
+          ? splitLeadingSpokenClause(baseParts[0]!)
+          : baseParts;
+      for (let partIndex = 0; partIndex < parts.length; partIndex += 1) {
+        chunks.push({
+          id: this.nextChunkId++,
+          text: parts[partIndex]!,
+          sentenceIndex,
+          isFinalChunkOfSentence: partIndex === parts.length - 1,
+        });
       }
     }
-    if (!added) return;
-    this.publish({ ...this.snapshot, queuedCount: this.queue.length });
-    if (this.drainRunning) {
-      this.maybePrefetchNext();
-    } else {
-      void this.drain();
+
+    if (chunks.length === 0) {
+      return Promise.resolve({ outcome: "completed", spokenSentenceCount: sentences.length });
     }
+
+    const utteranceEpoch = ++this.epoch;
+    return new Promise<SpokenCallPlaybackReport>((resolve) => {
+      this.activeUtterance = {
+        epoch: utteranceEpoch,
+        totalSentences: sentences.length,
+        completedSentences: 0,
+        resolved: false,
+        resolve,
+      };
+      this.queue.push(...chunks);
+      this.publish({ ...this.snapshot, queuedCount: this.queue.length });
+      if (this.drainRunning) {
+        this.maybePrefetchNext();
+      } else {
+        void this.drain();
+      }
+    });
   }
 
   notifySettingsChanged(): void {
@@ -167,7 +229,19 @@ export class SpokenCallPlaybackController {
     }
   }
 
-  interrupt(): void {
+  interrupt(reason: SpokenCallInterruptReason = "manual_stop"): number {
+    const utterance = this.activeUtterance;
+    let spokenSentenceCount = utterance?.completedSentences ?? 0;
+    if (
+      utterance !== null &&
+      this.activeChunk !== null &&
+      this.activeChunk.isFinalChunkOfSentence &&
+      this.activePlayback !== null &&
+      shouldCountSentenceHeard(this.activePlayback.getProgress?.())
+    ) {
+      spokenSentenceCount = Math.max(spokenSentenceCount, this.activeChunk.sentenceIndex + 1);
+    }
+
     this.epoch += 1;
     this.queue.length = 0;
     this.discardPrefetch();
@@ -175,16 +249,35 @@ export class SpokenCallPlaybackController {
     this.activeAbort = null;
     const playback = this.activePlayback;
     this.activePlayback = null;
+    this.activeChunk = null;
     this.activeSpeed = null;
     playback?.stop();
     this.publish(IDLE_PLAYBACK_SNAPSHOT);
+
+    if (utterance !== null) {
+      this.resolveUtterance(utterance, {
+        outcome: "interrupted",
+        spokenSentenceCount,
+        interruptReason: reason,
+      });
+    }
+    return spokenSentenceCount;
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.interrupt();
+    this.interrupt("hang_up");
     this.deps.dispose?.();
+  }
+
+  private resolveUtterance(utterance: ActiveUtterance, report: SpokenCallPlaybackReport): void {
+    if (utterance.resolved) return;
+    utterance.resolved = true;
+    if (this.activeUtterance === utterance) {
+      this.activeUtterance = null;
+    }
+    utterance.resolve(report);
   }
 
   private discardPrefetch(): void {
@@ -211,7 +304,7 @@ export class SpokenCallPlaybackController {
       });
     void promise.catch(() => undefined);
     this.prefetched = {
-      sentenceId: next.id,
+      chunkId: next.id,
       settingsKey: settingsCacheKey(settings),
       usesSystemVoice: false,
       abort,
@@ -223,6 +316,8 @@ export class SpokenCallPlaybackController {
     if (this.drainRunning || this.disposed) return;
     this.drainRunning = true;
     const runEpoch = this.epoch;
+    const utterance = this.activeUtterance;
+    let firstError: string | null = null;
 
     try {
       while (!this.disposed && runEpoch === this.epoch && this.queue.length > 0) {
@@ -242,7 +337,7 @@ export class SpokenCallPlaybackController {
         try {
           if (
             this.prefetched &&
-            this.prefetched.sentenceId === current.id &&
+            this.prefetched.chunkId === current.id &&
             this.prefetched.settingsKey === currentKey
           ) {
             const prefetched = this.prefetched;
@@ -262,15 +357,18 @@ export class SpokenCallPlaybackController {
             error instanceof Error && error.message.trim().length > 0
               ? error.message
               : "Could not synthesize voice reply.";
+          firstError = message;
           this.activeAbort = null;
+          this.queue.length = 0;
+          this.discardPrefetch();
           this.publish({
-            status: this.queue.length > 0 ? "synthesizing" : "idle",
+            status: "idle",
             usesSystemVoice: false,
-            queuedCount: this.queue.length,
+            queuedCount: 0,
             error: message,
           });
           this.deps.onError?.(message);
-          continue;
+          break;
         }
 
         if (this.disposed || runEpoch !== this.epoch) {
@@ -279,6 +377,7 @@ export class SpokenCallPlaybackController {
         }
 
         this.activeAbort = null;
+        this.activeChunk = current;
         this.activePlayback = playback;
         this.activeSpeed = settings.speed;
         this.publish({
@@ -294,22 +393,35 @@ export class SpokenCallPlaybackController {
           void playback.finished.catch(() => undefined);
           await playback.play();
           await playback.finished;
+          if (!this.disposed && runEpoch === this.epoch && current.isFinalChunkOfSentence) {
+            if (utterance !== null && utterance.epoch === runEpoch) {
+              utterance.completedSentences = Math.max(
+                utterance.completedSentences,
+                current.sentenceIndex + 1,
+              );
+            }
+          }
         } catch (error) {
           if (this.disposed || runEpoch !== this.epoch) return;
           const message =
             error instanceof Error && error.message.trim().length > 0
               ? error.message
               : "Could not play voice reply.";
+          firstError = message;
+          this.queue.length = 0;
+          this.discardPrefetch();
           this.deps.onError?.(message);
           this.publish({
-            status: this.queue.length > 0 ? "synthesizing" : "idle",
+            status: "idle",
             usesSystemVoice: false,
-            queuedCount: this.queue.length,
+            queuedCount: 0,
             error: message,
           });
+          break;
         } finally {
           if (this.activePlayback === playback) {
             this.activePlayback = null;
+            this.activeChunk = null;
             this.activeSpeed = null;
           }
           playback.stop();
@@ -317,8 +429,21 @@ export class SpokenCallPlaybackController {
       }
     } finally {
       this.drainRunning = false;
+      if (utterance !== null && utterance.epoch === runEpoch && !utterance.resolved) {
+        if (firstError !== null) {
+          this.resolveUtterance(utterance, {
+            outcome: "error",
+            spokenSentenceCount: utterance.completedSentences,
+            error: firstError,
+          });
+        } else if (!this.disposed && runEpoch === this.epoch && this.queue.length === 0) {
+          this.resolveUtterance(utterance, {
+            outcome: "completed",
+            spokenSentenceCount: utterance.totalSentences,
+          });
+        }
+      }
       if (!this.disposed && this.queue.length > 0) {
-        // Sentences enqueued after an interrupt while the prior drain was settling must resume now.
         void this.drain();
       } else if (!this.disposed && runEpoch === this.epoch && this.queue.length === 0) {
         this.publish({

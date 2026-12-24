@@ -17,6 +17,8 @@ import {
   type ClientGuardedRpcTag,
   clientRpcRequiredScopes,
 } from "@t3tools/contracts/clientRpcPermissions";
+import { SPOKEN_CALL_WS_METHODS } from "@t3tools/contracts/fork/spokenCall";
+import { TREE_CHAT_WS_METHODS } from "@t3tools/contracts/fork/treeChat";
 import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Cause from "effect/Cause";
@@ -31,7 +33,6 @@ import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import { TREE_CHAT_WS_METHODS } from "@t3tools/contracts/fork/treeChat";
 
 export class EnvironmentRpcUnavailableError extends Schema.TaggedError<EnvironmentRpcUnavailableError>()(
   "EnvironmentRpcUnavailableError",
@@ -94,6 +95,7 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.subscribeProjectClones
   | typeof WS_METHODS.terminalAttach
   | typeof WS_METHODS.terminalObserve
+  | typeof SPOKEN_CALL_WS_METHODS.subscribe
   | typeof TREE_CHAT_WS_METHODS.subscribe;
 
 export type EnvironmentStreamCommandRpcTag =

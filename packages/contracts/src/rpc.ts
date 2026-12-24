@@ -103,6 +103,7 @@ import {
 } from "./acpRegistry.ts";
 import { ExternalLauncherError, LaunchEditorInput } from "./editor.ts";
 import { WsAnytaskGetBoardRpc, WsAnytaskReadTaskRpc } from "./fork/anytaskDashboard.ts";
+import { WS_SPOKEN_CALL_RPCS } from "./fork/spokenCall.ts";
 import { WS_TREE_CHAT_RPCS } from "./fork/treeChat.ts";
 import { WS_VOICE_TRANSCRIPTION_RPCS } from "./fork/voiceTranscription.ts";
 import { WsHostMonitorGetSnapshotRpc } from "./fork/hostMonitor.ts";
@@ -3062,6 +3063,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsSubscribeDeviceStateRpc,
   WsAnytaskGetBoardRpc,
   WsAnytaskReadTaskRpc,
+  ...WS_SPOKEN_CALL_RPCS,
   ...WS_TREE_CHAT_RPCS,
   ...WS_VOICE_TRANSCRIPTION_RPCS,
   WsHostMonitorGetSnapshotRpc,

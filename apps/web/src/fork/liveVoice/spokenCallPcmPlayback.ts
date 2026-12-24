@@ -52,10 +52,15 @@ function createStreamingPcmPlayback(input: {
   readonly resolveOutput: () => SpokenCallPcmOutput | null;
 }): SpeechPlayback {
   const pendingChunks: Float32Array[] = [];
-  const activeSources = new Set<AudioBufferSourceNode>();
+  const activeSources = new Map<
+    AudioBufferSourceNode,
+    { readonly startAt: number; readonly duration: number }
+  >();
   let carryByte: number | null = null;
   let output: SpokenCallPcmOutput | null = null;
   let nextStartTime = 0;
+  let totalScheduledDuration = 0;
+  let completedDuration = 0;
   let started = false;
   let stopped = false;
   let streamDone = false;
@@ -105,10 +110,14 @@ function createStreamingPcmPlayback(input: {
       source.connect(destination);
       const now = context.currentTime;
       const startAt = nextStartTime > now ? nextStartTime : now + INITIAL_LEAD_SECONDS;
-      nextStartTime = startAt + buffer.duration;
-      activeSources.add(source);
+      const duration = buffer.duration;
+      nextStartTime = startAt + duration;
+      totalScheduledDuration += duration;
+      activeSources.set(source, { startAt, duration });
       source.onended = () => {
-        activeSources.delete(source);
+        if (activeSources.delete(source)) {
+          completedDuration += duration;
+        }
         try {
           source.disconnect();
         } catch {}
@@ -171,7 +180,7 @@ function createStreamingPcmPlayback(input: {
       pendingChunks.length = 0;
       input.streamAbort.abort();
       void reader.cancel().catch(() => undefined);
-      for (const source of activeSources) {
+      for (const source of activeSources.keys()) {
         source.onended = null;
         try {
           source.stop();
@@ -182,6 +191,26 @@ function createStreamingPcmPlayback(input: {
       }
       activeSources.clear();
       resolveFinished();
+    },
+    getProgress: () => {
+      if (!output || totalScheduledDuration <= 0) {
+        return { playedSeconds: 0, totalSeconds: null };
+      }
+      const now = output.context.currentTime;
+      let activePlayed = 0;
+      for (const window of activeSources.values()) {
+        if (now > window.startAt) {
+          activePlayed += Math.min(window.duration, now - window.startAt);
+        }
+      }
+      const playedSeconds = Math.max(
+        0,
+        Math.min(totalScheduledDuration, completedDuration + activePlayed),
+      );
+      return {
+        playedSeconds,
+        totalSeconds: streamDone ? totalScheduledDuration : null,
+      };
     },
     finished: finished.promise,
   };

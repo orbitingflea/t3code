@@ -46,6 +46,7 @@ import { isProviderSignOutPrompt } from "../orchestration-v2/CommandPolicy.ts";
 import { ANYTASK_WS_METHODS } from "@t3tools/contracts/fork/anytaskDashboard";
 import { HOST_MONITOR_WS_METHODS } from "@t3tools/contracts/fork/hostMonitor";
 import { QUOTA_FORECAST_WS_METHODS } from "@t3tools/contracts/fork/quotaForecast";
+import { SPOKEN_CALL_WS_METHODS } from "@t3tools/contracts/fork/spokenCall";
 import { TREE_CHAT_WS_METHODS } from "@t3tools/contracts/fork/treeChat";
 import { VOICE_TRANSCRIPTION_WS_METHODS } from "@t3tools/contracts/fork/voiceTranscription";
 
@@ -279,6 +280,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.subscribeDeviceState]: AuthOrchestrationReadScope,
   [ANYTASK_WS_METHODS.getBoard]: AuthFilesystemReadScope,
   [ANYTASK_WS_METHODS.readTask]: AuthFilesystemReadScope,
+  [SPOKEN_CALL_WS_METHODS.subscribe]: AuthOrchestrationOperateScope,
   [TREE_CHAT_WS_METHODS.getTree]: AuthOrchestrationReadScope,
   [TREE_CHAT_WS_METHODS.postUserNode]: AuthOrchestrationOperateScope,
   [TREE_CHAT_WS_METHODS.editUserNode]: AuthOrchestrationOperateScope,

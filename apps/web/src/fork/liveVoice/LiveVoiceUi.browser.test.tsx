@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { render } from "../../../test/render";
+import { SpokenMessageTimelineRow } from "./SpokenMessageTimelineRow";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import {
   __resetClientSettingsPersistenceForTests,
@@ -500,9 +501,13 @@ describe("Live voice UI", () => {
       createSpokenPlayback: ({ onStateChange }) => {
         callbacks.playbackState = onStateChange;
         return {
-          enqueue: () => {},
+          playUtterance: async (sentences) => ({
+            outcome: "completed",
+            spokenSentenceCount: sentences.length,
+          }),
           interrupt: () => {
             interrupts += 1;
+            return 0;
           },
           notifySettingsChanged: () => {
             settingsChanges += 1;
@@ -510,8 +515,9 @@ describe("Live voice UI", () => {
           dispose: () => {},
         };
       },
-      observeThreadSpeech: () => ({
-        suppressActive: () => {},
+      connectSpokenCall: () => ({
+        setUserSpeaking: () => {},
+        reportPlayback: () => {},
         dispose: () => {},
       }),
     });
@@ -659,5 +665,59 @@ describe("Live voice UI", () => {
     } finally {
       __resetClientSettingsPersistenceForTests();
     }
+  });
+
+  it("renders spoken call timeline rows with full text and inline cutoff markers when interrupted", async () => {
+    await using screen = await render(
+      <div>
+        <SpokenMessageTimelineRow
+          row={{
+            kind: "spoken-message",
+            id: "spoken-1",
+            createdAt: "2026-12-24T00:00:00.000Z",
+            spokenMessage: {
+              status: "completed",
+              text: "All done.",
+              heardCount: 1,
+              totalSentences: 1,
+              cutoffCharIndex: 9,
+            },
+          }}
+        />
+        <SpokenMessageTimelineRow
+          row={{
+            kind: "spoken-message",
+            id: "spoken-2",
+            createdAt: "2026-12-24T00:00:01.000Z",
+            spokenMessage: {
+              status: "interrupted",
+              text: "First sentence. Second sentence.",
+              heardCount: 1,
+              totalSentences: 2,
+              cutoffCharIndex: 15,
+              interruptReason: "barge_in",
+            },
+          }}
+        />
+      </div>,
+    );
+
+    await expect.element(screen.getByText("All done.")).toBeVisible();
+    await expect.element(screen.getByText("Stopped here")).toBeVisible();
+    const rows = document.querySelectorAll('[data-testid="spoken-call-message"]');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.textContent).toContain("All done.");
+    expect(rows[0]?.querySelector('[data-testid="spoken-call-cutoff-marker"]')).toBeNull();
+    expect(rows[1]?.textContent).toContain("First sentence.");
+    expect(rows[1]?.textContent).toContain("Stopped here");
+    expect(rows[1]?.textContent).toContain("Second sentence.");
+    const marker = rows[1]?.querySelector('[data-testid="spoken-call-cutoff-marker"]');
+    expect(marker).not.toBeNull();
+    expect(rows[1]?.textContent?.indexOf("First sentence.")).toBeLessThan(
+      rows[1]?.textContent?.indexOf("Stopped here") ?? -1,
+    );
+    expect(rows[1]?.textContent?.indexOf("Stopped here")).toBeLessThan(
+      rows[1]?.textContent?.indexOf("Second sentence.") ?? -1,
+    );
   });
 });

@@ -61,7 +61,7 @@ describe("SpokenCallPlaybackController", () => {
       },
     });
 
-    playback.enqueue(["First sentence.", "Second sentence."]);
+    const playPromise = playback.playUtterance(["First sentence.", "Second sentence."]);
 
     await vi.waitFor(() => {
       expect(requests).toHaveLength(2);
@@ -99,6 +99,10 @@ describe("SpokenCallPlaybackController", () => {
       expect(playback.getSnapshot().status).toBe("speaking");
     });
     requests[2]!.finish();
+    expect(await playPromise).toEqual({
+      outcome: "completed",
+      spokenSentenceCount: 2,
+    });
     await vi.waitFor(() => {
       expect(playback.getSnapshot().status).toBe("idle");
     });
@@ -106,7 +110,7 @@ describe("SpokenCallPlaybackController", () => {
     playback.dispose();
   });
 
-  it("interrupts active playback and resumes immediately when a new sentence arrives before prior drain settles", async () => {
+  it("reports sentence-level heard progress with near-end rounding on interruption", async () => {
     const settings: ReadAloudSettings = {
       ...DEFAULT_READ_ALOUD_SETTINGS,
       provider: "openai-realtime",
@@ -119,6 +123,7 @@ describe("SpokenCallPlaybackController", () => {
       readonly text: string;
       readonly signal: AbortSignal;
       readonly finish: () => void;
+      progress: { playedSeconds: number; totalSeconds: number | null };
       stopped: boolean;
     }> = [];
     let disposedDeps = 0;
@@ -130,7 +135,13 @@ describe("SpokenCallPlaybackController", () => {
       },
       preparePlayback: async (text, _settings, signal): Promise<SpeechPlayback> => {
         const finished = Promise.withResolvers<void>();
-        const entry = { text, signal, finish: finished.resolve, stopped: false };
+        const entry = {
+          text,
+          signal,
+          finish: finished.resolve,
+          progress: { playedSeconds: 0.4, totalSeconds: 2.0 },
+          stopped: false,
+        };
         requests.push(entry);
         return {
           play: async () => {},
@@ -139,32 +150,44 @@ describe("SpokenCallPlaybackController", () => {
             entry.stopped = true;
             finished.resolve();
           },
+          getProgress: () => entry.progress,
           finished: finished.promise,
         };
       },
     });
 
-    playback.enqueue(["One.", "Two.", "Three."]);
+    const firstUtterance = playback.playUtterance(["One.", "Two.", "Three."]);
     await vi.waitFor(() => {
       expect(requests).toHaveLength(2);
     });
 
-    // Interrupt and immediately enqueue a fresh sentence before microtasks settle.
-    playback.interrupt();
+    // Interrupting near the end of sentence 1 (>= 85%) rounds sentence 1 up to heard.
+    requests[0]!.progress = { playedSeconds: 1.8, totalSeconds: 2.0 };
+    expect(playback.interrupt("barge_in")).toBe(1);
     expect(requests[0]!.stopped).toBe(true);
     expect(requests[1]!.signal.aborted).toBe(true);
+    expect(await firstUtterance).toEqual({
+      outcome: "interrupted",
+      spokenSentenceCount: 1,
+      interruptReason: "barge_in",
+    });
 
-    playback.enqueue(["Fresh turn."]);
+    const secondUtterance = playback.playUtterance(["Fresh turn.", "Next."]);
     await vi.waitFor(() => {
-      expect(requests).toHaveLength(3);
+      expect(requests).toHaveLength(4);
       expect(playback.getSnapshot().status).toBe("speaking");
     });
     expect(requests[2]!.text).toBe("Fresh turn.");
 
-    requests[2]!.finish();
-    await vi.waitFor(() => {
-      expect(playback.getSnapshot().status).toBe("idle");
+    // Interrupting mid-sentence keeps it unheard.
+    requests[2]!.progress = { playedSeconds: 0.5, totalSeconds: 2.0 };
+    expect(playback.interrupt("barge_in")).toBe(0);
+    expect(await secondUtterance).toEqual({
+      outcome: "interrupted",
+      spokenSentenceCount: 0,
+      interruptReason: "barge_in",
     });
+
     playback.dispose();
     expect(disposedDeps).toBe(1);
     playback.dispose();

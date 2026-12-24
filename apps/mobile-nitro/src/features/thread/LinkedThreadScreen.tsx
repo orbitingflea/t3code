@@ -11,6 +11,7 @@ import {
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { formatSpokenCallMessageDisplay } from "@t3tools/shared/fork/spokenCallSentences";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
 import { useState } from "react";
@@ -53,6 +54,11 @@ function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
     );
   }
   if (entry.type === "sent-message") return <Markdown text={entry.text} />;
+  if (entry.type === "spoken-message") {
+    return (
+      <Markdown text={formatSpokenCallMessageDisplay(entry.spokenMessage).inlineDisplayText} />
+    );
+  }
   if (entry.type !== "message" || entry.message.text.trim() === "") return null;
   return entry.message.role === "user" ? (
     <View

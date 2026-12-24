@@ -108,6 +108,8 @@ export type SpeechPlayback = {
   setSpeed?: (speed: number) => void;
   /** Reports how loud what plays is, from 0 to 1, while it plays; returns the unsubscribe. */
   levels?: (listener: (level: number) => void) => () => void;
+  /** Current playback progress used to round near-end interruptions up to heard. */
+  getProgress?: () => { readonly playedSeconds: number; readonly totalSeconds: number | null };
 };
 
 /** What a read-aloud message is reading now, for clients to highlight. */

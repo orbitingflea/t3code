@@ -3,6 +3,7 @@ import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import { ANYTASK_WS_METHODS } from "@t3tools/contracts/fork/anytaskDashboard";
 import { HOST_MONITOR_WS_METHODS } from "@t3tools/contracts/fork/hostMonitor";
 import { QUOTA_FORECAST_WS_METHODS } from "@t3tools/contracts/fork/quotaForecast";
+import { SPOKEN_CALL_RPC_AGGREGATES } from "@t3tools/contracts/fork/spokenCall";
 import { TREE_CHAT_RPC_AGGREGATES } from "@t3tools/contracts/fork/treeChat";
 import { VOICE_TRANSCRIPTION_RPC_AGGREGATES } from "@t3tools/contracts/fork/voiceTranscription";
 import * as Effect from "effect/Effect";
@@ -301,6 +302,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.subscribeDeviceState]: "device",
   [ANYTASK_WS_METHODS.getBoard]: "anytask",
   [ANYTASK_WS_METHODS.readTask]: "anytask",
+  ...SPOKEN_CALL_RPC_AGGREGATES,
   ...TREE_CHAT_RPC_AGGREGATES,
   ...VOICE_TRANSCRIPTION_RPC_AGGREGATES,
   [HOST_MONITOR_WS_METHODS.getSnapshot]: "hostMonitor",
