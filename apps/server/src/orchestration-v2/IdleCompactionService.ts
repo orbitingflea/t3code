@@ -1,4 +1,8 @@
+import { CommandId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { IDLE_COMPACTION_TEXT } from "@t3tools/contracts/orchestrationV2";
+import { scheduledTaskThreadMode } from "@t3tools/contracts/scheduledTask";
 import {
+<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
   CommandId,
   IDLE_COMPACTION_TEXT,
   type OrchestrationV2Run,
@@ -9,6 +13,11 @@ import {
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
+=======
+  resolveIdleCompaction,
+  resolveProjectProviderInstanceEnabled,
+} from "@t3tools/contracts/settings";
+>>>>>>> 6994b011d2
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -30,6 +39,7 @@ import { BackgroundCompactions } from "./BackgroundCompactionService.ts";
 import { idleCompactionWindow } from "./IdleCompaction.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
 /**
  * Sends `/compact` to an idle Claude thread shortly before its prompt cache expires, or right
@@ -44,6 +54,7 @@ export const make = Effect.gen(function* () {
   const lastUserInput = yield* LastUserInput.LastUserInput;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
   const backgroundCompactions = yield* BackgroundCompactions;
+  const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
 
   /** When the scheduled task that sent this run fires again in the same session, or null. */
   const nextScheduledRunMs = Effect.fn("IdleCompactionService.nextScheduledRunMs")(function* (
@@ -151,10 +162,18 @@ export const make = Effect.gen(function* () {
         const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
         const window = idleCompactionWindow(records, nowMs, policy, lastUserInputMs);
         if (window?.runId !== run.id) return;
+<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
         // The next scheduled run would miss the cache, so compact while it is warm.
         const compactNow =
           nextRunMs !== null && policy.driver === "claudeAgent" && nextRunMs > window.endMs;
         if (!compactNow && recordsPolicy === null) return;
+=======
+        // The next scheduled run would miss the cache, so compact while it is warm, unless
+        // this run's own native background work is still running.
+        const compactNow =
+          nextRunMs !== null && nextRunMs > window.endMs && !window.hasNativeBackgroundWork;
+        if (!compactNow && recordsMode !== "beforeCacheExpires") return;
+>>>>>>> 6994b011d2
         if (!compactNow && nowMs < window.startMs) {
           yield* Effect.sleep(Duration.millis(window.startMs - nowMs));
           continue;
@@ -177,6 +196,7 @@ export const make = Effect.gen(function* () {
             : Option.some(yield* settle);
           if (Option.isNone(waited) || waited.value) continue;
         }
+<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
         // Turn-end checkpoint capture holds the latest run as waiting in dispatchMessage; wait
         // for it to settle and re-check idleness so the command receipt is not burned on a no-op.
         if (
@@ -184,6 +204,24 @@ export const make = Effect.gen(function* () {
           (yield* orchestrator.awaitLatestRunCapture(threadId))
         ) {
           continue;
+=======
+        // An owed wake is about to start its own run; a /compact now would get ahead of it.
+        if (window.hasNativeBackgroundWork) {
+          const providerThread = records.providerThreads.find(
+            (candidate) => candidate.id === records.thread.activeProviderThreadId,
+          );
+          const session =
+            providerThread?.providerSessionId == null
+              ? Option.none()
+              : yield* providerSessions.get(providerThread.providerSessionId);
+          if (
+            providerThread !== undefined &&
+            Option.isSome(session) &&
+            session.value.owesBackgroundWake !== undefined &&
+            (yield* session.value.owesBackgroundWake(providerThread))
+          )
+            return;
+>>>>>>> 6994b011d2
         }
         yield* orchestrator.dispatch({
           type: "message.dispatch",

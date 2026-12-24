@@ -1,15 +1,16 @@
 import {
   type NodeId,
-  type OrchestrationV2ProviderCapabilities,
-  type OrchestrationV2ProviderThread,
-  ProviderDriverKind,
-  ProviderInstanceId,
   type ProviderSessionId,
-  ProviderThreadId,
-  ProviderTurnId,
   type RunId,
   type ThreadId,
-} from "@t3tools/contracts";
+  ProviderThreadId,
+  ProviderTurnId,
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ProviderCapabilities,
+  OrchestrationV2ProviderThread,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -253,6 +254,7 @@ export const make = (input: {
             providerThreadId: turn.providerThread.id,
             raw: turn,
           });
+          yield* turn.onPromptOffer ?? Effect.void;
           rememberTurn(turn, startedAt);
         }),
         compactThread: Effect.fn("Story.StubAdapter.compactThread")(function* (turn) {
@@ -275,6 +277,11 @@ export const make = (input: {
               providerTurnId: steer.providerTurnId,
               messageId: steer.message.messageId,
               text: steer.message.text,
+<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
+=======
+              requeuedIfUnread: steer.requeuedIfUnread === true,
+              delegatedCompletion: steer.message.delegatedCompletion !== undefined,
+>>>>>>> 6994b011d2
               raw: steer,
             })
             .pipe(Effect.asVoid),

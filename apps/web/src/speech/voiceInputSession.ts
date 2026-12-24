@@ -10,21 +10,27 @@ import {
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentInternalError } from "@t3tools/contracts/environmentHttp";
+import { type ClientSettings, DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type {
   CloudSpeechModelId,
   CloudSpeechProvider,
-  ClientSettings,
-  EnvironmentId,
   EnvironmentSpeechStatus,
   ServerModelDictationContext,
   SpeechCustomWords,
   SpeechPostProcessingOptions,
   SpeechStreamText,
   SpeechTranscriptionOptions,
+<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS, EnvironmentInternalError } from "@t3tools/contracts";
 import { isSilentVoiceSamples } from "@t3tools/shared/fork/voiceTranscription";
 import { encodeSpeechWav, resolveSpeechVocabulary } from "@t3tools/shared/speech";
+=======
+} from "@t3tools/contracts/speech";
+import { resolveSpeechVocabulary } from "@t3tools/shared/speech";
+>>>>>>> 6994b011d2
 import * as Schema from "effect/Schema";
 import { useEffect, useSyncExternalStore } from "react";
 

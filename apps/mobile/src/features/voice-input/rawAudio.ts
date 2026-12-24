@@ -3,8 +3,12 @@ import {
   fileAttachmentTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
 import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
+<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts";
 import { isSilentVoiceSamples } from "@t3tools/shared/fork/voiceTranscription";
+=======
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
+>>>>>>> 6994b011d2
 import {
   encodeSpeechWav,
   m4aRecordingName,

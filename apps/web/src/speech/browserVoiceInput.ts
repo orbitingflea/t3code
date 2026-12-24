@@ -21,10 +21,16 @@ import type {
   CloudSpeechModelId,
   CloudSpeechProvider,
   EnvironmentSpeechStatus,
+<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
   ServerModelDictationContext,
   SpeechStreamText,
   SpeechTranscriptionOptions,
 } from "@t3tools/contracts";
+=======
+  CloudSpeechModelId,
+  CloudSpeechProvider,
+} from "@t3tools/contracts/speech";
+>>>>>>> 6994b011d2
 import * as Schema from "effect/Schema";
 
 import { readAppleSpeechLocales, resolveAppleSpeechLocale } from "./appleSpeech";

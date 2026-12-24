@@ -1,3 +1,4 @@
+<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
 import {
   type OrchestrationV2ThreadShell,
   ProjectId,
@@ -7,6 +8,15 @@ import {
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
+=======
+import { ProjectId, RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+>>>>>>> 6994b011d2
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
