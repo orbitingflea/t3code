@@ -99,7 +99,8 @@ import {
   microphoneEntryKey,
   rememberMicrophones,
 } from "../voice/microphonePriority.ts";
-import { deviceMicrophoneOrder, useLocalSpeechAvailable } from "../voice/voiceSession.ts";
+import { deviceMicrophoneOrder } from "../voice/microphone.ts";
+import { useLocalSpeechAvailable } from "../voice/voiceSession.ts";
 import {
   ActionRow,
   ChoiceRow,
@@ -110,6 +111,7 @@ import {
   TextBlock,
   ToggleRow,
 } from "./controls.tsx";
+import { VoiceCallSection } from "./VoiceCallSection.tsx";
 
 const isDownloading = (model: EnvironmentSpeechModel) =>
   model.state === "downloading" || model.state === "verifying";
@@ -912,6 +914,8 @@ export function VoiceScreen() {
       </GroupedSection>
 
       <VoiceTranscriptionModelSection />
+
+      <VoiceCallSection />
 
       <GroupedSection>
         <GroupedRow

@@ -2,7 +2,7 @@
 
 Dictate into the composer, citation comments, diff/file annotations, PR comments, and desktop browser annotations. Dictated text lands in your draft for review—nothing is sent to an agent until you submit. You can also [send a recording](#send-a-recording) or [talk hands-free](#talk-hands-free).
 
-On web and desktop, the screen does not turn off by itself while you record or talk in a call. On a phone, the microphone may still stop if you lock it or switch to another app.
+On web and desktop, the screen does not turn off by itself while you record or talk in a call. In a phone's browser, the microphone may still stop if you lock the phone or switch to another app.
 
 ## Send a recording
 
@@ -20,13 +20,19 @@ Dictation applies when **Raw audio** is off, in other editors, and when neither 
 
 ## Talk hands-free
 
-On web and desktop, press the live voice button beside the composer microphone to start a call with the thread's agent. Speak normally: each time you finish a thought, T3 Code sends it for you, even while the agent is working. Replies arrive as text in the thread. Calls need a model that supports audio or a server transcription provider.
+Talk with the thread's agent without touching the composer. Speak normally: each time you finish a thought, T3 Code sends it for you, even while the agent is working. In **live voice** replies arrive as text in the thread; in a **voice call** the agent also answers aloud. Both need a model that supports audio.
+
+- **Web and desktop**: Press the live voice or voice call button beside the composer microphone.
+- **Mobile (Nitro app)**: Hold the composer's microphone button to choose **Voice input**, **Live voice**, or **Voice call**, then tap it to start. The button keeps your choice. Live voice and voice calls start in threads that already have a message. **Settings → Voice → Voice call** picks the voice and speed of replies.
+- **Screen**: In the Nitro app the screen stays on while you record or talk. Turn it off during a voice call and the call goes on; live voice mutes until you return.
+
+A few things to know:
 
 - If you pause mid-sentence, T3 Code keeps listening. After 10 seconds of silence it sends what you said.
 - When you talk for a while, the agent gets the first part early so it can start reading. It answers once you finish.
-- To ask about a passage, select it in the thread before you speak.
-- Press `Esc` while speaking to keep what T3 Code has not sent yet in your draft. **Mute** and **Hang up** send what you have said so far.
-- The call stays with its thread when you open another one. Use the bar at the top to mute, hang up, or go back to the thread. Starting a call in another thread ends the first one.
+- On web and desktop, select a passage in the thread before you speak to ask about it.
+- On web and desktop, press `Esc` while speaking to keep what T3 Code has not sent yet in your draft. **Mute** and **Hang up** send what you have said so far.
+- The call stays with its thread when you open another one. On web and desktop, use the bar at the top to mute, hang up, or go back to the thread; on mobile, a small control at the edge of the screen hangs up. Starting a call in another thread ends the first one.
 - In a draft that will create a new worktree, send a first message before you start a call.
 
 ## Choose where audio goes

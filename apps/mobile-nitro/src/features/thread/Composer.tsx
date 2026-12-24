@@ -156,7 +156,7 @@ import {
 } from "../../ui/ComposerEditor.tsx";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { Icon } from "../../ui/Icon.tsx";
-import { MenuOverlay } from "../../ui/MenuButton.tsx";
+import { type MenuItem, MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -192,6 +192,8 @@ import {
 import { ComposerFeedback } from "./ComposerFeedback.tsx";
 import { ComposerUsageLimits } from "./ComposerUsageLimits.tsx";
 import { useDictation } from "./dictation.ts";
+import { useComposerVoiceButton } from "../voice/composerVoiceButton.ts";
+import { LiveVoiceBar } from "../voice/LiveVoiceBar.tsx";
 import { globalVoiceSession } from "../voice/voiceSession.ts";
 import {
   type ComposerSendPresentation,
@@ -351,6 +353,38 @@ function SendButton(props: {
             onPress={() => props.onSend()}
           />
         ) : null
+      }
+    />
+  );
+}
+
+/** A voice mode's button; a long press chooses between the modes. */
+function VoiceButton(props: {
+  readonly icon: string;
+  readonly title: string;
+  readonly onPress: () => void;
+  readonly large: boolean;
+  readonly enabled: boolean;
+  readonly busy?: boolean;
+  readonly menu: {
+    readonly items: ReadonlyArray<MenuItem>;
+    readonly onSelect: (id: string) => void;
+  } | null;
+}) {
+  return (
+    <RoundButton
+      {...props}
+      filled={false}
+      menu={
+        props.menu === null ? null : (
+          <MenuOverlay
+            {...props.menu}
+            accessibilityTitle={props.title}
+            onPress={() => {
+              if (props.enabled) props.onPress();
+            }}
+          />
+        )
       }
     />
   );
@@ -977,7 +1011,6 @@ export const Composer = memo(function Composer(props: {
           (provider) => provider.instanceId === audioModelSelection.instanceId,
         )?.driver;
   const acceptsAudio =
-    dictationEnabled &&
     maxAudioBytes !== undefined &&
     canRecordRawAudioForModel(picks.config?.providers, audioModelSelection, {
       settings: picks.config?.settings,
@@ -995,7 +1028,7 @@ export const Composer = memo(function Composer(props: {
       },
     },
     recordingHandler:
-      acceptsAudio && rawAudioEnabled
+      dictationEnabled && acceptsAudio && rawAudioEnabled
         ? (path, { signal, durationMillis }) =>
             addVoiceRecording({
               key: composerDraftKey(props.threadRef),
@@ -1148,6 +1181,21 @@ export const Composer = memo(function Composer(props: {
     sendOpen && (recording || (transcribing && !dictation.rawAudio)) && !dictation.sendQueued;
   const controls = props.run?.controls;
   const redirectsApproval = (props.run?.approvals.length ?? 0) > 0;
+  const voiceButton = useComposerVoiceButton({
+    target: {
+      ...props.threadRef,
+      ownerKey: composerKey,
+      label: m(msg("Thread")),
+    },
+    liveAllowed: props.run !== undefined && props.onSend === undefined,
+    acceptsAudio,
+    canSend: sendOpen && queuedEdit === null && !redirectsApproval && props.run?.userInput == null,
+    dictation: {
+      shown: dictation.isAvailable || dictating,
+      canStart: dictation.isAvailable && editable,
+      active: dictating || dictation.state.retainsRecording === true,
+    },
+  });
   // Local commands never queue or steer.
   const draftRunsLocally = composerRunsDraftLocally({
     text: draft,
@@ -1766,14 +1814,14 @@ export const Composer = memo(function Composer(props: {
       {/* The expanded row spells out the model, as apps/mobile's expanded toolbar does. */}
       <ModelChip threadRef={props.threadRef} compact={!expanded} />
       {expanded ? <View layout={{ flex: 1 }} /> : null}
-      {dictation.isAvailable || dictating ? (
-        <RoundButton
+      {voiceButton === null ? null : voiceButton.mode === "dictation" ? (
+        <VoiceButton
           icon={
             phase === "recording"
               ? "stop.fill"
               : dictation.state.retainsRecording
                 ? "arrow.clockwise"
-                : "mic"
+                : voiceButton.icon
           }
           title={
             dictationBusy
@@ -1783,12 +1831,25 @@ export const Composer = memo(function Composer(props: {
                 : m(msg("Start dictation"))
           }
           onPress={phase === "recording" ? dictation.stop : () => void dictation.start()}
-          filled={false}
           large={usesLargeControls}
           enabled={!dictation.sendQueued && (recording || editable)}
           busy={dictationBusy}
+          menu={voiceButton.menu}
         />
-      ) : null}
+      ) : (
+        <VoiceButton
+          icon={voiceButton.icon}
+          title={
+            voiceButton.mode === "voice-call"
+              ? m(msg("Start voice call"))
+              : m(msg("Start live voice"))
+          }
+          onPress={voiceButton.startLive}
+          large={usesLargeControls}
+          enabled={voiceButton.liveCanStart}
+          menu={voiceButton.menu}
+        />
+      )}
       {dictating ? (
         <SendButton
           presentation={presentation}
@@ -2000,6 +2061,7 @@ export const Composer = memo(function Composer(props: {
           {message}
         </Text>
       )}
+      <LiveVoiceBar threadRef={props.threadRef} />
       <ComposerSurface radius={pillRadius}>
         {showAttachmentStrip ? (
           <View layout={{ paddingLeft: 14, paddingRight: 14, paddingTop: 12, paddingBottom: 2 }}>

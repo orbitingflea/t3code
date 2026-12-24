@@ -283,6 +283,7 @@
     "./composer-editor/attachment-insertion": "./src/composerEditor/attachmentInsertion.ts",
     "./composer-editor/markdown-math": "./src/composerEditor/markdownMath.ts",
     "./fork/chat-voice-transcription": "./src/fork/chatVoiceTranscription.ts",
+    "./fork/composer-voice-mode": "./src/fork/composerVoiceMode.ts",
     "./fork/voice-start-mode": "./src/fork/voiceStartMode.ts",
     "./fork/voice-turn-endpoint": "./src/fork/voiceTurnEndpoint.ts",
     "./fork/live-voice-state-machine": "./src/fork/liveVoiceStateMachine.ts",

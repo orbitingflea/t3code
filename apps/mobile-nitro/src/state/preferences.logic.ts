@@ -3,6 +3,7 @@ import {
   ThreadSwipePreferences,
 } from "@t3tools/client-runtime/state/thread-list";
 import { ReviewPromptHistory } from "@t3tools/client-runtime/app-store";
+import { ComposerVoiceMode } from "@t3tools/client-runtime/fork/composer-voice-mode";
 import { HostPressureDismissal } from "@t3tools/client-runtime/host-pressure-dismissals";
 import {
   PullRequestListControls,
@@ -13,6 +14,7 @@ import { readSearchQueryHistory } from "@t3tools/client-runtime/search-query-his
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { IssueInvolvement, IssueListSort, IssueListState } from "@t3tools/contracts/issue";
 import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
+import { DEFAULT_READ_ALOUD_SETTINGS, ReadAloudSettings } from "@t3tools/contracts/readAloud";
 import { SidebarProjectGroupingMode, ToolCallVisibility } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -298,6 +300,11 @@ const Preferences = Schema.Struct({
   microphones: Schema.Array(MicrophoneEntrySchema),
   dictationEnabled: Schema.Boolean,
   rawAudioEnabled: Schema.Boolean,
+  /** What a tap on the composer's voice button starts. */
+  composerVoiceMode: ComposerVoiceMode,
+  /** The voice that speaks replies during a call. */
+  readAloud: ReadAloudSettings,
+  voiceCallPauseMicWhileSpeaking: Schema.Boolean,
   /** Whether iOS Live Activities / Android ongoing agent activity updates are enabled. */
   liveActivitiesEnabled: Schema.Boolean,
   /** Push only approvals, questions and failures; finished turns stay quiet. */
@@ -363,6 +370,9 @@ export const DEFAULT_PREFERENCES: Preferences = {
   microphones: [],
   dictationEnabled: true,
   rawAudioEnabled: true,
+  composerVoiceMode: "dictation",
+  readAloud: DEFAULT_READ_ALOUD_SETTINGS,
+  voiceCallPauseMicWhileSpeaking: false,
   liveActivitiesEnabled: true,
   notificationsOnlyWhenNeeded: false,
   streamingHapticsEnabled: false,
@@ -606,6 +616,16 @@ export function decodePreferences(raw: string | undefined): Preferences {
         : DEFAULT_PREFERENCES.microphones,
     dictationEnabled: boolOr(record.dictationEnabled, DEFAULT_PREFERENCES.dictationEnabled),
     rawAudioEnabled: boolOr(record.rawAudioEnabled, DEFAULT_PREFERENCES.rawAudioEnabled),
+    composerVoiceMode: fieldOr(
+      ComposerVoiceMode,
+      record.composerVoiceMode,
+      DEFAULT_PREFERENCES.composerVoiceMode,
+    ),
+    readAloud: fieldOr(ReadAloudSettings, record.readAloud, DEFAULT_PREFERENCES.readAloud),
+    voiceCallPauseMicWhileSpeaking: boolOr(
+      record.voiceCallPauseMicWhileSpeaking,
+      DEFAULT_PREFERENCES.voiceCallPauseMicWhileSpeaking,
+    ),
     liveActivitiesEnabled: boolOr(
       record.liveActivitiesEnabled,
       DEFAULT_PREFERENCES.liveActivitiesEnabled,
