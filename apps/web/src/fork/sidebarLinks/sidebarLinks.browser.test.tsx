@@ -1,20 +1,19 @@
 import "~/index.css";
 
-import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { render, stubGlobal } from "../../../test/render";
+import { SidebarNavigationSettings } from "../../components/settings/SidebarNavigationSettings";
 import { SidebarChromeFooter } from "../../components/sidebar/SidebarChrome";
 import { Sidebar, SidebarProvider } from "../../components/ui/sidebar";
-import { removeLocalStorageItem, writeLocalStorageValue } from "../../hooks/useLocalStorage";
+import { removeLocalStorageItem } from "../../hooks/useLocalStorage";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
-import { SIDEBAR_LINKS_COPY } from "../forkCopy";
-import {
-  SIDEBAR_LINKS_SHOWN_DEFAULT,
-  SIDEBAR_LINKS_SHOWN_STORAGE_KEY,
-  SidebarPullRequestsAndIssuesSetting,
-} from "./sidebarLinks";
+import { NAVIGATION_ENTRIES_RESET_LABEL } from "../forkCopy";
+import { DEFAULTS_REPLACED_STORAGE_KEY } from "./navigationEntries";
+
+const HIDDEN_ENTRIES_STORAGE_KEY = "t3code.hiddenNavigationEntries";
+const LINKS = ["Pull requests", "Issues", "Usage", "System"];
 
 const host = vi.hoisted(() => ({ role: "off" as "off" | "unknown" | { readonly menu: object } }));
 
@@ -25,22 +24,17 @@ vi.mock("../whiteboard/role", async (importOriginal) => ({
 }));
 vi.mock("../../state/environments", { spy: true });
 
-function setup(role: typeof host.role, saved?: boolean) {
+function setup(role: typeof host.role, saved: Readonly<Record<string, string>> = {}) {
   host.role = role;
   vi.mocked(usePullRequestsSupported).mockReturnValue(true);
   vi.mocked(useIssuesSupported).mockReturnValue(true);
-  removeLocalStorageItem(SIDEBAR_LINKS_SHOWN_STORAGE_KEY);
-  if (saved !== undefined) {
-    writeLocalStorageValue(
-      SIDEBAR_LINKS_SHOWN_STORAGE_KEY,
-      saved,
-      SIDEBAR_LINKS_SHOWN_DEFAULT,
-      Schema.Boolean,
-    );
-  }
-  return {
-    [Symbol.dispose]: () => removeLocalStorageItem(SIDEBAR_LINKS_SHOWN_STORAGE_KEY),
+  const clear = () => {
+    removeLocalStorageItem(DEFAULTS_REPLACED_STORAGE_KEY);
+    removeLocalStorageItem(HIDDEN_ENTRIES_STORAGE_KEY);
   };
+  clear();
+  for (const [key, value] of Object.entries(saved)) localStorage.setItem(key, value);
+  return { [Symbol.dispose]: clear };
 }
 
 const renderSidebarAndSetting = () =>
@@ -49,84 +43,81 @@ const renderSidebarAndSetting = () =>
       <Sidebar collapsible="none">
         <SidebarChromeFooter isElectron={false} />
       </Sidebar>
-      <SidebarPullRequestsAndIssuesSetting />
+      <SidebarNavigationSettings />
     </SidebarProvider>,
   );
 
-describe("sidebar Pull requests and Issues", () => {
-  it("are hidden on a board host until this browser turns them on", async () => {
-    using _storage = setup({ menu: {} });
-    await using screen = await renderSidebarAndSetting();
+async function expectLinks(shown: ReadonlyArray<string>) {
+  await expect
+    .element(
+      page.getByRole("button", {
+        name: `Navigation entries: ${shown.length} of ${LINKS.length} on`,
+      }),
+    )
+    .toBeVisible();
+  for (const name of LINKS) {
+    const link = expect.element(page.getByRole("button", { name, exact: true }));
+    await (shown.includes(name) ? link.toBeVisible() : link.not.toBeInTheDocument());
+  }
+}
 
-    await expect.element(screen.getByRole("button", { name: "Settings" })).toBeVisible();
-    await expect.element(screen.getByRole("button", { name: "Usage" })).toBeVisible();
-    await expect
-      .element(screen.getByRole("button", { name: "Pull requests" }))
-      .not.toBeInTheDocument();
-    await expect.element(screen.getByRole("button", { name: "Issues" })).not.toBeInTheDocument();
+const toggle = async (name: string) => {
+  await userEvent.click(page.getByRole("button", { name: /^Navigation entries:/ }));
+  const item = page.getByRole("menuitemcheckbox", { name });
+  await userEvent.click(item);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(item).not.toBeInTheDocument();
+};
 
-    await userEvent.click(screen.getByRole("switch", { name: SIDEBAR_LINKS_COPY.switchLabel }));
-
-    await expect.element(screen.getByRole("button", { name: "Pull requests" })).toBeVisible();
-    await expect.element(screen.getByRole("button", { name: "Issues" })).toBeVisible();
-    expect(localStorage.getItem(SIDEBAR_LINKS_SHOWN_STORAGE_KEY)).toBe("true");
-
-    await userEvent.click(screen.getByRole("button", { name: SIDEBAR_LINKS_COPY.reset }));
-
-    await expect
-      .element(screen.getByRole("button", { name: "Pull requests" }))
-      .not.toBeInTheDocument();
-    await expect.element(screen.getByRole("button", { name: "Issues" })).not.toBeInTheDocument();
-  });
-
+describe("sidebar links", () => {
   it.each([
-    { saved: false, shown: false },
-    { saved: true, shown: true },
+    { place: "on a board host", role: { menu: {} }, bridge: undefined },
+    { place: "in the desktop app", role: "off" as const, bridge: {} },
   ])(
-    "follow this browser's saved choice ($saved) while the board-host role is unknown",
-    async ({ saved, shown }) => {
-      using _storage = setup("unknown", saved);
-      await using screen = await render(
-        <SidebarProvider>
-          <Sidebar collapsible="none">
-            <SidebarChromeFooter isElectron={false} />
-          </Sidebar>
-        </SidebarProvider>,
-      );
+    "hide Pull requests and Issues $place until Navigation entries shows them",
+    async ({ role, bridge }) => {
+      using _bridge = stubGlobal("desktopBridge", bridge);
+      using _storage = setup(role);
+      await using _screen = await renderSidebarAndSetting();
+      const reset = page.getByRole("button", { name: NAVIGATION_ENTRIES_RESET_LABEL });
 
-      await expect.element(screen.getByRole("button", { name: "Usage" })).toBeVisible();
-      for (const name of ["Pull requests", "Issues"]) {
-        const button = expect.element(screen.getByRole("button", { name }));
-        await (shown ? button.toBeVisible() : button.not.toBeInTheDocument());
-      }
+      await expectLinks(["Usage", "System"]);
+      await expect.element(reset).not.toBeInTheDocument();
+
+      await toggle("Issues");
+      await expectLinks(["Issues", "Usage", "System"]);
+      await toggle("System");
+      await expectLinks(["Issues", "Usage"]);
+
+      await userEvent.click(reset);
+      await expectLinks(["Usage", "System"]);
+      await expect.element(reset).not.toBeInTheDocument();
     },
   );
 
-  it("are hidden in the desktop app until this device turns them on", async () => {
-    using _bridge = stubGlobal("desktopBridge", {});
+  it.each([
+    { shownSwitch: "true", hidden: undefined, shown: LINKS },
+    { shownSwitch: "true", hidden: '["issues"]', shown: ["Pull requests", "Usage", "System"] },
+    { shownSwitch: "false", hidden: undefined, shown: ["Usage", "System"] },
+    { shownSwitch: undefined, hidden: '["usage"]', shown: ["System"] },
+  ])(
+    "keep choices saved by the former switch ($shownSwitch) and hidden entries ($hidden)",
+    async ({ shownSwitch, hidden, shown }) => {
+      using _storage = setup(
+        { menu: {} },
+        {
+          ...(shownSwitch && { [DEFAULTS_REPLACED_STORAGE_KEY]: shownSwitch }),
+          ...(hidden && { [HIDDEN_ENTRIES_STORAGE_KEY]: hidden }),
+        },
+      );
+      await using _screen = await renderSidebarAndSetting();
+      await expectLinks(shown);
+    },
+  );
+
+  it("all show in a browser off a board host", async () => {
     using _storage = setup("off");
-    await using screen = await renderSidebarAndSetting();
-
-    await expect.element(screen.getByRole("button", { name: "Usage" })).toBeVisible();
-    await expect
-      .element(screen.getByRole("button", { name: "Pull requests" }))
-      .not.toBeInTheDocument();
-    await expect.element(screen.getByRole("button", { name: "Issues" })).not.toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole("switch", { name: SIDEBAR_LINKS_COPY.switchLabel }));
-
-    await expect.element(screen.getByRole("button", { name: "Pull requests" })).toBeVisible();
-    await expect.element(screen.getByRole("button", { name: "Issues" })).toBeVisible();
-  });
-
-  it("show in a browser off a board host, which has no setting for them", async () => {
-    using _storage = setup("off");
-    await using screen = await renderSidebarAndSetting();
-
-    await expect.element(screen.getByRole("button", { name: "Pull requests" })).toBeVisible();
-    await expect.element(screen.getByRole("button", { name: "Issues" })).toBeVisible();
-    await expect
-      .element(screen.getByRole("switch", { name: SIDEBAR_LINKS_COPY.switchLabel }))
-      .not.toBeInTheDocument();
+    await using _screen = await renderSidebarAndSetting();
+    await expectLinks(LINKS);
   });
 });

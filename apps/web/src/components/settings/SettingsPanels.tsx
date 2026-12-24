@@ -81,7 +81,6 @@ import {
   COMPACT_WHEN_IDLE_LABEL,
   FORK_SETTING_TITLES,
 } from "~/fork/forkCopy";
-import { SidebarPullRequestsAndIssuesSetting } from "~/fork/sidebarLinks/sidebarLinks";
 import { TerminalDrawerButtonSetting } from "~/fork/terminalDrawerButton/terminalDrawerButton";
 import { RemoteOpenSshSetting } from "~/fork/remoteOpenSsh/RemoteOpenSshSetting";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
@@ -480,7 +479,7 @@ function AboutVersionSection() {
 export function useSettingsRestore(onRestored?: () => void) {
   const messages = useMessages();
   const gt = useGT();
-  const [hiddenNavigationEntries, setHiddenNavigationEntries] = useHiddenNavigationEntries();
+  const [, , navigationEntries] = useHiddenNavigationEntries();
   const [resizeImageAttachments, setResizeImageAttachments] = useResizeImageAttachments();
   const {
     theme,
@@ -501,7 +500,7 @@ export function useSettingsRestore(onRestored?: () => void) {
   const isBackgroundActivityDirty = hasChangedBackgroundActivitySettings(settings);
 
   const changedSettingLabels = [
-    ...(hiddenNavigationEntries.length > 0 ? [gt`Navigation entries`] : []),
+    ...(navigationEntries.changed ? [gt`Navigation entries`] : []),
     ...(theme !== "system" ? [gt`Theme`] : []),
     ...(!followSystem ? [gt`Follow system`] : []),
     ...(themeHalves !== null ? [gt`Theme mix`] : []),
@@ -826,7 +825,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       pullRequestLinksOpenInApp: DEFAULT_UNIFIED_SETTINGS.pullRequestLinksOpenInApp,
       enableAgentBrowserAccess: DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess,
     });
-    setHiddenNavigationEntries([]);
+    navigationEntries.reset();
     setResizeImageAttachments(DEFAULT_RESIZE_IMAGE_ATTACHMENTS);
     onRestored?.();
   };
@@ -1071,7 +1070,6 @@ export function GeneralSettingsPanel() {
             />
           }
         />
-        <SidebarPullRequestsAndIssuesSetting />
       </SettingsSection>
 
       <TerminalDrawerButtonSetting />

@@ -44,14 +44,9 @@ export const RIGHT_PANEL_SETTINGS_COPY = {
   letterOf: (label: string) => `${label}: menu letter`,
 };
 
-export const SIDEBAR_LINKS_COPY = {
-  title: "Pull requests and Issues",
-  description:
-    "Show the Pull requests and Issues buttons in the sidebar on this device only. You can still open both pages from the command palette.",
-  reset: "Reset Pull requests and Issues buttons to default",
-  switchLabel: "Show Pull requests and Issues sidebar buttons",
-  searchTerms: "pull requests pr prs issues sidebar buttons links show hide hidden",
-};
+export const SYSTEM_MONITOR_LABEL = "System";
+export const NAVIGATION_ENTRIES_RESET_LABEL = "Reset navigation entries to default";
+export const NAVIGATION_ENTRIES_SEARCH_TERMS = "pr prs buttons links icons system monitor";
 
 export const TERMINAL_DRAWER_BUTTON_COPY = {
   section: "Top bar",
