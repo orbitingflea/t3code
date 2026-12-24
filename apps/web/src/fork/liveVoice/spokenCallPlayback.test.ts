@@ -10,6 +10,7 @@ import {
   SpokenCallPlaybackController,
   type SpokenCallPlaybackSnapshot,
 } from "./spokenCallPlayback";
+import { prepareSpokenCallPcmPlayback } from "./spokenCallPcmPlayback";
 
 describe("SpokenCallPlaybackController", () => {
   it("pipelines the next sentence and invalidates prefetch when settings change mid-call", async () => {
@@ -171,5 +172,180 @@ describe("SpokenCallPlaybackController", () => {
     expect(disposedDeps).toBe(1);
     playback.dispose();
     expect(disposedDeps).toBe(1);
+  });
+});
+
+describe("prepareSpokenCallPcmPlayback", () => {
+  it("streams progressive raw Int16LE PCM chunks across odd byte boundaries and falls back when PCM is unavailable", async () => {
+    const settings: ReadAloudSettings = {
+      ...DEFAULT_READ_ALOUD_SETTINGS,
+      provider: "google-chirp",
+      environmentId: EnvironmentId.make("env-1"),
+      model: "chirp3-hd",
+      voice: "Aoede",
+      speed: 1.35,
+    };
+
+    const scheduled: Array<{
+      readonly length: number;
+      readonly sampleRate: number;
+      readonly startAt: number;
+      readonly samples: Float32Array;
+      onended: (() => void) | null;
+    }> = [];
+    const fakeDestination = {} as AudioNode;
+    const fakeContext = {
+      state: "running",
+      currentTime: 0,
+      resume: vi.fn(async () => {}),
+      createBuffer: (_channels: number, length: number, sampleRate: number) => {
+        const channel = new Float32Array(length);
+        return {
+          length,
+          sampleRate,
+          duration: length / sampleRate,
+          getChannelData: () => channel,
+        };
+      },
+      createBufferSource: () => {
+        let buffer: { length: number; sampleRate: number; getChannelData: () => Float32Array };
+        const node = {
+          get buffer() {
+            return buffer;
+          },
+          set buffer(value) {
+            buffer = value;
+          },
+          playbackRate: { value: 1 },
+          onended: null as (() => void) | null,
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+          stop: vi.fn(),
+          start: vi.fn((startAt: number) => {
+            scheduled.push({
+              length: buffer.length,
+              sampleRate: buffer.sampleRate,
+              startAt,
+              samples: buffer.getChannelData().slice(),
+              onended: node.onended,
+            });
+            queueMicrotask(() => node.onended?.());
+          }),
+        };
+        return node;
+      },
+    } as unknown as AudioContext;
+
+    const samples = Int16Array.of(16384, -16384, 8192, -8192);
+    const rawBytes = new Uint8Array(samples.buffer);
+    let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        streamController = controller;
+        controller.enqueue(rawBytes.subarray(0, 3));
+      },
+    });
+
+    const requestedUrls: string[] = [];
+    const playback = await prepareSpokenCallPcmPlayback({
+      text: "你好",
+      settings,
+      signal: new AbortController().signal,
+      getPcmOutput: () => ({ context: fakeContext, destination: fakeDestination }),
+      attachAudio: () => null,
+      startStream: async () => ({
+        url: "http://127.0.0.1:3773/api/voice/synthesis/audio?token=tok-1",
+        rate: () => 1,
+        urlAt: (seconds) =>
+          `http://127.0.0.1:3773/api/voice/synthesis/audio?token=tok-1&at=${seconds}`,
+        timedWords: () => ({
+          subscribe: () => () => {},
+          refresh: () => {},
+          followLevels: () => () => {},
+          secondsAt: () => undefined,
+          stop: () => {},
+        }),
+      }),
+      fetchImpl: (async (input: string | URL | Request) => {
+        requestedUrls.push(String(input));
+        return new Response(body, {
+          status: 200,
+          headers: { "x-audio-sample-rate": "24000" },
+        });
+      }) as typeof fetch,
+    });
+
+    expect(requestedUrls).toEqual([
+      "http://127.0.0.1:3773/api/voice/synthesis/audio?token=tok-1&format=pcm",
+    ]);
+
+    await playback.play();
+    await vi.waitFor(() => {
+      expect(scheduled).toHaveLength(1);
+    });
+    expect(scheduled[0]!.length).toBe(1);
+    expect(scheduled[0]!.samples[0]).toBeCloseTo(0.5, 4);
+
+    streamController!.enqueue(rawBytes.subarray(3));
+    streamController!.close();
+    await playback.finished;
+    expect(scheduled).toHaveLength(2);
+    expect(scheduled[1]!.length).toBe(3);
+    expect(scheduled[1]!.samples[0]).toBeCloseTo(-0.5, 4);
+    expect(scheduled[1]!.samples[1]).toBeCloseTo(0.25, 4);
+
+    const fallbackMock = vi.fn((): SpeechPlayback => ({
+      play: async () => {},
+      pause: () => {},
+      stop: () => {},
+      finished: Promise.resolve(),
+    }));
+    await prepareSpokenCallPcmPlayback({
+      text: "Fallback",
+      settings,
+      signal: new AbortController().signal,
+      getPcmOutput: () => ({ context: fakeContext, destination: fakeDestination }),
+      attachAudio: () => null,
+      startStream: async () => ({
+        url: "http://127.0.0.1:3773/api/voice/synthesis/audio?token=tok-2",
+        rate: () => 1,
+        urlAt: () => "",
+        timedWords: () => ({
+          subscribe: () => () => {},
+          refresh: () => {},
+          followLevels: () => () => {},
+          secondsAt: () => undefined,
+          stop: () => {},
+        }),
+      }),
+      createAudioFallback: fallbackMock,
+      fetchImpl: (async () => new Response(null, { status: 404 })) as typeof fetch,
+    });
+    expect(fallbackMock).toHaveBeenCalledTimes(1);
+
+    const fetchNotCalled = vi.fn();
+    await prepareSpokenCallPcmPlayback({
+      text: "Pitch-preserved fallback",
+      settings,
+      signal: new AbortController().signal,
+      getPcmOutput: () => ({ context: fakeContext, destination: fakeDestination }),
+      attachAudio: () => null,
+      startStream: async () => ({
+        url: "http://127.0.0.1:3773/api/voice/synthesis/audio?token=tok-3",
+        rate: () => 1.35,
+        urlAt: () => "",
+        timedWords: () => ({
+          subscribe: () => () => {},
+          refresh: () => {},
+          followLevels: () => () => {},
+          secondsAt: () => undefined,
+          stop: () => {},
+        }),
+      }),
+      createAudioFallback: fallbackMock,
+      fetchImpl: fetchNotCalled as unknown as typeof fetch,
+    });
+    expect(fetchNotCalled).not.toHaveBeenCalled();
+    expect(fallbackMock).toHaveBeenCalledTimes(2);
   });
 });
