@@ -187,7 +187,7 @@ export const resolvePreviewHost = Effect.fn("PreviewToolkit.resolvePreviewHost")
     if (chosen === null) return BUILTIN;
     return yield* new OrchestratorMcpFailure({
       code: "capability_denied",
-      message: `The user's own browser serves only a turn the user started in a thread of this environment. In a linked, workflow, scheduled or agent-started turn, ${useBuiltin}, then pass the returned tabId on every later preview call.`,
+      message: `The user's own browser serves only an unscheduled turn in a thread of this environment. In a linked, workflow or scheduled turn, ${useBuiltin}, then pass the returned tabId on every later preview call.`,
     });
   }
 

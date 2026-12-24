@@ -1,4 +1,5 @@
 import type { PreviewAutomationOperation } from "@t3tools/contracts/previewAutomation";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -92,6 +93,12 @@ const originGuard = (origin: string) =>
 
 const MOUSE_BUTTONS = { left: 1, right: 2, middle: 4 } as const;
 
+const dialogFailure = new AutomationFailure({
+  tag: "PreviewAutomationControlInterruptedError",
+  message: "The page is showing a dialog.",
+  detail: "dialogPending",
+});
+
 interface EvaluateResult {
   readonly result?: { readonly value?: unknown };
   readonly exceptionDetails?: {
@@ -116,6 +123,8 @@ export const layer = (
         number,
         { readonly dialog: PageDialog; readonly hold: Scope.Closeable }
       >();
+      /** Ends what a page was asked once it opens a dialog, since it answers nothing until then. */
+      const interrupts = new Map<number, Deferred.Deferred<never, AutomationFailure>>();
       /** Tabs whose emulated colour scheme lasts only while the debugger stays attached. */
       const pinned = new Map<number, Scope.Closeable>();
 
@@ -168,6 +177,7 @@ export const layer = (
 
       const forget = Effect.fnUntraced(function* (tabId: number) {
         yield* closeDialog(tabId);
+        interrupts.delete(tabId);
         const pin = pinned.get(tabId);
         pinned.delete(tabId);
         if (pin !== undefined) yield* Scope.close(pin, Exit.void);
@@ -197,6 +207,9 @@ export const layer = (
               hold,
             });
             yield* RcMap.get(attached, tabId).pipe(Scope.provide(hold), Effect.ignore);
+            const interrupt = interrupts.get(tabId);
+            interrupts.delete(tabId);
+            if (interrupt !== undefined) yield* Deferred.fail(interrupt, dialogFailure);
           }),
         ),
         Effect.forkScoped,
@@ -210,25 +223,24 @@ export const layer = (
         Effect.forkScoped,
       );
 
-      // A page blocked on a dialog answers nothing until the dialog is answered.
-      const unlessDialog = (tabId: number) =>
-        dialogs.has(tabId)
-          ? Effect.fail(
-              new AutomationFailure({
-                tag: "PreviewAutomationControlInterruptedError",
-                message: "The page is showing a dialog.",
-                detail: "dialogPending",
-              }),
-            )
-          : Effect.void;
+      /** Sends what the page itself must answer. A click that opens a dialog waits on it too. */
+      const sendToPage = Effect.fnUntraced(function* (
+        tabId: number,
+        method: string,
+        params?: object,
+      ) {
+        if (dialogs.has(tabId)) return yield* dialogFailure;
+        const interrupt = interrupts.get(tabId) ?? Deferred.makeUnsafe<never, AutomationFailure>();
+        interrupts.set(tabId, interrupt);
+        return yield* Effect.raceFirst(send(tabId, method, params), Deferred.await(interrupt));
+      });
 
       const evaluateRaw = Effect.fnUntraced(function* (
         tabId: number,
         expression: string,
         awaitPromise: boolean,
       ) {
-        yield* unlessDialog(tabId);
-        const response = (yield* send(tabId, "Runtime.evaluate", {
+        const response = (yield* sendToPage(tabId, "Runtime.evaluate", {
           expression,
           awaitPromise,
           returnByValue: true,
@@ -266,34 +278,37 @@ export const layer = (
           yield* input(page);
           const { tabId } = page;
           const at = { x: pointer.x, y: pointer.y };
-          yield* send(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
+          yield* sendToPage(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
           if (pointer.action === "hover") return;
           for (let clickCount = 1; clickCount <= pointer.clickCount; clickCount++) {
             const press = { ...at, button: pointer.button, clickCount };
-            yield* send(tabId, "Input.dispatchMouseEvent", {
+            yield* sendToPage(tabId, "Input.dispatchMouseEvent", {
               type: "mousePressed",
               buttons: MOUSE_BUTTONS[pointer.button],
               ...press,
             });
-            yield* send(tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", ...press });
+            yield* sendToPage(tabId, "Input.dispatchMouseEvent", {
+              type: "mouseReleased",
+              ...press,
+            });
           }
         }),
         insertText: Effect.fnUntraced(function* (page, text) {
           yield* input(page);
-          yield* send(page.tabId, "Input.insertText", { text });
+          yield* sendToPage(page.tabId, "Input.insertText", { text });
         }),
         press: Effect.fnUntraced(function* (page, key, modifiers) {
           yield* input(page);
           const event = keyEvent(key, modifiers);
-          yield* send(page.tabId, "Input.dispatchKeyEvent", {
+          yield* sendToPage(page.tabId, "Input.dispatchKeyEvent", {
             type: "text" in event ? "keyDown" : "rawKeyDown",
             ...event,
           });
-          yield* send(page.tabId, "Input.dispatchKeyEvent", { type: "keyUp", ...event });
+          yield* sendToPage(page.tabId, "Input.dispatchKeyEvent", { type: "keyUp", ...event });
         }),
         screenshot: Effect.fnUntraced(function* (page, size) {
           yield* input(page);
-          const captured = (yield* send(page.tabId, "Page.captureScreenshot", {
+          const captured = (yield* sendToPage(page.tabId, "Page.captureScreenshot", {
             format: "png",
           })) as { readonly data?: string };
           // The debugger captures this tab whatever the window shows, so only the site can

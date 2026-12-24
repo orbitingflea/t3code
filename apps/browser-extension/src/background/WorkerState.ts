@@ -84,7 +84,11 @@ const ThreadAllowance = Schema.Struct({
 });
 
 /** Kept for as long as the extension is installed. */
-const Paired = Schema.Struct({ environments: Schema.Array(PairedEnvironment) });
+const Paired = Schema.Struct({
+  environments: Schema.Array(PairedEnvironment),
+  dismissedOrigins: Schema.optionalKey(Schema.Array(Schema.String)),
+});
+type Paired = typeof Paired.Type;
 
 /** Kept for one run of the browser: tabs, and the answers that end with them. */
 const Agents = Schema.Struct({
@@ -107,7 +111,7 @@ export interface State extends Agents {
   readonly browserName: string | null;
   /** T3 Code pages on another machine that offered to pair, waiting for the user's answer. */
   readonly pairingOffers: ReadonlyArray<PairingOffer>;
-  /** Origins the user said "not now" to, for this run of the browser. */
+  /** Origins the user said "not now" to or removed. Only a pairing link asks for them again. */
   readonly dismissedOrigins: ReadonlyArray<string>;
   readonly connections: Readonly<Record<string, PopupConnection>>;
 }
@@ -195,10 +199,14 @@ export const layer = Layer.effect(
     const random = yield* SecureRandom.SecureRandom;
 
     // Storage that cannot be read starts the extension over rather than stopping it.
-    const environments = yield* paired.get(PAIRED_KEY).pipe(
-      Effect.map(Option.match({ onNone: () => [], onSome: (saved) => saved.environments })),
+    const nothingPaired: Paired = { environments: [] };
+    const { environments, dismissedOrigins = [] } = yield* paired.get(PAIRED_KEY).pipe(
+      Effect.map(Option.getOrElse(() => nothingPaired)),
       Effect.catch((cause) =>
-        Effect.as(Effect.logWarning("paired environments could not be read", { cause }), []),
+        Effect.as(
+          Effect.logWarning("paired environments could not be read", { cause }),
+          nothingPaired,
+        ),
       ),
     );
     const restored = yield* agents.get(AGENTS_KEY).pipe(
@@ -224,7 +232,7 @@ export const layer = Layer.effect(
       environments,
       browserName: browserName ?? null,
       pairingOffers: [],
-      dismissedOrigins: [],
+      dismissedOrigins,
       connections: {},
     });
 
@@ -241,12 +249,19 @@ export const layer = Layer.effect(
     );
 
     yield* SubscriptionRef.changes(ref).pipe(
-      Stream.map((current) => current.environments),
-      Stream.changes,
+      Stream.map(({ environments, dismissedOrigins }): Paired => ({
+        environments,
+        dismissedOrigins,
+      })),
+      Stream.changesWith(
+        (left, right) =>
+          left.environments === right.environments &&
+          left.dismissedOrigins === right.dismissedOrigins,
+      ),
       Stream.drop(1),
       Stream.runForEach((next) =>
         paired
-          .set(PAIRED_KEY, { environments: next })
+          .set(PAIRED_KEY, next)
           .pipe(
             Effect.catch((cause) =>
               Effect.logWarning("paired environments could not be saved", { cause }),

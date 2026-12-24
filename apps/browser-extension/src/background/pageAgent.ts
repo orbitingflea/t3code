@@ -241,6 +241,12 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
     return rect.width > 0 && rect.height > 0;
   };
 
+  /** Whether the element is drawn: one inside a closed menu or dialog says nothing of it itself. */
+  const isShown = (element: Element): boolean =>
+    !isHidden(element) &&
+    element.getClientRects().length > 0 &&
+    element.closest('[aria-hidden="true"]') === null;
+
   /** Every element under `root`, through open shadow roots. */
   const descendants = (root: ParentNode): Array<Element> => {
     const found: Array<Element> = [];
@@ -322,7 +328,7 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
       const match = descendants(document).find(
         (element) =>
           roleOf(element) === role[1] &&
-          !isHidden(element) &&
+          isShown(element) &&
           (wanted === undefined || nameOf(element) === wanted),
       );
       return match ?? fail("not-found", `No ${role[1]} matches ${locator}.`);
@@ -331,7 +337,7 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
     if (text) {
       const wanted = (text[1] ?? "").trim().replace(/^(["'])(.*)\1$/, "$2");
       const holding = descendants(document).filter(
-        (element) => !isHidden(element) && clean(element.textContent, 10_000).includes(wanted),
+        (element) => isShown(element) && clean(element.textContent, 10_000).includes(wanted),
       );
       // The innermost element that holds the text, as a person would point at it.
       const match = holding.find(
@@ -366,7 +372,8 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
     element.dispatchEvent(new Event("input", { bubbles: true }));
   };
 
-  const insert = (element: HTMLElement, text: string) => {
+  /** Puts `text` over the selection or, with none, over the `back` characters before the caret. */
+  const insert = (element: HTMLElement, text: string, back = 0) => {
     if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
       let start = element.value.length;
       let end = start;
@@ -376,6 +383,7 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
       } catch {
         // Inputs such as `type=email` have no selection; the text goes at the end.
       }
+      if (start === end) start = Math.max(0, start - back);
       setValue(element, element.value.slice(0, start) + text + element.value.slice(end));
       try {
         element.setSelectionRange(start + text.length, start + text.length);
@@ -504,7 +512,7 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
             insert(element, "\n");
           } else if (command.key === "Backspace") {
             if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
-              setValue(element, element.value.slice(0, -1));
+              insert(element, "", 1);
             } else {
               document.execCommand("delete");
             }
@@ -546,9 +554,15 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
       if (!(found instanceof HTMLSelectElement)) {
         return fail("not-editable", "The target is not a <select>.");
       }
-      for (const option of Array.from(found.options)) {
-        option.selected =
-          command.values.includes(option.value) || command.values.includes(option.text.trim());
+      const options = Array.from(found.options);
+      const names = (option: HTMLOptionElement, value: string) =>
+        option.value === value || option.text.trim() === value;
+      const missing = command.values.find((value) => !options.some((o) => names(o, value)));
+      if (missing !== undefined) {
+        return fail("not-found", `The <select> has no option ${JSON.stringify(missing)}.`);
+      }
+      for (const option of options) {
+        option.selected = command.values.some((value) => names(option, value));
       }
       found.dispatchEvent(new Event("input", { bubbles: true }));
       found.dispatchEvent(new Event("change", { bubbles: true }));

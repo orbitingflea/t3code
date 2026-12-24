@@ -89,6 +89,17 @@ const isPairBrowserPage = (href: string) => {
   }
 };
 
+/** A `?host=` in a pairing link names another server, which the page's own address says nothing of. */
+const isOwnPairingLink = (url: URL) => {
+  if (url.pathname !== PAIR_BROWSER_PATH || !/[#&]token=/.test(url.hash)) return false;
+  try {
+    const target = resolveRemotePairingTarget({ pairingUrl: url.href });
+    return new URL(target.httpBaseUrl).origin === url.origin;
+  } catch {
+    return false;
+  }
+};
+
 const refuse = (message: string) => new PopupRequestError({ message });
 
 const layerPopup = PopupRpcs.toLayer(
@@ -180,7 +191,7 @@ const layerPopup = PopupRpcs.toLayer(
       if (
         tab?.id !== undefined &&
         url &&
-        url.pathname === PAIR_BROWSER_PATH &&
+        isOwnPairingLink(url) &&
         isLocalLoopbackHost(url.hostname)
       ) {
         return yield* pairFromLocalPage({ ...tab, id: tab.id }, url);
@@ -202,7 +213,10 @@ const layerPopup = PopupRpcs.toLayer(
         offer.link ??
         (yield* call("tabs.get", () => api.tabs.get(offer.tabId)).pipe(
           Effect.mapError(() => refuse("The T3 Code tab that offered to pair is closed.")),
-          Effect.flatMap(readLinkFromTab),
+          // The user accepted the page that offered, not one its tab has gone to since.
+          Effect.flatMap((tab) =>
+            originOf(tab.url ?? "") === origin ? readLinkFromTab(tab) : Effect.fail(noLink),
+          ),
         ));
       yield* clearOffer(origin);
       yield* pair(link);
@@ -224,7 +238,11 @@ const layerPopup = PopupRpcs.toLayer(
       origin: string,
       link: string | null,
     ) {
-      if (isLocalLoopbackHost(new URL(origin).hostname)) {
+      // One whose session was ended is asked about too, or ending it would last one page load.
+      const ended = (yield* state.get).environments.some(
+        (paired) => new URL(paired.httpBaseUrl).origin === origin,
+      );
+      if (isLocalLoopbackHost(new URL(origin).hostname) && !ended) {
         return yield* pair(link ?? (yield* readLinkFromTab(tab)));
       }
       yield* state.update((current) =>
@@ -284,7 +302,7 @@ const layerPopup = PopupRpcs.toLayer(
       url: URL,
     ) {
       const { origin } = url;
-      const pairingPage = url.pathname === PAIR_BROWSER_PATH && /[#&]token=/.test(url.hash);
+      const pairingPage = isOwnPairingLink(url);
       // Opened from Set up, so it pairs even an origin the user once said "not now" to.
       if (pairingPage && isLocalLoopbackHost(url.hostname)) {
         return yield* pairFromLocalPage(tab, url);
@@ -292,7 +310,7 @@ const layerPopup = PopupRpcs.toLayer(
       const current = yield* state.get;
       if (
         isPairedAt(current, origin) ||
-        current.dismissedOrigins.includes(origin) ||
+        (current.dismissedOrigins.includes(origin) && !pairingPage) ||
         current.pairingOffers.some((offer) => offer.origin === origin)
       ) {
         return;
@@ -349,7 +367,7 @@ const layerPopup = PopupRpcs.toLayer(
           ? Effect.void
           : checkPage({ ...tab, id: tabId }, tab.url),
       ),
-      Effect.forkScoped,
+      Effect.forkScoped({ startImmediately: true }),
     );
 
     return {

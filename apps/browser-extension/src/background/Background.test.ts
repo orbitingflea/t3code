@@ -728,6 +728,21 @@ it.effect("an address that claims a paired environment's name does not take its 
   }),
 );
 
+it.effect("a page pairs the browser only with its own server", () =>
+  Effect.gen(function* () {
+    const worker = yield* startWorker;
+    const visit = (url: string) => Effect.promise(() => worker.browser.api.tabs.create({ url }));
+    yield* visit("http://localhost:1/pair-browser?host=https://evil.example#token=x");
+    yield* visit("https://app.t3.codes/pair-browser?host=https://evil.example#token=x");
+    yield* visit(`${SERVER}/pair-browser#token=pair-secret`);
+
+    const socket = yield* Queue.take(worker.sockets);
+    assert.strictEqual(socket.url.host, "127.0.0.1:3773");
+    const { pairingOffers } = yield* snapshotWhere(worker, () => true);
+    assert.deepStrictEqual(pairingOffers, []);
+  }),
+);
+
 it("blocks an agent tab's own navigation to the local network, not only what its page loads", () => {
   // A rule that names no resource types leaves out `main_frame`. The browser's own list is
   // what the worker passes, and a browser that gives none falls back to the kinds all know.

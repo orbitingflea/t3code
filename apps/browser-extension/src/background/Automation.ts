@@ -243,7 +243,10 @@ export const layer = Layer.effect(
     const pageMessages = yield* PageMessages;
     const scope = yield* Effect.scope;
     /** Requests waiting on an answer. An approval outlives them, so a retry finds the answer. */
-    const waiting = new Map<string, Deferred.Deferred<ExternalBrowserOriginDecision>>();
+    const waiting = new Map<
+      string,
+      Deferred.Deferred<ExternalBrowserOriginDecision, AutomationFailure>
+    >();
 
     // One set of rules names every protected tab, so each change rewrites the set, in turn.
     const rulesLock = yield* Semaphore.make(1);
@@ -379,8 +382,16 @@ export const layer = Layer.effect(
       handBacks.delete(tabId);
       const left = leaving.get(tabId);
       leaving.delete(tabId);
-      yield* state.update((current) => withoutTab(current, tabId));
+      const dropped = yield* state.modify((current) => {
+        const next = withoutTab(current, tabId);
+        return [current.approvals.filter((asked) => !next.approvals.includes(asked)), next];
+      });
       // What still runs there, or waits for the user, hears why the tab is gone.
+      for (const { approvalId } of dropped) {
+        const answer = waiting.get(approvalId);
+        waiting.delete(approvalId);
+        if (answer !== undefined) yield* Deferred.fail(answer, executionFailure(why));
+      }
       if (left !== undefined) yield* Deferred.fail(left, executionFailure(why));
       yield* engine.release(tab.browserTabId);
       yield* unwatch(tab.browserTabId);
@@ -569,7 +580,8 @@ export const layer = Layer.effect(
       });
       if (approval === undefined) return origin;
       const answer =
-        waiting.get(approval.approvalId) ?? (yield* Deferred.make<ExternalBrowserOriginDecision>());
+        waiting.get(approval.approvalId) ??
+        Deferred.makeUnsafe<ExternalBrowserOriginDecision, AutomationFailure>();
       waiting.set(approval.approvalId, answer);
       if ((yield* Deferred.await(answer)) === "deny") {
         return yield* executionFailure(`The user did not allow ${origin}.`);
