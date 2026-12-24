@@ -261,7 +261,7 @@ export const transcribeServerModelPcm = (
     prepared,
     method: "POST",
     canSend,
-    timeoutMs: 130_000,
+    timeoutMs: 300_000,
     path: (urls) => urls.transcribeServerModel(),
     run: ({ client, headers }) =>
       client.transcribeServerModel({

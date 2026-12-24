@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import { VOICE_TRANSCRIPTION_FAILED_ERROR_CODE } from "@t3tools/contracts/fork/voiceTranscription";
 import type { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import type {
@@ -67,6 +68,7 @@ import { buildAntigravityModelsFromSession } from "../../provider/AntigravityPro
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import { antigravityModelSupportsAudioInput } from "@t3tools/shared/fork/voiceTranscription";
 import {
+  NonRetryableVoiceTranscriptionError,
   transcribeVoiceAttachment,
   VOICE_TRANSCRIPTION_MAX_RETRIES,
   VOICE_TRANSCRIPTION_RETRY_DELAY,
@@ -1502,5 +1504,53 @@ it.effect(
             entry.includes("underlying-rpc-error-3"),
         ),
       );
+
+      for (const nonRetryableCause of [
+        new ProviderSetupError({
+          instanceId: antigravityInstanceId,
+          operation: "start",
+          detail: "Sign in required.",
+        }),
+        new NonRetryableVoiceTranscriptionError({ reason: "output-limit" }),
+      ]) {
+        logs.length = 0;
+        let nonRetryableCalls = 0;
+        const immediate = yield* transcribeVoiceAttachment({
+          attachment: att,
+          context: [],
+          logContext: { attachmentId: att.id },
+          instances: {
+            listInstances: Effect.succeed([
+              {
+                instanceId: antigravityInstanceId,
+                driverKind: ProviderDriverKind.make("antigravity"),
+                enabled: true,
+                transcribeVoice: () => {
+                  nonRetryableCalls += 1;
+                  return Effect.fail(
+                    new ProviderDriverError({
+                      driver: ProviderDriverKind.make("antigravity"),
+                      instanceId: antigravityInstanceId,
+                      detail: "Voice transcription failed.",
+                      cause: nonRetryableCause,
+                    }),
+                  );
+                },
+              },
+            ]),
+          },
+          config: serverConfig,
+          fileSystem: fs,
+          hostEnv: {},
+        }).pipe(Effect.provide(captureLogger));
+
+        assert.strictEqual(nonRetryableCalls, 1);
+        assert.deepStrictEqual(immediate, {
+          status: "failed",
+          error: "Voice transcription failed.",
+        });
+        assert.isFalse(logs.some((entry) => entry.includes("retrying")));
+        assert.isTrue(logs.some((entry) => entry.includes("Voice transcription failed")));
+      }
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

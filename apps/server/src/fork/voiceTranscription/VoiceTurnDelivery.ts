@@ -24,8 +24,8 @@ import { cancelledBeforeStart } from "../../orchestration-v2/RestartBackgroundNo
 import type * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 
 // Covers queued multi-thread transcription and multi-clip messages while bounding stalled runs.
-const MIN_VOICE_TRANSCRIPTION_WAIT_MS = 10 * 60_000;
-const PER_RECORDING_VOICE_TRANSCRIPTION_WAIT_MS = 3 * 60_000;
+const MIN_VOICE_TRANSCRIPTION_WAIT_MS = 15 * 60_000;
+const PER_RECORDING_VOICE_TRANSCRIPTION_WAIT_MS = 5 * 60_000;
 
 export type VoiceTurnMessageResolution =
   | {

@@ -32,6 +32,7 @@ import {
   acquireEphemeralLaunchHookSession,
   launchHookAntigravityRuntimeState,
 } from "../launchHook/launchHook.ts";
+import { NonRetryableVoiceTranscriptionError } from "./voiceTranscriptionRunner.ts";
 
 const TRANSCRIPTION_TIMEOUT_MS = 90_000;
 const MAX_OUTPUT_CHARS = 64_000;
@@ -147,8 +148,14 @@ export const makeAntigravityVoiceTranscriber = Effect.fn("makeAntigravityVoiceTr
 
               const output = yield* Ref.make("");
               const rejected = yield* Deferred.make<never, ProviderDriverError>();
-              const reject = (detail: string) =>
-                Deferred.fail(rejected, driverError(detail)).pipe(Effect.asVoid);
+              const reject = (
+                detail: string,
+                reason: NonRetryableVoiceTranscriptionError["reason"] = "disallowed-interaction",
+              ) =>
+                Deferred.fail(
+                  rejected,
+                  driverError(detail, new NonRetryableVoiceTranscriptionError({ reason })),
+                ).pipe(Effect.asVoid);
               const rejectToolRequest = () =>
                 reject("Voice transcription requested a tool or user input.").pipe(
                   Effect.andThen(
@@ -202,7 +209,10 @@ export const makeAntigravityVoiceTranscriber = Effect.fn("makeAntigravityVoiceTr
                       : [false, current + chunk],
                   );
                   if (exceeded) {
-                    return yield* reject("Voice transcription exceeded the output limit.");
+                    return yield* reject(
+                      "Voice transcription exceeded the output limit.",
+                      "output-limit",
+                    );
                   }
                 }),
               );
