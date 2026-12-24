@@ -43,3 +43,17 @@ it.each([
   ]);
   expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
 });
+
+it.each(["development", "preview"])(
+  "opens the web app's store-scheme connection link in the %s build",
+  async (variant) => {
+    const config = await loadConfig(variant);
+    expect(config.android?.intentFilters?.slice(1)).toEqual([
+      {
+        action: "VIEW",
+        data: [{ scheme: "t3code", host: "connections", pathPrefix: "/new" }],
+        category: ["BROWSABLE", "DEFAULT"],
+      },
+    ]);
+  },
+);

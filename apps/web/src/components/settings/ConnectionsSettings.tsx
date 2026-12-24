@@ -1447,8 +1447,6 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               <OpenInClientAppRow
                 environmentId={accessEnvironmentId}
                 delegatableScopes={delegatableScopes(accessSessionState.data)}
-                activePairingLinks={accessLists ? visibleDesktopPairingLinks : null}
-                onPairingLinkCreated={handlePairingLinkCreated}
               />
             ) : null}
             {accessServerConfig?.environment.capabilities.previewTunnelSetting ? (

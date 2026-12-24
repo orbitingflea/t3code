@@ -857,7 +857,7 @@ function firstHeaderValue(value: string | undefined): string | undefined {
 
 // Missing Origin allows same-origin reads and non-browser clients; otherwise require
 // same-origin Sec-Fetch-Site, this server's host (including X-Forwarded-Host), or a trusted app origin.
-function isBrowserOriginAllowed(
+export function isBrowserOriginAllowed(
   request: HttpServerRequest.HttpServerRequest,
   trustedOrigins: ReadonlySet<string>,
 ): boolean {

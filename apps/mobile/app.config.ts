@@ -335,6 +335,17 @@ const config: ExpoConfig = {
         data: [{ scheme: "https", host: HOSTED_APP_HOST, pathPrefix: "/threads/" }],
         category: ["BROWSABLE", "DEFAULT"],
       },
+      // The web app's Open in Mobile link uses the store build's scheme. Claim only that link here,
+      // so other store links never offer this build.
+      ...(variant.scheme === "t3code"
+        ? []
+        : [
+            {
+              action: "VIEW",
+              data: [{ scheme: "t3code", host: "connections", pathPrefix: "/new" }],
+              category: ["BROWSABLE", "DEFAULT"],
+            },
+          ]),
     ],
   },
   web: {
