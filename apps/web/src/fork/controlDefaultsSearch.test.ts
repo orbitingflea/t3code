@@ -5,8 +5,8 @@ import {
   searchSettings,
 } from "../components/settings/settingsSearch";
 
-describe("board host settings search", () => {
-  it("finds the board host's settings only on a board host", () => {
+describe("control defaults settings search", () => {
+  it("finds the settings only where the fork hides controls by default", () => {
     const availability = {
       hasCloudPublicConfig: false,
       hasEnvironment: true,
@@ -15,12 +15,12 @@ describe("board host settings search", () => {
       isWslSettingsRowVisible: false,
       hasThreadAutoSettlement: false,
     };
-    const ids = (query: string, isBoardHost?: boolean) =>
+    const ids = (query: string, hasControlDefaults?: boolean) =>
       searchSettings(
         query,
         filterAvailableSettingsSearchItems({
           ...availability,
-          ...(isBoardHost === undefined ? {} : { isBoardHost }),
+          ...(hasControlDefaults === undefined ? {} : { hasControlDefaults }),
         }),
       ).map((item) => item.id);
     expect(ids("sidebar issues")).not.toContain("sidebar-pull-requests-issues");

@@ -31,9 +31,10 @@ import {
   updateClientSettings,
   useClientSettings,
 } from "../../hooks/useSettings";
+import { useControlDefaults } from "../controlDefaults";
 import { FORK_SURFACES } from "../dashboard/dashboardSurface";
 import { RIGHT_PANEL_SETTINGS_COPY as COPY } from "../forkCopy";
-import { isBoardHost, useBoardHostRole } from "../whiteboard/role";
+import { isBoardHost, useIsBoardHost } from "../whiteboard/role";
 import {
   hiddenByDefault,
   parseMenuLayer,
@@ -184,11 +185,13 @@ function MenuItemSettingsRow(props: {
 }
 
 export function RightPanelMenuSettingsPanel() {
-  const role = useBoardHostRole();
+  const defaults = useControlDefaults();
+  const boardHost = useIsBoardHost();
   const overrides = useClientSettings((settings) => settings.rightPanelMenuOverrides);
-  if (role === "unknown") return null;
-  if (!isBoardHost(role)) return <Navigate to="/settings/general" replace />;
-  const machine = parseMenuLayer(role.menu);
+  if (defaults === "unknown") return null;
+  if (!isBoardHost(defaults)) return <Navigate to="/settings/general" replace />;
+  const machine = parseMenuLayer(defaults.menu);
+  const items = MENU_ITEMS.filter((item) => item.id !== "whiteboard" || boardHost);
   const browser = parseMenuLayer(overrides);
   return (
     <SettingsPageContainer>
@@ -207,7 +210,7 @@ export function RightPanelMenuSettingsPanel() {
           </Button>
         }
       >
-        {MENU_ITEMS.map((item) => (
+        {items.map((item) => (
           <MenuItemSettingsRow
             key={item.id}
             item={item}

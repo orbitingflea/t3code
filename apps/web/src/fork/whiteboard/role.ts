@@ -25,7 +25,7 @@ import { isBoardOffered } from "./boardChannel.logic";
 import { isWhiteboardBuild } from "./build";
 
 /** "unknown" until the primary server config arrives; `menu` is the machine's menu defaults. */
-type BoardHostRole = "unknown" | "off" | { readonly menu: RightPanelMenuLayer };
+export type BoardHostRole = "unknown" | "off" | { readonly menu: RightPanelMenuLayer };
 
 function isPrimaryUnavailable(
   catalog: EnvironmentCatalogState,

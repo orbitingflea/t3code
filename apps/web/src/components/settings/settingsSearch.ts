@@ -13,7 +13,7 @@ import { DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import * as Schema from "effect/Schema";
 import { mSource, msg, useMessages, type Msg } from "gt-react";
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
-import { BOARD_HOST_SEARCH_ITEMS } from "../../fork/boardHostSearch";
+import { CONTROL_DEFAULTS_SEARCH_ITEMS } from "../../fork/controlDefaultsSearch";
 import { REMOTE_OPEN_SSH_SEARCH_ITEMS } from "../../fork/remoteOpenSsh/remoteOpenSshOverride";
 import { FORK_SETTING_TITLES } from "../../fork/forkCopy";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
@@ -84,7 +84,7 @@ export interface SettingsSearchItem {
   readonly deleteOldToolCallsOnly?: boolean;
   readonly agentFeedbackOnly?: boolean;
   readonly textGeneratorsOnly?: boolean;
-  readonly boardHostOnly?: boolean;
+  readonly controlDefaultsOnly?: boolean;
   readonly secondary?: boolean;
   readonly requiresThreadAutoSettlement?: boolean;
 }
@@ -107,8 +107,8 @@ export interface SettingsSearchAvailability {
   readonly hasTextGeneratorsEnvironment?: boolean;
   readonly hasPrimaryEnvironment?: boolean;
   readonly hasSecretProvidersEnvironment?: boolean;
-  /** True on a whiteboard board host, where board-host-only settings are available. */
-  readonly isBoardHost?: boolean;
+  /** True where the fork hides controls by default, which adds the settings that show them. */
+  readonly hasControlDefaults?: boolean;
 }
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
@@ -1264,7 +1264,7 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("keyboard shortcuts hotkeys commands bindings json")],
   },
   ...KEYBINDING_SEARCH_ITEMS,
-  ...BOARD_HOST_SEARCH_ITEMS,
+  ...CONTROL_DEFAULTS_SEARCH_ITEMS,
   ...REMOTE_OPEN_SSH_SEARCH_ITEMS,
   {
     id: "snap-shot-enabled",
@@ -1974,7 +1974,7 @@ export function filterAvailableSettingsSearchItems(
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true) &&
-      (!item.boardHostOnly || availability.isBoardHost === true),
+      (!item.controlDefaultsOnly || availability.hasControlDefaults === true),
   );
 }
 

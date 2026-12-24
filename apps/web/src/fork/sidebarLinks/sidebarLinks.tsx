@@ -6,10 +6,10 @@ import { Switch } from "~/components/ui/switch";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useIssuesSupported, usePullRequestsSupported } from "~/state/environments";
 
+import { useControlDefaults, useHasControlDefaults } from "../controlDefaults";
 import { SIDEBAR_LINKS_COPY as COPY } from "../forkCopy";
-import { useBoardHostRole, useIsBoardHost } from "../whiteboard/role";
 
-/** This browser's choice to show the sidebar Pull requests and Issues buttons on a board host. */
+/** This device's choice to show the sidebar Pull requests and Issues buttons. */
 export const SIDEBAR_LINKS_SHOWN_STORAGE_KEY = "t3code:fork:sidebar-pull-requests-and-issues-shown";
 export const SIDEBAR_LINKS_SHOWN_DEFAULT = false;
 
@@ -17,8 +17,8 @@ const useSidebarLinksShown = () =>
   useLocalStorage(SIDEBAR_LINKS_SHOWN_STORAGE_KEY, SIDEBAR_LINKS_SHOWN_DEFAULT, Schema.Boolean);
 
 /**
- * Returns whether each link is supported and shown. Supported links show when role is "off".
- * On a board host or while "unknown" until server config loads, they follow this browser's switch.
+ * Returns whether each link is supported and shown. Supported links show when defaults are "off".
+ * Otherwise, and while "unknown" until server config loads, they follow this device's switch.
  */
 export function useSidebarUtilityLinks(): {
   readonly pullRequests: boolean;
@@ -26,18 +26,18 @@ export function useSidebarUtilityLinks(): {
 } {
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
-  const role = useBoardHostRole();
+  const defaults = useControlDefaults();
   const [turnedOn] = useSidebarLinksShown();
-  const shown = role === "off" || turnedOn;
+  const shown = defaults === "off" || turnedOn;
   return { pullRequests: pullRequestsSupported && shown, issues: issuesSupported && shown };
 }
 
-/** Settings > General > Sidebar switch for Pull requests and Issues. Renders only on a board host. */
+/** Settings > General > Sidebar switch for Pull requests and Issues. Renders only where they are hidden by default. */
 export function SidebarPullRequestsAndIssuesSetting() {
   const setting = useSearchableSetting();
-  const boardHost = useIsBoardHost();
+  const hiddenByDefault = useHasControlDefaults();
   const [turnedOn, setTurnedOn] = useSidebarLinksShown();
-  if (!boardHost) return null;
+  if (!hiddenByDefault) return null;
   return (
     <SettingsRow
       {...setting("sidebar-pull-requests-issues")}
