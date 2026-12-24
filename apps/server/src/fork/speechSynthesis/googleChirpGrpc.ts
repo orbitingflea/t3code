@@ -222,14 +222,21 @@ export function createGoogleChirpHttp2Transport() {
     let httpStatus: number | undefined;
     let grpcStatus: string | undefined;
     let grpcMessage: string | undefined;
+    let responseFailed = false;
     const captureHeaders = (headers: NodeHttp2.IncomingHttpHeaders) => {
       const status = headerText(headers[":status"]);
       if (status) {
         const parsed = Number(status);
-        if (Number.isFinite(parsed)) httpStatus = parsed;
+        if (Number.isFinite(parsed)) {
+          httpStatus = parsed;
+          if (parsed < 200 || parsed >= 300) responseFailed = true;
+        }
       }
       const code = headerText(headers["grpc-status"]);
-      if (code !== undefined) grpcStatus = code;
+      if (code !== undefined) {
+        grpcStatus = code;
+        if (code.trim() !== "0") responseFailed = true;
+      }
       const message = headerText(headers["grpc-message"]);
       if (message !== undefined) {
         try {
@@ -249,6 +256,7 @@ export function createGoogleChirpHttp2Transport() {
     return {
       onData: (listener) => {
         stream.on("data", (chunk: Buffer | Uint8Array) => {
+          if (responseFailed) return;
           listener(chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk));
         });
       },

@@ -467,17 +467,15 @@ export const makeGoogleChirpTts = Effect.fn("GoogleChirpTts.make")(function* (
 
               handle.onEnd((status) => {
                 if (settled) return;
-                const nonZeroGrpc =
-                  status.grpcStatus !== undefined && status.grpcStatus.trim() !== "0";
                 const badHttp =
                   status.httpStatus !== undefined &&
                   (status.httpStatus < 200 || status.httpStatus >= 300);
-                if (nonZeroGrpc || badHttp) {
+                if (badHttp || status.grpcStatus?.trim() !== "0") {
                   fail(mapGrpcErrorReason(status), status.grpcMessage ?? status.grpcStatus);
                   return;
                 }
-                if (buffered.byteLength > 0) {
-                  fail("unavailable", new Error("Truncated gRPC response frame."));
+                if (buffered.byteLength > 0 || totalBytes === 0) {
+                  fail("unavailable", new Error("Incomplete gRPC audio response."));
                   return;
                 }
                 finish();
