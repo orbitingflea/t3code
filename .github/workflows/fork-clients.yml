@@ -65,6 +65,7 @@ jobs:
         with:
           sparse-checkout: |
             apps/desktop/package.json
+            .github/actions/drop-checkout-credentials
           sparse-checkout-cone-mode: false
 
       - name: Drop checkout credentials
