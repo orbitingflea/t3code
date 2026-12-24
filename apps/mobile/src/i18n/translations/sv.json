@@ -6331,7 +6331,7 @@
   "613fe02481d0de04": "Ta bort servern",
   "ccd2d88e2ac218aa": "Svarsröst",
   "711d4c7d02450111": ["Använda ", ["provider"], " för svar?"],
-  "f3a5f3fdaaaa724e": ["Miljön du ringer skickar texten i sina talade svar till ", ["provider"], " med sin egen API-nyckel."],
+  "e7a12afd4c5cd9c7": ["Miljön du ringer skickar texten i sina talade svar till ", ["provider"], " med sitt eget konto."],
   "8459848bb2b3b3ec": "Kontrollerar dina MCP-servrar …",
   "01d3bf21b276a7dc": "Kunde inte kontrollera dina MCP-servrar",
   "ab2634e4754978dc": "Inga MCP-servrar",

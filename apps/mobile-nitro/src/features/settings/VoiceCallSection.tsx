@@ -24,9 +24,10 @@ import { chooseOption, confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { liveVoiceSession } from "../voice/liveVoiceSession.ts";
 import { ToggleRow } from "./controls.tsx";
 
-type Engine = Exclude<ReadAloudSettings["provider"], "off">;
+// Local models are left out: this app can neither download one nor pick an installed one.
+type Engine = "system" | CloudSpeechSynthesisProvider;
 
-const FIRST_ENGINES = ["system", "openai-realtime", "google-chirp", "local"] as const;
+const FIRST_ENGINES = ["system", "openai-realtime", "google-chirp"] as const;
 const ENGINES: ReadonlyArray<Engine> = [
   ...FIRST_ENGINES,
   ...CloudSpeechSynthesisProvider.literals.filter(
@@ -40,7 +41,7 @@ export function VoiceCallSection() {
   const m = useMessages();
   const { readAloud, voiceCallPauseMicWhileSpeaking } = useAtomValue(preferencesAtom);
   const loaded = useAtomValue(preferencesLoadedAtom);
-  const engine: Engine = readAloud.provider === "off" ? "system" : readAloud.provider;
+  const engine: Engine = isCloudEngine(readAloud.provider) ? readAloud.provider : "system";
   const voicesAtom = replyVoicesAtom(engine === "system" ? null : engine);
   const voiceCatalog = useAtomValue(voicesAtom);
   const catalog = AsyncResult.getOrElse(voiceCatalog, () => null);
@@ -50,11 +51,7 @@ export function VoiceCallSection() {
   const voiceName = (voice: string) =>
     voice === "" ? m(msg("Default")) : (voiceModel?.voiceNames?.[voice] ?? voice);
   const engineLabel = (value: Engine) =>
-    value === "system"
-      ? m(msg("This device"))
-      : value === "local"
-        ? m(msg("Local model"))
-        : READ_ALOUD_LABELS[value];
+    value === "system" ? m(msg("This device")) : READ_ALOUD_LABELS[value];
 
   const save = async (patch: Partial<Preferences>) => {
     try {
@@ -79,7 +76,7 @@ export function VoiceCallSection() {
       const confirmed = await confirmAlert({
         title: m(msg`Use ${{ provider }} for replies?`),
         message: m(
-          msg`The environment you call sends the text of its spoken replies to ${{ provider }}, using its own API key.`,
+          msg`The environment you call sends the text of its spoken replies to ${{ provider }}, using its own account there.`,
         ),
         confirmTitle: m(msg`Use ${{ provider }}`),
       });

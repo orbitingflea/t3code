@@ -6561,7 +6561,7 @@
   "613fe02481d0de04": "Quitar servidor",
   "ccd2d88e2ac218aa": "Voz de respuesta",
   "711d4c7d02450111": ["¿Usar ", ["provider"], " para las respuestas?"],
-  "f3a5f3fdaaaa724e": ["El entorno al que llamas envía el texto de sus respuestas habladas a ", ["provider"], " con su propia clave de API."],
+  "e7a12afd4c5cd9c7": ["El entorno al que llamas envía el texto de sus respuestas habladas a ", ["provider"], " con su propia cuenta."],
   "8459848bb2b3b3ec": "Comprobando tus servidores MCP…",
   "01d3bf21b276a7dc": "No se pudieron comprobar tus servidores MCP",
   "ab2634e4754978dc": "No hay servidores MCP",

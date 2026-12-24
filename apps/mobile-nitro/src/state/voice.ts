@@ -397,16 +397,24 @@ export const voiceModelsAtom = Atom.family((environmentId: EnvironmentId) =>
     .pipe(Atom.withLabel(`nitro:voice-models:${environmentId}`)),
 );
 
-/** The voices `provider` offers for replies, asked of the first connected environment. */
+/** The voices `provider` offers for replies, from the first connected environment that has any. */
 export const replyVoicesAtom = Atom.family((provider: SpeechSynthesisProvider | null) =>
   connectionAtomRuntime
     .atom((get) => {
       if (provider === null) return Effect.succeed(null);
-      for (const environmentId of get(environmentPresentations.presentationsAtom).keys()) {
-        const prepared = get(liveVoiceConnectionAtom(environmentId));
-        if (prepared !== null) return getSpeechSynthesisModels(prepared, provider);
-      }
-      return Effect.succeed(null);
+      const connections = [...get(environmentPresentations.presentationsAtom).keys()]
+        .map((environmentId) => get(liveVoiceConnectionAtom(environmentId)))
+        .filter((prepared) => prepared !== null);
+      if (connections.length === 0) return Effect.succeed(null);
+      return Effect.firstSuccessOf(
+        connections.map((prepared) =>
+          getSpeechSynthesisModels(prepared, provider).pipe(
+            Effect.filterOrFail((catalog) =>
+              catalog.models.some((model) => model.voices.length > 0),
+            ),
+          ),
+        ),
+      );
     })
     .pipe(Atom.withLabel(`nitro:reply-voices:${provider ?? "none"}`)),
 );

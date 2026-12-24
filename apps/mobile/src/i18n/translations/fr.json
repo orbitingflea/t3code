@@ -6589,7 +6589,7 @@
   "613fe02481d0de04": "Retirer le serveur",
   "ccd2d88e2ac218aa": "Voix des réponses",
   "711d4c7d02450111": ["Utiliser ", ["provider"], " pour les réponses ?"],
-  "f3a5f3fdaaaa724e": ["L’environnement que vous appelez envoie le texte de ses réponses vocales à ", ["provider"], " avec sa propre clé API."],
+  "e7a12afd4c5cd9c7": ["L’environnement que vous appelez envoie le texte de ses réponses vocales à ", ["provider"], " avec son propre compte."],
   "8459848bb2b3b3ec": "Vérification de vos serveurs MCP…",
   "01d3bf21b276a7dc": "Impossible de vérifier vos serveurs MCP",
   "ab2634e4754978dc": "Aucun serveur MCP",

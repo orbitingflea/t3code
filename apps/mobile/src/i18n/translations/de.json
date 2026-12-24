@@ -6715,7 +6715,7 @@
   "613fe02481d0de04": "Server entfernen",
   "ccd2d88e2ac218aa": "Antwortstimme",
   "711d4c7d02450111": [["provider"], " für Antworten verwenden?"],
-  "f3a5f3fdaaaa724e": ["Die Umgebung, die du anrufst, sendet den Text ihrer gesprochenen Antworten mit ihrem eigenen API-Schlüssel an ", ["provider"], "."],
+  "e7a12afd4c5cd9c7": ["Die Umgebung, die du anrufst, sendet den Text ihrer gesprochenen Antworten über ihr eigenes Konto an ", ["provider"], "."],
   "8459848bb2b3b3ec": "MCP-Server werden geprüft …",
   "01d3bf21b276a7dc": "MCP-Server konnten nicht geprüft werden",
   "ab2634e4754978dc": "Keine MCP-Server",

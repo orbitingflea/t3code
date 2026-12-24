@@ -7020,7 +7020,7 @@
   "613fe02481d0de04": "Usuń serwer",
   "ccd2d88e2ac218aa": "Głos odpowiedzi",
   "711d4c7d02450111": ["Użyć ", ["provider"], " do odpowiedzi?"],
-  "f3a5f3fdaaaa724e": ["Środowisko, z którym rozmawiasz, wysyła tekst swoich odpowiedzi głosowych do ", ["provider"], ", używając własnego klucza API."],
+  "e7a12afd4c5cd9c7": ["Środowisko, z którym rozmawiasz, wysyła tekst swoich odpowiedzi głosowych do ", ["provider"], ", używając własnego konta."],
   "8459848bb2b3b3ec": "Sprawdzanie serwerów MCP…",
   "01d3bf21b276a7dc": "Nie udało się sprawdzić serwerów MCP",
   "ab2634e4754978dc": "Brak serwerów MCP",
