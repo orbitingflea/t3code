@@ -58,7 +58,6 @@ export class SpokenCallError extends Schema.TaggedError<SpokenCallError>()("Spok
       "playback_error",
     ]),
   ),
-  latestUserMessageId: Schema.optional(TrimmedNonEmptyString),
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
