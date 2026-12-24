@@ -68,7 +68,7 @@ it.live("redirects the form post into each app with a fresh pairing link", () =>
     ]);
     const codes = new Set<string>();
     for (const [app, link] of [
-      ["android-mobile", "t3code://connections/new"],
+      ["android-mobile", "t3code-preview://connections/new"],
       ["android-nitro", "t3nitro://connections/new"],
       ["desktop", "t3code://pair"],
     ] as const) {
