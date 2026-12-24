@@ -28,8 +28,10 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
@@ -48,6 +50,10 @@ import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegist
 import * as ServerSettings from "../../serverSettings.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as ChatVoiceTranscriptionService from "../voiceTranscription/ChatVoiceTranscriptionService.ts";
+import {
+  VOICE_TRANSCRIPTION_MAX_RETRIES,
+  VOICE_TRANSCRIPTION_RETRY_DELAY,
+} from "../voiceTranscription/voiceTranscriptionRunner.ts";
 import * as TreeChatService from "./TreeChatService.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
@@ -356,6 +362,7 @@ it.effect("marks failed Tree Chat transcriptions and retries through the shared 
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-tree-voice-retry-" });
+      const attemptQueue = yield* Queue.unbounded<number>();
       let attempts = 0;
 
       yield* Effect.gen(function* () {
@@ -379,6 +386,12 @@ it.effect("marks failed Tree Chat transcriptions and retries through the shared 
           clientRequestId: "req-retry",
         });
 
+        yield* Queue.take(attemptQueue);
+        for (let retry = 0; retry < VOICE_TRANSCRIPTION_MAX_RETRIES; retry += 1) {
+          yield* TestClock.adjust(VOICE_TRANSCRIPTION_RETRY_DELAY);
+          yield* Queue.take(attemptQueue);
+        }
+
         const failedNode = yield* awaitTreeNodeVoiceStatus(threadId, posted.node.id, "failed");
         assert.strictEqual(failedNode.voice?.status, "failed");
 
@@ -395,21 +408,25 @@ it.effect("marks failed Tree Chat transcriptions and retries through the shared 
           "completed",
         );
         assert.strictEqual(completedNode.voice?.transcript, "Recovered on retry.");
-        assert.strictEqual(attempts, 2);
+        assert.strictEqual(attempts, VOICE_TRANSCRIPTION_MAX_RETRIES + 2);
       }).pipe(
         Effect.provide(
           makeTestLayer("tree-voice-retry", baseDir, () => {
             attempts += 1;
-            if (attempts === 1) {
-              return Effect.fail(
-                new ProviderDriverError({
-                  driver: ProviderDriverKind.make("antigravity"),
-                  instanceId: antigravityInstanceId,
-                  detail: "Temporary failure",
-                }),
-              );
-            }
-            return Effect.succeed("Recovered on retry.");
+            const current = attempts;
+            return Queue.offer(attemptQueue, current).pipe(
+              Effect.andThen(
+                current <= VOICE_TRANSCRIPTION_MAX_RETRIES + 1
+                  ? Effect.fail(
+                      new ProviderDriverError({
+                        driver: ProviderDriverKind.make("antigravity"),
+                        instanceId: antigravityInstanceId,
+                        detail: "Temporary failure",
+                      }),
+                    )
+                  : Effect.succeed("Recovered on retry."),
+              ),
+            );
           }),
         ),
       );
