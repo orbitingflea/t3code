@@ -21,6 +21,13 @@ import { describe, expect, vi } from "vite-plus/test";
 import * as SecretResolverLayer from "../../secrets/SecretResolver.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as CloudSpeech from "../../speech/CloudSpeech.ts";
+import {
+  encodeGrpcFrame,
+  GoogleChirpStreamingTransport,
+  type GoogleChirpStreamCall,
+  type GoogleChirpStreamEnd,
+  type GoogleChirpStreamHandle,
+} from "./googleChirpGrpc.ts";
 import { resolveGoogleChirpVoice } from "./googleChirpTts.ts";
 import {
   OpenAiRealtimeWebSocketFactory,
@@ -466,31 +473,34 @@ it.effect("maps OpenAI Realtime missing keys and API errors to typed SpeechSynth
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+function encodeAudioResponseFrame(pcmBytes: Uint8Array): Uint8Array {
+  const lenBytes: number[] = [];
+  let len = pcmBytes.byteLength;
+  while (len >= 0x80) {
+    lenBytes.push((len & 0x7f) | 0x80);
+    len >>>= 7;
+  }
+  lenBytes.push(len);
+  const payload = new Uint8Array(1 + lenBytes.length + pcmBytes.byteLength);
+  payload[0] = (1 << 3) | 2;
+  payload.set(lenBytes, 1);
+  payload.set(pcmBytes, 1 + lenBytes.length);
+  return encodeGrpcFrame(payload);
+}
+
 it.effect(
-  "lists and synthesizes Google Cloud Chirp 3 HD via gcloud auth and rejects non-Chirp models",
+  "lists and streams Google Cloud Chirp 3 HD via gRPC StreamingSynthesize and rejects non-Chirp models",
   () =>
     Effect.gen(function* () {
-      const pcmSamples = new Int16Array(1200);
+      const pcmSamples = new Int16Array(2400);
       for (let i = 0; i < pcmSamples.length; i++) {
         pcmSamples[i] = Math.round(Math.sin(i / 8) * 12000);
       }
       const pcmPayload = new Uint8Array(pcmSamples.buffer);
-      const wavHeader = new Uint8Array(44);
-      wavHeader.set(Buffer.from("RIFF"), 0);
-      new DataView(wavHeader.buffer).setUint32(4, 36 + pcmPayload.byteLength, true);
-      wavHeader.set(Buffer.from("WAVEfmt "), 8);
-      new DataView(wavHeader.buffer).setUint32(16, 16, true);
-      new DataView(wavHeader.buffer).setUint16(20, 1, true);
-      new DataView(wavHeader.buffer).setUint16(22, 1, true);
-      new DataView(wavHeader.buffer).setUint32(24, 24_000, true);
-      new DataView(wavHeader.buffer).setUint32(28, 48_000, true);
-      new DataView(wavHeader.buffer).setUint16(32, 2, true);
-      new DataView(wavHeader.buffer).setUint16(34, 16, true);
-      wavHeader.set(Buffer.from("data"), 36);
-      new DataView(wavHeader.buffer).setUint32(40, pcmPayload.byteLength, true);
-      const wavPayload = new Uint8Array(44 + pcmPayload.byteLength);
-      wavPayload.set(wavHeader, 0);
-      wavPayload.set(pcmPayload, 44);
+      const half = Math.floor(pcmPayload.byteLength / 2);
+      const chunkA = encodeAudioResponseFrame(pcmPayload.subarray(0, half));
+      const chunkB = encodeAudioResponseFrame(pcmPayload.subarray(half));
+
       const upstream = vi.fn<typeof fetch>(async (url) => {
         if (String(url).endsWith("/v1/voices")) {
           return Response.json({
@@ -502,8 +512,40 @@ it.effect(
             ],
           });
         }
-        return Response.json({ audioContent: Buffer.from(wavPayload).toString("base64") });
+        return new Response("unexpected REST synthesis call", { status: 500 });
       });
+
+      const grpcCalls: GoogleChirpStreamCall[] = [];
+      let nextStatus: GoogleChirpStreamEnd = { httpStatus: 200, grpcStatus: "0" };
+      const streamingTransport = (call: GoogleChirpStreamCall): GoogleChirpStreamHandle => {
+        grpcCalls.push(call);
+        const status = nextStatus;
+        nextStatus = { httpStatus: 200, grpcStatus: "0" };
+        let onData: ((chunk: Uint8Array) => void) | undefined;
+        let onEnd: ((end: GoogleChirpStreamEnd) => void) | undefined;
+        let closed = false;
+        queueMicrotask(() => {
+          if (closed) return;
+          if (status.grpcStatus === "0") {
+            onData?.(chunkA.subarray(0, 7));
+            onData?.(chunkA.subarray(7));
+            onData?.(chunkB);
+          }
+          onEnd?.(status);
+        });
+        return {
+          onData: (listener) => {
+            onData = listener;
+          },
+          onEnd: (listener) => {
+            onEnd = listener;
+          },
+          onError: () => {},
+          close: () => {
+            closed = true;
+          },
+        };
+      };
 
       const gcloudCalls: Array<ReadonlyArray<string>> = [];
       let tokenSeq = 0;
@@ -577,25 +619,29 @@ it.effect(
         const pcmParts = parts.filter((part) => !(part instanceof Uint8Array) && "pcm" in part);
         expect(audio.byteLength).toBeGreaterThan(0);
         expect(mp3SampleRate(audio)).toBe(24_000);
-        expect(pcmParts.length).toBeGreaterThan(0);
+        expect(pcmParts.length).toBeGreaterThanOrEqual(2);
 
-        const [synthUrl, synthInit] = upstream.mock.calls[1]!;
-        expect(String(synthUrl)).toBe("https://texttospeech.googleapis.com/v1/text:synthesize");
-        expect(synthInit?.redirect).toBe("error");
-        const headers = new Headers(synthInit?.headers);
-        expect(headers.get("authorization")).toBe("Bearer ya29.fake-gcloud-token-1");
-        expect(headers.get("x-goog-user-project")).toBe("demo-gcp-project");
-        expect(JSON.parse(String(synthInit?.body))).toEqual({
-          input: { text: "你好，这是 Chirp 3 HD 实测。" },
-          voice: { languageCode: "cmn-CN", name: "cmn-CN-Chirp3-HD-Aoede" },
-          audioConfig: { audioEncoding: "LINEAR16", sampleRateHertz: 24_000, speakingRate: 1.35 },
-        });
+        expect(grpcCalls).toHaveLength(1);
+        const firstCall = grpcCalls[0]!;
+        expect(firstCall.path).toBe(
+          "/google.cloud.texttospeech.v1.TextToSpeech/StreamingSynthesize",
+        );
+        expect(firstCall.headers["content-type"]).toBe("application/grpc");
+        expect(firstCall.headers["authorization"]).toBe("Bearer ya29.fake-gcloud-token-1");
+        expect(firstCall.headers["x-goog-user-project"]).toBe("demo-gcp-project");
+        expect(firstCall.frames).toHaveLength(2);
+        expect(new TextDecoder().decode(firstCall.frames[0])).toContain("cmn-CN-Chirp3-HD-Aoede");
+        expect(new TextDecoder().decode(firstCall.frames[1])).toContain(
+          "你好，这是 Chirp 3 HD 实测。",
+        );
 
-        // Access token is cached across catalog + synthesize calls.
         expect(gcloudCalls.filter((args) => args[0] === "auth")).toHaveLength(1);
 
-        // An upstream 401 clears the cached token so the next request fetches a fresh one.
-        upstream.mockResolvedValueOnce(new Response("unauthorized", { status: 401 }));
+        nextStatus = {
+          httpStatus: 200,
+          grpcStatus: "16",
+          grpcMessage: "Request had invalid authentication credentials.",
+        };
         const unauthorized = yield* Effect.flip(
           Stream.runDrain(
             service.stream("google-chirp", {
@@ -619,12 +665,11 @@ it.effect(
           }),
         );
         expect(gcloudCalls.filter((args) => args[0] === "auth")).toHaveLength(2);
-        expect(new Headers(upstream.mock.calls.at(-1)![1]?.headers).get("authorization")).toBe(
-          "Bearer ya29.fake-gcloud-token-2",
-        );
+        expect(grpcCalls.at(-1)!.headers["authorization"]).toBe("Bearer ya29.fake-gcloud-token-2");
       }).pipe(
         Effect.provide(cloudLayer),
         Effect.provideService(FetchHttpClient.Fetch, upstream),
+        Effect.provideService(GoogleChirpStreamingTransport, streamingTransport),
         Effect.provideService(HostProcess.Environment, {}),
       );
     }),
@@ -632,11 +677,30 @@ it.effect(
 
 it.effect("supports GOOGLE_CLOUD_TTS_API_KEY and reports missing-key when unauthenticated", () =>
   Effect.gen(function* () {
-    const pcmPayload = new Uint8Array(new Int16Array(600).buffer);
-    const upstream = vi.fn<typeof fetch>(async () =>
-      Response.json({ audioContent: Buffer.from(pcmPayload).toString("base64") }),
-    );
+    const pcmPayload = new Uint8Array(new Int16Array(1200).buffer);
+    const frame = encodeAudioResponseFrame(pcmPayload);
+    const upstream = vi.fn<typeof fetch>(async () => Response.json({ voices: [] }));
     const failingSpawner = makeFakeSpawner(() => ({ stdout: "", exitCode: 1 }));
+    const grpcCalls: GoogleChirpStreamCall[] = [];
+    const streamingTransport = (call: GoogleChirpStreamCall): GoogleChirpStreamHandle => {
+      grpcCalls.push(call);
+      let onData: ((chunk: Uint8Array) => void) | undefined;
+      let onEnd: ((end: GoogleChirpStreamEnd) => void) | undefined;
+      queueMicrotask(() => {
+        onData?.(frame);
+        onEnd?.({ httpStatus: 200, grpcStatus: "0" });
+      });
+      return {
+        onData: (listener) => {
+          onData = listener;
+        },
+        onEnd: (listener) => {
+          onEnd = listener;
+        },
+        onError: () => {},
+        close: () => {},
+      };
+    };
 
     const unauthLayer = CloudSpeech.layer.pipe(
       Layer.provide(SecretResolverLayer.layer),
@@ -654,6 +718,7 @@ it.effect("supports GOOGLE_CLOUD_TTS_API_KEY and reports missing-key when unauth
     }).pipe(
       Effect.provide(unauthLayer),
       Effect.provideService(FetchHttpClient.Fetch, upstream),
+      Effect.provideService(GoogleChirpStreamingTransport, streamingTransport),
       Effect.provideService(HostProcess.Environment, {}),
     );
 
@@ -676,13 +741,13 @@ it.effect("supports GOOGLE_CLOUD_TTS_API_KEY and reports missing-key when unauth
           language: "en",
         }),
       );
-      const [, init] = upstream.mock.calls[0]!;
-      const headers = new Headers(init?.headers);
-      expect(headers.get("x-goog-api-key")).toBe("gcp-api-key-123");
-      expect(headers.has("authorization")).toBe(false);
+      expect(grpcCalls).toHaveLength(1);
+      expect(grpcCalls[0]!.headers["x-goog-api-key"]).toBe("gcp-api-key-123");
+      expect(grpcCalls[0]!.headers["authorization"]).toBeUndefined();
     }).pipe(
       Effect.provide(apiKeyLayer),
       Effect.provideService(FetchHttpClient.Fetch, upstream),
+      Effect.provideService(GoogleChirpStreamingTransport, streamingTransport),
       Effect.provideService(HostProcess.Environment, {
         GOOGLE_CLOUD_TTS_API_KEY: "gcp-api-key-123",
       }),

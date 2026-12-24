@@ -8,9 +8,11 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -19,12 +21,22 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { SpeechSynthesisPart } from "../../speech/CloudSpeech.ts";
 import { MAX_SYNTHESIS_BYTES, streamingMp3Encoder } from "../../speech/synthesisAudio.ts";
 import type { SynthesisBackend, SynthesisBackendHelpers } from "./forkCloudSpeechBackends.ts";
+import {
+  concatBytes,
+  createGoogleChirpHttp2Transport,
+  decodeStreamingSynthesizeResponseAudio,
+  encodeStreamingSynthesizeRequests,
+  GOOGLE_TTS_ORIGIN,
+  GOOGLE_TTS_STREAMING_GRPC_PATH,
+  GoogleChirpStreamingTransport,
+  mapGrpcErrorReason,
+  MAX_GRPC_FRAME_BYTES,
+  type GoogleChirpStreamHandle,
+} from "./googleChirpGrpc.ts";
 
-const GOOGLE_TTS_VOICES_URL = "https://texttospeech.googleapis.com/v1/voices";
-const GOOGLE_TTS_SYNTHESIZE_URL = "https://texttospeech.googleapis.com/v1/text:synthesize";
+const GOOGLE_TTS_VOICES_URL = `${GOOGLE_TTS_ORIGIN}/v1/voices`;
 const GOOGLE_CHIRP_SAMPLE_RATE = 24_000;
 const MAX_VOICES_CATALOG_BYTES = 2 * 1024 * 1024;
-const MAX_SYNTHESIS_RESPONSE_BYTES = Math.ceil((MAX_SYNTHESIS_BYTES * 4) / 3) + 64 * 1024;
 const GCLOUD_TOKEN_TTL_MS = 45 * 60 * 1000;
 const CHIRP3_HD_VOICE_PATTERN = /^([a-z]{2,3}-[A-Za-z0-9-]+)-Chirp3-HD-([A-Za-z0-9_-]+)$/;
 const isApiKey = Schema.is(CloudSpeechApiKey);
@@ -97,13 +109,6 @@ const decodeVoicesResponse = Schema.decodeUnknownEffect(
   Schema.fromJsonString(VoicesResponseSchema),
 );
 
-const SynthesizeResponseSchema = Schema.Struct({
-  audioContent: Schema.String,
-});
-const decodeSynthesizeResponse = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(SynthesizeResponseSchema),
-);
-
 export function resolveGoogleChirpVoice(
   voice: string,
   language: string,
@@ -140,39 +145,6 @@ function resolveChirpLanguageCode(
   return "en-US";
 }
 
-function extractPcmFromLinear16(bytes: Uint8Array): Uint8Array {
-  if (
-    bytes.byteLength >= 44 &&
-    bytes[0] === 0x52 &&
-    bytes[1] === 0x49 &&
-    bytes[2] === 0x46 &&
-    bytes[3] === 0x46 &&
-    bytes[8] === 0x57 &&
-    bytes[9] === 0x41 &&
-    bytes[10] === 0x56 &&
-    bytes[11] === 0x45
-  ) {
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    let offset = 12;
-    while (offset + 8 <= bytes.byteLength) {
-      const chunkId = String.fromCharCode(
-        bytes[offset]!,
-        bytes[offset + 1]!,
-        bytes[offset + 2]!,
-        bytes[offset + 3]!,
-      );
-      const chunkSize = view.getUint32(offset + 4, true);
-      const dataStart = offset + 8;
-      if (chunkId === "data") {
-        return bytes.subarray(dataStart, Math.min(bytes.byteLength, dataStart + chunkSize));
-      }
-      offset = dataStart + chunkSize + (chunkSize & 1);
-    }
-    return bytes.subarray(44);
-  }
-  return bytes;
-}
-
 type GoogleTtsAuth =
   | { readonly kind: "api-key"; readonly key: string; readonly project: string | undefined }
   | { readonly kind: "bearer"; readonly token: string; readonly project: string | undefined };
@@ -190,9 +162,13 @@ export const makeGoogleChirpTts = Effect.fn("GoogleChirpTts.make")(function* (
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const clock = yield* Clock.Clock;
+  const customTransport = yield* GoogleChirpStreamingTransport;
+  const http2Transport = createGoogleChirpHttp2Transport();
 
   let cachedToken: { readonly token: string; readonly expiresAt: number } | undefined;
   const discoveredLocales = new Map<string, string>();
+
+  yield* Effect.addFinalizer(() => Effect.sync(http2Transport.close));
 
   const unavailable = (cause?: unknown) =>
     isSynthesisError(cause)
@@ -273,6 +249,15 @@ export const makeGoogleChirpTts = Effect.fn("GoogleChirpTts.make")(function* (
       ? HttpClientRequest.setHeader(withAuth, "x-goog-user-project", auth.project)
       : withAuth;
   };
+
+  const grpcAuthHeaders = (auth: GoogleTtsAuth): Record<string, string> => ({
+    "content-type": "application/grpc",
+    te: "trailers",
+    ...(auth.kind === "api-key"
+      ? { "x-goog-api-key": auth.key }
+      : { authorization: `Bearer ${auth.token}` }),
+    ...(auth.project ? { "x-goog-user-project": auth.project } : {}),
+  });
 
   const fetchVoicesCatalog = Effect.fn("GoogleChirpTts.fetchVoicesCatalog")(function* () {
     const auth = yield* resolveAuth();
@@ -361,7 +346,6 @@ export const makeGoogleChirpTts = Effect.fn("GoogleChirpTts.make")(function* (
         reason: "model-unavailable",
       });
     }
-    const auth = yield* resolveAuth();
     const voice = resolveGoogleChirpVoice(
       input.voice,
       input.language,
@@ -369,55 +353,147 @@ export const makeGoogleChirpTts = Effect.fn("GoogleChirpTts.make")(function* (
       discoveredLocales,
     );
     const speakingRate = Math.min(2.0, Math.max(0.25, input.speed));
-    const request = applyAuth(
-      HttpClientRequest.post(GOOGLE_TTS_SYNTHESIZE_URL).pipe(
-        HttpClientRequest.bodyJsonUnsafe({
-          input: { text: input.text },
-          voice: { languageCode: voice.languageCode, name: voice.name },
-          audioConfig: {
-            audioEncoding: "LINEAR16",
-            sampleRateHertz: GOOGLE_CHIRP_SAMPLE_RATE,
-            speakingRate,
-          },
-        }),
-      ),
-      auth,
+    const transport = customTransport ?? http2Transport.openStream;
+
+    return Stream.unwrap(
+      Effect.gen(function* () {
+        const auth = yield* resolveAuth();
+        const encoder = yield* Effect.promise(() =>
+          streamingMp3Encoder(GOOGLE_CHIRP_SAMPLE_RATE, 1),
+        );
+        const frames = encodeStreamingSynthesizeRequests({
+          languageCode: voice.languageCode,
+          voiceName: voice.name,
+          sampleRateHertz: GOOGLE_CHIRP_SAMPLE_RATE,
+          speakingRate,
+          text: input.text,
+        });
+        const headers = grpcAuthHeaders(auth);
+
+        return Stream.callback<SpeechSynthesisPart, SpeechSynthesisError>((queue) =>
+          Effect.acquireRelease(
+            Effect.sync(() => {
+              let handle: GoogleChirpStreamHandle | undefined;
+              let settled = false;
+              let buffered: Uint8Array = new Uint8Array(0);
+              let totalBytes = 0;
+              let seconds = 0;
+
+              const closeQuietly = () => {
+                try {
+                  handle?.close();
+                } catch {}
+              };
+
+              const fail = (reason: SpeechSynthesisError["reason"], cause?: unknown) => {
+                if (settled) return;
+                settled = true;
+                if (reason === "rejected-key" && auth.kind === "bearer") {
+                  cachedToken = undefined;
+                }
+                Queue.failCauseUnsafe(
+                  queue,
+                  Cause.fail(new SpeechSynthesisError({ provider: "google-chirp", reason, cause })),
+                );
+                closeQuietly();
+              };
+
+              const finish = () => {
+                if (settled) return;
+                settled = true;
+                const tail = encoder.flush();
+                if (tail.length) Queue.offerUnsafe(queue, tail);
+                Queue.endUnsafe(queue);
+                closeQuietly();
+              };
+
+              try {
+                handle = transport({
+                  path: GOOGLE_TTS_STREAMING_GRPC_PATH,
+                  headers,
+                  frames,
+                });
+              } catch (cause) {
+                fail("unavailable", cause);
+                return { closeQuietly };
+              }
+
+              handle.onData((chunk) => {
+                if (settled || chunk.byteLength === 0) return;
+                buffered = buffered.byteLength ? concatBytes([buffered, chunk]) : chunk;
+                let offset = 0;
+                while (buffered.byteLength - offset >= 5) {
+                  if (buffered[offset] !== 0) {
+                    fail("unavailable", new Error("Unexpected compressed gRPC frame."));
+                    return;
+                  }
+                  const frameLength = new DataView(
+                    buffered.buffer,
+                    buffered.byteOffset + offset + 1,
+                    4,
+                  ).getUint32(0, false);
+                  if (frameLength > MAX_GRPC_FRAME_BYTES) {
+                    fail("unavailable", new Error("gRPC response frame exceeded size limit."));
+                    return;
+                  }
+                  if (buffered.byteLength - offset < 5 + frameLength) break;
+                  const message = buffered.subarray(offset + 5, offset + 5 + frameLength);
+                  offset += 5 + frameLength;
+
+                  const pcmBytes = decodeStreamingSynthesizeResponseAudio(message);
+                  if (!pcmBytes || pcmBytes.byteLength === 0) continue;
+                  totalBytes += pcmBytes.byteLength;
+                  if (totalBytes > MAX_SYNTHESIS_BYTES) {
+                    fail("unavailable");
+                    return;
+                  }
+                  const { pcm, mp3 } = encoder.push(pcmBytes);
+                  if (pcm.length) {
+                    Queue.offerUnsafe(queue, {
+                      pcm,
+                      rate: GOOGLE_CHIRP_SAMPLE_RATE,
+                      startSeconds: seconds,
+                      span: { start: 0, end: input.text.length },
+                    });
+                    seconds += pcm.length / GOOGLE_CHIRP_SAMPLE_RATE;
+                  }
+                  if (mp3.length) Queue.offerUnsafe(queue, mp3);
+                }
+                if (offset > 0) {
+                  buffered =
+                    offset === buffered.byteLength ? new Uint8Array(0) : buffered.slice(offset);
+                }
+              });
+
+              handle.onEnd((status) => {
+                if (settled) return;
+                const nonZeroGrpc =
+                  status.grpcStatus !== undefined && status.grpcStatus.trim() !== "0";
+                const badHttp =
+                  status.httpStatus !== undefined &&
+                  (status.httpStatus < 200 || status.httpStatus >= 300);
+                if (nonZeroGrpc || badHttp) {
+                  fail(mapGrpcErrorReason(status), status.grpcMessage ?? status.grpcStatus);
+                  return;
+                }
+                if (buffered.byteLength > 0) {
+                  fail("unavailable", new Error("Truncated gRPC response frame."));
+                  return;
+                }
+                finish();
+              });
+
+              handle.onError((error) => {
+                fail("unavailable", error);
+              });
+
+              return { closeQuietly };
+            }),
+            ({ closeQuietly }) => Effect.sync(closeQuietly),
+          ),
+        );
+      }),
     );
-    const response = yield* helpers.execute(request).pipe(Effect.mapError(unavailable));
-    if (response.status < 200 || response.status >= 300) {
-      if (response.status === 401 || response.status === 403) cachedToken = undefined;
-      return yield* new SpeechSynthesisError({
-        provider: "google-chirp",
-        reason: helpers.synthesisErrorReason(response.status),
-      });
-    }
-    const raw = new TextDecoder().decode(
-      yield* helpers.readSynthesisBody(response, "google-chirp", MAX_SYNTHESIS_RESPONSE_BYTES),
-    );
-    const { audioContent } = yield* decodeSynthesizeResponse(raw).pipe(
-      Effect.mapError(unavailable),
-    );
-    const pcmBytes = extractPcmFromLinear16(new Uint8Array(Buffer.from(audioContent, "base64")));
-    if (pcmBytes.byteLength === 0 || pcmBytes.byteLength > MAX_SYNTHESIS_BYTES) {
-      return yield* unavailable();
-    }
-    const encoder = yield* Effect.promise(() => streamingMp3Encoder(GOOGLE_CHIRP_SAMPLE_RATE, 1));
-    const { pcm, mp3 } = encoder.push(pcmBytes);
-    const tail = encoder.flush();
-    const parts: SpeechSynthesisPart[] = [];
-    if (pcm.length) {
-      parts.push({
-        pcm,
-        rate: GOOGLE_CHIRP_SAMPLE_RATE,
-        startSeconds: 0,
-        span: { start: 0, end: input.text.length },
-      });
-    }
-    if (mp3.length) parts.push(mp3);
-    if (tail.length) parts.push(tail);
-    const stream: Stream.Stream<SpeechSynthesisPart, SpeechSynthesisError> =
-      Stream.fromIterable(parts);
-    return stream;
   });
 
   const backend: SynthesisBackend = {
