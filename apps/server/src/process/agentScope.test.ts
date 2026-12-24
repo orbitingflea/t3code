@@ -134,6 +134,14 @@ const withFakeSystemd = <A, E>(
             const target = path.replace("/sys/fs/cgroup", cgroupRoot);
             return NodeFS.existsSync(target) ? NodeFS.readFileSync(target, "utf8") : "";
           }),
+        remove: (path, options) =>
+          Effect.sync(() => {
+            const target = path.replace("/run/user/1", NodePath.join(bin, "runtime"));
+            NodeFS.rmSync(target, {
+              recursive: options?.recursive ?? false,
+              force: options?.force ?? false,
+            });
+          }),
         readDirectory: (path, options) =>
           fileSystem.readDirectory(path.replace("/sys/fs/cgroup", cgroupRoot), options),
         writeFileString: (path, data, options) =>
