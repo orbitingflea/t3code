@@ -29,9 +29,13 @@ on:
       - .github/workflows/release-desktop.yml
       - .github/actions/setup-ci-deps/**
       - apps/desktop/resources/installer.nsh
+      - apps/desktop/vite.config.ts
       - apps/mobile/app.config.ts
       - apps/mobile/plugins/**
       - apps/mobile-nitro/android/**
+      - apps/server/vite.config.ts
+      - packages/shared/src/cliRelease.ts
+      - packages/shared/src/fork/cliReleaseRepository.ts
       - scripts/build-cli-archive.ts
       - scripts/build-desktop-artifact.ts
       - scripts/lib/fork/forkClientRelease.ts
@@ -154,7 +158,10 @@ jobs:
         env:
           T3CODE_TELEMETRY_CHANNEL: dev
           T3CODE_DESKTOP_UPDATE_REPOSITORY: ${{ github.repository }}
-        run: vp run build:desktop:bundle
+        run: |
+          vp run build:desktop:bundle
+          grep -Fq "${{ github.repository }}" apps/desktop/dist-electron/main.cjs
+          grep -rqF "${{ github.repository }}" apps/server/dist/
 
       # upload-artifact skips hidden paths; release-desktop.yml moves this back.
       - name: Stage web asset manifest
