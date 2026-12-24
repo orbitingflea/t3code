@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { render, stubGlobal } from "../../../test/render";
 import { SidebarChromeFooter } from "../../components/sidebar/SidebarChrome";
 import { Sidebar, SidebarProvider } from "../../components/ui/sidebar";
 import { removeLocalStorageItem, writeLocalStorageValue } from "../../hooks/useLocalStorage";
@@ -102,7 +102,24 @@ describe("sidebar Pull requests and Issues", () => {
     },
   );
 
-  it("show off a board host, which has no setting for them", async () => {
+  it("are hidden in the desktop app until this device turns them on", async () => {
+    using _bridge = stubGlobal("desktopBridge", {});
+    using _storage = setup("off");
+    await using screen = await renderSidebarAndSetting();
+
+    await expect.element(screen.getByRole("button", { name: "Usage" })).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Pull requests" }))
+      .not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "Issues" })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("switch", { name: SIDEBAR_LINKS_COPY.switchLabel }));
+
+    await expect.element(screen.getByRole("button", { name: "Pull requests" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Issues" })).toBeVisible();
+  });
+
+  it("show in a browser off a board host, which has no setting for them", async () => {
     using _storage = setup("off");
     await using screen = await renderSidebarAndSetting();
 

@@ -32,7 +32,7 @@ export const SIDEBAR_HIDDEN_COPY = {
 
 export const RIGHT_PANEL_SETTINGS_COPY = {
   intro:
-    "These choices apply to this browser and override this machine's defaults. Letters work while the + menu or an empty panel is open.",
+    "These choices apply to this device and override its defaults. Letters work while the + menu or an empty panel is open.",
   section: "Menu items",
   resetAll: "Reset all",
   shown: "Shown",
@@ -48,21 +48,20 @@ export const RIGHT_PANEL_SETTINGS_COPY = {
 export const SIDEBAR_LINKS_COPY = {
   title: "Pull requests and Issues",
   description:
-    "Show the Pull requests and Issues buttons in the sidebar for this browser only. You can still open both pages from the command palette.",
+    "Show the Pull requests and Issues buttons in the sidebar on this device only. You can still open both pages from the command palette.",
   reset: "Reset Pull requests and Issues buttons to default",
   switchLabel: "Show Pull requests and Issues sidebar buttons",
-  searchTerms:
-    "pull requests pr prs issues sidebar buttons links show hide hidden whiteboard board",
+  searchTerms: "pull requests pr prs issues sidebar buttons links show hide hidden",
 };
 
 export const TERMINAL_DRAWER_BUTTON_COPY = {
   section: "Top bar",
   title: "Terminal drawer button",
   description:
-    "Show the terminal drawer button in the top-right bar for this browser only. You can still toggle the terminal drawer with its keyboard shortcut.",
+    "Show the terminal drawer button in the top-right bar on this device only. You can still toggle the terminal drawer with its keyboard shortcut.",
   reset: "Reset terminal drawer button to default",
   switchLabel: "Show terminal drawer button in top bar",
-  searchTerms: "terminal drawer button top bar titlebar toggle show hide hidden whiteboard board",
+  searchTerms: "terminal drawer button top bar titlebar toggle show hide hidden",
 };
 
 export const REMOTE_OPEN_SSH_COPY = {

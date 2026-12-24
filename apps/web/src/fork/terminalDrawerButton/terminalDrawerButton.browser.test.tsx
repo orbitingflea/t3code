@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { render, stubGlobal } from "../../../test/render";
 import { PanelLayoutControls } from "../../components/chat/PanelLayoutControls";
 import { removeLocalStorageItem, writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { TERMINAL_DRAWER_BUTTON_COPY } from "../forkCopy";
@@ -102,7 +102,24 @@ describe("top bar terminal drawer button", () => {
     },
   );
 
-  it("shows off a board host, which has no setting for it", async () => {
+  it("is hidden in the desktop app until this device turns it on", async () => {
+    using _bridge = stubGlobal("desktopBridge", {});
+    using _storage = setup("off");
+    await using screen = await renderControlsAndSetting();
+
+    for (const name of OTHER_BUTTONS) {
+      await expect.element(screen.getByRole("button", { name })).toBeVisible();
+    }
+    await expect.element(screen.getByRole("button", { name: TERMINAL })).not.toBeInTheDocument();
+
+    await userEvent.click(
+      screen.getByRole("switch", { name: TERMINAL_DRAWER_BUTTON_COPY.switchLabel }),
+    );
+
+    await expect.element(screen.getByRole("button", { name: TERMINAL })).toBeVisible();
+  });
+
+  it("shows in a browser off a board host, which has no setting for it", async () => {
     using _storage = setup("off");
     await using screen = await renderControlsAndSetting();
 

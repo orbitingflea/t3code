@@ -4,7 +4,8 @@ import { Button } from "../../components/ui/button";
 import { MenuItem } from "../../components/ui/menu";
 import type { SettingsPath } from "../../components/settings/settingsSearch";
 import { useClientSettings } from "../../hooks/useSettings";
-import { isBoardHost, useBoardHostRole, useIsBoardHost } from "../whiteboard/role";
+import { useControlDefaults, useHasControlDefaults } from "../controlDefaults";
+import { isBoardHost } from "../whiteboard/role";
 import {
   type ArrangedAction,
   arrangeSurfaceActions,
@@ -16,25 +17,25 @@ const RIGHT_PANEL_SETTINGS_PATH = "/settings/right-panel" satisfies SettingsPath
 
 /**
  * The "+" menu or launcher items after built-in defaults, the machine's choices, and this
- * browser's choices. Off a board host, this hook returns upstream's list unchanged.
+ * device's choices. When defaults are "off", this hook returns upstream's list unchanged.
  */
 export function useArrangedSurfaceActions<A extends MenuAction>(
   actions: ReadonlyArray<A>,
 ): ReadonlyArray<ArrangedAction<A>> {
-  const role = useBoardHostRole();
+  const defaults = useControlDefaults();
   const browser = useClientSettings((settings) => settings.rightPanelMenuOverrides);
-  if (role === "off") return actions as ReadonlyArray<ArrangedAction<A>>;
-  // While the role is unknown, apply the built-in defaults and browser choices with no machine
+  if (defaults === "off") return actions as ReadonlyArray<ArrangedAction<A>>;
+  // While the defaults are unknown, apply the built-in defaults and browser choices with no machine
   // layer, so default-hidden items do not flash in before the server config arrives.
-  const machine = isBoardHost(role) ? parseMenuLayer(role.menu) : {};
+  const machine = isBoardHost(defaults) ? parseMenuLayer(defaults.menu) : {};
   return arrangeSurfaceActions(actions, machine, parseMenuLayer(browser));
 }
 
-/** The settings nav with Right panel after Keybindings, on a board host only. */
+/** The settings nav with Right panel after Keybindings, where the fork sets control defaults. */
 export function useForkSettingsNavGroups<
   Group extends { readonly paths: ReadonlyArray<SettingsPath> },
 >(groups: ReadonlyArray<Group>): ReadonlyArray<Group> {
-  const offered = useIsBoardHost();
+  const offered = useHasControlDefaults();
   if (!offered) return groups;
   return groups.map((group) => ({
     ...group,
@@ -49,10 +50,10 @@ const OPEN_SETTINGS = "Settings > Right panel";
 
 /**
  * Shown in place of a launcher or "+" menu whose items are all hidden. Links to Settings > Right
- * panel only on a board host, since that page does not exist elsewhere.
+ * panel only where that page exists.
  */
 export function AllMenuItemsHidden(props: { readonly in: "launcher" | "menu" }) {
-  const settingsOffered = useIsBoardHost();
+  const settingsOffered = useHasControlDefaults();
   if (!settingsOffered) {
     return props.in === "menu" ? (
       <MenuItem disabled>{ALL_HIDDEN}</MenuItem>

@@ -3,10 +3,11 @@ import "~/index.css";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { render } from "../../../test/render";
+import { render, stubGlobal } from "../../../test/render";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import type { RightPanelMenuItemId } from "./menu.logic";
 import { AllMenuItemsHidden, useArrangedSurfaceActions } from "./rightPanelMenu";
+import { RightPanelMenuSettingsPanel } from "./RightPanelMenuSettings";
 
 const host = vi.hoisted(() => ({
   role: "off" as "off" | "unknown" | { readonly menu: Record<string, unknown> },
@@ -30,7 +31,7 @@ function Menu() {
 describe("useArrangedSurfaceActions", () => {
   it.each<{ name: string; role: typeof host.role; shown: string }>([
     {
-      name: "off a board host, lists every item",
+      name: "in a browser off a board host, lists every item",
       role: "off",
       shown: ACTIONS.map((a) => a.id).join(","),
     },
@@ -54,6 +55,27 @@ describe("useArrangedSurfaceActions", () => {
     __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
     await using screen = await render(<Menu />);
     await expect.element(screen.getByRole("status")).toHaveTextContent(`[${shown}]`);
+  });
+});
+
+describe("in the desktop app", () => {
+  it("hides the default-hidden items", async () => {
+    using _bridge = stubGlobal("desktopBridge", {});
+    host.role = "off";
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    await using screen = await render(<Menu />);
+    await expect.element(screen.getByRole("status")).toHaveTextContent("[browser]");
+  });
+
+  it("lists the menu items in Settings without the board host's Whiteboard", async () => {
+    using _bridge = stubGlobal("desktopBridge", {});
+    host.role = "off";
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    await using screen = await render(<RightPanelMenuSettingsPanel />);
+    await expect.element(screen.getByLabelText("Diff: shown or hidden")).toBeVisible();
+    await expect
+      .element(screen.getByLabelText("Whiteboard: shown or hidden"))
+      .not.toBeInTheDocument();
   });
 });
 
