@@ -1,8 +1,8 @@
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import { isSilentTriggerMessageId } from "@t3tools/contracts/fork/threadSendOptions";
 import {
   isCompactionCommandMessage,
-  isSilentTriggerMessageId,
   type OrchestrationV2ProviderCapabilities,
 } from "@t3tools/contracts/orchestrationV2";
 import { copySorted } from "@t3tools/shared/Array";

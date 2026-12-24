@@ -4,7 +4,9 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { Command, Flag, GlobalFlag } from "effect/cli";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as GlobalFlag from "effect/cli/GlobalFlag";
 
 import { projectLocationFlags, resolveCliAuthConfig } from "../../cli/config.ts";
 import { DatabaseMissingError } from "../../persistence/DatabaseMaintenance.ts";

@@ -1,10 +1,12 @@
 import {
   COMPACT_WHEN_IDLE_DEFAULTS,
   COMPACT_WHEN_IDLE_MAX,
+  parseCompactWhenIdleCount,
+} from "@t3tools/contracts/fork/idleCompactionLevels";
+import {
   compactIdleChoice,
   type CompactIdleChoice,
-  parseCompactWhenIdleCount,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/compactIdleChoice";
 import { useRef } from "react";
 
 import { scopedIdleCompaction } from "~/components/settings/scopedSettings";

@@ -15,17 +15,9 @@ import {
   type PreviewStreamViewport,
   previewStreamHostSetupMessage,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-import type {
-  DesktopPreviewColorScheme,
-  EnvironmentId,
-  PreviewStreamHostSetup,
-  PreviewViewportSetting,
-} from "@t3tools/contracts";
-=======
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PreviewStreamHostSetup, PreviewViewportSetting } from "@t3tools/contracts/preview";
->>>>>>> 6994b011d2
+import type { DesktopPreviewColorScheme } from "@t3tools/contracts/ipc";
 import {
   type ClipboardEvent,
   type FormEvent,

@@ -2,11 +2,9 @@ import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
 } from "@t3tools/client-runtime/state/runtime";
-import type {
-  EnvironmentId,
-  IssueTrackerConnectionList,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { IssueTrackerConnectionList } from "@t3tools/contracts/issue";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { isPreviewAvailableFor } from "~/browser/previewRuntime";
 import { reportMarkdownActionFailure } from "~/components/chat/markdownActionFailure";

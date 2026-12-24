@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ANYTASK_WS_METHODS, AuthFilesystemReadScope } from "@t3tools/contracts";
+import { ANYTASK_WS_METHODS } from "@t3tools/contracts/fork/anytaskDashboard";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import { describe, expect, it } from "@effect/vitest";

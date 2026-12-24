@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PreviewStreamInput } from "@t3tools/client-runtime/preview/server-browser-stream";
 import type {
   MirrorAddOp,

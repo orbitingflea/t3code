@@ -1,10 +1,9 @@
 import {
   buildOrderedTreeChatTopology,
   projectVisibleTreeChatNodes,
-  ThreadId,
-  TreeNodeId,
-  type TreeChatNode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/treeChatTopology";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type TreeChatNode, TreeNodeId } from "@t3tools/contracts/fork/treeChat";
 import { describe, expect, it } from "vite-plus/test";
 
 import { computeTreeLayout, TREE_CARD_WIDTH, TREE_VERTICAL_GAP } from "./treeLayout";

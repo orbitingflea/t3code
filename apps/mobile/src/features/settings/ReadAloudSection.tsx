@@ -6,21 +6,18 @@ import { ScrollView, TextInput, View } from "react-native";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  CloudSpeechSynthesisProvider,
-  READ_ALOUD_LABELS,
-  READ_ALOUD_SPEEDS,
-  EMPTY_SPEECH_SYNTHESIS_CATALOG,
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
   cloudSpeechSynthesisApiKeyProvider,
   cloudSpeechSynthesisCompanyName,
   cloudSpeechSynthesisHostAuthSummary,
   cloudSpeechSynthesisRemoveKeyHostAuthDescription,
   cloudSpeechSynthesisSupportsHostAuth,
-  type CloudSpeechKeys,
-  type EnvironmentId,
-=======
+} from "@t3tools/contracts/fork/cloudSpeechSynthesis";
+import {
+  CloudSpeechSynthesisProvider,
+  READ_ALOUD_LABELS,
+  READ_ALOUD_SPEEDS,
+  EMPTY_SPEECH_SYNTHESIS_CATALOG,
   WORD_TIMING_MODEL_ID,
->>>>>>> 6994b011d2
   type ReadAloudSettings,
   type SpeechSynthesisCatalog,
 } from "@t3tools/contracts/readAloud";

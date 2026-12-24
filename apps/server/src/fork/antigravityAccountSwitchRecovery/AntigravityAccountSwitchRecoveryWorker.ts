@@ -1,4 +1,6 @@
-import * as C from "@t3tools/contracts";
+import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { routineSpan } from "@t3tools/shared/observability";
 import * as Digest from "effect/crypto/Digest";
@@ -55,7 +57,7 @@ export const layer = Layer.effectDiscard(
     const nextId = (yield* SecureRandom.SecureRandom).uuidV4();
     const observed = new Map<string, Cli.AntigravityCliAccount | null>();
     const due = DueHint.make();
-    const onEvent = (e: C.OrchestrationV2DomainEvent) =>
+    const onEvent = (e: OrchestrationV2DomainEvent) =>
       e.type.startsWith("thread.") ||
       e.type === "run.updated" ||
       e.type === "runtime-request.updated" ||
@@ -71,7 +73,7 @@ export const layer = Layer.effectDiscard(
       if (yield* due.isIdle(nowMs)) return;
       const readVersion = yield* due.version;
       const prefs = yield* settings.getSettings;
-      const rows = yield* sql<{ readonly thread_id: C.ThreadId }>`
+      const rows = yield* sql<{ readonly thread_id: ThreadId }>`
         SELECT t.thread_id FROM orchestration_v2_projection_threads t
         WHERE t.deleted_at IS NULL AND t.archived_at IS NULL AND t.thread_id IN (
           SELECT f.thread_id FROM orchestration_v2_projection_turn_items f
@@ -83,10 +85,10 @@ export const layer = Layer.effectDiscard(
       let acted = false;
       let hadError = false;
       let nextDueMs = Infinity;
-      const check = Effect.fnUntraced(function* (threadId: C.ThreadId) {
+      const check = Effect.fnUntraced(function* (threadId: ThreadId) {
         const proj = yield* R.loadRecoveryProjection(projections, threadId);
         const { projectId, modelSelection: ms } = proj.thread;
-        if (!C.resolveProjectProviderInstanceEnabled(prefs, projectId, ms.instanceId))
+        if (!resolveProjectProviderInstanceEnabled(prefs, projectId, ms.instanceId))
           return Infinity;
         const d = R.antigravityAccountSwitchRecoveryDecision(proj, nowMs);
         if (d.kind === "wait") return d.dueAtMs;
@@ -111,7 +113,7 @@ export const layer = Layer.effectDiscard(
         }
         if (!changed) return nowMs + R.ACCOUNT_SWITCH_POLL_INTERVAL_MS;
         acted = true;
-        const commandId = C.CommandId.make(`${d.messageId}:${yield* nextId}`);
+        const commandId = CommandId.make(`${d.messageId}:${yield* nextId}`);
         yield* threads.dispatch(
           R.buildAccountSwitchRetryCommand({ threadId, decision: d, commandId }),
         );

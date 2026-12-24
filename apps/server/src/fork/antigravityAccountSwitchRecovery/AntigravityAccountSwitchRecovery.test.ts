@@ -3,13 +3,10 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
-  DEFAULT_SERVER_SETTINGS,
   EventId,
   MessageId,
   NodeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
@@ -20,19 +17,25 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
   TurnItemId,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ProviderFailure,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2ProviderTurn,
-  type OrchestrationV2Run,
-  type OrchestrationV2RunAttempt,
-  type OrchestrationV2RuntimeRequest,
-  type OrchestrationV2ThreadHandoff,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  DEFAULT_SERVER_SETTINGS,
   type ServerSettings as ServerSettingsValue,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ProviderFailure,
+  OrchestrationV2ProviderThread,
+  OrchestrationV2ProviderTurn,
+  OrchestrationV2Run,
+  OrchestrationV2RunAttempt,
+  OrchestrationV2RuntimeRequest,
+  OrchestrationV2ThreadHandoff,
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -41,7 +44,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";

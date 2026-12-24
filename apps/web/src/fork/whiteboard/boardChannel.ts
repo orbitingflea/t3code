@@ -2,7 +2,7 @@
 //   slot mode:  this T3 is the chat panel of the board page, and the board is window.parent;
 //   panel mode: the board is one shared right-panel frame this module owns, kept loaded while hidden.
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { rightPanelHostRef, useRightPanelStore } from "../../rightPanelStore";
 import {

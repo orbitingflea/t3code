@@ -1,19 +1,18 @@
-import { NodeHttpServer } from "@effect/platform-node";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import { ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
 import {
-  ClaudeSettings,
-  CodexSettings,
   CommandId,
   EnvironmentId,
   MessageId,
   ProjectId,
   ThreadId,
-  withMessageSenderNote,
-  type ModelSelection,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { withMessageSenderNote } from "@t3tools/contracts/orchestrationV2";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { t3OrchestrationSections } from "@t3tools/provider-core/server/orchestrationInstructions";
@@ -34,7 +33,10 @@ import type * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
-import { HttpBody, HttpClient, HttpRouter, HttpServer } from "effect/http";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
 import * as NetAddress from "effect/net/NetAddress";
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 
@@ -625,6 +627,11 @@ const runParity = (input: {
       const layerTest = OrchestratorMcpService.layer.pipe(
         Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
         Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
+        Layer.provide(
+          ServerConfig.layerTest(cwd, { prefix: "t3-general-role-parity-" }).pipe(
+            Layer.provide(NodeServices.layer),
+          ),
+        ),
         Layer.provideMerge(layerOrchestration),
         Layer.provide(
           Layer.mergeAll(

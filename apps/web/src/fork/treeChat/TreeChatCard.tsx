@@ -1,14 +1,14 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  getTreeNodeConsolidatedFromIds,
-  type ProviderDriverKind,
-  type ScopedThreadRef,
-  type TreeChatDoneOverride,
-  type TreeChatNode,
-  type TreeChatReactionEmoji,
-  type TreeChatVoiceAttachment,
-  type TreeNodeId,
-} from "@t3tools/contracts";
+import { getTreeNodeConsolidatedFromIds } from "@t3tools/contracts/fork/treeChatTopology";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type {
+  TreeChatDoneOverride,
+  TreeChatNode,
+  TreeChatReactionEmoji,
+  TreeChatVoiceAttachment,
+  TreeNodeId,
+} from "@t3tools/contracts/fork/treeChat";
 import {
   treeChatVoiceMessageId,
   treeVoiceToFileAttachment,

@@ -1,4 +1,4 @@
-import type { ServerProviderUsageWindow } from "@t3tools/contracts";
+import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
 
 type AntigravityQuotaFamily = "argon" | "carbon" | "gemini" | "shared";
 

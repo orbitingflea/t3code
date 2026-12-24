@@ -3,22 +3,23 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
   EventId,
-  GuestShareCreateError,
   GuestShareId,
   MessageId,
   NodeId,
-  OrchestrationV2Subagent,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   RunId,
   ScheduledTaskId,
   ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { GuestShareCreateError } from "@t3tools/contracts/guestShare";
+import {
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
-} from "@t3tools/contracts";
+  OrchestrationV2Subagent,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

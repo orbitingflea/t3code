@@ -5,7 +5,7 @@ import type {
   HostMonitorMount,
   HostMonitorProcess,
   HostMonitorSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/hostMonitor";
 
 export const HALF_LIFE_30S_MS = 30_000;
 const HALF_LIFE_5M_MS = 300_000;

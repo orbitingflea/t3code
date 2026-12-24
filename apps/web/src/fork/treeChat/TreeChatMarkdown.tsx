@@ -3,7 +3,9 @@ import {
   classifyMarkdownImageSource,
   markdownImageSourceFragment,
 } from "@t3tools/client-runtime/markdown-images";
-import type { EnvironmentId, ScopedThreadRef, TreeNodeRole } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { TreeNodeRole } from "@t3tools/contracts/fork/treeChat";
 import { joinPath } from "@t3tools/shared/fileLinks";
 import {
   isMarkdownFileLinkLabel,
@@ -13,7 +15,7 @@ import {
 } from "@t3tools/shared/markdownLinks";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { TriangleAlert } from "lucide-react";
 import {
   createContext,

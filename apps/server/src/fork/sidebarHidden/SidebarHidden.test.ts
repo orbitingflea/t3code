@@ -1,18 +1,14 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import {
-  CommandId,
-  HIDDEN_THREAD_TAG,
-  IsoDateTime,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-  isHiddenThread,
-  type OrchestrationV2Command,
-  type OrchestrationV2ShellStreamItem,
-  type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+import { CommandId, IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { HIDDEN_THREAD_TAG, isHiddenThread } from "@t3tools/contracts/fork/sidebarHidden";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  OrchestrationV2Command,
+  OrchestrationV2ShellStreamItem,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -455,6 +451,7 @@ const resumeShellCache = (cached: {
     const httpAnswer = yield* loadShellUnlessResumable({
       events,
       resumeFrom: cached.sequence,
+      eventLogId: undefined,
       loadSnapshot: Effect.succeed({ fallbackSnapshot: true as const }),
     });
     const resumedStream = yield* subscribeOrchestrationV2Shell({

@@ -1,4 +1,7 @@
-import { parseRightPanelMenuChoice, type WhiteboardPanelCapability } from "@t3tools/contracts";
+import {
+  parseRightPanelMenuChoice,
+  type WhiteboardPanelCapability,
+} from "@t3tools/contracts/fork/rightPanelMenu";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 

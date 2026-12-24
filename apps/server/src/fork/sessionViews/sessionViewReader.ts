@@ -1,15 +1,11 @@
-import {
-  type EnvironmentId,
-  type OrchestratorMcpThreadDetail,
-  type OrchestratorMcpThreadReadInput,
-  type OrchestratorMcpThreadReadResult,
-  type OrchestratorMcpThreadTimelineItem,
-  type RunId,
-  type SessionViewItemKind,
-  type SessionViewMode,
-  type ThreadId,
-  type TurnItemId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestratorMcpThreadDetail,
+  OrchestratorMcpThreadReadInput,
+  OrchestratorMcpThreadReadResult,
+  OrchestratorMcpThreadTimelineItem,
+} from "@t3tools/contracts/orchestratorMcp";
+import type { SessionViewItemKind, SessionViewMode } from "@t3tools/contracts/fork/sessionViews";
 import * as Effect from "effect/Effect";
 
 import { unwrapProxyToolCall } from "./itemProjection.ts";

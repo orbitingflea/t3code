@@ -1,4 +1,7 @@
-import { AuthEnvironmentMaintainScope, AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import {
+  AuthEnvironmentMaintainScope,
+  AuthOrchestrationOperateScope,
+} from "@t3tools/contracts/auth";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ByteSize from "effect/ByteSize";
 import * as Clock from "effect/Clock";
@@ -10,12 +13,10 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
-import {
-  HttpRouter,
-  HttpServerRequest,
-  HttpServerRespondable,
-  HttpServerResponse,
-} from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 
 import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";

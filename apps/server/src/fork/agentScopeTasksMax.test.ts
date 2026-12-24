@@ -11,7 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as PlatformError from "effect/PlatformError";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../config.ts";
 import { make } from "../process/agentScope.ts";
@@ -110,7 +110,7 @@ const runAgentScopeInit = (options: RunOptions = {}) =>
     const fileSystem = yield* FileSystem.FileSystem;
 
     return yield* Effect.gen(function* () {
-      yield* make.pipe(
+      const scope = yield* make.pipe(
         Effect.provideService(ProviderProcesses.ProviderProcesses, { hasOtherLiveOwner: false }),
         Effect.provideService(ProcessRunner.ProcessRunner, runner),
         Effect.provideService(HostProcess.Platform, "linux"),
@@ -149,6 +149,9 @@ const runAgentScopeInit = (options: RunOptions = {}) =>
         }),
         Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
       );
+      if (scope.supportsBashLimits !== undefined) {
+        yield* scope.supportsBashLimits;
+      }
 
       const parentSetProperty = calls.find(
         ([, verb, , slice]) => verb === "set-property" && slice === "app-t3code.slice",

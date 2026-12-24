@@ -26,38 +26,15 @@ import {
   speechPcm16ToFloat32,
   type SpeechUpload,
 } from "@t3tools/shared/speech";
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-import { encodeServerModelDictationRequest } from "@t3tools/shared/fork/voiceTranscription";
-import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
-import * as Schema from "effect/Schema";
-import {
-  CloudSpeechError,
-  EnvironmentInternalError,
-  EnvironmentRequestInvalidError,
-  OpenRouterSignInError,
-  ServerModelDictationError,
-  SPEECH_STREAM_PATH,
-  SPEECH_SYNTHESIS_AUDIO_PATH,
-  SpeechSynthesisError,
-} from "@t3tools/contracts";
-import type {
-  CloudSpeechModelId,
-  CloudSpeechProvider,
-  EnvironmentSpeechModelDownload,
-  ServerModelDictationContext,
-  SettingsSecretValue,
-  SpeechAcceleration,
-  SpeechModelUnloadTimeout,
-  SpeechTranscriptionOptions,
-  SpeechPostProcessingOptions,
-} from "@t3tools/contracts";
-=======
 import { msg } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
->>>>>>> 6994b011d2
+import { encodeServerModelDictationRequest } from "@t3tools/shared/fork/voiceTranscription";
+import {
+  type ServerModelDictationContext,
+  ServerModelDictationError,
+} from "@t3tools/contracts/fork/voiceTranscription";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection } from "../connection/model.ts";

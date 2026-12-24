@@ -6,11 +6,6 @@ import {
   RuntimeRequestId,
   NodeId,
   ThreadId,
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-  ThreadTokenUsageSnapshot,
-} from "@t3tools/contracts";
-import { recoveryRowEvents } from "../fork/recoveryHandoff.ts";
-=======
   type ProjectId,
 } from "@t3tools/contracts/baseSchemas";
 import {
@@ -24,7 +19,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
 import { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
->>>>>>> 6994b011d2
+import { recoveryRowEvents } from "../fork/recoveryHandoff.ts";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as Context from "effect/Context";
@@ -631,10 +626,6 @@ const layerBase: Layer.Layer<
       };
     });
 
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-    const normalizeEvents = Effect.fn("EventSink.normalizeEvents")(function* (
-      inputEvents: ReadonlyArray<OrchestrationV2DomainEvent>,
-=======
     const decodeStoredGoal = Schema.decodeUnknownEffect(
       Schema.fromJsonString(OrchestrationV2ProviderGoal),
     );
@@ -656,9 +647,8 @@ const layerBase: Layer.Layer<
       return { ...event, payload: { ...event.payload, goal } };
     });
 
-    const normalizeEvents = (
-      events: ReadonlyArray<OrchestrationV2DomainEvent>,
->>>>>>> 6994b011d2
+    const normalizeEvents = Effect.fn("EventSink.normalizeEvents")(function* (
+      inputEvents: ReadonlyArray<OrchestrationV2DomainEvent>,
       moveTurnItemToEnd?: OrchestrationV2TurnItem["id"],
       keepStoredContextUsage = false,
     ) {
@@ -944,9 +934,6 @@ const layerBase: Layer.Layer<
             ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
             events: normalized,
           });
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-          const publish = yield* applyStoredEvents(committed);
-=======
           if (committed.length > 0 && input.replaceProviderSessionSequences?.length) {
             const minSeq = Math.min(...committed.map((stored) => stored.sequence));
             const threads = [...new Set(committed.map((stored) => stored.event.threadId))];
@@ -959,8 +946,7 @@ const layerBase: Layer.Layer<
                 AND event_type = 'provider-session.updated'
             `;
           }
-          const outcomes = yield* applyStoredEvents(committed);
->>>>>>> 6994b011d2
+          const publish = yield* applyStoredEvents(committed);
           yield* effectOutbox.enqueue(input.effects);
           return { committed, publish };
         }).pipe(Effect.withTracerEnabled(false)),

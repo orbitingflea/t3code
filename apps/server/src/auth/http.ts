@@ -39,12 +39,9 @@ import * as Schema from "effect/Schema";
 import * as Layer from "effect/Layer";
 import * as Cookies from "effect/http/Cookies";
 import * as HttpEffect from "effect/http/HttpEffect";
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-import { HttpServerRequest, HttpServerRespondable, HttpServerResponse } from "effect/http";
-=======
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
->>>>>>> 6994b011d2
+import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";

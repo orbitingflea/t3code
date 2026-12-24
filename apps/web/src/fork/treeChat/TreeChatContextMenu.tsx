@@ -1,4 +1,8 @@
-import type { TreeChatActionKind, TreeChatNode, TreeNodeId } from "@t3tools/contracts";
+import type {
+  TreeChatActionKind,
+  TreeChatNode,
+  TreeNodeId,
+} from "@t3tools/contracts/fork/treeChat";
 import {
   AlignLeft,
   CheckCheck,

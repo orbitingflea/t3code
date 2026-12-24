@@ -1,4 +1,5 @@
-import { ORCHESTRATION_V2_TERMINAL_RUN_STATUSES, ThreadId } from "@t3tools/contracts";
+import { ORCHESTRATION_V2_TERMINAL_RUN_STATUSES } from "@t3tools/contracts/orchestrationV2";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";

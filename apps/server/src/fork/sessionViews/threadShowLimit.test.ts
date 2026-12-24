@@ -5,10 +5,12 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
-  type OrchestratorMcpThreadDetail,
-  type OrchestratorMcpThreadReadInput,
-  type OrchestratorMcpThreadTimelineItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestratorMcpThreadDetail,
+  OrchestratorMcpThreadReadInput,
+  OrchestratorMcpThreadTimelineItem,
+} from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 

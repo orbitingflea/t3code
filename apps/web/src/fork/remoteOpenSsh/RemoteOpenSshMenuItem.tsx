@@ -1,4 +1,4 @@
-import { formatRemoteOpenSshTarget } from "@t3tools/contracts";
+import { formatRemoteOpenSshTarget } from "@t3tools/contracts/fork/remoteOpenSshTarget";
 import { useRouter } from "@tanstack/react-router";
 import { CheckIcon, KeyRoundIcon, Settings2Icon } from "lucide-react";
 

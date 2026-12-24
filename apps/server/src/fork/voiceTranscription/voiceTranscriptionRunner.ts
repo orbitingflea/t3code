@@ -1,8 +1,6 @@
-import type {
-  ChatAttachment,
-  ProjectId,
-  VoiceMessageTranscriptApplyOutcome,
-} from "@t3tools/contracts";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { VoiceMessageTranscriptApplyOutcome } from "@t3tools/contracts/fork/voiceTranscription";
 import {
   DEFAULT_VOICE_TRANSCRIPTION_MODEL,
   DEFAULT_VOICE_TRANSCRIPTION_THOUGHT_LEVEL,

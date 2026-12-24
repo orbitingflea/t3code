@@ -1,17 +1,12 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
-import type {
-  EnvironmentId,
-  ModelSelection,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderInteractionMode,
-  RuntimeMode,
-  ScopedThreadRef,
-  ServerProvider,
-  TreeChatCreateThreadInput,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { TreeChatCreateThreadInput } from "@t3tools/contracts/fork/treeChat";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { createModelSelection } from "@t3tools/shared/model";
 import { projectScriptCwd } from "@t3tools/shared/projectScripts";

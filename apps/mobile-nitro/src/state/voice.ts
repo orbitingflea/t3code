@@ -18,33 +18,16 @@ import {
   unloadEnvironmentSpeechModel,
   VoiceTranscriptionError,
 } from "@t3tools/client-runtime/voice-input";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { VoiceTranscriptionDestination } from "@t3tools/contracts/settings";
 import type { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
 import {
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
   type CloudSpeechModelId,
   type CloudSpeechProvider,
-  type EnvironmentId,
-  type ServerModelDictationContext,
-  type SettingsSecretValue,
-  type VoiceTranscriptionDestination,
-} from "@t3tools/contracts";
-import {
-  resolveServerModelDictationStatus,
-  scopeServerModelDictationContext,
-} from "@t3tools/shared/fork/voiceTranscription";
-=======
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-  type CloudSpeechModelId,
-  type CloudSpeechProvider,
 } from "@t3tools/contracts/speech";
->>>>>>> 6994b011d2
-import { voiceM4aMode, effectiveSpeechLanguage } from "@t3tools/shared/speech";
+import { effectiveSpeechLanguage, voiceM4aMode } from "@t3tools/shared/speech";
 import { T3Voice } from "app-t3voice";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -54,7 +37,6 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg } from "gt-i18n";
-
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { createEnvironmentTranscriber } from "../features/voice/environmentTranscriber.ts";
 import {
@@ -70,6 +52,11 @@ import { environmentPresentations } from "./environments.ts";
 import { preferencesAtom } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession, serverEnvironment, sessionHasScope } from "./server.ts";
+import type { ServerModelDictationContext } from "@t3tools/contracts/fork/voiceTranscription";
+import {
+  resolveServerModelDictationStatus,
+  scopeServerModelDictationContext,
+} from "@t3tools/shared/fork/voiceTranscription";
 
 let nativeVoice: T3Voice | undefined;
 export const getNativeVoice = (): T3Voice => (nativeVoice ??= new T3Voice());

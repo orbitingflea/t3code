@@ -8,7 +8,6 @@ import {
   ProjectId,
   RunId,
   ThreadId,
-  ThreadTag,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
@@ -19,6 +18,7 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ThreadTag } from "@t3tools/contracts/threadTags";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";

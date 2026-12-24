@@ -6,13 +6,13 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   CheckpointId,
   MessageId,
-  type ModelSelection,
-  ProviderInstanceId,
   ProviderSessionId,
   RunId,
   ThreadId,
-  type OrchestrationV2ProviderThread,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as DateTime from "effect/DateTime";
 import * as Digest from "effect/crypto/Digest";

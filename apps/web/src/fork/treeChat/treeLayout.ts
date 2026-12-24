@@ -1,9 +1,8 @@
 import {
   orderTreeChatSiblings,
   projectVisibleTreeChatNodes,
-  type TreeChatNode,
-  type TreeNodeId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/treeChatTopology";
+import type { TreeChatNode, TreeNodeId } from "@t3tools/contracts/fork/treeChat";
 
 export const TREE_CARD_WIDTH = 420;
 const TREE_DEFAULT_CARD_HEIGHT = 128;

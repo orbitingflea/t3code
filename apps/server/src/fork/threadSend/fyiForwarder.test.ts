@@ -7,13 +7,12 @@ import {
   CommandId,
   EnvironmentId,
   EventId,
-  isSilentTriggerMessageId,
   MessageId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { isSilentTriggerMessageId } from "@t3tools/contracts/fork/threadSendOptions";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -21,7 +20,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -78,7 +77,7 @@ import {
   normalizeForwardedThreadSendArgsOrFail,
   type FyiForwardPayload,
 } from "./fyiForwarder.ts";
-import { McpSchema } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
 
 const codex = ProviderInstanceId.make("codex");
 const envId = EnvironmentId.make("env-fyi-forwarder-test");

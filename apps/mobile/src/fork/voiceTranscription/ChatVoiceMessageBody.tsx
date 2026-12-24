@@ -1,14 +1,12 @@
 import { createChatVoiceTranscriptionRetry } from "@t3tools/client-runtime/fork/chat-voice-transcription";
-import {
-  AuthOrchestrationOperateScope,
-  type ChatAttachment,
-  type EnvironmentId,
-  type MessageId,
-  type OrchestrationMessageContext,
-  type ThreadId,
-  type VoiceMessageTranscriptEntry,
-  type VoiceMessageTranscripts,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import type {
+  VoiceMessageTranscriptEntry,
+  VoiceMessageTranscripts,
+} from "@t3tools/contracts/fork/voiceTranscription";
 import { splitVoiceMessageSegments } from "@t3tools/shared/fork/voiceTranscription";
 import { type ReactNode, useState } from "react";
 import { Pressable, View } from "react-native";

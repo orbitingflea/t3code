@@ -140,11 +140,8 @@ import {
 import { pruneNewTaskFlowStates } from "./features/threads/new-task-flow-state";
 import { pruneNewTaskBranchCheckouts } from "./features/threads/NewTaskDraftRouteScreen";
 import { installAppUpdateChecks } from "./features/updates/app-updates";
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-import { installForkAndroidUpdateChecks } from "./fork/appUpdate/forkAndroidUpdate";
-=======
 import { installStoreUpdateChecks } from "./features/app-store/storeUpdate";
->>>>>>> 6994b011d2
+import { installForkAndroidUpdateChecks } from "./fork/appUpdate/forkAndroidUpdate";
 import { markLaunchSettled } from "./lib/launchSettled";
 import { perfProbe } from "./features/development/perf-probe-hooks";
 
@@ -300,11 +297,8 @@ const appServiceDisposers = [
   installAgentNotificationNavigation(linkToAppPath),
   installAppShortcuts(linkToAppPath),
   installAppUpdateChecks(),
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-  installForkAndroidUpdateChecks(),
-=======
   installStoreUpdateChecks(),
->>>>>>> 6994b011d2
+  installForkAndroidUpdateChecks(),
   installShowcaseCapture(rootPathnameFromState),
 ];
 disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.hot, () => {

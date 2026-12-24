@@ -6,7 +6,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { SidebarChromeFooter } from "../../components/sidebar/SidebarChrome";
-import { SidebarProvider } from "../../components/ui/sidebar";
+import { Sidebar, SidebarProvider } from "../../components/ui/sidebar";
 import { removeLocalStorageItem, writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
 import { SIDEBAR_LINKS_COPY } from "../forkCopy";
@@ -46,7 +46,9 @@ function setup(role: typeof host.role, saved?: boolean) {
 const renderSidebarAndSetting = () =>
   render(
     <SidebarProvider>
-      <SidebarChromeFooter isElectron={false} />
+      <Sidebar collapsible="none">
+        <SidebarChromeFooter isElectron={false} />
+      </Sidebar>
       <SidebarPullRequestsAndIssuesSetting />
     </SidebarProvider>,
   );
@@ -86,7 +88,9 @@ describe("sidebar Pull requests and Issues", () => {
       using _storage = setup("unknown", saved);
       await using screen = await render(
         <SidebarProvider>
-          <SidebarChromeFooter isElectron={false} />
+          <Sidebar collapsible="none">
+            <SidebarChromeFooter isElectron={false} />
+          </Sidebar>
         </SidebarProvider>,
       );
 

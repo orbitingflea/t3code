@@ -1,15 +1,17 @@
 import { createChatVoiceTranscriptionRetry } from "@t3tools/client-runtime/fork/chat-voice-transcription";
 import { splitUserMessageFileQuotes } from "@t3tools/client-runtime/user-message";
-import {
-  AuthOrchestrationOperateScope,
-  type ChatAttachment,
-  type ComposerContextRecord,
-  type MessageId,
-  type OrchestrationMessageContext,
-  type ScopedThreadRef,
-  type VoiceMessageTranscriptEntry,
-  type VoiceMessageTranscripts,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type {
+  ComposerContextRecord,
+  OrchestrationMessageContext,
+} from "@t3tools/contracts/composerContext";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type {
+  VoiceMessageTranscriptEntry,
+  VoiceMessageTranscripts,
+} from "@t3tools/contracts/fork/voiceTranscription";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { splitVoiceMessageSegments } from "@t3tools/shared/fork/voiceTranscription";

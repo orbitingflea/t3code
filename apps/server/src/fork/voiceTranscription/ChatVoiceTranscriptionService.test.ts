@@ -1,25 +1,28 @@
-import { NodeServices } from "@effect/platform-node";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
-  DEFAULT_SERVER_SETTINGS,
   EventId,
   MessageId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ThreadId,
   TurnItemId,
-  VOICE_TRANSCRIPTION_FAILED_ERROR_CODE,
-  type ChatFileAttachment,
-  type ComposerContextId,
-  type OrchestrationMessageContext,
-  type OrchestrationV2Command,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Run,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { VOICE_TRANSCRIPTION_FAILED_ERROR_CODE } from "@t3tools/contracts/fork/voiceTranscription";
+import type { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import type {
+  ComposerContextId,
+  OrchestrationMessageContext,
+} from "@t3tools/contracts/composerContext";
+import type {
+  OrchestrationV2Command,
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";

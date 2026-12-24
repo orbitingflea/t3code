@@ -1,4 +1,4 @@
-import type { LiveVoiceContextPayload } from "@t3tools/contracts";
+import type { LiveVoiceContextPayload } from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import {
   isSilentSpokenCallReply,
   SPOKEN_CALL_SILENT_REPLY,

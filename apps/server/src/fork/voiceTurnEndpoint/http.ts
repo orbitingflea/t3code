@@ -1,16 +1,18 @@
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
   VOICE_TURN_ENDPOINT_HTTP_PATH,
   VOICE_TURN_ENDPOINT_MAX_BODY_BYTES,
   VOICE_TURN_ENDPOINT_PREPARE_HTTP_PATH,
   VOICE_VAD_MODEL_HTTP_PATH,
   type VoiceTurnEndpointErrorResponse,
   type VoiceTurnEndpointPrepareResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import { withAuthenticatedRawRoute } from "../../auth/http.ts";
 import * as SpeechModelStore from "../../speech/SpeechModelStore.ts";

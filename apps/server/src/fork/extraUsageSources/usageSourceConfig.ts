@@ -1,11 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- the path lists use the host's own delimiter.
 import * as NodePath from "node:path";
 
-import {
-  resolveProviderInstanceEnabled,
-  type ServerSettings,
-  type UsageProviderKind,
-} from "@t3tools/contracts";
+import { resolveProviderInstanceEnabled, type ServerSettings } from "@t3tools/contracts/settings";
+import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";

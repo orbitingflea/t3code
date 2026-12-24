@@ -277,11 +277,7 @@ export const make = (input: {
               providerTurnId: steer.providerTurnId,
               messageId: steer.message.messageId,
               text: steer.message.text,
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-=======
-              requeuedIfUnread: steer.requeuedIfUnread === true,
               delegatedCompletion: steer.message.delegatedCompletion !== undefined,
->>>>>>> 6994b011d2
               raw: steer,
             })
             .pipe(Effect.asVoid),

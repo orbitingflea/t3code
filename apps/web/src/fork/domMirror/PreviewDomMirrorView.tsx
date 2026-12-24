@@ -4,7 +4,8 @@ import type {
   PreviewStreamPointer,
   PreviewStreamViewport,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
-import type { DesktopPreviewColorScheme, EnvironmentId } from "@t3tools/contracts";
+import type { DesktopPreviewColorScheme } from "@t3tools/contracts/ipc";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { MirrorAddOp, MirrorSnapshotMeta } from "@t3tools/contracts/fork/previewDomMirror";
 import { type ReactNode, useEffect, useEffectEvent, useReducer, useRef, useState } from "react";
 

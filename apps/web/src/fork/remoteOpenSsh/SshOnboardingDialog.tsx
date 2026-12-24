@@ -1,4 +1,4 @@
-import type { EditorId } from "@t3tools/contracts";
+import type { EditorId } from "@t3tools/contracts/editor";
 import { ChevronRightIcon } from "lucide-react";
 import { useId } from "react";
 

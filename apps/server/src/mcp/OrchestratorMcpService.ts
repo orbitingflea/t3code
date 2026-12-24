@@ -2,14 +2,6 @@ import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 import {
   CommandId,
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-  ProviderDriverKind,
-  type RunId,
-  idleCompactionOf,
-  isOrchestrationV2TerminalRunStatus,
-  isProviderAvailable,
-=======
->>>>>>> 6994b011d2
   MessageId,
   NodeId,
   TurnItemId,
@@ -22,6 +14,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   sideChatContextThreadId,
   idleCompactionOf,
+  isOrchestrationV2TerminalRunStatus,
   isOrchestrationV2WorkActive,
   latestProviderTurnForAttempt,
   liveQuestionRequestIds,
@@ -1493,9 +1486,9 @@ function timelineItem(input: {
   readonly row: OrchestrationV2ThreadProjection["visibleTurnItems"][number];
   readonly maxChars: number;
   readonly textOffset?: number;
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
   readonly view?: "messages" | "trace" | "activity";
   readonly omitArgs?: boolean;
+  readonly pastedTextSources: string;
   readonly messagesByThreadId: ReadonlyMap<ThreadId, OrchestrationV2ThreadProjection["messages"]>;
 }): OrchestratorMcpThreadTimelineItem {
   const { item } = input.row;
@@ -1513,16 +1506,8 @@ function timelineItem(input: {
       : view === "trace"
         ? formatTraceTurnItemText(item, turnItemText)
         : turnItemText(item);
-  const text = itemText === null ? null : withoutWebhookUrlToken(itemText);
-=======
-  readonly pastedTextSources: string;
-  readonly messagesByThreadId: ReadonlyMap<ThreadId, OrchestrationV2ThreadProjection["messages"]>;
-}): OrchestratorMcpThreadTimelineItem {
-  const { item } = input.row;
-  const itemText = turnItemText(item);
   const text =
     itemText === null ? null : withoutWebhookUrlToken(itemText + input.pastedTextSources);
->>>>>>> 6994b011d2
   const offset = textPageStart(text, input.textOffset ?? 0);
   const end = textPageEnd(text, offset, input.maxChars);
   const textTruncated = text !== null && text.length > end;

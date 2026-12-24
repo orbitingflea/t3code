@@ -2,9 +2,8 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import { AuthFilesystemReadScope, AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
-  AuthFilesystemReadScope,
-  AuthOrchestrationOperateScope,
   VOICE_TURN_ENDPOINT_DEFAULT_THRESHOLD,
   VOICE_TURN_ENDPOINT_HTTP_PATH,
   VOICE_TURN_ENDPOINT_MAX_BODY_BYTES,
@@ -13,20 +12,18 @@ import {
   VoiceTurnEndpointErrorResponse,
   VoiceTurnEndpointPrepareResult,
   VoiceTurnEndpointResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import { encodeSpeechPcm16, encodeSpeechWav } from "@t3tools/shared/speech";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import {
-  HttpBody,
-  HttpClient,
-  HttpClientRequest,
-  HttpClientResponse,
-  HttpRouter,
-} from "effect/http";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as HttpRouter from "effect/http/HttpRouter";
 
 import * as McpToolkitSupport from "../../../testkit/McpToolkitSupport.ts";
 import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";

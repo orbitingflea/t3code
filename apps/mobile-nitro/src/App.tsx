@@ -180,11 +180,8 @@ export function App() {
     const stopAgentRowLayout = installAgentThreadRowLayout();
     const stopMovedThreadDrafts = installMovedThreadDrafts();
     const stopIdleThreadPages = installIdleThreadPages();
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-    const stopForkAndroidUpdates = installForkAndroidUpdateChecks();
-=======
     const stopStoreUpdateChecks = installStoreUpdateChecks();
->>>>>>> 6994b011d2
+    const stopForkAndroidUpdates = installForkAndroidUpdateChecks();
     return () => {
       stopForkAndroidUpdates();
       stopMovedThreadDrafts();

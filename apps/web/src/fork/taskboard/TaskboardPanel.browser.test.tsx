@@ -1,15 +1,13 @@
 import "~/index.css";
 
-import {
-  AuthFilesystemReadScope,
-  type AnytaskSnapshot,
-  type AnytaskSummary,
-  type AnytaskTaskReadResult,
-  EnvironmentId,
-  MessageId,
-  ThreadId,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import type {
+  AnytaskSnapshot,
+  AnytaskSummary,
+  AnytaskTaskReadResult,
+} from "@t3tools/contracts/fork/anytaskDashboard";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 import { useLayoutEffect } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";

@@ -1,9 +1,9 @@
-import {
-  EventId,
-  type OrchestrationV2ContextHandoff as Handoff,
-  type OrchestrationV2DomainEvent as DomainEvent,
-  type OrchestrationV2ProviderThread as ProviderThread,
-} from "@t3tools/contracts";
+import { EventId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ContextHandoff as Handoff,
+  OrchestrationV2DomainEvent as DomainEvent,
+  OrchestrationV2ProviderThread as ProviderThread,
+} from "@t3tools/contracts/orchestrationV2";
 import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import * as Effect from "effect/Effect";
 import type { ProjectionStoreV2Shape } from "../orchestration-v2/ProjectionStore.ts";

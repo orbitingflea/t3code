@@ -39,11 +39,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-=======
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
->>>>>>> 6994b011d2
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";

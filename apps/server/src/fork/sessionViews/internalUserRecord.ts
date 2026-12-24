@@ -1,13 +1,12 @@
 import {
   idleCompactionOf,
-  isSilentTriggerMessageId,
-  type ChatAttachment,
   type OrchestrationV2Actor,
   type OrchestrationV2CreationSource,
   type OrchestrationV2IdleCompaction,
-  type ScheduledTaskId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { isSilentTriggerMessageId } from "@t3tools/contracts/fork/threadSendOptions";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ScheduledTaskId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 export interface InternalUserRecordFields {
   readonly id: string;

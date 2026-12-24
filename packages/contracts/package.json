@@ -17,13 +17,6 @@
     "./auth": "./src/auth.ts",
     "./background": "./src/background.ts",
     "./baseSchemas": "./src/baseSchemas.ts",
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-    "./environmentConnectHttp": "./src/environmentConnectHttp.ts",
-    "./fork/previewDomMirror": "./src/fork/previewDomMirror.ts"
-  },
-  "scripts": {
-    "test": "vp test run --config ../../vite.config.ts --dir ."
-=======
     "./browserImport": "./src/browserImport.ts",
     "./browserProfile": "./src/browserProfile.ts",
     "./canonicalDigest": "./src/canonicalDigest.ts",
@@ -41,6 +34,24 @@
     "./environmentConnectHttp": "./src/environmentConnectHttp.ts",
     "./environmentHttp": "./src/environmentHttp.ts",
     "./filesystem": "./src/filesystem.ts",
+    "./fork/anytaskDashboard": "./src/fork/anytaskDashboard.ts",
+    "./fork/cloudSpeechSynthesis": "./src/fork/cloudSpeechSynthesis.ts",
+    "./fork/compactIdleChoice": "./src/fork/compactIdleChoice.ts",
+    "./fork/fileLinkPathDepth": "./src/fork/fileLinkPathDepth.ts",
+    "./fork/hostMonitor": "./src/fork/hostMonitor.ts",
+    "./fork/idleCompactionLevels": "./src/fork/idleCompactionLevels.ts",
+    "./fork/previewDomMirror": "./src/fork/previewDomMirror.ts",
+    "./fork/quotaForecast": "./src/fork/quotaForecast.ts",
+    "./fork/recoveryHandoff": "./src/fork/recoveryHandoff.ts",
+    "./fork/remoteOpenSshTarget": "./src/fork/remoteOpenSshTarget.ts",
+    "./fork/rightPanelMenu": "./src/fork/rightPanelMenu.ts",
+    "./fork/sessionViews": "./src/fork/sessionViews.ts",
+    "./fork/sidebarHidden": "./src/fork/sidebarHidden.ts",
+    "./fork/threadSendOptions": "./src/fork/threadSendOptions.ts",
+    "./fork/treeChat": "./src/fork/treeChat.ts",
+    "./fork/treeChatTopology": "./src/fork/treeChatTopology.ts",
+    "./fork/voiceTranscription": "./src/fork/voiceTranscription.ts",
+    "./fork/voiceTurnEndpoint": "./src/fork/voiceTurnEndpoint.ts",
     "./git": "./src/git.ts",
     "./guestShare": "./src/guestShare.ts",
     "./guestStream": "./src/guestStream.ts",
@@ -91,6 +102,7 @@
     "./threadMetadataMcp": "./src/threadMetadataMcp.ts",
     "./threadPullRequest": "./src/threadPullRequest.ts",
     "./threadSearch": "./src/threadSearch.ts",
+    "./threadTags": "./src/threadTags.ts",
     "./threadTitle": "./src/threadTitle.ts",
     "./usage": "./src/usage.ts",
     "./usageLimitSourceId": "./src/usageLimitSourceId.ts",
@@ -99,7 +111,6 @@
     "./workspaceFolders": "./src/workspaceFolders.ts",
     "./worktreeMcp": "./src/worktreeMcp.ts",
     "./worktreeSetup": "./src/worktreeSetup.ts"
->>>>>>> 6994b011d2
   },
   "dependencies": {
     "effect": "catalog:"

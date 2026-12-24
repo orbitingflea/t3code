@@ -1,9 +1,9 @@
 import {
   formatRemoteOpenSshTarget,
   parseRemoteOpenSshTarget,
-  type EnvironmentId,
-  type RemoteOpenTarget,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/remoteOpenSshTarget";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { RemoteOpenTarget } from "@t3tools/contracts/editor";
 import { useState } from "react";
 
 import {

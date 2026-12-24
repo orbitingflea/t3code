@@ -1,21 +1,10 @@
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-import { makeAntigravityBash } from "../../fork/backgroundJobs/AntigravityBash.ts";
-import {
-  ANTIGRAVITY_DEFAULT_MODEL,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ModelSelection,
-  type ProviderSetupError,
-  type ServerProviderModel,
-} from "@t3tools/contracts";
-import { AgentScopeThreadId } from "@t3tools/shared/AgentScope";
-=======
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
->>>>>>> 6994b011d2
+import { makeAntigravityBash } from "../../fork/backgroundJobs/AntigravityBash.ts";
+import { AgentScopeThreadId } from "@t3tools/shared/AgentScope";
 import type { SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";

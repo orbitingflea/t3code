@@ -1,4 +1,5 @@
-import { CommandId, type OrchestrationV2Run, type RunAttemptId } from "@t3tools/contracts";
+import { CommandId, type RunAttemptId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 

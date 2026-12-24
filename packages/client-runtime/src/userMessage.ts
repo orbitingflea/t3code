@@ -1,20 +1,3 @@
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-import {
-  type ChatAttachment,
-  type ChatFileAttachment,
-  type ComposerContextRecord,
-  type GuestMessageAttribution,
-  type OrchestrationMessageContext,
-  type OrchestrationV2Actor,
-  type OrchestrationV2CreationSource,
-  type IdleCompactionLevel,
-  isSilentTriggerMessageId,
-  type OrchestrationV2TurnItem,
-  type OrchestrationV2UserMessageInputIntent,
-  type ReviewCommentContextRecord,
-  ScheduledTaskId,
-} from "@t3tools/contracts";
-=======
 import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import type {
@@ -26,11 +9,11 @@ import type {
 import type {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
-  OrchestrationV2IdleCompaction,
   OrchestrationV2TurnItem,
   OrchestrationV2UserMessageInputIntent,
 } from "@t3tools/contracts/orchestrationV2";
->>>>>>> 6994b011d2
+import type { IdleCompactionLevel } from "@t3tools/contracts/fork/idleCompactionLevels";
+import { isSilentTriggerMessageId } from "@t3tools/contracts/fork/threadSendOptions";
 import {
   collectComposerContextReferences,
   isAttachmentOnlyBootstrapPrompt,

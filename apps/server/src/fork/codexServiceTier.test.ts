@@ -1,9 +1,7 @@
 import { assert, it } from "@effect/vitest";
-import {
-  ProviderInstanceId,
-  type ProviderOptionSelection,
-  type ServerProviderModel,
-} from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderOptionSelection } from "@t3tools/contracts/model";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 
 import { buildCodexTurnStartParams } from "../orchestration-v2/Adapters/CodexAdapter.ts";

@@ -1,9 +1,6 @@
-import {
-  CommandId,
-  resolveProjectProviderInstanceEnabled,
-  type OrchestrationV2DomainEvent,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import { routineSpan } from "@t3tools/shared/observability";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";

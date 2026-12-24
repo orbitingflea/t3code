@@ -303,11 +303,8 @@ export const CodexDriver: ProviderDriver<
         Effect.map((capabilities) => withCodexNativeLatestVersion(capabilities, httpClient)),
       );
 
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
     const launchHookEnabled = isLaunchHookEnabled(processEnv);
-=======
     const skillNamesByCwd = new Map<string, ReadonlySet<string>>();
->>>>>>> 6994b011d2
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: DRIVER_KIND,

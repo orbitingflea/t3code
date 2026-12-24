@@ -717,12 +717,7 @@ export class VoiceInputController {
       try {
         const live = this.liveTranscription ? await this.liveTranscription : null;
         if (live && "error" in live) throw live.error;
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-        // The file is now the only source of the transcript, so a failure below can retry it.
-        this.liveTranscription = null;
-=======
         fromFile = live?.text == null && !transcription.streaming;
->>>>>>> 6994b011d2
         transcript =
           live?.text ??
           (await runTranscriptionOperation(() =>

@@ -1,14 +1,13 @@
 import { RegistryContext } from "@effect/atom-react";
 import { AVAILABLE_CONNECTION_STATE } from "@t3tools/client-runtime/connection";
-import {
-  AuthFilesystemReadScope,
-  EnvironmentId,
-  type FilesystemEntryMetadata,
-  type ProjectSearchEntriesResult,
-  ThreadId,
-} from "@t3tools/contracts";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { FilesystemEntryMetadata } from "@t3tools/contracts/filesystem";
+import type { ProjectSearchEntriesResult } from "@t3tools/contracts/project";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 

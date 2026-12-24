@@ -8,16 +8,18 @@ import {
   getTreeNodeUpdatedSeq,
   isTreeNodeConsolidatedSummary,
   projectVisibleTreeChatNodes,
-  type ScopedThreadRef,
-  type TreeChatActionKind,
-  type TreeChatDoneOverride,
-  type TreeChatNode,
-  type TreeChatReactionEmoji,
-  type TreeChatVoiceAttachment,
-  type TreeNodeId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/treeChatTopology";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type {
+  TreeChatActionKind,
+  TreeChatDoneOverride,
+  TreeChatNode,
+  TreeChatReactionEmoji,
+  TreeChatVoiceAttachment,
+  TreeNodeId,
+} from "@t3tools/contracts/fork/treeChat";
 import { formatTreeChatNodeText } from "@t3tools/shared/fork/voiceTranscription";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Eye, EyeOff, LocateFixed, Plus, Scan, ZoomIn, ZoomOut } from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,

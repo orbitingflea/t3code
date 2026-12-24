@@ -31,7 +31,7 @@ import { extractedTextPath } from "../attachmentPaths.ts";
 import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { JAVASCRIPT_TRIM_WHITESPACE } from "./deferredCommandMessage.ts";
-import { isSilentTriggerMessageId } from "@t3tools/contracts";
+import { isSilentTriggerMessageId } from "@t3tools/contracts/fork/threadSendOptions";
 import { opensWindowsDrivePaths } from "../workspace/hostDrivePath.ts";
 import {
   ProjectionStoreReadError,

@@ -777,13 +777,10 @@ export const withCodexAppServerClient = Effect.fn("withCodexAppServerClient")(fu
   const pluginSkillsReady = yield* makeCodexPluginSkillsReady(client);
   const initialize = yield* client.request("initialize", buildCodexInitializeParams());
   yield* client.notify("initialized", undefined);
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
   const skillRoot = resolveCodexSkillRoot(input.environment);
   if (skillRoot) {
     yield* client.request("skills/extraRoots/set", { extraRoots: [skillRoot] });
   }
-  return { client, initialize, pid: child.pid };
-=======
   const listSkills = (cwd: string, forceReload = false) =>
     pluginSkillsReady.pipe(
       Effect.andThen(
@@ -792,7 +789,6 @@ export const withCodexAppServerClient = Effect.fn("withCodexAppServerClient")(fu
       Effect.map((response) => parseCodexSkillsListResponse(response, cwd)),
     );
   return { client, initialize, pid: child.pid, listSkills };
->>>>>>> 6994b011d2
 });
 
 // Codex runs git (ssh for ssh URLs) for plugin marketplaces at launch and exits without waiting
@@ -1389,7 +1385,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
       presentation: CODEX_PRESENTATION,
       enabled: codexSettings.enabled,
       checkedAt,
-      models: pipe(
+      models: Function.pipe(
         appendCustomCodexModels(liveProbeResult.models, codexSettings.customModels),
         applyPreferredCodexDefaultModel,
         (models) => applyConfiguredCodexServiceTier(models, liveProbeResult.serviceTier),

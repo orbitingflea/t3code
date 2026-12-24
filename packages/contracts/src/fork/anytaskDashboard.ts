@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import { Rpc } from "effect/rpc";
+import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
 
 import { EnvironmentAuthorizationError } from "../auth.ts";

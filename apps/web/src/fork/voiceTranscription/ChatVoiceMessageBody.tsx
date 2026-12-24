@@ -1,11 +1,9 @@
+import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import type {
-  EnvironmentId,
-  MessageId,
-  OrchestrationMessageContext,
-  ThreadId,
   VoiceMessageTranscriptEntry,
   VoiceMessageTranscripts,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/voiceTranscription";
 import { splitVoiceMessageSegments } from "@t3tools/shared/fork/voiceTranscription";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { AudioLinesIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";

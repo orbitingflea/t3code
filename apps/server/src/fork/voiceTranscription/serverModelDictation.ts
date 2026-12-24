@@ -1,12 +1,13 @@
 import {
   SERVER_MODEL_DICTATION_MAX_AUDIO_BYTES,
   ServerModelDictationError,
-  TreeNodeId,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2Run,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/voiceTranscription";
+import { TreeNodeId } from "@t3tools/contracts/fork/treeChat";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   decodeServerModelDictationRequest,
   NO_VOICE_DETECTED_TRANSCRIPT,

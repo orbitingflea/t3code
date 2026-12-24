@@ -10,7 +10,7 @@ import {
   type Modifier,
   type Over,
 } from "@dnd-kit/core";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { createContext, type ReactNode, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 

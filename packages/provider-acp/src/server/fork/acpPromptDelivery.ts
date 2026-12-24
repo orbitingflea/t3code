@@ -7,11 +7,10 @@ import type {
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderThreadNativeMetadata,
   OrchestrationV2ProviderTurn,
-  ProviderDriverKind,
-  ProviderSessionId,
-  ThreadId,
-  ThreadTokenUsageSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   t3AcpInstructionsText,
@@ -546,6 +545,8 @@ export function createAcpPromptDeliveryController<
       type: "provider_thread.updated",
       driver: input.driver,
       providerThread,
+      // The settled run must keep reading until the goal's clear arrives.
+      ...(providerThread.goal != null ? { pendingBackgroundWork: true } : {}),
       ...(options?.sessionScoped === true ? { sessionScoped: true } : {}),
     });
     return providerThread;
@@ -688,6 +689,8 @@ export function createAcpPromptDeliveryController<
       readonly providerSessionId: ProviderSessionId;
       readonly startedAt: OrchestrationV2ProviderThread["updatedAt"];
       readonly goalCommand: OrchestrationV2GoalCommand | null;
+      readonly isContinuationTurn?: boolean;
+      readonly isRestartContinuation?: boolean;
       readonly deliveryBaseline: AcpPromptDeliveryBaseline | undefined;
       readonly runningAwaitedTaskIds?: ReadonlySet<string>;
       readonly runningTurnPayload: () => OrchestrationV2ProviderTurn;
@@ -719,16 +722,27 @@ export function createAcpPromptDeliveryController<
           threadId: args.context.input.threadId,
           providerTurn: args.runningTurnPayload(),
         });
+        const previousProviderThread = Ref.getUnsafe(input.providerThreadByNativeSessionId).get(
+          args.sessionId,
+        );
         const rawPendingBackgroundTasks =
           args.context.input.providerThread.pendingBackgroundTasks ??
-          Ref.getUnsafe(input.providerThreadByNativeSessionId).get(args.sessionId)
-            ?.pendingBackgroundTasks;
+          previousProviderThread?.pendingBackgroundTasks;
         const knownPendingBackgroundTasks =
           args.runningAwaitedTaskIds === undefined
             ? rawPendingBackgroundTasks
             : rawPendingBackgroundTasks?.filter(
                 (task) => task.awaited !== true || args.runningAwaitedTaskIds!.has(task.taskId),
               );
+        // Settling and refreshSettledGoal drop a goal nothing can continue, so a cached one is live.
+        const goal =
+          args.goalCommand?.type === "set"
+            ? { objective: args.goalCommand.objective, status: "active" as const }
+            : previousProviderThread !== undefined
+              ? previousProviderThread.goal
+              : args.isContinuationTurn || args.isRestartContinuation
+                ? args.context.input.providerThread.goal
+                : null;
         const activeProviderThread: OrchestrationV2ProviderThread = {
           ...args.context.input.providerThread,
           providerSessionId: args.providerSessionId,
@@ -738,11 +752,9 @@ export function createAcpPromptDeliveryController<
           ...(knownPendingBackgroundTasks === undefined
             ? {}
             : { pendingBackgroundTasks: knownPendingBackgroundTasks }),
-          ...(args.goalCommand?.type === "set"
-            ? { goal: { objective: args.goalCommand.objective, status: "active" as const } }
-            : args.context.input.providerThread.goal == null
-              ? {}
-              : { goal: null }),
+          ...(goal != null || args.context.input.providerThread.goal != null
+            ? { goal: goal ?? null }
+            : {}),
           updatedAt: args.startedAt,
         };
         emitProviderThreadSync(args.sessionId, activeProviderThread);
@@ -810,6 +822,8 @@ export function createAcpPromptDeliveryController<
       readonly pendingBackgroundTasks: ReadonlyArray<
         NonNullable<OrchestrationV2ProviderThread["pendingBackgroundTasks"]>[number]
       >;
+      readonly goal?: OrchestrationV2ProviderThread["goal"] | undefined;
+      readonly hasGoalUpdate?: boolean;
       readonly providerSessionId: ProviderSessionId;
       readonly threadUpdatedAt: OrchestrationV2ProviderThread["updatedAt"];
       readonly terminalEvent: ProviderAdapter.ProviderAdapterEvent;
@@ -838,7 +852,6 @@ export function createAcpPromptDeliveryController<
           });
         }
         threadStateFinalizedTurns.add(context);
-        // A native /goal ends with the prompt that set it.
         const previousProviderThread = Ref.getUnsafe(input.providerThreadByNativeSessionId).get(
           context.nativeThreadId,
         );
@@ -862,7 +875,13 @@ export function createAcpPromptDeliveryController<
           ...(args.pendingBackgroundTasks.length > 0 || hadPendingBackgroundTasks
             ? { pendingBackgroundTasks: args.pendingBackgroundTasks }
             : {}),
-          ...(goalEnded ? { goal: null } : {}),
+          ...(args.hasGoalUpdate !== undefined
+            ? args.hasGoalUpdate
+              ? { goal: args.goal ?? null }
+              : {}
+            : goalEnded
+              ? { goal: null }
+              : {}),
           updatedAt: args.threadUpdatedAt,
         };
         emitProviderThreadSync(context.nativeThreadId, updatedProviderThread);

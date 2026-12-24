@@ -1,4 +1,11 @@
-import * as C from "@t3tools/contracts";
+import { CommandId, MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  idleCompactionOf,
+  isDelegatedAppThread,
+  type OrchestrationV2Command,
+  type OrchestrationV2ServerCommand,
+} from "@t3tools/contracts/orchestrationV2";
+import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -18,7 +25,7 @@ const toMs = DateTime.toEpochMillis;
 
 export const loadRecoveryProjection = (
   store: ProjectionStore.ProjectionStoreV2["Service"],
-  threadId: C.ThreadId,
+  threadId: ThreadId,
 ) =>
   store.getThreadRecords(
     threadId,
@@ -46,7 +53,7 @@ export function antigravityAccountSwitchRecoveryDecision(p: Projection, nowMs: n
     t.archivedAt !== null ||
     t.settledOverride === "settled" ||
     (t.handoff !== undefined && t.handoff.state !== "failed") ||
-    C.isDelegatedAppThread(t) ||
+    isDelegatedAppThread(t) ||
     t.workflowRun != null ||
     runs.some((r) => !ENDED.has(r.status) && !(r.status === "queued" && r.queueHeld === true)) ||
     p.runtimeRequests.some((r) => r.status === "pending")
@@ -66,7 +73,7 @@ export function antigravityAccountSwitchRecoveryDecision(p: Projection, nowMs: n
       (i) =>
         i.runId === latest.id && i.type === "run_interrupt_request" && i.status !== "cancelled",
     ) ||
-    messages.some((m) => m.id === latest.userMessageId && C.idleCompactionOf(m) !== undefined) ||
+    messages.some((m) => m.id === latest.userMessageId && idleCompactionOf(m) !== undefined) ||
     isScheduledFreshRun(latest, items) ||
     latestRootProviderFailure(latest, items)?.class !== "usage_limit"
   )
@@ -92,7 +99,7 @@ export function antigravityAccountSwitchRecoveryDecision(p: Projection, nowMs: n
   return {
     kind: "eligible" as const,
     runId: latest.id,
-    messageId: C.MessageId.make(`${ACCOUNT_SWITCH_RETRY_PREFIX}${t.id}:${latest.id}`),
+    messageId: MessageId.make(`${ACCOUNT_SWITCH_RETRY_PREFIX}${t.id}:${latest.id}`),
     providerSessionId: pt.providerSessionId,
     nativeThreadId: attempt?.nativeThreadId ?? pt.nativeThreadRef?.nativeId ?? null,
     ...(latest.outputSchema === undefined ? {} : { outputSchema: latest.outputSchema }),
@@ -105,10 +112,10 @@ type Eligible = Extract<
 >;
 
 export const buildAccountSwitchRetryCommand = (i: {
-  readonly threadId: C.ThreadId;
+  readonly threadId: ThreadId;
   readonly decision: Eligible;
-  readonly commandId: C.CommandId;
-}): Extract<C.OrchestrationV2Command, { readonly type: "message.dispatch" }> => ({
+  readonly commandId: CommandId;
+}): Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }> => ({
   type: "message.dispatch",
   commandId: i.commandId,
   messageId: i.decision.messageId,
@@ -122,7 +129,7 @@ export const buildAccountSwitchRetryCommand = (i: {
 });
 
 export const isStaleAccountSwitchRetryUnderLock = (
-  command: C.OrchestrationV2ServerCommand,
+  command: OrchestrationV2ServerCommand,
   deps: {
     readonly projectionStore: ProjectionStore.ProjectionStoreV2["Service"];
     readonly serverSettings: ServerSettings.ServerSettingsService["Service"];
@@ -136,7 +143,7 @@ export const isStaleAccountSwitchRetryUnderLock = (
         const proj = yield* loadRecoveryProjection(deps.projectionStore, command.threadId);
         const s = yield* deps.serverSettings.getSettings.pipe(Effect.orDie);
         const { projectId, modelSelection: ms } = proj.thread;
-        if (!C.resolveProjectProviderInstanceEnabled(s, projectId, ms.instanceId)) return true;
+        if (!resolveProjectProviderInstanceEnabled(s, projectId, ms.instanceId)) return true;
         const d = antigravityAccountSwitchRecoveryDecision(proj, toMs(yield* DateTime.now));
         return d.kind !== "eligible" || d.messageId !== command.messageId;
       }).pipe(Effect.withSpan("fork.antigravityAccountSwitchRecovery.isStaleUnderLock"))

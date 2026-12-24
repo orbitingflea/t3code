@@ -11,7 +11,7 @@ import {
   createLiveVoiceContextRecord,
   isSilentSpokenCallReply,
 } from "@t3tools/shared/fork/liveVoicePrompt";
-import { Tool } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
 
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
 import {

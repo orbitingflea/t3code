@@ -1,32 +1,32 @@
 import {
   isProviderAvailable,
   isProviderVoiceTranscriptionCapable,
-  MessageId,
+  type ServerProvider,
+} from "@t3tools/contracts/server";
+import { type EnvironmentId, MessageId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import {
   SERVER_MODEL_DICTATION_MAX_METADATA_BYTES,
   SERVER_MODEL_DICTATION_MAX_QUOTED_TEXT_CHARS,
+  type ServerModelDictationContext,
   ServerModelDictationMetadata,
-  SILENT_TRIGGER_MESSAGE_ID_PREFIX,
-  TreeNodeId,
   VOICE_TRANSCRIPTION_FAILED_MARKER,
   VOICE_TRANSCRIPTION_PENDING_MARKER,
-  type ChatAttachment,
-  type ChatFileAttachment,
-  type EnvironmentId,
-  type ModelSelection,
-  type OrchestrationMessageContext,
-  type ProjectId,
-  type ProviderInstanceId,
-  type ServerModelDictationContext,
-  type ServerProvider,
-  type ServerSettings,
-  type SpeechAudioEncoding,
-  type SpeechTranscriptionOptions,
-  type TreeChatNodeVoice,
-  type TreeChatVoiceAttachment,
   type VoiceMessageTranscriptApplyOutcome,
   type VoiceMessageTranscriptEntry,
   type VoiceMessageTranscripts,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/voiceTranscription";
+import { SILENT_TRIGGER_MESSAGE_ID_PREFIX } from "@t3tools/contracts/fork/threadSendOptions";
+import {
+  type TreeChatNodeVoice,
+  type TreeChatVoiceAttachment,
+  TreeNodeId,
+} from "@t3tools/contracts/fork/treeChat";
+import type { ChatAttachment, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerSettings } from "@t3tools/contracts/settings";
+import type { SpeechAudioEncoding, SpeechTranscriptionOptions } from "@t3tools/contracts/speech";
 import * as Schema from "effect/Schema";
 
 import {

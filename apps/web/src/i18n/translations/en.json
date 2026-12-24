@@ -1,11 +1,8 @@
 {
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-=======
   "aba00bc39c08e837": ["Already added on ", ["environments"]],
   "6b938dd7b55e7e27": ["Not available on ", ["environments"]],
   "a412efdadf33bfca": "This model accepts audio. You can turn on raw audio in Voice settings.",
   "86e2b95d33827ca8": "Voice settings",
->>>>>>> 6994b011d2
   "fb3692e31c480e22": "Record audio",
   "e5b62c3f63ffccc9": "Attach a recording instead of transcribing it when the model supports audio.",
   "50b334d6f70f8d11": "Raw audio",

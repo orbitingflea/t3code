@@ -1,43 +1,28 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
-
 import {
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
   EnvironmentId,
-  isOrchestrationV2TerminalRunStatus,
-  ModelSelection,
-=======
   NonBlankString,
->>>>>>> 6994b011d2
   NonNegativeInt,
   ProjectId,
   RunId,
   RuntimeRequestId,
   ThreadId,
   TrimmedNonEmptyString,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { isOrchestrationV2TerminalRunStatus } from "@t3tools/contracts/orchestrationV2";
 import {
   OrchestratorMcpFailure,
+  type OrchestratorMcpThreadListItem,
   OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadPullRequest,
+  type OrchestratorMcpThreadReadInput,
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadSendResult,
-  OrchestratorMcpThreadWaitResult,
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-  ProjectId,
-  ProjectTrackedFolders,
-  RunId,
-  RuntimeRequestId,
-  ThreadId,
-  TrimmedNonEmptyString,
-  TurnItemId,
-=======
-  type OrchestratorMcpThreadDetail,
->>>>>>> 6994b011d2
-  type OrchestratorMcpThreadListItem,
-  type OrchestratorMcpThreadReadInput,
   type OrchestratorMcpThreadStatus,
   type OrchestratorMcpThreadTimelineItem,
+  OrchestratorMcpThreadWaitResult,
 } from "@t3tools/contracts/orchestratorMcp";
 import { ProjectTrackedFolders } from "@t3tools/contracts/project";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -58,7 +43,6 @@ import * as Argument from "effect/cli/Argument";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 import * as GlobalFlag from "effect/cli/GlobalFlag";
-
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import { mcpToolSession, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";

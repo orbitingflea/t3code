@@ -6,15 +6,14 @@ import {
   EventId,
   MessageId,
   NodeId,
-  type OrchestrationV2ThreadHistoryPage,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
-  silentTriggerMessageId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadHistoryPage } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { silentTriggerMessageId } from "@t3tools/contracts/fork/threadSendOptions";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -91,6 +90,7 @@ const layerTest = GuestShareService.layer.pipe(
         hostname: "env.t3.test",
         origin: null,
         protocol: "http2",
+        connectedOrConfiguredAt: Effect.succeed(0),
       }),
     }),
   ),

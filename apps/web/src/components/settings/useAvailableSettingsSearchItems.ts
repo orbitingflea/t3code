@@ -109,10 +109,6 @@ export function useAvailableSettingsSearchItems() {
     hasTextGeneratorsEnvironment,
     hasPrimaryEnvironment: primaryEnvironmentId !== null,
     hasSecretProvidersEnvironment,
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
     isBoardHost,
-    hasMcpGatewayEnvironment,
-=======
->>>>>>> 6994b011d2
   });
 }

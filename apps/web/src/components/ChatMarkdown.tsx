@@ -1053,17 +1053,12 @@ function useChatMarkdownState(
   // Keyed by the file links found, not the text, so streamed text that adds none keeps the
   // renderer context, and every block reading it, unchanged.
   // A template literal marks the key as a string, so the compiler memoizes the maps on its value.
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
   // A file chip opens in a thread, so only a thread's links to its environment's files become chips.
   const hostFileOrigins = useHostFileOrigins(threadRef?.environmentId ?? null);
-  // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- the template literal is what lets the React Compiler treat the key as a primitive string, as the comment above says
-  const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, homeDirectory, resolvedStreamingBlocks, hostFileOrigins)}`;
-=======
   const fileLinksKey = sourceControlContent
     ? EMPTY_PREFIX_FILE_LINK_SOURCES.key
     : // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- Keep the key a primitive for React Compiler.
-      `${fileLinkSourcesKey(text, cwd, imageBaseDir, homeDirectory, resolvedStreamingBlocks)}`;
->>>>>>> 6994b011d2
+      `${fileLinkSourcesKey(text, cwd, imageBaseDir, homeDirectory, resolvedStreamingBlocks, hostFileOrigins)}`;
   const { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath } =
     resolveFileLinkSources(fileLinksKey, cwd, imageBaseDir, homeDirectory, windowsDrivePaths);
   const fileLinkPrefix = useFileLinkPrefix(fileLinkParentSuffixByPath, environmentId);
@@ -1544,16 +1539,12 @@ function MarkdownCode({
     windowsDrivePaths,
     workspaceMutationId,
   } = use(ChatMarkdownRendererContext);
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
   const inlineCode = (
     <code {...props} className={className}>
       {children}
     </code>
   );
-  if (node?.properties?.dataInlineCode != null) {
-=======
   if (!sourceControlContent && node?.properties?.dataInlineCode != null) {
->>>>>>> 6994b011d2
     const codeText = nodeToPlainText(children);
     const fileLinkMeta =
       inlineCodeFileLinkMetaByText.get(codeText.trim()) ??
@@ -1721,11 +1712,8 @@ const CHAT_MARKDOWN_COMPONENTS = {
       linkTargetPreference,
       openExternalLink,
       openExternalLinkInPreview,
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
       anchorPanelLink,
-=======
       projectId,
->>>>>>> 6994b011d2
       projects,
       issueProjects,
       issueTrackers,
@@ -1789,15 +1777,8 @@ const CHAT_MARKDOWN_COMPONENTS = {
     // Prose is linked by its shape alone. On a host that cannot open drive paths, `C:\x` names a
     // file on another machine, so it stays text instead of a chip that opens nothing.
     if (windowsDrivePaths === false && "data-bare-drive-path" in props) return children;
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
     const authoredHref = href ? normalizeMarkdownLinkHrefKey(href) : "";
     const normalizedHref = hostFileAnchorHref(authoredHref, node, hostFileOrigins);
-    const fileLinkMeta = normalizedHref
-      ? (markdownFileLinkMetaByHref.get(normalizedHref) ??
-        resolveMarkdownFileLinkMeta(normalizedHref, cwd, imageBaseDir ?? cwd, homeDirectory))
-      : null;
-=======
-    const normalizedHref = href ? normalizeMarkdownLinkHrefKey(href) : "";
     if (
       sourceControlContent &&
       (parseMarkdownFileLink(normalizedHref) || isLocalEditorFileHref(normalizedHref))
@@ -1808,7 +1789,6 @@ const CHAT_MARKDOWN_COMPONENTS = {
         ? (markdownFileLinkMetaByHref.get(normalizedHref) ??
           resolveMarkdownFileLinkMeta(normalizedHref, cwd, imageBaseDir ?? cwd, homeDirectory))
         : null;
->>>>>>> 6994b011d2
     if (!fileLinkMeta) {
       const faviconHost = resolveExternalWebLinkHost(href);
       const hasText = hastHasText(node);
@@ -2555,11 +2535,7 @@ function parseOptions(
 ): MarkdownParseOptions {
   let byFlags = markdownOptions.get(extensions);
   if (!byFlags) markdownOptions.set(extensions, (byFlags = new Map()));
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-  const key = `${+flags.math}${+flags.breaks}${+flags.escapeHtml}${+flags.insights}${+flags.questions}${+flags.speechOffsets}${+!!flags.agentText}${+!!flags.boardLinks}${+!!flags.inline}`;
-=======
-  const key = `${+flags.math}${+flags.breaks}${+flags.escapeHtml}${+flags.insights}${+flags.questions}${+flags.speechOffsets}${+flags.localFileLinks}${+flags.mathSearch}`;
->>>>>>> 6994b011d2
+  const key = `${+flags.math}${+flags.breaks}${+flags.escapeHtml}${+flags.insights}${+flags.questions}${+flags.speechOffsets}${+flags.localFileLinks}${+flags.mathSearch}${+!!flags.agentText}${+!!flags.boardLinks}${+!!flags.inline}`;
   let options = byFlags.get(key);
   if (!options) byFlags.set(key, (options = { ...flags, extensions }));
   return options;

@@ -345,11 +345,10 @@ export class ServerBrowserContexts {
     const key = JSON.stringify([profileId, isolationKey ?? null]);
     const cached = this.contexts.get(key);
     if (cached) return cached;
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-    const cleared = Promise.all([this.clearing.get(key)?.catch(constVoid), this.restarting]);
-=======
-    const cleared = this.clearing.get(key)?.catch(Function.constVoid) ?? Promise.resolve();
->>>>>>> 6994b011d2
+    const cleared = Promise.all([
+      this.clearing.get(key)?.catch(Function.constVoid),
+      this.restarting,
+    ]);
     const pending = cleared
       .then(() => {
         if (this.closing) throw new Error("The preview browser is closed.");
@@ -360,13 +359,9 @@ export class ServerBrowserContexts {
           if (this.contexts.get(key) === pending) this.contexts.delete(key);
           this.options.onContextClose?.(context);
         });
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
         for (const page of context.pages()) {
-          if (!isStartPage(page)) await page.close().catch(constVoid);
+          if (!isStartPage(page)) await page.close().catch(Function.constVoid);
         }
-=======
-        for (const page of context.pages()) await page.close().catch(Function.constVoid);
->>>>>>> 6994b011d2
         if (this.closing) {
           await context.close().catch(Function.constVoid);
           throw new Error("The preview browser is closed.");
@@ -472,24 +467,14 @@ export class ServerBrowserContexts {
       await Promise.allSettled(pending.map(async (context) => (await context).close()));
       const browser = await this.browser?.catch(() => undefined);
       this.browser = undefined;
-      await browser?.close().catch(constVoid);
+      await browser?.close().catch(Function.constVoid);
     })();
     return this.restarting;
   }
 
   private async dispose() {
     clearTimeout(this.idleTimer);
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
     await Promise.allSettled(this.clearing.values());
     await this.restart();
-=======
-    await Promise.allSettled([
-      ...this.clearing.values(),
-      ...[...this.contexts.values()].map(async (pending) => (await pending).close()),
-    ]);
-    const browser = await this.browser?.catch(() => undefined);
-    await browser?.close().catch(Function.constVoid);
-    this.contexts.clear();
->>>>>>> 6994b011d2
   }
 }

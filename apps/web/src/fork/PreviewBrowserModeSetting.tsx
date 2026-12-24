@@ -1,4 +1,4 @@
-import { DEFAULT_SERVER_SETTINGS, PreviewBrowserMode } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, PreviewBrowserMode } from "@t3tools/contracts/settings";
 
 import { SettingResetButton, SettingsRow } from "~/components/settings/settingsLayout";
 import { useSearchableSetting } from "~/components/settings/settingsSearch";

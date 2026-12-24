@@ -1,12 +1,14 @@
 import {
   ComposerContextId,
+  type ReviewCommentContextRecord,
+} from "@t3tools/contracts/composerContext";
+import {
   EnvironmentId,
   RuntimeRequestId,
   ThreadId,
-  type OrchestrationV2ProjectedTurnItem,
-  type ReviewCommentContextRecord,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import type { LegendListRef } from "@legendapp/list/react";
 import { createRef } from "react";

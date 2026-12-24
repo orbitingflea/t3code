@@ -4,15 +4,10 @@ import {
   CommandId,
   MessageId,
   NodeId,
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-  OrchestrationV2ProviderThread,
-=======
-  NonNegativeInt,
->>>>>>> 6994b011d2
   ProviderSessionId,
-  RunAttemptId,
   ProviderThreadId,
   ProviderTurnId,
+  RunAttemptId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -36,7 +31,6 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-
 import { forkParked } from "../serverActivation.ts";
 
 export const OrchestrationEffectRequestV2 = Schema.Union([

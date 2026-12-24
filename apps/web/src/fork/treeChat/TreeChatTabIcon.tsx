@@ -1,5 +1,6 @@
-import { EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { GitBranch } from "lucide-react";
 import { useEffect } from "react";
 

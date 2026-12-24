@@ -1,7 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { VOICE_TURN_ENDPOINT_DEFAULT_THRESHOLD, VoiceTurnEndpointResult } from "@t3tools/contracts";
+import {
+  VOICE_TURN_ENDPOINT_DEFAULT_THRESHOLD,
+  VoiceTurnEndpointResult,
+} from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
@@ -12,7 +15,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as ServerConfig from "../../config.ts";
 import * as SpeechModelStore from "../../speech/SpeechModelStore.ts";

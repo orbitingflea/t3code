@@ -8,12 +8,14 @@ import {
   type AnytaskState,
   type AnytaskSummary,
   AnytaskTaskId,
-  EnvironmentId,
   rollupAnytaskThreadStatuses,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/anytaskDashboard";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { create } from "zustand";
 
 import { connectionAtomRuntime } from "../../connection/runtime";

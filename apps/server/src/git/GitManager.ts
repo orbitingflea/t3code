@@ -100,14 +100,10 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { extractBranchNameFromRemoteRef } from "./remoteRefs.ts";
 import { detachStackFrame } from "./detachStackFrame.ts";
 import * as ServerSettings from "../serverSettings.ts";
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
 import {
   fastCheckoutFor,
   syncCheckoutCacheSettings,
 } from "../fork/reflinkWorktrees/fastCheckoutSetting.ts";
-import { type GitManagerFailureReason, GitManagerServiceError } from "@t3tools/contracts";
-=======
->>>>>>> 6994b011d2
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isAliasOfUpstreamHead, isNonRepositoryGitStderr } from "../vcs/GitVcsDriverCore.ts";

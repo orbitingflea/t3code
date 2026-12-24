@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, QuotaForecastProvider } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { QuotaForecastProvider } from "@t3tools/contracts/fork/quotaForecast";
 import { collectLimitAccounts } from "@t3tools/shared/usageLimits";
 import { ArrowRightLeftIcon, CloudIcon } from "lucide-react";
 import { useEffect, useImperativeHandle, useState, type Ref } from "react";

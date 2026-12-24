@@ -3774,8 +3774,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         });
 
         const emitProviderEvent = (event: ProviderAdapter.ProviderAdapterEvent) =>
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-          Queue.offer(events, event).pipe(Effect.asVoid);
+          Queue.offer(
+            events,
+            // The settled run must keep reading until the goal's clear arrives.
+            event.type === "provider_thread.updated" && event.providerThread.goal != null
+              ? { ...event, pendingBackgroundWork: true }
+              : event,
+          ).pipe(Effect.asVoid);
         const promptDelivery = createAcpPromptDeliveryController({
           driver,
           isOptedIn,
@@ -3791,15 +3796,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           events,
           getForegroundIdleOverlay: () => foregroundIdleController?.overlayProviderThread,
         });
-=======
-          Queue.offer(
-            events,
-            // The settled run must keep reading until the goal's clear arrives.
-            event.type === "provider_thread.updated" && event.providerThread.goal != null
-              ? { ...event, pendingBackgroundWork: true }
-              : event,
-          ).pipe(Effect.asVoid);
->>>>>>> 6994b011d2
         const publishProviderThreadState = Effect.fnUntraced(function* (
           sessionId: string,
           context: ActiveAcpTurn | null,
@@ -10698,19 +10694,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           options?: {
             readonly childTurnsContinue?: boolean;
             readonly threadDisposition?: "reusable" | "broken";
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
             readonly foregroundIdleRelease?: boolean;
             readonly promptDropped?: true;
+            readonly keepsBackgroundWork?: boolean;
           },
         ): Effect.fn.Return<void> {
           if (context.finalized) return;
           yield* foregroundIdleController?.cancelTurnProbe(context) ?? Effect.void;
           yield* rollover?.stopTracking(context.providerTurnId) ?? Effect.void;
-=======
-            readonly keepsBackgroundWork?: boolean;
-          },
-        ): Effect.fn.Return<void> {
-          if (context.finalized) return;
           const keepsHeldWork =
             options?.keepsBackgroundWork === true && hasDeferredBackgroundWork(context);
           if (keepsHeldWork) {
@@ -10720,7 +10711,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 toolStatus(tool.status) === "running" && flavor.toolOutlivesPrompt?.(tool) === true,
             );
           }
->>>>>>> 6994b011d2
           const settledStatus = context.interrupted ? "interrupted" : status;
           const threadDisposition = options?.threadDisposition ?? "reusable";
           context.finalizedStatus = settledStatus;
@@ -10852,15 +10842,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             threadId: context.input.threadId,
             providerTurn: turn,
           });
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
           const verification = yield* promptDelivery.verifyOnFinalize(
             context,
             settledStatus,
             threadDisposition,
           );
-          const pendingBackgroundTasks =
-            settledStatus === "completed" && !directStopQuarantine
-=======
           const previousProviderThread = (yield* Ref.get(providerThreadByNativeSessionId)).get(
             context.nativeThreadId,
           );
@@ -10868,7 +10854,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const pendingBackgroundTasks: Array<OrchestrationV2PendingBackgroundTask> =
             (settledStatus === "completed" || options?.keepsBackgroundWork === true) &&
             !directStopQuarantine
->>>>>>> 6994b011d2
               ? [
                   ...(yield* pendingDetachedAwaitedTasks(context.nativeThreadId, context)),
                   ...(context.nativeThreadId === (yield* Ref.get(activeSessionId))
@@ -10876,8 +10861,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     : []),
                 ]
               : [];
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-=======
           const subagentsRequiringCarryover = [...context.subagents.values()].filter(
             acpSubagentHasPendingBackgroundWork,
           );
@@ -10892,35 +10875,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               parkedTasks.length > 0 ||
               (yield* goalHasPendingWork(subagentsRequiringCarryover)));
           if (goalContinues) pendingBackgroundTasks.push(...parkedTasks);
-          const hadPendingBackgroundTasks =
-            (context.input.providerThread.pendingBackgroundTasks?.length ?? 0) > 0 ||
-            (previousProviderThread?.pendingBackgroundTasks?.length ?? 0) > 0;
-          const updatedProviderThread: OrchestrationV2ProviderThread = {
-            ...context.input.providerThread,
-            providerSessionId: input.providerSessionId,
-            status: threadDisposition === "broken" ? "error" : "active",
-            lastRunOrdinal: context.input.runOrdinal,
-            firstRunOrdinal:
-              context.input.providerThread.firstRunOrdinal ?? context.input.runOrdinal,
-            contextUsage: context.contextUsage,
-            nativeMetadata: context.nativeMetadata,
-            ...(pendingBackgroundTasks.length > 0 || hadPendingBackgroundTasks
-              ? { pendingBackgroundTasks }
-              : {}),
-            ...(activeGoal !== null || context.input.providerThread.goal != null
-              ? { goal: goalContinues ? activeGoal : null }
-              : {}),
-            updatedAt: now,
-          };
-          yield* Ref.update(providerThreadByNativeSessionId, (current) =>
-            new Map(current).set(context.nativeThreadId, updatedProviderThread),
-          );
-          yield* emitProviderEvent({
-            type: "provider_thread.updated",
-            driver,
-            providerThread: updatedProviderThread,
-          });
->>>>>>> 6994b011d2
+          const hasGoalUpdate = activeGoal !== null || context.input.providerThread.goal != null;
+          const nextGoal = goalContinues ? activeGoal : null;
           const rootSessionId = yield* Ref.get(activeSessionId);
           const childTurnsContinue =
             settledStatus === "failed" &&
@@ -10961,7 +10917,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   status: settledStatus,
                   failure: null,
                   threadDisposition,
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
                 };
           const threadUpdatedAt = yield* DateTime.now;
           yield* promptDelivery.commitFinalizedTurn({
@@ -10970,16 +10925,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             threadDisposition,
             verification,
             pendingBackgroundTasks,
+            goal: nextGoal,
+            hasGoalUpdate,
             providerSessionId: input.providerSessionId,
             threadUpdatedAt,
             terminalEvent,
           });
-          const subagentsRequiringCarryover = [...context.subagents.values()].filter(
-            acpSubagentHasPendingBackgroundWork,
-=======
-                },
->>>>>>> 6994b011d2
-          );
           if (subagentsRequiringCarryover.length > 0 && !directStopQuarantine) {
             const sessionId = yield* Ref.get(activeSessionId);
             if (sessionId !== null) {
@@ -12525,6 +12476,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const promptWireSettled = yield* Deferred.make<void, never>();
             const promptDispatched = yield* Deferred.make<void, never>();
             const promptStarted = yield* Deferred.make<void, never>();
+            const rememberedContextUsage = (yield* Ref.get(contextUsageBySessionId)).get(
+              requestedSessionId,
+            );
+            const rememberedNativeMetadata = (yield* Ref.get(nativeMetadataBySessionId)).get(
+              requestedSessionId,
+            );
+            const initialNativeMetadata =
+              rememberedNativeMetadata === undefined
+                ? (turnInput.providerThread.nativeMetadata ?? null)
+                : {
+                    ...turnInput.providerThread.nativeMetadata,
+                    ...rememberedNativeMetadata,
+                  };
             const context: ActiveAcpTurn = {
               input: turnInput,
               runtime,
@@ -12555,14 +12519,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               assistant: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
               reasoning: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
               closingAssistantSegments: [],
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-              contextUsage: null,
-              nativeMetadata: null,
-=======
               nativeGoalEnded: false,
               contextUsage: rememberedContextUsage ?? turnInput.providerThread.contextUsage ?? null,
               nativeMetadata: initialNativeMetadata,
->>>>>>> 6994b011d2
               tools: new Map(),
               claimedToolResults: new Map(),
               recoveredImageChars: 0,
@@ -12625,23 +12584,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 discard: true,
               });
             }
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-            // ACP reports no goal state: a native /goal runs for as long as the prompt that set it.
-=======
-            yield* Ref.set(activeTurn, context);
-            yield* Ref.set(lastPromptedTurn, context);
-            yield* Ref.set(stoppedRunQuarantine, false);
-            const runningTurn = providerTurnPayload(context, "running", null);
-            yield* emitProviderEvent({
-              type: "provider_turn.updated",
-              driver,
-              threadId: turnInput.threadId,
-              providerTurn: runningTurn,
-            });
-            const previousProviderThread = (yield* Ref.get(providerThreadByNativeSessionId)).get(
-              requestedSessionId,
-            );
->>>>>>> 6994b011d2
+            // Settling and refreshSettledGoal drop a goal nothing can continue, so a cached one is live.
             const goalCommand =
               (yield* readCapabilities).turns.supportsNativeGoals === true
                 ? parseGoalCommand(turnInput.message)
@@ -12649,52 +12592,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const runningAwaitedTaskIds = new Set(
               (yield* pendingDetachedAwaitedTasks(requestedSessionId)).map((task) => task.taskId),
             );
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
             yield* promptDelivery.commitStartedTurn({
               context,
               sessionId: requestedSessionId,
               providerSessionId: input.providerSessionId,
               startedAt,
               goalCommand,
+              isContinuationTurn,
+              isRestartContinuation: turnInput.restartContinuationOfRunId !== undefined,
               deliveryBaseline: promptParts?.deliveryBaseline,
               runningAwaitedTaskIds,
               runningTurnPayload: () => providerTurnPayload(context, "running", null),
-=======
-            const knownPendingBackgroundTasks = (
-              turnInput.providerThread.pendingBackgroundTasks ??
-              previousProviderThread?.pendingBackgroundTasks
-            )?.filter((task) => task.awaited !== true || runningAwaitedTaskIds.has(task.taskId));
-            // Settling and refreshSettledGoal drop a goal nothing can continue, so a cached one is live.
-            const goal =
-              goalCommand?.type === "set"
-                ? { objective: goalCommand.objective, status: "active" as const }
-                : previousProviderThread !== undefined
-                  ? previousProviderThread.goal
-                  : isContinuationTurn || turnInput.restartContinuationOfRunId !== undefined
-                    ? turnInput.providerThread.goal
-                    : null;
-            const activeProviderThread: OrchestrationV2ProviderThread = {
-              ...turnInput.providerThread,
-              providerSessionId: input.providerSessionId,
-              status: "active",
-              contextUsage: context.contextUsage,
-              nativeMetadata: context.nativeMetadata,
-              ...(knownPendingBackgroundTasks === undefined
-                ? {}
-                : { pendingBackgroundTasks: knownPendingBackgroundTasks }),
-              ...(goal != null || turnInput.providerThread.goal != null
-                ? { goal: goal ?? null }
-                : {}),
-              updatedAt: startedAt,
-            };
-            yield* Ref.update(providerThreadByNativeSessionId, (current) =>
-              new Map(current).set(requestedSessionId, activeProviderThread),
-            );
-            yield* emitProviderEvent({
-              type: "provider_thread.updated",
-              driver,
-              providerThread: activeProviderThread,
->>>>>>> 6994b011d2
             });
             if (preparedUserTurn?.earlyFailure != null) {
               yield* finalizeTurn(context, "failed", preparedUserTurn.earlyFailure.failure, {
@@ -13428,7 +13336,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   });
                 }),
               }),
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
           ...(runtime.gracefulShutdown === undefined ? {} : { waitForCloseBeforeReopen: true }),
           ...(runtime.accountChanged === undefined
             ? {}
@@ -13441,9 +13348,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   }
                 }),
               }),
-=======
           ...(flavor.closeSessionOnStop ? { closeSessionOnStop: true as const } : {}),
->>>>>>> 6994b011d2
           ...(flavor.backgroundTasksEndWithProcess === true
             ? { backgroundTasksEndWithProcess: true as const }
             : {}),
@@ -13965,12 +13870,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                           yield* quarantineStoppedRun();
                           yield* cancelPendingRuntimeRequests();
                           yield* terminalizeCarryoverSubagents(orphanCarryover, "interrupted");
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
+                          yield* clearStoppedBackgroundThreads(true);
                         } else if (context === null && turnInput.requestRuntimeRestart === true) {
                           idlePinTracker.dismissTracked();
-=======
-                          yield* clearStoppedBackgroundThreads(true);
->>>>>>> 6994b011d2
                         }
                         return undefined;
                       }

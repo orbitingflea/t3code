@@ -15,7 +15,7 @@ export function SidebarSystemMonitorItem() {
     void navigate({ to: "/system" });
   };
   return (
-    <SidebarMenuItem className="shrink-0">
+    <SidebarMenuItem className="min-w-0 *:max-w-full">
       <SharedTooltipTrigger
         render={
           <SidebarMenuButton aria-label={LABEL} onClick={open} size="icon">

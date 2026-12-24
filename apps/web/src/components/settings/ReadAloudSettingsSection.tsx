@@ -17,20 +17,14 @@ import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import { AuthFilesystemReadScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  CloudSpeechSynthesisProvider,
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-  AuthFilesystemReadScope,
-  AuthSettingsWriteScope,
-  READ_ALOUD_LABELS,
-  READ_ALOUD_SPEEDS,
   cloudSpeechSynthesisApiKeyProvider,
   cloudSpeechSynthesisCompanyName,
   cloudSpeechSynthesisSupportsHostAuth,
-  type EnvironmentId,
-=======
+} from "@t3tools/contracts/fork/cloudSpeechSynthesis";
+import {
+  CloudSpeechSynthesisProvider,
   READ_ALOUD_LABELS,
   READ_ALOUD_SPEEDS,
->>>>>>> 6994b011d2
   EMPTY_SPEECH_SYNTHESIS_CATALOG,
   WORD_TIMING_MODEL_ID,
   type ReadAloudSettings,
@@ -38,7 +32,6 @@ import {
   type SpeechSynthesisModelInstall,
   type SpeechSynthesisProvider,
 } from "@t3tools/contracts/readAloud";
-import { CLOUD_SPEECH_PROVIDER_NAMES } from "@t3tools/contracts/speech";
 import { foldSearchText } from "@t3tools/shared/path";
 import {
   getClientSettings,

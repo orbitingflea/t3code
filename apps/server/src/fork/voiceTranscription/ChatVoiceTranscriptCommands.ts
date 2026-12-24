@@ -1,15 +1,12 @@
+import type { MessageId, NodeId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
-  MessageId,
-  NodeId,
   OrchestrationV2ConversationMessage,
   OrchestrationV2InternalCommand,
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-  VoiceMessageTranscripts,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { VoiceMessageTranscripts } from "@t3tools/contracts/fork/voiceTranscription";
 import {
   applyVoiceTranscriptOutcome,
   hasVoiceTranscripts,

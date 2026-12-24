@@ -1,21 +1,23 @@
 import {
   collectExclusiveSubtreeIds,
-  MessageId,
   projectVisibleTreeChatNodes,
-  RunId,
-  ThreadId,
-  TreeChatError,
-  TreeChatReactionEmoji,
-  TreeChatVoiceAttachment,
-  TreeNodeId,
-  VoiceMessageTranscripts,
+} from "@t3tools/contracts/fork/treeChatTopology";
+import { MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
   type TreeChatDoneOverride,
+  TreeChatError,
   type TreeChatNode,
   type TreeChatNodeVoice,
   type TreeChatReaction,
+  TreeChatReactionEmoji,
+  TreeChatVoiceAttachment,
+  TreeNodeId,
   type TreeNodeRole,
+} from "@t3tools/contracts/fork/treeChat";
+import {
   type VoiceMessageTranscriptEntry,
-} from "@t3tools/contracts";
+  VoiceMessageTranscripts,
+} from "@t3tools/contracts/fork/voiceTranscription";
 import { treeChatVoiceMessageId } from "@t3tools/shared/fork/voiceTranscription";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

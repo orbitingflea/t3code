@@ -1332,12 +1332,8 @@ export const AntigravityDriver: ProviderDriver<
         return yield* makeAntigravityAdapter({
           instanceId,
           selfInvocation,
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-          makeRuntime: (input) => makeRuntime(input, true),
-=======
           environment: processEnvironment,
-          makeRuntime,
->>>>>>> 6994b011d2
+          makeRuntime: (input) => makeRuntime(input, true),
           withProcess: authFlow.withProcess,
           defaultModel,
           models: Effect.map(provider.snapshot.getSnapshot, (snapshot) => snapshot.models),

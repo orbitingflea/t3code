@@ -1,12 +1,14 @@
 import {
   isSilentTriggerMessageId,
   SILENT_TRIGGER_MESSAGE_ID_PREFIX,
-  type ChatAttachment,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2StoredEvent,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/threadSendOptions";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2StoredEvent,
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import type * as SqlClient from "effect/sql/SqlClient";
 
 const isSilentTriggerUserItem = (item: OrchestrationV2TurnItem): boolean =>

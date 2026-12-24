@@ -5,7 +5,8 @@ import type { SpawnedProcess, SpawnOptions } from "@anthropic-ai/claude-agent-sd
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { NO_NATIVE_SUBAGENT_TOOL_LINE } from "@t3tools/provider-core/server/fork/nativeSubagents";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as Effect from "effect/Effect";
@@ -130,7 +131,7 @@ it("tells a Codex session to start every subagent with delegate_task", () => {
   assert.notInclude(orchestration, "spawn_agent");
   assert.include(
     orchestration,
-    "Start a new `delegate_task` by default for reviews and re-checks.",
+    "Reviews and re-checks: a new `delegate_task` by default, with original brief, prior findings and objections.",
   );
   assert.include(orchestration, "`t3_thread_send` to the delegate's thread");
   assert.notInclude(orchestration, "inheritedOptions");

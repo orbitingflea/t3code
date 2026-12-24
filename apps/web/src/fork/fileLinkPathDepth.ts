@@ -1,4 +1,4 @@
-import type { FileLinkPathDepth } from "@t3tools/contracts";
+import type { FileLinkPathDepth } from "@t3tools/contracts/fork/fileLinkPathDepth";
 import { isWindowsAbsolutePath, stripSlashPrefixedWindowsDrive } from "@t3tools/shared/path";
 
 import type { MarkdownFileLinkMeta } from "../markdown-links";

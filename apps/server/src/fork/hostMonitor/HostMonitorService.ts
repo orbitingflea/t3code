@@ -2,7 +2,7 @@ import type {
   GetHostMonitorSnapshotInput,
   GetHostMonitorSnapshotResult,
   HostMonitorSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/hostMonitor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

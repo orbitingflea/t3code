@@ -322,13 +322,27 @@ export function createEnvironmentReadAloud(options: {
     const { provider } = settings;
     if (provider === "off") throw new Error("Enable read aloud in Settings → Voice.");
     if (provider === "system") throw new Error("System voices are read on this device.");
+    signal.throwIfAborted();
     const prepared = connected(settings.environmentId);
-    let pending = catalogs.get(signal);
+    const cacheKey = JSON.stringify([settings.environmentId, provider]);
+    const currentTime = now();
+    const cached = catalogs.get(cacheKey);
+    let pending = cached && cached.expiresAt > currentTime ? cached.promise : undefined;
     if (!pending) {
-      pending = options.run(getSpeechSynthesisModels(prepared, provider), signal);
-      catalogs.set(signal, pending);
+      pending = options.run(getSpeechSynthesisModels(prepared, provider)).then(
+        (resolved) => {
+          if (resolved.error) catalogs.delete(cacheKey);
+          return resolved;
+        },
+        (error) => {
+          catalogs.delete(cacheKey);
+          throw error;
+        },
+      );
+      void pending.catch(() => {});
+      catalogs.set(cacheKey, { expiresAt: currentTime + CATALOG_CACHE_TTL_MS, promise: pending });
     }
-    const catalog = await pending;
+    const catalog = await awaitWithSignal(pending, signal);
     signal.throwIfAborted();
     if (catalog.error) throw new Error(catalog.error);
     const model = settings.model || catalog.defaultModel;
@@ -351,34 +365,7 @@ export function createEnvironmentReadAloud(options: {
       signal: AbortSignal,
       from?: number,
     ) => {
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-      const { provider } = settings;
-      if (provider === "off") throw new Error("Enable read aloud in Settings → Voice.");
-      if (provider === "system") throw new Error("System voices are read on this device.");
-      signal.throwIfAborted();
-      const prepared = connected(settings.environmentId);
-      const cacheKey = JSON.stringify([settings.environmentId, provider]);
-      const currentTime = now();
-      const cached = catalogs.get(cacheKey);
-      let pending = cached && cached.expiresAt > currentTime ? cached.promise : undefined;
-      if (!pending) {
-        pending = options.run(getSpeechSynthesisModels(prepared, provider)).then(
-          (resolved) => {
-            if (resolved.error) catalogs.delete(cacheKey);
-            return resolved;
-          },
-          (error) => {
-            catalogs.delete(cacheKey);
-            throw error;
-          },
-        );
-        void pending.catch(() => {});
-        catalogs.set(cacheKey, { expiresAt: currentTime + CATALOG_CACHE_TTL_MS, promise: pending });
-      }
-      const catalog = await awaitWithSignal(pending, signal);
-=======
       const { prepared, provider, model, catalog } = await resolveModel(settings, signal);
->>>>>>> 6994b011d2
       signal.throwIfAborted();
       const { url, token } = await options.run(
         startSpeechSynthesis(prepared, provider, {

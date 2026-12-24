@@ -1,4 +1,4 @@
-import type { QuotaForecastBudgetSnapshot } from "@t3tools/contracts";
+import type { QuotaForecastBudgetSnapshot } from "@t3tools/contracts/fork/quotaForecast";
 
 import { Skeleton } from "../../components/ui/skeleton";
 import { cn } from "../../lib/utils";

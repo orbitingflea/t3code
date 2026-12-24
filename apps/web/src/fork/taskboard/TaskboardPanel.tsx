@@ -1,11 +1,11 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  AuthFilesystemReadScope,
-  type AnytaskSnapshot,
-  type AnytaskState,
-  type AnytaskSummary,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import type {
+  AnytaskSnapshot,
+  AnytaskState,
+  AnytaskSummary,
+} from "@t3tools/contracts/fork/anytaskDashboard";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { CheckCheckIcon, ListTodoIcon, RefreshCwIcon } from "lucide-react";
 import { use, useEffect, useEffectEvent, useState, type KeyboardEvent } from "react";
 

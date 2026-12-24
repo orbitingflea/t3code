@@ -1,15 +1,17 @@
+import { CloudSpeechApiKey } from "@t3tools/contracts/speech";
 import {
-  CloudSpeechApiKey,
   OPENAI_REALTIME_TTS_DEFAULT_MODEL,
   OPENAI_REALTIME_TTS_DEFAULT_VOICE,
   OPENAI_REALTIME_TTS_MODELS,
   OPENAI_REALTIME_TTS_VOICE_NAMES,
   OPENAI_REALTIME_TTS_VOICES,
-  SpeechSynthesisError,
-  type ServerSettingsError,
+} from "@t3tools/contracts/fork/cloudSpeechSynthesis";
+import {
   type SpeechSynthesisCatalog,
+  SpeechSynthesisError,
   type SpeechSynthesisRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/readAloud";
+import type { ServerSettingsError } from "@t3tools/contracts/settings";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";

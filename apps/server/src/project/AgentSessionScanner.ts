@@ -1152,14 +1152,9 @@ export const make = Effect.gen(function* () {
   const isT3OwnedPath = (candidatePath: string, t3Dirs = configuredT3Dirs) =>
     normalizeForWorktreeMatch(candidatePath, foldWorktreeCase).startsWith(
       normalizeForWorktreeMatch(t3Dirs.baseDir, foldWorktreeCase),
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
     ) ||
     isT3ManagedWorktree(candidatePath, t3Dirs.worktreesDir, foldWorktreeCase) ||
     isCheckoutCachePath(candidatePath, { homeCacheDir, caseFold: foldWorktreeCase });
-  const isExcludedProjectPath = (candidatePath: string, t3Dirs = configuredT3Dirs) =>
-    isScratchPath(candidatePath) || isT3OwnedPath(candidatePath, t3Dirs);
-=======
-    ) || isT3ManagedWorktree(candidatePath, t3Dirs.worktreesDir, foldWorktreeCase);
   // Scratch roots are never discovered, but one the user added as a project imports like any other.
   const isExcludedProjectPath = (
     candidatePath: string,
@@ -1188,7 +1183,6 @@ export const make = Effect.gen(function* () {
     }
     return { projects, roots };
   });
->>>>>>> 6994b011d2
 
   const listDirectory = (directory: string, contents: "folders" | "files" | "pi" = "files") =>
     fileSystem.readDirectoryEntries(directory).pipe(

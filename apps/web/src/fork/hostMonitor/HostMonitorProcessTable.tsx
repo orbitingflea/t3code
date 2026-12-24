@@ -1,9 +1,5 @@
-import type {
-  ContextMenuItem,
-  ContextMenuSource,
-  HostMonitorCgroup,
-  HostMonitorMode,
-} from "@t3tools/contracts";
+import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts/ipc";
+import type { HostMonitorCgroup, HostMonitorMode } from "@t3tools/contracts/fork/hostMonitor";
 import {
   ArrowDownIcon,
   ArrowLeftIcon,

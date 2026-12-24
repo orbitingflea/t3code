@@ -1,22 +1,22 @@
 import { AssetCreateUrlInput } from "@t3tools/contracts/assets";
 import {
-  authScopeRequiredResponse,
   AuthAccessReadScope,
-  AuthSettingsWriteScope,
-  AuthProvidersManageScope,
+  AuthDiagnosticsReadScope,
   AuthEnvironmentMaintainScope,
+  type AuthEnvironmentScope,
   AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
-  AuthDiagnosticsReadScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
+  AuthProvidersManageScope,
   AuthRelayReadScope,
   AuthRelayWriteScope,
+  authScopeRequiredResponse,
+  AuthSettingsWriteScope,
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
   EnvironmentAuthorizationError,
-  type AuthEnvironmentScope,
 } from "@t3tools/contracts/auth";
 import {
   CLIENT_GUARDED_RPC_SCOPES,
@@ -27,37 +27,27 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2Command,
   type OrchestrationV2ThreadLaunchInput,
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-  AuthTerminalReadScope,
-  ANYTASK_WS_METHODS,
-  HOST_MONITOR_WS_METHODS,
-  QUOTA_FORECAST_WS_METHODS,
-  TREE_CHAT_WS_METHODS,
-  VOICE_TRANSCRIPTION_WS_METHODS,
-  type AuthEnvironmentScope,
-  EnvironmentAuthorizationError,
-  RpcScopeAuthorization,
-  WS_METHODS,
-  WsRpcGroup,
-} from "@t3tools/contracts";
-=======
 } from "@t3tools/contracts/orchestrationV2";
 import { ProjectMutation } from "@t3tools/contracts/project";
 import { ProviderInstanceMutation } from "@t3tools/contracts/providerInstance";
 import { RpcScopeAuthorization, WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import { SecretRequestAnswerInput, SecretStorePastedInput } from "@t3tools/contracts/secretRequest";
 import {
-  ServerSettingsPatch,
-  requiredScopesForServerSettingsPatch,
   requiredScopesForProjectMutation,
+  requiredScopesForServerSettingsPatch,
+  ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
 import { containsSecretReference } from "@t3tools/contracts/settingsSecretValue";
->>>>>>> 6994b011d2
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Layer from "effect/Layer";
 import type * as RpcGroup from "effect/rpc/RpcGroup";
 import { isProviderSignOutPrompt } from "../orchestration-v2/CommandPolicy.ts";
+import { ANYTASK_WS_METHODS } from "@t3tools/contracts/fork/anytaskDashboard";
+import { HOST_MONITOR_WS_METHODS } from "@t3tools/contracts/fork/hostMonitor";
+import { QUOTA_FORECAST_WS_METHODS } from "@t3tools/contracts/fork/quotaForecast";
+import { TREE_CHAT_WS_METHODS } from "@t3tools/contracts/fork/treeChat";
+import { VOICE_TRANSCRIPTION_WS_METHODS } from "@t3tools/contracts/fork/voiceTranscription";
 
 type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
 

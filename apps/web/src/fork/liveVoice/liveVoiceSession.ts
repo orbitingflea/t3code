@@ -5,16 +5,13 @@ import {
   type LiveVoiceSegmenterAction,
   type LiveVoiceSegmenterConfig,
 } from "@t3tools/client-runtime/fork/live-voice-state-machine";
+import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   LiveVoiceChunkRole,
   LiveVoiceReplyMode,
-  MessageId,
-  ModelSelection,
-  ProviderInteractionMode,
-  RuntimeMode,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/voiceTurnEndpoint";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { encodeSpeechWav } from "@t3tools/shared/speech";
 
 import type { ComposerThreadTarget } from "../../composerDraftStore";

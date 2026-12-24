@@ -7,24 +7,27 @@ import {
   CommandId,
   EnvironmentId,
   EventId,
-  isHiddenSilentUserMessage,
-  isSilentTriggerMessageId,
   MessageId,
   NodeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
   RuntimeRequestId,
-  SILENT_TRIGGER_MESSAGE_ID_PREFIX,
-  silentTriggerMessageId,
   ThreadId,
   TurnItemId,
-  withMessageSenderNote,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  isHiddenSilentUserMessage,
+  isSilentTriggerMessageId,
+  SILENT_TRIGGER_MESSAGE_ID_PREFIX,
+  silentTriggerMessageId,
+} from "@t3tools/contracts/fork/threadSendOptions";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
   type OrchestrationV2Command,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+  withMessageSenderNote,
+} from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -34,11 +37,11 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as TestConsole from "effect/testing/TestConsole";
-import { Command } from "effect/cli";
+import * as Command from "effect/cli/Command";
 import { vi } from "vite-plus/test";
 
 import * as CheckpointStore from "../../checkpointing/CheckpointStore.ts";
@@ -695,6 +698,7 @@ const makeIntegrationLayer = () => {
       }),
     ),
     Layer.provideMerge(Layer.succeed(HostProcess.Environment, {})),
+    Layer.provide(layerServerConfig),
     Layer.provide(layerPlatformTest),
     Layer.provideMerge(base),
   );

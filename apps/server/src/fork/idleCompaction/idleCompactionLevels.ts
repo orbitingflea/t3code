@@ -1,22 +1,22 @@
 import {
   AntigravitySettings,
-  AUTO_WINDOW_COMPACTION_ID_PREFIX,
   ClaudeSettings,
+  resolveIdleCompaction,
+  type ServerSettings,
+} from "@t3tools/contracts/settings";
+import {
+  AUTO_WINDOW_COMPACTION_ID_PREFIX,
   COMPACT_WHEN_IDLE_DEFAULTS,
   COMPACT_WHEN_IDLE_MAX,
-  compactIdleChoice,
   type IdleCompactionLevel,
-  MessageId,
-  type OrchestrationV2Run,
   parseAntigravityAutoCompactWindow,
   parseCompactWhenIdleCount,
-  type ProviderInstanceId,
-  resolveIdleCompaction,
-  type RunId,
-  type ServerSettings,
-  type ThreadId,
   WHILE_IDLE_COMPACTION_ID_PREFIX,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/idleCompactionLevels";
+import { compactIdleChoice } from "@t3tools/contracts/fork/compactIdleChoice";
+import { MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

@@ -3,7 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 
-import type { HostMonitorMount } from "@t3tools/contracts";
+import type { HostMonitorMount } from "@t3tools/contracts/fork/hostMonitor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";

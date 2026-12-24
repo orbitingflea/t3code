@@ -4,7 +4,7 @@ import type {
   HostMonitorMode,
   HostMonitorProcess,
   HostMonitorSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/hostMonitor";
 
 export type ProcessSortBy = "cpu" | "memory" | "uptime" | "pid" | "name";
 export type SortDirection = "asc" | "desc";

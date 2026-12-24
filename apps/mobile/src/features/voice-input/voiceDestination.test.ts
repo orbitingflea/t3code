@@ -1,18 +1,8 @@
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-import {
-  EnvironmentId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-  ThreadId,
-} from "@t3tools/contracts";
-import { decodeServerModelDictationRequest } from "@t3tools/shared/fork/voiceTranscription";
-import { Atom } from "effect/reactivity";
-=======
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
->>>>>>> 6994b011d2
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { decodeServerModelDictationRequest } from "@t3tools/shared/fork/voiceTranscription";
 import { expect, it, vi } from "vite-plus/test";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { chooseVoiceDestination, voiceGrantAtom, voiceRouteAtom } from "./voiceDestination";

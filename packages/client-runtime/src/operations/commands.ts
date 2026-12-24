@@ -25,15 +25,6 @@ import {
   type OrchestrationV2CreationSource,
   type OrchestrationV2GetThreadProjectionInput,
   type ThreadGroup,
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-  type ThreadId,
-  type ThreadTag,
-  type ThreadToolOverrides,
-  type ThreadEnvMode,
-  type UploadChatAttachment,
-  type GuestMessageId,
-} from "@t3tools/contracts";
-=======
 } from "@t3tools/contracts/orchestrationV2";
 import type {
   ProjectIconOverride,
@@ -48,7 +39,7 @@ import type {
 } from "@t3tools/contracts/providerPolicy";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
->>>>>>> 6994b011d2
+import type { ThreadTag } from "@t3tools/contracts/threadTags";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import * as SecureRandom from "effect/crypto/SecureRandom";

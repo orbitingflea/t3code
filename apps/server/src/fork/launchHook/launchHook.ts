@@ -5,16 +5,15 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import type { CodexSettings } from "@t3tools/contracts/settings";
+import type { CustomModelSetting } from "@t3tools/contracts/model";
 import type {
-  CodexSettings,
-  CustomModelSetting,
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderFailure,
-  ProviderDriverKind,
-  ProviderSessionId,
-  ServerProvider,
-  ServerProviderSlashCommand,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ProviderSessionId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProvider, ServerProviderSlashCommand } from "@t3tools/contracts/server";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import {

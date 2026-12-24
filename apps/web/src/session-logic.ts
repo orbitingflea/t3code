@@ -1,26 +1,6 @@
 import type { ThreadStructure, ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
 import { mSource, msg, plural, part } from "gt-react";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-import {
-  type AssetResource,
-  isHiddenSilentSteerTurnItem,
-  isHiddenSilentUserMessage,
-  type OrchestrationV2Checkpoint,
-  type OrchestrationV2ExecutionNode,
-  type OrchestrationV2PlanArtifact,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2RunAttempt,
-  type OrchestrationV2TurnItem,
-  type RunId,
-  type ToolActivitySurface,
-  type ToolActivityIcon,
-  type ToolActivitySource,
-  type ThreadId,
-  type TurnItemId,
-  type OrchestrationV2RunStatus,
-} from "@t3tools/contracts";
-=======
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -29,15 +9,18 @@ import type {
   OrchestrationV2PlanArtifact,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2RunAttempt,
-  OrchestrationV2TurnItem,
   OrchestrationV2RunStatus,
+  OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import type {
-  ToolActivitySurface,
   ToolActivityIcon,
   ToolActivitySource,
+  ToolActivitySurface,
 } from "@t3tools/contracts/providerRuntime";
->>>>>>> 6994b011d2
+import {
+  isHiddenSilentSteerTurnItem,
+  isHiddenSilentUserMessage,
+} from "@t3tools/contracts/fork/threadSendOptions";
 import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
 import { classifyToolActivity, collectToolFilePaths } from "@t3tools/shared/toolActivity";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivityCopy";

@@ -1,6 +1,6 @@
 import "~/index.css";
 
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { createRef } from "react";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 

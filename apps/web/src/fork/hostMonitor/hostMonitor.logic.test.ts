@@ -1,4 +1,4 @@
-import type { HostMonitorCgroup, HostMonitorProcess } from "@t3tools/contracts";
+import type { HostMonitorCgroup, HostMonitorProcess } from "@t3tools/contracts/fork/hostMonitor";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

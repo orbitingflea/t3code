@@ -1,28 +1,28 @@
 import * as DateTime from "effect/DateTime";
-import { type M, mSource, msg, plural, part } from "gt-react";
+import { type M, msg, mSource, part, plural } from "gt-react";
 import {
   selectRetainedTurnFoldAssistantIds,
-  turnItemFoldReplyEntry,
   type TurnFoldReplyEntry,
+  turnItemFoldReplyEntry,
 } from "@t3tools/client-runtime/turn-fold-replies";
 import {
   worktreeSetupAgentStarted,
   worktreeSetupSettledTurn,
 } from "@t3tools/client-runtime/worktree-setup";
-import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
-  isLiveSubagentTurnItem,
+  IDLE_COMPACTING_LABELS,
+  IDLE_COMPACTION_TITLES,
+  resolveUserMessagePresentation,
+} from "@t3tools/client-runtime/user-message";
+import {
   countLiveSubagentTurnItems,
   createSubagentWakeMatcher,
+  isLiveSubagentTurnItem,
   waitingOnSubagentsLabel,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import * as Equal from "effect/Equal";
 import { shallow } from "zustand/vanilla/shallow";
 import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
-import {
-  IDLE_COMPACTING_LABELS,
-  IDLE_COMPACTION_TITLES,
-} from "@t3tools/client-runtime/user-message";
 import type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
 import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";
 import {
@@ -31,23 +31,23 @@ import {
 } from "@t3tools/client-runtime/work-log/command-label";
 import {
   commandlessCommandLabel,
-  workEntryCommandDescription,
+  contextCompactionTokenCounts,
   genericCommandStatusLabel,
   isCommandCompletion,
+  latestRunningWork,
   liveActivityToolStatus,
+  liveThoughtLine,
   normalizeCompactToolLabel,
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
   toolGroupAction,
-  workEntryFileAction,
-  workEntryFileLabel,
   toolGroupSummaryKind,
-  contextCompactionTokenCounts,
-  latestRunningWork,
-  workEntriesViewedImages,
   type ToolGroupSummaryKind,
   type ViewedImage,
-  liveThoughtLine,
+  workEntriesViewedImages,
+  workEntryCommandDescription,
+  workEntryFileAction,
+  workEntryFileLabel,
   workEntryHiddenByToolCallVisibility,
   workEntryIsFoldableTrailingActivity,
 } from "@t3tools/client-runtime/work-log/presentation";
@@ -55,45 +55,40 @@ import {
   deriveRevertTurnCountByUserMessageId,
   isStreamingMessageTextUpdate,
   isStreamingTurnItemTextUpdate,
+  type TimelineEntry,
   timelineEntryIsPersistentResourceCard,
   workEntryDisplayIndicatesToolFailure,
-  workEntryIndicatesToolSuccess,
   workEntryIndicatesToolNeutralStatus,
-  workLogEntryIsToolLike,
-  type TimelineEntry,
+  workEntryIndicatesToolSuccess,
   type WorkLogEntry,
+  workLogEntryIsToolLike,
 } from "../../session-logic";
-import { type ChatMessage, type ProposedPlan, type TurnDiffSummary } from "../../types";
+import type { ChatMessage, ProposedPlan, TurnDiffSummary } from "../../types";
 import {
   type MessageId,
   type RunAttemptId,
+  RunId,
   type RuntimeRequestId,
   type ThreadId,
   type TurnItemId,
-  RunId,
 } from "@t3tools/contracts/baseSchemas";
+import type { IdleCompactionLevel } from "@t3tools/contracts/fork/idleCompactionLevels";
+import { isHiddenSilentUserMessage } from "@t3tools/contracts/fork/threadSendOptions";
 import {
   idleCompactionOf,
   isCompactionCommandMessage,
-  isHiddenSilentUserMessage,
   isOrchestrationV2WorkActive,
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-  type MessageId,
-  type IdleCompactionLevel,
-=======
-  type OrchestrationV2IdleCompaction,
->>>>>>> 6994b011d2
-  type OrchestrationV2ThreadReference,
   type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2ThreadReference,
 } from "@t3tools/contracts/orchestrationV2";
+import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/shell";
 import type { ThreadHistoryGapSeam } from "@t3tools/client-runtime/state/threads";
-import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import { resolveT3McpToolDefinition } from "@t3tools/shared/t3McpToolPresentation";
 import { compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
-import { htmlRenderReferencesEqual, type HtmlRenderReference } from "@t3tools/shared/htmlRender";
-import { mcpAppReferencesEqual, type McpAppReference } from "@t3tools/shared/mcpApp";
+import { type HtmlRenderReference, htmlRenderReferencesEqual } from "@t3tools/shared/htmlRender";
+import { type McpAppReference, mcpAppReferencesEqual } from "@t3tools/shared/mcpApp";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import type { MessageResolver } from "../../i18n/messages";

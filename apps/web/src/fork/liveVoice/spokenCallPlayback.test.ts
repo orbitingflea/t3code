@@ -1,9 +1,6 @@
 import type { SpeechPlayback } from "@t3tools/client-runtime/read-aloud";
-import {
-  DEFAULT_READ_ALOUD_SETTINGS,
-  EnvironmentId,
-  type ReadAloudSettings,
-} from "@t3tools/contracts";
+import { DEFAULT_READ_ALOUD_SETTINGS, type ReadAloudSettings } from "@t3tools/contracts/readAloud";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {

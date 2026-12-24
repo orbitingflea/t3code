@@ -1,12 +1,10 @@
-import {
-  getTreeNodeUpdatedSeq,
-  isTreeNodeVisible,
-  type EnvironmentId,
-  type ThreadId,
-  type TreeChatNode,
-  type TreeChatReactionEmoji,
-  type TreeNodeId,
-} from "@t3tools/contracts";
+import { getTreeNodeUpdatedSeq, isTreeNodeVisible } from "@t3tools/contracts/fork/treeChatTopology";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  TreeChatNode,
+  TreeChatReactionEmoji,
+  TreeNodeId,
+} from "@t3tools/contracts/fork/treeChat";
 import * as Schema from "effect/Schema";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";

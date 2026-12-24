@@ -83,14 +83,12 @@ export interface ChatMessage {
   readonly role: "user" | "assistant" | "system";
   readonly text: string;
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-  readonly voiceTranscripts?: import("@t3tools/contracts").VoiceMessageTranscripts | undefined;
-  readonly mediaSizes?: import("@t3tools/contracts").OrchestrationV2MessageMediaSizes | undefined;
-=======
+  readonly voiceTranscripts?:
+    | import("@t3tools/contracts/fork/voiceTranscription").VoiceMessageTranscripts
+    | undefined;
   readonly mediaSizes?:
     | import("@t3tools/contracts/orchestrationV2").OrchestrationV2MessageMediaSizes
     | undefined;
->>>>>>> 6994b011d2
   readonly runId: RunId | null;
   readonly streaming: boolean;
   readonly createdBy?: OrchestrationV2Actor;

@@ -12,6 +12,10 @@ import {
   textGeneratorForSelection,
   type UnifiedSettings,
 } from "@t3tools/contracts/settings";
+import {
+  isProviderEnabledForVoiceTranscription,
+  isVoiceTranscriptionModelAvailable,
+} from "@t3tools/shared/fork/voiceTranscription";
 import * as Equal from "effect/Equal";
 import { useGT } from "gt-react";
 
@@ -47,6 +51,16 @@ function lacksModel(
   },
   clientSettings: ClientSettings,
 ): boolean {
+  if (key === "voiceTranscriptionModelSelection") {
+    if (!providers) return false;
+    const provider = providers.find((candidate) => candidate.instanceId === instanceId);
+    return (
+      !provider ||
+      !isProviderEnabledForVoiceTranscription(provider, { settings, projectId }) ||
+      (source.driver !== undefined && provider.driver !== source.driver) ||
+      !isVoiceTranscriptionModelAvailable(provider, model)
+    );
+  }
   const textGeneration = key !== "defaultModelSelection" && key !== "fallbackModelSelection";
   if (textGeneration) {
     const shownGenerator = textGeneratorForSelection(source.settings, instanceId);

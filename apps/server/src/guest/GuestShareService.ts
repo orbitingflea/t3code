@@ -675,24 +675,15 @@ const make = Effect.gen(function* () {
     const untilExpiry = Effect.sleep(
       Math.max(0, Date.parse(share.expiresAt) - DateTime.toEpochMillis(yield* DateTime.now)),
     );
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
     const bounded = SilentGuestShare.filterGuestOpeningSnapshot(
       buildBoundedThreadProjection({
         snapshotSequence: snapshot.snapshotSequence,
         projection: projectThreadProjectionForWire({
           ...snapshot.projection,
-          turnItems: snapshot.projection.turnItems.map(withoutFileText),
-          visibleTurnItems: snapshot.projection.visibleTurnItems.map(rowWithoutFileText),
+          turnItems: snapshot.projection.turnItems.map(guestTurnItem),
+          visibleTurnItems: snapshot.projection.visibleTurnItems.map(guestTurnItemRow),
         }),
         pruneOffWindowMessages,
-=======
-    const bounded = buildBoundedThreadProjection({
-      snapshotSequence: snapshot.snapshotSequence,
-      projection: projectThreadProjectionForWire({
-        ...snapshot.projection,
-        turnItems: snapshot.projection.turnItems.map(guestTurnItem),
-        visibleTurnItems: snapshot.projection.visibleTurnItems.map(guestTurnItemRow),
->>>>>>> 6994b011d2
       }),
     );
     const openingSnapshot: OrchestrationV2ThreadStreamItem = {
@@ -822,19 +813,13 @@ const make = Effect.gen(function* () {
   const item = Effect.fn("GuestShareService.item")(function* (session: string, itemId: string) {
     const { item } = yield* threadItem(session, itemId);
     if (isToolOutputExpired(item)) return yield* unavailable;
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
     const projected = SilentGuestShare.projectGuestItem(item, {
-      withoutFileText,
+      withoutFileText: guestTurnItem,
       projectTurnItemForDetail,
     });
     if (projected === null) return yield* unavailable;
     observe?.("guestDetail", [projected]);
     return { item: projected };
-=======
-    const detail = projectTurnItemForDetail(guestTurnItem(item));
-    observe?.("guestDetail", [detail]);
-    return { item: detail };
->>>>>>> 6994b011d2
   });
 
   const history = Effect.fn("GuestShareService.history")(function* (
@@ -851,13 +836,8 @@ const make = Effect.gen(function* () {
       share.id,
       items.map((row) => row.item),
     );
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
     observe?.("guestHistory", items);
-    const stripped = { ...page, items: items.map(rowWithoutFileText) };
-=======
-    observe?.("guestHistory", page.items);
-    const stripped = { ...page, items: page.items.map(guestTurnItemRow) };
->>>>>>> 6994b011d2
+    const stripped = { ...page, items: items.map(guestTurnItemRow) };
     return options?.compactItemBodies === true ? compactHistoryPageForWire(stripped) : stripped;
   });
 

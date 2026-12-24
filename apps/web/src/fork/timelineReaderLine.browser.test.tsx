@@ -1,5 +1,5 @@
 import type { LegendListRef } from "@legendapp/list/react";
-import { EnvironmentId, MessageId } from "@t3tools/contracts";
+import { EnvironmentId, MessageId } from "@t3tools/contracts/baseSchemas";
 import { createRef, useSyncExternalStore, type ComponentProps, type ReactElement } from "react";
 import { flushSync } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";

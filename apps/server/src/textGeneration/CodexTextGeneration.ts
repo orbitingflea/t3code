@@ -8,20 +8,10 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-import {
-  type CodexSettings,
-  DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
-  type ServerProvider,
-  TextGenerationError,
-} from "@t3tools/contracts";
-=======
 import { TextGenerationError } from "@t3tools/contracts/git";
 import { DEFAULT_TEXT_GENERATION_REASONING_EFFORT } from "@t3tools/contracts/model";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { CodexSettings } from "@t3tools/contracts/settings";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
->>>>>>> 6994b011d2
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 
 import { resolveAttachmentPath } from "../attachmentStore.ts";

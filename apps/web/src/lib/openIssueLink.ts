@@ -1,15 +1,7 @@
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-import type {
-  EnvironmentId,
-  IssueTrackerConnectionList,
-  ScopedThreadRef,
-  ServerConfig,
-} from "@t3tools/contracts";
-=======
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { IssueTrackerConnectionList } from "@t3tools/contracts/issue";
->>>>>>> 6994b011d2
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { resolveIssueLinkTarget } from "@t3tools/client-runtime/issue-links";
 import { useNavigate } from "@tanstack/react-router";
 import type { MouseEvent } from "react";

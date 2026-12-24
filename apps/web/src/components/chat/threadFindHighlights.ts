@@ -123,12 +123,7 @@ export function collectFindRuns(
       if (standaloneDisplay) flush();
       return;
     }
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-    const element = node.nodeType === 1 ? (node as Element) : null;
     if (element?.matches("svg, [data-file-link-prefix]")) return;
-=======
-    if (element?.matches("svg")) return;
->>>>>>> 6994b011d2
     if (element?.matches(`${THREAD_FIND_IGNORE_SELECTOR}, [role="toolbar"], .sr-only`)) {
       flush();
       return;

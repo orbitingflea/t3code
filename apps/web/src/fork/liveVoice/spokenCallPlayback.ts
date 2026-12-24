@@ -1,5 +1,5 @@
 import type { SpeechPlayback } from "@t3tools/client-runtime/read-aloud";
-import { SPEECH_SYNTHESIS_MAX_TEXT, type ReadAloudSettings } from "@t3tools/contracts";
+import { type ReadAloudSettings, SPEECH_SYNTHESIS_MAX_TEXT } from "@t3tools/contracts/readAloud";
 import { splitReadAloudText } from "@t3tools/shared/read-aloud";
 
 import { prepareSpokenCallPcmPlayback, type SpokenCallPcmOutput } from "./spokenCallPcmPlayback";

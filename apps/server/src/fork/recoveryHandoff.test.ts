@@ -1,5 +1,6 @@
 import { assert, expect, it } from "@effect/vitest";
-import { ProviderInstanceId, ProviderSessionId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSessionId } from "@t3tools/contracts/baseSchemas";
 import * as Adapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as CodexErrors from "effect-codex-app-server/errors";
 import * as Effect from "effect/Effect";

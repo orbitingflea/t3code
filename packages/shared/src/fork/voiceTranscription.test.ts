@@ -1,20 +1,18 @@
+import type { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import type {
+  ComposerContextId,
+  OrchestrationMessageContext,
+} from "@t3tools/contracts/composerContext";
+import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts/speech";
+import { EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  type ChatFileAttachment,
-  type ComposerContextId,
-  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-  EnvironmentId,
-  MessageId,
-  type OrchestrationMessageContext,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   SERVER_MODEL_DICTATION_MAX_QUOTED_TEXT_CHARS,
-  type ServerProvider,
-  ThreadId,
-  TreeNodeId,
   VOICE_TRANSCRIPTION_FAILED_MARKER,
   VOICE_TRANSCRIPTION_PENDING_MARKER,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/voiceTranscription";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { TreeNodeId } from "@t3tools/contracts/fork/treeChat";
 import { describe, expect, it } from "vite-plus/test";
 
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "../composerContextReferences.ts";

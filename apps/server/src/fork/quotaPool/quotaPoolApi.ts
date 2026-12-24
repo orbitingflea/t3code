@@ -1,18 +1,20 @@
+import type {
+  GetQuotaForecastHistoryInput,
+  QuotaForecastHistoryAccount,
+  QuotaForecastHistoryPoint,
+  QuotaForecastProvider,
+  QuotaForecastWindows,
+} from "@t3tools/contracts/fork/quotaForecast";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
-  type GetQuotaForecastHistoryInput,
-  ProviderDriverKind,
   type ProviderConsumeResetCreditOutcome,
   type ProviderConsumeResetCreditResult,
-  type QuotaForecastHistoryAccount,
-  type QuotaForecastHistoryPoint,
-  type QuotaForecastProvider,
-  type QuotaForecastWindows,
   type ServerProviderResetCredits,
   type ServerProviderUsageWindow,
   type UsageLimitSourceAccount,
-  type UsageLimitSourceConfig,
   UsageLimitSourceError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerUsageLimits";
+import type { UsageLimitSourceConfig } from "@t3tools/contracts/settings";
 import {
   clampPercent,
   makeUnavailableUsageLimits,
@@ -25,13 +27,11 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import {
-  FetchHttpClient,
-  HttpClient,
-  HttpClientError,
-  HttpClientRequest,
-  HttpClientResponse,
-} from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { codexPlanLabel } from "../../provider/CodexProvider.ts";
 

@@ -1,9 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-import type { EnvironmentId, ProjectId, ServerModelDictationContext } from "@t3tools/contracts";
-=======
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
->>>>>>> 6994b011d2
+import type { ServerModelDictationContext } from "@t3tools/contracts/fork/voiceTranscription";
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 
 import {

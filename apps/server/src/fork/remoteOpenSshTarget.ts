@@ -1,8 +1,8 @@
 import {
   parseRemoteOpenSshPort,
   parseRemoteOpenSshTarget,
-  type RemoteOpenTarget,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/remoteOpenSshTarget";
+import type { RemoteOpenTarget } from "@t3tools/contracts/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 

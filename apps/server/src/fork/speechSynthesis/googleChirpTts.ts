@@ -1,11 +1,13 @@
+import { CloudSpeechApiKey } from "@t3tools/contracts/speech";
 import {
-  CloudSpeechApiKey,
   GOOGLE_CHIRP_TTS_DEFAULT_VOICE,
   GOOGLE_CHIRP_TTS_MODEL_ID,
-  SpeechSynthesisError,
+} from "@t3tools/contracts/fork/cloudSpeechSynthesis";
+import {
   type SpeechSynthesisCatalog,
+  SpeechSynthesisError,
   type SpeechSynthesisRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/readAloud";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Cause from "effect/Cause";
@@ -16,8 +18,9 @@ import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpClientRequest } from "effect/http";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type { SpeechSynthesisPart } from "../../speech/CloudSpeech.ts";
 import { MAX_SYNTHESIS_BYTES, streamingMp3Encoder } from "../../speech/synthesisAudio.ts";
 import type { SynthesisBackend, SynthesisBackendHelpers } from "./forkCloudSpeechBackends.ts";

@@ -107,12 +107,8 @@ export interface SettingsSearchAvailability {
   readonly hasTextGeneratorsEnvironment?: boolean;
   readonly hasPrimaryEnvironment?: boolean;
   readonly hasSecretProvidersEnvironment?: boolean;
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
   /** True on a whiteboard board host, where board-host-only settings are available. */
   readonly isBoardHost?: boolean;
-  readonly hasMcpGatewayEnvironment?: boolean;
-=======
->>>>>>> 6994b011d2
 }
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
@@ -1977,13 +1973,8 @@ export function filterAvailableSettingsSearchItems(
       (!item.deleteOldToolCallsOnly || availability.hasDeleteOldToolCallsEnvironment === true) &&
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true) &&
-      (!item.boardHostOnly || availability.isBoardHost === true) &&
-      (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true),
-=======
-      (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true),
->>>>>>> 6994b011d2
+      (!item.boardHostOnly || availability.isBoardHost === true),
   );
 }
 

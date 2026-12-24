@@ -1,10 +1,9 @@
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-import { OrchestratorMcpFailure, type OrchestratorMcpThreadReadInput } from "@t3tools/contracts";
-=======
-import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
->>>>>>> 6994b011d2
+import {
+  OrchestratorMcpFailure,
+  type OrchestratorMcpThreadReadInput,
+} from "@t3tools/contracts/orchestratorMcp";
 import { OrchestratorToolkit } from "./tools.ts";
-import { Toolkit } from "effect/ai";
+import * as Toolkit from "effect/ai/Toolkit";
 import * as Effect from "effect/Effect";
 
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";

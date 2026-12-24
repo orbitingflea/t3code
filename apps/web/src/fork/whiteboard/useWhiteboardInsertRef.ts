@@ -1,5 +1,5 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useEffect, type RefObject } from "react";
 
 import type { ComposerPromptEditorHandle } from "../../components/ComposerPromptEditorTiptap";

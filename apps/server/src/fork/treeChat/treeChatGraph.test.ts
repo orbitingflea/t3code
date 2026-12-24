@@ -1,4 +1,5 @@
-import { ThreadId, TreeNodeId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { TreeNodeId } from "@t3tools/contracts/fork/treeChat";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

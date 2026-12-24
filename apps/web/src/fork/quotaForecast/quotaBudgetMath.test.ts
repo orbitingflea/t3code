@@ -1,4 +1,4 @@
-import type { QuotaForecastBudgetSnapshot } from "@t3tools/contracts";
+import type { QuotaForecastBudgetSnapshot } from "@t3tools/contracts/fork/quotaForecast";
 import { describe, expect, it } from "vite-plus/test";
 
 import { buildBudgetForecastSeries, formatBudgetAmount } from "./quotaBudgetMath";

@@ -1,13 +1,14 @@
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import {
-  type ChatAttachment,
-  type EnvironmentId,
-  type OrchestrationMessageContext,
   type RetryChatVoiceTranscriptionInput,
   VOICE_TRANSCRIPTION_WS_METHODS,
   type VoiceMessageTranscripts,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/voiceTranscription";
 import { completedVoiceMessageText } from "@t3tools/shared/fork/voiceTranscription";
-import type { Atom, AtomRegistry } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type * as EnvironmentRegistry from "../connection/registry.ts";
 import { createEnvironmentRpcCommand, runAtomCommand } from "../state/runtime.ts";

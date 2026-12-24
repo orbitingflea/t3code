@@ -1,4 +1,5 @@
-import type { OrchestrationV2PendingBackgroundTask, ThreadId } from "@t3tools/contracts";
+import type { OrchestrationV2PendingBackgroundTask } from "@t3tools/contracts/orchestrationV2";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 
 import type { BackgroundJobRecord } from "./BackgroundJobStore.ts";

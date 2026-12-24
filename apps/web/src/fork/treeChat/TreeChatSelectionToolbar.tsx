@@ -1,4 +1,4 @@
-import { TREE_CHAT_MAX_QUOTE_LENGTH, TreeNodeId } from "@t3tools/contracts";
+import { TREE_CHAT_MAX_QUOTE_LENGTH, TreeNodeId } from "@t3tools/contracts/fork/treeChat";
 import { CornerDownRight } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";

@@ -1,25 +1,30 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
   AUTO_WINDOW_COMPACTION_ID_PREFIX,
+  WHILE_IDLE_COMPACTION_ID_PREFIX,
+} from "@t3tools/contracts/fork/idleCompactionLevels";
+import {
   type CompactIdleChoice,
   compactIdleChoicePatch,
+} from "@t3tools/contracts/fork/compactIdleChoice";
+import {
   ContextTransferId,
-  DEFAULT_SERVER_SETTINGS,
   EventId,
-  idleCompactionOf,
   MessageId,
   NodeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
   RunId,
   RuntimeRequestId,
-  ServerSettings as ServerSettingsSchema,
   ThreadId,
-  WHILE_IDLE_COMPACTION_ID_PREFIX,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ServerSettings as ServerSettingsSchema,
+} from "@t3tools/contracts/settings";
+import { idleCompactionOf } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -36,6 +41,7 @@ import * as BackgroundCompactionService from "../../orchestration-v2/BackgroundC
 import * as IdleCompactionService from "../../orchestration-v2/IdleCompactionService.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import * as ProviderSessionManager from "../../orchestration-v2/ProviderSessionManager.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../../serverSettings.ts";
@@ -180,7 +186,7 @@ const RESULT_ON_ITS_WAY = {
 function setDelegatedTaskRunning(data: Projection, running: boolean) {
   data.providerThreads = data.providerThreads.map((thread) => ({
     ...thread,
-    pendingBackgroundTasks: running ? [{ taskId: "delegated-task", kind: "subagent" }] : [],
+    pendingBackgroundTasks: running ? [{ taskId: "delegated-task", kind: "background_task" }] : [],
   }));
 }
 
@@ -333,6 +339,9 @@ const idleCompactions = (options: {
         }),
         noScheduledTasks,
         BackgroundCompactionService.layer,
+        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+          get: () => Effect.succeedNone,
+        }),
       );
       yield* Effect.gen(function* () {
         const service = yield* IdleCompactionService.make;
@@ -1035,6 +1044,9 @@ describe("Antigravity auto-compact window", () => {
           }),
           noScheduledTasks,
           BackgroundCompactionService.layer,
+          Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+            get: () => Effect.succeedNone,
+          }),
         );
         yield* Effect.gen(function* () {
           const service = yield* IdleCompactionService.make;

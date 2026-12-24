@@ -8,7 +8,7 @@ import {
   TREE_CHAT_REACT_TOOL_NAME,
   TREE_CHAT_READ_TOOL_NAME,
   TREE_CHAT_REPLY_TOOL_NAME,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/treeChat";
 import * as Context from "effect/Context";
 import * as Fiber from "effect/Fiber";
 

@@ -1,4 +1,4 @@
-import { constVoid } from "effect/Function";
+import * as Function from "effect/Function";
 import type { Browser, BrowserContext } from "playwright-core";
 
 // Full Chrome draws passkey sheets and print preview as browser UI that the preview stream
@@ -122,5 +122,5 @@ const cancelPrintPreviews = async (client: Browser | BrowserContext) => {
 export const answerPrompts = (client: Browser | BrowserContext) => {
   const root = rootSession(client);
   if (root) refusePasskeys(root);
-  void cancelPrintPreviews(client).catch(constVoid);
+  void cancelPrintPreviews(client).catch(Function.constVoid);
 };

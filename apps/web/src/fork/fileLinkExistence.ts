@@ -2,7 +2,8 @@ import {
   pickWorkspaceLinkMatch,
   workspaceLinkLookupQuery,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
-import type { FilesystemEntryMetadata, ProjectSearchEntriesResult } from "@t3tools/contracts";
+import type { FilesystemEntryMetadata } from "@t3tools/contracts/filesystem";
+import type { ProjectSearchEntriesResult } from "@t3tools/contracts/project";
 import { joinPath, parseFileUrlHref, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
 import {
@@ -11,7 +12,7 @@ import {
   normalizeProjectPathForComparison,
 } from "@t3tools/shared/path";
 import * as Option from "effect/Option";
-import type { AsyncResult } from "effect/reactivity";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
 
 export type FileLinkExistenceState = "uncheckable" | "checking" | "exists" | "missing";
 

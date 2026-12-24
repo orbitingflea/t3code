@@ -1,4 +1,4 @@
-import type { EditorId } from "@t3tools/contracts";
+import type { EditorId } from "@t3tools/contracts/editor";
 import { InfoIcon, XIcon } from "lucide-react";
 import { createPortal } from "react-dom";
 

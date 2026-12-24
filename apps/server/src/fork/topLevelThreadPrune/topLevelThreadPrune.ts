@@ -1,4 +1,4 @@
-import { CommandId, ThreadId } from "@t3tools/contracts";
+import { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
@@ -984,6 +984,7 @@ const buildDeletionPlanForGroup = Effect.fnUntraced(function* (input: {
         "nodes",
         "runtimeRequests",
         "subagents",
+        "providerThreads",
         "providerSessions",
         "providerTurns",
       ],

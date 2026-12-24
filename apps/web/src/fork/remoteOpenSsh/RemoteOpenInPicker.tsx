@@ -1,4 +1,5 @@
-import type { EditorId, EnvironmentId } from "@t3tools/contracts";
+import type { EditorId } from "@t3tools/contracts/editor";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT, useMessages } from "gt-react";
 import { use, useRef, useState } from "react";
 import { ChevronDownIcon, SquareArrowOutUpRightIcon } from "lucide-react";

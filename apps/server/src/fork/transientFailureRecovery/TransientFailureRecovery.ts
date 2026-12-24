@@ -1,15 +1,13 @@
+import { type CommandId, MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  type CommandId,
   idleCompactionOf,
   isDelegatedAppThread,
-  MessageId,
-  resolveProjectProviderInstanceEnabled,
   type OrchestrationV2Command,
   type OrchestrationV2Run,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadProjection,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

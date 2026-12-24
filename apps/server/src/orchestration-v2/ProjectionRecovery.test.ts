@@ -5,14 +5,6 @@ import {
   EventId,
   MessageId,
   NodeId,
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-  type OrchestrationV2AppThread,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Notification,
-  type OrchestrationV2PendingBackgroundTask,
-  type OrchestrationV2Run,
-=======
->>>>>>> 6994b011d2
   ProjectId,
   ProviderSessionId,
   ProviderThreadId,
@@ -25,6 +17,8 @@ import {
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2DomainEvent,
+  OrchestrationV2Notification,
+  OrchestrationV2PendingBackgroundTask,
   OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";

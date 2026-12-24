@@ -627,7 +627,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   const hasExistingTurn =
     loadOldestHistory !== undefined ||
     activeActivityRun !== null ||
-    (serverProjection !== null && serverProjection.runs.length > 0) ||
+    conversationRows.length > 0 ||
     timelineEntries.some((entry) => entry.kind === "message" && entry.message.role === "user");
 
   /** Arms the anchor for a first message, or scrolls to the end for a follow-up. */

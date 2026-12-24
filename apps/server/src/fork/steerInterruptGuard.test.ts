@@ -1,4 +1,4 @@
-import { MessageId, ProviderTurnId, RunId, ThreadId } from "@t3tools/contracts";
+import { MessageId, ProviderTurnId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

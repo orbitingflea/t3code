@@ -20,11 +20,8 @@ import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
 import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-import { isSilentVoiceSamples } from "@t3tools/shared/fork/voiceTranscription";
-=======
 import { filePreviewKind } from "@t3tools/shared/filePreview";
->>>>>>> 6994b011d2
+import { isSilentVoiceSamples } from "@t3tools/shared/fork/voiceTranscription";
 import {
   encodeSpeechWav,
   m4aRecordingName,

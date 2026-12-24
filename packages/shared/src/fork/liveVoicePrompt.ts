@@ -1,14 +1,16 @@
 import {
   ComposerContextId,
-  LIVE_VOICE_CONTEXT_KIND,
-  LIVE_VOICE_MAX_SELECTED_TEXT_CHARS,
-  LiveVoiceContextPayload,
-  type LiveVoiceChunkRole,
-  type LiveVoiceReplyMode,
-  type MessageId,
   type OrchestrationMessageContext,
   type UnknownContextRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
+import {
+  LIVE_VOICE_CONTEXT_KIND,
+  LIVE_VOICE_MAX_SELECTED_TEXT_CHARS,
+  type LiveVoiceChunkRole,
+  LiveVoiceContextPayload,
+  type LiveVoiceReplyMode,
+} from "@t3tools/contracts/fork/voiceTurnEndpoint";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 
 import { disarmSlashCommands } from "../model.ts";

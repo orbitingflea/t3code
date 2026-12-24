@@ -57,24 +57,6 @@ import {
 } from "../../provider/codexUsageLimits.ts";
 import { mcpServerVariableRecord, type ResolvedMcpServer } from "@t3tools/contracts/agentTools";
 import {
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-  type AgentFeedbackMode,
-  codexMcpToolApprovalKey,
-  CodexSettings,
-  isOrchestrationV2WorkActive,
-  type OrchestrationV2GoalCommand,
-  mcpServerVariableRecord,
-  OrchestrationV2ProviderGoal,
-  parseGoalCommand,
-  ProviderMcpSignInError,
-  ProviderSetupError,
-  type ServerProviderAuth,
-  type OrchestrationV2ProviderCapabilities,
-  type ServerProviderCompatibilityAdvisory,
-  type ServerProviderModel,
-  isDelegatedAppThread,
-=======
->>>>>>> 6994b011d2
   ThreadId,
   type TurnItemId,
   type ProviderThreadId,
@@ -92,6 +74,7 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2PlanArtifact,
+  type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderRetry,
   type OrchestrationV2ProviderSession,
@@ -2660,7 +2643,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
       );
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
   const continuationRequests = adapterOptions.continuationRequests;
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
   const pathService = yield* Path.Path;
   const homeDirectory = yield* HostProcess.HomeDirectory;
   const hostEnvironment = yield* HostProcess.Environment;
@@ -2668,11 +2650,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
     CodexProviderCapabilities,
     hostEnvironment,
   );
-=======
   const skillNamesByCwd = adapterOptions.skillNamesByCwd ?? new Map<string, ReadonlySet<string>>();
   // Lets promotion find a loaded thread's skills without I/O.
   const threadCwds = new Map<ProviderThreadId, string>();
->>>>>>> 6994b011d2
   return ProviderAdapter.ProviderAdapter.of({
     instanceId: adapterOptions.instanceId,
     driver: CODEX_PROVIDER,
@@ -2721,7 +2701,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     }),
                 ),
               );
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
         const clientEnvironment: NodeJS.ProcessEnv = {
           ...(resolvedRuntime?.environment ?? adapterOptions.environment),
           [AGENT_BASE_DIR_ENV]: serverConfig.baseDir,
@@ -2749,17 +2728,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             environment: clientEnvironment,
           })
           .pipe(Effect.provideService(LaunchHookSessionContext, launchHookSession));
-=======
-        const client = yield* clientFactory.open({
-          instanceId: adapterOptions.instanceId,
-          threadId: input.threadId,
-          providerSessionId: input.providerSessionId,
-          runtimePolicy: input.runtimePolicy,
-          settings: resolvedRuntime?.config ?? adapterOptions.settings,
-          environment: resolvedRuntime?.environment ?? adapterOptions.environment,
-        });
         const pluginSkillsReady = yield* makeCodexPluginSkillsReady(client);
->>>>>>> 6994b011d2
         const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
         const codexZone = codexTimeZone(resolvedRuntime?.environment ?? adapterOptions.environment);
         const additionalContextByThread = yield* Ref.make(
@@ -2882,11 +2851,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               });
             if (refused) return yield* refused;
             yield* client.notify("initialized", undefined);
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
             const skillRoot = resolveCodexSkillRoot(clientEnvironment);
             if (skillRoot) {
               yield* client.request("skills/extraRoots/set", { extraRoots: [skillRoot] });
-=======
+            }
             // Nothing waits for this lookup. Until it ends, the program counts as not replaced.
             if (client.watchProgram !== undefined) {
               yield* client.watchProgram.pipe(
@@ -2895,7 +2863,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }),
                 Effect.forkIn(scope),
               );
->>>>>>> 6994b011d2
             }
             yield* Ref.set(initialized, true);
           }),

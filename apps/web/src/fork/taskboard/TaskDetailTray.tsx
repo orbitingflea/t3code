@@ -1,4 +1,5 @@
-import type { AnytaskSummary, ScopedThreadRef } from "@t3tools/contracts";
+import type { AnytaskSummary } from "@t3tools/contracts/fork/anytaskDashboard";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ChevronRightIcon, XIcon } from "lucide-react";
 
 import { Button } from "../../components/ui/button";

@@ -1,16 +1,10 @@
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-import { canOfferBash } from "../fork/backgroundJobs/BashAccess.ts";
-=======
 import * as NodeUtil from "node:util";
->>>>>>> 6994b011d2
+import { canOfferBash } from "../fork/backgroundJobs/BashAccess.ts";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-  isDelegatedAppThread,
-=======
   ProviderSessionId,
   ThreadId,
   type RunId,
@@ -20,7 +14,7 @@ import {
 import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
->>>>>>> 6994b011d2
+  isDelegatedAppThread,
   isOrchestrationV2WorkActive,
   OrchestrationV2DomainEvent,
   OrchestrationV2ProviderSession,
@@ -933,8 +927,6 @@ export const layerWithOptions = (
             const adapter = yield* registry.get(providerInstanceId).pipe(Effect.option);
             const {
               mcpProject,
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-              mcpGatewayEnabled,
               bash,
               browser: browserToolsAvailable,
               device: deviceToolsAvailable,
@@ -945,12 +937,6 @@ export const layerWithOptions = (
               Option.getOrUndefined(adapter)?.driver,
             );
             // Switching the gateway on must route even an unchanged server list.
-=======
-              browser: browserToolsAvailable,
-              device: deviceToolsAvailable,
-              tools: configured,
-            } = yield* agentAccessSettings(threadId);
->>>>>>> 6994b011d2
             const routedFingerprint = mcpGatewayEnabled ? configured.fingerprint : undefined;
             const tools = yield* withEnvironmentReferences(threadId, configured);
             const capabilities = new Set<import("../mcp/McpInvocationContext.ts").McpCapability>([

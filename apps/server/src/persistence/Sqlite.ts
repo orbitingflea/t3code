@@ -94,11 +94,10 @@ let openStartedAtMs: number | undefined;
 
 const makeLayerSetup = <E, R>(
   migrate: Effect.Effect<unknown, E, R>,
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-  afterMigrate?: Effect.Effect<unknown, SqlError.SqlError, SqlClient.SqlClient>,
-=======
-  options?: { readonly cli?: boolean },
->>>>>>> 6994b011d2
+  options?: {
+    readonly cli?: boolean;
+    readonly afterMigrate?: Effect.Effect<unknown, SqlError.SqlError, SqlClient.SqlClient>;
+  },
 ) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
@@ -113,25 +112,6 @@ const makeLayerSetup = <E, R>(
       // FULL fsyncs every event commit; NORMAL syncs only at WAL checkpoints.
       // App crashes lose nothing; OS crashes or power loss can roll back post-checkpoint commits without corruption.
       yield* sql`PRAGMA synchronous = NORMAL;`;
-<<<<<<< 5a9ffde54884725570d6c14dabac25a1b308da9d
-      // macOS fsync misses drive caches; F_FULLFSYNC flushes them at checkpoints and is ignored elsewhere.
-      yield* sql`PRAGMA checkpoint_fullfsync = ON;`;
-      // PASSIVE checkpoints retain peak WAL size until the last connection closes.
-      yield* sql.unsafe(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};`);
-      if (latest < BUILD_MIGRATION_HEAD) {
-        // Index builds sort the entire history. Let SQLite spill to disk on the writer worker.
-        yield* sql`PRAGMA temp_store = FILE;`;
-        yield* migrate;
-      }
-      if (afterMigrate !== undefined) yield* afterMigrate;
-      yield* sql`PRAGMA temp_store = MEMORY;`;
-      // Collecting stats scans every page, and stale small-table stats cause scans after growth; use indexes by default.
-      // Connections cache stats; reload after deleting them.
-      const statTables = yield* sql`SELECT 1 FROM sqlite_schema WHERE name = 'sqlite_stat1'`;
-      if (statTables.length > 0) {
-        yield* sql`DELETE FROM sqlite_stat1;`;
-        yield* sql`ANALYZE sqlite_schema;`;
-=======
       if (cli) {
         if (latest < BUILD_MIGRATION_HEAD) {
           yield* sql`PRAGMA temp_store = FILE;`;
@@ -157,6 +137,7 @@ const makeLayerSetup = <E, R>(
           yield* sql`PRAGMA temp_store = FILE;`;
           yield* migrate;
         }
+        if (options?.afterMigrate !== undefined) yield* options.afterMigrate;
         yield* sql`PRAGMA temp_store = MEMORY;`;
         // Collecting stats scans every page, and stale small-table stats cause scans after growth; use indexes by default.
         // Connections cache stats; reload after deleting them.
@@ -165,14 +146,13 @@ const makeLayerSetup = <E, R>(
           yield* sql`DELETE FROM sqlite_stat1;`;
           yield* sql`ANALYZE sqlite_schema;`;
         }
->>>>>>> 6994b011d2
       }
       lastSetup.durationMs = Math.max(0, (yield* Clock.currentTimeMillis) - startedAtMs);
       lastSetup.migrated = latest < BUILD_MIGRATION_HEAD;
     }).pipe(Effect.withSpan("Sqlite.setup")),
   );
 
-const layerSetup = makeLayerSetup(runMigrations(), runForkSqliteStartup());
+const layerSetup = makeLayerSetup(runMigrations(), { afterMigrate: runForkSqliteStartup() });
 
 const makeLayerFromPath = <E, R>(
   makeSetup: (dbPath: string) => Layer.Layer<never, E, R>,

@@ -1,10 +1,7 @@
-import {
-  type MessageId,
-  type OrchestrationV2ConversationMessage,
-  type SpeechCustomWords,
-  type TreeChatNode,
-  type TreeNodeId,
-} from "@t3tools/contracts";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
+import type { SpeechCustomWords } from "@t3tools/contracts/speech";
+import type { TreeChatNode, TreeNodeId } from "@t3tools/contracts/fork/treeChat";
 import {
   completedVoiceMessageText,
   formatTreeChatNodeText,
