@@ -31,6 +31,7 @@ import { WebView } from "../../ui/WebView.tsx";
 import { ActionRow, ConfirmRow, Note, SettingsPage, TextBlock, ToggleRow } from "./controls.tsx";
 import { formatStartupCrashReport, type StartupCrashRecord } from "./crashLog.logic.ts";
 import { clearStartupCrashRecords, loadStartupCrashRecords } from "./crashLog.ts";
+import { ForkAndroidUpdateSection } from "../../fork/appUpdate/ForkAndroidUpdateSection.tsx";
 import { filterNitroLicenses, findNitroLicense, NITRO_LICENSES } from "./licenses.ts";
 
 export function AboutScreen() {
@@ -94,6 +95,7 @@ export function AboutScreen() {
           onPress={() => navigation.push("Legal", undefined)}
         />
       </GroupedSection>
+      <ForkAndroidUpdateSection />
       {presentations.size === 0 ? null : (
         <GroupedSection title={m(msg("Environments"))}>
           {[...presentations.entries()].map(([environmentId, presentation]) => (

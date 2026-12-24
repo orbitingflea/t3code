@@ -495,6 +495,8 @@ const config: ExpoConfig = {
   extra: {
     appVariant: APP_VARIANT,
     iosPersonalTeamBuild: isIosPersonalTeamBuild,
+    forkUpdateRepository: process.env.T3CODE_FORK_UPDATE_REPOSITORY?.trim() || null,
+    forkUpdateFeedUrl: process.env.T3CODE_FORK_UPDATE_FEED_URL?.trim() || null,
     relay: {
       url: repoEnv.T3CODE_RELAY_URL ?? null,
     },

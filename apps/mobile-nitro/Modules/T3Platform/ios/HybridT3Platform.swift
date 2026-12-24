@@ -466,6 +466,27 @@ final class HybridT3Platform: HybridT3PlatformSpec {
 
   func requestPinHomeWidget(key: String) throws -> Bool { false }
 
+  func getAndroidForkUpdateInfo() throws -> String { "" }
+
+  func openAndroidUnknownAppSourcesSettings() throws -> Bool { false }
+
+  func downloadAndroidForkApk(
+    url: String,
+    sha256: String,
+    versionCode: Double,
+    onProgress: any Callback<(Double), Void>
+  ) throws -> any Promise<String> {
+    return .async { #"{"ok":false,"error":"Unsupported on iOS."}"# }
+  }
+
+  func installAndroidForkApk(
+    cachedPath: String,
+    sha256: String,
+    allowUserPrompt: Bool
+  ) throws -> any Promise<String> {
+    return .async { #"{"status":"error","message":"Unsupported on iOS."}"# }
+  }
+
   private static func describe(_ status: UNAuthorizationStatus) -> String {
     switch status {
     case .authorized, .provisional, .ephemeral: return "granted"

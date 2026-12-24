@@ -1,0 +1,24 @@
+apply plugin: 'com.android.library'
+apply plugin: 'org.jetbrains.kotlin.android'
+
+group = 'com.t3tools.forkupdater'
+version = '0.0.0'
+
+android {
+  namespace 'expo.modules.t3forkupdater'
+  compileSdk rootProject.ext.compileSdkVersion
+  defaultConfig {
+    minSdkVersion rootProject.ext.minSdkVersion
+    targetSdkVersion rootProject.ext.targetSdkVersion
+  }
+  sourceSets {
+    main {
+      java.srcDir file('../../../../../packages/client-runtime/android/src/main/java')
+    }
+  }
+}
+
+dependencies {
+  implementation project(':expo-modules-core')
+  implementation 'androidx.core:core:1.17.0'
+}

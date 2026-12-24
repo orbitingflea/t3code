@@ -30,6 +30,7 @@ import { SettingsTab } from "./features/settings/SettingsTab.tsx";
 import { installIncomingShareRuntime } from "./features/sharing/incomingShareRuntime.ts";
 import { installAgentThreadRowLayout } from "./features/home/agentThreadRowLayout.ts";
 import { installAppShortcuts } from "./features/shortcuts/appShortcutsRuntime.ts";
+import { installForkAndroidUpdateChecks } from "./fork/appUpdate/forkAndroidUpdate.ts";
 import { installAppIntents } from "./features/intents/intentsRuntime.ts";
 import { GlobalVoiceInputControl } from "./features/voice/GlobalVoiceInputControl.tsx";
 import { UsageAccountScreen } from "./features/usage/UsageAccountScreen.tsx";
@@ -178,7 +179,9 @@ export function App() {
     const stopAgentRowLayout = installAgentThreadRowLayout();
     const stopMovedThreadDrafts = installMovedThreadDrafts();
     const stopIdleThreadPages = installIdleThreadPages();
+    const stopForkAndroidUpdates = installForkAndroidUpdateChecks();
     return () => {
+      stopForkAndroidUpdates();
       stopMovedThreadDrafts();
       stopIdleThreadPages();
       stopDraftFlush();

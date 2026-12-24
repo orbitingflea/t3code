@@ -321,4 +321,25 @@ export declare class T3Platform extends HybridObject {
    * the platform or launcher can't, as on iOS, where the user adds widgets themselves.
    */
   requestPinHomeWidget(key: string): boolean;
+
+  /** Android: JSON info for fork in-app self-update; iOS returns `""`. */
+  getAndroidForkUpdateInfo(): string;
+
+  /** Android: opens Install unknown apps settings for this app; iOS returns false. */
+  openAndroidUnknownAppSourcesSettings(): boolean;
+
+  /** Android: downloads and SHA-256 verifies a fork release APK into cache. */
+  downloadAndroidForkApk(
+    url: string,
+    sha256: string,
+    versionCode: number,
+    onProgress: (fraction: number) => void,
+  ): Promise<string>;
+
+  /** Android: installs a cached fork release APK via PackageInstaller. */
+  installAndroidForkApk(
+    cachedPath: string,
+    sha256: string,
+    allowUserPrompt: boolean,
+  ): Promise<string>;
 }

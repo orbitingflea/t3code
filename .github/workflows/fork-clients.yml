@@ -31,9 +31,15 @@ on:
       - apps/desktop/resources/installer.nsh
       - apps/desktop/vite.config.ts
       - apps/mobile/app.config.ts
+      - apps/mobile/modules/t3-fork-updater/**
       - apps/mobile/plugins/**
+      - apps/mobile/src/fork/appUpdate/**
+      - apps/mobile-nitro/Modules/T3Platform/**
       - apps/mobile-nitro/android/**
+      - apps/mobile-nitro/src/fork/appUpdate/**
       - apps/server/vite.config.ts
+      - packages/client-runtime/android/**
+      - packages/client-runtime/src/fork/androidAppUpdate.ts
       - packages/shared/src/cliRelease.ts
       - packages/shared/src/fork/cliReleaseRepository.ts
       - scripts/build-cli-archive.ts
@@ -380,6 +386,7 @@ jobs:
         env:
           APP_VARIANT: preview
           T3CODE_MOBILE_UPDATES_ENABLED: "0"
+          T3CODE_FORK_UPDATE_REPOSITORY: ${{ github.repository }}
           EXPO_NO_GIT_STATUS: "1"
         run: |
           vp exec expo prebuild --clean --platform android --no-install
@@ -392,7 +399,7 @@ jobs:
         run: |
           vp run --filter @t3tools/mobile-nitro prepare:native
           cd apps/mobile-nitro/android
-          ./gradlew :app:assembleRelease --no-daemon -PnitroUIAbis="$ABIS" -PnitroVersionCode="$GITHUB_RUN_NUMBER"
+          ./gradlew :app:assembleRelease --no-daemon -PnitroUIAbis="$ABIS" -PnitroVersionCode="$GITHUB_RUN_NUMBER" -PforkUpdateRepository="${{ github.repository }}"
 
       # The builds sign with public debug keys, which anyone could use to ship an
       # update Android accepts. zipalign drops that signature, so nobody can
@@ -404,6 +411,8 @@ jobs:
           "$tools/aapt2" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
           grep "^package: name='$PACKAGE' versionCode='$GITHUB_RUN_NUMBER'" "$RUNNER_TEMP/badging.txt"
           grep "^native-code: 'arm64-v8a' 'x86_64'" "$RUNNER_TEMP/badging.txt"
+          grep "android.permission.REQUEST_INSTALL_PACKAGES" "$RUNNER_TEMP/badging.txt"
+          grep "android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" "$RUNNER_TEMP/badging.txt"
           "$tools/zipalign" -P 16 4 "$apk" "$RUNNER_TEMP/unsigned.apk"
           if "$tools/apksigner" verify "$RUNNER_TEMP/unsigned.apk"; then exit 1; fi
           echo "APK=$apk" >> "$GITHUB_ENV"

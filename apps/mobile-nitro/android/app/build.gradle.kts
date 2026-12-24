@@ -19,6 +19,14 @@ android {
     targetSdk = 36
     versionCode = providers.gradleProperty("nitroVersionCode").orNull?.toInt() ?: 1
     versionName = providers.gradleProperty("nitroVersionName").orNull ?: "1.0"
+    manifestPlaceholders["forkUpdateRepository"] =
+      providers.gradleProperty("forkUpdateRepository").orNull
+        ?: System.getenv("T3CODE_FORK_UPDATE_REPOSITORY")
+        ?: ""
+    manifestPlaceholders["forkUpdateFeedUrl"] =
+      providers.gradleProperty("forkUpdateFeedUrl").orNull
+        ?: System.getenv("T3CODE_FORK_UPDATE_FEED_URL")
+        ?: ""
   }
   sourceSets["main"].jniLibs.srcDir("../../../mobile/modules/t3-terminal/android/src/main/jniLibs")
   signingConfigs {

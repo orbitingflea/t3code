@@ -635,6 +635,50 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     return manager.requestPinAppWidget(provider, null, callback)
   }
 
+  override fun getAndroidForkUpdateInfo(): String {
+    val context = AndroidHost.context
+    val meta = runCatching {
+      context.packageManager.getApplicationInfo(context.packageName, PackageManager.GET_META_DATA).metaData
+    }.getOrNull()
+    val repository = meta?.getString("com.t3tools.forkUpdateRepository")?.trim().orEmpty()
+    val feedUrlOverride = meta?.getString("com.t3tools.forkUpdateFeedUrl")?.trim()?.ifEmpty { null }
+    if (repository.isEmpty() && feedUrlOverride == null) return ""
+    return com.t3tools.forkupdater.ForkAndroidUpdater.getUpdateInfoJson(context, repository, feedUrlOverride)
+  }
+
+  override fun openAndroidUnknownAppSourcesSettings(): Boolean =
+    com.t3tools.forkupdater.ForkAndroidUpdater.openUnknownAppSourcesSettings(
+      AndroidHost.context,
+      runCatching { AndroidHost.activity }.getOrNull(),
+    )
+
+  override fun downloadAndroidForkApk(
+    url: String,
+    sha256: String,
+    versionCode: Double,
+    onProgress: Callback<(fraction: Double) -> Unit>,
+  ): Promise<String> = Promise.async {
+    com.t3tools.forkupdater.ForkAndroidUpdater.downloadApkJson(
+      AndroidHost.context,
+      url,
+      sha256,
+      versionCode.toLong(),
+    ) { fraction -> onProgress.callAndForget(fraction) }
+  }
+
+  override fun installAndroidForkApk(
+    cachedPath: String,
+    sha256: String,
+    allowUserPrompt: Boolean,
+  ): Promise<String> = Promise.async {
+    com.t3tools.forkupdater.ForkAndroidUpdater.installApkJson(
+      AndroidHost.context,
+      cachedPath,
+      sha256,
+      allowUserPrompt,
+    ) { runCatching { AndroidHost.activity }.getOrNull() }
+  }
+
   private fun privateKey(scalar: ArrayBuffer) =
     KeyFactory.getInstance("EC").generatePrivate(ECPrivateKeySpec(BigInteger(1, scalar.toByteArray()), P256))
 
