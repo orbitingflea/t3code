@@ -15,7 +15,7 @@ import { mSource, msg, useMessages, type Msg } from "gt-react";
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { CONTROL_DEFAULTS_SEARCH_ITEMS } from "../../fork/controlDefaultsSearch";
 import { REMOTE_OPEN_SSH_SEARCH_ITEMS } from "../../fork/remoteOpenSsh/remoteOpenSshOverride";
-import { FORK_SETTING_TITLES } from "../../fork/forkCopy";
+import { FORK_SETTING_TITLES, NAVIGATION_ENTRIES_SEARCH_TERMS } from "../../fork/forkCopy";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import type { MessageResolver } from "../../i18n/messages";
@@ -535,7 +535,10 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "navigation-entries",
     title: msg("Navigation entries"),
     to: "/settings/general",
-    searchTerms: [msg("hide show sidebar tabs pull requests issues usage")],
+    searchTerms: [
+      msg("hide show sidebar tabs pull requests issues usage"),
+      NAVIGATION_ENTRIES_SEARCH_TERMS,
+    ],
   },
   {
     id: "project-order",

@@ -23,6 +23,8 @@ describe("control defaults settings search", () => {
           ...(hasControlDefaults === undefined ? {} : { hasControlDefaults }),
         }),
       ).map((item) => item.id);
+    expect(ids("sidebar buttons")).toContain("navigation-entries");
+    expect(ids("system monitor")).toContain("navigation-entries");
     expect(ids("linked items")).not.toContain("right-panel-menu");
     expect(ids("linked items", false)).not.toContain("right-panel-menu");
     expect(ids("linked items", true)).toContain("right-panel-menu");

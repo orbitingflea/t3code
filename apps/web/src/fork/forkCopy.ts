@@ -47,6 +47,7 @@ export const RIGHT_PANEL_SETTINGS_COPY = {
 
 export const SYSTEM_MONITOR_LABEL = "System";
 export const NAVIGATION_ENTRIES_RESET_LABEL = "Reset navigation entries to default";
+export const NAVIGATION_ENTRIES_SEARCH_TERMS = "pr prs buttons links icons system monitor";
 
 export const TERMINAL_DRAWER_BUTTON_COPY = {
   section: "Top bar",
