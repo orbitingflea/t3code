@@ -58,34 +58,6 @@ import {
   type T3McpToolPresentation,
 } from "@t3tools/shared/t3McpToolPresentation";
 import { resolveT3McpToolPresentation } from "@t3tools/shared/t3McpToolPresentationCopy";
-<<<<<<< origin/main
-import type {
-  ChatAttachment,
-  EnvironmentId,
-  MessageId,
-  OrchestrationV2Actor,
-  OrchestrationV2CreationSource,
-  OrchestrationV2ExecutionNode,
-  OrchestrationMessageContext,
-  OrchestrationV2GetTurnItemInput,
-  OrchestrationV2ProjectedTurnItem,
-  OrchestrationV2RunAttempt,
-  OrchestrationV2RunStatus,
-  OrchestrationV2TurnItem,
-  OrchestrationV2UserMessageInputIntent,
-  RunAttemptId,
-  ScheduledTaskId,
-  TurnItemId,
-} from "@t3tools/contracts";
-import {
-  idleCompactionOf,
-  isCompactionCommandMessage,
-  isHiddenSilentSteerTurnItem,
-  isHiddenSilentUserMessage,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
-=======
 import {
   type EnvironmentId,
   type MessageId,
@@ -97,6 +69,10 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import {
+  isHiddenSilentSteerTurnItem,
+  isHiddenSilentUserMessage,
+} from "@t3tools/contracts/fork/threadSendOptions";
 import {
   type OrchestrationV2Actor,
   type OrchestrationV2CreationSource,
@@ -110,7 +86,6 @@ import {
   idleCompactionOf,
   isCompactionCommandMessage,
 } from "@t3tools/contracts/orchestrationV2";
->>>>>>> upstream/main
 import {
   classifyToolActivity,
   collectToolFilePaths,
@@ -192,14 +167,12 @@ export interface ThreadFeedMessage {
   readonly role: "user" | "assistant";
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
-<<<<<<< origin/main
-  readonly voiceTranscripts?: import("@t3tools/contracts").VoiceMessageTranscripts | undefined;
-  readonly mediaSizes?: import("@t3tools/contracts").OrchestrationV2MessageMediaSizes | undefined;
-=======
+  readonly voiceTranscripts?:
+    | import("@t3tools/contracts/fork/voiceTranscription").VoiceMessageTranscripts
+    | undefined;
   readonly mediaSizes?:
     | import("@t3tools/contracts/orchestrationV2").OrchestrationV2MessageMediaSizes
     | undefined;
->>>>>>> upstream/main
   readonly runId: RunId | null;
   readonly streaming: boolean;
   readonly inputIntent?: OrchestrationV2UserMessageInputIntent;

@@ -1,5 +1,5 @@
 import * as NodeHttp2 from "node:http2";
-import type { SpeechSynthesisError } from "@t3tools/contracts";
+import type { SpeechSynthesisError } from "@t3tools/contracts/readAloud";
 import * as Context from "effect/Context";
 
 export const GOOGLE_TTS_ORIGIN = "https://texttospeech.googleapis.com";

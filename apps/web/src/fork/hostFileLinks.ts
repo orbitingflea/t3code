@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { connectionRoutes, routeHttpBaseUrl } from "@t3tools/client-runtime/connection";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { hostFileUrlPath } from "@t3tools/shared/hostFileLinks";
 import {
   safeDecodeURIComponent,
@@ -8,7 +8,7 @@ import {
 } from "@t3tools/shared/markdownLinks";
 import { isWebUrl } from "@t3tools/shared/url";
 import * as Option from "effect/Option";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { reportMarkdownActionFailure } from "../components/chat/markdownActionFailure";
 import { environmentCatalog } from "../connection/catalog";

@@ -2234,20 +2234,6 @@ export const makeClaudeQueryRunner = (
                     // A timed-out registration reopens the CLI, which boots before it registers again.
                     Effect.ensuring(Effect.suspend(() => onStartupPhase(undefined))),
                   );
-<<<<<<< origin/main
-                  if (stdio?.late && !processExited) {
-                    // User commands normally connect without holding up the first turn.
-                    void queryRuntime
-                      .setMcpServers({ ...foreground, ...stdio.late })
-                      .catch(() => {});
-=======
-                  if (failed.length > 0) {
-                    yield* Effect.logWarning("orchestration-v2.claude-mcp-servers-unavailable", {
-                      threadId: input.threadId,
-                      servers: failed,
-                    });
->>>>>>> upstream/main
-                  }
                 }
                 yield* logProtocolEvent({
                   direction: "outgoing",
@@ -12060,56 +12046,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             });
           }
 
-<<<<<<< origin/main
-=======
-          if (input.status === "interrupted") {
-            for (const [uuid, { text, requeuedIfUnread, liveQuery }] of droppedSteers) {
-              // Only a CLI proven to echo prompt uuids can leave a steer unconfirmed.
-              if (
-                requeuedIfUnread ||
-                (liveQuery.promptEchoMode !== "early" && liveQuery.promptEchoMode !== "result_only")
-              ) {
-                continue;
-              }
-              const nativeItemId = `unread-steer:${uuid}`;
-              const notice = `Claude did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: "${text}"`;
-              yield* emitProviderEvent({
-                type: "turn_item.updated",
-                driver: CLAUDE_PROVIDER,
-                turnItem: {
-                  id: idAllocator.derive.turnItemFromProviderItem({
-                    driver: CLAUDE_PROVIDER,
-                    nativeItemId,
-                  }),
-                  threadId: input.context.input.threadId,
-                  runId: input.context.input.runId,
-                  nodeId: input.context.input.rootNodeId,
-                  providerThreadId: input.context.input.providerThread.id,
-                  providerTurnId: input.context.providerTurnId,
-                  nativeItemRef: {
-                    driver: CLAUDE_PROVIDER,
-                    nativeId: nativeItemId,
-                    strength: "weak",
-                  },
-                  parentItemId: null,
-                  ordinal: yield* resolveItemOrdinal(input.context, nativeItemId),
-                  type: "system_notice",
-                  status: "completed",
-                  title: "Steer delivery not confirmed",
-                  message: notice,
-                  startedAt: input.completedAt,
-                  completedAt: input.completedAt,
-                  updatedAt: input.completedAt,
-                },
-              });
-            }
-          }
-
           if (input.status === "completed" && input.result !== undefined) {
             yield* announceFastMode(input.context, input.result);
           }
-
->>>>>>> upstream/main
           const threadDisposition = input.threadDisposition ?? "reusable";
           const promptDropped = input.status !== "completed" && input.promptDropped === true;
           const terminalEvent: ProviderAdapter.ProviderAdapterEvent =
@@ -17874,28 +17813,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               yield* applySelectionLive(existing, liveSteerSelection);
             }
             const messageId = turnInput.message.messageId;
-<<<<<<< origin/main
-            currentTurn.steerUuids.add(steerUuid);
-            currentTurn.pendingSteers.set(steerUuid, {
-              messageId,
-              direct:
-                turnInput.message.scheduledTaskId === undefined &&
-                turnInput.message.createdBy === "user" &&
-                (turnInput.message.creationSource === "web" ||
-                  turnInput.message.creationSource === "mobile"),
-              liveQuery: existing,
-              pdfReservation,
-              appContextOffered,
-              appContextBefore,
-            });
-            yield* Ref.update(steeredTurns, (current) => {
-              const next = new Set(current);
-              next.add(turnInput.providerTurnId);
-              return next;
-            });
-            yield* emitSteerStatus(currentTurn, messageId, "pending");
-=======
-            const requeuedIfUnread = turnInput.requeuedIfUnread === true;
             // The turn can end while the message is prepared or the selection changes, and Claude
             // would run a steer sent after that as a turn nobody asked for. Check, register and send
             // in one scheduler step, so an ending turn never settles a steer Claude did not get.
@@ -17917,8 +17834,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               currentTurn.steerUuids.add(steerUuid);
               currentTurn.pendingSteers.set(steerUuid, {
                 messageId,
-                text: turnInput.message.text,
-                requeuedIfUnread,
                 direct:
                   turnInput.message.scheduledTaskId === undefined &&
                   turnInput.message.createdBy === "user" &&
@@ -17937,7 +17852,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               yield* emitSteerStatus(currentTurn, messageId, "pending");
               yield* existing.query.offer(userMessage, commitOffer);
             }).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, Number.POSITIVE_INFINITY));
->>>>>>> upstream/main
             yield* Effect.uninterruptibleMask((restore) =>
               restore(send).pipe(Effect.tap(() => Effect.sync(commitOffer))),
             ).pipe(

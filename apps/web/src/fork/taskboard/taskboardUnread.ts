@@ -1,4 +1,5 @@
-import type { AnytaskSummary, EnvironmentId } from "@t3tools/contracts";
+import type { AnytaskSummary } from "@t3tools/contracts/fork/anytaskDashboard";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";

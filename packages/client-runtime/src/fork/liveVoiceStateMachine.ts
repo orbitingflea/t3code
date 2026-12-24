@@ -1,8 +1,8 @@
 import {
+  type LiveVoiceChunkRole,
   VOICE_TURN_ENDPOINT_SAMPLE_RATE,
   VOICE_TURN_ENDPOINT_WINDOW_SECONDS,
-  type LiveVoiceChunkRole,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/voiceTurnEndpoint";
 
 export type LiveVoiceSegmenterPhase = "listening" | "speaking" | "checking_pause" | "muted";
 

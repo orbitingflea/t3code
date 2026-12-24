@@ -35,16 +35,8 @@ import {
   injectMcpAppThemeBootstrap,
   MCP_APP_MAX_HTML_BYTES,
 } from "@t3tools/shared/mcpApp";
-<<<<<<< origin/main
-import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  ORCHESTRATION_PROTOCOL_HEADER,
-} from "@t3tools/contracts";
-=======
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts/environment";
->>>>>>> upstream/main
 import { layerOtlpSerialization } from "@t3tools/shared/observability";
 import {
   DESKTOP_READINESS_PROOF_PATH,

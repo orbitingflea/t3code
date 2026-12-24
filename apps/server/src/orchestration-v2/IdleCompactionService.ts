@@ -1,23 +1,10 @@
 import { CommandId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import { IDLE_COMPACTION_TEXT } from "@t3tools/contracts/orchestrationV2";
+import { IDLE_COMPACTION_TEXT, type OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import { scheduledTaskThreadMode } from "@t3tools/contracts/scheduledTask";
 import {
-<<<<<<< origin/main
-  CommandId,
-  IDLE_COMPACTION_TEXT,
-  type OrchestrationV2Run,
-  resolveIdleCompaction,
-  resolveProjectProviderInstanceEnabled,
-  scheduledTaskThreadMode,
-  type MessageId,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts";
-=======
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
 } from "@t3tools/contracts/settings";
->>>>>>> upstream/main
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -162,18 +149,14 @@ export const make = Effect.gen(function* () {
         const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
         const window = idleCompactionWindow(records, nowMs, policy, lastUserInputMs);
         if (window?.runId !== run.id) return;
-<<<<<<< origin/main
-        // The next scheduled run would miss the cache, so compact while it is warm.
-        const compactNow =
-          nextRunMs !== null && policy.driver === "claudeAgent" && nextRunMs > window.endMs;
-        if (!compactNow && recordsPolicy === null) return;
-=======
         // The next scheduled run would miss the cache, so compact while it is warm, unless
         // this run's own native background work is still running.
         const compactNow =
-          nextRunMs !== null && nextRunMs > window.endMs && !window.hasNativeBackgroundWork;
-        if (!compactNow && recordsMode !== "beforeCacheExpires") return;
->>>>>>> upstream/main
+          nextRunMs !== null &&
+          policy.driver === "claudeAgent" &&
+          nextRunMs > window.endMs &&
+          !window.hasNativeBackgroundWork;
+        if (!compactNow && recordsPolicy === null) return;
         if (!compactNow && nowMs < window.startMs) {
           yield* Effect.sleep(Duration.millis(window.startMs - nowMs));
           continue;
@@ -196,7 +179,6 @@ export const make = Effect.gen(function* () {
             : Option.some(yield* settle);
           if (Option.isNone(waited) || waited.value) continue;
         }
-<<<<<<< origin/main
         // Turn-end checkpoint capture holds the latest run as waiting in dispatchMessage; wait
         // for it to settle and re-check idleness so the command receipt is not burned on a no-op.
         if (
@@ -204,7 +186,7 @@ export const make = Effect.gen(function* () {
           (yield* orchestrator.awaitLatestRunCapture(threadId))
         ) {
           continue;
-=======
+        }
         // An owed wake is about to start its own run; a /compact now would get ahead of it.
         if (window.hasNativeBackgroundWork) {
           const providerThread = records.providerThreads.find(
@@ -221,7 +203,6 @@ export const make = Effect.gen(function* () {
             (yield* session.value.owesBackgroundWake(providerThread))
           )
             return;
->>>>>>> upstream/main
         }
         yield* orchestrator.dispatch({
           type: "message.dispatch",

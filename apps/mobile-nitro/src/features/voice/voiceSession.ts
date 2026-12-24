@@ -13,12 +13,9 @@ import {
   type VoiceRecorder,
   type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
-<<<<<<< origin/main
-import type { EnvironmentId, ServerModelDictationContext } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
-=======
 import * as Atom from "effect/reactivity/Atom";
->>>>>>> upstream/main
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerModelDictationContext } from "@t3tools/contracts/fork/voiceTranscription";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
@@ -316,7 +313,6 @@ class GlobalVoiceSession {
       }
     });
     this.controller = new VoiceInputController({
-      retryFailedRecording: true,
       recorder: this.recorder,
       recordingDurationMillis: () => getNativeVoice().sampleRecording()?.durationMillis,
       canStart: () => canStartVoice(this.snapshot.rawAudio),

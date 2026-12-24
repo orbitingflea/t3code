@@ -12,11 +12,13 @@ import {
   ProviderDriverKind,
   type ProviderInstanceConfig,
   ProviderInstanceId,
+} from "@t3tools/contracts/providerInstance";
+import {
   UsageDay,
   type UsageProviderKind,
   type UsageSummary,
   type UsageSummaryInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 import { MuseUsageHome } from "@t3tools/provider-muse/server";
 import * as CursorAccountReader from "@t3tools/provider-cursor/server/CursorAccountReader";
 import * as CursorUsageAccounts from "@t3tools/provider-cursor/server/CursorUsageAccounts";
@@ -24,7 +26,8 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { usageSourceMessages } from "@t3tools/shared/usageFormat";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";

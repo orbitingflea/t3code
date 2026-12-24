@@ -1,4 +1,4 @@
-import type { AnytaskSummary } from "@t3tools/contracts";
+import type { AnytaskSummary } from "@t3tools/contracts/fork/anytaskDashboard";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

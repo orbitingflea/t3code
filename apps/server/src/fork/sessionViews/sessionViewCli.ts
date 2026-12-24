@@ -1,9 +1,9 @@
-import { SessionViewMode } from "@t3tools/contracts";
+import { SessionViewMode } from "@t3tools/contracts/fork/sessionViews";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Flag } from "effect/cli";
+import * as Flag from "effect/cli/Flag";
 
 import type { SessionViewOutput } from "./sessionViewReader.ts";
 

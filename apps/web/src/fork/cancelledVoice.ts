@@ -1,5 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import type { ChatFileAttachment, EnvironmentId } from "@t3tools/contracts";
+import type { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ComposerFileAttachment } from "../composerDraftStore";
 import { useLayoutEffect } from "react";
 import { useStableCallback } from "../hooks/useStableCallback";

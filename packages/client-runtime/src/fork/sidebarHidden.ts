@@ -1,10 +1,10 @@
 import {
   HIDDEN_THREAD_TAG,
   isHiddenThread,
-  type OrchestrationV2ThreadShell,
   withHiddenThreadTag,
   withoutHiddenThreadTag,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/sidebarHidden";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import type * as DateTime from "effect/DateTime";
 
 export function applyOptimisticThreadTag(

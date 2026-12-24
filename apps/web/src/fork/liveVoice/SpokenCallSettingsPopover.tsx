@@ -5,10 +5,10 @@ import {
   EMPTY_SPEECH_SYNTHESIS_CATALOG,
   READ_ALOUD_LABELS,
   READ_ALOUD_SPEEDS,
-  type EnvironmentId,
   type ReadAloudSettings,
   type SpeechSynthesisCatalog,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/readAloud";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { SlidersHorizontalIcon } from "lucide-react";

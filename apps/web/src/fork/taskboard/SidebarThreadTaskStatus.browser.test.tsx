@@ -1,33 +1,34 @@
 import appCss from "../../index.css?inline";
 import { RegistryProvider } from "@effect/atom-react";
 import { createMemoryHistory } from "@tanstack/react-router";
+import { ANYTASK_WS_METHODS, type AnytaskSnapshot } from "@t3tools/contracts/fork/anytaskDashboard";
 import {
-  ANYTASK_WS_METHODS,
   AuthOrchestrationReadScope,
+  type AuthSessionState,
   AuthStandardClientScopes,
-  DEFAULT_CLIENT_SETTINGS,
-  EnvironmentId,
+} from "@t3tools/contracts/auth";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
   ExecutionEnvironmentDescriptor,
   ORCHESTRATION_PROTOCOL_VERSION,
+} from "@t3tools/contracts/environment";
+import {
   ORCHESTRATION_V2_WS_METHODS,
-  OrchestrationV2ShellStreamItem,
-  OrchestrationV2ThreadStreamItem,
-  ProjectId,
-  ProviderInstanceId,
-  ServerConfig,
-  ThreadId,
-  WS_METHODS,
-  type AnytaskSnapshot,
-  type AuthSessionState,
-  type OrchestrationProjectShell,
   type OrchestrationV2Command,
+  OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+  OrchestrationV2ThreadStreamItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ServerConfig } from "@t3tools/contracts/server";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

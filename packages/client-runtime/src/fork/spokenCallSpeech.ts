@@ -1,8 +1,6 @@
-import {
-  DEFAULT_READ_ALOUD_SPEED,
-  type EnvironmentId,
-  type ReadAloudSettings,
-} from "@t3tools/contracts";
+import { DEFAULT_READ_ALOUD_SPEED } from "@t3tools/contracts/fork/cloudSpeechSynthesis";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ReadAloudSettings } from "@t3tools/contracts/readAloud";
 import {
   isSilentSpokenCallReply,
   SPOKEN_CALL_SILENT_REPLY,

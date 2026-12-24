@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { resolveServerModelDictationStatus } from "@t3tools/shared/fork/voiceTranscription";
 import { MicIcon, XIcon } from "lucide-react";
 import { useState } from "react";

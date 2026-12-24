@@ -13,19 +13,12 @@ import {
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
-<<<<<<< origin/main
-  type RunId,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   openBackgroundTasks,
   subagentHoldsCompletion,
 } from "@t3tools/provider-core/server/subagentProjection";
-=======
-} from "@t3tools/contracts/orchestrationV2";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
-import { subagentHoldsCompletion } from "@t3tools/provider-core/server/subagentProjection";
->>>>>>> upstream/main
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";

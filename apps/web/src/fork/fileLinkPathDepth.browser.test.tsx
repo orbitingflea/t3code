@@ -1,9 +1,6 @@
-import {
-  DEFAULT_CLIENT_SETTINGS,
-  EnvironmentId,
-  type EditorId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EditorId } from "@t3tools/contracts/editor";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

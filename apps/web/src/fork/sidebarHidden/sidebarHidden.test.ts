@@ -1,4 +1,5 @@
-import { EnvironmentId, HIDDEN_THREAD_TAG, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { HIDDEN_THREAD_TAG } from "@t3tools/contracts/fork/sidebarHidden";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

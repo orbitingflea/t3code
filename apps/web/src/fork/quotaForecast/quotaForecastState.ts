@@ -5,17 +5,18 @@ import {
   type QueryPersistence,
 } from "@t3tools/client-runtime/state/query-persistence";
 import { createEnvironmentQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   GetQuotaForecastBudgetsResult,
   GetQuotaForecastHistoryResult,
   QUOTA_FORECAST_WS_METHODS,
   type QuotaForecastBudgetSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/quotaForecast";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useContext } from "react";
 
 import { connectionAtomRuntime } from "../../connection/runtime";

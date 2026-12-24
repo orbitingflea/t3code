@@ -162,13 +162,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const [scrollActiveResult, setScrollActiveResult] = useState(true);
   const mcpIssues = useAtomValue(mcpFailuresByEnvironmentAtom);
   const searchableItems = useAvailableSettingsSearchItems();
-<<<<<<< origin/main
-  const navGroups = useForkSettingsNavGroups(
-    settingsNavGroups(useHasSecretProvidersEnvironment(), useHasMcpGatewayEnvironment()),
-  );
-=======
-  const navGroups = settingsNavGroups(useHasSecretProvidersEnvironment());
->>>>>>> upstream/main
+  const navGroups = useForkSettingsNavGroups(settingsNavGroups(useHasSecretProvidersEnvironment()));
   const results = searchSettings(query, searchableItems, m);
   const isSearching = query.trim().length > 0;
   const hasResults = results.length > 0;

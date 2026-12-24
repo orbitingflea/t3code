@@ -1,10 +1,10 @@
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  ThreadId,
-  TreeNodeId,
   type TreeChatDoneOverride,
   type TreeChatNode,
   type TreeChatReaction,
-} from "@t3tools/contracts";
+  TreeNodeId,
+} from "@t3tools/contracts/fork/treeChat";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

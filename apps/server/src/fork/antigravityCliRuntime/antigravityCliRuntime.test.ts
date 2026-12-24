@@ -4,7 +4,8 @@ import * as NodeURL from "node:url";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ANTIGRAVITY_DEFAULT_MODEL, ProviderInstanceId } from "@t3tools/contracts";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { extractMcpToolCallIdentity } from "@t3tools/provider-acp/server/runtimeModel";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -171,7 +172,6 @@ const cliHelperTurn = Effect.fn("cliHelperTurn")(function* (
         setMode: () => Effect.succeed({}),
         getConfigOptions: Effect.succeed([]),
         getEvents: () => Stream.empty,
-        setModel: handled,
         setConfigOption: () => Effect.succeed({ configOptions: [] }),
         prompt: () =>
           sessionUpdate({
@@ -597,7 +597,6 @@ describe("Antigravity CLI runtime", () => {
                   setMode: () => Effect.succeed({}),
                   getConfigOptions: Effect.succeed([]),
                   getEvents: () => Stream.empty,
-                  setModel: handled,
                   setConfigOption: () => Effect.succeed({ configOptions: [] }),
                   prompt: () =>
                     sessionUpdate({

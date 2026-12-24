@@ -1,4 +1,5 @@
-import type { ModelSelection, ServerProviderModel } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 
 import { getCodexServiceTierOptionValue } from "../codexModelOptions.ts";
 

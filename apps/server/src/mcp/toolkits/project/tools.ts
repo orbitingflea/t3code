@@ -1,22 +1,18 @@
 import { McpAttachmentInput } from "../attachment/input.ts";
 import {
-<<<<<<< origin/main
-  HiddenThreadCreateFields,
-  clampedPositiveInt,
-=======
->>>>>>> upstream/main
   GitRefName,
   NonNegativeInt,
-  TrimmedNonEmptyString,
-  ThreadId,
-  RunId,
   ProjectId,
+  RunId,
+  ThreadId,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts/baseSchemas";
+import { HiddenThreadCreateFields } from "@t3tools/contracts/fork/sidebarHidden";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   OrchestrationV2DelegatedFrom,
-  OrchestrationV2WorkflowOrigin,
   OrchestrationV2RunStatus,
+  OrchestrationV2WorkflowOrigin,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   clampedPositiveInt,
@@ -28,12 +24,12 @@ import {
   OrchestratorMcpThreadImportResult,
 } from "@t3tools/contracts/orchestratorMcp";
 import {
-  PROJECT_TRACKED_FOLDERS_MAX,
   Project,
+  PROJECT_TRACKED_FOLDERS_MAX,
   ProjectCreatePayload,
   ProjectUpdatePayload,
 } from "@t3tools/contracts/project";
-import { RuntimeMode, ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
+import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   SourceControlCloneRepositoryInput,
   SourceControlCloneRepositoryResult,

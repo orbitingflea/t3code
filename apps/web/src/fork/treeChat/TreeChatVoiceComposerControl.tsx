@@ -5,13 +5,13 @@ import {
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
 import {
-  TreeChatError,
-  type EnvironmentId,
-  type ScopedThreadRef,
   type TreeChatCreateThreadInput,
+  TreeChatError,
   type TreeChatVoiceAttachment,
   type TreeNodeId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/treeChat";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { canRecordRawAudioForModel } from "@t3tools/shared/fork/voiceTranscription";
 import { useNavigate } from "@tanstack/react-router";
 import * as Exit from "effect/Exit";

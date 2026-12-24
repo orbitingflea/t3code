@@ -1,4 +1,5 @@
-import type { EnvironmentId, ServerModelDictationContext } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerModelDictationContext } from "@t3tools/contracts/fork/voiceTranscription";
 import {
   VoiceInputController,
   voiceInputBlocksSubmission,
@@ -134,7 +135,6 @@ export class VoiceInputSession {
     this.dependencies = dependencies;
     this.controller = new VoiceInputController({
       ...dependencies,
-      retryFailedRecording: true,
       canStart: () => dependencies.canStart(this.snapshot.rawAudio),
       getRecordingHandler: () => this.target?.recordingHandler ?? null,
       retryFailedRecording: true,

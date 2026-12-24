@@ -1,12 +1,9 @@
-import {
-  ProjectId,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-  TurnItemId,
-  type OrchestratorMcpThreadDetail,
-  type OrchestratorMcpThreadTimelineItem,
-} from "@t3tools/contracts";
+import { ProjectId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  OrchestratorMcpThreadDetail,
+  OrchestratorMcpThreadTimelineItem,
+} from "@t3tools/contracts/orchestratorMcp";
 
 export const makeSessionViewThreadDetail = (
   overrides: Partial<OrchestratorMcpThreadDetail> = {},

@@ -6,7 +6,7 @@ import {
   GOOGLE_CHIRP_TTS_MODEL_ID,
   OPENAI_REALTIME_TTS_DEFAULT_MODEL,
   OPENAI_REALTIME_TTS_FLAGSHIP_MODEL,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/cloudSpeechSynthesis";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -16,7 +16,7 @@ import * as Redacted from "effect/Redacted";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { describe, expect, vi } from "vite-plus/test";
 import * as SecretResolverLayer from "../../secrets/SecretResolver.ts";
 import * as ServerSettings from "../../serverSettings.ts";

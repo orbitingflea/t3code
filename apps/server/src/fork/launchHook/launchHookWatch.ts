@@ -1,16 +1,18 @@
 // oxlint-disable effecttsgo/node-builtin-import -- external launch hook spawns a local watch process.
 import * as NodeChildProcess from "node:child_process";
 
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
-  ModelSelection,
   OrchestrationV2ProviderFailure,
   OrchestrationV2ProviderThread,
-  ProviderDriverKind,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type {
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";

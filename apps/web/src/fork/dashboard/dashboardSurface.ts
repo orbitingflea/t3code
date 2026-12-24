@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { GitBranch, ListTodo, Presentation } from "lucide-react";
 import { createElement } from "react";
 

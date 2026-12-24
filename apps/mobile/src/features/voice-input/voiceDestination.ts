@@ -1,35 +1,23 @@
 import { translatableMessage } from "@t3tools/client-runtime/errors";
 import { msg } from "gt-react-native";
-
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { VoiceTranscriptionDestination } from "@t3tools/contracts/settings";
 import {
-<<<<<<< origin/main
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-=======
->>>>>>> upstream/main
   type CloudSpeechModelId,
   type CloudSpeechProvider,
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-<<<<<<< origin/main
-  type ServerModelDictationContext,
-  type VoiceTranscriptionDestination,
-} from "@t3tools/contracts";
-=======
 } from "@t3tools/contracts/speech";
->>>>>>> upstream/main
 import {
-  getEnvironmentSpeechModels,
   getCloudSpeechKeys,
   getCloudSpeechModels,
-  requireCloudSpeechKey,
-  transcribeCloudPcm,
-  transcribeServerModelPcm,
+  getEnvironmentSpeechModels,
   getEnvironmentSpeechStatus,
   prewarmEnvironmentSpeech,
+  requireCloudSpeechKey,
+  transcribeCloudPcm,
   transcribeEnvironmentPcm,
+  transcribeServerModelPcm,
   VoiceTranscriptionError,
 } from "@t3tools/client-runtime/voice-input";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -39,7 +27,7 @@ import {
   resolveServerModelDictationStatus,
   scopeServerModelDictationContext,
 } from "@t3tools/shared/fork/voiceTranscription";
-import { voiceM4aMode, effectiveSpeechLanguage } from "@t3tools/shared/speech";
+import { effectiveSpeechLanguage, voiceM4aMode } from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
@@ -48,7 +36,6 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { requireOptionalNativeModule } from "expo";
 import { File } from "expo-file-system";
 import { fetch as expoFetch } from "expo/fetch";
-
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
@@ -56,7 +43,8 @@ import { environmentSession, sessionHasScope } from "../../state/session";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { uuidv4 } from "../../lib/uuid";
 import { createEnvironmentTranscriber } from "./environmentTranscriber";
-import { readVoiceGrant, writeVoiceGrant, type VoiceGrant } from "./voiceGrantStorage";
+import { readVoiceGrant, type VoiceGrant, writeVoiceGrant } from "./voiceGrantStorage";
+import type { ServerModelDictationContext } from "@t3tools/contracts/fork/voiceTranscription";
 
 const storedGrant = Atom.make(Effect.promise(readVoiceGrant)).pipe(Atom.keepAlive);
 const choice = Atom.make<VoiceGrant | null | undefined>(undefined).pipe(Atom.keepAlive);

@@ -2,17 +2,9 @@ import * as NodeZlib from "node:zlib";
 
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as Mime from "effect/http/Mime";
-<<<<<<< origin/main
-import {
-  AuthOrchestrationOperateScope,
-  EnvironmentHttpApi,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-} from "@t3tools/contracts";
-=======
-import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
->>>>>>> upstream/main
 import { isDevProxiedPath } from "@t3tools/shared/devProxy";
 import {
   injectMcpAppCookieBootstrap,
@@ -48,20 +40,6 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
-<<<<<<< origin/main
-import { cast, pipe } from "effect/Function";
-import {
-  HttpBody,
-  HttpClient,
-  HttpClientResponse,
-  HttpEffect,
-  HttpMiddleware,
-  HttpPlatform,
-  HttpRouter,
-  HttpServerResponse,
-  HttpServerRequest,
-} from "effect/http";
-=======
 import * as Function from "effect/Function";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
@@ -72,8 +50,6 @@ import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
-import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
->>>>>>> upstream/main
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as OtlpTracer from "effect/observability/OtlpTracer";
@@ -760,7 +736,6 @@ class DecodeOtlpTraceRecordsError extends Schema.TaggedError<DecodeOtlpTraceReco
 export const layerOtlpTracesProxyRoute = HttpRouter.add(
   "POST",
   OTLP_TRACES_PROXY_PATH,
-<<<<<<< origin/main
   withAuthenticatedRawRoute(AuthOrchestrationOperateScope, () =>
     Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
@@ -770,19 +745,7 @@ export const layerOtlpTracesProxyRoute = HttpRouter.add(
       const browserTraceCollector = yield* BrowserTraceCollector.BrowserTraceCollector;
       const httpClient = yield* HttpClient.HttpClient;
       const serialization = yield* OtlpSerialization.OtlpSerialization;
-      const bodyJson = cast<unknown, OtlpTracer.TraceData>(yield* request.json);
-=======
-  Effect.gen(function* () {
-    yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
-    const request = yield* HttpServerRequest.HttpServerRequest;
-    const config = yield* ServerConfig.ServerConfig;
-    const otlpTracesUrl = config.otlpTracesUrl;
-    const otlpHeaders = config.otlpTracesExport.headers;
-    const browserTraceCollector = yield* BrowserTraceCollector.BrowserTraceCollector;
-    const httpClient = yield* HttpClient.HttpClient;
-    const serialization = yield* OtlpSerialization.OtlpSerialization;
-    const bodyJson = Function.cast<unknown, OtlpTracer.TraceData>(yield* request.json);
->>>>>>> upstream/main
+      const bodyJson = Function.cast<unknown, OtlpTracer.TraceData>(yield* request.json);
 
       yield* Effect.try({
         try: () => decodeOtlpTraceRecords(bodyJson),

@@ -1768,7 +1768,6 @@ export const Composer = memo(function Composer(props: {
       {expanded ? <View layout={{ flex: 1 }} /> : null}
       {dictation.isAvailable || dictating ? (
         <RoundButton
-<<<<<<< origin/main
           icon={
             phase === "recording"
               ? "stop.fill"
@@ -1776,9 +1775,6 @@ export const Composer = memo(function Composer(props: {
                 ? "arrow.clockwise"
                 : "mic"
           }
-          onPress={phase === "recording" ? dictation.stop : () => void dictation.start()}
-=======
-          icon={phase === "recording" ? "stop.fill" : "mic"}
           title={
             dictationBusy
               ? m(msg("Preparing voice input"))
@@ -1786,8 +1782,7 @@ export const Composer = memo(function Composer(props: {
                 ? m(msg("Stop voice input"))
                 : m(msg("Start dictation"))
           }
-          onPress={phase === "recording" ? dictation.stop : () => void startVoiceInput()}
->>>>>>> upstream/main
+          onPress={phase === "recording" ? dictation.stop : () => void dictation.start()}
           filled={false}
           large={usesLargeControls}
           enabled={!dictation.sendQueued && (recording || editable)}

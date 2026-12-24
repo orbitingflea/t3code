@@ -7,7 +7,8 @@ import {
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
-import type { ContextMenuItem, ScopedThreadRef } from "@t3tools/contracts";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   type ComponentProps,
   createContext,

@@ -1,16 +1,18 @@
+import { ServerSettingsError } from "@t3tools/contracts/settings";
 import {
-  ServerSettingsError,
-  SpeechSynthesisError,
-  type CloudSpeechProvider,
   type CloudSpeechSynthesisProvider,
-  type ForkCloudSpeechSynthesisProvider,
-  type SettingsSecretValue,
   type SpeechSynthesisCatalog,
+  SpeechSynthesisError,
   type SpeechSynthesisProvider,
   type SpeechSynthesisRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/readAloud";
+import type { CloudSpeechProvider } from "@t3tools/contracts/speech";
+import type { ForkCloudSpeechSynthesisProvider } from "@t3tools/contracts/fork/cloudSpeechSynthesis";
+import type { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
 import * as Effect from "effect/Effect";
-import type { HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
+import type * as HttpClientError from "effect/http/HttpClientError";
+import type * as HttpClientRequest from "effect/http/HttpClientRequest";
+import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type { SpeechSynthesisPart } from "../../speech/CloudSpeech.ts";

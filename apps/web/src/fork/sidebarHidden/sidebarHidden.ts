@@ -6,10 +6,10 @@ import {
   isHiddenThread,
   withHiddenThreadTag,
   withoutHiddenThreadTag,
-  type ContextMenuItem,
-  type EnvironmentId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/sidebarHidden";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import type { SidebarSection } from "../../components/Sidebar.logic";
 import type { ThreadActionMenuId } from "../../components/threadActionMenu.logic";

@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { HttpServerRespondable, HttpServerResponse } from "effect/http";
+import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 export const ALLOWED_SSH_KEY_TYPES = [
   "ssh-ed25519",

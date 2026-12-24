@@ -1,19 +1,21 @@
 import {
-  isDelegatedAppThread,
-  isDelegatedTaskMessageId,
-  isSilentTriggerMessageId,
   idleCompactionOf,
-  type MessageId,
+  isDelegatedAppThread,
   OrchestrationV2AppThreadJson,
-  OrchestrationV2ConversationMessageJson,
   type OrchestrationV2ConversationMessage,
+  OrchestrationV2ConversationMessageJson,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2TurnItem,
   OrchestrationV2TurnItemJson,
+} from "@t3tools/contracts/orchestrationV2";
+import { isDelegatedTaskMessageId } from "@t3tools/contracts/fork/sessionViews";
+import { isSilentTriggerMessageId } from "@t3tools/contracts/fork/threadSendOptions";
+import {
+  type MessageId,
   type RunId,
   type ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";

@@ -1,15 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import {
-  AuthSessionId,
-  ProjectId,
-  RunId,
-  ThreadId,
-  type OrchestratorMcpThreadTimelineItem,
-} from "@t3tools/contracts";
+import { AuthSessionId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestratorMcpThreadTimelineItem } from "@t3tools/contracts/orchestratorMcp";
 import * as NetService from "@t3tools/shared/Net";
-import { Command } from "effect/cli";
+import * as Command from "effect/cli/Command";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

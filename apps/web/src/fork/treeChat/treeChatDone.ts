@@ -1,10 +1,12 @@
 import {
   computeTreeChatDoneStateMap,
-  type TreeChatDoneOverride,
-  type TreeChatNode,
   type TreeChatNodeDoneState,
-  type TreeNodeId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/treeChatTopology";
+import type {
+  TreeChatDoneOverride,
+  TreeChatNode,
+  TreeNodeId,
+} from "@t3tools/contracts/fork/treeChat";
 
 export type { TreeChatNodeDoneState };
 

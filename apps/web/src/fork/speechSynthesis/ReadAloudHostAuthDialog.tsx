@@ -1,11 +1,10 @@
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { type CloudSpeechSynthesisProvider, READ_ALOUD_LABELS } from "@t3tools/contracts/readAloud";
 import {
-  AuthOrchestrationOperateScope,
-  READ_ALOUD_LABELS,
   cloudSpeechSynthesisCompanyName,
   cloudSpeechSynthesisHostAuthDescription,
   cloudSpeechSynthesisHostAuthSummary,
-  type CloudSpeechSynthesisProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/cloudSpeechSynthesis";
 import { T, useGT, Var } from "gt-react";
 import * as Option from "effect/Option";
 import type { EnvironmentPresentation } from "../../state/environments";

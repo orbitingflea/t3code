@@ -1,11 +1,8 @@
 {
-<<<<<<< origin/main
-=======
   "aba00bc39c08e837": ["Já adicionado em ", ["environments"]],
   "6b938dd7b55e7e27": ["Não disponível em ", ["environments"]],
   "a412efdadf33bfca": "Este modelo aceita áudio. Você pode ativar o áudio original nas configurações de voz.",
   "86e2b95d33827ca8": "Configurações de voz",
->>>>>>> upstream/main
   "fb3692e31c480e22": "Gravar áudio",
   "e5b62c3f63ffccc9": "Anexe a gravação sem transcrevê-la quando o modelo aceitar áudio.",
   "50b334d6f70f8d11": "Áudio original",

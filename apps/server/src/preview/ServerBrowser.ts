@@ -1639,11 +1639,7 @@ const make = Effect.gen(function* () {
       );
 
       if (tab.control.agentId !== null) tab.control.track(tab.initialNavigation);
-<<<<<<< origin/main
       else void navigationTimeout.handleFailure(tab, timeoutAttempt, tab.initialNavigation);
-=======
-      else void tab.initialNavigation.catch(Function.constVoid);
->>>>>>> upstream/main
     }
     return tab;
   };
@@ -2898,15 +2894,8 @@ const make = Effect.gen(function* () {
     (tab: ServerTab): ServerBrowserPage.PointerReporter =>
     async ({ x, y }, phase) => {
       const encoder = tab.recording?.encoder;
-<<<<<<< origin/main
-      const hasActiveViewer =
-        [...tab.viewers].some((viewer) => !viewer.paused) || domMirror.watching(tab.page);
-
-      if (!hasActiveViewer && !encoder && !tab.desktop) return;
-=======
-      const hasViewer = hasActiveViewer(tab);
+      const hasViewer = hasActiveViewer(tab) || domMirror.watching(tab.page);
       if (!hasViewer && !encoder && !tab.desktop) return;
->>>>>>> upstream/main
       // A desktop tab off screen still gets the cursor's position, but nobody sees it glide there.
       const watched =
         hasViewer || encoder || desktopChannel.isShown(tab) || desktopChannel.isRecording(tab);
@@ -4042,7 +4031,7 @@ const make = Effect.gen(function* () {
       }),
       () =>
         Effect.promise(async () => {
-<<<<<<< origin/main
+          tab.viewers.delete(viewer);
           const releasing = tab.control.disconnect(viewer.id, async () => {
             await releaseViewerInput(viewer, session);
             viewer.requestedSize = null;
@@ -4050,14 +4039,6 @@ const make = Effect.gen(function* () {
           // The drain can wait on a dialog that only the next controller can answer.
           broadcastControl(tab);
           await releasing;
-          tab.viewers.delete(viewer);
-=======
-          tab.viewers.delete(viewer);
-          await tab.control.disconnect(viewer.id, async () => {
-            await releaseViewerInput(viewer, session);
-            viewer.requestedSize = null;
-          });
->>>>>>> upstream/main
           syncPainting(tab);
           if (tab.desktop && !tab.closing) await applySetting(tab, tab.setting);
           broadcastControl(tab);
@@ -4134,7 +4115,7 @@ const make = Effect.gen(function* () {
         ? tab.control.take(viewer.id)
         : Promise.resolve();
     broadcastControl(tab);
-    void taking.then(() => pushFileChooser(tab)).catch(constVoid);
+    void taking.then(() => pushFileChooser(tab)).catch(Function.constVoid);
     const setPaused: ServerBrowserViewer["setPaused"] = Effect.fn("ServerBrowser.setPaused")(
       (paused: boolean) =>
         Effect.promise(async () => {

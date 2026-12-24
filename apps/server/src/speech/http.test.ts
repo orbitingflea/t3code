@@ -66,7 +66,7 @@ import * as MathSpeech from "./MathSpeech.ts";
 import * as OpenRouterSignIn from "./OpenRouterSignIn.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ChatVoiceTranscriptionService from "../fork/voiceTranscription/ChatVoiceTranscriptionService.ts";
-import { ServerModelDictationError } from "@t3tools/contracts";
+import { ServerModelDictationError } from "@t3tools/contracts/fork/voiceTranscription";
 import { encodeServerModelDictationRequest } from "@t3tools/shared/fork/voiceTranscription";
 
 const decodeSessionId = Schema.decodeUnknownSync(AuthSessionId);

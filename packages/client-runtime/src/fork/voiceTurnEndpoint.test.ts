@@ -1,16 +1,17 @@
 import { expect, it } from "@effect/vitest";
+import { EnvironmentAuthInvalidError } from "@t3tools/contracts/environmentHttp";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentAuthInvalidError,
-  EnvironmentId,
   VOICE_TURN_ENDPOINT_DEFAULT_THRESHOLD,
   VOICE_TURN_ENDPOINT_HTTP_PATH,
   VOICE_TURN_ENDPOINT_PREPARE_HTTP_PATH,
   VOICE_VAD_MODEL_HTTP_PATH,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as Story from "../../testkit/story/Story.ts";
 import {

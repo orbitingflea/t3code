@@ -244,123 +244,6 @@ export const make = Effect.gen(function* () {
     }
   });
 
-<<<<<<< origin/main
-  const systemd = yield* Effect.cached(
-    Effect.gen(function* () {
-      const runtimeDir = hostEnvironment.XDG_RUNTIME_DIR;
-      if (runtimeDir === undefined || runtimeDir.length === 0) {
-        yield* Effect.logInfo("Agent scopes are off: XDG_RUNTIME_DIR is not set");
-        return undefined;
-      }
-      const systemdRun = yield* resolve("systemd-run", hostEnvironment);
-      const systemctl = yield* resolve("systemctl", hostEnvironment);
-      if (systemdRun === null || systemctl === null) {
-        yield* Effect.logInfo("Agent scopes are off: systemd-run or systemctl not found");
-        return undefined;
-      }
-      yield* stopLeftoverAgents(systemctl);
-      const probe = (options: ReadonlyArray<string>) =>
-        run(systemdRun, [
-          "--user",
-          "--scope",
-          "--quiet",
-          "--collect",
-          `--slice=${AGENT_SLICE}`,
-          ...options,
-          "--",
-          "true",
-        ]).pipe(Effect.map((result) => result._tag === "Some" && result.value.code === 0));
-      // Scopes take OOMPolicy from systemd 253; older managers still get scopes.
-      const supportsOomPolicy = yield* probe([...SCOPE_OPTIONS, "--property=OOMPolicy=stop"]);
-      if (!supportsOomPolicy && !(yield* probe(SCOPE_OPTIONS))) {
-        yield* Effect.logInfo("Agent scopes are off: no systemd user manager");
-        return undefined;
-      }
-      const setProperties = Effect.fn("agentScope.setProperties")(function* (
-        slice: string,
-        properties: ReadonlyArray<string>,
-      ) {
-        const result = yield* run(systemctl, [
-          "--user",
-          "set-property",
-          "--runtime",
-          slice,
-          ...properties,
-        ]);
-        if (result._tag === "Some" && result.value.code === 0) return true;
-        yield* Effect.logWarning("Could not set resource limits on an agents slice", {
-          slice,
-          properties,
-          stderr: result._tag === "Some" ? result.value.stderr.trim() : undefined,
-        });
-        return false;
-      });
-      // VMs and containers can resize RAM live, so each launch re-checks the total
-      // the limits came from. A failed update is retried by the next launch.
-      // An unreadable meminfo keeps the throttle, as before swap was checked.
-      const readHasSwap = fileSystem.readFileString("/proc/meminfo").pipe(
-        Effect.map((text) => /^SwapTotal:\s*0 kB$/m.exec(text) === null),
-        Effect.orElseSucceed(() => true),
-      );
-      const memoryPolicy = yield* readAgentScopeMemoryPolicy(hostEnvironment);
-      const sliceLimits = (total: number, hasSwap: boolean) =>
-        memoryPolicy.resolveSliceLimits(agentSliceMemoryLimits(total, hasSwap), total);
-      let appliedTotal: number | undefined;
-      let appliedHasSwap: boolean | undefined;
-      const memoryLimitsLock = yield* Semaphore.make(1);
-      const applyMemoryLimits = memoryLimitsLock.withPermits(1)(
-        Effect.gen(function* () {
-          const total = totalMemoryBytes();
-          const hasSwap = yield* readHasSwap;
-          if (total === appliedTotal && hasSwap === appliedHasSwap) return;
-          const limits = sliceLimits(total, hasSwap);
-          const applied = yield* setProperties(AGENT_SLICE, [
-            `MemoryHigh=${limits.high}`,
-            `MemoryMax=${limits.max}`,
-          ]);
-          if (!applied) return;
-          if (appliedTotal !== undefined) {
-            yield* Effect.logInfo("Agent memory limits follow a memory change", {
-              slice: AGENT_SLICE,
-              previousTotal: appliedTotal,
-              total,
-              ...limits,
-            });
-          }
-          appliedTotal = total;
-          appliedHasSwap = hasSwap;
-        }),
-      );
-      yield* applyMemoryLimits;
-      yield* setProperties(
-        AGENTS_PARENT_SLICE,
-        yield* prepareAgentParentSliceProperties({
-          fileSystem,
-          path,
-          runtimeDir,
-          slice: AGENTS_PARENT_SLICE,
-          properties: AGENTS_PARENT_PROPERTIES,
-        }),
-      );
-      const initialTotal = totalMemoryBytes();
-      const initialScopeMemoryMax = memoryPolicy.scopeMemoryMax(initialTotal);
-      yield* Effect.logInfo("Agent scopes are on", {
-        slice: AGENT_SLICE,
-        ...sliceLimits(initialTotal, yield* readHasSwap),
-        ...(initialScopeMemoryMax === undefined ? {} : { scopeMemoryMax: initialScopeMemoryMax }),
-        oomPolicy: supportsOomPolicy,
-      });
-      return {
-        systemdRun,
-        systemctl,
-        runtimeDir,
-        supportsOomPolicy,
-        applyMemoryLimits,
-        scopeMemoryProperties: () => memoryPolicy.scopeProperties(totalMemoryBytes()),
-      };
-    }),
-  );
-=======
   const findSystemd = Effect.fn("agentScope.findSystemd")(function* () {
     const runtimeDir = hostEnvironment.XDG_RUNTIME_DIR;
     if (runtimeDir === undefined || runtimeDir.length === 0) {
@@ -375,7 +258,6 @@ export const make = Effect.gen(function* () {
     }
     return { systemdRun, systemctl, runtimeDir };
   });
->>>>>>> upstream/main
 
   const setUpScopes = Effect.fn("agentScope.setUpScopes")(function* ({
     systemdRun,
@@ -429,6 +311,9 @@ export const make = Effect.gen(function* () {
       Effect.map((text) => /^SwapTotal:\s*0 kB$/m.exec(text) === null),
       Effect.orElseSucceed(() => true),
     );
+    const memoryPolicy = yield* readAgentScopeMemoryPolicy(hostEnvironment);
+    const sliceLimits = (total: number, hasSwap: boolean) =>
+      memoryPolicy.resolveSliceLimits(agentSliceMemoryLimits(total, hasSwap), total);
     let appliedTotal: number | undefined;
     let appliedHasSwap: boolean | undefined;
     const memoryLimitsLock = yield* Semaphore.make(1);
@@ -437,7 +322,7 @@ export const make = Effect.gen(function* () {
         const total = totalMemoryBytes();
         const hasSwap = yield* readHasSwap;
         if (total === appliedTotal && hasSwap === appliedHasSwap) return;
-        const limits = agentSliceMemoryLimits(total, hasSwap);
+        const limits = sliceLimits(total, hasSwap);
         const applied = yield* setProperties(AGENT_SLICE, [
           `MemoryHigh=${limits.high}`,
           `MemoryMax=${limits.max}`,
@@ -455,13 +340,23 @@ export const make = Effect.gen(function* () {
         appliedHasSwap = hasSwap;
       }),
     );
+    const parentSliceProperties = yield* prepareAgentParentSliceProperties({
+      fileSystem,
+      path,
+      runtimeDir,
+      slice: AGENTS_PARENT_SLICE,
+      properties: AGENTS_PARENT_PROPERTIES,
+    });
     yield* Effect.all(
-      [applyMemoryLimits, setProperties(AGENTS_PARENT_SLICE, AGENTS_PARENT_PROPERTIES)],
+      [applyMemoryLimits, setProperties(AGENTS_PARENT_SLICE, parentSliceProperties)],
       { concurrency: 2, discard: true },
     );
+    const initialTotal = totalMemoryBytes();
+    const initialScopeMemoryMax = memoryPolicy.scopeMemoryMax(initialTotal);
     yield* Effect.logInfo("Agent scopes are on", {
       slice: AGENT_SLICE,
-      ...agentSliceMemoryLimits(totalMemoryBytes(), yield* readHasSwap),
+      ...sliceLimits(initialTotal, yield* readHasSwap),
+      ...(initialScopeMemoryMax === undefined ? {} : { scopeMemoryMax: initialScopeMemoryMax }),
       oomPolicy: supportsOomPolicy,
     });
     return {
@@ -470,6 +365,7 @@ export const make = Effect.gen(function* () {
       runtimeDir,
       supportsOomPolicy,
       applyMemoryLimits,
+      scopeMemoryProperties: () => memoryPolicy.scopeProperties(totalMemoryBytes()),
     };
   });
 

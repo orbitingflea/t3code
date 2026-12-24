@@ -1,4 +1,5 @@
-import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId } from "@t3tools/contracts";
+import { DEFAULT_READ_ALOUD_SETTINGS } from "@t3tools/contracts/readAloud";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   isSilentSpokenCallReply,
   SPOKEN_CALL_SILENT_REPLY,

@@ -1,21 +1,23 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
+import { DELEGATED_TASK_MESSAGE_ID_PREFIX } from "@t3tools/contracts/fork/sessionViews";
 import {
-  DELEGATED_TASK_MESSAGE_ID_PREFIX,
   EventId,
   MessageId,
   NodeId,
   PlanId,
   ProjectId,
-  ProviderInstanceId,
   RunId,
-  SILENT_TRIGGER_MESSAGE_ID_PREFIX,
   ThreadId,
   TurnItemId,
-  WHILE_IDLE_COMPACTION_ID_PREFIX,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SILENT_TRIGGER_MESSAGE_ID_PREFIX } from "@t3tools/contracts/fork/threadSendOptions";
+import { WHILE_IDLE_COMPACTION_ID_PREFIX } from "@t3tools/contracts/fork/idleCompactionLevels";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

@@ -1,4 +1,4 @@
-import { Rpc } from "effect/rpc";
+import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
 
 import { AuthOrchestrationOperateScope, EnvironmentAuthorizationError } from "../auth.ts";

@@ -1,13 +1,6 @@
-<<<<<<< origin/main
-import {
-  ANTIGRAVITY_DEFAULT_MODEL,
-  ProviderSetupError,
-  TextGenerationError,
-} from "@t3tools/contracts";
-=======
 import { TextGenerationError } from "@t3tools/contracts/git";
 import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
->>>>>>> upstream/main
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

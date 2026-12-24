@@ -1,10 +1,10 @@
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
 import type {
-  MessageId,
   OrchestrationV2ConversationMessage,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { type Line, type LineEvent, type LineReply, step } from "@t3tools/message-line";
 import { extractLiveVoiceContext } from "@t3tools/shared/fork/liveVoicePrompt";
 

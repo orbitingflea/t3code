@@ -4,7 +4,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as SqlClient from "effect/sql/SqlClient";
-import { Flag } from "effect/cli";
+import * as Flag from "effect/cli/Flag";
 
 const VerifiedEventSequenceSchema = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 

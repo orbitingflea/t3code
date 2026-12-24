@@ -3,15 +3,17 @@ import {
   computeTreeChatDoneStateMap,
   getTreeNodeConsolidatedFromIds,
   isTreeNodeConsolidatedSummary,
+  type OrderedTreeChatBranch,
   projectRawOriginalTreeChatNodes,
   projectVisibleTreeChatNodes,
-  type OrderedTreeChatBranch,
-  type TreeChatNode,
   type TreeChatNodeDoneState,
-  type TreeChatSnapshot,
-  type TreeChatViewportState,
-  type TreeNodeId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/treeChatTopology";
+import type {
+  TreeChatNode,
+  TreeChatSnapshot,
+  TreeChatViewportState,
+  TreeNodeId,
+} from "@t3tools/contracts/fork/treeChat";
 
 import { formatTreeChatNodeText } from "@t3tools/shared/fork/voiceTranscription";
 

@@ -1,11 +1,9 @@
-import {
-  type ComposerContextId,
-  EnvironmentId,
-  MessageId,
-  type OrchestrationMessageContext,
-  ThreadId,
-  VOICE_TRANSCRIPTION_PENDING_MARKER,
-} from "@t3tools/contracts";
+import type {
+  ComposerContextId,
+  OrchestrationMessageContext,
+} from "@t3tools/contracts/composerContext";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { VOICE_TRANSCRIPTION_PENDING_MARKER } from "@t3tools/contracts/fork/voiceTranscription";
 import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

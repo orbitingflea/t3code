@@ -425,14 +425,10 @@ const make = Effect.gen(function* () {
   const read = (token: string, at?: number) =>
     Effect.sync(() => {
       const job = jobs.get(token);
-<<<<<<< origin/main
-      if (!job) return undefined;
-      job.pcm = null;
-=======
       // Media players reconnect after a truncated response. Replaying the same failed prefix
       // would make them retry forever instead of reporting a playback error.
       if (!job || job.failed) return undefined;
->>>>>>> upstream/main
+      job.pcm = null;
       // Players that cannot seek a stream of unknown length open it again where they want to be.
       const served = at === undefined ? 0 : job.chunks.length;
       let head: Stream.Stream<Uint8Array> = Stream.empty;

@@ -1,17 +1,17 @@
+import { CommandId, type ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
   IdleOnlySkipReason,
-  resolveProjectProviderInstanceEnabled,
-  ThreadId,
-  type ModelSelection,
-  type OrchestrationV2Command,
-  type OrchestrationV2Run,
-  type OrchestrationV2ServerCommand,
-  type OrchestrationV2ThreadProjection,
-  type OrchestratorMcpThreadSendInput,
   type OrchestratorMcpThreadSendSkippedResult,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/threadSendOptions";
+import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2Command,
+  OrchestrationV2Run,
+  OrchestrationV2ServerCommand,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
+import type { OrchestratorMcpThreadSendInput } from "@t3tools/contracts/orchestratorMcp";
 import {
   latestExecutedRun,
   latestRootProviderFailure,

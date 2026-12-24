@@ -3,7 +3,7 @@ import * as NodeHttp from "node:http";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
-import { constVoid } from "effect/Function";
+import * as Function from "effect/Function";
 import type { Browser, BrowserContext, CDPSession, Page } from "playwright-core";
 
 import * as ServerConfig from "../config.ts";
@@ -782,7 +782,7 @@ const readPageBrowserContextId = async (
       | undefined;
     return result?.targetInfo?.browserContextId;
   } finally {
-    await session.detach().catch(constVoid);
+    await session.detach().catch(Function.constVoid);
   }
 };
 
@@ -803,7 +803,7 @@ const resolveSubframeInitiatorUrlAcrossContexts = async (
         const found = findFrameInitiatorUrl(tree, frameId, useParentUrl);
         if (found !== undefined && found.length > 0) return found;
       } finally {
-        await session.detach().catch(constVoid);
+        await session.detach().catch(Function.constVoid);
       }
     }
   }
@@ -829,7 +829,7 @@ export function makeRouter(rules: ReadonlyArray<LoopbackRouteRule>): LoopbackRou
     const method = request.method.toUpperCase();
     const match = matchLoopbackRoute(rules, request.url, requestContext);
     if (match._tag === "Bypass") {
-      await cdp.send("Fetch.continueRequest", { requestId }).catch(constVoid);
+      await cdp.send("Fetch.continueRequest", { requestId }).catch(Function.constVoid);
       return;
     }
     if (match._tag === "Forbidden") {
@@ -841,7 +841,7 @@ export function makeRouter(rules: ReadonlyArray<LoopbackRouteRule>): LoopbackRou
           responseHeaders: [...FORBIDDEN_HEADERS],
           body: FORBIDDEN_BODY_BASE64,
         })
-        .catch(constVoid);
+        .catch(Function.constVoid);
       return;
     }
     const body = readCdpPostBody(request);
@@ -877,14 +877,14 @@ export function makeRouter(rules: ReadonlyArray<LoopbackRouteRule>): LoopbackRou
           responseHeaders: [...response.headers],
           body: response.body.toString("base64"),
         })
-        .catch(constVoid);
+        .catch(Function.constVoid);
     } catch (cause) {
       await cdp
         .send("Fetch.failRequest", {
           requestId,
           errorReason: mapCdpErrorReason(cause),
         })
-        .catch(constVoid);
+        .catch(Function.constVoid);
     }
   };
 
@@ -1078,7 +1078,7 @@ export function makeRouter(rules: ReadonlyArray<LoopbackRouteRule>): LoopbackRou
       installedContexts.add(context);
       if (typeof context.on === "function") {
         context.on("page", (newPage) => {
-          void installPage(context, newPage).catch(constVoid);
+          void installPage(context, newPage).catch(Function.constVoid);
         });
       }
     }

@@ -1,4 +1,4 @@
-import type { RightPanelMenuChoice } from "@t3tools/contracts";
+import type { RightPanelMenuChoice } from "@t3tools/contracts/fork/rightPanelMenu";
 import { Navigate } from "@tanstack/react-router";
 import {
   Bot,

@@ -1,9 +1,8 @@
+import { ComposerContextId, OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import {
-  ComposerContextId,
   LIVE_VOICE_CONTEXT_KIND,
   LIVE_VOICE_MAX_SELECTED_TEXT_CHARS,
-  OrchestrationMessageContext,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 

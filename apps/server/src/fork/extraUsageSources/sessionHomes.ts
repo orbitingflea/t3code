@@ -2,7 +2,8 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import type { ServerSettings, UsageProviderKind } from "@t3tools/contracts";
+import type { ServerSettings } from "@t3tools/contracts/settings";
+import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import type { ProviderUsageScan, TranscriptUsageFormat } from "@t3tools/provider-core/server/usage";
 import * as Effect from "effect/Effect";
 

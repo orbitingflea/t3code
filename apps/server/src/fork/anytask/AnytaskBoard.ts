@@ -1,11 +1,11 @@
 import {
-  AnytaskState,
-  AnytaskTaskId,
-  rollupAnytaskThreadStatuses,
   type AnytaskSnapshot,
+  AnytaskState,
   type AnytaskSummary,
+  AnytaskTaskId,
   type AnytaskTaskReadResult,
-} from "@t3tools/contracts";
+  rollupAnytaskThreadStatuses,
+} from "@t3tools/contracts/fork/anytaskDashboard";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Context from "effect/Context";

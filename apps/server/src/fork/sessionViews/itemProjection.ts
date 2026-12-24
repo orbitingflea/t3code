@@ -1,11 +1,10 @@
 import {
   idleCompactionOf,
-  isSilentTriggerMessageId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2TurnItem,
-  type SessionViewItemKind,
-  type SessionViewMode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { isSilentTriggerMessageId } from "@t3tools/contracts/fork/threadSendOptions";
+import type { SessionViewItemKind, SessionViewMode } from "@t3tools/contracts/fork/sessionViews";
 
 import { WITHHELD, withoutWebhookUrlToken } from "../../scheduledTasks/webhookUrlToken.ts";
 

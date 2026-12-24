@@ -1,13 +1,9 @@
-import type {
-  ChatAttachment,
-  MessageId,
-  ModelSelection,
-  OrchestrationMessageContext,
-  OrchestrationV2ConversationMessage,
-  RunId,
-  ThreadId,
-  VoiceMessageTranscripts,
-} from "@t3tools/contracts";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
+import type { VoiceMessageTranscripts } from "@t3tools/contracts/fork/voiceTranscription";
 import { extractLiveVoiceContext } from "@t3tools/shared/fork/liveVoicePrompt";
 import {
   hasChatVoiceAttachments,

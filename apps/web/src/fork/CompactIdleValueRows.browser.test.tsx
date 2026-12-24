@@ -1,9 +1,9 @@
 import { render } from "../../test/render";
 import {
-  compactIdleChoicePatch,
   type CompactIdleChoice,
-  DEFAULT_SERVER_SETTINGS,
-} from "@t3tools/contracts";
+  compactIdleChoicePatch,
+} from "@t3tools/contracts/fork/compactIdleChoice";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";

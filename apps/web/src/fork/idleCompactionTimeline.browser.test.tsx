@@ -1,10 +1,9 @@
 import {
   AUTO_WINDOW_COMPACTION_ID_PREFIX,
-  EnvironmentId,
-  MessageId,
-  type OrchestrationV2ProjectedTurnItem,
   WHILE_IDLE_COMPACTION_ID_PREFIX,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/idleCompactionLevels";
+import { EnvironmentId, MessageId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
 import type { LegendListRef } from "@legendapp/list/react";
 import { createRef } from "react";
 import { describe, expect, it } from "vite-plus/test";

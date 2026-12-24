@@ -1,21 +1,23 @@
 import {
   isProviderNativeSubagentThread,
-  OrchestratorMcpFailure,
-  silentTriggerMessageId,
-  type MessageId,
   type OrchestrationV2AppThread,
-  type OrchestratorMcpThreadSendHeldResult,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  OrchestratorMcpFailure,
   type OrchestratorMcpThreadSendInput,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestratorMcp";
+import {
+  type OrchestratorMcpThreadSendHeldResult,
+  silentTriggerMessageId,
+} from "@t3tools/contracts/fork/threadSendOptions";
+import type { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { McpSchema } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
 
 import * as ServerConfig from "../../config.ts";
 import type { ThreadManagementSendMode } from "../../orchestration-v2/ThreadManagementService.ts";

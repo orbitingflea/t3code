@@ -3,18 +3,20 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   CloudSpeechSynthesisProvider,
   DEFAULT_READ_ALOUD_SETTINGS,
-  DEFAULT_READ_ALOUD_SPEED,
   READ_ALOUD_LABELS,
   READ_ALOUD_SPEEDS,
   ReadAloudSettings,
   SpeechSynthesisError,
   SpeechSynthesisRequest,
+} from "../readAloud.ts";
+import {
+  DEFAULT_READ_ALOUD_SPEED,
   cloudSpeechSynthesisApiKeyProvider,
   cloudSpeechSynthesisCompanyName,
   cloudSpeechSynthesisHostAuthDescription,
   cloudSpeechSynthesisHostAuthSummary,
   cloudSpeechSynthesisSupportsHostAuth,
-} from "../index.ts";
+} from "./cloudSpeechSynthesis.ts";
 
 const decodeReadAloudSettings = Schema.decodeUnknownSync(ReadAloudSettings);
 const decodeSpeechSynthesisRequest = Schema.decodeSync(SpeechSynthesisRequest);

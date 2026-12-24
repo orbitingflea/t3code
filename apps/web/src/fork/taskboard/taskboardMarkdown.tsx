@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { joinPath } from "@t3tools/shared/fileLinks";
 import {
   isMarkdownFileLinkLabel,
@@ -7,7 +8,7 @@ import {
   normalizeMarkdownLinkDestination,
 } from "@t3tools/shared/markdownLinks";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { createContext, use } from "react";
 
 import ChatMarkdown from "../../components/ChatMarkdown";

@@ -2,7 +2,7 @@ import {
   SpokenCallSentenceExtractor,
   type SpokenCallAssistantItem,
 } from "@t3tools/client-runtime/fork/spoken-call-speech";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";

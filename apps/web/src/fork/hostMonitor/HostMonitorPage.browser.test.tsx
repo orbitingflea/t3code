@@ -1,12 +1,8 @@
 import "~/index.css";
 
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import {
-  EnvironmentId,
-  type HostMonitorProcess,
-  type HostMonitorSnapshot,
-  ProjectId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { HostMonitorProcess, HostMonitorSnapshot } from "@t3tools/contracts/fork/hostMonitor";
 import {
   createMemoryHistory,
   createRootRoute,

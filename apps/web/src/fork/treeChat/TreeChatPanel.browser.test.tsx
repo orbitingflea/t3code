@@ -2,11 +2,9 @@ import "~/index.css";
 
 import { RegistryContext } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   TREE_CHAT_MAX_QUOTE_LENGTH,
-  ThreadId,
-  TreeNodeId,
   type TreeChatDeleteUserNodeInput,
   type TreeChatDispatchActionInput,
   type TreeChatEditUserNodeInput,
@@ -17,8 +15,9 @@ import {
   type TreeChatSetDoneOverrideInput,
   type TreeChatSetReactionInput,
   type TreeChatSnapshot,
-} from "@t3tools/contracts";
-import type { Atom } from "effect/reactivity";
+  TreeNodeId,
+} from "@t3tools/contracts/fork/treeChat";
+import type * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

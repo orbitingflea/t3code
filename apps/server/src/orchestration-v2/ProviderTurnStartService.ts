@@ -1,21 +1,6 @@
-<<<<<<< origin/main
-import {
-  VOICE_TRANSCRIPTION_FAILED_ERROR_CODE,
-  WORKSPACE_MISSING_ERROR_CODE,
-  missingWorkspaceMessage,
-  withMessageSenderNote,
-} from "@t3tools/contracts";
-import {
-  classifyCodexManagedError,
-  isCodexRejectedAudioInput,
-} from "../provider/CodexManagedErrors.ts";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
-import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import { VOICE_TRANSCRIPTION_FAILED_ERROR_CODE } from "@t3tools/contracts/fork/voiceTranscription";
+import { withMessageSenderNote } from "@t3tools/contracts/orchestrationV2";
 import { appendLiveVoicePromptContext } from "@t3tools/shared/fork/liveVoicePrompt";
-import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
-=======
->>>>>>> upstream/main
 import {
   CommandId,
   RunId,

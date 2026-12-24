@@ -1,4 +1,4 @@
-import type { ContextMenuItem } from "@t3tools/contracts";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 
 /**
  * The role of the checkable items in one menu list: a lone checkable item is a switch, such as

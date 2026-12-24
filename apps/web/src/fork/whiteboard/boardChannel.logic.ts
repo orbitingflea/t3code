@@ -1,5 +1,5 @@
 // The board channel's decisions, apart from windows and frames (boardChannel.ts wires them).
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 /** Whether a thread can show this machine's shared board in the right panel. */
 export function isBoardOffered(input: {

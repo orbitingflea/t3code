@@ -1,4 +1,4 @@
-import type { TreeChatNode, TreeNodeId } from "@t3tools/contracts";
+import type { TreeChatNode, TreeNodeId } from "@t3tools/contracts/fork/treeChat";
 import { formatTreeChatNodeText } from "@t3tools/shared/fork/voiceTranscription";
 
 import { getTreeChatNodeDoneState, type TreeChatNodeDoneState } from "./treeChatDone";

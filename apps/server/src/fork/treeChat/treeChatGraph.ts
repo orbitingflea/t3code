@@ -1,4 +1,5 @@
-import type { ThreadId, TreeNodeId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { TreeNodeId } from "@t3tools/contracts/fork/treeChat";
 
 export interface TreeChatGraphNode {
   readonly id: TreeNodeId;

@@ -1,14 +1,15 @@
+import type { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  type CommandId,
   HIDDEN_THREAD_TAG,
-  type ThreadId,
   isHiddenThread,
-  type OrchestrationV2Actor,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2Command,
   withHiddenThreadTag,
   withoutHiddenThreadTag,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/sidebarHidden";
+import type {
+  OrchestrationV2Actor,
+  OrchestrationV2AppThread,
+  OrchestrationV2Command,
+} from "@t3tools/contracts/orchestrationV2";
 import type * as DateTime from "effect/DateTime";
 
 export const SIDEBAR_HIDDEN_MIGRATION_KEY = "sidebar_hidden_v1" as const;

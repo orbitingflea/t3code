@@ -1,13 +1,9 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type {
-  EnvironmentId,
-  LiveVoiceReplyMode,
-  ModelSelection,
-  ProjectId,
-  ProviderDriverKind,
-  RuntimeMode,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { LiveVoiceReplyMode } from "@t3tools/contracts/fork/voiceTurnEndpoint";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Option from "effect/Option";
 import { AudioLinesIcon, PhoneIcon } from "lucide-react";
 import { useSyncExternalStore, type PointerEvent } from "react";

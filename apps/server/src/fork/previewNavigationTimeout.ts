@@ -1,5 +1,6 @@
-import type { PreviewAutomationLoadError, PreviewNavStatus } from "@t3tools/contracts";
-import { constVoid } from "effect/Function";
+import type { PreviewAutomationLoadError } from "@t3tools/contracts/previewAutomation";
+import type { PreviewNavStatus } from "@t3tools/contracts/preview";
+import * as Function from "effect/Function";
 
 import * as ServerBrowserPage from "../preview/ServerBrowserPage.ts";
 
@@ -87,7 +88,7 @@ export const make = <Tab extends TimeoutTab>(callbacks: TimeoutTrackerCallbacks<
     attempt: NavigationAttempt,
     navigation: Promise<unknown>,
   ): Promise<void> =>
-    navigation.then(constVoid, (cause: unknown) => {
+    navigation.then(Function.constVoid, (cause: unknown) => {
       if (
         !isNavigationTimeoutError(cause) ||
         latestAttempt.get(tab) !== attempt.attemptId ||
@@ -118,7 +119,7 @@ export const make = <Tab extends TimeoutTab>(callbacks: TimeoutTrackerCallbacks<
         title: "",
         ...NAVIGATION_TIMEOUT_NET_ERROR,
       });
-      void tab.cdp.send("Page.stopLoading").catch(constVoid);
+      void tab.cdp.send("Page.stopLoading").catch(Function.constVoid);
     });
 
   const track = (tab: Tab, url: string, start: () => Promise<unknown>): Promise<void> =>

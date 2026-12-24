@@ -1,4 +1,5 @@
-import { DEFAULT_CLIENT_SETTINGS, FileLinkPathDepth } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { FileLinkPathDepth } from "@t3tools/contracts/fork/fileLinkPathDepth";
 
 import { SettingResetButton, SettingsRow } from "~/components/settings/settingsLayout";
 import { useSearchableSetting } from "~/components/settings/settingsSearch";

@@ -1,5 +1,6 @@
 import type { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip";
-import type { AnytaskSummary, ScopedThreadRef } from "@t3tools/contracts";
+import type { AnytaskSummary } from "@t3tools/contracts/fork/anytaskDashboard";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ChevronRightIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 

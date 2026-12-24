@@ -1,4 +1,5 @@
-import { EnvironmentId, type EditorId, type RemoteOpenTarget } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EditorId, RemoteOpenTarget } from "@t3tools/contracts/editor";
 import { shortcutLabelForCommand } from "~/keybindings";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 

@@ -1,4 +1,4 @@
-import type { AssistantCitation } from "@t3tools/contracts";
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 
 export const TASKBOARD_TASK_ID_PREFIX = "taskboard-task-";
 

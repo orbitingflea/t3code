@@ -1,4 +1,4 @@
-import type { TreeNodeId } from "@t3tools/contracts";
+import type { TreeNodeId } from "@t3tools/contracts/fork/treeChat";
 import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { useStableCallback } from "../../hooks/useStableCallback";

@@ -1,4 +1,4 @@
-import type { FileLinkPathDepth } from "@t3tools/contracts";
+import type { FileLinkPathDepth } from "@t3tools/contracts/fork/fileLinkPathDepth";
 import { describe, expect, it } from "vite-plus/test";
 
 import { type FileLinkPathMeta, fileLinkPathPrefix, repeatedFileNames } from "./fileLinkPathDepth";

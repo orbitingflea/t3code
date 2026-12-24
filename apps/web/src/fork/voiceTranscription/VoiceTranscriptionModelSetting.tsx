@@ -1,4 +1,5 @@
-import type { ModelSelection, ProviderInstanceId } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   defaultVoiceTranscriptionModelOptions,
   isProviderEnabledForVoiceTranscription,
@@ -60,7 +61,11 @@ export function VoiceTranscriptionModelSetting() {
       ),
     ]),
   );
-  const modelDisabledReason = useScopedModelDisabledReason(settings, instanceEntries, false);
+  const modelDisabledReason = useScopedModelDisabledReason(
+    "voiceTranscriptionModelSelection",
+    settings,
+    instanceEntries,
+  );
 
   const saveSelection = (next: ModelSelection) => {
     const reason = modelDisabledReason(next.instanceId, next.model);

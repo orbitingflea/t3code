@@ -1,22 +1,17 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { compactIdleChoice } from "@t3tools/contracts/fork/compactIdleChoice";
 import {
-  ClientSettingsSchema,
-<<<<<<< origin/main
   type ClientSettingsPatch,
-  compactIdleChoice,
-  type EnvironmentId,
-=======
->>>>>>> upstream/main
+  ClientSettingsSchema,
   globalIdleCompaction,
   idleCompactionPatch,
   isNullableProjectSettingsOverride,
-  readsIdleCompactionModes,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
-  ServerSettings,
-  type ClientSettingsPatch,
   type ProjectScopedServerSettingKey,
   type ProjectSettingsOverrides,
+  readsIdleCompactionModes,
+  ServerSettings,
   type ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
 import type { T3ProjectFile } from "@t3tools/contracts/t3ProjectFile";
@@ -25,16 +20,15 @@ import { isSettingsConfigPending } from "@t3tools/client-runtime/state/shared-se
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import {
   clearProjectSettingsOverrides,
+  type ProjectSettingSource,
   resolveProjectSettings,
   resolveWorktreeCleanup,
-  type ProjectSettingSource,
 } from "@t3tools/shared/projectSettings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as Equal from "effect/Equal";
 import * as Cause from "effect/Cause";
 import * as Atom from "effect/reactivity/Atom";
-import { type M, mSource, getMessages, msg } from "gt-react";
-
+import { getMessages, type M, msg, mSource } from "gt-react";
 import { resolveVersionMismatch } from "../../versionSkew";
 import type { ResolvedSettingsScope } from "./settingsScope";
 

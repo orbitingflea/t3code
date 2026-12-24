@@ -2,8 +2,8 @@ import {
   AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
   AuthTerminalOperateScope,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import {

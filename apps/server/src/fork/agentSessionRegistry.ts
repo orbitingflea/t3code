@@ -1,9 +1,8 @@
 import {
   isProviderNativeSubagentThread,
   type OrchestrationV2StoredEvent,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import * as Digest from "effect/crypto/Digest";

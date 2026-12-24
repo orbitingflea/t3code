@@ -8,24 +8,17 @@ import {
   withI18nMessage,
 } from "../errors/translatable.ts";
 import {
-  EnvironmentAuthorizationError,
-  authScopeRequiredResponse,
   type AuthEnvironmentScope,
+  authScopeRequiredResponse,
+  EnvironmentAuthorizationError,
 } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  clientRpcRequiredScopes,
   type ClientGuardedRpcTag,
-<<<<<<< origin/main
-  ORCHESTRATION_V2_WS_METHODS,
-  TREE_CHAT_WS_METHODS,
-  WS_METHODS,
-} from "@t3tools/contracts";
-=======
+  clientRpcRequiredScopes,
 } from "@t3tools/contracts/clientRpcPermissions";
 import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
->>>>>>> upstream/main
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -35,10 +28,10 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as RpcClientError from "effect/rpc/RpcClientError";
-
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
+import { TREE_CHAT_WS_METHODS } from "@t3tools/contracts/fork/treeChat";
 
 export class EnvironmentRpcUnavailableError extends Schema.TaggedError<EnvironmentRpcUnavailableError>()(
   "EnvironmentRpcUnavailableError",

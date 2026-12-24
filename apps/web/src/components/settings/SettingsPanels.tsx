@@ -17,29 +17,19 @@ import { useRef, useState } from "react";
 import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
 import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  AgentFeedbackMode,
-<<<<<<< origin/main
   COMPACT_IDLE_CHOICES,
   compactIdleChoice,
   compactIdleChoicePatch,
-  type DesktopUpdateChannel,
   type CompactIdleChoice,
-  ProviderDriverKind,
-  type ProviderInstanceId,
-  type SidebarProjectGroupingMode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/compactIdleChoice";
 import {
-=======
-  IDLE_COMPACTION_MODES,
-  globalIdleCompaction,
->>>>>>> upstream/main
+  AgentFeedbackMode,
   DEFAULT_UNIFIED_SETTINGS,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   SidebarProjectSortOrder,
   ScreenReaderAnnouncements,
   ToolCallVisibility,
-  type IdleCompactionMode,
   type SidebarProjectGroupingMode,
   type DiffLayout,
   type ResponseStreamingMode,

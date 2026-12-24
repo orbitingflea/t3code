@@ -1,13 +1,13 @@
 import {
-  OrchestrationV2AppThreadJson,
-  OrchestrationV2RunJson,
-  OrchestrationV2SubagentJson,
-  ThreadId,
   type OrchestrationV2AppThread,
+  OrchestrationV2AppThreadJson,
   type OrchestrationV2DomainEvent,
+  OrchestrationV2RunJson,
   type OrchestrationV2ServerCommand,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
+  OrchestrationV2SubagentJson,
+} from "@t3tools/contracts/orchestrationV2";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

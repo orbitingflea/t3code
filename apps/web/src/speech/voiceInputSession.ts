@@ -1,39 +1,31 @@
 import {
   postProcessEnvironmentTranscript,
-  VoiceInputController,
-  VoiceTranscriptionError,
   resolveVoiceInputState,
-  voiceInputBlocksSubmission,
   type VoiceDraftSnapshot,
+  voiceInputBlocksSubmission,
+  VoiceInputController,
   type VoiceInputControllerDependencies,
   type VoiceInputFailure,
   type VoiceInputState,
+  VoiceTranscriptionError,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { EnvironmentInternalError } from "@t3tools/contracts/environmentHttp";
+import type { ServerModelDictationContext } from "@t3tools/contracts/fork/voiceTranscription";
 import { type ClientSettings, DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type {
   CloudSpeechModelId,
   CloudSpeechProvider,
   EnvironmentSpeechStatus,
-  ServerModelDictationContext,
   SpeechCustomWords,
   SpeechPostProcessingOptions,
   SpeechStreamText,
   SpeechTranscriptionOptions,
-<<<<<<< origin/main
-} from "@t3tools/contracts";
-import { DEFAULT_CLIENT_SETTINGS, EnvironmentInternalError } from "@t3tools/contracts";
-import { isSilentVoiceSamples } from "@t3tools/shared/fork/voiceTranscription";
-import { encodeSpeechWav, resolveSpeechVocabulary } from "@t3tools/shared/speech";
-=======
 } from "@t3tools/contracts/speech";
-import { resolveSpeechVocabulary } from "@t3tools/shared/speech";
->>>>>>> upstream/main
+import { encodeSpeechWav, resolveSpeechVocabulary } from "@t3tools/shared/speech";
 import * as Schema from "effect/Schema";
 import { useEffect, useSyncExternalStore } from "react";
-
 import { toastManager } from "../components/ui/toast";
 import { randomUUID } from "../lib/utils";
 import { chooseRecordingMicrophone } from "./browserMicrophones";
@@ -45,6 +37,7 @@ import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import { bindAudioGrant, readCleanupGrant, readRawAudioChoice } from "./voiceConsent";
 import { getMessages, msg, useMessages } from "gt-react";
 import { translatableError, translatableMessage } from "@t3tools/client-runtime/errors";
+import { isSilentVoiceSamples } from "@t3tools/shared/fork/voiceTranscription";
 
 const isEnvironmentInternalError = Schema.is(EnvironmentInternalError);
 

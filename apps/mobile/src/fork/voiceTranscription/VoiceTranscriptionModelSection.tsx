@@ -1,5 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { isManagedSettingPath, type EnvironmentId, type ModelSelection } from "@t3tools/contracts";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { buildVoiceTranscriptionChoiceRows } from "@t3tools/shared/fork/voiceTranscription";
 
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";

@@ -1,10 +1,10 @@
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
-  ScopedThreadRef,
   TreeChatDoneOverride,
   TreeChatReactionEmoji,
   TreeChatVoiceAttachment,
   TreeNodeId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/treeChat";
 import { memo } from "react";
 
 import {

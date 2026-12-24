@@ -1,9 +1,10 @@
 import {
   collectExclusiveSubtreeIds,
-  CommandId,
-  MessageId,
   projectVisibleTreeChatNodes,
-  silentTriggerMessageId,
+} from "@t3tools/contracts/fork/treeChatTopology";
+import { CommandId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { silentTriggerMessageId } from "@t3tools/contracts/fork/threadSendOptions";
+import {
   TREE_CHAT_CONSOLIDATE_TOOL_NAME,
   TREE_CHAT_DELETE_TOOL_NAME,
   TREE_CHAT_EDIT_TOOL_NAME,
@@ -12,11 +13,6 @@ import {
   TREE_CHAT_READ_TOOL_NAME,
   TREE_CHAT_REPLY_TOOL_NAME,
   TREE_CHAT_WS_METHODS,
-  TreeChatError,
-  TreeNodeId,
-  type ChatFileAttachment,
-  type RunId,
-  type ThreadId,
   type TreeChatActionKind,
   type TreeChatCompactionBoundary,
   type TreeChatDeleteUserNodeInput,
@@ -24,6 +20,7 @@ import {
   type TreeChatDispatchActionInput,
   type TreeChatDispatchActionResult,
   type TreeChatEditUserNodeInput,
+  TreeChatError,
   type TreeChatExpandConsolidatedInput,
   type TreeChatExpandConsolidatedResult,
   type TreeChatNode,
@@ -38,8 +35,10 @@ import {
   type TreeChatStreamEvent,
   type TreeChatViewportState,
   type TreeChatVoiceAttachment,
+  TreeNodeId,
   type TreeNodeRole,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/treeChat";
+import type { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import {
   formatTreeChatNodeText,
   parseTreeChatVoiceNodeId,

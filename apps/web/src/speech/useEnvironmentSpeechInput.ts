@@ -15,27 +15,7 @@ import type {
   EnvironmentPresentation as BaseEnvironmentPresentation,
   PreparedConnection,
 } from "@t3tools/client-runtime/connection";
-<<<<<<< origin/main
-import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  CLOUD_SPEECH_LABELS,
-} from "@t3tools/contracts";
-import type {
-  EnvironmentId,
-  EnvironmentSpeechModel,
-  EnvironmentSpeechStatus,
-  ProjectId,
-  ServerModelDictationContext,
-  ServerProvider,
-  SpeechBenchmarkTier,
-} from "@t3tools/contracts";
-import {
-  resolveServerModelDictationStatus,
-  scopeServerModelDictationContext,
-} from "@t3tools/shared/fork/voiceTranscription";
-=======
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   CLOUD_SPEECH_LABELS,
@@ -43,7 +23,12 @@ import {
   type EnvironmentSpeechStatus,
   type SpeechBenchmarkTier,
 } from "@t3tools/contracts/speech";
->>>>>>> upstream/main
+import type { ServerModelDictationContext } from "@t3tools/contracts/fork/voiceTranscription";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import {
+  resolveServerModelDictationStatus,
+  scopeServerModelDictationContext,
+} from "@t3tools/shared/fork/voiceTranscription";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { chooseSetupSpeechModel } from "@t3tools/shared/speech";
 import { useNavigate } from "@tanstack/react-router";
@@ -280,7 +265,7 @@ const selectLevel = (activity: VoiceInputSessionActivity) => activity.level;
 export function useEnvironmentSpeechInput(input: HookInput) {
   const m = useStableCallback(useMessages());
   const navigate = useNavigate();
-  const [rawAudioChoice] = useRawAudioChoice();
+  const [rawAudioChoice, setRawAudioChoice] = useRawAudioChoice();
   const destination = useVoiceTranscriptionDestination();
   const prepared = destination.prepared;
   const onDevice = destination.onDevice === true;
@@ -749,6 +734,18 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       return;
     }
     if (!destinationSession) return;
+    if (rawAudioChoice === null && input.acceptsAudio) {
+      setRawAudioChoice(false);
+      toastManager.add({
+        type: "info",
+        title: m(msg("This model accepts audio. You can turn on raw audio in Voice settings.")),
+        timeout: 8000,
+        actionProps: {
+          children: m(msg("Voice settings")),
+          onClick: () => void navigate({ to: "/settings/voice", hash: "voice-raw-audio" }),
+        },
+      });
+    }
     const request = ++startRequestRef.current;
     const owner = latestRef.current.input.ownerKey;
     if (onDevice || cloudProvider || serverModel) {

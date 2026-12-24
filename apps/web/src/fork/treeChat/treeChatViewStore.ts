@@ -1,4 +1,4 @@
-import type { TreeNodeId } from "@t3tools/contracts";
+import type { TreeNodeId } from "@t3tools/contracts/fork/treeChat";
 import { create } from "zustand";
 
 import type { TreeCardComposerMode } from "./TreeChatCard";

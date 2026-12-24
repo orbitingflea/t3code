@@ -1,5 +1,5 @@
-import type { OrchestratorMcpThreadSendResult } from "@t3tools/contracts";
-import { Flag } from "effect/cli";
+import type { OrchestratorMcpThreadSendResult } from "@t3tools/contracts/orchestratorMcp";
+import * as Flag from "effect/cli/Flag";
 
 export const threadSendForkFlags = {
   idleOnly: Flag.Boolean("idle-only").pipe(

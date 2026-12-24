@@ -107,12 +107,8 @@ export interface SettingsSearchAvailability {
   readonly hasTextGeneratorsEnvironment?: boolean;
   readonly hasPrimaryEnvironment?: boolean;
   readonly hasSecretProvidersEnvironment?: boolean;
-<<<<<<< origin/main
   /** True on a whiteboard board host, where board-host-only settings are available. */
   readonly isBoardHost?: boolean;
-  readonly hasMcpGatewayEnvironment?: boolean;
-=======
->>>>>>> upstream/main
 }
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
@@ -1977,13 +1973,8 @@ export function filterAvailableSettingsSearchItems(
       (!item.deleteOldToolCallsOnly || availability.hasDeleteOldToolCallsEnvironment === true) &&
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
-<<<<<<< origin/main
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true) &&
-      (!item.boardHostOnly || availability.isBoardHost === true) &&
-      (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true),
-=======
-      (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true),
->>>>>>> upstream/main
+      (!item.boardHostOnly || availability.isBoardHost === true),
   );
 }
 

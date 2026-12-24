@@ -5,20 +5,11 @@
  */
 import {
   EnvironmentId,
-<<<<<<< origin/main
-  type OrchestrationV2ProviderThread,
-  ProviderDriverKind,
-  ProviderInstanceId,
-=======
->>>>>>> upstream/main
   ProviderSessionId,
   ProviderThreadId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2ProviderThread,
-  OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts/orchestrationV2";
+import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Context from "effect/Context";

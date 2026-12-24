@@ -1,11 +1,13 @@
 import "~/index.css";
 
-import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, type ServerConfig } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import type {
   ConnectionCatalogEntry,
   SupervisorConnectionState,
 } from "@t3tools/client-runtime/connection";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";

@@ -1,4 +1,4 @@
-import { CommandId, MessageId } from "@t3tools/contracts";
+import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
 import { backgroundWorkNotification } from "@t3tools/provider-core/server/notification";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

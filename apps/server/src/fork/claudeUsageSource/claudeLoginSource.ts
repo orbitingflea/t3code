@@ -1,9 +1,8 @@
 import {
-  UsageLimitSourceError,
-  type ClaudeSettings,
   type ServerProviderResetCredits,
-  type UsageLimitSourceConfig,
-} from "@t3tools/contracts";
+  UsageLimitSourceError,
+} from "@t3tools/contracts/providerUsageLimits";
+import type { ClaudeSettings, UsageLimitSourceConfig } from "@t3tools/contracts/settings";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

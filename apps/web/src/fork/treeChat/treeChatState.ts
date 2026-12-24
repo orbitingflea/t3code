@@ -4,9 +4,9 @@ import {
   createEnvironmentRpcSubscriptionAtomFamily,
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
-  type EnvironmentId,
-  type ScopedThreadRef,
   TREE_CHAT_WS_METHODS,
   type TreeChatDeleteUserNodeInput,
   type TreeChatDispatchActionInput,
@@ -18,8 +18,9 @@ import {
   type TreeChatSetReactionInput,
   type TreeChatSnapshot,
   type TreeChatStreamEvent,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+} from "@t3tools/contracts/fork/treeChat";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import * as Stream from "effect/Stream";
 
 import { connectionAtomRuntime } from "../../connection/runtime";

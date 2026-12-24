@@ -1,11 +1,8 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import {
-  AuthFilesystemReadScope,
-  type AnytaskState,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import type { AnytaskState } from "@t3tools/contracts/fork/anytaskDashboard";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 import { memo, useSyncExternalStore } from "react";
 
 import { useSidebarVisibility } from "../../components/ui/sidebar";

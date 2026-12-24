@@ -1,4 +1,4 @@
-import { VOICE_TURN_ENDPOINT_SAMPLE_RATE } from "@t3tools/contracts";
+import { VOICE_TURN_ENDPOINT_SAMPLE_RATE } from "@t3tools/contracts/fork/voiceTurnEndpoint";
 
 const RIFF_TAG = 0x52494646;
 const WAVE_TAG = 0x57415645;

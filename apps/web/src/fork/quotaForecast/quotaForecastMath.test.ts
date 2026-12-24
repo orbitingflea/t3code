@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { QuotaForecastHistoryPoint } from "@t3tools/contracts";
+import type { QuotaForecastHistoryPoint } from "@t3tools/contracts/fork/quotaForecast";
 
 import {
   buildForecastSeries,

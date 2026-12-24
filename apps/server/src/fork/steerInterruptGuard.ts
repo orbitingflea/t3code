@@ -1,10 +1,8 @@
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2Run,
-  ProviderTurnId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderTurnId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 
 import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";

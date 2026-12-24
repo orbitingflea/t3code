@@ -1,9 +1,10 @@
+import { getTreeNodeConsolidatedById } from "@t3tools/contracts/fork/treeChatTopology";
+import { NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
-  getTreeNodeConsolidatedById,
-  NonNegativeInt,
   OrchestratorMcpClientRequestId,
   OrchestratorMcpFailure,
-  ThreadId,
+} from "@t3tools/contracts/orchestratorMcp";
+import {
   TREE_CHAT_CONSOLIDATE_TOOL_NAME,
   TREE_CHAT_DELETE_TOOL_NAME,
   TREE_CHAT_EDIT_TOOL_NAME,
@@ -23,11 +24,12 @@ import {
   TreeChatViewportState,
   TreeNodeId,
   TreeNodeRole,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/treeChat";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../../mcp/McpToolAccess.ts";

@@ -1,13 +1,5 @@
 import {
   CommandId,
-<<<<<<< origin/main
-  isCompactionCommandMessage,
-  isDelegatedAppThread,
-  isListedThreadLineage,
-  isOrchestrationV2TerminalRunStatus,
-  isOrchestrationV2WorkActive,
-=======
->>>>>>> upstream/main
   MessageId,
   ProjectId,
   RunId,
@@ -23,6 +15,7 @@ import {
   type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
 } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   type OrchestrationV2SearchThreadInput,
@@ -31,11 +24,6 @@ import {
   type OrchestrationV2StopWorkflowInput,
   type OrchestrationV2ForceStopThreadInput,
   type OrchestrationV2ForceStopThreadResult,
-<<<<<<< origin/main
-  type ModelSelection,
-  type OrchestrationMessageContext,
-=======
->>>>>>> upstream/main
   type OrchestrationV2Actor,
   type OrchestrationV2Command,
   type OrchestrationV2GetTurnItemResult,
@@ -53,6 +41,7 @@ import {
   isCompactionCommandMessage,
   isDelegatedAppThread,
   isListedThreadLineage,
+  isOrchestrationV2TerminalRunStatus,
   isOrchestrationV2WorkActive,
   OrchestrationV2StopWorkflowError,
   OrchestrationV2ForceStopThreadError,
@@ -1448,17 +1437,12 @@ const make = Effect.gen(function* () {
       if (input.runId !== undefined && neverStarted(run)) return { resultRun: run, runs: [] };
       const all = yield* getProjectThreadRecords(
         input,
-<<<<<<< origin/main
-        ["runs", "messages", "subagents", "providerThreads", "backgroundJobs"],
-        { messageRoles: ["user"], monitorNotificationsOnly: true },
-=======
-        ["runs", "messages", "subagents", "providerThreads", "runtimeRequests"],
+        ["runs", "messages", "subagents", "providerThreads", "backgroundJobs", "runtimeRequests"],
         {
           messageRoles: ["user"],
           monitorNotificationsOnly: true,
           runtimeRequestStatuses: ["pending"],
         },
->>>>>>> upstream/main
       );
       // A run's work is its own tasks and the wakes they lead to, not what a message sent to the
       // thread after it started: that would hold it until the whole queue drains. A later run

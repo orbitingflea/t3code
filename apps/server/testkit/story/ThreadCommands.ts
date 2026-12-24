@@ -1,24 +1,15 @@
 import {
   type CommandId,
+  IsoDateTime,
   type MessageId,
-<<<<<<< origin/main
-  type ModelSelection,
-  type OrchestrationV2Command,
-  type OrchestrationV2LinkedSender,
-  type OrchestrationV2Notification,
-  type OrchestrationV2StoredEvent,
-  type OrchestrationMessageContext,
-  type OrchestrationV2ThreadProjection,
-=======
->>>>>>> upstream/main
   type ProjectId,
   type RunId,
-  type ScheduledTaskId,
-  IsoDateTime,
   RuntimeRequestId,
+  type ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2Command,
@@ -35,7 +26,6 @@ import type {
 } from "@t3tools/contracts/providerPolicy";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-
 import type * as Orchestrator from "../../src/orchestration-v2/Orchestrator.ts";
 import { clip } from "./Match.ts";
 import { StepFailed } from "./Report.ts";

@@ -4,12 +4,12 @@ import {
   encodeSpeechPcm16,
 } from "@t3tools/shared/speech";
 import {
-  requireCloudSpeechKey,
-  transcribeCloudPcm,
   getEnvironmentSpeechStatus,
   getEnvironmentSpeechStreamUrl,
   openSpeechStream,
+  requireCloudSpeechKey,
   throwIfVoiceTranscriptionAborted,
+  transcribeCloudPcm,
   transcribeEnvironmentPcm,
   transcribeServerModelPcm,
   type VoiceInputFailure,
@@ -21,23 +21,16 @@ import type {
   CloudSpeechModelId,
   CloudSpeechProvider,
   EnvironmentSpeechStatus,
-<<<<<<< origin/main
-  ServerModelDictationContext,
   SpeechStreamText,
   SpeechTranscriptionOptions,
-} from "@t3tools/contracts";
-=======
-  CloudSpeechModelId,
-  CloudSpeechProvider,
 } from "@t3tools/contracts/speech";
->>>>>>> upstream/main
 import * as Schema from "effect/Schema";
-
 import { readAppleSpeechLocales, resolveAppleSpeechLocale } from "./appleSpeech";
 import { createBrowserPcmCapture } from "./browserPcmCapture";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import { msg } from "gt-react";
 import { messageFromError, translatableMessage } from "@t3tools/client-runtime/errors";
+import type { ServerModelDictationContext } from "@t3tools/contracts/fork/voiceTranscription";
 
 const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
 

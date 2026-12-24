@@ -4,8 +4,8 @@ import {
   latestRootProviderFailureItem,
   latestUnheldRun,
   threadErrorSummary,
-  usageLimitRunPresentedAsLatest,
   usageLimitNoticeResetAt,
+  usageLimitRunPresentedAsLatest,
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_DISPLAY_NAMES, type ProviderOptionDescriptor } from "@t3tools/contracts/model";
@@ -14,27 +14,18 @@ import {
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
   latestProviderTurnForAttempt,
-  orchestrationV2RunWorkStartedAt,
-  WORKSPACE_MISSING_ERROR_CODE,
+  type OrchestrationV2ExecutionNode,
+  type OrchestrationV2LimitRecovery,
   type OrchestrationV2NotificationSource,
   type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ProviderGoal,
   type OrchestrationV2ProviderSession,
-  type OrchestrationV2ExecutionNode,
-  type OrchestrationV2LimitRecovery,
-  type OrchestrationV2ThreadProjection,
-<<<<<<< origin/main
   orchestrationV2RunWorkStartedAt,
-  VOICE_TRANSCRIPTION_FAILED_ERROR_CODE,
+  type OrchestrationV2ThreadProjection,
   WORKSPACE_MISSING_ERROR_CODE,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts";
-=======
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
->>>>>>> upstream/main
 import {
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,
@@ -51,11 +42,10 @@ import {
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
-
 import {
-  threadRuntimeIsActive,
   type EnvironmentThreadShell,
   type ThreadRunSummary,
+  threadRuntimeIsActive,
   type ThreadRuntimeSummary,
   type ThreadStructure,
   type ThreadStructureRuntime,
@@ -63,9 +53,9 @@ import {
 } from "./models.ts";
 import { commandDisplayText } from "../work-log/commandLabel.ts";
 import { formatSubagentDisplayTitle } from "./subagentDisplay.ts";
-import { mSource, msg, plural, part, type Msg } from "gt-i18n";
+import { type M, msg, type Msg, mSource, part, plural } from "gt-i18n";
 import { markedTextEnglish } from "../errors/translatable.ts";
-import type { M } from "gt-i18n";
+import { VOICE_TRANSCRIPTION_FAILED_ERROR_CODE } from "@t3tools/contracts/fork/voiceTranscription";
 
 const ACTIVITY_RUN_STATUSES = new Set(["preparing", "starting", "running", "waiting"]);
 const INTERRUPTIBLE_RUN_STATUSES = new Set(["preparing", "starting", "running"]);

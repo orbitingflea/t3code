@@ -4,7 +4,7 @@ import type {
   OrchestrationV2ProviderThread as ProviderThread,
   OrchestrationV2Run as Run,
   OrchestrationV2TurnItem as TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import type { IdAllocatorV2Allocate } from "@t3tools/provider-core/server/IdAllocator";
 import { ProviderAdapterProtocolError } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";

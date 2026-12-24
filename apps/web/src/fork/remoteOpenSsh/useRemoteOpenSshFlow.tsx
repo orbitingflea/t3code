@@ -1,4 +1,5 @@
-import { buildRemoteOpenUrl, type EditorId, type EnvironmentId } from "@t3tools/contracts";
+import { buildRemoteOpenUrl, type EditorId } from "@t3tools/contracts/editor";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { type ReactNode, useEffect, useReducer, useRef, useState } from "react";
 
 import { VisualStudioCode, type Icon } from "~/components/Icons";

@@ -1,7 +1,7 @@
 import {
   VOICE_TURN_ENDPOINT_DEFAULT_THRESHOLD,
   type VoiceTurnEndpointResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";

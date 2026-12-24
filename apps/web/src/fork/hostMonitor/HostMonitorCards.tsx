@@ -1,4 +1,8 @@
-import type { HostMonitorMode, HostMonitorMount, HostMonitorSnapshot } from "@t3tools/contracts";
+import type {
+  HostMonitorMode,
+  HostMonitorMount,
+  HostMonitorSnapshot,
+} from "@t3tools/contracts/fork/hostMonitor";
 import type { ReactNode } from "react";
 
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";

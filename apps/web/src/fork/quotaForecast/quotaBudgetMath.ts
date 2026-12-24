@@ -2,7 +2,7 @@ import type {
   QuotaForecastBudgetAccount,
   QuotaForecastBudgetPoint,
   QuotaForecastBudgetSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/quotaForecast";
 
 import type {
   ForecastSeriesResult,

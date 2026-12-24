@@ -20,11 +20,8 @@ import {
   transitionThreadHistoryAutoLoad,
   type ThreadHistoryAutoLoadState,
 } from "@t3tools/client-runtime/state/threads";
-<<<<<<< origin/main
-import { EnvironmentId, isHiddenSilentUserMessage, ThreadId } from "@t3tools/contracts";
-=======
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
->>>>>>> upstream/main
+import { isHiddenSilentUserMessage } from "@t3tools/contracts/fork/threadSendOptions";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import type * as React from "react";

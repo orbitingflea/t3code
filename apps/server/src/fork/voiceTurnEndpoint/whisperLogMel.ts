@@ -1,7 +1,7 @@
 import {
   VOICE_TURN_ENDPOINT_SAMPLE_RATE,
   VOICE_TURN_ENDPOINT_WINDOW_SECONDS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/voiceTurnEndpoint";
 
 export const SMART_TURN_NUM_MELS = 80;
 export const SMART_TURN_NUM_FRAMES = 800;

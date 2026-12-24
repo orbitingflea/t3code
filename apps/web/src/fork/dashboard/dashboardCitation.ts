@@ -1,4 +1,5 @@
-import type { AssistantCitation, ScopedThreadRef } from "@t3tools/contracts";
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { isTaskboardCitation, TASKBOARD_TASK_ID_PREFIX } from "@t3tools/shared/taskboardCitations";
 import type { ComponentProps } from "react";
 

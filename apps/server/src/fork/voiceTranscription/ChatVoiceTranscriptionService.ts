@@ -1,17 +1,17 @@
+import { CommandId, MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
-  MessageId,
+  type RetryChatVoiceTranscriptionInput,
+  type RetryChatVoiceTranscriptionResult,
   ServerModelDictationError,
   VOICE_TRANSCRIPTION_FAILED_ERROR_CODE,
   VOICE_TRANSCRIPTION_WS_METHODS,
-  VoiceTranscriptionRpcError,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2DomainEvent,
-  type RetryChatVoiceTranscriptionInput,
-  type RetryChatVoiceTranscriptionResult,
-  type ThreadId,
   type VoiceMessageTranscriptApplyOutcome,
-} from "@t3tools/contracts";
+  VoiceTranscriptionRpcError,
+} from "@t3tools/contracts/fork/voiceTranscription";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2DomainEvent,
+} from "@t3tools/contracts/orchestrationV2";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   hasPendingVoiceTranscripts,

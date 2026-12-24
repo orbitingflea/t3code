@@ -1,10 +1,7 @@
 import { secondTick } from "@t3tools/client-runtime/clock";
-import {
-  AuthEnvironmentMaintainScope,
-  type EnvironmentId,
-  type HostMonitorCgroup,
-  type HostMonitorMode,
-} from "@t3tools/contracts";
+import { AuthEnvironmentMaintainScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { HostMonitorCgroup, HostMonitorMode } from "@t3tools/contracts/fork/hostMonitor";
 import { type ReactNode, useState, useSyncExternalStore } from "react";
 
 import { AppRouteModal, AppRouteModalClose } from "../../components/AppRouteModal";

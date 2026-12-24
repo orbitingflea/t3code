@@ -1,7 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- identifies ledger files as the transcript reader identifies directories.
 import * as NodeFSP from "node:fs/promises";
 
-import type { ServerSettings, UsageProviderKind, UsageSource } from "@t3tools/contracts";
+import type { ServerSettings } from "@t3tools/contracts/settings";
+import type { UsageProviderKind, UsageSource } from "@t3tools/contracts/usage";
 import {
   parseTimestampMs,
   tokenCount,

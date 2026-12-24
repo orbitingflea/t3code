@@ -3,7 +3,7 @@ import {
   type TreeChatReaction,
   type TreeChatReactionEmoji,
   type TreeNodeId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fork/treeChat";
 import { SmilePlus } from "lucide-react";
 
 import { Button } from "../../components/ui/button";

@@ -291,7 +291,6 @@ describe("global voice input", () => {
   });
 
   it.each([false, true])(
-<<<<<<< origin/main
     "resends a failed recording without recording again, only while voice input is enabled (raw audio %s)",
     async (rawAudio) => {
       let enabled = true;
@@ -300,16 +299,6 @@ describe("global voice input", () => {
         throw new Error("Sending failed");
       });
       prepare.mockResolvedValue({ locale: "en-US", start: async () => null, transcribe: send });
-=======
-    "can stop while disabled but only retries after re-enabling dictation (raw audio %s)",
-    async (rawAudio) => {
-      let enabled = true;
-      const { session, recorder, prepare } = createSession({ canStart: () => enabled });
-      const transcribe = vi
-        .fn<PreparedVoiceTranscription["transcribe"]>()
-        .mockRejectedValue(new Error("Transcription failed"));
-      prepare.mockResolvedValueOnce({ locale: "en-US", transcribe });
->>>>>>> upstream/main
       const target = {
         ...createVoiceInputTarget("first", () => "", vi.fn(), { start: 0, end: 0 }),
         recordingHandler: rawAudio
@@ -326,32 +315,15 @@ describe("global voice input", () => {
 
       await session.retry();
       await session.start(target);
-<<<<<<< origin/main
       expect(send).toHaveBeenCalledOnce();
-=======
-      expect(recorder.record).toHaveBeenCalledOnce();
-      expect(transcribe).toHaveBeenCalledTimes(rawAudio ? 0 : 1);
->>>>>>> upstream/main
       expect(session.getSnapshot().state.phase).toBe("error");
 
       enabled = true;
       send.mockResolvedValue("spoken text");
       await session.retry();
-<<<<<<< origin/main
       expect(send).toHaveBeenCalledTimes(2);
       expect(session.getSnapshot().state.phase).toBe("idle");
       expect(recorder.record).toHaveBeenCalledOnce();
-=======
-      expect(recorder.record).toHaveBeenCalledOnce();
-      if (rawAudio) {
-        // A failed raw recording is never kept: the next start records again.
-        await session.start(target);
-        expect(recorder.record).toHaveBeenCalledTimes(2);
-      } else {
-        expect(transcribe).toHaveBeenCalledTimes(2);
-      }
-      session.cancel("first");
->>>>>>> upstream/main
     },
   );
 

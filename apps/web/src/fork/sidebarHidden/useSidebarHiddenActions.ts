@@ -2,9 +2,10 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
-import { HIDDEN_THREAD_TAG, type ScopedThreadRef } from "@t3tools/contracts";
+import { HIDDEN_THREAD_TAG } from "@t3tools/contracts/fork/sidebarHidden";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { ThreadSettlementUnsupportedError } from "../../hooks/useThreadActions";
 import { readEnvironmentServerConfigLoaded, readThreadShell } from "../../state/entities";

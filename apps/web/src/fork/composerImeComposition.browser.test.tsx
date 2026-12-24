@@ -1,4 +1,4 @@
-import type { ServerProviderSkill } from "@t3tools/contracts";
+import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import type { Editor } from "@tiptap/core";
 import * as pmView from "@tiptap/pm/view";
 import { createRef, type Ref, useImperativeHandle, useRef, useState } from "react";

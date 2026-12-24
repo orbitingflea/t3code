@@ -1,11 +1,11 @@
 import {
   formatRemoteOpenSshTarget,
-  parseRemoteOpenSshTarget,
-  type EnvironmentId,
   type ParsedRemoteOpenSshTarget,
-} from "@t3tools/contracts";
+  parseRemoteOpenSshTarget,
+} from "@t3tools/contracts/fork/remoteOpenSshTarget";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import type { SettingsSearchItem } from "~/components/settings/settingsSearch";
 import {

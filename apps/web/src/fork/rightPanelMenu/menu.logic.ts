@@ -1,4 +1,7 @@
-import { parseRightPanelMenuChoice, type RightPanelMenuChoice } from "@t3tools/contracts";
+import {
+  parseRightPanelMenuChoice,
+  type RightPanelMenuChoice,
+} from "@t3tools/contracts/fork/rightPanelMenu";
 
 /** The "+" menu's and launcher's items, in order. Choices are stored by id: never rename one. */
 export const RIGHT_PANEL_MENU_ITEM_IDS = [
