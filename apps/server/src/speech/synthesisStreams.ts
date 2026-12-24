@@ -66,7 +66,7 @@ type JobProgress = {
 
 type Job = {
   readonly chunks: Uint8Array[];
-  pcm?: { readonly rate: number; readonly chunks: Uint8Array[] } | undefined;
+  pcm?: { readonly rate: number; readonly chunks: Uint8Array[] } | null | undefined;
   readonly words: SpeechSynthesisWord[];
   readonly levels: SpeechSynthesisLevel[];
   readonly duration: ReturnType<typeof mp3Duration>;
@@ -266,7 +266,7 @@ const make = Effect.gen(function* () {
       return Effect.void;
     };
     const addPcm = (audio: SpeechAligner.AlignmentAudio) => {
-      if (lead || audio.pcm.length === 0) return Effect.void;
+      if (lead || job.pcm === null || audio.pcm.length === 0) return Effect.void;
       if (job.pcm && job.pcm.rate !== audio.rate) return Effect.void;
       const bytes = new Uint8Array(
         audio.pcm.buffer,
@@ -424,6 +424,7 @@ const make = Effect.gen(function* () {
     Effect.sync(() => {
       const job = jobs.get(token);
       if (!job) return undefined;
+      job.pcm = null;
       // Players that cannot seek a stream of unknown length open it again where they want to be.
       const served = at === undefined ? 0 : job.chunks.length;
       let head: Stream.Stream<Uint8Array> = Stream.empty;
@@ -440,9 +441,16 @@ const make = Effect.gen(function* () {
     Effect.sync(() => {
       const job = jobs.get(token);
       if (!job?.pcm) return undefined;
+      const { rate, chunks } = job.pcm;
       return {
-        rate: job.pcm.rate,
-        stream: streamChunks(token, job, job.pcm.chunks, (progress) => progress.pcmCount),
+        rate,
+        stream: streamChunks(token, job, chunks, (progress) => progress.pcmCount).pipe(
+          Stream.ensuring(
+            Effect.sync(() => {
+              job.pcm = null;
+            }),
+          ),
+        ),
       };
     });
 
@@ -506,7 +514,6 @@ export const speechSynthesisAudioRouteLayer = Layer.unwrap(
               "cache-control": "no-store, no-transform",
               "x-accel-buffering": "no",
               "x-audio-sample-rate": String(pcm.rate),
-              "access-control-expose-headers": "X-Audio-Sample-Rate",
             },
           });
         }

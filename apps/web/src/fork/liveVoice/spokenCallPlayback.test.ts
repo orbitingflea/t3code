@@ -322,5 +322,30 @@ describe("prepareSpokenCallPcmPlayback", () => {
       fetchImpl: (async () => new Response(null, { status: 404 })) as typeof fetch,
     });
     expect(fallbackMock).toHaveBeenCalledTimes(1);
+
+    const fetchNotCalled = vi.fn();
+    await prepareSpokenCallPcmPlayback({
+      text: "Pitch-preserved fallback",
+      settings,
+      signal: new AbortController().signal,
+      getPcmOutput: () => ({ context: fakeContext, destination: fakeDestination }),
+      attachAudio: () => null,
+      startStream: async () => ({
+        url: "http://127.0.0.1:3773/api/voice/synthesis/audio?token=tok-3",
+        rate: () => 1.35,
+        urlAt: () => "",
+        timedWords: () => ({
+          subscribe: () => () => {},
+          refresh: () => {},
+          followLevels: () => () => {},
+          secondsAt: () => undefined,
+          stop: () => {},
+        }),
+      }),
+      createAudioFallback: fallbackMock,
+      fetchImpl: fetchNotCalled as unknown as typeof fetch,
+    });
+    expect(fetchNotCalled).not.toHaveBeenCalled();
+    expect(fallbackMock).toHaveBeenCalledTimes(2);
   });
 });

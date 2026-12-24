@@ -14,7 +14,6 @@ export interface SpokenCallPcmOutput {
 }
 
 const INITIAL_LEAD_SECONDS = 0.015;
-const MIN_UNDERRUN_SECONDS = 0.005;
 
 function decodeInt16LeToFloat32(
   bytes: Uint8Array,
@@ -46,18 +45,15 @@ function decodeInt16LeToFloat32(
   return { samples, nextCarry };
 }
 
-export function createStreamingPcmPlayback(input: {
+function createStreamingPcmPlayback(input: {
   readonly body: ReadableStream<Uint8Array>;
   readonly sampleRate: number;
-  readonly initialRate: number;
-  readonly computeRate: (speed: number) => number;
   readonly streamAbort: AbortController;
   readonly resolveOutput: () => SpokenCallPcmOutput | null;
 }): SpeechPlayback {
   const pendingChunks: Float32Array[] = [];
   const activeSources = new Set<AudioBufferSourceNode>();
   let carryByte: number | null = null;
-  let playbackRate = Math.min(2, Math.max(0.5, input.initialRate));
   let output: SpokenCallPcmOutput | null = null;
   let nextStartTime = 0;
   let started = false;
@@ -106,12 +102,10 @@ export function createStreamingPcmPlayback(input: {
       buffer.getChannelData(0).set(samples);
       const source = context.createBufferSource();
       source.buffer = buffer;
-      source.playbackRate.value = playbackRate;
       source.connect(destination);
       const now = context.currentTime;
-      const startAt =
-        nextStartTime > now + MIN_UNDERRUN_SECONDS ? nextStartTime : now + INITIAL_LEAD_SECONDS;
-      nextStartTime = startAt + buffer.duration / playbackRate;
+      const startAt = nextStartTime > now ? nextStartTime : now + INITIAL_LEAD_SECONDS;
+      nextStartTime = startAt + buffer.duration;
       activeSources.add(source);
       source.onended = () => {
         activeSources.delete(source);
@@ -190,9 +184,6 @@ export function createStreamingPcmPlayback(input: {
       resolveFinished();
     },
     finished: finished.promise,
-    setSpeed: (speed) => {
-      playbackRate = Math.min(2, Math.max(0.5, input.computeRate(speed)));
-    },
   };
 }
 
@@ -218,7 +209,12 @@ export async function prepareSpokenCallPcmPlayback(input: {
   input.signal.throwIfAborted();
 
   const fetchImpl = input.fetchImpl ?? (typeof fetch === "function" ? fetch : undefined);
-  if (!fetchImpl || (typeof AudioContext === "undefined" && input.getPcmOutput() === null)) {
+  const playbackRate = speech.rate(input.settings.speed);
+  if (
+    !fetchImpl ||
+    Math.abs(playbackRate - 1) >= 1e-6 ||
+    (typeof AudioContext === "undefined" && input.getPcmOutput() === null)
+  ) {
     return createAudioFallback(speech, input.settings, { attachAudio: input.attachAudio });
   }
 
@@ -244,8 +240,6 @@ export async function prepareSpokenCallPcmPlayback(input: {
     return createStreamingPcmPlayback({
       body: response.body,
       sampleRate,
-      initialRate: speech.rate(input.settings.speed),
-      computeRate: speech.rate,
       streamAbort,
       resolveOutput: input.getPcmOutput,
     });
