@@ -43,7 +43,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: fork-clients-${{ github.ref }}-${{ inputs.platform || 'all' }}
+  group: fork-clients-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -76,7 +76,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_PLATFORM: ${{ inputs.platform || 'all' }}
-          INPUT_PUBLISH: ${{ inputs.publish == false && 'false' || 'true' }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
           REF_NAME: ${{ github.ref }}
           REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.sha }}
@@ -95,7 +95,7 @@ jobs:
           fi
 
           should_publish=false
-          if [[ "$REF_NAME" == "refs/heads/main" && "$EVENT_NAME" != "pull_request" && "$INPUT_PUBLISH" == "true" ]]; then
+          if [[ "$REF_NAME" == "refs/heads/main" && "$EVENT_NAME" != "pull_request" && "$INPUT_PUBLISH" != "false" ]]; then
             should_publish=true
           fi
 
@@ -505,9 +505,8 @@ jobs:
     if: >-
       !cancelled() &&
       needs.plan.outputs.should_publish == 'true' &&
-      (needs.windows-install.result == 'success' || needs.windows-install.result == 'skipped') &&
-      (needs.android-sign.result == 'success' || needs.android-sign.result == 'skipped') &&
-      (needs.windows-install.result == 'success' || needs.android-sign.result == 'success')
+      (needs.plan.outputs.build_windows != 'true' || needs.windows-install.result == 'success') &&
+      (needs.plan.outputs.build_android != 'true' || needs.android-sign.result == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
