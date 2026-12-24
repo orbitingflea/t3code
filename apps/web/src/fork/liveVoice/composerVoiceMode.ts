@@ -7,7 +7,7 @@ export const ComposerVoiceMode = Schema.Literals(["dictation", "live-voice", "vo
 export type ComposerVoiceMode = typeof ComposerVoiceMode.Type;
 
 export const COMPOSER_VOICE_MODE_STORAGE_KEY = "t3code:fork:composer-voice-mode:v1";
-export const DEFAULT_COMPOSER_VOICE_MODE: ComposerVoiceMode = "dictation";
+const DEFAULT_COMPOSER_VOICE_MODE: ComposerVoiceMode = "dictation";
 
 export function useComposerVoiceMode() {
   return useLocalStorage(
