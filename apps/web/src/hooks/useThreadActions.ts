@@ -1,3 +1,4 @@
+import { AUTO_HIDE_COPY } from "../fork/forkCopy";
 import {
   gitCommandErrorDetail,
   markedTextEnglish,
@@ -173,11 +174,7 @@ export class ThreadAutoSettleOptOutUnsupportedError extends Schema.TaggedError<T
   }
 
   get i18nMessage(): MarkedText {
-    return [
-      msg(
-        "This environment's server does not support turning auto-settle off per thread yet. Update the server to use it.",
-      ),
-    ];
+    return [AUTO_HIDE_COPY.behaviorUnsupported];
   }
 }
 

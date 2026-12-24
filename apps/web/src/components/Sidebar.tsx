@@ -838,8 +838,6 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     sortSettled,
     overrideThread: wrapSidebarOverrideThreadForHidden({
       hiddenShelfEnabled,
-      serverConfigs,
-      preciseNow,
       upstream: baseOverrideThread,
     }),
   });

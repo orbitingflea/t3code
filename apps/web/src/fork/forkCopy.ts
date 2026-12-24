@@ -45,6 +45,9 @@ export const AUTO_HIDE_COPY = {
   keepPullRequestsDescription:
     "Inactivity does not hide threads with a pull request. Merge and close still do.",
   behavior: "Auto-hide behavior",
+  behaviorFailed: "Failed to update auto-hide",
+  behaviorUnsupported:
+    "This environment's server does not support turning auto-hide off per thread yet. Update the server to use it.",
   shortcut: "Thread: Hide",
   boringSidebarDescription:
     "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Hidden stay below the folders.",

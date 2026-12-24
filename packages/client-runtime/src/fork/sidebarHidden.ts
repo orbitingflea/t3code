@@ -4,13 +4,8 @@ import {
   withHiddenThreadTag,
   withoutHiddenThreadTag,
 } from "@t3tools/contracts/fork/sidebarHidden";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2ShellSnapshot,
-  OrchestrationV2ThreadShell,
-} from "@t3tools/contracts/orchestrationV2";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import type * as DateTime from "effect/DateTime";
-import * as Atom from "effect/reactivity/Atom";
 
 export function applyOptimisticThreadTag(
   thread: OrchestrationV2ThreadShell,
@@ -66,31 +61,10 @@ export function stripHiddenTagFromOptimisticPin(
   return { ...thread, tags: withoutHiddenThreadTag(thread.tags) };
 }
 
-/** Shows hidden threads as settled, for clients whose list has a Settled section but no Hidden one. */
-export function createHiddenAsSettledSnapshotAtom(
-  snapshotAtom: (environmentId: EnvironmentId) => Atom.Atom<OrchestrationV2ShellSnapshot | null>,
-) {
-  const settledCopies = new WeakMap<OrchestrationV2ThreadShell, OrchestrationV2ThreadShell>();
-  const present = (thread: OrchestrationV2ThreadShell): OrchestrationV2ThreadShell => {
-    if (!isHiddenThread(thread) || thread.settledOverride === "settled") return thread;
-    let copy = settledCopies.get(thread);
-    if (copy === undefined) {
-      copy = { ...thread, settledOverride: "settled", settledAt: thread.updatedAt };
-      settledCopies.set(thread, copy);
-    }
-    return copy;
-  };
-  return Atom.family((environmentId: EnvironmentId) => {
-    let source: OrchestrationV2ShellSnapshot["threads"] | undefined;
-    let presented: OrchestrationV2ShellSnapshot["threads"] = [];
-    return Atom.make((get) => {
-      const snapshot = get(snapshotAtom(environmentId));
-      if (snapshot === null) return null;
-      if (snapshot.threads !== source) {
-        source = snapshot.threads;
-        presented = source.some(isHiddenThread) ? source.map(present) : source;
-      }
-      return presented === source ? snapshot : { ...snapshot, threads: presented };
-    }).pipe(Atom.withLabel(`hidden-as-settled-snapshot:${environmentId}`));
-  });
+/** Lists without a Hidden section put a hidden thread with the settled ones. */
+export function isSettledOrHiddenThread(thread: {
+  readonly settledOverride: "settled" | "active" | null;
+  readonly source?: { readonly tags?: ReadonlyArray<string> | undefined } | undefined;
+}): boolean {
+  return thread.settledOverride === "settled" || isHiddenThread(thread.source);
 }
