@@ -1,11 +1,19 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import * as Schema from "effect/Schema";
 
 import { resolveBrowserDefaults } from "~/browser/browserDefaults";
-import { isWebUrl, resolveBrowserLinkTargetPreference } from "~/browser/browserLinkTarget";
+import {
+  canOpenLinksInApp,
+  resolveBrowserLinkTargetPreference,
+  resolveLinkTarget,
+} from "~/browser/browserLinkTarget";
+import { canOpenUrlInSystemBrowser } from "~/browser/browserTargetResolver";
 import type { OpenPreviewMutation } from "~/browser/openFileInPreview";
-import { isPreviewAvailableFor, previewRuntimeFor } from "~/browser/previewRuntime";
+import { previewRuntimeFor } from "~/browser/previewRuntime";
 import { recordVisitForThread } from "~/browserHistoryStore";
 import { applyPreviewServerSnapshot } from "~/previewStateStore";
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -37,14 +45,19 @@ interface OpenTerminalLinkInPreviewInput<E> {
 export async function openTerminalLinkInPreview<E>(
   input: OpenTerminalLinkInPreviewInput<E>,
 ): Promise<void> {
-  const supportsPreview =
-    !input.forceBrowser &&
-    isWebUrl(input.url) &&
-    isPreviewAvailableFor(input.threadRef.environmentId) &&
-    input.threadRef.threadId.length > 0 &&
-    (await resolveBrowserLinkTargetPreference()) === "app";
+  const canOpenInSystemBrowser = canOpenUrlInSystemBrowser(
+    input.threadRef.environmentId,
+    input.url,
+  );
+  const target = resolveLinkTarget({
+    url: input.url,
+    event: { metaKey: input.forceBrowser, ctrlKey: false },
+    preference: await resolveBrowserLinkTargetPreference(),
+    canOpenInApp: input.threadRef.threadId.length > 0 && canOpenLinksInApp(input.threadRef),
+    canOpenInSystemBrowser,
+  });
 
-  if (!supportsPreview) {
+  if (target !== "app") {
     input.fallbackToBrowser();
     return;
   }
@@ -79,6 +92,9 @@ export async function openTerminalLinkInPreview<E>(
         cause: result.cause,
       }),
     );
+    if (!canOpenInSystemBrowser) {
+      throw squashAtomCommandFailure(result);
+    }
     input.fallbackToBrowser();
     return;
   }

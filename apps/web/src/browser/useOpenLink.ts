@@ -13,6 +13,7 @@ import {
   resolveLinkTarget,
   type ResolveLinkTargetInput,
 } from "./browserLinkTarget";
+import { canOpenUrlInSystemBrowser } from "./browserTargetResolver";
 import { isBrowserSettingsReadError, openUrlInPreview } from "./openFileInPreview";
 import { useOpenInSystemBrowser } from "./useOpenInSystemBrowser";
 
@@ -30,11 +31,16 @@ export function useOpenLink(threadRef: ScopedThreadRef | null | undefined): (
   const openInSystemBrowser = useOpenInSystemBrowser(threadRef?.environmentId ?? null);
   return async (url, options = {}) => {
     const targetThreadRef = options.threadRef ?? threadRef;
+    const canOpenInSystemBrowser = canOpenUrlInSystemBrowser(
+      targetThreadRef?.environmentId ?? null,
+      url,
+    );
     const target = resolveLinkTarget({
       url,
       event: options.event ?? NO_MODIFIER,
       preference: await resolveBrowserLinkTargetPreference(),
       canOpenInApp: canOpenLinksInApp(targetThreadRef),
+      canOpenInSystemBrowser,
     });
     if (target === "app" && targetThreadRef) {
       const result = await openUrlInPreview({ threadRef: targetThreadRef, url, openPreview });
@@ -44,7 +50,7 @@ export function useOpenLink(threadRef: ScopedThreadRef | null | undefined): (
         return;
       }
       const failure = squashAtomCommandFailure(result);
-      if (isBrowserSettingsReadError(failure)) throw failure;
+      if (isBrowserSettingsReadError(failure) || !canOpenInSystemBrowser) throw failure;
       console.error(result.cause);
     }
     await openInSystemBrowser(url);
