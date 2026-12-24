@@ -23,7 +23,7 @@ export interface ComposerVoiceModeResolutionInput {
   readonly dictationCanStart: boolean;
   readonly dictationActive: boolean;
   readonly liveVoiceAllowed: boolean;
-  readonly liveVoiceCanStart: boolean;
+  readonly liveVoiceSupported: boolean;
   readonly activeLiveMode: "live-voice" | "voice-call" | null;
 }
 
@@ -79,7 +79,7 @@ export function resolveComposerVoiceMode(
       showSwitcher: true,
     };
   }
-  if (!input.liveVoiceCanStart && input.dictationCanStart) {
+  if (!input.liveVoiceSupported && input.dictationCanStart) {
     return {
       effectiveMode: "dictation",
       showSwitcher: true,

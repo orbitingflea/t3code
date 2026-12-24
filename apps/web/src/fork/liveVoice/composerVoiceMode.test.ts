@@ -13,7 +13,7 @@ describe("resolveComposerVoiceMode", () => {
           dictationCanStart: true,
           dictationActive: false,
           liveVoiceAllowed: true,
-          liveVoiceCanStart: true,
+          liveVoiceSupported: true,
           activeLiveMode: null,
         }),
       ).toEqual({
@@ -31,7 +31,7 @@ describe("resolveComposerVoiceMode", () => {
         dictationCanStart: false,
         dictationActive: true,
         liveVoiceAllowed: true,
-        liveVoiceCanStart: true,
+        liveVoiceSupported: true,
         activeLiveMode: null,
       }),
     ).toEqual({
@@ -48,7 +48,7 @@ describe("resolveComposerVoiceMode", () => {
         dictationCanStart: true,
         dictationActive: false,
         liveVoiceAllowed: true,
-        liveVoiceCanStart: true,
+        liveVoiceSupported: true,
         activeLiveMode: "live-voice",
       }),
     ).toEqual({
@@ -63,7 +63,7 @@ describe("resolveComposerVoiceMode", () => {
         dictationCanStart: true,
         dictationActive: false,
         liveVoiceAllowed: true,
-        liveVoiceCanStart: true,
+        liveVoiceSupported: true,
         activeLiveMode: "live-voice",
       }),
     ).toEqual({
@@ -78,7 +78,7 @@ describe("resolveComposerVoiceMode", () => {
         dictationCanStart: true,
         dictationActive: false,
         liveVoiceAllowed: true,
-        liveVoiceCanStart: false,
+        liveVoiceSupported: false,
         activeLiveMode: "live-voice",
       }),
     ).toEqual({
@@ -87,7 +87,7 @@ describe("resolveComposerVoiceMode", () => {
     });
   });
 
-  it("falls back to dictation when live voice cannot start and dictation can start", () => {
+  it("falls back to dictation when live voice is unsupported and dictation can start", () => {
     expect(
       resolveComposerVoiceMode({
         preferredMode: "live-voice",
@@ -95,7 +95,7 @@ describe("resolveComposerVoiceMode", () => {
         dictationCanStart: true,
         dictationActive: false,
         liveVoiceAllowed: true,
-        liveVoiceCanStart: false,
+        liveVoiceSupported: false,
         activeLiveMode: null,
       }),
     ).toEqual({
@@ -104,7 +104,7 @@ describe("resolveComposerVoiceMode", () => {
     });
   });
 
-  it("keeps the preferred live mode without flicker when both dictation and live voice are disabled", () => {
+  it("keeps the preferred live mode without flicker when live voice is unsupported and dictation is disabled", () => {
     expect(
       resolveComposerVoiceMode({
         preferredMode: "voice-call",
@@ -112,7 +112,7 @@ describe("resolveComposerVoiceMode", () => {
         dictationCanStart: false,
         dictationActive: false,
         liveVoiceAllowed: true,
-        liveVoiceCanStart: false,
+        liveVoiceSupported: false,
         activeLiveMode: null,
       }),
     ).toEqual({
@@ -129,7 +129,7 @@ describe("resolveComposerVoiceMode", () => {
         dictationCanStart: true,
         dictationActive: false,
         liveVoiceAllowed: false,
-        liveVoiceCanStart: false,
+        liveVoiceSupported: false,
         activeLiveMode: "live-voice",
       }),
     ).toEqual({
@@ -144,7 +144,7 @@ describe("resolveComposerVoiceMode", () => {
         dictationCanStart: false,
         dictationActive: false,
         liveVoiceAllowed: false,
-        liveVoiceCanStart: false,
+        liveVoiceSupported: false,
         activeLiveMode: "voice-call",
       }),
     ).toEqual({
@@ -161,7 +161,7 @@ describe("resolveComposerVoiceMode", () => {
         dictationCanStart: false,
         dictationActive: false,
         liveVoiceAllowed: true,
-        liveVoiceCanStart: true,
+        liveVoiceSupported: true,
         activeLiveMode: null,
       }),
     ).toEqual({
@@ -176,7 +176,7 @@ describe("resolveComposerVoiceMode", () => {
         dictationCanStart: false,
         dictationActive: false,
         liveVoiceAllowed: true,
-        liveVoiceCanStart: true,
+        liveVoiceSupported: true,
         activeLiveMode: "voice-call",
       }),
     ).toEqual({
@@ -191,7 +191,7 @@ describe("resolveComposerVoiceMode", () => {
         dictationCanStart: false,
         dictationActive: false,
         liveVoiceAllowed: false,
-        liveVoiceCanStart: false,
+        liveVoiceSupported: false,
         activeLiveMode: null,
       }),
     ).toEqual({

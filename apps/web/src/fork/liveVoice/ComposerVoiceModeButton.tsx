@@ -116,7 +116,7 @@ export function ComposerVoiceModeButton(props: ComposerVoiceModeButtonProps) {
     disabled: liveVoice.disabled,
     threadId: liveVoice.threadId,
   });
-  const liveVoiceCanStart = liveVoice.allowed && liveVoiceDisabledReason === null;
+  const liveVoiceSupported = liveVoice.acceptsAudio && liveVoice.pendingNewWorktree !== true;
 
   const resolution = resolveComposerVoiceMode({
     preferredMode,
@@ -124,7 +124,7 @@ export function ComposerVoiceModeButton(props: ComposerVoiceModeButtonProps) {
     dictationCanStart: dictation.shown && !dictation.disabled,
     dictationActive,
     liveVoiceAllowed: liveVoice.allowed,
-    liveVoiceCanStart,
+    liveVoiceSupported,
     activeLiveMode,
   });
 
