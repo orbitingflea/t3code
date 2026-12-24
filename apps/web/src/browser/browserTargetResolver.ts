@@ -118,6 +118,30 @@ export const resolveDiscoveredServerUrl = (environmentId: EnvironmentId, rawUrl:
 export const resolveExternalServerUrl = (environmentId: EnvironmentId, rawUrl: string): string =>
   resolveLoopbackUrl(environmentId, rawUrl, false);
 
+export function loopbackWebPort(url: string): number | null {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    if (!isLoopbackHost(parsed.hostname) && !isWildcardHost(parsed.hostname)) return null;
+    return Number(parsed.port || (parsed.protocol === "https:" ? 443 : 80));
+  } catch {
+    return null;
+  }
+}
+
+export function canOpenUrlInSystemBrowser(
+  environmentId: EnvironmentId | null | undefined,
+  url: string,
+): boolean {
+  if (isElectron || environmentId == null || loopbackWebPort(url) === null) return true;
+  try {
+    resolveReachableExternalServerUrl(environmentId, url);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Like `resolveExternalServerUrl`, but throws when this machine has no route to the environment's loopback. */
 export const resolveReachableExternalServerUrl = (
   environmentId: EnvironmentId,

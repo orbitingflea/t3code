@@ -700,7 +700,7 @@ const LINK_TARGET_LABELS: Readonly<Record<BrowserLinkTarget, string>> = {
   app: "T3 Code",
 };
 
-function BrowserLinkTargetSetting({ disabled }: { readonly disabled: boolean }) {
+function BrowserLinkTargetSetting() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const m = useMessages();
@@ -713,7 +713,7 @@ function BrowserLinkTargetSetting({ disabled }: { readonly disabled: boolean }) 
       devicePreference
       description={gt`Where links in the chat and terminal open. Hold ⌘ or Ctrl while clicking a link to open it in your default browser either way.`}
       resetAction={
-        !disabled && linkTarget !== DEFAULT_BROWSER_LINK_TARGET ? (
+        linkTarget !== DEFAULT_BROWSER_LINK_TARGET ? (
           <SettingResetButton
             ariaLabel={gt`Reset link target to default`}
             onClick={() => updateSettings({ browserLinkTarget: DEFAULT_BROWSER_LINK_TARGET })}
@@ -722,7 +722,6 @@ function BrowserLinkTargetSetting({ disabled }: { readonly disabled: boolean }) 
       }
       control={
         <Select
-          disabled={disabled}
           value={linkTarget}
           onValueChange={(value) => {
             if (value === "system" || value === "app") {
@@ -1704,10 +1703,9 @@ export function BrowserSettingsPanel() {
       <SettingsSection id="browser" title={gt`Browsing`}>
         <SettingsUnavailableGroup message={desktopOnlyMessage}>
           <BrowserProfilesSetting disabled={desktopOnly} />
-          <BrowserLinkTargetSetting disabled={desktopOnly} />
           <BrowserAutoShowFloatingPreviewSetting disabled={desktopOnly} />
         </SettingsUnavailableGroup>
-        {/* Not desktop-only: web clients search from server-run browser tabs too. */}
+        <BrowserLinkTargetSetting />
         <BrowserSearchEngineSetting />
         <AdvancedSettings
           targetIds={[

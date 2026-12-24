@@ -23,6 +23,7 @@ import { ExternalLinkIcon } from "lucide-react";
 import { memo, type ReactNode, Suspense, use } from "react";
 
 import { canOpenLinksInApp, resolveLinkTarget } from "../../browser/browserLinkTarget";
+import { canOpenUrlInSystemBrowser } from "../../browser/browserTargetResolver";
 import { useOpenLink } from "../../browser/useOpenLink";
 import { isElectron } from "../../env";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -317,6 +318,10 @@ function WebSearchResultLink(props: {
             event,
             preference: linkTargetPreference,
             canOpenInApp: canOpenLinksInApp(props.threadRef),
+            canOpenInSystemBrowser: canOpenUrlInSystemBrowser(
+              props.threadRef.environmentId,
+              props.href,
+            ),
           }) !== "app" &&
           // Chromium downloads Alt-clicked links, so desktop sends them to the system browser itself.
           !(isElectron && event.altKey)

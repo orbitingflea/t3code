@@ -220,7 +220,8 @@ import {
 } from "~/lib/openPullRequestLink";
 import { textDirection } from "~/textDirection";
 import { useOpenLink } from "../browser/useOpenLink";
-import { loopbackWebPort, useOpenInSystemBrowser } from "../browser/useOpenInSystemBrowser";
+import { canOpenUrlInSystemBrowser, loopbackWebPort } from "../browser/browserTargetResolver";
+import { useOpenInSystemBrowser } from "../browser/useOpenInSystemBrowser";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { isPreviewAvailableFor } from "../browser/previewRuntime";
 import { isPreviewSupportedInRuntime } from "../previewStateStore";
@@ -1931,12 +1932,14 @@ const CHAT_MARKDOWN_COMPONENTS = {
               return;
             }
             if (event.defaultPrevented) return;
+            const canOpenInSystemBrowser = canOpenUrlInSystemBrowser(environmentId, href);
             if (
               resolveLinkTarget({
                 url: href,
                 event,
                 preference: linkTargetPreference,
                 canOpenInApp: canOpenInPreview,
+                canOpenInSystemBrowser,
               }) !== "app"
             ) {
               // Open desktop Alt-clicks before Chromium downloads them so link routers can read the held key.
@@ -1960,7 +1963,18 @@ const CHAT_MARKDOWN_COMPONENTS = {
                 { operation: "open-link-in-preview", target: href },
                 result.cause,
               );
-              if (isBrowserSettingsReadError(squashAtomCommandFailure(result))) return;
+              const error = squashAtomCommandFailure(result);
+              if (isBrowserSettingsReadError(error)) return;
+              if (!canOpenInSystemBrowser) {
+                toastManager.add(
+                  stackedThreadToast({
+                    type: "error",
+                    title: gt`Unable to open link in browser`,
+                    description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+                  }),
+                );
+                return;
+              }
               void openExternalLink(href);
             });
           }}
