@@ -7,6 +7,7 @@ import {
   type VoiceTranscriptionOptions,
 } from "@t3tools/client-runtime/voice-input";
 import * as Schema from "effect/Schema";
+import { keepScreenAwake } from "./keepScreenAwake";
 import { requestMicrophone } from "./requestMicrophone";
 import workletUrl from "./pcmWorklet.ts?worker&url";
 import { msg } from "gt-react";
@@ -39,7 +40,10 @@ export interface PrepareBrowserPcmStreamInput {
   readonly audioConstraints?: MediaTrackConstraints | undefined;
 }
 
-/** Opens the chosen microphone and runs the shared `t3-pcm-capture` AudioWorklet stream. */
+/**
+ * Opens the chosen microphone and runs the shared `t3-pcm-capture` AudioWorklet stream. The screen
+ * stays on until the stream is disposed.
+ */
 export async function prepareBrowserPcmStream(
   input: PrepareBrowserPcmStreamInput,
 ): Promise<BrowserPcmStream> {
@@ -50,6 +54,7 @@ export async function prepareBrowserPcmStream(
   let audioContext: AudioContext | undefined;
   let worklet: AudioWorkletNode | undefined;
   let muteTimeout: ReturnType<typeof setTimeout> | undefined;
+  let releaseScreen: (() => void) | undefined;
   let stopped:
     | { readonly resolve: () => void; readonly reject: (error: Error) => void }
     | undefined;
@@ -60,6 +65,7 @@ export async function prepareBrowserPcmStream(
     disposed = true;
     clearTimeout(muteTimeout);
     muteTimeout = undefined;
+    releaseScreen?.();
     worklet?.disconnect();
     worklet?.port.close();
     worklet = undefined;
@@ -108,6 +114,7 @@ export async function prepareBrowserPcmStream(
       signal.throwIfAborted();
     }
     stream = captured;
+    releaseScreen = keepScreenAwake();
 
     const onTrackSilenced = () => {
       clearTimeout(muteTimeout);

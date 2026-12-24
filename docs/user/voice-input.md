@@ -2,6 +2,8 @@
 
 Dictate into the composer, citation comments, diff/file annotations, PR comments, and desktop browser annotations. Dictated text lands in your draft for review—nothing is sent to an agent until you submit. You can also [send a recording](#send-a-recording) or [talk hands-free](#talk-hands-free).
 
+On web and desktop, the screen does not turn off by itself while you record or talk in a call. On a phone, the microphone may still stop if you lock it or switch to another app.
+
 ## Send a recording
 
 **Settings → Voice → Raw audio** is on by default on this device. When a thread's model supports audio, your text and recording go directly to that model without waiting for transcription, and an available server transcription provider transcribes the sent recording in the background (with recent visible conversation context) to display the transcript in place. When a thread's model does not support audio and a server transcription provider is available, T3 Code still records with the same gesture, transcribes the recording on the server first (with recent visible conversation context), and sends the transcript text without attaching audio (configurable in **Settings → Voice → Voice transcription model**, defaulting to Gemini Helium, Medium). Press **Send** while recording to stop and send in one step, or **Stop** to review first. Once sent, the recording stays in the thread for playback: choose the waveform icon beside a transcript to hear the original. If transcription fails, choose **Retry** under the recording. If a sent recording has no speech in it, its transcript reads `[Voice not detected]`.
