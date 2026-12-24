@@ -944,6 +944,7 @@ const make = Effect.gen(function* () {
   const verifyActive: SessionStore["Service"]["verifyActive"] = Effect.fn(
     "SessionStore.verifyActive",
   )(function* (sessionId) {
+    if (isUnsafeNoAuthSession(sessionId)) return;
     const row = yield* authSessions
       .getById({ sessionId })
       .pipe(
