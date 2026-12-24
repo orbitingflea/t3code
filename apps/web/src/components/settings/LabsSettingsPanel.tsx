@@ -38,6 +38,7 @@ import {
 } from "./useScopedSettings";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { firstManagedDenial, usePrimaryManagedPolicy } from "~/state/managedPolicy";
+import { AUTO_HIDE_COPY } from "~/fork/forkCopy";
 import { threadPopoutsSupported } from "~/threadPopoutStore";
 
 export function LabsSettingsPanel() {
@@ -99,7 +100,7 @@ function BoringSidebarRow() {
     <SettingsRow
       {...searchableSetting("boring-sidebar")}
       devicePreference
-      description={gt`Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.`}
+      description={AUTO_HIDE_COPY.boringSidebarDescription}
       control={
         <Switch
           checked={settings.boringSidebarEnabled}

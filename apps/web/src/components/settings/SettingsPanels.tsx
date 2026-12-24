@@ -77,6 +77,7 @@ import { localSidebarRowLayoutSetAt } from "../../hooks/useDefaultTheme";
 import { scopedIdleCompaction } from "./scopedSettings";
 import { CompactIdleValueRows } from "~/fork/CompactIdleValueRows";
 import {
+  AUTO_HIDE_COPY,
   COMPACT_IDLE_THREADS_DESCRIPTION,
   COMPACT_WHEN_IDLE_LABEL,
   FORK_SETTING_TITLES,
@@ -559,14 +560,14 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? [gt`Working section`]
       : []),
     ...(settings.sidebarAutoSettleAfterDays !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays
-      ? [gt`Auto-settle inactive threads`]
+      ? [AUTO_HIDE_COPY.inactive]
       : []),
     ...(settings.sidebarAutoSettleKeepPullRequests !==
     DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests
       ? [gt`Keep threads with a PR`]
       : []),
     ...(settings.sidebarAutoSettleOnMerge !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge
-      ? [gt`Auto-settle merged threads`]
+      ? [AUTO_HIDE_COPY.merged]
       : []),
     ...(settings.autoResumeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads
       ? [gt`Resume after usage limits`]
@@ -845,7 +846,6 @@ function AutoSettleDaysInput({
   value: number;
   onCommit: (days: number, options: { onFailed: () => void }) => void;
 }) {
-  const gt = useGT();
   const [stored, setField] = useState(() => autoSettleDaysField(value));
   const field = syncAutoSettleDaysField(stored, value);
   if (field !== stored) setField(field);
@@ -884,7 +884,7 @@ function AutoSettleDaysInput({
           setField(cancelAutoSettleDaysField(field));
         }
       }}
-      aria-label={gt`Days of inactivity before auto-settle`}
+      aria-label={AUTO_HIDE_COPY.days}
     />
   );
 }
@@ -2326,17 +2326,17 @@ export function ThreadsSettingsPanel() {
       </SettingsSection>
 
       {hasServerTargets ? (
-        <SettingsSection id="auto-settle" title={gt`Auto-settle`}>
+        <SettingsSection id="auto-settle" title={AUTO_HIDE_COPY.section}>
           <SettingsRow
             serverScoped
             settingKeys={["sidebarAutoSettleOnMerge"]}
             {...setting("auto-settle-merged-threads")}
-            description={gt`Settle a thread when its pull request merges. Closed pull requests still settle automatically.`}
+            description={AUTO_HIDE_COPY.mergedDescription}
             resetAction={
               settings.sidebarAutoSettleOnMerge !==
               DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge ? (
                 <SettingResetButton
-                  ariaLabel={gt`Reset auto-settle on merge to default`}
+                  ariaLabel={AUTO_HIDE_COPY.mergedReset}
                   onClick={() =>
                     updateSettings({
                       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
@@ -2352,7 +2352,7 @@ export function ThreadsSettingsPanel() {
                 onCheckedChange={(checked) =>
                   updateSettings({ sidebarAutoSettleOnMerge: Boolean(checked) })
                 }
-                aria-label={gt`Auto-settle merged threads`}
+                aria-label={AUTO_HIDE_COPY.merged}
               />
             }
           />
@@ -2361,12 +2361,12 @@ export function ThreadsSettingsPanel() {
             serverScoped
             settingKeys={["sidebarAutoSettleAfterDays"]}
             {...setting("auto-settle-inactive-threads")}
-            description={gt`Sidebar threads with no activity for this long settle automatically.`}
+            description={AUTO_HIDE_COPY.inactiveDescription}
             resetAction={
               settings.sidebarAutoSettleAfterDays !==
               DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays ? (
                 <SettingResetButton
-                  ariaLabel={gt`Reset auto-settle to default`}
+                  ariaLabel={AUTO_HIDE_COPY.inactiveReset}
                   onClick={() =>
                     updateSettings({
                       sidebarAutoSettleAfterDays:
@@ -2385,7 +2385,7 @@ export function ThreadsSettingsPanel() {
                     sidebarAutoSettleAfterDays: checked ? AUTO_SETTLE_DEFAULT_DAYS : null,
                   })
                 }
-                aria-label={gt`Auto-settle inactive threads`}
+                aria-label={AUTO_HIDE_COPY.inactive}
               />
             }
           />
@@ -2394,7 +2394,7 @@ export function ThreadsSettingsPanel() {
               serverScoped
               settingKeys={["sidebarAutoSettleAfterDays"]}
               title={setting("days-before-auto-settle").title}
-              description={gt`Any new activity un-settles a thread automatically.`}
+              description={AUTO_HIDE_COPY.daysDescription}
               control={
                 <AutoSettleDaysInput
                   value={settings.sidebarAutoSettleAfterDays}
@@ -2410,7 +2410,7 @@ export function ThreadsSettingsPanel() {
               serverScoped
               settingKeys={["sidebarAutoSettleKeepPullRequests"]}
               title={gt`Keep threads with a PR`}
-              description={gt`Inactivity does not settle threads with a pull request. Merge and close still do.`}
+              description={AUTO_HIDE_COPY.keepPullRequestsDescription}
               control={
                 <ScopedSwitch
                   settingKeys={["sidebarAutoSettleKeepPullRequests"]}

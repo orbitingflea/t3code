@@ -42,6 +42,7 @@ import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type ReactNode, useRef, useState } from "react";
 import { observeIntersection } from "~/lib/observeIntersection";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { AUTO_HIDE_COPY } from "~/fork/forkCopy";
 import { textDirection } from "~/textDirection";
 
 const ARCHIVE_ACTIONS = [
@@ -410,8 +411,8 @@ export function ArchivedThreadsPanel() {
               />
               <PageEmptyTile
                 icon={<CheckCheckIcon />}
-                title={gt`Settled threads`}
-                description={gt`Cleared from Settled.`}
+                title={AUTO_HIDE_COPY.archiveTile}
+                description={AUTO_HIDE_COPY.archiveTileDescription}
               />
             </PageEmptyTiles>
           </PageEmptyState>

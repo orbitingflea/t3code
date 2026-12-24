@@ -27,6 +27,7 @@ import {
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet";
 import type { useMissingWorkspace } from "./useThreadWorkspace";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
+import { isSettledOrHiddenThread } from "@t3tools/client-runtime/fork/sidebar-hidden";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import { ThreadHandoffCard } from "./ThreadHandoffCard";
 import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
@@ -818,7 +819,7 @@ function ThreadDetailBody(
   // The usage-limit recovery card shows this snooze and its Wake now.
   const lifecycleSnoozed =
     snoozed && !threadLimitRecoveryOwnsSnooze(props.selectedThread, Date.parse(lifecycleNow));
-  const settled = configLoaded && props.selectedThread.settledOverride === "settled";
+  const settled = configLoaded && isSettledOrHiddenThread(props.selectedThread);
   const wokeAt = configLoaded ? threadWokeAt(props.selectedThread, { now: lifecycleNow }) : null;
   const woke = isThreadWokeUnseen({
     wokeAt,

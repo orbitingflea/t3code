@@ -1,10 +1,12 @@
 import { assert, describe, it } from "@effect/vitest";
 import { HIDDEN_THREAD_TAG } from "@t3tools/contracts/fork/sidebarHidden";
-import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
+import { partitionThreadList } from "../state/threadList.ts";
+import { previewThreads } from "../threadRowPreviewThreads.ts";
 import { applyOptimisticThreadTag, stripHiddenTagFromOptimisticPin } from "./sidebarHidden.ts";
 
 const NOW = DateTime.makeUnsafe("2026-12-13T12:00:00.000Z");
@@ -112,5 +114,23 @@ describe("client-runtime fork/sidebarHidden", () => {
 
     const normal = makeShell({ tags: ["ops"] });
     assert.strictEqual(stripHiddenTagFromOptimisticPin(normal), normal);
+  });
+
+  it("lists a hidden thread with the settled ones, though its own state stays active", () => {
+    const [thread] = previewThreads({
+      environmentId: EnvironmentId.make("environment-1"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      now: DateTime.toEpochMillis(NOW),
+      random: null,
+    }).map((sample) => ({ ...sample.thread, pinnedAt: null, settledOverride: null }));
+    const hidden = { ...thread!, source: { ...thread!.source, tags: [HIDDEN_THREAD_TAG] } };
+
+    const partition = partitionThreadList({
+      threads: [hidden],
+      now: DateTime.formatIso(NOW),
+    });
+
+    assert.deepEqual(partition.settledThreads, [hidden]);
+    assert.deepEqual(partition.activeThreads, []);
   });
 });

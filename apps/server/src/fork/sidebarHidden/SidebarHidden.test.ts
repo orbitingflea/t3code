@@ -344,6 +344,37 @@ describe("fork/sidebarHidden orchestrator transitions", () => {
       );
     },
   );
+
+  it.effect("Un-settle unhides a thread, for clients without a Hidden list", () => {
+    const story = Story.make({ name: "sidebar-hidden-unsettle" });
+    const t1 = Thread.ref("hidden-unsettle");
+    const unsettle = makeCustomCommand(t1, "unsettle", (ctx, resolvedId) => ({
+      type: "thread.unsettle",
+      commandId: ctx.nextCommandId("unsettle"),
+      threadId: resolvedId,
+      reason: "user",
+    }));
+
+    return story(
+      Story.when(createThreadWith(t1, { createdBy: "user" })),
+      Story.when(setHiddenTag(t1, true)),
+      Story.when(unsettle),
+      Story.projection(t1, (p) => assert.isFalse(isHiddenThread(p.thread))),
+
+      // Hidden on the web while already un-settled: bringing it back still moves it to the top.
+      Story.when(setHiddenTag(t1, true)),
+      Story.advance("5 minutes"),
+      Story.when(unsettle),
+      Story.projection(t1, (p) => {
+        assert.isFalse(isHiddenThread(p.thread));
+        assert.isTrue(
+          DateTime.toEpochMillis(p.thread.unsettledAt!) -
+            DateTime.toEpochMillis(p.thread.createdAt) >=
+            300_000,
+        );
+      }),
+    );
+  });
 });
 
 const makeShellMigrationTestLayer = () => {

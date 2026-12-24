@@ -46,9 +46,25 @@ export function applyOptimisticThreadTag(
   };
 }
 
+export function unhideOptimisticallyUnsettledThread(
+  thread: OrchestrationV2ThreadShell,
+  now: DateTime.Utc,
+): OrchestrationV2ThreadShell {
+  if (!isHiddenThread(thread)) return thread;
+  return applyOptimisticThreadTag(thread, { tag: HIDDEN_THREAD_TAG, tagged: false }, now);
+}
+
 export function stripHiddenTagFromOptimisticPin(
   thread: OrchestrationV2ThreadShell,
 ): OrchestrationV2ThreadShell {
   if (!isHiddenThread(thread)) return thread;
   return { ...thread, tags: withoutHiddenThreadTag(thread.tags) };
+}
+
+/** Lists without a Hidden section put a hidden thread with the settled ones. */
+export function isSettledOrHiddenThread(thread: {
+  readonly settledOverride: "settled" | "active" | null;
+  readonly source?: { readonly tags?: ReadonlyArray<string> | undefined } | undefined;
+}): boolean {
+  return thread.settledOverride === "settled" || isHiddenThread(thread.source);
 }

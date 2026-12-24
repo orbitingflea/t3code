@@ -77,6 +77,19 @@ export function applyHiddenTagTransition(
   };
 }
 
+/** Un-settling a hidden thread unhides it, so clients without a Hidden list can bring it back. */
+export function unhideUnsettledThread(
+  previous: OrchestrationV2AppThread,
+  now: DateTime.Utc,
+  next: OrchestrationV2AppThread,
+): OrchestrationV2AppThread {
+  if (!isHiddenThread(previous)) return next;
+  return applyHiddenTagTransition(previous, { tag: HIDDEN_THREAD_TAG, tagged: false }, now, {
+    ...next,
+    tags: withoutHiddenThreadTag(next.tags),
+  });
+}
+
 export function stripHiddenTagFromPinnedThread(
   previous: OrchestrationV2AppThread,
   next: OrchestrationV2AppThread,

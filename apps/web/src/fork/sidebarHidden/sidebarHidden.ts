@@ -1,14 +1,12 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { ThreadListSection } from "@t3tools/client-runtime/state/thread-list";
-import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import {
   isHiddenThread,
   withHiddenThreadTag,
   withoutHiddenThreadTag,
 } from "@t3tools/contracts/fork/sidebarHidden";
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import type { SidebarSection } from "../../components/Sidebar.logic";
@@ -63,8 +61,6 @@ export function applyHiddenOptimisticDrop<T extends Pick<EnvironmentThreadShell,
 
 export function wrapSidebarOverrideThreadForHidden<T extends EnvironmentThreadShell>(input: {
   readonly hiddenShelfEnabled: boolean;
-  readonly serverConfigs: ReadonlySet<EnvironmentId>;
-  readonly preciseNow: string;
   readonly upstream:
     | ((
         thread: T,
@@ -80,28 +76,17 @@ export function wrapSidebarOverrideThreadForHidden<T extends EnvironmentThreadSh
   if (!input.hiddenShelfEnabled) return input.upstream;
   return (thread, threadKey) => {
     const upstreamResult = input.upstream?.(thread, threadKey) ?? null;
-    if (upstreamResult !== null) {
-      const target =
-        upstreamResult.section === "settled"
-          ? "settled"
-          : upstreamResult.section === "pinned"
-            ? "pinned"
-            : "active";
-      return {
-        section: upstreamResult.section,
-        thread: applyHiddenOptimisticDrop(upstreamResult.thread, target, true),
-      };
-    }
-    if (
-      isSidebarThreadHidden(thread, true) &&
-      !(
-        input.serverConfigs.has(thread.environmentId) &&
-        effectiveSnoozed(thread, { now: input.preciseNow })
-      )
-    ) {
-      return { section: "settled", thread };
-    }
-    return null;
+    if (upstreamResult === null) return null;
+    const target =
+      upstreamResult.section === "settled"
+        ? "settled"
+        : upstreamResult.section === "pinned"
+          ? "pinned"
+          : "active";
+    return {
+      section: upstreamResult.section,
+      thread: applyHiddenOptimisticDrop(upstreamResult.thread, target, true),
+    };
   };
 }
 

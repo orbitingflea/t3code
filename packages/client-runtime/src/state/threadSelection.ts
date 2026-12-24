@@ -2,6 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { threadRuntimeCanArchive } from "./models.ts";
 import type { EnvironmentThreadShell } from "./shell.ts";
+import { isSettledOrHiddenThread } from "../fork/sidebarHidden.ts";
 import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 
 export type ThreadSelectionState =
@@ -177,7 +178,7 @@ export function resolveBulkThreadActions(input: {
     const isSnoozed = snoozeSupported && effectiveSnoozed(thread, { now: input.now });
 
     if (canTriage && settlementSupported) {
-      if (thread.settledOverride === "settled") {
+      if (isSettledOrHiddenThread(thread)) {
         if (input.queuedThreadKeys?.has(key) !== true) unsettle.push(thread);
       } else {
         settle.push(thread);

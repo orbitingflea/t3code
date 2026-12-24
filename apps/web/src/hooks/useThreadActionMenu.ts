@@ -6,6 +6,7 @@ import {
 } from "../components/ThreadGroupDialog";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { AUTO_HIDE_COPY } from "../fork/forkCopy";
 import { requestCustomSnooze } from "../components/customSnoozeDialogStore";
 import { openGuestShareDialog } from "../components/chat/guestShareDialogState";
 import {
@@ -325,7 +326,7 @@ export function useThreadActionMenu(input: {
         }
         case "auto-settle:enabled":
         case "auto-settle:disabled":
-          await reportFailure(m(msg("Failed to update auto-settle")), () =>
+          await reportFailure(AUTO_HIDE_COPY.behaviorFailed, () =>
             setThreadAutoSettle(threadRef, action === "auto-settle:enabled"),
           );
           return;

@@ -29,6 +29,33 @@ export const SIDEBAR_HIDDEN_COPY = {
   hiddenUndo: (count: number) => (count === 1 ? "Hidden," : `Hidden ${count},`),
 } as const;
 
+/** The web calls putting a thread away "hide", so automatic settling is auto-hide here. */
+export const AUTO_HIDE_COPY = {
+  section: "Auto-hide",
+  inactive: "Auto-hide inactive threads",
+  inactiveDescription: "Hide sidebar threads with no activity for this long.",
+  inactiveReset: "Reset auto-hide to default",
+  merged: "Auto-hide merged threads",
+  mergedDescription:
+    "Hide a thread when its pull request merges. A closed pull request always hides it.",
+  mergedReset: "Reset auto-hide on merge to default",
+  days: "Days of inactivity before auto-hide",
+  daysDescription:
+    "New activity brings an auto-hidden thread back. A thread you hide yourself stays hidden.",
+  keepPullRequestsDescription:
+    "Inactivity does not hide threads with a pull request. Merge and close still do.",
+  behavior: "Auto-hide behavior",
+  behaviorFailed: "Failed to update auto-hide",
+  behaviorUnsupported:
+    "This environment's server does not support turning auto-hide off per thread yet. Update the server to use it.",
+  shortcut: "Thread: Hide",
+  boringSidebarDescription:
+    "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Hidden stay below the folders.",
+  archiveTile: "Hidden threads",
+  archiveTileDescription: "Cleared from Hidden.",
+  searchTerms: "auto-settle settle settled hide hidden",
+};
+
 export const RIGHT_PANEL_SETTINGS_COPY = {
   intro:
     "These choices apply to this device and override its defaults. Letters work while the + menu or an empty panel is open.",
@@ -46,7 +73,8 @@ export const RIGHT_PANEL_SETTINGS_COPY = {
 
 export const SYSTEM_MONITOR_LABEL = "System";
 export const NAVIGATION_ENTRIES_RESET_LABEL = "Reset navigation entries to default";
-export const NAVIGATION_ENTRIES_SEARCH_TERMS = "pr prs buttons links icons system monitor";
+export const NAVIGATION_ENTRIES_SEARCH_TERMS =
+  "pr prs and buttons links icons hidden system monitor";
 
 export const TERMINAL_DRAWER_BUTTON_COPY = {
   section: "Top bar",

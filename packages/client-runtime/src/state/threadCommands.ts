@@ -87,6 +87,7 @@ import { bumpMcpGatewayRevision } from "./mcpGatewayRevision.ts";
 import {
   applyOptimisticThreadTag,
   stripHiddenTagFromOptimisticPin,
+  unhideOptimisticallyUnsettledThread,
 } from "../fork/sidebarHidden.ts";
 
 export type LoadEarlierThreadHistoryInput = {
@@ -478,7 +479,14 @@ export function createThreadEnvironmentAtoms<R, E>(
       () => ThreadShellUpdates.settle,
     ),
     unsettle: optimistic.cancelQueued(
-      optimistic.wrap(commands.unsettle, ThreadShellUpdates.unsettle),
+      optimistic.wrap(
+        commands.unsettle,
+        (input) => (thread, now, accepted) =>
+          unhideOptimisticallyUnsettledThread(
+            ThreadShellUpdates.unsettle(input)(thread, now, accepted),
+            now,
+          ),
+      ),
       "settle",
     ),
     snooze: optimistic.wrap(
