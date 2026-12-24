@@ -1,4 +1,8 @@
+<<<<<<< origin/main
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+=======
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+>>>>>>> upstream/main
 import { previewRuntimeTabId } from "../../browser/previewRuntimeTabId";
 import { usePreviewPanelInlineSize } from "../../hooks/usePreviewPanelInlineSize";
 import {

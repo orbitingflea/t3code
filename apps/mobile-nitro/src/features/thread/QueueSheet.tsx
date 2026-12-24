@@ -10,6 +10,7 @@ import {
   resolveUserMessagePresentation,
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
+<<<<<<< origin/main
 import {
   AuthOrchestrationOperateScope,
   type ChatAttachment,
@@ -18,6 +19,15 @@ import {
   type ScheduledTaskId,
   type ThreadId,
 } from "@t3tools/contracts";
+=======
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type {
+  EnvironmentId,
+  RunId,
+  ScheduledTaskId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+>>>>>>> upstream/main
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -33,7 +43,7 @@ import { hasVoiceTranscripts } from "@t3tools/shared/fork/voiceTranscription";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { T3UIKit } from "app-t3uikit";
 import * as Cause from "effect/Cause";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, plural, part } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";

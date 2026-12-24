@@ -1,4 +1,8 @@
+<<<<<<< origin/main
 import { OrchestratorMcpFailure, type OrchestratorMcpThreadReadInput } from "@t3tools/contracts";
+=======
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+>>>>>>> upstream/main
 import { OrchestratorToolkit } from "./tools.ts";
 import { Toolkit } from "effect/ai";
 import * as Effect from "effect/Effect";

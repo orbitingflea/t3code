@@ -1,8 +1,7 @@
 import {
-  type ChatAttachment,
   type CommandId,
-  IsoDateTime,
   type MessageId,
+<<<<<<< origin/main
   type ModelSelection,
   type OrchestrationV2Command,
   type OrchestrationV2LinkedSender,
@@ -10,16 +9,30 @@ import {
   type OrchestrationV2StoredEvent,
   type OrchestrationMessageContext,
   type OrchestrationV2ThreadProjection,
+=======
+>>>>>>> upstream/main
   type ProjectId,
-  type ProviderApprovalDecision,
-  type ProviderInteractionMode,
-  type ProviderUserInputAnswers,
   type RunId,
   type ScheduledTaskId,
-  type RuntimeMode,
+  IsoDateTime,
   RuntimeRequestId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2Command,
+  OrchestrationV2LinkedSender,
+  OrchestrationV2Notification,
+  OrchestrationV2StoredEvent,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
+import type {
+  ProviderApprovalDecision,
+  ProviderInteractionMode,
+  ProviderUserInputAnswers,
+  RuntimeMode,
+} from "@t3tools/contracts/providerPolicy";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
@@ -822,14 +835,15 @@ export const Thread = {
     build: Effect.fn("Story.Thread.updateMetadata")(function* (ctx, tid) {
       const { continuation, ...rest } = fields;
       const input =
-        continuation === "resume"
-          ? {
+        continuation === undefined
+          ? undefined
+          : {
+              ...(continuation === "resume" ? {} : continuation),
               resumeRunId: yield* orFail(
                 activeRunId(yield* projectionOf(ctx.orchestrator, tid)),
-                "thread.metadata.update: no run to resume",
+                "thread.metadata.update: no run to continue",
               ),
-            }
-          : continuation;
+            };
       return {
         type: "thread.metadata.update",
         commandId: ctx.nextCommandId("metadata"),

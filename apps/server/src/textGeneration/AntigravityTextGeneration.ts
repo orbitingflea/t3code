@@ -1,8 +1,13 @@
+<<<<<<< origin/main
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   ProviderSetupError,
   TextGenerationError,
 } from "@t3tools/contracts";
+=======
+import { TextGenerationError } from "@t3tools/contracts/git";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+>>>>>>> upstream/main
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -53,7 +58,6 @@ type AntigravityTextRuntime = Pick<
   | "setMode"
   | "getConfigOptions"
   | "getEvents"
-  | "setModel"
   | "setConfigOption"
   | "prompt"
   | "cancel"
