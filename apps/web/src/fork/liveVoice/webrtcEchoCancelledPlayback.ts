@@ -54,7 +54,10 @@ export class WebRtcEchoCancelledAudioSink {
     return this.initPromise;
   }
 
-  attachAudioElement(audio: HTMLAudioElement): (() => void) | null {
+  private activeGraph(): {
+    readonly context: AudioContext;
+    readonly destination: MediaStreamAudioDestinationNode;
+  } | null {
     if (
       this.disposed ||
       !this.ready ||
@@ -67,22 +70,30 @@ export class WebRtcEchoCancelledAudioSink {
       if (this.ready) this.markUnavailable();
       return null;
     }
+    void this.audioContext.resume().catch(() => undefined);
+    if (this.sinkAudio?.paused) {
+      void this.sinkAudio.play().catch(() => undefined);
+    }
+    return { context: this.audioContext, destination: this.destination };
+  }
+
+  getPcmOutput(): { readonly context: AudioContext; readonly destination: AudioNode } | null {
+    return this.activeGraph();
+  }
+
+  attachAudioElement(audio: HTMLAudioElement): (() => void) | null {
+    const graph = this.activeGraph();
+    if (!graph) return null;
     try {
-      void this.audioContext.resume().catch(() => undefined);
-      if (this.sinkAudio?.paused) {
-        void this.sinkAudio.play().catch(() => undefined);
-      }
-      const source = this.audioContext.createMediaElementSource(audio);
-      source.connect(this.destination);
+      const source = graph.context.createMediaElementSource(audio);
+      source.connect(graph.destination);
       let disconnected = false;
       return () => {
         if (disconnected) return;
         disconnected = true;
         try {
           source.disconnect();
-        } catch {
-          // Ignore disconnect errors during teardown.
-        }
+        } catch {}
       };
     } catch {
       return null;

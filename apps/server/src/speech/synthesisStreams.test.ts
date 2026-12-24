@@ -377,6 +377,43 @@ it.effect("fails readers when synthesis breaks off after the first audio", () =>
   }),
 );
 
+it.effect("streams live raw PCM chunks as synthesis emits them", () =>
+  Effect.gen(function* () {
+    const source = yield* Queue.unbounded<
+      CloudSpeech.SpeechSynthesisPart,
+      SpeechSynthesisError | Cause.Done
+    >();
+    yield* Effect.gen(function* () {
+      const streams = yield* SpeechSynthesisStreams.SpeechSynthesisStreams;
+      const firstSamples = Int16Array.of(1000, -1000);
+      const secondSamples = Int16Array.of(2000, -2000);
+      yield* Queue.offer(source, {
+        pcm: firstSamples,
+        rate: 24_000,
+        startSeconds: 0,
+        span: { start: 0, end: request.text.length },
+      });
+      const token = yield* streams.start("google-chirp", request);
+      const pcm = yield* streams.readPcm!(token);
+      expect(pcm?.rate).toBe(24_000);
+      const reader = yield* Effect.forkChild(audio(pcm?.stream));
+      yield* Queue.offer(source, {
+        pcm: secondSamples,
+        rate: 24_000,
+        startSeconds: 0.05,
+        span: { start: 0, end: request.text.length },
+      });
+      yield* Queue.offer(source, Uint8Array.of(0xff, 0xf3));
+      Queue.endUnsafe(source);
+      const received = yield* Fiber.join(reader);
+      expect(received).toEqual([
+        ...new Uint8Array(firstSamples.buffer),
+        ...new Uint8Array(secondSamples.buffer),
+      ]);
+    }).pipe(Effect.provide(withSource(Stream.fromQueue(source))));
+  }),
+);
+
 it.effect.each([
   ["its reader leaves", true, "5 seconds"],
   ["nobody opens it", false, "30 seconds"],

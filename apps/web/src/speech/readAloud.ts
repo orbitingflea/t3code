@@ -77,18 +77,24 @@ const environmentReadAloud = createEnvironmentReadAloud({
 
 export const warmReadAloud = environmentReadAloud.warm;
 
-export async function prepareWebReadAloudPlayback(
+export type StartedWebReadAloud = Awaited<ReturnType<typeof environmentReadAloud.start>>;
+
+export function startWebReadAloudStream(
   text: string,
   settings: ReadAloudSettings,
   signal: AbortSignal,
   from?: number,
+): Promise<StartedWebReadAloud> {
+  return environmentReadAloud.start(text, settings, signal, from);
+}
+
+export function createWebReadAloudAudioPlayback(
+  speech: StartedWebReadAloud,
+  settings: ReadAloudSettings,
   options?: {
     readonly attachAudio?: (audio: HTMLAudioElement) => (() => void) | null;
   },
-): Promise<SpeechPlayback> {
-  if (settings.provider === "system")
-    return systemPlayback(text, settings.voice, settings.speed, settings.language);
-  const speech = await environmentReadAloud.start(text, settings, signal, from);
+): SpeechPlayback {
   const audio = new Audio();
   // CORS mode, like the environment's API requests, so the waveform can read what plays.
   audio.crossOrigin = "anonymous";
@@ -167,6 +173,21 @@ export async function prepareWebReadAloudPlayback(
     levels: (listener) =>
       measured ? timedWords().followLevels(listener) : playbackLevels(audio, listener),
   };
+}
+
+export async function prepareWebReadAloudPlayback(
+  text: string,
+  settings: ReadAloudSettings,
+  signal: AbortSignal,
+  from?: number,
+  options?: {
+    readonly attachAudio?: (audio: HTMLAudioElement) => (() => void) | null;
+  },
+): Promise<SpeechPlayback> {
+  if (settings.provider === "system")
+    return systemPlayback(text, settings.voice, settings.speed, settings.language);
+  const speech = await startWebReadAloudStream(text, settings, signal, from);
+  return createWebReadAloudAudioPlayback(speech, settings, options);
 }
 
 export const readAloudController = createReadAloudController(

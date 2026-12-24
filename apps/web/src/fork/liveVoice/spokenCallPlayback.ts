@@ -2,7 +2,7 @@ import type { SpeechPlayback } from "@t3tools/client-runtime/read-aloud";
 import { SPEECH_SYNTHESIS_MAX_TEXT, type ReadAloudSettings } from "@t3tools/contracts";
 import { splitReadAloudText } from "@t3tools/shared/read-aloud";
 
-import { prepareWebReadAloudPlayback } from "../../speech/readAloud";
+import { prepareSpokenCallPcmPlayback, type SpokenCallPcmOutput } from "./spokenCallPcmPlayback";
 import { WebRtcEchoCancelledAudioSink } from "./webrtcEchoCancelledPlayback";
 
 export type SpokenCallPlaybackStatus = "idle" | "synthesizing" | "speaking";
@@ -63,6 +63,18 @@ export function createBrowserSpokenCallPlaybackDeps(input: {
   readonly onError?: (message: string) => void;
 }): SpokenCallPlaybackDeps {
   const echoSink = new WebRtcEchoCancelledAudioSink();
+  let directContext: AudioContext | null = null;
+
+  const resolvePcmOutput = (): SpokenCallPcmOutput | null => {
+    const aecOutput = echoSink.getPcmOutput();
+    if (aecOutput) return aecOutput;
+    if (typeof AudioContext === "undefined") return null;
+    if (!directContext || directContext.state === "closed") {
+      directContext = new AudioContext();
+    }
+    return { context: directContext, destination: directContext.destination };
+  };
+
   if (input.getSettings().provider !== "system") {
     void echoSink.unlock();
   }
@@ -73,7 +85,11 @@ export function createBrowserSpokenCallPlaybackDeps(input: {
         await echoSink.unlock();
         signal.throwIfAborted();
       }
-      return prepareWebReadAloudPlayback(text, settings, signal, undefined, {
+      return prepareSpokenCallPcmPlayback({
+        text,
+        settings,
+        signal,
+        getPcmOutput: resolvePcmOutput,
         attachAudio: (audio) => echoSink.attachAudioElement(audio),
       });
     },
@@ -81,6 +97,10 @@ export function createBrowserSpokenCallPlaybackDeps(input: {
     ...(input.onError ? { onError: input.onError } : {}),
     dispose: () => {
       echoSink.dispose();
+      if (directContext && directContext.state !== "closed") {
+        void directContext.close().catch(() => undefined);
+      }
+      directContext = null;
     },
   };
 }
