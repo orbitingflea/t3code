@@ -11,6 +11,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { render } from "../../../test/render";
@@ -118,7 +119,7 @@ describe("Live voice UI", () => {
           ownerKey={ownerKey}
           label="Design review"
           draftTarget={{ environmentId, threadId }}
-          disabled={false}
+          disabledReason={null}
           modelSelection={modelSelection}
           runtimeMode="full-access"
           draftSeed={{
@@ -224,7 +225,7 @@ describe("Live voice UI", () => {
           ownerKey={ownerKey}
           label="Backend audit"
           draftTarget={{ environmentId, threadId }}
-          disabled={false}
+          disabledReason={null}
           modelSelection={modelSelection}
           runtimeMode="full-access"
           draftSeed={{
@@ -380,7 +381,7 @@ describe("Live voice UI", () => {
           ownerKey={`${environmentId}:${threadId}`}
           label="Fallback test"
           draftTarget={{ environmentId, threadId }}
-          disabled={false}
+          disabledReason={null}
           modelSelection={{ instanceId: fallbackInstanceId, model: "fallback-model" }}
           runtimeMode="full-access"
           draftSeed={{
@@ -447,7 +448,7 @@ describe("Live voice UI", () => {
           ownerKey={draftId}
           label="Promoted draft"
           draftTarget={draftId}
-          disabled={false}
+          disabledReason={null}
           modelSelection={modelSelection}
           runtimeMode="full-access"
           draftSeed={{
@@ -554,7 +555,7 @@ describe("Live voice UI", () => {
           ownerKey={ownerKey}
           label="Spoken call"
           draftTarget={{ environmentId, threadId }}
-          disabled={false}
+          disabledReason={null}
           modelSelection={modelSelection}
           runtimeMode="full-access"
           draftSeed={{
@@ -575,7 +576,7 @@ describe("Live voice UI", () => {
           ownerKey={ownerKey}
           label="Spoken call"
           draftTarget={{ environmentId, threadId }}
-          disabled={false}
+          disabledReason={null}
           modelSelection={modelSelection}
           runtimeMode="full-access"
           draftSeed={{
@@ -763,7 +764,7 @@ describe("Live voice UI", () => {
       readonly acceptsAudio?: boolean;
       readonly pendingNewWorktree?: boolean;
       readonly liveVoiceAllowed?: boolean;
-      readonly liveVoiceDisabled?: boolean;
+      readonly sendDisabledReason?: string;
     }) => (
       <ComposerVoiceModeButton
         dictation={{
@@ -788,7 +789,8 @@ describe("Live voice UI", () => {
           ownerKey,
           label: "Mode test",
           draftTarget: { environmentId, threadId },
-          disabled: overrides?.liveVoiceDisabled ?? false,
+          sendDisabledReason: overrides?.sendDisabledReason ?? null,
+          disabled: false,
           pendingNewWorktree: overrides?.pendingNewWorktree ?? false,
           modelSelection,
           runtimeMode: "full-access",
@@ -881,9 +883,12 @@ describe("Live voice UI", () => {
     await screen.rerender(renderModeButton({ acceptsAudio: true, pendingNewWorktree: false }));
     await expect.element(screen.getByRole("button", { name: "Start live voice" })).toBeVisible();
 
-    // A short-lived block, such as loading messages, disables Live voice in place.
-    await screen.rerender(renderModeButton({ liveVoiceDisabled: true }));
-    await expect.element(screen.getByRole("button", { name: "Start live voice" })).toBeDisabled();
+    // Any other block, short or lasting, disables Live voice in place and says why on hover.
+    await screen.rerender(renderModeButton({ sendDisabledReason: "Workspace folder missing" }));
+    const blockedLiveVoice = screen.getByRole("button", { name: "Start live voice" });
+    await expect.element(blockedLiveVoice).toHaveAttribute("aria-disabled", "true");
+    await blockedLiveVoice.hover();
+    await expect.element(page.getByText("Workspace folder missing")).toBeVisible();
     await screen.rerender(renderModeButton());
 
     // Desktop right-click opens the same mode picker and switches to Voice call.

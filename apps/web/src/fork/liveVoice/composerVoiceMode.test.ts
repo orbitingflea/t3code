@@ -204,11 +204,12 @@ describe("resolveComposerVoiceMode", () => {
 describe("resolveLiveVoiceDisabledReason", () => {
   const threadId = ThreadId.make("thread-1");
 
-  it("prioritizes pending worktree, then audio support, then generic unavailability", () => {
+  it("prioritizes pending worktree, then audio support, then the send block, then generic unavailability", () => {
     expect(
       resolveLiveVoiceDisabledReason({
         pendingNewWorktree: true,
         acceptsAudio: false,
+        sendDisabledReason: null,
         disabled: true,
         threadId: null,
       }),
@@ -218,6 +219,7 @@ describe("resolveLiveVoiceDisabledReason", () => {
       resolveLiveVoiceDisabledReason({
         pendingNewWorktree: false,
         acceptsAudio: false,
+        sendDisabledReason: null,
         disabled: false,
         threadId,
       }),
@@ -227,6 +229,17 @@ describe("resolveLiveVoiceDisabledReason", () => {
       resolveLiveVoiceDisabledReason({
         pendingNewWorktree: false,
         acceptsAudio: true,
+        sendDisabledReason: "Workspace folder missing",
+        disabled: true,
+        threadId,
+      }),
+    ).toBe("Workspace folder missing");
+
+    expect(
+      resolveLiveVoiceDisabledReason({
+        pendingNewWorktree: false,
+        acceptsAudio: true,
+        sendDisabledReason: null,
         disabled: true,
         threadId,
       }),
@@ -236,6 +249,7 @@ describe("resolveLiveVoiceDisabledReason", () => {
       resolveLiveVoiceDisabledReason({
         pendingNewWorktree: false,
         acceptsAudio: true,
+        sendDisabledReason: null,
         disabled: false,
         threadId,
       }),

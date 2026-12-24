@@ -44,10 +44,13 @@ export interface ComposerVoiceDictationProps {
 
 export interface ComposerVoiceLiveProps extends Omit<
   LiveVoiceToggleButtonProps,
-  "mode" | "tooltipHint"
+  "mode" | "tooltipHint" | "disabledReason"
 > {
   readonly allowed: boolean;
   readonly acceptsAudio: boolean;
+  readonly pendingNewWorktree?: boolean | undefined;
+  readonly sendDisabledReason: string | null;
+  readonly disabled: boolean;
 }
 
 export interface ComposerVoiceModeButtonProps {
@@ -114,6 +117,7 @@ export function ComposerVoiceModeButton(props: ComposerVoiceModeButtonProps) {
   const liveVoiceDisabledReason = resolveLiveVoiceDisabledReason({
     pendingNewWorktree: liveVoice.pendingNewWorktree === true,
     acceptsAudio: liveVoice.acceptsAudio,
+    sendDisabledReason: liveVoice.sendDisabledReason,
     disabled: liveVoice.disabled,
     threadId: liveVoice.threadId,
   });
@@ -141,8 +145,7 @@ export function ComposerVoiceModeButton(props: ComposerVoiceModeButtonProps) {
     ownerKey: liveVoice.ownerKey,
     label: liveVoice.label,
     draftTarget: liveVoice.draftTarget,
-    disabled: liveVoice.disabled || !liveVoice.acceptsAudio,
-    pendingNewWorktree: liveVoice.pendingNewWorktree,
+    disabledReason: liveVoiceDisabledReason,
     modelSelection: liveVoice.modelSelection,
     lockedProvider: liveVoice.lockedProvider,
     runtimeMode: liveVoice.runtimeMode,

@@ -45,8 +45,7 @@ export interface LiveVoiceToggleButtonProps {
   readonly ownerKey: string;
   readonly label: string | null | undefined;
   readonly draftTarget: ComposerThreadTarget;
-  readonly disabled: boolean;
-  readonly pendingNewWorktree?: boolean | undefined;
+  readonly disabledReason: string | null;
   readonly modelSelection: ModelSelection;
   readonly lockedProvider?: ProviderDriverKind | null | undefined;
   readonly runtimeMode: RuntimeMode;
@@ -61,7 +60,6 @@ export interface LiveVoiceToggleButtonProps {
 export function LiveVoiceToggleButton(props: LiveVoiceToggleButtonProps) {
   const controller = props.controller ?? liveVoiceSession;
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
-  const pendingNewWorktree = props.pendingNewWorktree === true;
   const mode: LiveVoiceReplyMode = props.mode ?? "text";
   const isSpoken = mode === "spoken";
 
@@ -70,17 +68,10 @@ export function LiveVoiceToggleButton(props: LiveVoiceToggleButtonProps) {
     snapshot.phase !== "error" &&
     snapshot.mode === mode &&
     matchesLiveVoiceTarget(snapshot.target, props.environmentId, props.threadId);
-  const isDisabled =
-    !isActiveHere && (props.disabled || props.threadId === null || pendingNewWorktree);
+  const disabledReason = isActiveHere ? null : props.disabledReason;
   const startLabel = isSpoken ? "Start voice call" : "Start live voice";
   const endLabel = isSpoken ? "End voice call" : "End live voice";
-  const label = isActiveHere
-    ? endLabel
-    : pendingNewWorktree
-      ? isSpoken
-        ? "Send a first message to create the worktree before starting a voice call"
-        : "Send a first message to create the worktree before starting live voice"
-      : startLabel;
+  const label = isActiveHere ? endLabel : startLabel;
 
   const handleClick = () => {
     if (isActiveHere) {
@@ -88,7 +79,7 @@ export function LiveVoiceToggleButton(props: LiveVoiceToggleButtonProps) {
       return;
     }
     const { environmentId, threadId, ownerKey, draftTarget, draftSeed } = props;
-    if (isDisabled || threadId === null) return;
+    if (disabledReason !== null || threadId === null) return;
 
     const initialSelection = props.modelSelection;
     const lockedProvider = props.lockedProvider ?? null;
@@ -227,13 +218,13 @@ export function LiveVoiceToggleButton(props: LiveVoiceToggleButtonProps) {
   };
 
   const tooltipLabel =
-    !isActiveHere && !pendingNewWorktree && props.tooltipHint ? (
+    !isActiveHere && props.tooltipHint ? (
       <>
-        <div>{label}</div>
+        <div>{disabledReason ?? label}</div>
         <div>{props.tooltipHint}</div>
       </>
     ) : (
-      label
+      (disabledReason ?? label)
     );
 
   return (
@@ -243,9 +234,10 @@ export function LiveVoiceToggleButton(props: LiveVoiceToggleButtonProps) {
           type="button"
           size="icon-sm"
           variant={isActiveHere ? "secondary" : "ghost"}
-          aria-label={isActiveHere ? endLabel : startLabel}
+          aria-label={label}
           aria-pressed={isActiveHere}
-          disabled={isDisabled}
+          aria-disabled={disabledReason !== null || undefined}
+          aria-description={disabledReason ?? undefined}
           onPointerDown={keepFocus}
           onClick={handleClick}
           className="shrink-0"

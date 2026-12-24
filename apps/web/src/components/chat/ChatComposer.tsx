@@ -5718,9 +5718,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         ownerKey: composerDraftTargetKey,
                         label: activeThread?.title ?? null,
                         draftTarget: composerDraftTarget,
+                        sendDisabledReason,
                         disabled:
                           dictationDisabled ||
-                          isSendDisabled ||
                           isRevertingCheckpoint ||
                           isPreparingWorktree ||
                           environmentUnavailable !== null,

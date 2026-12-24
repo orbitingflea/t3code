@@ -94,6 +94,7 @@ export function resolveComposerVoiceMode(
 export function resolveLiveVoiceDisabledReason(input: {
   readonly pendingNewWorktree: boolean;
   readonly acceptsAudio: boolean;
+  readonly sendDisabledReason: string | null;
   readonly disabled: boolean;
   readonly threadId: ThreadId | null;
 }): string | null {
@@ -102,6 +103,9 @@ export function resolveLiveVoiceDisabledReason(input: {
   }
   if (!input.acceptsAudio) {
     return "Current model does not support audio";
+  }
+  if (input.sendDisabledReason !== null) {
+    return input.sendDisabledReason;
   }
   if (input.disabled || input.threadId === null) {
     return "Unavailable right now";
