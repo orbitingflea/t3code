@@ -55,6 +55,7 @@ export interface LiveVoiceToggleButtonProps {
   readonly openServerThread?: (params: ReturnType<typeof buildThreadRouteParams>) => void;
   readonly controller?: LiveVoiceSessionController;
   readonly mode?: LiveVoiceReplyMode;
+  readonly tooltipHint?: string | undefined;
 }
 
 export function LiveVoiceToggleButton(props: LiveVoiceToggleButtonProps) {
@@ -225,6 +226,16 @@ export function LiveVoiceToggleButton(props: LiveVoiceToggleButtonProps) {
     );
   };
 
+  const tooltipLabel =
+    !isActiveHere && !pendingNewWorktree && props.tooltipHint ? (
+      <>
+        <div>{label}</div>
+        <div>{props.tooltipHint}</div>
+      </>
+    ) : (
+      label
+    );
+
   return (
     <SharedTooltipTrigger
       render={
@@ -240,22 +251,9 @@ export function LiveVoiceToggleButton(props: LiveVoiceToggleButtonProps) {
           className="shrink-0"
         />
       }
-      label={label}
+      label={tooltipLabel}
     >
       {isSpoken ? <PhoneIcon /> : <AudioLinesIcon />}
     </SharedTooltipTrigger>
-  );
-}
-
-export function SpokenCallToggleButton(props: Omit<LiveVoiceToggleButtonProps, "mode">) {
-  return <LiveVoiceToggleButton {...props} mode="spoken" />;
-}
-
-export function LiveVoiceModeButtons(props: Omit<LiveVoiceToggleButtonProps, "mode">) {
-  return (
-    <>
-      <LiveVoiceToggleButton {...props} mode="text" />
-      <SpokenCallToggleButton {...props} />
-    </>
   );
 }
