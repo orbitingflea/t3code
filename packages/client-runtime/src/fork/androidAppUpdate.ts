@@ -1,6 +1,7 @@
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -14,7 +15,7 @@ const ALLOWED_GITHUB_HOSTS = new Set([
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost"]);
 const FOREGROUND_RECHECK_INTERVAL_MS = 15 * 60 * 1000;
 
-export const AndroidAppReleaseEntrySchema = Schema.Struct({
+const AndroidAppReleaseEntrySchema = Schema.Struct({
   versionName: Schema.NonEmptyString,
   versionCode: Schema.Int.check(Schema.isGreaterThan(0)),
   releaseTag: Schema.NonEmptyString,
@@ -25,13 +26,13 @@ export const AndroidAppReleaseEntrySchema = Schema.Struct({
 });
 export type AndroidAppReleaseEntry = typeof AndroidAppReleaseEntrySchema.Type;
 
-export const AndroidUpdateFeedManifestSchema = Schema.Struct({
+const AndroidUpdateFeedManifestSchema = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   updatedAt: Schema.NonEmptyString,
   commitSha: Schema.optionalKey(Schema.NonEmptyString),
   apps: Schema.Record(Schema.String, AndroidAppReleaseEntrySchema),
 });
-export type AndroidUpdateFeedManifest = typeof AndroidUpdateFeedManifestSchema.Type;
+type AndroidUpdateFeedManifest = typeof AndroidUpdateFeedManifestSchema.Type;
 
 const decodeFeedManifest = Schema.decodeUnknownOption(
   Schema.fromJsonString(AndroidUpdateFeedManifestSchema),
@@ -80,6 +81,7 @@ export interface AndroidSelfUpdateState {
 export interface AndroidSelfUpdateAdapter {
   readonly getUpdateInfo: () => AndroidNativeUpdateInfo | null;
   readonly openUnknownAppSourcesSettings: () => boolean;
+  readonly fetchFn?: typeof globalThis.fetch;
   readonly fetchManifest?: (url: string) => Promise<string>;
   readonly downloadApk: (
     options: { readonly url: string; readonly sha256: string; readonly versionCode: number },
@@ -164,7 +166,7 @@ export function isAllowedAndroidUpdateDownloadUrl(downloadUrl: string, feedUrl: 
   );
 }
 
-export function parseAndroidUpdateFeed(rawJson: string): AndroidUpdateFeedManifest | null {
+function parseAndroidUpdateFeed(rawJson: string): AndroidUpdateFeedManifest | null {
   return Option.getOrNull(decodeFeedManifest(rawJson));
 }
 
@@ -231,14 +233,21 @@ export function parseAndroidNativeInstallResult(rawJson: string): AndroidNativeI
   return { status: "error", message: "Could not read update install result." };
 }
 
-export function resolveAvailableAndroidUpdate(
+type AvailableAndroidUpdateResult =
+  | { readonly kind: "up-to-date" }
+  | { readonly kind: "invalid-url" }
+  | { readonly kind: "available"; readonly entry: AndroidAppReleaseEntry };
+
+function resolveAvailableAndroidUpdate(
   manifest: AndroidUpdateFeedManifest,
   installed: Pick<AndroidNativeUpdateInfo, "packageName" | "versionCode">,
   feedUrl: string,
-): AndroidAppReleaseEntry | null {
+): AvailableAndroidUpdateResult {
   const entry = manifest.apps[installed.packageName];
-  if (!entry || entry.versionCode <= installed.versionCode) return null;
-  return isAllowedAndroidUpdateDownloadUrl(entry.downloadUrl, feedUrl) ? entry : null;
+  if (!entry || entry.versionCode <= installed.versionCode) return { kind: "up-to-date" };
+  return isAllowedAndroidUpdateDownloadUrl(entry.downloadUrl, feedUrl)
+    ? { kind: "available", entry }
+    : { kind: "invalid-url" };
 }
 
 const fetchManifestEffect = Effect.fn("ForkAndroidUpdate.fetchManifest")(function* (url: string) {
@@ -256,10 +265,13 @@ const fetchManifestEffect = Effect.fn("ForkAndroidUpdate.fetchManifest")(functio
   return yield* response.text;
 });
 
-function defaultFetchManifest(url: string): Promise<string> {
+function defaultFetchManifest(url: string, fetchFn?: typeof globalThis.fetch): Promise<string> {
+  const httpLayer = fetchFn
+    ? FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetchFn)))
+    : FetchHttpClient.layer;
   return Effect.runPromise(
     fetchManifestEffect(url).pipe(
-      Effect.provide(FetchHttpClient.layer),
+      Effect.provide(httpLayer),
       Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),
     ),
   );
@@ -386,7 +398,8 @@ export function createAndroidSelfUpdateController(
   adapter: AndroidSelfUpdateAdapter,
 ): AndroidSelfUpdateController {
   const now = adapter.now ?? Date.now;
-  const fetchManifest = adapter.fetchManifest ?? defaultFetchManifest;
+  const fetchManifest =
+    adapter.fetchManifest ?? ((url: string) => defaultFetchManifest(url, adapter.fetchFn));
   const listeners = new Set<(state: AndroidSelfUpdateState) => void>();
 
   const readFeedConfig = () => {
@@ -396,7 +409,8 @@ export function createAndroidSelfUpdateController(
   };
 
   let state: AndroidSelfUpdateState = makeState(readFeedConfig() ? "idle" : "disabled");
-  let inFlight: Promise<AndroidSelfUpdateState> | null = null;
+  let activeTask: Promise<AndroidSelfUpdateState> | null = null;
+  let pendingInstall: Promise<AndroidSelfUpdateState> | null = null;
   let resumeInstallOnForeground = false;
   let backgroundedAtMs: number | null = null;
   const backgroundPrefetchFailed = new Set<number>();
@@ -413,12 +427,24 @@ export function createAndroidSelfUpdateController(
       ? state.cachedPath
       : null;
 
-  const serialize = (fn: () => Promise<AndroidSelfUpdateState>) => {
-    if (inFlight) return inFlight;
+  const runSerialized = (fn: () => Promise<AndroidSelfUpdateState>) => {
+    if (activeTask) return activeTask;
     const promise = fn().finally(() => {
-      if (inFlight === promise) inFlight = null;
+      if (activeTask === promise) activeTask = null;
     });
-    inFlight = promise;
+    activeTask = promise;
+    return promise;
+  };
+
+  const runInstall = () => {
+    if (pendingInstall) return pendingInstall;
+    const promise = (async () => {
+      if (activeTask) await activeTask;
+      return runSerialized(performInstall);
+    })().finally(() => {
+      if (pendingInstall === promise) pendingInstall = null;
+    });
+    pendingInstall = promise;
     return promise;
   };
 
@@ -456,8 +482,19 @@ export function createAndroidSelfUpdateController(
           );
     }
 
-    const available = resolveAvailableAndroidUpdate(manifest, config.info, config.feedUrl);
-    if (!available) return setState(makeState("up-to-date"));
+    const resolved = resolveAvailableAndroidUpdate(manifest, config.info, config.feedUrl);
+    if (resolved.kind === "up-to-date") return setState(makeState("up-to-date"));
+    if (resolved.kind === "invalid-url") {
+      return mode === "background"
+        ? previous
+        : setState(
+            makeState("error", {
+              update: previous.update,
+              message: "Update download URL is not allowed.",
+            }),
+          );
+    }
+    const available = resolved.entry;
 
     let cachedPath = cachedPathFor(available);
     setState(makeState("available", { update: available, cachedPath }));
@@ -549,7 +586,6 @@ export function createAndroidSelfUpdateController(
         return setState(
           makeState("error", {
             update,
-            cachedPath,
             message: result.message?.trim() || "Could not install the update.",
           }),
         );
@@ -562,14 +598,14 @@ export function createAndroidSelfUpdateController(
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    checkForUpdates: (mode) => serialize(() => performCheck(mode)),
-    installUpdate: () => serialize(performInstall),
+    checkForUpdates: (mode) => runSerialized(() => performCheck(mode)),
+    installUpdate: () => runInstall(),
     handleAppStateChange: (nextState) => {
       if (nextState === "background") {
         backgroundedAtMs = now();
         const config = readFeedConfig();
         if (
-          !inFlight &&
+          !activeTask &&
           state.phase === "available" &&
           state.update &&
           state.cachedPath &&
@@ -579,7 +615,7 @@ export function createAndroidSelfUpdateController(
         ) {
           const { update, cachedPath } = state;
           backgroundInstallAttempted.add(update.versionCode);
-          void serialize(async () => {
+          void runSerialized(async () => {
             const result = await adapter.installApk({
               cachedPath,
               sha256: update.sha256,
@@ -596,14 +632,14 @@ export function createAndroidSelfUpdateController(
       if (resumeInstallOnForeground && state.phase === "permission-required") {
         if (adapter.getUpdateInfo()?.canRequestPackageInstalls) {
           resumeInstallOnForeground = false;
-          void serialize(performInstall);
+          void runInstall();
           return;
         }
       }
       const elapsed = backgroundedAtMs === null ? 0 : now() - backgroundedAtMs;
       backgroundedAtMs = null;
       if (elapsed >= FOREGROUND_RECHECK_INTERVAL_MS) {
-        void serialize(() => performCheck("background"));
+        void runSerialized(() => performCheck("background"));
       }
     },
   };

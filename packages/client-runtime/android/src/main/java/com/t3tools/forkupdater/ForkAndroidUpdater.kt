@@ -27,7 +27,13 @@ object ForkAndroidUpdater {
   private const val CACHE_DIR_NAME = "t3-fork-updates"
   private const val ACTION_INSTALL_RESULT = "com.t3tools.forkupdater.INSTALL_RESULT"
   private const val EXTRA_REQUEST_SESSION_ID = "t3_fork_request_session_id"
+  private const val MAX_APK_BYTES = 256L * 1024L * 1024L
   private val SHA256_REGEX = Regex("^[0-9a-fA-F]{64}$")
+  private val ALLOWED_GITHUB_HOSTS = setOf(
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+  )
   private val LOOPBACK_HOSTS = setOf("127.0.0.1", "localhost")
   private val APK_FILENAME_REGEX = Regex("^update-(\\d+)\\.apk$")
 
@@ -85,7 +91,8 @@ object ForkAndroidUpdater {
     versionCode: Long,
     onProgress: (Double) -> Unit,
   ): String {
-    if (versionCode <= 0L || !SHA256_REGEX.matches(expectedSha256) || !isAllowedDownloadUrl(url)) {
+    val initialUri = parseAllowedInitialUri(url)
+    if (versionCode <= 0L || !SHA256_REGEX.matches(expectedSha256) || initialUri == null) {
       return errorJson("ok", false, "error", "Invalid update download parameters.")
     }
     val normalizedSha = expectedSha256.lowercase()
@@ -98,7 +105,7 @@ object ForkAndroidUpdater {
 
     val tempFile = File(cacheDir, "update-$versionCode.apk.tmp.${System.nanoTime()}")
     return try {
-      downloadToFile(url, url.startsWith("https://", ignoreCase = true), tempFile, onProgress)
+      downloadToFile(initialUri, tempFile, onProgress)
       if (computeFileSha256(tempFile) != normalizedSha) {
         tempFile.delete()
         return errorJson("ok", false, "error", "Downloaded update failed checksum verification.")
@@ -108,7 +115,9 @@ object ForkAndroidUpdater {
         tempFile.copyTo(targetFile, overwrite = true)
         tempFile.delete()
       }
-      cacheDir.listFiles()?.forEach { if (it != targetFile && it.isFile) it.delete() }
+      cacheDir.listFiles()?.forEach {
+        if (it != targetFile && it.isFile && APK_FILENAME_REGEX.matches(it.name)) it.delete()
+      }
       onProgress(1.0)
       JSONObject().put("ok", true).put("cachedPath", targetFile.absolutePath).toString()
     } catch (error: Throwable) {
@@ -181,9 +190,10 @@ object ForkAndroidUpdater {
     }
 
     val (status, message) = try {
-      future.get(60L, TimeUnit.SECONDS)
+      future.get(180L, TimeUnit.SECONDS)
     } catch (_: Throwable) {
       pendingInstalls.remove(sessionId)
+      if (sessionId >= 0) runCatching { installer.abandonSession(sessionId) }
       "error" to "Timed out waiting for Android installer."
     }
     return statusJson(status, message)
@@ -196,7 +206,7 @@ object ForkAndroidUpdater {
     )
     val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
     val statusMessage = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
-    val pending = pendingInstalls.remove(sessionId) ?: return
+    val pending = pendingInstalls[sessionId] ?: return
 
     when (status) {
       PackageInstaller.STATUS_PENDING_USER_ACTION -> {
@@ -211,30 +221,50 @@ object ForkAndroidUpdater {
             }
             true
           }.getOrDefault(false)
-          if (launched) {
-            pending.future.complete("pending-user-action" to null)
-          } else {
+          if (!launched) {
+            pendingInstalls.remove(sessionId)
             if (sessionId >= 0) runCatching { context.packageManager.packageInstaller.abandonSession(sessionId) }
             pending.future.complete("error" to "Could not open Android update confirmation.")
           }
         } else {
+          pendingInstalls.remove(sessionId)
           if (sessionId >= 0) runCatching { context.packageManager.packageInstaller.abandonSession(sessionId) }
           pending.future.complete("pending-user-action" to "User confirmation required.")
         }
       }
-      PackageInstaller.STATUS_SUCCESS -> pending.future.complete("success" to null)
-      PackageInstaller.STATUS_FAILURE_ABORTED -> pending.future.complete("aborted" to statusMessage)
-      else -> pending.future.complete(
-        "error" to (statusMessage?.takeIf { it.isNotBlank() } ?: "Android installer failed (status $status)."),
-      )
+      PackageInstaller.STATUS_SUCCESS -> {
+        pendingInstalls.remove(sessionId)
+        pending.future.complete("success" to null)
+      }
+      PackageInstaller.STATUS_FAILURE_ABORTED -> {
+        pendingInstalls.remove(sessionId)
+        pending.future.complete("aborted" to statusMessage)
+      }
+      else -> {
+        pendingInstalls.remove(sessionId)
+        pending.future.complete(
+          "error" to (statusMessage?.takeIf { it.isNotBlank() } ?: "Android installer failed (status $status)."),
+        )
+      }
     }
   }
 
-  private fun isAllowedDownloadUrl(rawUrl: String): Boolean {
-    val parsed = runCatching { URI(rawUrl) }.getOrNull() ?: return false
-    val scheme = parsed.scheme?.lowercase() ?: return false
-    val host = parsed.host?.lowercase() ?: return false
-    return scheme == "https" || (scheme == "http" && host in LOOPBACK_HOSTS)
+  private fun parseAllowedInitialUri(rawUrl: String): URI? {
+    val parsed = runCatching { URI(rawUrl) }.getOrNull() ?: return null
+    val scheme = parsed.scheme?.lowercase() ?: return null
+    val host = parsed.host?.lowercase() ?: return null
+    return if (scheme == "https" || (scheme == "http" && host in LOOPBACK_HOSTS)) parsed else null
+  }
+
+  private fun isAllowedRedirectUri(initialUri: URI, nextUri: URI): Boolean {
+    val initialScheme = initialUri.scheme?.lowercase() ?: return false
+    val initialHost = initialUri.host?.lowercase() ?: return false
+    val nextScheme = nextUri.scheme?.lowercase() ?: return false
+    val nextHost = nextUri.host?.lowercase() ?: return false
+    if (initialScheme == "http") {
+      return nextScheme == "http" && nextHost == initialHost && nextUri.port == initialUri.port
+    }
+    return nextScheme == "https" && (nextHost == initialHost || nextHost in ALLOWED_GITHUB_HOSTS)
   }
 
   private fun cleanupStaleCachedApks(context: Context, installedVersionCode: Long) {
@@ -243,12 +273,12 @@ object ForkAndroidUpdater {
     dir.listFiles()?.forEach { file ->
       if (!file.isFile) return@forEach
       val code = APK_FILENAME_REGEX.matchEntire(file.name)?.groupValues?.getOrNull(1)?.toLongOrNull()
-      if (code == null || code <= installedVersionCode) file.delete()
+      if (code != null && code <= installedVersionCode) file.delete()
     }
   }
 
-  private fun downloadToFile(initialUrl: String, requireHttps: Boolean, destFile: File, onProgress: (Double) -> Unit) {
-    var currentUrl = initialUrl
+  private fun downloadToFile(initialUri: URI, destFile: File, onProgress: (Double) -> Unit) {
+    var currentUrl = initialUri.toString()
     var redirects = 0
     while (true) {
       val connection = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
@@ -263,7 +293,8 @@ object ForkAndroidUpdater {
           val location = connection.getHeaderField("Location") ?: error("Redirect missing Location header.")
           if (redirects >= 5) error("Too many redirects while downloading update.")
           val nextUrl = URL(URL(currentUrl), location).toString()
-          if ((requireHttps && !nextUrl.startsWith("https://", ignoreCase = true)) || !isAllowedDownloadUrl(nextUrl)) {
+          val nextUri = runCatching { URI(nextUrl) }.getOrNull() ?: error("Blocked malformed redirect URL.")
+          if (!isAllowedRedirectUri(initialUri, nextUri)) {
             error("Blocked unsupported redirect URL.")
           }
           currentUrl = nextUrl
@@ -272,6 +303,7 @@ object ForkAndroidUpdater {
         }
         if (code != HttpURLConnection.HTTP_OK) error("Download failed with HTTP $code.")
         val totalBytes = connection.contentLengthLong
+        if (totalBytes > MAX_APK_BYTES) error("Update package exceeds maximum allowed size.")
         var readBytes = 0L
         var lastEmitMs = 0L
         connection.inputStream.use { input ->
@@ -280,8 +312,9 @@ object ForkAndroidUpdater {
             while (true) {
               val read = input.read(buffer)
               if (read <= 0) break
-              output.write(buffer, 0, read)
               readBytes += read
+              if (readBytes > MAX_APK_BYTES) error("Update package exceeds maximum allowed size.")
+              output.write(buffer, 0, read)
               if (totalBytes > 0L) {
                 val nowMs = SystemClock.elapsedRealtime()
                 if (nowMs - lastEmitMs >= 150L) {

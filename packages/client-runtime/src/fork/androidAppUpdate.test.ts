@@ -161,4 +161,76 @@ describe("androidAppUpdate", () => {
     expect(installCalls).toEqual([{ allowUserPrompt: false }]);
     expect(controller.getState().phase).toBe("installed");
   });
+
+  it("chains manual install behind an in-flight background prefetch and clears stale cache on install error", async () => {
+    let finishPrefetch!: (result: { readonly ok: true; readonly cachedPath: string }) => void;
+    let downloads = 0;
+    let installs = 0;
+    const controller = createAndroidSelfUpdateController({
+      getUpdateInfo: () => ({
+        packageName: TEST_PACKAGE,
+        versionName: "0.1.16",
+        versionCode: 10,
+        repository: "acme/t3code",
+        canRequestPackageInstalls: true,
+        isSelfInstaller: false,
+      }),
+      openUnknownAppSourcesSettings: () => true,
+      fetchManifest: async () => makeManifest(12),
+      downloadApk: () => {
+        downloads += 1;
+        if (downloads === 1) {
+          return new Promise((resolve) => {
+            finishPrefetch = resolve;
+          });
+        }
+        return Promise.resolve({ ok: true, cachedPath: "/cache/update-12-fresh.apk" });
+      },
+      installApk: async () => {
+        installs += 1;
+        return installs === 1
+          ? { status: "error", message: "Cached update package is missing." }
+          : { status: "success" };
+      },
+    });
+
+    const bgCheck = controller.checkForUpdates("background");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(controller.getState().phase).toBe("available");
+
+    const firstInstall = controller.installUpdate();
+    finishPrefetch({ ok: true, cachedPath: "/cache/update-12.apk" });
+    await bgCheck;
+    const failed = await firstInstall;
+    expect(failed.phase).toBe("error");
+    expect(failed.cachedPath).toBeNull();
+    expect(installs).toBe(1);
+
+    const retried = await controller.installUpdate();
+    expect(retried.phase).toBe("installed");
+    expect(downloads).toBe(2);
+    expect(installs).toBe(2);
+  });
+
+  it("reports an error on manual check when a newer release uses a blocked download URL", async () => {
+    const controller = createAndroidSelfUpdateController({
+      getUpdateInfo: () => ({
+        packageName: TEST_PACKAGE,
+        versionName: "0.1.16",
+        versionCode: 10,
+        repository: "acme/t3code",
+        canRequestPackageInstalls: true,
+        isSelfInstaller: false,
+      }),
+      openUnknownAppSourcesSettings: () => true,
+      fetchManifest: async () => makeManifest(12, "https://evil.example/t3code.apk"),
+      downloadApk: async () => ({ ok: true, cachedPath: "/cache/update-12.apk" }),
+      installApk: async () => ({ status: "success" }),
+    });
+
+    const result = await controller.checkForUpdates("manual");
+    expect(result.phase).toBe("error");
+    expect(result.message).toContain("not allowed");
+  });
 });

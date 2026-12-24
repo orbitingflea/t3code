@@ -9,6 +9,7 @@ import {
 import { Platform } from "nitro-ui-core";
 
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
+import { platformFetch } from "../../platform/globals.ts";
 import { t3Platform } from "../../platform/native.ts";
 
 let controller: AndroidSelfUpdateController | undefined;
@@ -16,6 +17,7 @@ let controller: AndroidSelfUpdateController | undefined;
 export function getForkAndroidUpdateController(): AndroidSelfUpdateController {
   if (controller !== undefined) return controller;
   controller = createAndroidSelfUpdateController({
+    fetchFn: platformFetch,
     getUpdateInfo: () =>
       Platform.OS === "android"
         ? parseAndroidNativeUpdateInfo(t3Platform().getAndroidForkUpdateInfo())
