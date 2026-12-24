@@ -263,7 +263,8 @@
     "./fork/voice-start-mode": "./src/fork/voiceStartMode.ts",
     "./fork/voice-turn-endpoint": "./src/fork/voiceTurnEndpoint.ts",
     "./fork/live-voice-state-machine": "./src/fork/liveVoiceStateMachine.ts",
-    "./fork/spoken-call-speech": "./src/fork/spokenCallSpeech.ts"
+    "./fork/spoken-call-speech": "./src/fork/spokenCallSpeech.ts",
+    "./fork/android-app-update": "./src/fork/androidAppUpdate.ts"
   },
   "scripts": {
     "test": "vp test run"

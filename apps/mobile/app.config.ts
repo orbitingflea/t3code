@@ -319,6 +319,15 @@ const config: ExpoConfig = {
     predictiveBackGestureEnabled: true,
     // expo-sensors declares this for its pedometer, which the app does not use.
     blockedPermissions: ["android.permission.ACTIVITY_RECOGNITION"],
+    ...(process.env.T3CODE_FORK_UPDATE_REPOSITORY?.trim() ||
+    process.env.T3CODE_FORK_UPDATE_FEED_URL?.trim()
+      ? {
+          permissions: [
+            "android.permission.REQUEST_INSTALL_PACKAGES",
+            "android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION",
+          ],
+        }
+      : {}),
     intentFilters: [
       {
         action: "VIEW",
@@ -495,6 +504,8 @@ const config: ExpoConfig = {
   extra: {
     appVariant: APP_VARIANT,
     iosPersonalTeamBuild: isIosPersonalTeamBuild,
+    forkUpdateRepository: process.env.T3CODE_FORK_UPDATE_REPOSITORY?.trim() || null,
+    forkUpdateFeedUrl: process.env.T3CODE_FORK_UPDATE_FEED_URL?.trim() || null,
     relay: {
       url: repoEnv.T3CODE_RELAY_URL ?? null,
     },

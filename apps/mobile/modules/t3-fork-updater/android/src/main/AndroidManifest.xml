@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <receiver
+      android:name="com.t3tools.forkupdater.ForkUpdateInstallReceiver"
+      android:exported="false" />
+  </application>
+</manifest>

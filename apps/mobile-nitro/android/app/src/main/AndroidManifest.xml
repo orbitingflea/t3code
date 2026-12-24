@@ -144,5 +144,16 @@
     <receiver
       android:name="com.margelo.nitro.app.t3platform.T3AgentActivityExpiryReceiver"
       android:exported="false" />
+
+    <meta-data
+      android:name="com.t3tools.forkUpdateRepository"
+      android:value="${forkUpdateRepository}" />
+    <meta-data
+      android:name="com.t3tools.forkUpdateFeedUrl"
+      android:value="${forkUpdateFeedUrl}" />
+
+    <receiver
+      android:name="com.t3tools.forkupdater.ForkUpdateInstallReceiver"
+      android:exported="false" />
   </application>
 </manifest>
