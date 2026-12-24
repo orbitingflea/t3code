@@ -1,3 +1,5 @@
+import "./i18n.ts";
+
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import { PAIR_BROWSER_EXTRA_LINK_PARAM, resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import * as Effect from "effect/Effect";

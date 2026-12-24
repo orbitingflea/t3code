@@ -16,6 +16,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import * as RpcTest from "effect/rpc/RpcTest";
@@ -237,7 +238,12 @@ const bodyText = (body: { readonly _tag: string }): string => {
   return "";
 };
 
-const makeFakeEnvironmentHttp = (requests: Array<RecordedRequest>) =>
+interface FakeNetwork {
+  up: boolean;
+  readonly refused: Queue.Queue<void>;
+}
+
+const makeFakeEnvironmentHttp = (requests: Array<RecordedRequest>, network: FakeNetwork) =>
   HttpClient.make((request, url) => {
     requests.push({
       method: request.method,
@@ -245,6 +251,14 @@ const makeFakeEnvironmentHttp = (requests: Array<RecordedRequest>) =>
       headers: request.headers,
       body: bodyText(request.body),
     });
+    if (!network.up) {
+      Queue.offerUnsafe(network.refused, undefined);
+      return Effect.fail(
+        new HttpClientError.HttpClientError({
+          reason: new HttpClientError.TransportError({ request }),
+        }),
+      );
+    }
     const respond = (body: unknown, status = 200) =>
       Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(body, { status })));
     switch (url.pathname) {
@@ -274,6 +288,7 @@ const makeFakeEnvironmentHttp = (requests: Array<RecordedRequest>) =>
 const startWorker = Effect.gen(function* () {
   const browser = makeFakeBrowser();
   const requests: Array<RecordedRequest> = [];
+  const network: FakeNetwork = { up: true, refused: yield* Queue.unbounded<void>() };
   const sockets = yield* Queue.unbounded<FakeWebSocket>();
   // Every socket's frames land here; a test only reads them while one socket is open.
   const sent = yield* Queue.unbounded<ClientMessage>();
@@ -293,14 +308,14 @@ const startWorker = Effect.gen(function* () {
           KeyValueStore.layerMemory,
           Storage.layerSessionMemory,
           DpopKeyStore.layerMemory,
-          Layer.succeed(HttpClient.HttpClient)(makeFakeEnvironmentHttp(requests)),
+          Layer.succeed(HttpClient.HttpClient)(makeFakeEnvironmentHttp(requests, network)),
           webSocketConstructor,
         ),
       ),
     ),
   );
   const popup = yield* RpcTest.makeClient(PopupRpcs).pipe(Effect.provideContext(context));
-  return { browser, requests, sockets, dials, popup };
+  return { browser, requests, network, sockets, dials, popup };
 });
 
 type Worker = Effect.Success<typeof startWorker>;
@@ -701,6 +716,27 @@ it.effect("a revoked session shows as revoked and stops dialing", () =>
     assert.strictEqual(worker.dials.length, 1);
     const after = yield* snapshotWhere(worker, () => true);
     assert.strictEqual(connectionOf(after), "revoked");
+  }),
+);
+
+it.effect("dials again by itself after the network was gone for a while", () =>
+  Effect.gen(function* () {
+    const worker = yield* startWorker;
+    const { socket } = yield* pairAndConnect(worker);
+
+    worker.network.up = false;
+    socket.serverClose(1006, "network lost");
+    yield* snapshotWhere(worker, (snapshot) => connectionOf(snapshot) === "offline");
+    // Each dial signs a proof outside the test clock, so wait for the refused request itself.
+    yield* TestClock.adjust("2 seconds");
+    yield* Queue.take(worker.network.refused);
+    yield* TestClock.adjust("1 minute");
+    yield* Queue.take(worker.network.refused);
+
+    worker.network.up = true;
+    yield* TestClock.adjust("1 minute");
+    const again = yield* Queue.take(worker.sockets);
+    assert.strictEqual(again.url.pathname, EXTERNAL_BROWSER_WS_ROUTE);
   }),
 );
 
