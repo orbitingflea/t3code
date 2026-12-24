@@ -64,10 +64,12 @@ export function connectSpokenCallBridge(input: {
 
   let disposed = false;
   let lastEvent: SpokenCallStreamEvent | null = null;
+  let desiredUserSpeaking = false;
   let lastReportedUserSpeaking: boolean | null = null;
 
   const sendUserSpeaking = (userSpeaking: boolean, force = false) => {
     if (disposed) return;
+    desiredUserSpeaking = userSpeaking;
     if (!force && lastReportedUserSpeaking === userSpeaking) return;
     lastReportedUserSpeaking = userSpeaking;
     void runAtomCommand(
@@ -95,8 +97,10 @@ export function connectSpokenCallBridge(input: {
       if (event === lastEvent) return;
       lastEvent = event;
       if (event.type === "ready") {
-        if (lastReportedUserSpeaking === true) {
+        if (desiredUserSpeaking) {
           sendUserSpeaking(true, true);
+        } else {
+          lastReportedUserSpeaking = false;
         }
         return;
       }
