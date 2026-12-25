@@ -32,7 +32,7 @@ export function buildSyntheticSmartTurnOnnx(bias: number): Uint8Array {
     ]);
   const buf = new ArrayBuffer(4);
   new DataView(buf).setFloat32(0, bias, true);
-  const axes = Buffer.concat([fsField(1, "axes"), fv(7, 1), fv(7, 2), fv(20, 7)]);
+  const axes = Buffer.concat([fsField(1, "axes"), fv(8, 1), fv(8, 2), fv(20, 7)]);
   const keepdims = Buffer.concat([fsField(1, "keepdims"), fv(3, 1), fv(20, 2)]);
   const graph = Buffer.concat([
     fb(1, node("ReduceMean", ["input_features"], ["mean"], [axes, keepdims])),

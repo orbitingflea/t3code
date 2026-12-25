@@ -98,7 +98,7 @@ const withService = <A, E, LE>(
   use: (service: SmartTurnService.SmartTurnService["Service"]) => Effect.Effect<A, E>,
 ) => SmartTurnService.SmartTurnService.pipe(Effect.flatMap(use), Effect.provide(layer));
 
-it.live("acquires, caches, single-flights, detects turns, and recovers after release", () =>
+it.live("acquires the model once and detects turns", () =>
   Effect.gen(function* () {
     expect(SmartTurnService.SMART_TURN_V3_MODEL.sha256).toHaveLength(64);
     const { requests, layer } = yield* makeHarness({ bias: 3 });
@@ -117,16 +117,8 @@ it.live("acquires, caches, single-flights, detects turns, and recovers after rel
         expect(parsed.threshold).toBe(VOICE_TURN_ENDPOINT_DEFAULT_THRESHOLD);
         expect(parsed.inferenceMs).toBeGreaterThanOrEqual(0);
 
-        yield* service.release;
         expect((yield* service.detectEndOfTurn(makeToneSamples(0.25))).complete).toBe(true);
         expect(requests).toHaveLength(1);
-
-        const err = failError(yield* Effect.exit(service.detectEndOfTurn(new Float32Array(0))));
-        expect(err).toBeInstanceOf(SmartTurnService.SmartTurnInvalidAudioError);
-        const nanErr = failError(
-          yield* Effect.exit(service.detectEndOfTurn(Float32Array.from([0.1, Number.NaN]))),
-        );
-        expect(nanErr).toBeInstanceOf(SmartTurnService.SmartTurnInvalidAudioError);
       }),
     );
   }).pipe(Effect.scoped, Effect.provide(baseDeps)),
@@ -152,17 +144,21 @@ it.live(
 
       const gate = yield* Deferred.make<void>();
       const started = yield* Deferred.make<void>();
-      const stalled = yield* makeHarness({ gate, started });
-      yield* withService(stalled.layer, (service) =>
+      const outage = yield* makeHarness({ status: 503, gate, started });
+      yield* withService(outage.layer, (service) =>
         Effect.gen(function* () {
           const first = yield* Effect.forkChild(Effect.exit(service.prepare));
           yield* Deferred.await(started);
-          const queued = yield* Effect.forkChild(Effect.exit(service.prepare));
-          yield* Effect.yieldNow;
-          yield* service.release;
-          expect(isInferenceError(failError(yield* Fiber.join(first)))).toBe(true);
-          expect(isInferenceError(failError(yield* Fiber.join(queued)))).toBe(true);
-          expect(stalled.requests).toHaveLength(1);
+          const joined = yield* Effect.forkChild(Effect.exit(service.prepare), {
+            startImmediately: true,
+          });
+          yield* Deferred.succeed(gate, undefined);
+          for (const caller of [first, joined]) {
+            expect(failError(yield* Fiber.join(caller))).toBeInstanceOf(
+              SmartTurnService.SmartTurnModelDownloadError,
+            );
+          }
+          expect(outage.requests).toHaveLength(failing.requests.length);
         }),
       );
 

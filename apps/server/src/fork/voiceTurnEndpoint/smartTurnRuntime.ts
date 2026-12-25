@@ -12,6 +12,8 @@ type WorkerReply =
   | { readonly type: "error"; readonly id: number; readonly error: string };
 
 export interface SmartTurnRuntime {
+  /** False once the worker exited or was disposed; a stopped runtime never recovers. */
+  readonly isRunning: () => boolean;
   readonly predict: (features: Float32Array) => Promise<number>;
   readonly dispose: () => Promise<void>;
 }
@@ -19,9 +21,9 @@ export interface SmartTurnRuntime {
 export async function loadSmartTurnRuntime(
   modelPath: string,
   baseUrl: string,
-  lifetime: { readonly onExit?: () => void; readonly signal?: AbortSignal } = {},
+  signal: AbortSignal,
 ): Promise<SmartTurnRuntime> {
-  if (lifetime.signal?.aborted) throw new Error("Smart Turn runtime startup aborted.");
+  if (signal.aborted) throw new Error("Smart Turn runtime startup aborted.");
   const worker = new NodeWorkerThreads.Worker(workerEntry, {
     eval: true,
     workerData: {
@@ -35,7 +37,6 @@ export async function loadSmartTurnRuntime(
   const pending = new Map<number, ReturnType<typeof Promise.withResolvers<number>>>();
   const ready = Promise.withResolvers<void>();
   let nextId = 0;
-  let isReady = false;
   let stopped: Error | undefined;
   let disposePromise: Promise<void> | undefined;
 
@@ -47,15 +48,9 @@ export async function loadSmartTurnRuntime(
   };
 
   worker.on("error", stop);
-  worker.on("exit", (code) => {
-    stop(new Error(`Smart Turn worker exited (${code}).`));
-    if (isReady && disposePromise === undefined) lifetime.onExit?.();
-  });
+  worker.on("exit", (code) => stop(new Error(`Smart Turn worker exited (${code}).`)));
   worker.on("message", (reply: WorkerReply) => {
-    if (reply.type === "ready") {
-      isReady = true;
-      return ready.resolve();
-    }
+    if (reply.type === "ready") return ready.resolve();
     if (reply.type === "failed") return stop(new Error(reply.error));
     const request = pending.get(reply.id);
     pending.delete(reply.id);
@@ -73,17 +68,18 @@ export async function loadSmartTurnRuntime(
   };
 
   const onAbort = () => void dispose();
-  lifetime.signal?.addEventListener("abort", onAbort, { once: true });
+  signal.addEventListener("abort", onAbort, { once: true });
   try {
     await ready.promise;
   } catch (error) {
     await dispose().catch(() => undefined);
     throw error;
   } finally {
-    lifetime.signal?.removeEventListener("abort", onAbort);
+    signal.removeEventListener("abort", onAbort);
   }
 
   return {
+    isRunning: () => stopped === undefined,
     predict: (features) => {
       if (stopped) return Promise.reject(stopped);
       const id = nextId++;

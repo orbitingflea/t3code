@@ -3,6 +3,7 @@ import {
   VOICE_TURN_ENDPOINT_HTTP_PATH,
   VOICE_TURN_ENDPOINT_MAX_BODY_BYTES,
   VOICE_TURN_ENDPOINT_PREPARE_HTTP_PATH,
+  VOICE_TURN_ENDPOINT_SAMPLE_RATE,
   VOICE_VAD_MODEL_HTTP_PATH,
   type VoiceTurnEndpointErrorResponse,
   type VoiceTurnEndpointPrepareResult,
@@ -10,14 +11,24 @@ import {
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as SpeechModelStore from "../../speech/SpeechModelStore.ts";
 import { withAuthenticatedRawRoute } from "../authenticatedRoute.ts";
-import { decodeTurnEndpointAudio } from "./audioInput.ts";
+import { readPcm16Wav } from "../pcm16Wav.ts";
 import * as SmartTurnService from "./SmartTurnService.ts";
+
+class InvalidTurnAudioError extends Schema.TaggedError<InvalidTurnAudioError>()(
+  "InvalidTurnAudioError",
+  { reason: Schema.String },
+) {
+  override get message(): string {
+    return this.reason;
+  }
+}
 
 const NO_STORE = { "cache-control": "no-store" } as const;
 const VAD_MODEL_HEADERS = {
@@ -32,11 +43,15 @@ const errorResponse = (
   HttpServerResponse.jsonUnsafe(body, { status, headers: NO_STORE });
 
 const mapSmartTurnErrors = <R>(
-  effect: Effect.Effect<HttpServerResponse.HttpServerResponse, SmartTurnService.SmartTurnError, R>,
+  effect: Effect.Effect<
+    HttpServerResponse.HttpServerResponse,
+    InvalidTurnAudioError | SmartTurnService.SmartTurnError,
+    R
+  >,
 ) =>
   effect.pipe(
     Effect.catchTags({
-      SmartTurnInvalidAudioError: (error) =>
+      InvalidTurnAudioError: (error) =>
         Effect.succeed(
           errorResponse(400, {
             code: "invalid_audio",
@@ -76,14 +91,8 @@ const mapSmartTurnErrors = <R>(
     }),
   );
 
-const readAudioBody = Effect.fn("VoiceTurnEndpointHttp.readAudioBody")(function* () {
+const readTurnAudio = Effect.fn("VoiceTurnEndpointHttp.readTurnAudio")(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
-  const contentLength = request.headers["content-length"];
-  if (contentLength !== undefined && Number(contentLength) > VOICE_TURN_ENDPOINT_MAX_BODY_BYTES) {
-    return yield* new SmartTurnService.SmartTurnInvalidAudioError({
-      reason: "Audio payload exceeds the maximum allowed size.",
-    });
-  }
   const buffer = yield* request.arrayBuffer.pipe(
     Effect.provideService(
       HttpServerRequest.MaxBodySize,
@@ -94,16 +103,24 @@ const readAudioBody = Effect.fn("VoiceTurnEndpointHttp.readAudioBody")(function*
     ),
     Effect.mapError(
       () =>
-        new SmartTurnService.SmartTurnInvalidAudioError({
+        new InvalidTurnAudioError({
           reason: "Audio payload could not be read or exceeds the maximum allowed size.",
         }),
     ),
   );
-  const decoded = decodeTurnEndpointAudio(new Uint8Array(buffer), request.headers["content-type"]);
-  if (!decoded.ok) {
-    return yield* new SmartTurnService.SmartTurnInvalidAudioError({ reason: decoded.reason });
+  const wav = readPcm16Wav(new Uint8Array(buffer));
+  if (!wav.ok) return yield* new InvalidTurnAudioError({ reason: wav.reason });
+  if (wav.channels !== 1 || wav.sampleRate !== VOICE_TURN_ENDPOINT_SAMPLE_RATE) {
+    return yield* new InvalidTurnAudioError({
+      reason: `WAV audio must be ${VOICE_TURN_ENDPOINT_SAMPLE_RATE} Hz mono.`,
+    });
   }
-  return decoded.samples;
+  const { s16le } = wav;
+  const view = new DataView(s16le.buffer, s16le.byteOffset, s16le.byteLength);
+  return Float32Array.from(
+    { length: s16le.byteLength / 2 },
+    (_, index) => view.getInt16(index * 2, true) / 32_768,
+  );
 });
 
 export const layer = Layer.unwrap(
@@ -116,7 +133,7 @@ export const layer = Layer.unwrap(
         VOICE_TURN_ENDPOINT_HTTP_PATH,
         withAuthenticatedRawRoute(AuthOrchestrationOperateScope, () =>
           Effect.gen(function* () {
-            const audio = yield* readAudioBody();
+            const audio = yield* readTurnAudio();
             const result = yield* smartTurn.detectEndOfTurn(audio);
             return HttpServerResponse.jsonUnsafe(result, { status: 200, headers: NO_STORE });
           }).pipe(mapSmartTurnErrors),

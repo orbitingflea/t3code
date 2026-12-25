@@ -13,7 +13,7 @@ import {
   VoiceTurnEndpointPrepareResult,
   VoiceTurnEndpointResult,
 } from "@t3tools/contracts/fork/voiceTurnEndpoint";
-import { encodeSpeechPcm16, encodeSpeechWav } from "@t3tools/shared/speech";
+import { encodeSpeechWav } from "@t3tools/shared/speech";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -114,7 +114,7 @@ const makeHttpHarness = Effect.fn("VoiceTurnEndpointHttpTest.makeHttpHarness")(f
   return { requests, vadModelBytes, layerHttp };
 });
 
-it.live("enforces auth/scopes and serves prepare, WAV, PCM16, and validation errors", () =>
+it.live("enforces auth/scopes and serves prepare, WAV, and validation errors", () =>
   Effect.gen(function* () {
     const { requests, layerHttp } = yield* makeHttpHarness({ bias: 3 });
     yield* Effect.gen(function* () {
@@ -173,36 +173,26 @@ it.live("enforces auth/scopes and serves prepare, WAV, PCM16, and validation err
       expect(wavResult.probability).toBeGreaterThan(0.9);
       expect(wavResult.threshold).toBe(VOICE_TURN_ENDPOINT_DEFAULT_THRESHOLD);
 
-      const pcmRes = yield* client.execute(
-        HttpClientRequest.post(VOICE_TURN_ENDPOINT_HTTP_PATH).pipe(
-          HttpClientRequest.setHeader("authorization", authHeader),
-          HttpClientRequest.setBody(
-            HttpBody.uint8Array(
-              encodeSpeechPcm16(makeToneSamples(0.25)),
-              "application/octet-stream",
-            ),
+      const wrongRate = encodeSpeechWav(makeToneSamples());
+      new DataView(wrongRate.buffer).setUint32(24, 44_100, true);
+      for (const audio of [new Uint8Array(3), wrongRate]) {
+        const badRes = yield* client.execute(
+          HttpClientRequest.post(VOICE_TURN_ENDPOINT_HTTP_PATH).pipe(
+            HttpClientRequest.setHeader("authorization", authHeader),
+            HttpClientRequest.setBody(HttpBody.uint8Array(audio, "audio/wav")),
           ),
-        ),
-      );
-      expect(pcmRes.status).toBe(200);
-      expect((yield* decodeResult(yield* pcmRes.json)).complete).toBe(true);
-
-      const badRes = yield* client.execute(
-        HttpClientRequest.post(VOICE_TURN_ENDPOINT_HTTP_PATH).pipe(
-          HttpClientRequest.setHeader("authorization", authHeader),
-          HttpClientRequest.setBody(HttpBody.uint8Array(new Uint8Array(3), "audio/wav")),
-        ),
-      );
-      expect(badRes.status).toBe(400);
-      expect((yield* decodeError(yield* badRes.json)).code).toBe("invalid_audio");
+        );
+        expect(badRes.status).toBe(400);
+        expect((yield* decodeError(yield* badRes.json)).code).toBe("invalid_audio");
+      }
 
       const oversizedRes = yield* client.execute(
         HttpClientRequest.post(VOICE_TURN_ENDPOINT_HTTP_PATH).pipe(
           HttpClientRequest.setHeader("authorization", authHeader),
           HttpClientRequest.setBody(
             HttpBody.uint8Array(
-              new Uint8Array(VOICE_TURN_ENDPOINT_MAX_BODY_BYTES + 2),
-              "application/octet-stream",
+              encodeSpeechWav(new Float32Array(VOICE_TURN_ENDPOINT_MAX_BODY_BYTES / 2)),
+              "audio/wav",
             ),
           ),
         ),
