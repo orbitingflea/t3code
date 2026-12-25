@@ -424,7 +424,7 @@ function makeFakeInnerFactory(input: {
   readonly instanceId: ProviderInstanceId;
   readonly providerSessionId: ProviderSessionId;
   readonly supportsResumeTurn: boolean;
-  readonly reportsSteerAcceptance?: boolean;
+  readonly members?: Partial<ProviderAdapter.ProviderAdapterSessionRuntime>;
   readonly timeline: Array<string>;
   readonly onCreated?: (handle: FakeInnerRuntimeHandle) => void;
 }) {
@@ -483,9 +483,7 @@ function makeFakeInnerFactory(input: {
         driver: input.driver,
         providerSessionId: input.providerSessionId,
         providerSession: sessionSnapshot,
-        ...(input.reportsSteerAcceptance === undefined
-          ? {}
-          : { reportsSteerAcceptance: input.reportsSteerAcceptance }),
+        ...input.members,
         events: Stream.fromQueue(events),
         hasPendingBackgroundWork: Effect.sync(() => handle.pendingBg),
         isRolloverSafe: Effect.sync(() => handle.safe),
@@ -5595,38 +5593,72 @@ rl.on("close", () => process.exit(0));
       ),
   );
 
-  it.effect("forwards reportsSteerAcceptance from the inner session runtime when present", () =>
+  it.effect("offers the optional members that the provider session has, and no others", () =>
     Effect.gen(function* () {
-      const instanceId = ProviderInstanceId.make("inst-steer-receipt");
-      const providerSessionId = ProviderSessionId.make("psess-steer-receipt");
-      const threadId = ThreadId.make("thread-steer-receipt");
+      const instanceId = ProviderInstanceId.make("inst-members");
+      const providerSessionId = ProviderSessionId.make("psess-members");
+      const threadId = ThreadId.make("thread-members");
       const driver = ProviderDriverKind.make("claudeAgent");
-
-      for (const expected of [true, undefined] as const) {
+      const providerThread = makeProviderThread({
+        driver,
+        instanceId,
+        threadId,
+        providerSessionId,
+        providerThreadId: ProviderThreadId.make("pth-members"),
+        nativeId: "native-members",
+      });
+      const retried: Array<string> = [];
+      const members: Partial<ProviderAdapter.ProviderAdapterSessionRuntime> = {
+        reportsSteerAcceptance: true,
+        closeSessionOnStop: true,
+        prefersMessageReferences: true,
+        programReplaced: Effect.succeed(true),
+        releaseOnNetworkChange: Effect.succeed(true),
+        owesBackgroundWake: (thread) => Effect.succeed(thread.id === providerThread.id),
+        isThreadArchived: (thread) => thread.id === providerThread.id,
+        retryRestartLoad: ({ retryRunId }) => Effect.sync(() => void retried.push(retryRunId)),
+      };
+      const open = (offered: typeof members) => {
         const rig = makeFakeCoordinatorRig();
-        const factory = makeFakeInnerFactory({
-          driver,
-          instanceId,
-          providerSessionId,
-          supportsResumeTurn: true,
-          timeline: rig.timeline,
-          ...(expected === undefined ? {} : { reportsSteerAcceptance: expected }),
+        return Effect.gen(function* () {
+          return yield* openSessionWithLaunchHookRollover({
+            launchHook: rig.coordinator,
+            sessionScope: yield* Effect.scope,
+            providerSessionId,
+            threadId,
+            driver,
+            modelSelection: { instanceId, model: "claude-sonnet" },
+            cwd: "/tmp/workspace",
+            openInnerSession: makeFakeInnerFactory({
+              driver,
+              instanceId,
+              providerSessionId,
+              supportsResumeTurn: true,
+              timeline: rig.timeline,
+              members: offered,
+            }).openInnerSession,
+          });
         });
-        const sessionScope = yield* Scope.make();
-        const proxy = yield* openSessionWithLaunchHookRollover({
-          launchHook: rig.coordinator,
-          sessionScope,
-          providerSessionId,
-          threadId,
-          driver,
-          modelSelection: { instanceId, model: "claude-sonnet" },
-          cwd: "/tmp/workspace",
-          openInnerSession: factory.openInnerSession,
-        });
-        assert.strictEqual(proxy.reportsSteerAcceptance, expected);
-        yield* Scope.close(sessionScope, Exit.void);
-      }
-    }),
+      };
+
+      const bare = yield* open({});
+      for (const name of Object.keys(members)) assert.notProperty(bare, name);
+
+      const proxy = yield* open(members);
+      assert.isTrue(proxy.reportsSteerAcceptance);
+      assert.isTrue(proxy.closeSessionOnStop);
+      assert.isTrue(proxy.prefersMessageReferences);
+      assert.isTrue(yield* proxy.programReplaced!);
+      assert.isTrue(yield* proxy.releaseOnNetworkChange!);
+      assert.isTrue(yield* proxy.owesBackgroundWake!(providerThread));
+      assert.isTrue(proxy.isThreadArchived!(providerThread));
+      yield* proxy.retryRestartLoad!({
+        providerThread,
+        runId: RunId.make("run-failed"),
+        retryRunId: RunId.make("run-retry"),
+      });
+      assert.deepStrictEqual(retried, ["run-retry"]);
+    }).pipe(Effect.scoped),
   );
 
   it.live(

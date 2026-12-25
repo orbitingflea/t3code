@@ -286,6 +286,38 @@ function matchesLease(
   );
 }
 
+/**
+ * Members a hooked session must not offer. A prepared copy lives in one lease's config directory, so
+ * a rollover would lose it, and a leased account is not the local login that usage reports check.
+ */
+type UnforwardedMember =
+  | "subscribeEvents"
+  | "isUsageLoginCurrent"
+  | "prepareCompaction"
+  | "applyPreparedCompaction"
+  | "discardPreparedCompaction"
+  | "compactionThreshold"
+  | "compactionRequiresUnpinnedHead";
+
+/** Every other member is required, so one that is added later does not compile until it is handled. */
+type ForwardedRuntime = Required<
+  Omit<ProviderAdapter.ProviderAdapterSessionRuntime, UnforwardedMember>
+>;
+
+/** Callers read an absent member as "not supported", so the proxy offers only what the provider has. */
+const supportedMembers = (
+  forwarded: ForwardedRuntime,
+  provider: ProviderAdapter.ProviderAdapterSessionRuntime,
+): ProviderAdapter.ProviderAdapterSessionRuntime => {
+  const members: Partial<ForwardedRuntime> = forwarded;
+  for (const key of Object.keys(forwarded) as Array<keyof ForwardedRuntime>) {
+    // The proxy answers these two from its own rollover state.
+    if (key === "hasPendingBackgroundWork" || key === "isRolloverSafe") continue;
+    if (provider[key] === undefined) delete members[key];
+  }
+  return forwarded;
+};
+
 export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessionWithRollover")(
   function* <EOpen>(
     options: OpenSessionWithLaunchHookRolloverOptions<EOpen>,
@@ -1717,39 +1749,27 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
     );
 
     const initialRuntime = initial.runtime;
+    // Read only for members that the provider has; `supportedMembers` drops the others.
+    const supported = initialRuntime as ForwardedRuntime;
 
-    return {
+    const forwarded: ForwardedRuntime = {
       instanceId: initialRuntime.instanceId,
       driver: initialRuntime.driver,
       providerSessionId: initialRuntime.providerSessionId,
       get providerSession() {
         return currentRuntime()?.providerSession ?? lastProviderSessionSnapshot;
       },
-      ...(initialRuntime.canResumeAfterRestart === undefined
-        ? {}
-        : {
-            get canResumeAfterRestart() {
-              return (
-                currentRuntime()?.canResumeAfterRestart ?? initialRuntime.canResumeAfterRestart
-              );
-            },
-          }),
-      ...(initialRuntime.waitForCloseBeforeReopen === undefined
-        ? {}
-        : {
-            get waitForCloseBeforeReopen() {
-              return (
-                currentRuntime()?.waitForCloseBeforeReopen ??
-                initialRuntime.waitForCloseBeforeReopen
-              );
-            },
-          }),
-      ...(initialRuntime.backgroundTasksEndWithProcess === undefined
-        ? {}
-        : { backgroundTasksEndWithProcess: initialRuntime.backgroundTasksEndWithProcess }),
-      ...(initialRuntime.reportsSteerAcceptance === undefined
-        ? {}
-        : { reportsSteerAcceptance: initialRuntime.reportsSteerAcceptance }),
+      get canResumeAfterRestart() {
+        return currentRuntime()?.canResumeAfterRestart ?? supported.canResumeAfterRestart;
+      },
+      get waitForCloseBeforeReopen() {
+        return currentRuntime()?.waitForCloseBeforeReopen ?? supported.waitForCloseBeforeReopen;
+      },
+      backgroundTasksEndWithProcess: supported.backgroundTasksEndWithProcess,
+      reportsSteerAcceptance: supported.reportsSteerAcceptance,
+      closeSessionOnStop: supported.closeSessionOnStop,
+      holdsTurnForBackgroundWait: supported.holdsTurnForBackgroundWait,
+      prefersMessageReferences: supported.prefersMessageReferences,
       events,
       hasPendingBackgroundWork: Effect.gen(function* () {
         if (isRolloverActive()) return true;
@@ -1757,86 +1777,85 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         if (runtime?.hasPendingBackgroundWork === undefined) return false;
         return yield* runtime.hasPendingBackgroundWork;
       }),
-      ...(initialRuntime.idleTimeoutMs === undefined
-        ? {}
-        : { idleTimeoutMs: initialRuntime.idleTimeoutMs }),
-      ...(initialRuntime.hasRunningDetachedCommand === undefined
-        ? {}
-        : {
-            hasRunningDetachedCommand: Effect.suspend(
-              () => currentRuntime()?.hasRunningDetachedCommand ?? Effect.succeed(false),
-            ),
-          }),
-      ...(initialRuntime.idlePinState === undefined
-        ? {}
-        : {
-            idlePinState: Effect.suspend(
-              () => currentRuntime()?.idlePinState ?? Effect.succeed({ active: false }),
-            ),
-          }),
-      ...(initialRuntime.accountChanged === undefined
-        ? {}
-        : {
-            accountChanged: Effect.suspend(
-              () => currentRuntime()?.accountChanged ?? Effect.succeed(false),
-            ),
-          }),
+      idleTimeoutMs: supported.idleTimeoutMs,
+      hasRunningDetachedCommand: Effect.suspend(
+        () => currentRuntime()?.hasRunningDetachedCommand ?? Effect.succeed(false),
+      ),
+      idlePinState: Effect.suspend(
+        () => currentRuntime()?.idlePinState ?? Effect.succeed({ active: false }),
+      ),
+      accountChanged: Effect.suspend(
+        () => currentRuntime()?.accountChanged ?? Effect.succeed(false),
+      ),
+      programReplaced: Effect.suspend(
+        () => currentRuntime()?.programReplaced ?? Effect.succeed(false),
+      ),
+      releaseOnNetworkChange: Effect.suspend(() =>
+        isRolloverActive()
+          ? Effect.succeed(false)
+          : (currentRuntime()?.releaseOnNetworkChange ?? Effect.succeed(false)),
+      ),
+      owesBackgroundWake: (providerThread) =>
+        Effect.suspend(
+          () =>
+            currentRuntime()?.owesBackgroundWake?.(resolveProviderThread(providerThread)) ??
+            Effect.succeed(false),
+        ),
+      isThreadArchived: (providerThread) =>
+        currentRuntime()?.isThreadArchived?.(resolveProviderThread(providerThread)) ?? false,
+      onTurnItemDelivered: (item) => currentRuntime()?.onTurnItemDelivered?.(item),
+      endRestartLoad: (input) =>
+        Effect.suspend(
+          () =>
+            currentRuntime()?.endRestartLoad?.({
+              ...input,
+              providerThread: resolveProviderThread(input.providerThread),
+            }) ?? Effect.void,
+        ),
+      retryRestartLoad: (input) =>
+        Effect.suspend(
+          () =>
+            currentRuntime()?.retryRestartLoad?.({
+              ...input,
+              providerThread: resolveProviderThread(input.providerThread),
+            }) ?? Effect.void,
+        ),
       isRolloverSafe: Effect.suspend(() => {
         if (activeTurn === null || activeTurn.rollover._tag !== "idle") {
           return Effect.succeed(false);
         }
         return currentRuntime()?.isRolloverSafe ?? Effect.succeed(false);
       }),
-      ...(initialRuntime.hasPendingBackgroundWorkForThread === undefined
-        ? {}
-        : {
-            hasPendingBackgroundWorkForThread: (providerThread, opts) =>
-              Effect.suspend(() => {
-                const resolved = resolveProviderThread(providerThread);
-                if (
-                  activeTurn !== null &&
-                  activeTurn.rollover._tag !== "idle" &&
-                  (resolved.id === activeTurn.turnInput.providerThread.id ||
-                    (latestProviderThread !== undefined && resolved.id === latestProviderThread.id))
-                ) {
-                  return Effect.succeed(true);
-                }
-                return (
-                  currentRuntime()?.hasPendingBackgroundWorkForThread?.(resolved, opts) ??
-                  Effect.succeed(false)
-                );
-              }),
-          }),
-      ...(initialRuntime.getModelContextWindow === undefined
-        ? {}
-        : {
-            getModelContextWindow: (selection, cwd) =>
-              currentRuntime()?.getModelContextWindow?.(selection, cwd),
-          }),
-      ...(initialRuntime.canReuseContextUsage === undefined
-        ? {}
-        : {
-            canReuseContextUsage: (previous, next) =>
-              currentRuntime()?.canReuseContextUsage?.(previous, next) ?? false,
-          }),
-      ...(initialRuntime.nativeTurnKept === undefined
-        ? {}
-        : {
-            nativeTurnKept: (input) =>
-              requireRuntime().pipe(
-                Effect.flatMap((runtime) =>
-                  runtime.nativeTurnKept === undefined
-                    ? Effect.succeed(true)
-                    : runtime.nativeTurnKept(input),
-                ),
-              ),
-          }),
-      ...(initialRuntime.normalizeThreadLoadModelSelection === undefined
-        ? {}
-        : {
-            normalizeThreadLoadModelSelection: (selection) =>
-              currentRuntime()?.normalizeThreadLoadModelSelection?.(selection) ?? selection,
-          }),
+      hasPendingBackgroundWorkForThread: (providerThread, opts) =>
+        Effect.suspend(() => {
+          const resolved = resolveProviderThread(providerThread);
+          if (
+            activeTurn !== null &&
+            activeTurn.rollover._tag !== "idle" &&
+            (resolved.id === activeTurn.turnInput.providerThread.id ||
+              (latestProviderThread !== undefined && resolved.id === latestProviderThread.id))
+          ) {
+            return Effect.succeed(true);
+          }
+          return (
+            currentRuntime()?.hasPendingBackgroundWorkForThread?.(resolved, opts) ??
+            Effect.succeed(false)
+          );
+        }),
+      getModelContextWindow: (selection, cwd) =>
+        currentRuntime()?.getModelContextWindow?.(selection, cwd),
+      canReuseContextUsage: (previous, next) =>
+        currentRuntime()?.canReuseContextUsage?.(previous, next) ?? false,
+      nativeTurnKept: (input) =>
+        requireRuntime().pipe(
+          Effect.flatMap((runtime) =>
+            runtime.nativeTurnKept === undefined
+              ? Effect.succeed(true)
+              : runtime.nativeTurnKept(input),
+          ),
+        ),
+      normalizeThreadLoadModelSelection: (selection) =>
+        currentRuntime()?.normalizeThreadLoadModelSelection?.(selection) ?? selection,
       ensureThread: (input) =>
         observeThread(
           requireRuntime().pipe(Effect.flatMap((runtime) => runtime.ensureThread(input))),
@@ -1845,18 +1864,14 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         observeThread(
           requireRuntime().pipe(Effect.flatMap((runtime) => runtime.resumeThread(input))),
         ),
-      ...(initialRuntime.injectHistory === undefined
-        ? {}
-        : {
-            injectHistory: (input) =>
-              requireRuntime().pipe(
-                Effect.flatMap((runtime) =>
-                  runtime.injectHistory === undefined
-                    ? Effect.succeed(false)
-                    : runtime.injectHistory(input),
-                ),
-              ),
-          }),
+      injectHistory: (input) =>
+        requireRuntime().pipe(
+          Effect.flatMap((runtime) =>
+            runtime.injectHistory === undefined
+              ? Effect.succeed(false)
+              : runtime.injectHistory(input),
+          ),
+        ),
       startTurn: (input) =>
         requireRuntime().pipe(
           Effect.flatMap((runtime) => {
@@ -1864,45 +1879,31 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
             return runTurnStart(turn, input.providerThread, runtime.startTurn(input));
           }),
         ),
-      ...(initialRuntime.resumeTurn === undefined
-        ? {}
-        : {
-            resumeTurn: (input) =>
-              requireRuntime().pipe(
-                Effect.flatMap((runtime) => {
-                  if (runtime.resumeTurn === undefined) {
-                    return Effect.fail(
-                      new ProviderAdapter.ProviderResumeUnsupportedError({
-                        driver: options.driver,
-                        providerThreadId: input.providerThread.id,
-                      }),
-                    );
-                  }
-                  const turn = beginTurnTracking(
-                    ProviderAdapter.resumeTurnInput(input),
-                    false,
-                    true,
-                  );
-                  return runTurnStart(turn, input.providerThread, runtime.resumeTurn(input));
+      resumeTurn: (input) =>
+        requireRuntime().pipe(
+          Effect.flatMap((runtime) => {
+            if (runtime.resumeTurn === undefined) {
+              return Effect.fail(
+                new ProviderAdapter.ProviderResumeUnsupportedError({
+                  driver: options.driver,
+                  providerThreadId: input.providerThread.id,
                 }),
-              ),
+              );
+            }
+            const turn = beginTurnTracking(ProviderAdapter.resumeTurnInput(input), false, true);
+            return runTurnStart(turn, input.providerThread, runtime.resumeTurn(input));
           }),
-      ...(initialRuntime.compactThread === undefined
-        ? {}
-        : {
-            compactThread: (input) =>
-              requireRuntime().pipe(
-                Effect.flatMap((runtime) => {
-                  if (runtime.compactThread === undefined) {
-                    return protocolUnsupported("thread compaction")();
-                  }
-                  const turn = beginTurnTracking(input, true, false);
-                  return runtime
-                    .compactThread(input)
-                    .pipe(Effect.onError(() => clearActiveTurn(turn)));
-                }),
-              ),
+        ),
+      compactThread: (input) =>
+        requireRuntime().pipe(
+          Effect.flatMap((runtime) => {
+            if (runtime.compactThread === undefined) {
+              return protocolUnsupported("thread compaction")();
+            }
+            const turn = beginTurnTracking(input, true, false);
+            return runtime.compactThread(input).pipe(Effect.onError(() => clearActiveTurn(turn)));
           }),
+        ),
       steerTurn: Effect.fn("launchHook.steerTurn")(function* (
         input: ProviderAdapter.ProviderAdapterSteerInput,
       ) {
@@ -1973,100 +1974,64 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
               : input.providerTurnId,
         });
       }),
-      ...(initialRuntime.applyModelSelection === undefined
-        ? {}
-        : {
-            applyModelSelection: forwardOptionalThreadMethod(
-              (runtime) => runtime.applyModelSelection,
-              () => Effect.void,
-            ),
-          }),
-      ...(initialRuntime.applyThreadTitle === undefined
-        ? {}
-        : {
-            applyThreadTitle: forwardOptionalThreadMethod(
-              (runtime) => runtime.applyThreadTitle,
-              () => Effect.void,
-            ),
-          }),
-      ...(initialRuntime.stopTask === undefined
-        ? {}
-        : {
-            stopTask: forwardOptionalThreadMethod(
-              (runtime) => runtime.stopTask,
-              () => Effect.void,
-            ),
-          }),
-      ...(initialRuntime.awaitBackgroundTasks === undefined
-        ? {}
-        : {
-            awaitBackgroundTasks: forwardOptionalThreadMethod(
-              (runtime) => runtime.awaitBackgroundTasks,
-              () => Effect.succeed({ matched: [] }),
-            ),
-          }),
-      ...(initialRuntime.stopSubagent === undefined
-        ? {}
-        : {
-            stopSubagent: forwardOptionalThreadMethod(
-              (runtime) => runtime.stopSubagent,
-              () => Effect.void,
-            ),
-          }),
-      ...(initialRuntime.unloadThread === undefined
-        ? {}
-        : {
-            unloadThread: forwardOptionalThreadMethod(
-              (runtime) => runtime.unloadThread,
-              () => Effect.void,
-            ),
-          }),
+      applyModelSelection: forwardOptionalThreadMethod(
+        (runtime) => runtime.applyModelSelection,
+        () => Effect.void,
+      ),
+      applyThreadTitle: forwardOptionalThreadMethod(
+        (runtime) => runtime.applyThreadTitle,
+        () => Effect.void,
+      ),
+      stopTask: forwardOptionalThreadMethod(
+        (runtime) => runtime.stopTask,
+        () => Effect.void,
+      ),
+      awaitBackgroundTasks: forwardOptionalThreadMethod(
+        (runtime) => runtime.awaitBackgroundTasks,
+        () => Effect.succeed({ matched: [] }),
+      ),
+      stopSubagent: forwardOptionalThreadMethod(
+        (runtime) => runtime.stopSubagent,
+        () => Effect.void,
+      ),
+      unloadThread: forwardOptionalThreadMethod(
+        (runtime) => runtime.unloadThread,
+        () => Effect.void,
+      ),
       respondToRuntimeRequest: (input) =>
         requireRuntime().pipe(Effect.flatMap((runtime) => runtime.respondToRuntimeRequest(input))),
       readThreadSnapshot: forwardOptionalThreadMethod(
         (runtime) => runtime.readThreadSnapshot,
         protocolUnsupported("thread snapshots"),
       ),
-      ...(initialRuntime.uploadFeedback === undefined
-        ? {}
-        : {
-            uploadFeedback: forwardOptionalThreadMethod(
-              (runtime) => runtime.uploadFeedback,
-              protocolUnsupported("feedback uploads"),
-            ),
-          }),
-      ...(initialRuntime.mcpApps === undefined
-        ? {}
-        : {
-            mcpApps: {
-              listTools: forwardOptionalThreadMethod(
-                (runtime) => runtime.mcpApps?.listTools,
-                () => Effect.succeed([]),
-              ),
-              callTool: forwardOptionalThreadMethod(
-                (runtime) => runtime.mcpApps?.callTool,
-                protocolUnsupported("MCP apps"),
-              ),
-              readResource: forwardOptionalThreadMethod(
-                (runtime) => runtime.mcpApps?.readResource,
-                protocolUnsupported("MCP apps"),
-              ),
-            },
-          }),
-      ...(initialRuntime.mcpSignIn === undefined
-        ? {}
-        : {
-            mcpSignIn: {
-              start: forwardOptionalThreadMethod(
-                (runtime) => runtime.mcpSignIn?.start,
-                () => Effect.succeed({ authorizationUrl: null }),
-              ),
-              complete: forwardOptionalThreadMethod(
-                (runtime) => runtime.mcpSignIn?.complete,
-                () => Effect.void,
-              ),
-            },
-          }),
+      uploadFeedback: forwardOptionalThreadMethod(
+        (runtime) => runtime.uploadFeedback,
+        protocolUnsupported("feedback uploads"),
+      ),
+      mcpApps: {
+        listTools: forwardOptionalThreadMethod(
+          (runtime) => runtime.mcpApps?.listTools,
+          () => Effect.succeed([]),
+        ),
+        callTool: forwardOptionalThreadMethod(
+          (runtime) => runtime.mcpApps?.callTool,
+          protocolUnsupported("MCP apps"),
+        ),
+        readResource: forwardOptionalThreadMethod(
+          (runtime) => runtime.mcpApps?.readResource,
+          protocolUnsupported("MCP apps"),
+        ),
+      },
+      mcpSignIn: {
+        start: forwardOptionalThreadMethod(
+          (runtime) => runtime.mcpSignIn?.start,
+          () => Effect.succeed({ authorizationUrl: null }),
+        ),
+        complete: forwardOptionalThreadMethod(
+          (runtime) => runtime.mcpSignIn?.complete,
+          () => Effect.void,
+        ),
+      },
       rollbackThread: forwardOptionalThreadMethod(
         (runtime) => runtime.rollbackThread,
         protocolUnsupported("thread rollback"),
@@ -2085,6 +2050,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
             providerThread.ownerNodeId === null &&
             (latestProviderThread === undefined || latestProviderThread.id === providerThread.id),
         ),
-    } satisfies ProviderAdapter.ProviderAdapterSessionRuntime;
+    };
+    return supportedMembers(forwarded, initialRuntime);
   },
 );
