@@ -130,6 +130,26 @@ describe("buildBudgetForecastSeries", () => {
     expect(singlePoint.burnRateUsdPerDay).toBeCloseTo(2.0, 2);
   });
 
+  it("ends history at the last sample and forecasts from there when billing data lags", () => {
+    const nowMs = START_MS + 22 * DAY_MS;
+    const sampledMs = nowMs - 8 * 3_600_000;
+    const { series, ...result } = buildBudgetForecastSeries(
+      makeBudget({
+        points: [
+          { ts: START_MS / 1000, spent: 0 },
+          { ts: (sampledMs - 7 * DAY_MS) / 1000, spent: 47 },
+          { ts: sampledMs / 1000, spent: 68 },
+        ],
+      }),
+      nowMs,
+    );
+
+    expect(series.nowMs).toBe(nowMs);
+    expect(series.historyPoints.at(-1)).toMatchObject({ tsMs: sampledMs, remainingPct: 57.5 });
+    expect(series.forecastPoints[0]).toMatchObject({ tsMs: sampledMs, remainingPct: 57.5 });
+    expect(result.burnRateUsdPerDay).toBeCloseTo(3, 6);
+  });
+
   it("keeps over-cap accounts isolated, attributes reset only to used accounts, and honors stale checkedAt", () => {
     const checkedMs = START_MS + 15 * DAY_MS;
     const staleNowMs = START_MS + 20 * DAY_MS;
