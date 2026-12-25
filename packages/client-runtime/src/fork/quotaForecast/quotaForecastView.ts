@@ -127,10 +127,20 @@ export function selectQuotaForecast(
       budgets.find((entry) => legacyBudgetKey(entry.budget) === saved))
     : undefined;
   const savedBudgetMissing = savedIsBudget && savedBudget === undefined;
-  const waitingForBudget = savedBudgetMissing && loading;
+  const savedBudgetEnvKey = savedIsBudget ? saved.slice(BUDGET_KEY_PREFIX.length) : "";
+  const savedBudgetInScope =
+    !savedBudgetEnvKey.includes(":") ||
+    [...presentations.keys()].some((id) =>
+      savedBudgetEnvKey.startsWith(`${encodeURIComponent(id)}:`),
+    );
+  const waitingForBudget = savedBudgetMissing && savedBudgetInScope && loading;
   const firstKey = available ?? (budgets[0] ? budgetKey(budgets[0]) : null);
   const key =
-    (savedBudget ? budgetKey(savedBudget) : savedBudgetMissing && !loading ? null : saved) ??
+    (savedBudget
+      ? budgetKey(savedBudget)
+      : savedBudgetMissing && !waitingForBudget
+        ? null
+        : saved) ??
     firstKey ??
     "claude";
   const duplicateBudgetLabels = new Set(
@@ -148,7 +158,7 @@ export function selectQuotaForecast(
   return {
     /** The provider or budget on screen; `waitingForBudget` when its budget has not loaded. */
     key,
-    keyToSave: saved ?? firstKey,
+    keyToSave: (savedBudget ? budgetKey(savedBudget) : saved) ?? firstKey,
     options: [
       ...FORECAST_PROVIDERS.map(({ id, driver, label }) => ({ key: id as string, driver, label })),
       ...budgets.map((entry) => ({

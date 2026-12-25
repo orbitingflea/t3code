@@ -155,11 +155,8 @@ export function createQuotaForecastQueries<R, ER>(
     },
   );
 
-  const refreshBudgets = (
-    registry: AtomRegistry.AtomRegistry,
-    selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
-  ) => {
-    registry.set(refreshBudgetsAtom, selectedEnvironmentIds);
+  const refreshBudgets = (registry: AtomRegistry.AtomRegistry) => {
+    registry.set(refreshBudgetsAtom, null);
   };
 
   return {

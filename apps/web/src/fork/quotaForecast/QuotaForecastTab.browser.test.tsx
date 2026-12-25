@@ -819,43 +819,69 @@ describe("QuotaForecastTab loading and shared history cache", () => {
 
     const refreshRef = { current: null as (() => void) | null };
 
-    await using screen = await render(
-      <RegistryContext.Provider value={registry}>
-        <QuotaForecastTab now={budgetNowMs} refreshRef={refreshRef} />
-      </RegistryContext.Provider>,
-      { router: false }, // QuotaForecastTab renders standalone without router context.
+    {
+      await using screen = await render(
+        <RegistryContext.Provider value={registry}>
+          <QuotaForecastTab now={budgetNowMs} refreshRef={refreshRef} />
+        </RegistryContext.Provider>,
+        { router: false }, // QuotaForecastTab renders standalone without router context.
+      );
+
+      await screen.getByRole("button", { name: "GCP · Local" }).click();
+      await expect.element(screen.getByText("Local Billing")).toBeVisible();
+      await expect.element(screen.getByText("$80 of $100 cap")).toBeVisible();
+
+      await screen.getByRole("button", { name: "GCP · VPS" }).click();
+      await expect.element(screen.getByText("VPS Billing")).toBeVisible();
+      await expect.element(screen.getByText("$40 of $100 cap")).toBeVisible();
+
+      await screen.rerender(
+        <RegistryContext.Provider value={registry}>
+          <QuotaForecastTab
+            selectedEnvironmentIds={new Set([localEnvId])}
+            now={budgetNowMs}
+            refreshRef={refreshRef}
+          />
+        </RegistryContext.Provider>,
+      );
+
+      await expect.element(screen.getByRole("button", { name: "GCP" })).toBeVisible();
+      expect(screen.container.textContent).not.toContain("VPS Billing");
+      expect(screen.container.textContent).not.toContain("AWS");
+
+      await screen.getByRole("button", { name: "GCP" }).click();
+      await expect.element(screen.getByText("Local Billing")).toBeVisible();
+      await expect.element(screen.getByText("$80 of $100 cap")).toBeVisible();
+
+      using refreshSpy = vi.spyOn(registry, "refresh");
+      refreshRef.current?.();
+      expect(refreshSpy).toHaveBeenCalledWith(localBudgetsAtom);
+      expect(refreshSpy).not.toHaveBeenCalledWith(vpsBudgetsAtom);
+    }
+
+    window.localStorage.setItem(
+      "t3code:quota-forecast-preferences:v1",
+      JSON.stringify({ provider: "budget:gcp", horizon: "7d", family: null }),
     );
-
-    await screen.getByRole("button", { name: "GCP · Local" }).click();
-    await expect.element(screen.getByText("Local Billing")).toBeVisible();
-    await expect.element(screen.getByText("$80 of $100 cap")).toBeVisible();
-
-    await screen.getByRole("button", { name: "GCP · VPS" }).click();
-    await expect.element(screen.getByText("VPS Billing")).toBeVisible();
-    await expect.element(screen.getByText("$40 of $100 cap")).toBeVisible();
-
-    await screen.rerender(
-      <RegistryContext.Provider value={registry}>
-        <QuotaForecastTab
-          selectedEnvironmentIds={new Set([localEnvId])}
-          now={budgetNowMs}
-          refreshRef={refreshRef}
-        />
-      </RegistryContext.Provider>,
-    );
-
-    await expect.element(screen.getByRole("button", { name: "GCP" })).toBeVisible();
-    expect(screen.container.textContent).not.toContain("VPS Billing");
-    expect(screen.container.textContent).not.toContain("AWS");
-
-    await screen.getByRole("button", { name: "GCP" }).click();
-    await expect.element(screen.getByText("Local Billing")).toBeVisible();
-    await expect.element(screen.getByText("$80 of $100 cap")).toBeVisible();
-
-    using refreshSpy = vi.spyOn(registry, "refresh");
-    refreshRef.current?.();
-    expect(refreshSpy).toHaveBeenCalledWith(localBudgetsAtom);
-    expect(refreshSpy).not.toHaveBeenCalledWith(vpsBudgetsAtom);
+    {
+      await using screen = await render(
+        <RegistryContext.Provider value={registry}>
+          <QuotaForecastTab
+            selectedEnvironmentIds={new Set([localEnvId])}
+            now={budgetNowMs}
+            refreshRef={null}
+          />
+        </RegistryContext.Provider>,
+        { router: false }, // QuotaForecastTab renders standalone without router context.
+      );
+      await expect.element(screen.getByText("Local Billing")).toBeVisible();
+      await vi.waitFor(() => {
+        expect(
+          JSON.parse(window.localStorage.getItem("t3code:quota-forecast-preferences:v1") ?? "{}")
+            .provider,
+        ).toBe("budget:env-local:gcp");
+      });
+    }
     window.localStorage.clear();
   });
 });
