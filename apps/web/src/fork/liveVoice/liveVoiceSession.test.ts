@@ -781,6 +781,20 @@ describe("LiveVoiceSessionController", () => {
     });
     expect(h.sent[0]!.replyMode).toBe("spoken");
 
+    // A short command that only just interrupts the assistant is still sent.
+    callbacks.playbackState?.({
+      status: "speaking",
+      usesSystemVoice: false,
+      queuedCount: 0,
+      error: null,
+    });
+    h.emitSpeech(10, 0.9);
+    expect(interrupts).toBe(2);
+    h.emitSpeech(19, 0.05);
+    await vi.waitFor(() => {
+      expect(h.sent).toHaveLength(2);
+    });
+
     // System voices gate the mic automatically; manual stop interrupts without hanging up.
     callbacks.playbackState?.({
       status: "speaking",

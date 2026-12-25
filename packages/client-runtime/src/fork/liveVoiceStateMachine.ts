@@ -187,6 +187,7 @@ export class LiveVoiceStateMachine {
   private smartTurnChunks: Float32Array[] = [];
   private smartTurnSamples = 0;
   private voicedSamples = 0;
+  private utteranceMinSpeechSamples: number;
   private continuousVoicedSamples = 0;
   private trailingSilenceSamples = 0;
   private inVoicedRun = false;
@@ -205,6 +206,7 @@ export class LiveVoiceStateMachine {
     const sr = this.config.sampleRate;
     this.preRollMaxSamples = msToSamples(this.config.preRollMs, sr);
     this.minSpeechSamples = msToSamples(this.config.minSpeechMs, sr);
+    this.utteranceMinSpeechSamples = this.minSpeechSamples;
     this.earlyChunkTailMinSpeechSamples = Math.min(
       this.minSpeechSamples,
       msToSamples(EARLY_CHUNK_TAIL_MIN_SPEECH_MS, sr),
@@ -233,7 +235,7 @@ export class LiveVoiceStateMachine {
       phase: this.phase,
       hasBufferedSpeech:
         (this.phase === "speaking" || this.phase === "checking_pause") &&
-        this.voicedSamples >= this.activeMinSpeechSamples(),
+        this.voicedSamples >= this.utteranceMinSpeechSamples,
       hasDispatchedEarlyChunk: this.activeUtteranceId !== null,
       utteranceDurationMs: samplesToMs(this.totalUtteranceSamples, this.config.sampleRate),
       voicedDurationMs: samplesToMs(this.voicedSamples, this.config.sampleRate),
@@ -340,7 +342,7 @@ export class LiveVoiceStateMachine {
     }
 
     if (this.trailingSilenceSamples >= this.pauseCheckDelaySamples && !this.checkedCurrentPause) {
-      if (this.activeUtteranceId === null && this.voicedSamples < this.minSpeechSamples) {
+      if (this.activeUtteranceId === null && this.voicedSamples < this.utteranceMinSpeechSamples) {
         this.preserveSilencePreRoll();
         this.clearUtterance();
         this.phase = "listening";
@@ -437,6 +439,11 @@ export class LiveVoiceStateMachine {
     this.earlyChunkEnabled = enabled;
   }
 
+  /** Keeps the current utterance however short it is, because it already interrupted a reply. */
+  keepUtterance(): void {
+    this.utteranceMinSpeechSamples = 0;
+  }
+
   /** Ends the current utterance without changing whether the microphone is muted. */
   finishUtterance(): ReadonlyArray<LiveVoiceSegmenterAction> {
     if (this.phase === "muted") return [];
@@ -457,7 +464,7 @@ export class LiveVoiceStateMachine {
     if (this.phase !== "speaking" && this.phase !== "checking_pause") {
       return [];
     }
-    if (this.voicedSamples < this.activeMinSpeechSamples()) {
+    if (this.voicedSamples < this.utteranceMinSpeechSamples) {
       this.clearUtterance();
       this.phase = "listening";
       return [];
@@ -529,6 +536,7 @@ export class LiveVoiceStateMachine {
     this.pendingCheckId = null;
     this.phase = "speaking";
     this.activeUtteranceId = utteranceId;
+    this.utteranceMinSpeechSamples = this.earlyChunkTailMinSpeechSamples;
 
     return {
       type: "send",
@@ -540,16 +548,10 @@ export class LiveVoiceStateMachine {
     };
   }
 
-  private activeMinSpeechSamples(): number {
-    return this.activeUtteranceId !== null
-      ? this.earlyChunkTailMinSpeechSamples
-      : this.minSpeechSamples;
-  }
-
   private finalizeOrDiscard(reason: LiveVoiceSendReason): ReadonlyArray<LiveVoiceSegmenterAction> {
     const utteranceId = this.activeUtteranceId;
     const isActive = this.phase === "speaking" || this.phase === "checking_pause";
-    const hasSpokenTail = this.voicedSamples >= this.activeMinSpeechSamples();
+    const hasSpokenTail = this.voicedSamples >= this.utteranceMinSpeechSamples;
     const preserveTail = reason === "turn_complete" || reason === "silence_fallback";
     if (!isActive || (utteranceId === null && !hasSpokenTail)) {
       if (preserveTail) {
@@ -655,6 +657,7 @@ export class LiveVoiceStateMachine {
     this.smartTurnChunks = [];
     this.smartTurnSamples = 0;
     this.voicedSamples = 0;
+    this.utteranceMinSpeechSamples = this.minSpeechSamples;
     this.continuousVoicedSamples = 0;
     this.trailingSilenceSamples = 0;
     this.inVoicedRun = false;
