@@ -7,12 +7,13 @@ import { ExternalLinkIcon } from "lucide-react";
 
 import { SettingsRow } from "~/components/settings/settingsLayout";
 import { Button } from "~/components/ui/button";
+import { browserClientOs } from "~/connection/clientMetadata";
 import { useManagedPolicy } from "~/state/managedPolicy";
 
 import {
   canOpenCurrentOriginInClientApp,
-  clientAppTargetsForBrowser,
-  isMobileClientBrowser,
+  DESKTOP_TARGETS,
+  MOBILE_TARGETS,
 } from "./openInClientApp";
 
 export function OpenInClientAppRow({
@@ -38,10 +39,9 @@ export function OpenInClientAppRow({
     return null;
   }
 
-  const userAgent = typeof navigator === "undefined" ? "" : navigator.userAgent;
-  const maxTouchPoints = typeof navigator === "undefined" ? 0 : (navigator.maxTouchPoints ?? 0);
-  const targets = clientAppTargetsForBrowser(userAgent, maxTouchPoints);
-  const isMobile = isMobileClientBrowser(userAgent, maxTouchPoints);
+  const os = browserClientOs(navigator);
+  const isMobile = os === "iOS" || os === "Android";
+  const targets = isMobile ? MOBILE_TARGETS : DESKTOP_TARGETS;
 
   return (
     <SettingsRow
