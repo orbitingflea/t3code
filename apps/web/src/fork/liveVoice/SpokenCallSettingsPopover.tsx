@@ -1,4 +1,7 @@
-import { resolveSpokenCallSpeechSettings } from "@t3tools/client-runtime/fork/spoken-call-speech";
+import {
+  filterLocalSystemVoices,
+  resolveSpokenCallSpeechSettings,
+} from "@t3tools/client-runtime/fork/spoken-call-speech";
 import { getSpeechSynthesisModels } from "@t3tools/client-runtime/voice-input";
 import {
   CloudSpeechSynthesisProvider,
@@ -127,9 +130,11 @@ export function SpokenCallSettingsPopover(props: {
   );
   const activeModel = effective.model || catalog.defaultModel;
   const modelEntry = selectableModels.find((entry) => entry.id === activeModel);
+  const visibleSystemVoices =
+    readAloud.provider === "off" ? filterLocalSystemVoices(systemVoices) : systemVoices;
   const voices =
     activeProvider === "system"
-      ? systemVoices.map((voice) => ({ id: voice.voiceURI, name: voice.name }))
+      ? visibleSystemVoices.map((voice) => ({ id: voice.voiceURI, name: voice.name }))
       : (modelEntry?.voices ?? []).map((voice) => ({
           id: voice,
           name: modelEntry?.voiceNames?.[voice] ?? voice,
@@ -146,10 +151,17 @@ export function SpokenCallSettingsPopover(props: {
     });
   };
 
-  const selectedVoiceValue = effective.voice.length > 0 ? effective.voice : DEFAULT_VOICE_VALUE;
+  const effectiveVoice =
+    activeProvider === "system" &&
+    readAloud.provider === "off" &&
+    effective.voice.length > 0 &&
+    !visibleSystemVoices.some((voice) => voice.voiceURI === effective.voice)
+      ? ""
+      : effective.voice;
+  const selectedVoiceValue = effectiveVoice.length > 0 ? effectiveVoice : DEFAULT_VOICE_VALUE;
   const selectedVoiceLabel =
-    effective.voice.length > 0
-      ? (voices.find((entry) => entry.id === effective.voice)?.name ?? effective.voice)
+    effectiveVoice.length > 0
+      ? (voices.find((entry) => entry.id === effectiveVoice)?.name ?? effectiveVoice)
       : "Default";
   const environmentLabel = prepared?.label ?? "this environment";
 
@@ -286,9 +298,15 @@ export function SpokenCallSettingsPopover(props: {
               <span className="text-xs font-medium text-muted-foreground">Voice</span>
               <Select
                 value={selectedVoiceValue}
-                onValueChange={(value) => {
-                  if (!value) return;
-                  updateReadAloud({ voice: value === DEFAULT_VOICE_VALUE ? "" : value });
+                onValueChange={(value, eventDetails) => {
+                  if (!value || eventDetails.reason === "none") {
+                    eventDetails.cancel();
+                    return;
+                  }
+                  updateReadAloud({
+                    voice: value === DEFAULT_VOICE_VALUE ? "" : value,
+                    ...(activeProvider === "system" ? { environmentId: null, model: "" } : {}),
+                  });
                 }}
               >
                 <SelectTrigger size="sm" aria-label="Voice call voice">
