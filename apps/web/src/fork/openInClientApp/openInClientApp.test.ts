@@ -1,8 +1,6 @@
-import { readPairingAppLink, resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  buildClientAppPairingLink,
   canOpenCurrentOriginInClientApp,
   clientAppTargetsForBrowser,
   isMobileClientBrowser,
@@ -26,9 +24,9 @@ describe("openInClientApp", () => {
       "android-nitro",
       "android-mobile",
     ]);
-    expect(clientAppTargetsForBrowser(androidUa).map((target) => target.pairingLabel)).toEqual([
-      "T3 Nitro",
-      "T3 Mobile",
+    expect(clientAppTargetsForBrowser(androidUa).map((target) => target.id)).toEqual([
+      "android-nitro",
+      "android-mobile",
     ]);
   });
 
@@ -38,42 +36,5 @@ describe("openInClientApp", () => {
     );
     expect(canOpenCurrentOriginInClientApp("http://127.0.0.1:6061/settings/access")).toBe(false);
     expect(canOpenCurrentOriginInClientApp("http://localhost:3773/settings/access")).toBe(false);
-  });
-
-  it("builds valid desktop and Android pairing links from the current origin", () => {
-    const href = "https://sandbox.example.com/chat/settings/access";
-    const credential = "t3pair_test_token_123";
-
-    const desktopLink = buildClientAppPairingLink("desktop", credential, href);
-    expect(desktopLink).not.toBeNull();
-    const parsedDesktopPairingUrl = readPairingAppLink(desktopLink!);
-    expect(parsedDesktopPairingUrl).toBe(
-      "https://sandbox.example.com/pair#token=t3pair_test_token_123",
-    );
-    expect(resolveRemotePairingTarget({ pairingUrl: parsedDesktopPairingUrl! })).toEqual({
-      credential,
-      httpBaseUrl: "https://sandbox.example.com/",
-      wsBaseUrl: "wss://sandbox.example.com/",
-    });
-
-    const nitroLink = buildClientAppPairingLink("android-nitro", credential, href);
-    expect(nitroLink).toBe(
-      "t3nitro://connections/new?pairingUrl=https%3A%2F%2Fsandbox.example.com%2Fpair%23token%3Dt3pair_test_token_123",
-    );
-    const mobileLink = buildClientAppPairingLink("android-mobile", credential, href);
-    expect(mobileLink).toBe(
-      "t3code-preview://connections/new?pairingUrl=https%3A%2F%2Fsandbox.example.com%2Fpair%23token%3Dt3pair_test_token_123",
-    );
-
-    const nitroPairingUrl = new URL(nitroLink!).searchParams.get("pairingUrl");
-    expect(resolveRemotePairingTarget({ pairingUrl: nitroPairingUrl ?? "" })).toEqual({
-      credential,
-      httpBaseUrl: "https://sandbox.example.com/",
-      wsBaseUrl: "wss://sandbox.example.com/",
-    });
-
-    expect(
-      buildClientAppPairingLink("desktop", credential, "http://127.0.0.1:3773/settings/access"),
-    ).toBeNull();
   });
 });

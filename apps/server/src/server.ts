@@ -160,6 +160,7 @@ import * as PreviewBrowser from "./preview/PreviewBrowser.ts";
 import * as LastUserInput from "./fork/idleCompaction/lastUserInput.ts";
 import * as BuiltinProxyHttp from "./fork/builtinProxy/http.ts";
 import * as HostFilesHttp from "./fork/hostFiles/http.ts";
+import * as OpenInClientAppHttp from "./fork/openInClientApp/http.ts";
 import * as SshIdentitiesHttp from "./fork/sshIdentities/http.ts";
 import * as TopLevelThreadPruneHttp from "./fork/topLevelThreadPrune/topLevelThreadPruneHttp.ts";
 import * as ProcessRunner from "./processRunner.ts";
@@ -1082,6 +1083,7 @@ const layerMakeRoutes = Layer.mergeAll(
         ),
       ),
     ),
+    OpenInClientAppHttp.layer,
     SshIdentitiesHttp.layer,
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,

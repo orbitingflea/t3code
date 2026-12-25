@@ -128,6 +128,7 @@ import {
   recordWorkspaceSelections,
   settingsLinkPage,
 } from "./features/layout/workspace/workspace-selection-store";
+import { isWorkspaceOverlayRoute } from "./features/layout/workspace-overlay-routes";
 import { workspaceDetailLinkAction } from "./features/layout/workspace/workspace-detail-selection";
 import { NativeLayoutMetricsProvider } from "./native/native-layout-metrics";
 import {
@@ -142,6 +143,7 @@ import { pruneNewTaskBranchCheckouts } from "./features/threads/NewTaskDraftRout
 import { installAppUpdateChecks } from "./features/updates/app-updates";
 import { installStoreUpdateChecks } from "./features/app-store/storeUpdate";
 import { installForkAndroidUpdateChecks } from "./fork/appUpdate/forkAndroidUpdate";
+import { holdLaunchSheetLink, takeLaunchSheetPath } from "./fork/launchSheetLink";
 import { markLaunchSettled } from "./lib/launchSettled";
 import { perfProbe } from "./features/development/perf-probe-hooks";
 
@@ -171,6 +173,11 @@ function getAppStateFromPath(path: string, options: Parameters<typeof getStateFr
   );
 }
 
+function opensSheet(path: string): boolean {
+  const route = getStateFromPath(path, linkingConfig)?.routes.at(-1);
+  return route !== undefined && isWorkspaceOverlayRoute(route.name);
+}
+
 const appLinking = {
   prefixes: [
     Linking.createURL("/"),
@@ -190,14 +197,21 @@ const appLinking = {
       return () => subscription.remove();
     },
   }),
-  getInitialURL: async () =>
-    (await consumeInitialAppURL({
+  getInitialURL: async () => {
+    const url = await consumeInitialAppURL({
       getInitialURL: () => Linking.getInitialURL(),
       clearInitialURL: () => Linking.clearInitialURL(),
       consumeNativeLaunchIntent: () => consumeAndroidLaunchIntent("url"),
       cloudConfigured: hasCloudPublicConfig(),
       isAndroid: Platform.OS === "android",
-    })) ?? (await launchWorkspaceURL()),
+    });
+    if (url === null) return launchWorkspaceURL();
+    const held =
+      Platform.OS === "android" &&
+      shouldHandleAppLink(url, hasCloudPublicConfig()) &&
+      holdLaunchSheetLink(url, opensSheet);
+    return held ? launchWorkspaceURL() : url;
+  },
   getActionFromState: (
     state: Parameters<typeof getActionFromState>[0],
     options: Parameters<typeof getActionFromState>[1],
@@ -249,7 +263,7 @@ function handleNavigationReady(): void {
   flushRootNavigationQueue();
   if (Platform.OS === "android") {
     // Expo caches a tap even when the URL event arrives before navigation mounts.
-    const path = takeCachedAndroidNotificationPath(Linking);
+    const path = takeCachedAndroidNotificationPath(Linking) ?? takeLaunchSheetPath();
     if (path) linkToAppPath(path);
   }
 }
