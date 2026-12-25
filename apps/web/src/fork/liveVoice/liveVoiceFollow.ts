@@ -15,6 +15,30 @@ interface ShownComposer {
 
 /** Composers on screen, with the one the user turned to last at the end. */
 const shownComposers: ShownComposer[] = [];
+const shownListeners = new Set<() => void>();
+
+/** Registers a composer that comes on screen; returns what to call once it is gone. */
+export function showLiveVoiceComposer(composer: ShownComposer): () => void {
+  shownComposers.push(composer);
+  for (const listener of shownListeners) listener();
+  return () => {
+    shownComposers.splice(shownComposers.indexOf(composer), 1);
+    for (const listener of shownListeners) listener();
+  };
+}
+
+function subscribeShown(listener: () => void): () => void {
+  shownListeners.add(listener);
+  return () => shownListeners.delete(listener);
+}
+
+/** Whether a composer of this thread is on screen. */
+export function useLiveVoiceComposerShown(ref: ScopedThreadRef | null): boolean {
+  return useSyncExternalStore(
+    subscribeShown,
+    () => ref !== null && shownComposers.some(({ key }) => key === scopedThreadKey(ref)),
+  );
+}
 
 function raise(key: string): void {
   const index = shownComposers.findLastIndex((composer) => composer.key === key);
@@ -50,10 +74,9 @@ export function useLiveVoiceFollow(input: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this composer with the page-wide microphone session while it is on screen
   useLayoutEffect(() => {
     if (key === null) return;
-    const composer: ShownComposer = { key, follow };
-    shownComposers.push(composer);
+    const hide = showLiveVoiceComposer({ key, follow });
     return () => {
-      shownComposers.splice(shownComposers.indexOf(composer), 1);
+      hide();
       if (
         isLiveVoiceActiveIn(controller.getSnapshot(), environmentId, threadId) &&
         !shownComposers.some((other) => other.key === key)

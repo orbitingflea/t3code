@@ -23,15 +23,12 @@ import { VoiceLevelLine } from "../../components/chat/VoiceLevelLine";
 import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Spinner } from "../../components/ui/spinner";
-import { useComposerDraftStore } from "../../composerDraftStore";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "../../lib/utils";
-import { useVoiceOwnerPresented } from "../../speech/voiceInputSession";
 import { textDirection } from "../../textDirection";
-import { resolveLiveVoicePresentationOwnerKey } from "./liveVoiceDelivery";
+import { useLiveVoiceComposerShown } from "./liveVoiceFollow";
 import {
   liveVoiceSession,
-  type LiveVoiceTarget,
   type WebLiveVoiceSession,
   type WebLiveVoiceSnapshot,
 } from "./liveVoiceSession";
@@ -90,16 +87,6 @@ function useLiveVoiceEscapeListener(
     targetWindow.addEventListener("keydown", onKeyDown, true);
     return () => targetWindow.removeEventListener("keydown", onKeyDown, true);
   }, [controller, enabled, targetWindow]);
-}
-
-function useLiveVoiceTargetPresented(target: LiveVoiceTarget | null): boolean {
-  const presentationOwnerKey = useComposerDraftStore((store) => {
-    if (!target) return null;
-    const draft =
-      typeof target.draftTarget === "string" ? store.getDraftThread(target.draftTarget) : null;
-    return resolveLiveVoicePresentationOwnerKey(target, draft);
-  });
-  return useVoiceOwnerPresented(presentationOwnerKey);
 }
 
 export function DockedLiveVoiceBar(props: {
@@ -273,7 +260,7 @@ export function GlobalLiveVoiceBar(props: {
   const hidden = props.hidden ?? false;
   const controller = props.controller ?? liveVoiceSession;
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
-  const presented = useLiveVoiceTargetPresented(snapshot.target);
+  const presented = useLiveVoiceComposerShown(snapshot.target);
   const listenEscape = !hidden && snapshot.phase !== "idle" && snapshot.phase !== "error";
 
   useLiveVoiceEscapeListener(

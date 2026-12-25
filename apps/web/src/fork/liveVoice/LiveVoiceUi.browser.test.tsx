@@ -22,14 +22,14 @@ import {
   __setClientSettingsForTests,
   getClientSettings,
 } from "../../hooks/useSettings";
-import { claimVoiceMicrophone, presentVoiceOwner } from "../../speech/voiceInputSession";
+import { claimVoiceMicrophone } from "../../speech/voiceInputSession";
 import { serverEnvironment } from "../../state/server";
 import { DockedLiveVoiceBar, GlobalLiveVoiceBar } from "./LiveVoiceCallBar";
 import { ComposerVoiceModeButton } from "./ComposerVoiceModeButton";
 import { COMPOSER_VOICE_MODE_STORAGE_KEY } from "./composerVoiceMode";
 import { LiveVoiceToggleButton } from "./LiveVoiceToggleButton";
 import { createLiveVoiceTarget } from "./liveVoiceTarget";
-import { useLiveVoiceFollow } from "./liveVoiceFollow";
+import { showLiveVoiceComposer, useLiveVoiceFollow } from "./liveVoiceFollow";
 import { createDefaultLiveVoiceSessionDeps } from "./liveVoiceDelivery";
 import type { LiveVoiceSendOptions, LiveVoiceTarget } from "./liveVoiceSession";
 import type { SileroVadFrame } from "./sileroVadClient";
@@ -99,7 +99,10 @@ describe("Live voice UI", () => {
       model: "gpt-5.3-codex",
     };
 
-    let unpresent: (() => void) | null = presentVoiceOwner(ownerKey);
+    let unpresent: (() => void) | null = showLiveVoiceComposer({
+      key: ownerKey,
+      follow: () => undefined,
+    });
     using _owner = {
       [Symbol.dispose]() {
         unpresent?.();
@@ -595,7 +598,10 @@ describe("Live voice UI", () => {
       model: "gpt-5.3-codex",
     };
 
-    const unpresent = presentVoiceOwner(ownerKey);
+    const unpresent = showLiveVoiceComposer({
+      key: ownerKey,
+      follow: () => undefined,
+    });
     using _owner = {
       [Symbol.dispose]() {
         unpresent();
