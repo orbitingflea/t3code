@@ -23,7 +23,7 @@ const span = (spanId: string, overrides: Partial<OtlpTraceRecord> = {}): OtlpTra
   ...overrides,
 });
 
-const logged = (level: string) => ({
+const logged = (level: unknown) => ({
   events: [{ name: "log", timeUnixNano: "1050000", attributes: { "effect.logLevel": level } }],
 });
 
@@ -31,12 +31,13 @@ const records = [
   span("succeeded"),
   span("interrupted", { attributes: { "effect.fiber.interrupted": true } }),
   span("info-log", logged("INFO")),
+  span("object-log", logged({ toString: "WARN" })),
   span("warn-log", logged("WARN")),
   span("failed", { status: { code: "2", message: "boom" } }),
 ];
 
 it.each([
-  ["Info", ["succeeded", "interrupted", "info-log", "warn-log", "failed"]],
+  ["Info", ["succeeded", "interrupted", "info-log", "object-log", "warn-log", "failed"]],
   ["Warn", ["warn-log", "failed"]],
   ["Error", ["failed"]],
   ["None", []],
