@@ -2,6 +2,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isListedThreadLineage,
   isProviderNativeSubagentThread,
+  type OrchestrationV2AppThread,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import type { Project } from "@t3tools/contracts/project";
@@ -130,6 +131,7 @@ export interface ProjectThreadAwarenessV2Input {
     | "delegatedFrom"
     | "id"
     | "lineage"
+    | "latestRunCompletedAt"
     | "latestRunBackgroundWake"
     | "latestRunQuiet"
     | "latestRunStopRequested"
@@ -140,7 +142,8 @@ export interface ProjectThreadAwarenessV2Input {
     | "status"
     | "title"
     | "updatedAt"
-  >;
+  > &
+    Pick<OrchestrationV2AppThread, "lastHiddenAt">;
   /** What a live subagent below this thread is waiting on the user for. */
   readonly pendingSubagentRequest?: SubagentRequestAwareness | null;
 }
@@ -172,7 +175,7 @@ export function projectThreadAwarenessV2(
   // Resolve the phase first so live or waiting work stays visible after settlement.
   const runStatus = thread.activityRunStatus ?? thread.status;
   if (
-    thread.settledOverride === "settled" &&
+    (thread.settledOverride === "settled" || wasHiddenSinceResult(thread)) &&
     (phase === "completed" ||
       phase === "failed" ||
       (phase === "running" && runStatus === "completed")) &&
@@ -204,6 +207,15 @@ export function projectThreadAwarenessV2(
     ),
     deepLink: buildAgentAwarenessDeepLink({ environmentId, threadId: thread.id }),
   };
+}
+
+/** A hidden thread stays hidden through later runs, so a result newer than the Hide still shows. */
+function wasHiddenSinceResult(thread: ProjectThreadAwarenessV2Input["thread"]): boolean {
+  return (
+    thread.lastHiddenAt !== undefined &&
+    (thread.latestRunCompletedAt == null ||
+      DateTime.isLessThanOrEqualTo(thread.latestRunCompletedAt, thread.lastHiddenAt))
+  );
 }
 
 function resolveThreadAwarenessPhaseV2(

@@ -19,9 +19,9 @@ export const unhideThread = Effect.fn("SidebarHidden.unhideThread")((input: Thre
   setThreadTag({ ...input, tag: HIDDEN_THREAD_TAG, tagged: false }),
 );
 
-/** An already hidden thread is returned itself: the offline queue reads that as nothing to send. */
+/** Returning the thread itself tells the offline queue there is nothing to send. */
 export const showHidden: ThreadShellUpdate = (thread) =>
-  isHiddenThread(thread)
+  isHiddenThread(thread) && thread.snoozedUntil == null
     ? thread
     : {
         ...thread,

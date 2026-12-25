@@ -1,6 +1,7 @@
 import { makeForegroundWorkTracker } from "../orchestration-v2/foregroundWork.ts";
 import type { AgentAwarenessThread } from "../orchestration-v2/ProjectionStore.ts";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isHiddenThread } from "@t3tools/contracts/fork/sidebarHidden";
 import {
   isListedThreadLineage,
   type OrchestrationV2DomainEvent,
@@ -99,6 +100,9 @@ function shouldPublishAgentAwarenessEvent(
     case "subagent.updated":
     case "provider-thread.updated":
       return true;
+    // Hiding dismisses a result, as settling does.
+    case "thread.tags-updated":
+      return isHiddenThread(event.payload);
     // Unsettling must not re-alert a dismissed result.
     case "thread.unsettled":
     case "thread.guest-share-updated":
@@ -109,7 +113,6 @@ function shouldPublishAgentAwarenessEvent(
     case "thread.unpinned":
     case "thread.pin-reordered":
     case "thread.active-reordered":
-    case "thread.tags-updated":
     case "thread.tool-overrides-updated":
     case "thread.visited":
     case "thread.visit-recorded":

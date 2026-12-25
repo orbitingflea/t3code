@@ -65,9 +65,12 @@ function makeShell(
 }
 
 describe("client-runtime fork/sidebarHidden", () => {
-  it("hides optimistically while clearing pin, snooze, and active order keys", () => {
+  it.each([
+    ["a listed", ["ops"]],
+    ["an already hidden", ["ops", HIDDEN_THREAD_TAG]],
+  ])("hiding %s thread clears pin, snooze, and active order keys at once", (_, tags) => {
     const pinned = makeShell({
-      tags: ["ops"],
+      tags,
       pinnedAt: EARLIER,
       pinOrderKey: "a0",
       activeOrderKey: "b0",
