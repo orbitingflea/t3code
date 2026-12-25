@@ -1,3 +1,4 @@
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
@@ -172,7 +173,11 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { hostEnvironmentIdAtom, primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { cn } from "../lib/utils";
 import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
+<<<<<<< 9db27ef7267eea9a78c8c939eb2be99c6eb785aa
 import { type OpenFileOptions, rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
+=======
+import { rightPanelHostRef, startPanelOpen, useRightPanelStore } from "../rightPanelStore";
+>>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
 import { FileLinkOpenerContext } from "./files/fileLinkOpener";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { findLatestTurnChangingFile } from "@t3tools/client-runtime/state/thread-checkpoints";
@@ -295,9 +300,15 @@ interface ChatMarkdownProps {
   cwd: string | undefined;
   /**
    * Groups of folders the agent's files can be in, searched in order, each the latest first: where
-   * it worked before writing `text`, then its delegates' worktrees. Read when a link opens.
+   * it worked before writing `text`, then its delegates' worktrees. `git` holds the folders
+   * `git -C` named, tried only once the workspace has no file for the link. Read when a link opens.
    */
-  agentDirectories?: (() => ReadonlyArray<AgentDirectoryGroup>) | undefined;
+  agentDirectories?:
+    | (() => {
+        readonly worked: ReadonlyArray<AgentDirectoryGroup>;
+        readonly git?: AgentDirectoryGroup;
+      })
+    | undefined;
   threadRef?: ScopedThreadRef | undefined;
   pullRequestPanelRef?: ScopedThreadRef | undefined;
   projectId?: ProjectId | undefined;
@@ -897,7 +908,7 @@ function useChatMarkdownState(
           ? (path) =>
               useRightPanelStore
                 .getState()
-                .openFile(threadRef, resolvePanelFilePath(threadRef, path, cwd))
+                .openFile(threadRef, resolvePanelFilePath(threadRef, projectPanelPath(path), cwd))
           : undefined,
       });
     void resolvePreview().then(
@@ -1216,24 +1227,31 @@ function useChatMarkdownState(
     }
     if (!agentDirectories) return caseInsensitiveMatch();
     // An unresolved project lookup falls back to the agent's working directories.
-    const groups = agentDirectories().map(
-      (group) => () =>
-        Promise.resolve()
-          .then(group)
-          .then(
-            (roots) => roots.filter((root) => root !== cwd),
-            () => [],
-          ),
-    );
+    const directories = agentDirectories();
+    const beyondWorkspace = (group: AgentDirectoryGroup) => () =>
+      Promise.resolve()
+        .then(group)
+        .then(
+          (roots) => roots.filter((root) => root !== cwd),
+          () => [],
+        );
     const literalFile = async (roots: ReadonlyArray<string>) => {
       const paths = roots.map((root) => resolveWorkspaceFilePath(exactPath, root));
       const metadata = await getFilesystemMetadata({ environmentId, input: { paths } });
       if (metadata._tag !== "Success") return null;
       return paths.find((_, index) => metadata.value.entries[index]?.kind === "file") ?? null;
     };
+    const findIn = (groups: ReadonlyArray<AgentDirectoryGroup>) =>
+      findAgentReplyFile(
+        workspaceRelativePath,
+        groups.map(beyondWorkspace),
+        literalFile,
+        searchRoot,
+      );
     return (
-      (await findAgentReplyFile(workspaceRelativePath, groups, literalFile, searchRoot)) ??
-      caseInsensitiveMatch()
+      (await findIn(directories.worked)) ??
+      caseInsensitiveMatch() ??
+      (directories.git ? findIn([directories.git]) : null)
     );
   };
   const openFileInPanel = (
@@ -1279,14 +1297,24 @@ function useChatMarkdownState(
     const panelRef = rightPanelHostRef(threadRef);
     const panelKey = scopedThreadKey(panelRef);
     const userActionRevision = useRightPanelStore.getState().markUserAction(panelRef);
+<<<<<<< 9db27ef7267eea9a78c8c939eb2be99c6eb785aa
     return (async () => {
+=======
+    const openPanel = startPanelOpen();
+    void (async () => {
+>>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
       const match = await findWorkspaceFileMatch(fileLinkMeta);
       if (
         scopedThreadKey(rightPanelHostRef(threadRef)) !== panelKey ||
         useRightPanelStore.getState().getUserActionRevision(panelRef) !== userActionRevision
       )
+<<<<<<< 9db27ef7267eea9a78c8c939eb2be99c6eb785aa
         return null;
       return openAt(match ?? panelPath);
+=======
+        return;
+      openPanel(() => openAt(match === null ? panelPath : projectPanelPath(match)));
+>>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
     })();
   };
   // The diff panel shows the route thread, so a guest thread (side chat) or another folder's link
@@ -1331,8 +1359,11 @@ function useChatMarkdownState(
         fileLinkMeta.basename.slice(fileLinkMeta.basename.lastIndexOf(".")),
       ) !== null;
     const panelPath =
-      fileLinkMeta.workspaceRelativePath ??
-      (!canPreviewMedia && isHostPath(fileLinkMeta.filePath) ? fileLinkMeta.filePath : null);
+      fileLinkMeta.workspaceRelativePath !== null
+        ? projectPanelPath(fileLinkMeta.workspaceRelativePath)
+        : !canPreviewMedia && isHostPath(fileLinkMeta.filePath)
+          ? fileLinkMeta.filePath
+          : null;
 
     return (
       <MarkdownFileLink
@@ -2403,7 +2434,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
     }
 
     const language = extractFenceLanguage(codeBlock.className);
-    const fenceTitle = extractFenceTitle(extractPreCodeMeta(node));
+    const fenceTitle = extractFenceTitle(extractPreCodeMeta(node, text));
     const highlightedCode = (
       <RenderErrorBoundary
         resetKeys={[codeBlock.code, language, diffThemeName, isStreaming]}

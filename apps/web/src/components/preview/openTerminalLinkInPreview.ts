@@ -16,7 +16,7 @@ import type { OpenPreviewMutation } from "~/browser/openFileInPreview";
 import { previewRuntimeFor } from "~/browser/previewRuntime";
 import { recordVisitForThread } from "~/browserHistoryStore";
 import { applyPreviewServerSnapshot } from "~/previewStateStore";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { startPanelOpen, useRightPanelStore } from "~/rightPanelStore";
 
 const terminalLinkErrorContext = {
   environmentId: Schema.String,
@@ -45,6 +45,7 @@ interface OpenTerminalLinkInPreviewInput<E> {
 export async function openTerminalLinkInPreview<E>(
   input: OpenTerminalLinkInPreviewInput<E>,
 ): Promise<void> {
+<<<<<<< 9db27ef7267eea9a78c8c939eb2be99c6eb785aa
   const canOpenInSystemBrowser = canOpenUrlInSystemBrowser(
     input.threadRef.environmentId,
     input.url,
@@ -56,6 +57,15 @@ export async function openTerminalLinkInPreview<E>(
     canOpenInApp: input.threadRef.threadId.length > 0 && canOpenLinksInApp(input.threadRef),
     canOpenInSystemBrowser,
   });
+=======
+  const openPanel = startPanelOpen();
+  const supportsPreview =
+    !input.forceBrowser &&
+    isWebUrl(input.url) &&
+    isPreviewAvailableFor(input.threadRef.environmentId) &&
+    input.threadRef.threadId.length > 0 &&
+    (await resolveBrowserLinkTargetPreference()) === "app";
+>>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
 
   if (target !== "app") {
     input.fallbackToBrowser();
@@ -100,5 +110,5 @@ export async function openTerminalLinkInPreview<E>(
   }
   recordVisitForThread(input.threadRef, input.url);
   applyPreviewServerSnapshot(input.threadRef, result.value);
-  useRightPanelStore.getState().openBrowser(input.threadRef, result.value.tabId);
+  openPanel(() => useRightPanelStore.getState().openBrowser(input.threadRef, result.value.tabId));
 }
