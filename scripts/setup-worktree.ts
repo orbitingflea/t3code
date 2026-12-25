@@ -1,103 +1,56 @@
-// oxlint-disable effecttsgo/node-builtin-import -- runs before `vp i`, so only Node built-ins exist.
+// oxlint-disable effecttsgo/node-builtin-import -- runs before dependencies are installed, so only Node built-ins exist.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 
 const ENV_FILES = [".env", NodePath.join("infra", "relay", ".env")];
 
 const worktree = NodePath.dirname(import.meta.dirname);
 
-// T3 runs setup in the background, so agents can start before it ends.
-// `setup-running` holds this PID until setup ends with `setup-done` or
-// `setup-failed`, so agents wait instead of racing it with their own `vp i`.
-const markerDir = NodePath.join(worktree, ".t3");
-const runningMarker = NodePath.join(markerDir, "setup-running");
-const doneMarker = NodePath.join(markerDir, "setup-done");
-const failedMarker = NodePath.join(markerDir, "setup-failed");
-NodeFS.rmSync(doneMarker, { force: true });
-NodeFS.rmSync(failedMarker, { force: true });
-NodeFS.mkdirSync(markerDir, { recursive: true });
-NodeFS.writeFileSync(runningMarker, `${process.pid}\n`);
-let failureDetail = "";
-process.on("uncaughtExceptionMonitor", (error) => {
-  failureDetail = error.stack ?? String(error);
+// T3 runs setup in the background while agents start, so a second run waits here for the first.
+// The transaction is only a lock: the OS drops it when this process ends, however it ends.
+// Whether dependencies are current is pnpm's to say, never this file's.
+NodeFS.mkdirSync(NodePath.join(worktree, ".t3"), { recursive: true });
+const lock = new NodeSqlite.DatabaseSync(NodePath.join(worktree, ".t3", "setup.lock"), {
+  timeout: 60 * 60 * 1000,
 });
-process.on("exit", (code) => {
-  if (code === 0) NodeFS.writeFileSync(doneMarker, "");
-  else NodeFS.writeFileSync(failedMarker, `Setup exited with code ${code}.\n${failureDetail}\n`);
-  NodeFS.rmSync(runningMarker, { force: true });
-});
-// A cancelled setup must still leave a marker, or agents would wait forever.
-// During install, the signal goes on to the installer and setup exits when the
-// install output closes. Any child the shell leaves behind holds that output
-// open, so no marker appears while `vp i` can still write node_modules.
-let cancelSignal: NodeJS.Signals | undefined;
-let activeInstall: NodeChildProcess.ChildProcess | undefined;
-for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
-  process.on(signal, () => {
-    cancelSignal = signal;
-    if (activeInstall) activeInstall.kill(signal);
-    else process.exit(1);
-  });
+lock.exec("BEGIN EXCLUSIVE");
+
+// Vite+ keeps its pnpm off PATH.
+const { packageManager } = JSON.parse(
+  NodeFS.readFileSync(NodePath.join(worktree, "package.json"), "utf8"),
+) as { packageManager: string };
+const vitePlusPnpm = NodePath.join(
+  NodeOS.homedir(),
+  ".vite-plus/package_manager/pnpm",
+  packageManager.replace("pnpm@", ""),
+  "pnpm/bin",
+);
+process.env.PATH = [process.env.PATH, vitePlusPnpm].join(NodePath.delimiter);
+
+const succeeds = (command: string) =>
+  NodeChildProcess.spawnSync(command, { cwd: worktree, shell: true, stdio: "ignore" }).status === 0;
+
+// pnpm compares the manifests and lockfile with its last install. A repeat install would rescan
+// every package instead: the mobile app's `file:` folders turn off pnpm's own fast path.
+if (succeeds("pnpm --config.verify-deps-before-run=error exec node --version")) {
+  process.stdout.write("Dependencies are up to date.\n");
+} else {
+  await installDependencies();
 }
 
-const projectRoot = process.env.T3CODE_PROJECT_ROOT;
-if (!projectRoot) {
-  throw new Error("T3CODE_PROJECT_ROOT is not set. Run this through the t3.json setup action.");
-}
-
-// Use the shell for Windows vp shims. Unattended installs need pnpm's confirmation
-// flag and closed stdin so other prompts fail. A stale lockfile must fail, not be rewritten.
-// Pipe output so the failure marker can keep its tail.
-const install = NodeChildProcess.spawn("vp i --frozen-lockfile -- --yes", {
-  cwd: worktree,
-  shell: true,
-  stdio: ["ignore", "pipe", "pipe"],
-});
-activeInstall = install;
-let installOutput = "";
-for (const [source, target] of [
-  [install.stdout, process.stdout],
-  [install.stderr, process.stderr],
-] as const) {
-  source.setEncoding("utf8");
-  source.on("data", (chunk: string) => {
-    target.write(chunk);
-    installOutput = (installOutput + chunk).slice(-8_000);
-  });
-}
-const installStatus = await new Promise<number | null>((resolve) => install.on("close", resolve));
-activeInstall = undefined;
-if (installStatus !== 0 || cancelSignal) {
-  failureDetail = cancelSignal
-    ? `Cancelled by ${cancelSignal}.`
-    : installOutput.trimEnd().split("\n").slice(-30).join("\n");
-  process.exit(installStatus || 1);
-}
-
-// pnpm cannot clone or hardlink across filesystems, so a store on another
-// device silently turns every worktree install into a full copy.
-const storeDir: unknown = JSON.parse(
-  NodeFS.readFileSync(NodePath.join(worktree, "node_modules", ".modules.yaml"), "utf8"),
-).storeDir;
-if (
-  typeof storeDir === "string" &&
-  NodeFS.statSync(storeDir).dev !== NodeFS.statSync(NodePath.join(worktree, "node_modules")).dev
-) {
-  process.stderr.write(
-    [
-      "",
-      "WARNING: the pnpm store is on a different filesystem than this worktree.",
-      `  store:    ${storeDir}`,
-      `  worktree: ${worktree}`,
-      "pnpm cannot hardlink or clone across filesystems, so it copied every package into node_modules.",
-      "Fix: put the store on the worktree's filesystem, for example:",
-      `  pnpm config set store-dir ${JSON.stringify(NodePath.join(NodePath.dirname(worktree), ".pnpm-store"))} --global`,
-      "",
-      "",
-    ].join("\n"),
+// T3 names the main checkout for the setup action; a run by hand asks git.
+const projectRoot =
+  process.env.T3CODE_PROJECT_ROOT ??
+  NodePath.dirname(
+    NodeChildProcess.execFileSync(
+      "git",
+      ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+      { cwd: worktree, encoding: "utf8" },
+    ).trim(),
   );
-}
 
 // Worktrees link main-checkout env files; replace only symlinks so real files always survive.
 for (const file of ENV_FILES) {
@@ -113,4 +66,57 @@ for (const file of ENV_FILES) {
   if (existing && !existing.isSymbolicLink()) continue;
   if (existing) NodeFS.rmSync(target);
   NodeFS.symlinkSync(source, target);
+}
+
+lock.close();
+
+async function installDependencies() {
+  // Use the shell for Windows vp shims. Unattended installs need pnpm's confirmation
+  // flag and closed stdin so other prompts fail. A stale lockfile must fail, not be rewritten.
+  const command = succeeds("vp --version")
+    ? "vp i --frozen-lockfile -- --yes"
+    : "pnpm i --frozen-lockfile --yes";
+  const install = NodeChildProcess.spawn(command, {
+    cwd: worktree,
+    shell: true,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  install.stdout.pipe(process.stdout);
+  install.stderr.pipe(process.stderr);
+  // A cancelled setup keeps the lock until the install output closes. Any child the shell leaves
+  // behind holds that output open, so nobody else installs while it can still write node_modules.
+  let cancelled = false;
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    process.on(signal, () => {
+      cancelled = true;
+      install.kill(signal);
+    });
+  }
+  const status = await new Promise<number | null>((resolve) => install.on("close", resolve));
+  if (status !== 0 || cancelled) process.exit(status || 1);
+
+  // pnpm cannot clone or hardlink across filesystems, so a store on another
+  // device silently turns every worktree install into a full copy.
+  const nodeModules = NodePath.join(worktree, "node_modules");
+  const { storeDir, virtualStoreDir } = JSON.parse(
+    NodeFS.readFileSync(NodePath.join(nodeModules, ".modules.yaml"), "utf8"),
+  ) as { storeDir: string; virtualStoreDir: string };
+  if (
+    NodeFS.statSync(storeDir).dev !==
+    NodeFS.statSync(NodePath.resolve(nodeModules, virtualStoreDir)).dev
+  ) {
+    process.stderr.write(
+      [
+        "",
+        "WARNING: the pnpm store is on a different filesystem than this worktree.",
+        `  store:    ${storeDir}`,
+        `  worktree: ${worktree}`,
+        "pnpm cannot hardlink or clone across filesystems, so it copied every package into node_modules.",
+        "Fix: put the store on the worktree's filesystem, for example:",
+        `  pnpm config set store-dir ${JSON.stringify(NodePath.join(NodePath.dirname(worktree), ".pnpm-store"))} --global`,
+        "",
+        "",
+      ].join("\n"),
+    );
+  }
 }

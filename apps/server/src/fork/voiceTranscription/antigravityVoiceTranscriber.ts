@@ -21,17 +21,8 @@ import {
   antigravityThinkingConfig,
   applyAntigravityAcpModelSelection,
 } from "../../provider/acp/AntigravityAcpSupport.ts";
-import {
-  antigravityRuntimeStateOf,
-  readAntigravityRuntimeState,
-  removeAntigravityRuntimeSessionFiles,
-  type AntigravityRuntimeState,
-} from "../antigravityCliRuntime/antigravityCliRuntime.ts";
-import {
-  LaunchHookSessionContext,
-  acquireEphemeralLaunchHookSession,
-  launchHookAntigravityRuntimeState,
-} from "../launchHook/launchHook.ts";
+import type { AntigravityRuntimeState } from "../antigravityCliRuntime/antigravityCliRuntime.ts";
+import { makeAntigravityHelperSession } from "../launchHook/antigravityHelperSession.ts";
 import { NonRetryableVoiceTranscriptionError } from "./voiceTranscriptionRunner.ts";
 
 const TRANSCRIPTION_TIMEOUT_MS = 90_000;
@@ -64,8 +55,7 @@ type AntigravityVoiceRuntime = Pick<
 
 export interface AntigravityVoiceRuntimeOptions {
   readonly instanceId: ProviderInstanceId;
-  readonly profileDirectory: string;
-  readonly runtimeState?: Effect.Effect<AntigravityRuntimeState>;
+  readonly runtimeState: Effect.Effect<AntigravityRuntimeState>;
   readonly environment?: NodeJS.ProcessEnv | undefined;
   readonly makeRuntime: (
     cwd: string,
@@ -102,12 +92,14 @@ export const makeAntigravityVoiceTranscriber = Effect.fn("makeAntigravityVoiceTr
 
           const runSession = Effect.gen(function* () {
             const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-transcribe-" });
-            const launchHookSession = yield* acquireEphemeralLaunchHookSession({
-              provider: "agy",
+            const helperSession = yield* makeAntigravityHelperSession({
               cwd,
-              env: options.environment,
+              environment: options.environment,
               model: input.model,
+              runtimeState: options.runtimeState,
             }).pipe(
+              Effect.provideService(FileSystem.FileSystem, fs),
+              Effect.provideService(Path.Path, path),
               Effect.mapError((cause) =>
                 driverError(
                   "Could not acquire an Antigravity session for voice transcription.",
@@ -116,27 +108,9 @@ export const makeAntigravityVoiceTranscriber = Effect.fn("makeAntigravityVoiceTr
               ),
             );
             let sessionId: string | undefined;
-            let boundRuntimeState: AntigravityRuntimeState | undefined =
-              launchHookSession === undefined
-                ? undefined
-                : launchHookAntigravityRuntimeState(launchHookSession);
-            yield* Effect.addFinalizer(() =>
-              removeAntigravityRuntimeSessionFiles({
-                runtimeState:
-                  boundRuntimeState === undefined
-                    ? antigravityRuntimeStateOf(options)
-                    : Effect.succeed(boundRuntimeState),
-                sessionId,
-                cwd,
-              }).pipe(
-                Effect.provideService(FileSystem.FileSystem, fs),
-                Effect.provideService(Path.Path, path),
-              ),
-            );
 
             return yield* Effect.gen(function* () {
-              const runtime = yield* options.makeRuntime(cwd);
-              boundRuntimeState = readAntigravityRuntimeState(runtime) ?? boundRuntimeState;
+              const runtime = yield* helperSession.open(options.makeRuntime(cwd));
               yield* runtime.getEvents().pipe(
                 Stream.runForEach((event) =>
                   event._tag === "EventStreamBarrier"
@@ -284,12 +258,7 @@ export const makeAntigravityVoiceTranscriber = Effect.fn("makeAntigravityVoiceTr
                 }
                 return transcript;
               }).pipe(Effect.raceFirst(Deferred.await(rejected)));
-            }).pipe(
-              launchHookSession === undefined
-                ? (effect) => effect
-                : Effect.provideService(LaunchHookSessionContext, launchHookSession),
-              Effect.scoped,
-            );
+            }).pipe(Effect.scoped);
           });
 
           return yield* options.withProcess(Scope.close(processScope, Exit.void), runSession).pipe(

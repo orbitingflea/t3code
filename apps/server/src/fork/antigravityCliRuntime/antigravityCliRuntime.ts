@@ -1,4 +1,7 @@
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { AntigravityAuthMethod } from "@t3tools/contracts/settings";
+import { ProviderAdapterProtocolError } from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Digest from "effect/crypto/Digest";
@@ -84,6 +87,40 @@ export const writeAntigravitySessionState = Effect.fn("writeAntigravitySessionSt
     });
   },
 );
+
+/** Records each session's state location once per process and location. */
+export const makeAntigravitySessionStateRecorder = Effect.gen(function* () {
+  const digest = yield* Digest.Digest;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const { paths } = yield* ProviderHost.ProviderHost;
+  const recorded = new Set<string>();
+  return Effect.fn("recordAntigravitySessionState")(function* (
+    sessionId: string,
+    location: Effect.Effect<AntigravityStateLocation>,
+  ) {
+    const state = yield* location;
+    const key = `${sessionId}\0${state.root}\0${state.appFolder}`;
+    if (recorded.has(key)) return;
+    yield* writeAntigravitySessionState({ stateDir: paths.stateDir, sessionId, state }).pipe(
+      Effect.provideService(Digest.Digest, digest),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+      Effect.mapError(
+        (cause) =>
+          new ProviderAdapterProtocolError({
+            driver: ProviderDriverKind.make("antigravity"),
+            detail: "Could not persist the Antigravity session state location.",
+            cause,
+          }),
+      ),
+    );
+    recorded.add(key);
+  });
+});
+export type AntigravitySessionStateRecorder = Effect.Success<
+  typeof makeAntigravitySessionStateRecorder
+>;
 
 export type AntigravitySessionStateLookup =
   | { readonly _tag: "found"; readonly state: AntigravityStateLocation }
@@ -311,6 +348,11 @@ function protobufFields(message: Uint8Array) {
 
 const MAX_METADATA_BLOB_BYTES = 1024 * 1024;
 
+class AntigravitySessionMetadataError extends Schema.TaggedError<AntigravitySessionMetadataError>()(
+  "AntigravitySessionMetadataError",
+  { cause: Schema.Defect() },
+) {}
+
 /**
  * The CLI's session log names its workspaces as `file://` URIs in field 1 -> field 1 and field 7
  * of its metadata. The log is read only as a regular file that no link stands in for.
@@ -335,28 +377,28 @@ const readCliSessionWorkspaceUris = Effect.fn("readCliSessionWorkspaceUris")(fun
   if (rows.length !== 1) return undefined;
   const metadata = rows[0]?.data;
   if (!(metadata instanceof Uint8Array)) return undefined;
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  let sessionId: string | undefined;
-  const workspaces: Array<string> = [];
-  for (const field of protobufFields(metadata)) {
-    if (field.number === 6 && sessionId === undefined) {
-      const decoded = decoder.decode(field.bytes).trim();
-      if (decoded.length > 0) sessionId = decoded;
-    } else if (field.number === 1) {
-      for (const workspace of protobufFields(field.bytes)) {
-        if (workspace.number !== 1) continue;
-        const uri = decoder.decode(workspace.bytes).trim();
-        if (uri.length > 0) workspaces.push(uri);
-      }
-    } else if (field.number === 7) {
-      const uri = decoder.decode(field.bytes).trim();
-      if (uri.length > 0) workspaces.push(uri);
-    }
-  }
-  if (sessionId !== undefined && sessionId !== expectedSessionId) {
-    return undefined;
-  }
-  return workspaces;
+  return yield* Effect.try({
+    try: () => {
+      const decoder = new TextDecoder("utf-8", { fatal: true });
+      const decode = (field: { readonly bytes: Uint8Array }) => decoder.decode(field.bytes).trim();
+      const fields = protobufFields(metadata);
+      const sessionId = fields
+        .filter(({ number }) => number === 6)
+        .map(decode)
+        .find((id) => id.length > 0);
+      if (sessionId !== undefined && sessionId !== expectedSessionId) return undefined;
+      const uris = fields.flatMap((field) => {
+        if (field.number === 7) return [decode(field)];
+        if (field.number !== 1) return [];
+        return protobufFields(field.bytes)
+          .filter(({ number }) => number === 1)
+          .map(decode);
+      });
+      // Newer CLIs name the same workspace in both fields.
+      return [...new Set(uris.filter((uri) => uri.length > 0))];
+    },
+    catch: (cause) => new AntigravitySessionMetadataError({ cause }),
+  });
 });
 
 const pathKey = Effect.fnUntraced(function* (

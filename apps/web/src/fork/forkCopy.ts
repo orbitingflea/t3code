@@ -32,6 +32,11 @@ export const RIGHT_PANEL_SETTINGS_COPY = {
   letterOf: (label: string) => `${label}: menu letter`,
 };
 
+export const CITATION_RECORDING_SEND_COPY = {
+  title: "Adding your recording to its citation.",
+  description: "Send again once it is added.",
+};
+
 export const NAVIGATION_ENTRIES_RESET_LABEL = "Reset navigation entries to default";
 export const NAVIGATION_ENTRIES_SEARCH_TERMS =
   "pr prs and buttons links icons hidden system monitor";

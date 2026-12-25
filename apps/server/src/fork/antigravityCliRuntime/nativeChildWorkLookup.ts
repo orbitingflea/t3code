@@ -29,7 +29,7 @@ export const readAntigravityChildWorkForSession = Effect.fn("readAntigravityChil
     });
     if (recorded._tag === "found") {
       return yield* readAntigravityChildWork({
-        state: recorded.state,
+        profileDirectory: recorded.state,
         rootSessionId: input.rootSessionId,
         nativeTaskId: input.nativeTaskId,
         launch: input.launch,
@@ -53,7 +53,7 @@ export const readAntigravityChildWorkForSession = Effect.fn("readAntigravityChil
     let firstError: AntigravityChildWorkReadError | undefined;
     for (const state of candidates) {
       const result = yield* readAntigravityChildWork({
-        state,
+        profileDirectory: state,
         rootSessionId: input.rootSessionId,
         nativeTaskId: input.nativeTaskId,
         launch: input.launch,

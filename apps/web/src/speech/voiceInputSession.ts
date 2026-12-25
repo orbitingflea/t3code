@@ -1,9 +1,9 @@
 import {
   postProcessEnvironmentTranscript,
-  resolveVoiceInputState,
-  type VoiceDraftSnapshot,
-  voiceInputBlocksSubmission,
   VoiceInputController,
+  resolveVoiceInputState,
+  voiceInputBlocksSubmission,
+  type VoiceDraftSnapshot,
   type VoiceInputControllerDependencies,
   type VoiceInputFailure,
   type VoiceInputState,
@@ -26,6 +26,7 @@ import type {
 import { encodeSpeechWav, resolveSpeechVocabulary } from "@t3tools/shared/speech";
 import * as Schema from "effect/Schema";
 import { useEffect, useSyncExternalStore } from "react";
+
 import { toastManager } from "../components/ui/toast";
 import { randomUUID } from "../lib/utils";
 import { chooseRecordingMicrophone } from "./browserMicrophones";

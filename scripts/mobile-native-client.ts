@@ -304,6 +304,17 @@ const fingerprint = Effect.fn("nativeClient.fingerprint")(function* (platform: N
       });
     return hash;
   }
+  // Expo hashes package paths and Gradle builds inside package folders, so neither works with
+  // the copies that worktrees share.
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const { repo, app } = yield* roots;
+  const expo = yield* fs.realPath(path.join(app, "node_modules/expo"));
+  if (path.relative(yield* fs.realPath(repo), expo).startsWith(".."))
+    return yield* new NativeClientError({
+      message:
+        "Native builds need this worktree's own package copies. Run PNPM_CONFIG_VIRTUAL_STORE_TYPE=project node scripts/setup-worktree.ts, then retry.",
+    });
   const output = yield* command(yield* HostProcess.ExecutablePath, [
     "--eval",
     // Same hash on every machine: generated native projects and the config's `extra` (env-specific
