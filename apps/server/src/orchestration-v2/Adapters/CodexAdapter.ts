@@ -9632,17 +9632,18 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const pinned = loadedConfig.get(threadId);
             const asyncCompaction = yield* backgroundCompactionEnabled;
             const wantsBash = usesBash(mcpSession, turnInput.runtimePolicy);
-            // Unloading kills running native commands, so a move to T3 Bash waits until they end.
+            // Unloading kills running native commands, so a move to T3 Bash or a compaction change
+            // waits until they end. A removed server cannot wait: Codex can refuse every turn.
+            const nativeWorkRuns =
+              pinned !== undefined &&
+              (yield* (
+                runtime.hasPendingBackgroundWorkForThread?.(turnInput.providerThread) ??
+                Effect.succeed(false)
+              ));
             const switchesShell =
               pinned !== undefined &&
               (pinned.shell !== "native") !== wantsBash &&
-              !(
-                wantsBash &&
-                (yield* (
-                  runtime.hasPendingBackgroundWorkForThread?.(turnInput.providerThread) ??
-                  Effect.succeed(false)
-                ))
-              );
+              !(wantsBash && nativeWorkRuns);
             if (switchesShell && mcpServerNames === undefined)
               return yield* toProtocolError(
                 "Cannot switch shells without the Codex MCP configuration. Retry the turn.",
@@ -9652,7 +9653,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               pinned !== undefined &&
               mcpServerNames !== undefined &&
               (switchesShell ||
-                pinned.backgroundCompaction !== asyncCompaction ||
+                (pinned.backgroundCompaction !== asyncCompaction && !nativeWorkRuns) ||
                 [...pinned.servers].some((name) => !mcpServerNames.all.includes(name)))
             ) {
               // Only a fresh load drops the removed server's override or changes async compaction.
