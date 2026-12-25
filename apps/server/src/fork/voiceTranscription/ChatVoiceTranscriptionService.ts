@@ -12,7 +12,6 @@ import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2DomainEvent,
 } from "@t3tools/contracts/orchestrationV2";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   hasPendingVoiceTranscripts,
   parseTreeChatVoiceNodeId,
@@ -24,7 +23,6 @@ import {
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -32,18 +30,18 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import * as ServerConfig from "../../config.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { cancelledBeforeStart } from "../../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
-import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
-import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
-import * as ServerSettings from "../../serverSettings.ts";
 import { forkParked } from "../../serverActivation.ts";
 import { listTreeChatNodes } from "../treeChat/TreeChatStore.ts";
-import { collectChatVoiceContext, collectTreeVoiceContext } from "./voiceTranscriptionModel.ts";
-import { transcribeVoiceAttachment } from "./voiceTranscriptionRunner.ts";
+import {
+  buildVoiceTranscriptionPrompt,
+  collectChatVoiceContext,
+  collectTreeVoiceContext,
+} from "./voiceTranscriptionModel.ts";
+import { makeVoiceTranscriber } from "./voiceTranscriptionRunner.ts";
 import { precedingVoiceMessageIds } from "./VoiceTurnDelivery.ts";
 import {
   ServerModelDictationInvalidAudioError,
@@ -75,12 +73,7 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
-  const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
-  const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
-  const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
-  const config = yield* ServerConfig.ServerConfig;
-  const fileSystem = yield* FileSystem.FileSystem;
-  const hostEnv = yield* HostProcess.Environment;
+  const transcriber = yield* makeVoiceTranscriber;
   const random = yield* SecureRandom.SecureRandom;
   const pendingThreads = yield* Queue.unbounded<ThreadId>();
 
@@ -141,17 +134,11 @@ const make = Effect.gen(function* () {
               message.id,
             );
 
-      const outcome: VoiceMessageTranscriptApplyOutcome = yield* transcribeVoiceAttachment({
+      const outcome: VoiceMessageTranscriptApplyOutcome = yield* transcriber.transcribeAttachment({
         attachment: attachment?.type === "file" ? attachment : undefined,
-        context,
+        prompt: buildVoiceTranscriptionPrompt(context),
         logContext: { threadId, messageId: message.id, attachmentId },
-        instances,
-        config,
-        fileSystem,
-        hostEnv,
         projectId: projection.value.thread.projectId,
-        providerRegistry,
-        serverSettings,
       });
 
       const commandId = CommandId.make(`voice-transcript-apply:${yield* random.uuidV4()}`);
@@ -351,16 +338,7 @@ const make = Effect.gen(function* () {
 
   const transcribeDictation: ChatVoiceTranscriptionService["Service"]["transcribeDictation"] = (
     payload,
-  ) =>
-    transcribeServerModelDictation({
-      payload,
-      sql,
-      projections,
-      instances,
-      hostEnv,
-      providerRegistry,
-      serverSettings,
-    });
+  ) => transcribeServerModelDictation({ payload, sql, projections, transcriber });
 
   yield* forkParked(Stream.runForEach(orchestrator.streamDomainEvents, onDomainEvent));
   yield* forkParked(worker);

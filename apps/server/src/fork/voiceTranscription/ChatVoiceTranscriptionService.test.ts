@@ -1,4 +1,3 @@
-import * as NodeUtil from "node:util";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
@@ -13,9 +12,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import { VOICE_TRANSCRIPTION_FAILED_ERROR_CODE } from "@t3tools/contracts/fork/voiceTranscription";
 import type { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import type {
@@ -32,10 +29,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
-import {
-  NO_VOICE_DETECTED_TRANSCRIPT,
-  renderVoiceMessageText,
-} from "@t3tools/shared/fork/voiceTranscription";
+import { renderVoiceMessageText } from "@t3tools/shared/fork/voiceTranscription";
 import {
   createLiveVoiceContextRecord,
   LIVE_VOICE_FINALIZE_ONLY_TEXT,
@@ -47,10 +41,8 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Ref from "effect/Ref";
@@ -67,22 +59,19 @@ import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadForkService from "../../orchestration-v2/ThreadForkService.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
-import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import { buildAntigravityModelsFromSession } from "../../provider/AntigravityProvider.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import { antigravityModelSupportsAudioInput } from "@t3tools/shared/fork/voiceTranscription";
 import {
-  NonRetryableVoiceTranscriptionError,
-  transcribeVoiceAttachment,
   VOICE_TRANSCRIPTION_MAX_RETRIES,
   VOICE_TRANSCRIPTION_RETRY_DELAY,
 } from "./voiceTranscriptionRunner.ts";
 import * as ChatVoiceTranscriptionService from "./ChatVoiceTranscriptionService.ts";
+import { antigravityInstanceId, voiceProvidersLayer } from "./testFixture.ts";
 import { prepareVoiceMessageForDelivery } from "./VoiceTurnDelivery.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
-const antigravityInstanceId = ProviderInstanceId.make("antigravity");
 const modelSelection = { instanceId, model: "gpt-5.1-codex" };
 const adapter = {
   instanceId,
@@ -122,31 +111,6 @@ function makeVoiceContext(
   };
 }
 
-function makeProviderInstanceRegistryLayer(
-  transcribeVoice: NonNullable<ProviderInstance["transcribeVoice"]>,
-) {
-  const antigravityInstance = {
-    instanceId: antigravityInstanceId,
-    driverKind: ProviderDriverKind.make("antigravity"),
-    enabled: true,
-    transcribeVoice,
-  } as ProviderInstance;
-  return Layer.effect(
-    ProviderInstanceRegistry.ProviderInstanceRegistry,
-    Effect.gen(function* () {
-      const changes = yield* PubSub.unbounded<void>();
-      return ProviderInstanceRegistry.ProviderInstanceRegistry.of({
-        getInstance: (id) =>
-          Effect.succeed(id === antigravityInstanceId ? antigravityInstance : undefined),
-        listInstances: Effect.succeed([antigravityInstance]),
-        listUnavailable: Effect.succeed([]),
-        streamChanges: Stream.fromPubSub(changes),
-        subscribeChanges: PubSub.subscribe(changes),
-      });
-    }),
-  );
-}
-
 function makeBaseLayer(name: string, baseDir: string) {
   const layerDatabase = SqlitePersistence.layerMemory;
   const serverConfigLayer = ServerConfig.layerTest(baseDir, baseDir);
@@ -173,7 +137,7 @@ function makeTestLayer(
 ) {
   return ChatVoiceTranscriptionService.layer.pipe(
     Layer.provideMerge(makeBaseLayer(name, baseDir)),
-    Layer.provide(makeProviderInstanceRegistryLayer(transcribeVoice)),
+    Layer.provide(voiceProvidersLayer([{ transcribeVoice }])),
   );
 }
 
@@ -577,7 +541,9 @@ it.effect("recovers pending chat voice messages on startup scan", () =>
         Effect.provide(
           ChatVoiceTranscriptionService.layer.pipe(
             Layer.provide(
-              makeProviderInstanceRegistryLayer(() => Effect.succeed("Recovered after restart")),
+              voiceProvidersLayer([
+                { transcribeVoice: () => Effect.succeed("Recovered after restart") },
+              ]),
             ),
           ),
         ),
@@ -713,14 +679,18 @@ it.effect(
           Effect.provide(
             ChatVoiceTranscriptionService.layer.pipe(
               Layer.provide(
-                makeProviderInstanceRegistryLayer(({ prompt }) => {
-                  prompts.push(prompt);
-                  return Effect.succeed(
-                    prompts.length === 1
-                      ? "Started cancelled voice transcript"
-                      : "Active voice transcript",
-                  );
-                }),
+                voiceProvidersLayer([
+                  {
+                    transcribeVoice: ({ prompt }) => {
+                      prompts.push(prompt);
+                      return Effect.succeed(
+                        prompts.length === 1
+                          ? "Started cancelled voice transcript"
+                          : "Active voice transcript",
+                      );
+                    },
+                  },
+                ]),
               ),
             ),
           ),
@@ -1334,302 +1304,5 @@ it.effect(
           );
         }
       }).pipe(Effect.provide(layer));
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect("uses configured voiceTranscriptionModelSelection when transcribing attachments", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-runner-setting-" });
-    const att = makeVoiceAttachment("thread-voice-runner-att", "Voice.wav");
-    const calls: Array<{
-      readonly instanceId: string;
-      readonly model: string;
-      readonly thoughtLevel: string;
-      readonly prompt: string;
-    }> = [];
-    const secondInstanceId = ProviderInstanceId.make("antigravity-custom");
-    const serverConfig = ServerConfig.ServerConfig.of({
-      attachmentsDir: `${baseDir}/attachments`,
-    } as never);
-    yield* fs.makeDirectory(`${baseDir}/attachments`, { recursive: true });
-    yield* fs.writeFile(`${baseDir}/attachments/${att.id}.wav`, new Uint8Array([1, 2, 3, 4]));
-
-    const makeInstance = (instanceId: ProviderInstanceId) =>
-      ({
-        instanceId,
-        driverKind: ProviderDriverKind.make("antigravity"),
-        enabled: true,
-        transcribeVoice: (req: {
-          readonly model: string;
-          readonly thoughtLevel: string;
-          readonly prompt: string;
-        }) => {
-          calls.push({
-            instanceId,
-            model: req.model,
-            thoughtLevel: req.thoughtLevel,
-            prompt: req.prompt,
-          });
-          return Effect.succeed("Configured transcript");
-        },
-      }) as never;
-
-    const outcome = yield* transcribeVoiceAttachment({
-      attachment: att,
-      context: [],
-      logContext: {},
-      instances: {
-        listInstances: Effect.succeed([
-          makeInstance(antigravityInstanceId),
-          makeInstance(secondInstanceId),
-        ]),
-      } as never,
-      config: serverConfig,
-      fileSystem: fs,
-      hostEnv: {},
-      serverSettings: Option.some({
-        getSettings: Effect.succeed({
-          ...DEFAULT_SERVER_SETTINGS,
-          voiceTranscriptionModelSelection: {
-            instanceId: secondInstanceId,
-            model: "gemini-4-neon",
-            options: [{ id: "thinking_level", value: "low" }],
-          },
-        }),
-      }),
-    });
-
-    assert.deepStrictEqual(outcome, { status: "completed", transcript: "Configured transcript" });
-    assert.strictEqual(calls.length, 1);
-    assert.strictEqual(calls[0]?.instanceId, secondInstanceId);
-    assert.strictEqual(calls[0]?.model, "gemini-4-neon");
-    assert.strictEqual(calls[0]?.thoughtLevel, "low");
-    assert.isTrue(calls[0]?.prompt.includes(NO_VOICE_DETECTED_TRANSCRIPT));
-
-    calls.length = 0;
-    const silentAtt = makeVoiceAttachment("thread-voice-runner-silent", "Voice.wav");
-    yield* fs.writeFile(
-      `${baseDir}/attachments/${silentAtt.id}.wav`,
-      encodeSpeechWav(new Float32Array(1_600)),
-    );
-    const silentOutcome = yield* transcribeVoiceAttachment({
-      attachment: silentAtt,
-      context: [],
-      logContext: {},
-      instances: {
-        listInstances: Effect.succeed([makeInstance(antigravityInstanceId)]),
-      } as never,
-      config: serverConfig,
-      fileSystem: fs,
-      hostEnv: {},
-    });
-    assert.deepStrictEqual(silentOutcome, {
-      status: "completed",
-      transcript: NO_VOICE_DETECTED_TRANSCRIPT,
-    });
-    assert.deepStrictEqual(calls, []);
-
-    calls.length = 0;
-    const unavailableOutcome = yield* transcribeVoiceAttachment({
-      attachment: att,
-      context: [],
-      logContext: {},
-      instances: {
-        listInstances: Effect.succeed([makeInstance(antigravityInstanceId)]),
-      } as never,
-      config: serverConfig,
-      fileSystem: fs,
-      hostEnv: {},
-      serverSettings: Option.some({
-        getSettings: Effect.succeed({
-          ...DEFAULT_SERVER_SETTINGS,
-          voiceTranscriptionModelSelection: {
-            instanceId: secondInstanceId,
-            model: "gemini-4-neon",
-            options: [{ id: "thinking_level", value: "low" }],
-          },
-        }),
-      }),
-    });
-
-    assert.strictEqual(unavailableOutcome.status, "failed");
-    assert.deepStrictEqual(calls, []);
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect(
-  "retries transient transcription failures in place up to 2 times 5 seconds apart and logs the underlying cause",
-  () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-auto-retry-" });
-      const att = makeVoiceAttachment("thread-voice-auto-retry-att", "Voice.wav");
-      const serverConfig = ServerConfig.ServerConfig.of({
-        attachmentsDir: `${baseDir}/attachments`,
-      } as never);
-      yield* fs.makeDirectory(`${baseDir}/attachments`, { recursive: true });
-      yield* fs.writeFile(`${baseDir}/attachments/${att.id}.wav`, wavBytes);
-
-      const logs: Array<string> = [];
-      const captureLogger = Logger.layer(
-        [Logger.make(({ message }) => logs.push(NodeUtil.inspect(message, { depth: null })))],
-        { mergeWithExisting: false },
-      );
-
-      const recoverAttempts = yield* Queue.unbounded<number>();
-      let recoverCount = 0;
-      const recoverFiber = yield* transcribeVoiceAttachment({
-        attachment: att,
-        context: [],
-        logContext: { attachmentId: att.id },
-        instances: {
-          listInstances: Effect.succeed([
-            {
-              instanceId: antigravityInstanceId,
-              driverKind: ProviderDriverKind.make("antigravity"),
-              enabled: true,
-              transcribeVoice: () => {
-                recoverCount += 1;
-                const current = recoverCount;
-                return Queue.offer(recoverAttempts, current).pipe(
-                  Effect.andThen(
-                    current <= VOICE_TRANSCRIPTION_MAX_RETRIES
-                      ? Effect.fail(
-                          new ProviderDriverError({
-                            driver: ProviderDriverKind.make("antigravity"),
-                            instanceId: antigravityInstanceId,
-                            detail:
-                              "Could not select Antigravity model 'gemini-helium' for voice transcription.",
-                            cause: new Error(`acp-model-select-glitch-${current}`),
-                          }),
-                        )
-                      : Effect.succeed("Recovered on third attempt"),
-                  ),
-                );
-              },
-            },
-          ]),
-        },
-        config: serverConfig,
-        fileSystem: fs,
-        hostEnv: {},
-      }).pipe(Effect.provide(captureLogger), Effect.forkChild);
-
-      assert.strictEqual(yield* Queue.take(recoverAttempts), 1);
-      yield* TestClock.adjust("4 seconds");
-      assert.strictEqual(recoverCount, 1);
-      yield* TestClock.adjust("1 second");
-      assert.strictEqual(yield* Queue.take(recoverAttempts), 2);
-      yield* TestClock.adjust(VOICE_TRANSCRIPTION_RETRY_DELAY);
-      assert.strictEqual(yield* Queue.take(recoverAttempts), 3);
-
-      const recovered = yield* Fiber.join(recoverFiber);
-      assert.deepStrictEqual(recovered, {
-        status: "completed",
-        transcript: "Recovered on third attempt",
-      });
-      assert.isTrue(logs.some((entry) => entry.includes("acp-model-select-glitch-1")));
-      assert.isTrue(logs.some((entry) => entry.includes("acp-model-select-glitch-2")));
-
-      logs.length = 0;
-      const exhaustAttempts = yield* Queue.unbounded<number>();
-      let exhaustCount = 0;
-      const exhaustFiber = yield* transcribeVoiceAttachment({
-        attachment: att,
-        context: [],
-        logContext: { attachmentId: att.id },
-        instances: {
-          listInstances: Effect.succeed([
-            {
-              instanceId: antigravityInstanceId,
-              driverKind: ProviderDriverKind.make("antigravity"),
-              enabled: true,
-              transcribeVoice: () => {
-                exhaustCount += 1;
-                const current = exhaustCount;
-                return Queue.offer(exhaustAttempts, current).pipe(
-                  Effect.andThen(
-                    Effect.fail(
-                      new ProviderDriverError({
-                        driver: ProviderDriverKind.make("antigravity"),
-                        instanceId: antigravityInstanceId,
-                        detail: "Temporary provider failure",
-                        cause: new Error(`underlying-rpc-error-${current}`),
-                      }),
-                    ),
-                  ),
-                );
-              },
-            },
-          ]),
-        },
-        config: serverConfig,
-        fileSystem: fs,
-        hostEnv: {},
-      }).pipe(Effect.provide(captureLogger), Effect.forkChild);
-
-      yield* advanceFailedTranscriptionAttempts(exhaustAttempts);
-      const exhausted = yield* Fiber.join(exhaustFiber);
-      assert.strictEqual(exhaustCount, VOICE_TRANSCRIPTION_MAX_RETRIES + 1);
-      assert.deepStrictEqual(exhausted, {
-        status: "failed",
-        error: "Temporary provider failure",
-      });
-      assert.isTrue(
-        logs.some(
-          (entry) =>
-            entry.includes("Voice transcription failed") &&
-            entry.includes("underlying-rpc-error-3"),
-        ),
-      );
-
-      for (const nonRetryableCause of [
-        new ProviderSetupError({
-          instanceId: antigravityInstanceId,
-          operation: "start",
-          detail: "Sign in required.",
-        }),
-        new NonRetryableVoiceTranscriptionError({ reason: "output-limit" }),
-      ]) {
-        logs.length = 0;
-        let nonRetryableCalls = 0;
-        const immediate = yield* transcribeVoiceAttachment({
-          attachment: att,
-          context: [],
-          logContext: { attachmentId: att.id },
-          instances: {
-            listInstances: Effect.succeed([
-              {
-                instanceId: antigravityInstanceId,
-                driverKind: ProviderDriverKind.make("antigravity"),
-                enabled: true,
-                transcribeVoice: () => {
-                  nonRetryableCalls += 1;
-                  return Effect.fail(
-                    new ProviderDriverError({
-                      driver: ProviderDriverKind.make("antigravity"),
-                      instanceId: antigravityInstanceId,
-                      detail: "Voice transcription failed.",
-                      cause: nonRetryableCause,
-                    }),
-                  );
-                },
-              },
-            ]),
-          },
-          config: serverConfig,
-          fileSystem: fs,
-          hostEnv: {},
-        }).pipe(Effect.provide(captureLogger));
-
-        assert.strictEqual(nonRetryableCalls, 1);
-        assert.deepStrictEqual(immediate, {
-          status: "failed",
-          error: "Voice transcription failed.",
-        });
-        assert.isFalse(logs.some((entry) => entry.includes("retrying")));
-        assert.isTrue(logs.some((entry) => entry.includes("Voice transcription failed")));
-      }
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

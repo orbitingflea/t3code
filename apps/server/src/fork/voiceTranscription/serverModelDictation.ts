@@ -21,8 +21,6 @@ import type * as SqlClient from "effect/sql/SqlClient";
 
 import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { cancelledBeforeStart } from "../../orchestration-v2/RestartBackgroundNote.ts";
-import type * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
-import type * as ServerSettings from "../../serverSettings.ts";
 import { applySpeechAliases } from "../../speech/customWords.ts";
 import { listTreeChatNodes } from "../treeChat/TreeChatStore.ts";
 import {
@@ -31,10 +29,7 @@ import {
   collectTreeVoiceContext,
   type VoiceTranscriptionContextTurn,
 } from "./voiceTranscriptionModel.ts";
-import {
-  transcribeVoiceAudioBytes,
-  type VoiceTranscriptionInstanceRegistry,
-} from "./voiceTranscriptionRunner.ts";
+import type { VoiceTranscriber } from "./voiceTranscriptionRunner.ts";
 
 export class ServerModelDictationInvalidAudioError extends Schema.TaggedError<ServerModelDictationInvalidAudioError>()(
   "ServerModelDictationInvalidAudioError",
@@ -87,14 +82,7 @@ export const transcribeServerModelDictation = Effect.fn("voiceTranscription.tran
     readonly payload: Uint8Array;
     readonly sql: SqlClient.SqlClient;
     readonly projections: DictationThreadRecordsReader;
-    readonly instances: VoiceTranscriptionInstanceRegistry;
-    readonly hostEnv: NodeJS.ProcessEnv;
-    readonly providerRegistry: Option.Option<
-      Pick<ProviderRegistry.ProviderRegistry["Service"], "getProviders">
-    >;
-    readonly serverSettings: Option.Option<
-      Pick<ServerSettings.ServerSettingsService["Service"], "getSettings">
-    >;
+    readonly transcriber: Pick<VoiceTranscriber, "transcribeAudio">;
   }): Effect.fn.Return<string, ServerModelDictationInvalidAudioError | ServerModelDictationError> {
     const decoded = decodePayload(input.payload);
     if (Option.isNone(decoded)) return yield* new ServerModelDictationInvalidAudioError({});
@@ -141,7 +129,7 @@ export const transcribeServerModelDictation = Effect.fn("voiceTranscription.tran
       }
     }
 
-    const outcome = yield* transcribeVoiceAudioBytes({
+    const outcome = yield* input.transcriber.transcribeAudio({
       audioBytes: preparedAudio.audioBytes,
       mimeType: preparedAudio.mimeType,
       prompt: buildVoiceTranscriptionPrompt(turns, {
@@ -156,11 +144,7 @@ export const transcribeServerModelDictation = Effect.fn("voiceTranscription.tran
         kind: "dictation",
         ...(context?.threadId !== undefined ? { threadId: context.threadId } : {}),
       },
-      instances: input.instances,
-      hostEnv: input.hostEnv,
       projectId,
-      providerRegistry: input.providerRegistry,
-      serverSettings: input.serverSettings,
     });
     if (outcome.status === "failed") {
       return yield* new ServerModelDictationError({ message: outcome.error });

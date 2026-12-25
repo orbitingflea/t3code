@@ -27,7 +27,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -46,9 +45,9 @@ import * as ThreadForkService from "../../orchestration-v2/ThreadForkService.ts"
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
-import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
+import { antigravityInstanceId, voiceProvidersLayer } from "../voiceTranscription/testFixture.ts";
 import * as ChatVoiceTranscriptionService from "../voiceTranscription/ChatVoiceTranscriptionService.ts";
 import {
   VOICE_TRANSCRIPTION_MAX_RETRIES,
@@ -57,7 +56,6 @@ import {
 import * as TreeChatService from "./TreeChatService.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
-const antigravityInstanceId = ProviderInstanceId.make("antigravity");
 const modelSelection = { instanceId, model: "gpt-5.1-codex" };
 const adapter = {
   instanceId,
@@ -78,31 +76,6 @@ function makeTreeVoice(id: string, fileName = "Voice.wav"): TreeChatVoiceAttachm
   };
 }
 
-function makeProviderInstanceRegistryLayer(
-  transcribeVoice: NonNullable<ProviderInstance["transcribeVoice"]>,
-) {
-  const antigravityInstance = {
-    instanceId: antigravityInstanceId,
-    driverKind: ProviderDriverKind.make("antigravity"),
-    enabled: true,
-    transcribeVoice,
-  } as ProviderInstance;
-  return Layer.effect(
-    ProviderInstanceRegistry.ProviderInstanceRegistry,
-    Effect.gen(function* () {
-      const changes = yield* PubSub.unbounded<void>();
-      return ProviderInstanceRegistry.ProviderInstanceRegistry.of({
-        getInstance: (id) =>
-          Effect.succeed(id === antigravityInstanceId ? antigravityInstance : undefined),
-        listInstances: Effect.succeed([antigravityInstance]),
-        listUnavailable: Effect.succeed([]),
-        streamChanges: Stream.fromPubSub(changes),
-        subscribeChanges: PubSub.subscribe(changes),
-      });
-    }),
-  );
-}
-
 function makeBaseLayer(
   name: string,
   baseDir: string,
@@ -120,7 +93,11 @@ function makeBaseLayer(
   const coreLayer = Layer.mergeAll(
     serverConfigLayer,
     DocumentText.layer,
-    ServerSettings.layerTest(),
+    ServerSettings.layerTest({
+      providerInstances: {
+        [antigravityInstanceId]: { driver: ProviderDriverKind.make("antigravity"), enabled: true },
+      },
+    }),
     McpProviderSessions.layer,
     CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase)),
     ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
@@ -154,7 +131,7 @@ function makeTestLayer(
 ) {
   return ChatVoiceTranscriptionService.layer.pipe(
     Layer.provideMerge(makeBaseLayer(name, baseDir, wrapThreadManagement)),
-    Layer.provide(makeProviderInstanceRegistryLayer(transcribeVoice)),
+    Layer.provide(voiceProvidersLayer([{ transcribeVoice }])),
   );
 }
 
@@ -493,9 +470,9 @@ it.effect(
             Effect.provide(
               ChatVoiceTranscriptionService.layer.pipe(
                 Layer.provide(
-                  makeProviderInstanceRegistryLayer(() =>
-                    Effect.succeed("Recovered after restart."),
-                  ),
+                  voiceProvidersLayer([
+                    { transcribeVoice: () => Effect.succeed("Recovered after restart.") },
+                  ]),
                 ),
               ),
             ),
