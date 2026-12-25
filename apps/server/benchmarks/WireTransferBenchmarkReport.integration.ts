@@ -164,7 +164,7 @@ const SCENARIO_CEILINGS: Readonly<
     "review-diff-preview": { totalWireBytes: 2_400, totalDecodedBytes: 66_500 },
     "projects-list-entries": { totalWireBytes: 650, totalDecodedBytes: 6_700 },
     "pr-diff-http": { totalWireBytes: 1_650, totalDecodedBytes: 27_000 },
-    "sse-event-stream": { totalWireBytes: 22_000, totalDecodedBytes: 20_000 },
+    "sse-event-stream": { totalWireBytes: 2_000, totalDecodedBytes: 20_000 },
     "telemetry-history-poll": { totalWireBytes: 2_950, totalDecodedBytes: 43_800 },
   },
   uncompressed: {
