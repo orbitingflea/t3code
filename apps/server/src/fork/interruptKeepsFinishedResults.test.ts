@@ -4,11 +4,13 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
+  EnvironmentId,
   EventId,
   MessageId,
   ProjectId,
   ProviderThreadId,
   ProviderTurnId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -39,6 +41,7 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ProviderTurnStartServiceTestkit from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { Provider, Story, Thread } from "../../testkit/story/Story.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
@@ -852,3 +855,57 @@ it.effect.each(["pending", "in-flight-fail", "in-flight-ok"] as const)(
       );
     }),
 );
+
+describe("interrupting a run whose queued wake mixes a transferred remote reply and another finished task", () => {
+  const story = Story.make({ name: "interrupt-mixed-cohort-delivery" });
+  const remoteChild = {
+    environmentId: EnvironmentId.make("box"),
+    threadId: Thread.ref("mixed-remote"),
+    label: "Box",
+  };
+
+  it.effect(
+    "narrows the queued wake to the non-transferred task and hands the shared reply to its sibling",
+    () => {
+      const parent = Thread.ref("mixed-parent");
+      const localChild = Thread.ref("mixed-local");
+      const answer = RunId.make("run:mixed-shared-answer");
+      return story(
+        Story.runningTurn(parent, "ask about docs"),
+        Story.when(Thread.delegate(parent, "docs", { remoteChild })),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(Thread.send(parent, "ask about tests and local work")),
+        Story.turnStarts(parent),
+        Story.when(Thread.delegate(parent, "tests", { remoteChild })),
+        Story.when(
+          Thread.delegate(parent, "local work", { as: localChild, completionWake: "always" }),
+        ),
+        Story.turnStarts(localChild),
+
+        // Both children finish while the second run is busy and declines steer, so both batch into
+        // one queued wake on the second run's cohort.
+        Story.when(Thread.completeRemoteDelegated(parent, 1, answer, "SHARED_DONE")),
+        Story.call(Provider.steerTurn, { threadId: parent, delegatedCompletion: true }),
+        Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+        Story.emit(Provider.assistantMessage(localChild, "LOCAL_DONE")),
+        Story.emit(Provider.turnCompleted(localChild)),
+        Story.when(Thread.completeRemoteDelegated(parent, 0, answer, "SHARED_DONE")),
+
+        // Interrupting the second run transfers the shared remote reply to the first run's task
+        // while keeping the local child's finished result in a narrowed queued wake.
+        Story.when(Thread.interrupt(parent, { holdQueue: false })),
+        Story.turnInterrupts(parent),
+        Story.turnStarts(parent, /^(?!.*SHARED_DONE)[\s\S]*LOCAL_DONE/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.turnStarts(parent, /^(?!.*LOCAL_DONE)[\s\S]*SHARED_DONE/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.projection(parent, ({ subagents }) => {
+          assert.deepEqual(
+            subagents.map((task) => task.completionDelivery?.state),
+            ["delivered", "disposed", "delivered"],
+          );
+        }),
+      );
+    },
+  );
+});

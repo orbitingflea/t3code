@@ -11094,7 +11094,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 )
               : Effect.void,
           ),
-          Effect.andThen(
+          Effect.tap(
             !fastCheckout && options?.fastCheckout === true
               ? dedupeWorktree.schedule(worktreePath)
               : Effect.void,
@@ -12335,11 +12335,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         Effect.ensuring(invalidateWorktreeCreationCaches(input.cwd, resolveCommonDir)),
       );
     }),
-<<<<<<< 9bd78de8f1b82f2c91fa5bfe9b279496e108ed66
     applyWorktreeCheckoutSettings: checkoutSites.apply,
-=======
-    prepareWorktreeCheckout: checkoutCache?.prepare ?? (() => Effect.succeed(Effect.succeed(null))),
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
+    prepareWorktreeCheckout: checkoutSites.prepare,
     updateWorktreeSubmodules,
     fetchRefIntoBranch: Effect.fnUntraced(function* (input) {
       return yield* withListRefsInvalidation(input.cwd, fetchRefIntoBranch(input));

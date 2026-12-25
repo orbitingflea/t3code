@@ -33,7 +33,11 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { AuthAccessWriteScope, type AuthEnvironmentScope } from "@t3tools/contracts/auth";
+import {
+  AuthAccessWriteScope,
+  AuthBrowserHostServeScope,
+  type AuthEnvironmentScope,
+} from "@t3tools/contracts/auth";
 import type { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
 import { matrixState, matrixStateLabel } from "@t3tools/client-runtime/environment-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -400,6 +404,9 @@ function StickyCell(props: { readonly header?: boolean; readonly children: React
 
 function ClientName({ row }: { readonly row: AccessClientRow }) {
   const Icon = row.kind === "link" ? LinkIcon : CLIENT_ICONS[row.deviceType];
+  const isBrowserExtension = row.places.some((place) =>
+    place.sessions.some((session) => session.scopes.includes(AuthBrowserHostServeScope)),
+  );
   return (
     <span className="flex min-w-0 items-center gap-2.5">
       {row.machine === null ? (
@@ -412,14 +419,21 @@ function ClientName({ row }: { readonly row: AccessClientRow }) {
         />
       )}
       <span className="min-w-0 flex-1">
-        <button
-          type="button"
-          aria-haspopup={row.kind === "request" ? undefined : "dialog"}
-          className="-mx-1 block max-w-full cursor-pointer truncate rounded-sm px-1 text-left text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-          dir={textDirection(row.name)}
-        >
-          {row.name}
-        </button>
+        <span className="flex min-w-0 items-center gap-1.5">
+          <button
+            type="button"
+            aria-haspopup={row.kind === "request" ? undefined : "dialog"}
+            className="-mx-1 block min-w-0 cursor-pointer truncate rounded-sm px-1 text-left text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            dir={textDirection(row.name)}
+          >
+            {row.name}
+          </button>
+          {isBrowserExtension ? (
+            <span className="text-3xs shrink-0 text-muted-foreground/80 rounded-md border border-border/50 bg-muted/50 px-1 py-0.5">
+              <T>Browser extension</T>
+            </span>
+          ) : null}
+        </span>
         {row.detail === undefined ? null : (
           <span
             className={

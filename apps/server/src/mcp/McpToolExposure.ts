@@ -19,18 +19,12 @@ const DIRECT_TOOLS: ReadonlySet<string> = new Set([
   ...TREE_CHAT_DIRECT_TOOLS,
 ]);
 
-<<<<<<< 9bd78de8f1b82f2c91fa5bfe9b279496e108ed66
-const PROXY_DIRECT_TOOLS: ReadonlySet<string> = new Set([
-  ...DIRECT_TOOLS,
-  TOOL_CALL,
-  ...BASH_PROXY_DIRECT_TOOLS,
-=======
 // Listed because output requests name it: an agent with its own `tool_search` only finds listed tools.
 const PROXY_DIRECT_TOOLS: ReadonlySet<string> = new Set([
   ...DIRECT_TOOLS,
   TOOL_CALL,
+  ...BASH_PROXY_DIRECT_TOOLS,
   "t3_submit_output",
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
 ]);
 
 const MAX_RESULTS = 10;

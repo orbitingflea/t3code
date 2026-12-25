@@ -1,12 +1,9 @@
-<<<<<<< 9bd78de8f1b82f2c91fa5bfe9b279496e108ed66
 import {
   AUTO_HIDE_COPY,
   PHONE_HIDE_COPY,
   SIDEBAR_HIDDEN_COPY,
 } from "@t3tools/client-runtime/fork/copy";
-=======
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
 import { ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { issueChoiceLabels } from "@t3tools/client-runtime/issue-presentation";

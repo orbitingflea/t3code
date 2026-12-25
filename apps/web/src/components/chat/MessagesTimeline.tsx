@@ -701,13 +701,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
             (entry.kind === "message" &&
               entry.message.role === "assistant" &&
               entry.message.id === citationRequest.citation.messageId) ||
-<<<<<<< 9bd78de8f1b82f2c91fa5bfe9b279496e108ed66
-            ((entry.kind === "sent-message" ||
-              entry.kind === "spoken-message" ||
-=======
             ((entry.kind === "html-render" ||
               entry.kind === "sent-message" ||
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
+              entry.kind === "spoken-message" ||
               entry.kind === "proposed-plan") &&
               entry.id === citationRequest.citation.messageId),
         )

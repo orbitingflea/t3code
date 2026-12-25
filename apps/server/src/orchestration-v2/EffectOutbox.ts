@@ -631,9 +631,6 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             ),
           ),
       ),
-<<<<<<< 9bd78de8f1b82f2c91fa5bfe9b279496e108ed66
-      listUnsettledSteers: Effect.fn("EffectOutbox.listUnsettledSteers")(
-=======
       hasPendingRestartContinuation: Effect.fn("EffectOutbox.hasPendingRestartContinuation")(
         (threadId) =>
           sql`
@@ -654,8 +651,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             ),
           ),
       ),
-      listUnsettledSteerEffectIds: Effect.fn("EffectOutbox.listUnsettledSteerEffectIds")(
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
+      listUnsettledSteers: Effect.fn("EffectOutbox.listUnsettledSteers")(
         (threadId, messageId) =>
           sql<{ readonly effectId: string; readonly messageId: MessageId }>`
             SELECT effect_id AS "effectId", json_extract(payload_json, '$.messageId') AS "messageId"

@@ -30,12 +30,8 @@ import {
   ProjectCreatePayload,
   ProjectUpdatePayload,
 } from "@t3tools/contracts/project";
-<<<<<<< 9bd78de8f1b82f2c91fa5bfe9b279496e108ed66
-import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
-=======
 import { RepositoryIdentity } from "@t3tools/contracts/environment";
-import { RuntimeMode, ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
+import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   SourceControlCloneRepositoryInput,
   SourceControlCloneRepositoryResult,

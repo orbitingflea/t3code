@@ -1,11 +1,6 @@
 import { CommandId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-<<<<<<< 9bd78de8f1b82f2c91fa5bfe9b279496e108ed66
 import { IDLE_COMPACTION_TEXT, type OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
-import { scheduledTaskThreadMode } from "@t3tools/contracts/scheduledTask";
-=======
-import { IDLE_COMPACTION_TEXT } from "@t3tools/contracts/orchestrationV2";
 import { type ScheduledTask, scheduledTaskThreadMode } from "@t3tools/contracts/scheduledTask";
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
 import {
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
@@ -48,14 +43,9 @@ function nextRunInThreadMs(task: ScheduledTask, threadId: ThreadId): number | nu
 
 /**
  * Sends `/compact` to an idle Claude thread shortly before its prompt cache expires, or right
-<<<<<<< 9bd78de8f1b82f2c91fa5bfe9b279496e108ed66
- * away when its scheduled task fires again after expiry (Codex's cache never expires). Timers
- * live in memory, so a restart skips compactions still waiting. With "Compact when idle" it also
- * compacts at the idle level, whichever is due first.
-=======
  * away after a scheduled run when no task continues it before expiry (Codex's cache never
- * expires). Timers live in memory, so a restart skips compactions still waiting.
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
+ * expires). Timers live in memory, so a restart skips compactions still waiting. With "Compact
+ * when idle" it also compacts at the idle level, whichever is due first.
  */
 export const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -165,16 +155,11 @@ export const make = Effect.gen(function* () {
         if (window?.runId !== run.id) return;
         // The next scheduled run would miss the cache, so compact while it is warm, unless
         // this run's own native background work is still running.
-<<<<<<< 9bd78de8f1b82f2c91fa5bfe9b279496e108ed66
-        const compactNow =
+        let compactNow =
           nextRunMs !== null &&
           policy.driver === "claudeAgent" &&
           nextRunMs > window.endMs &&
           !window.hasNativeBackgroundWork;
-        if (!compactNow && recordsPolicy === null) return;
-=======
-        let compactNow =
-          nextRunMs !== null && nextRunMs > window.endMs && !window.hasNativeBackgroundWork;
         if (compactNow) {
           // Another task may still reuse the warm cache.
           const { tasks } = yield* scheduledTasks.list();
@@ -183,8 +168,7 @@ export const make = Effect.gen(function* () {
             return taskRunMs === null || taskRunMs > window.endMs;
           });
         }
-        if (!compactNow && recordsMode !== "beforeCacheExpires") return;
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
+        if (!compactNow && recordsPolicy === null) return;
         if (!compactNow && nowMs < window.startMs) {
           yield* Effect.sleep(Duration.millis(window.startMs - nowMs));
           continue;
