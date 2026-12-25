@@ -7,7 +7,7 @@ import {
   DEFAULT_VOICE_TRANSCRIPTION_THOUGHT_LEVEL,
   isProviderDisabledForProject,
   isProviderEnabledForVoiceTranscription,
-  isSilentWavAudio,
+  isSilentVoiceSamples,
   isVoiceTranscriptionModelAvailable,
   NO_VOICE_DETECTED_TRANSCRIPT,
 } from "@t3tools/shared/fork/voiceTranscription";
@@ -25,6 +25,7 @@ import * as ServerConfig from "../../config.ts";
 import { isAntigravitySignInRequiredError } from "../../provider/antigravityAuthSupport.ts";
 import type * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import type * as ServerSettings from "../../serverSettings.ts";
+import { readPcm16Wav } from "../pcm16Wav.ts";
 import {
   buildVoiceTranscriptionPrompt,
   type VoiceTranscriptionContextTurn,
@@ -100,7 +101,8 @@ export const transcribeVoiceAudioBytes = Effect.fn("voiceTranscription.transcrib
       input.hostEnv.T3_VOICE_TRANSCRIPTION_THOUGHT_LEVEL?.trim() ||
       DEFAULT_VOICE_TRANSCRIPTION_THOUGHT_LEVEL;
 
-    if (isSilentWavAudio(input.audioBytes, input.mimeType)) {
+    const wav = readPcm16Wav(input.audioBytes);
+    if (wav.ok && isSilentVoiceSamples(wav)) {
       return { status: "completed" as const, transcript: NO_VOICE_DETECTED_TRANSCRIPT };
     }
 

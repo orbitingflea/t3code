@@ -284,13 +284,7 @@ function finalizeLogMelFeatures(state: LogMelState): Float32Array {
   return features;
 }
 
-export function computeWhisperLogMelFeatures(audio: Float32Array): Float32Array {
-  const state = prepareLogMelState(audio);
-  computeLogMelFrames(state, 0, SMART_TURN_NUM_FRAMES);
-  return finalizeLogMelFeatures(state);
-}
-
-export async function computeWhisperLogMelFeaturesAsync(
+export async function computeWhisperLogMelFeatures(
   audio: Float32Array,
   signal?: AbortSignal,
 ): Promise<Float32Array> {

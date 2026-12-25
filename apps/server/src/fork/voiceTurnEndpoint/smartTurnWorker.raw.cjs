@@ -37,12 +37,12 @@
       ]);
       const out = await session.run({ input_features: input });
       const tensor = out[outputName];
-      if (!tensor || tensor.type !== "float32" || tensor.data.length === 0) {
-        throw new Error(`missing float32 output ${outputName}`);
+      if (!tensor || tensor.type !== "float32" || tensor.data.length !== 1) {
+        throw new Error(`expected one float32 value in output ${outputName}`);
       }
-      const probability = Number(tensor.data[0]);
-      if (!Number.isFinite(probability)) {
-        throw new Error("smart turn model produced a non-finite probability");
+      const probability = tensor.data[0];
+      if (!(probability >= 0 && probability <= 1)) {
+        throw new Error("smart turn model output is not a probability");
       }
       parentPort.postMessage({ type: "prediction", id, probability });
     } catch (error) {

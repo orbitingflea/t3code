@@ -27,8 +27,8 @@ describe("whisperLogMel", () => {
     expect(truncated[truncated.length - 1]).toBeCloseTo(-0.3, 6);
   });
 
-  it("matches upstream Whisper log-mel features for deterministic audio and stays finite on silence", () => {
-    const silence = computeWhisperLogMelFeatures(new Float32Array(16_000));
+  it("matches upstream Whisper log-mel features for deterministic audio and stays finite on silence", async () => {
+    const silence = await computeWhisperLogMelFeatures(new Float32Array(16_000));
     expect(silence.length).toBe(SMART_TURN_NUM_MELS * SMART_TURN_NUM_FRAMES);
     expect(silence.every(Number.isFinite)).toBe(true);
 
@@ -37,7 +37,7 @@ describe("whisperLogMel", () => {
       const t = i / 16_000;
       tone[i] = 0.4 * Math.sin(2 * Math.PI * 440 * t) + 0.2 * Math.sin(2 * Math.PI * 1000 * t);
     }
-    const mel = computeWhisperLogMelFeatures(tone);
+    const mel = await computeWhisperLogMelFeatures(tone);
     expect(mel.length).toBe(SMART_TURN_NUM_MELS * SMART_TURN_NUM_FRAMES);
 
     const at = (m: number, frame: number) => mel[m * SMART_TURN_NUM_FRAMES + frame]!;

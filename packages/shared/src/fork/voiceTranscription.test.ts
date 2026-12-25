@@ -17,7 +17,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "../composerContextReferences.ts";
 
-import { encodeSpeechWav } from "../speech.ts";
 import { createLiveVoiceContextRecord } from "./liveVoicePrompt.ts";
 import {
   applyVoiceTranscriptOutcome,
@@ -30,7 +29,6 @@ import {
   filterVoiceTranscriptionProviders,
   isChatVoiceAttachment,
   isSilentVoiceSamples,
-  isSilentWavAudio,
   modelSupportsNativeAudioInput,
   renderVoiceMessageText,
   resolveServerModelDictationStatus,
@@ -592,7 +590,7 @@ describe("voiceTranscription shared helpers", () => {
     ).toMatchObject({ available: false, configuredModel: "gemini-carbon" });
   });
 
-  it("detects silent PCM samples and WAV payloads without rejecting audible or non-WAV audio", () => {
+  it("detects silent samples without rejecting audible ones", () => {
     expect(isSilentVoiceSamples(new Float32Array(160))).toBe(true);
     expect(isSilentVoiceSamples(new Float32Array([0, 0.0005, -0.0005]))).toBe(true);
     expect(isSilentVoiceSamples(new Float32Array([0, 0.01, 0]))).toBe(false);
@@ -600,12 +598,5 @@ describe("voiceTranscription shared helpers", () => {
     const audiblePcm16 = new Uint8Array(new Int16Array([0, 200, 0]).buffer);
     expect(isSilentVoiceSamples({ s16le: silentPcm16 })).toBe(true);
     expect(isSilentVoiceSamples({ s16le: audiblePcm16 })).toBe(false);
-
-    const silentWav = encodeSpeechWav(new Float32Array(160));
-    const audibleWav = encodeSpeechWav(new Float32Array([0, 0.1, -0.1]));
-    expect(isSilentWavAudio(silentWav, "audio/wav")).toBe(true);
-    expect(isSilentWavAudio(audibleWav, "audio/wav")).toBe(false);
-    expect(isSilentWavAudio(silentWav, "audio/mp4")).toBe(false);
-    expect(isSilentWavAudio(new Uint8Array([1, 2, 3, 4]), "audio/wav")).toBe(false);
   });
 });
