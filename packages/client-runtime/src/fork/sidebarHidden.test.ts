@@ -4,7 +4,15 @@ import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchem
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 
+import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
+import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "../state/environmentShells.ts";
+import { makeThreadTriageOutbox } from "../state/threadTriageOutbox.ts";
 import { partitionThreadList } from "../state/threadList.ts";
 import { previewThreads } from "../threadRowPreviewThreads.ts";
 import { showHidden, showUnhidden, stripHiddenTagFromOptimisticPin } from "./sidebarHidden.ts";
@@ -132,4 +140,56 @@ describe("client-runtime fork/sidebarHidden", () => {
     assert.deepEqual(partition.settledThreads, [hidden]);
     assert.deepEqual(partition.activeThreads, []);
   });
+});
+
+describe("Hide queued offline on a running thread", () => {
+  const environmentId = EnvironmentId.make("environment-1");
+  const running = makeShell({ status: "running", itemCount: 1 });
+  const worked = { ...running, status: "completed" as const, itemCount: 3 };
+  const shellOf = (
+    status: EnvironmentShellState["status"],
+    thread: OrchestrationV2ThreadShell,
+  ): EnvironmentShellState => ({
+    ...EMPTY_SHELL_STATE,
+    status,
+    snapshot: Option.some({
+      schemaVersion: 2,
+      snapshotSequence: 1,
+      projects: [],
+      threads: [thread],
+      archivedThreads: [],
+    }),
+  });
+
+  it.effect.each([
+    ["is sent after new work", worked, 1],
+    ["gives way to a later pin", { ...worked, pinnedAt: NOW }, 0],
+  ] as const)("%s", ([, onReconnect, expectedSends]) =>
+    Effect.gen(function* () {
+      const shell = yield* SubscriptionRef.make(shellOf("cached", running));
+      let sends = 0;
+      const outbox = yield* makeThreadTriageOutbox({
+        shells: { changes: () => SubscriptionRef.changes(shell) },
+        runInLane: (_thread, effect) => effect,
+        send: () => Effect.sync(() => void sends++),
+        readFamily: () => Effect.die("unused"),
+      });
+      yield* outbox.queueWhenOffline(
+        { environmentId, threadId: running.id },
+        { type: "hide" },
+        Effect.fail(new EnvironmentRpcUnavailableError({ environmentId, message: "offline" })),
+      );
+      yield* SubscriptionRef.set(shell, shellOf("live", onReconnect));
+      yield* outbox.queued(environmentId).pipe(
+        Stream.filter((entries) => entries.length === 0),
+        Stream.runHead,
+      );
+      assert.equal(sends, expectedSends);
+    }).pipe(
+      Effect.provideService(
+        SecureRandom.SecureRandom,
+        SecureRandom.make((size) => new Uint8Array(size)),
+      ),
+    ),
+  );
 });
