@@ -19,6 +19,16 @@ export const AUTO_WINDOW_COMPACTION_ID_PREFIX = "idle-compact-auto-window:";
 
 export type IdleCompactionLevel = OrchestrationV2IdleCompaction | "whileIdle" | "autoWindow";
 
+/** The level that only the message id carries. */
+export const forkIdleCompactionLevel = (
+  messageId: string,
+): "whileIdle" | "autoWindow" | undefined =>
+  messageId.startsWith(WHILE_IDLE_COMPACTION_ID_PREFIX)
+    ? "whileIdle"
+    : messageId.startsWith(AUTO_WINDOW_COMPACTION_ID_PREFIX)
+      ? "autoWindow"
+      : undefined;
+
 export const ANTIGRAVITY_AUTO_COMPACT_WINDOW_DEFAULT = 256_000;
 const ANTIGRAVITY_AUTO_COMPACT_WINDOW_PATTERN = /^(?:|0|[1-9]\d{5}|1000000)$/;
 

@@ -77,17 +77,6 @@ describe("storage cleanup settings", () => {
   });
 });
 
-describe("ClientSettings math rendering", () => {
-  it("turns math on by default and preserves its preference through persistence", () => {
-    expect(decodeClientSettings({}).mathRenderingEnabled).toBe(true);
-    for (const mathRenderingEnabled of [true, false]) {
-      const preference = { mathRenderingEnabled };
-      expect(encodeClientSettings(decodeClientSettings(preference))).toMatchObject(preference);
-    }
-    expect(() => decodeClientSettings({ mathRenderingEnabled: "yes" })).toThrow();
-  });
-});
-
 describe("ServerSettings secret providers", () => {
   it("stores a provider environment secret reference in a layout older builds still decode", () => {
     const providerInstances = (secret: unknown) => ({

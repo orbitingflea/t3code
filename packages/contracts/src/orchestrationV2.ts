@@ -52,11 +52,8 @@ import {
 import { AuthMcpClientAccess } from "./auth.ts";
 import { AssetImageDimensions } from "./assets.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
-import {
-  AUTO_WINDOW_COMPACTION_ID_PREFIX,
-  type IdleCompactionLevel,
-  WHILE_IDLE_COMPACTION_ID_PREFIX,
-} from "./fork/idleCompactionLevels.ts";
+import { OrchestrationV2AcpPromptDelivery } from "./fork/acpPromptDelivery.ts";
+import { forkIdleCompactionLevel, type IdleCompactionLevel } from "./fork/idleCompactionLevels.ts";
 import {
   ThreadVoiceTranscriptApplyCommand,
   ThreadVoiceTranscriptRetryCommand,
@@ -854,8 +851,8 @@ export function idleCompactionOf(
   message: CompactionMessageFields & { readonly id: string },
 ): IdleCompactionLevel | undefined {
   if (!isCompactionCommandMessage(message)) return undefined;
-  if (message.id.startsWith(WHILE_IDLE_COMPACTION_ID_PREFIX)) return "whileIdle";
-  if (message.id.startsWith(AUTO_WINDOW_COMPACTION_ID_PREFIX)) return "autoWindow";
+  const forkLevel = forkIdleCompactionLevel(message.id);
+  if (forkLevel !== undefined) return forkLevel;
   if (message.idleCompaction !== undefined) return message.idleCompaction;
   // Servers before `idleCompaction` marked their own as agent-created.
   return message.createdBy === "agent" && message.creationSource === "server"
@@ -1453,16 +1450,6 @@ export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(
   }),
 );
 export type OrchestrationV2PendingBackgroundTask = typeof OrchestrationV2PendingBackgroundTask.Type;
-
-export const OrchestrationV2AcpPromptDelivery = Schema.Struct({
-  historyEpoch: TrimmedNonEmptyString,
-  stepCursor: NonNegativeInt,
-  historyDigest: TrimmedNonEmptyString,
-  instructionsDigest: Schema.optional(TrimmedNonEmptyString),
-  runtimeInstructionsDigest: Schema.optional(TrimmedNonEmptyString),
-  appContext: Schema.optional(Schema.Record(Schema.String, Schema.String)),
-});
-export type OrchestrationV2AcpPromptDelivery = typeof OrchestrationV2AcpPromptDelivery.Type;
 
 export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
   cursorStoreCwd: Schema.optional(TrimmedNonEmptyString),

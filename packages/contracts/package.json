@@ -35,6 +35,7 @@
     "./environmentHttp": "./src/environmentHttp.ts",
     "./externalBrowser": "./src/externalBrowser.ts",
     "./filesystem": "./src/filesystem.ts",
+    "./fork/acpPromptDelivery": "./src/fork/acpPromptDelivery.ts",
     "./fork/anytaskDashboard": "./src/fork/anytaskDashboard.ts",
     "./fork/cloudSpeechSynthesis": "./src/fork/cloudSpeechSynthesis.ts",
     "./fork/compactIdleChoice": "./src/fork/compactIdleChoice.ts",

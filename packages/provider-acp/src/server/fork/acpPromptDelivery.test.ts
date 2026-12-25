@@ -5,8 +5,8 @@ import {
   ProviderTurnId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2AcpPromptDelivery } from "@t3tools/contracts/fork/acpPromptDelivery";
 import type {
-  OrchestrationV2AcpPromptDelivery,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderThreadNativeMetadata,
   OrchestrationV2ProviderTurn,

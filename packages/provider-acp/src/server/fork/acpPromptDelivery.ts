@@ -1,8 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- synchronous SHA-256 digests keep prompt delivery keys deterministic.
 import * as NodeCrypto from "node:crypto";
 
+import type { OrchestrationV2AcpPromptDelivery } from "@t3tools/contracts/fork/acpPromptDelivery";
 import type {
-  OrchestrationV2AcpPromptDelivery,
   OrchestrationV2GoalCommand,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderThreadNativeMetadata,
