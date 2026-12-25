@@ -1,7 +1,8 @@
+import { resolveComposerVoiceMode } from "@t3tools/client-runtime/fork/composer-voice-mode";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveComposerVoiceMode, resolveLiveVoiceDisabledReason } from "./composerVoiceMode";
+import { resolveLiveVoiceDisabledReason } from "./composerVoiceMode";
 
 describe("resolveComposerVoiceMode", () => {
   it("keeps the preferred mode when all modes are available and idle", () => {

@@ -8,8 +8,10 @@ import {
   createLiveVoiceContextRecord,
   LIVE_VOICE_FINALIZE_ONLY_TEXT,
 } from "@t3tools/shared/fork/liveVoicePrompt";
+import { msg } from "gt-i18n";
 
 import type { PreparedConnection } from "../connection/index.ts";
+import { translatableError } from "../errors/translatable.ts";
 import type { RunEnvironmentSpeech } from "../readAloud.ts";
 import type { LiveVoiceSessionDeps } from "./liveVoiceSession.ts";
 import {
@@ -26,7 +28,7 @@ export function createLiveVoiceEnvironmentDeps(options: {
   const vadModels = new Map<EnvironmentId, Uint8Array>();
   const connected = (environmentId: EnvironmentId) => {
     const prepared = options.connection(environmentId);
-    if (!prepared) throw new Error("Environment connection is not ready.");
+    if (!prepared) throw translatableError(msg("The environment is not connected."));
     return prepared;
   };
   return {

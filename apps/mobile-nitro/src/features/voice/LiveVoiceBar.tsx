@@ -1,0 +1,118 @@
+import { matchesLiveVoiceTarget } from "@t3tools/client-runtime/fork/live-voice-session";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { msg } from "gt-i18n";
+import { Text, View } from "nitro-ui-renderer";
+
+import { useMessages } from "../../i18n/messages.ts";
+import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
+import { Icon } from "../../ui/Icon.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
+import { useTheme } from "../../ui/theme.ts";
+import { liveVoiceSession, useLiveVoiceSession } from "./liveVoiceSession.ts";
+import { liveVoiceStatusLabel } from "./liveVoiceStatus.ts";
+
+const ACTION = 44;
+const ICON = 16;
+
+function BarAction(props: {
+  readonly icon: string;
+  readonly title: string;
+  readonly onPress: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      onPress={props.onPress}
+      accessibilityTitle={props.title}
+      layout={{ width: ACTION, height: ACTION, justifyContent: "center", alignItems: "center" }}
+    >
+      <Icon name={props.icon} size={ICON} color={theme.foreground} />
+    </Pressable>
+  );
+}
+
+/** The live voice conversation running in this thread: what it is doing, mute and hang up. */
+export function LiveVoiceBar(props: { readonly threadRef: ScopedThreadRef }) {
+  const theme = useTheme();
+  const m = useMessages();
+  const snapshot = useLiveVoiceSession();
+  const { phase, assistantPlayback } = snapshot;
+  if (
+    phase === "idle" ||
+    !matchesLiveVoiceTarget(
+      snapshot.target,
+      props.threadRef.environmentId,
+      props.threadRef.threadId,
+    )
+  ) {
+    return null;
+  }
+  const failed = phase === "error";
+  const hasError = failed || snapshot.error !== null;
+  const muted = phase === "muted";
+  const busy =
+    phase === "preparing" ||
+    phase === "checking_pause" ||
+    phase === "sending" ||
+    assistantPlayback === "synthesizing";
+  return (
+    <View layout={{ flexDirection: "row", alignItems: "center", paddingLeft: 16, paddingRight: 4 }}>
+      <View layout={{ width: ICON, height: ICON, marginRight: 8 }}>
+        {hasError ? (
+          <Icon name="exclamationmark.circle" size={ICON} color={theme.danger} />
+        ) : busy ? (
+          <ActivityIndicator layout={{ width: ICON, height: ICON }} />
+        ) : (
+          <Icon
+            name={snapshot.mode === "spoken" ? "phone" : "waveform"}
+            size={ICON}
+            color={muted ? theme.tertiary : theme.foreground}
+          />
+        )}
+      </View>
+      <Text
+        fontSize={14}
+        color={hasError ? theme.danger : theme.foreground}
+        numberOfLines={hasError ? 3 : 1}
+        layout={{ flex: 1 }}
+      >
+        {liveVoiceStatusLabel(snapshot, m)}
+      </Text>
+      {hasError ? (
+        <BarAction
+          icon="xmark"
+          title={m(msg("Dismiss message"))}
+          onPress={liveVoiceSession.dismissError}
+        />
+      ) : null}
+      {assistantPlayback === "idle" ? null : (
+        <BarAction
+          icon="stop.fill"
+          title={m(msg("Stop speaking"))}
+          onPress={liveVoiceSession.stopReply}
+        />
+      )}
+      {failed || phase === "preparing" ? null : (
+        <BarAction
+          icon={muted ? "mic.slash" : "mic"}
+          title={
+            muted
+              ? m(msg({ context: "microphone" })`Unmute`)
+              : m(msg({ context: "microphone" })`Mute`)
+          }
+          onPress={liveVoiceSession.toggleMute}
+        />
+      )}
+      {failed ? null : (
+        <Pressable
+          onPress={liveVoiceSession.hangUp}
+          layout={{ height: ACTION, justifyContent: "center", paddingLeft: 12, paddingRight: 12 }}
+        >
+          <Text fontSize={15} fontWeight="medium" color={theme.danger}>
+            {m(msg("Hang up"))}
+          </Text>
+        </Pressable>
+      )}
+    </View>
+  );
+}

@@ -659,14 +659,19 @@ async function saveWavRecording(buffer: ArrayBuffer, limit: number): Promise<Dra
     });
   }
   const wav = encodeSpeechWav({ s16le: pcm });
-  const name = `recording-${Date.now()}.wav`;
   if (wav.byteLength > limit) {
     throw new VoiceTranscriptionError({
       code: "transcription-failed",
       message: fileAttachmentTooLargeMessage(mNow(msg("Audio")), limit, mNow),
     });
   }
+  return saveRecording(wav);
+}
+
+/** Writes an encoded WAV into the app's cache as an attachment no draft holds yet. */
+export async function saveRecording(wav: Uint8Array<ArrayBuffer>): Promise<DraftAttachment> {
   const id = randomUUID();
+  const name = `recording-${Date.now()}.wav`;
   const path = `composer-attachments/${id}-${name}`;
   await t3Platform().writeCacheFileBytes(path, wav.buffer);
   return {
@@ -680,6 +685,20 @@ async function saveWavRecording(buffer: ArrayBuffer, limit: number): Promise<Dra
     height: 0,
     thumbnailPath: "",
   };
+}
+
+export async function addRecordingToDraft(
+  key: string,
+  environmentId: EnvironmentId,
+  wav: Uint8Array<ArrayBuffer>,
+): Promise<void> {
+  const recording = await saveRecording(wav);
+  const existing = readDraftAttachments(key);
+  if (existing.length >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+    discardAttachmentFiles([recording]);
+    throw new Error(mNow(ATTACHMENT_LIMIT_MESSAGE));
+  }
+  setDraft(key, environmentId, [...existing, recording]);
 }
 
 /** apps/mobile's onNativePasteImages: pasted or dropped images join the draft, fitted like picks. */

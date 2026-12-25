@@ -124,7 +124,7 @@ export function pendingCloudVoiceChoice(
 }
 
 const makeVoiceConnections = (
-  capability: "voiceTranscription" | "cloudVoiceTranscription" | "serverModelVoiceTranscription",
+  capability?: "voiceTranscription" | "cloudVoiceTranscription" | "serverModelVoiceTranscription",
 ) =>
   Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): PreparedConnection | null => {
@@ -132,7 +132,8 @@ const makeVoiceConnections = (
       const sessionState = get(environmentSession.sessionStateAtom(environmentId));
       if (
         presentation?.connection.phase !== "connected" ||
-        presentation.serverConfig?.environment.capabilities[capability] !== true ||
+        (capability !== undefined &&
+          presentation.serverConfig?.environment.capabilities[capability] !== true) ||
         !sessionHasScope(sessionState, AuthOrchestrationOperateScope) ||
         (capability === "serverModelVoiceTranscription" &&
           !sessionHasScope(sessionState, AuthOrchestrationReadScope))
@@ -140,7 +141,7 @@ const makeVoiceConnections = (
         return null;
       }
       return Option.getOrNull(get(environmentSession.preparedConnectionValueAtom(environmentId)));
-    }).pipe(Atom.withLabel(`nitro:${capability}-connection:${environmentId}`)),
+    }).pipe(Atom.withLabel(`nitro:${capability ?? "liveVoice"}-connection:${environmentId}`)),
   );
 
 /** The environment's prepared connection while it can run local speech models for this session. */
@@ -151,6 +152,12 @@ export const cloudVoiceConnectionAtom = makeVoiceConnections("cloudVoiceTranscri
 
 /** The environment's prepared connection while it can run server-model dictation. */
 export const serverModelVoiceConnectionAtom = makeVoiceConnections("serverModelVoiceTranscription");
+
+/** The environment's prepared connection while it can hold a live voice conversation. */
+export const liveVoiceConnectionAtom = makeVoiceConnections();
+
+export const readLiveVoiceConnection = (environmentId: EnvironmentId) =>
+  appAtomRegistry.get(liveVoiceConnectionAtom(environmentId));
 
 function refreshOnActive(refresh: () => void) {
   return onAppStateChange((state) => {

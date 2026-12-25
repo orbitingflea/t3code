@@ -99,7 +99,8 @@ import {
   microphoneEntryKey,
   rememberMicrophones,
 } from "../voice/microphonePriority.ts";
-import { deviceMicrophoneOrder, useLocalSpeechAvailable } from "../voice/voiceSession.ts";
+import { deviceMicrophoneOrder } from "../voice/microphone.ts";
+import { useLocalSpeechAvailable } from "../voice/voiceSession.ts";
 import {
   ActionRow,
   ChoiceRow,

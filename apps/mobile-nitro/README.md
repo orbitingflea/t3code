@@ -29,6 +29,10 @@ Native modules in `Modules/`:
   `apps/mobile`: an `AVAudioRecorder` (16 kHz mono AAC) and Apple's on-device `SpeechTranscriber`
   (iOS 26+), copied from `apps/mobile/modules/t3-voice-transcription`. There is no server
   transcription fallback yet, and pool simulators cannot record (the host has no microphone).
+  Live voice and voice calls run client-runtime's `LiveVoiceSessionController` over three more
+  objects: `T3LiveAudio` (echo-cancelled microphone frames, and on Android the foreground service
+  that keeps a call alive with the screen off), `T3SpeechDetector` (Silero VAD) and
+  `T3SpeechPlayer` (spoken replies).
 - `T3Clerk`: clerk-ios 1.8.1, the version `@clerk/expo-native-components` pins, with its native
   `AuthView`.
 - `T3UIKit`: keyboard avoidance, sheets and scroll edge effects, none of which alpha.17 exposes.
