@@ -1,9 +1,13 @@
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+
+import { LaunchHookSessionContext } from "./launchHook/launchHook.ts";
 
 /**
  * Codex writes `tokens` only for ChatGPT logins and omits the key for API-key,
@@ -39,7 +43,7 @@ const openAiUserId = (idToken: string) => {
 };
 
 // A Team shares `account_id`; the id_token's user id tells its seats apart.
-export const readCodexAccount = Effect.fn("CodexAdapter.readAccount")(function* (
+const readCodexAccount = Effect.fn("CodexAdapter.readAccount")(function* (
   fileSystem: FileSystem.FileSystem,
   authPath: string,
 ) {
@@ -53,5 +57,28 @@ export const readCodexAccount = Effect.fn("CodexAdapter.readAccount")(function* 
       Option.getOrElse(() => ""),
     );
     return `${tokens.account_id}\n${userId}`;
+  });
+});
+
+/** Read the account before spawn: a switch during startup costs one extra restart, never a missed one. */
+export const makeCodexAccountWatch = Effect.fnUntraced(function* (
+  fileSystem: FileSystem.FileSystem,
+) {
+  const path = yield* Path.Path;
+  const homeDirectory = yield* HostProcess.HomeDirectory;
+  return Effect.fnUntraced(function* (
+    settings: { readonly homePath: string },
+    environment: NodeJS.ProcessEnv,
+  ) {
+    if ((yield* LaunchHookSessionContext) !== undefined) return Effect.succeed(false);
+    const read = readCodexAccount(
+      fileSystem,
+      path.join(
+        settings.homePath || environment.CODEX_HOME || path.join(homeDirectory, ".codex"),
+        "auth.json",
+      ),
+    );
+    const spawned = Option.getOrUndefined(yield* read);
+    return Effect.map(read, (current) => Option.isSome(current) && current.value !== spawned);
   });
 });

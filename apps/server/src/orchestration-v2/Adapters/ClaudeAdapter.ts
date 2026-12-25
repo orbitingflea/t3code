@@ -1200,7 +1200,8 @@ const registerClaudeMcpServers = Effect.fnUntraced(function* (
     try: () => query.mcpServerStatus(),
     catch: unavailable,
   });
-  if (findClaudeMcpTool(statuses, CLAUDE_T3_BASH_TOOL)?.server !== CLAUDE_T3_MCP_SERVER) {
+  const t3 = statuses.find((status) => status.name === CLAUDE_T3_MCP_SERVER);
+  if (t3?.status !== "connected" || !t3.tools?.some((tool) => tool.name === "bash")) {
     return yield* unavailable();
   }
 });

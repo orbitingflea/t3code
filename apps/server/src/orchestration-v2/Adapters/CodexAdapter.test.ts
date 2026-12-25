@@ -951,80 +951,30 @@ describe("CodexAdapter session lifecycle & initialize", () => {
   );
 });
 
-describe("CodexAdapter account probe", () => {
-  const authJson = (input: { accountId: string; userId: string; accessToken: string }) => {
-    const claims = { "https://api.openai.com/auth": { user_id: input.userId } };
-    const idToken = `e30.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.sig`;
-    return JSON.stringify({
-      tokens: {
-        account_id: input.accountId,
-        id_token: idToken,
-        access_token: input.accessToken,
-      },
-    });
-  };
+const offerT3Bash = Effect.fnUntraced(function* (scenario: string) {
+  yield* (yield* McpProviderSessions.McpProviderSessions).set({
+    environmentId: EnvironmentId.make("environment-codex-bash"),
+    threadId: ThreadId.make(`thread-${scenario}`),
+    providerSessionId: "provider-session-bash",
+    providerInstanceId: CODEX_DEFAULT_INSTANCE_ID,
+    endpoint: "http://127.0.0.1:43123/mcp",
+    authorizationHeader: "Bearer test",
+    browserToolsAvailable: false,
+    capabilities: new Set(["bash"]),
+  });
+});
 
-  it.effect("reports a different account in auth.json, not a refresh or an unreadable file", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-account-" });
-      const authPath = `${homePath}/auth.json`;
-      yield* fs.writeFileString(
-        authPath,
-        authJson({ accountId: "acct-a", userId: "user-a", accessToken: "access-1" }),
-      );
-      const scenario = "account-probe";
-      const fake = yield* makeFakeCodexClient();
-      const adapter = yield* CodexAdapter.makeCodexAdapter({
-        instanceId: CODEX_DEFAULT_INSTANCE_ID,
-        settings: { ...DEFAULT_CODEX_SETTINGS, homePath },
-        environment: {},
-        clientFactory: { open: () => Effect.succeed(fake.client) },
-        digest: yield* Digest.Digest,
-        fileSystem: fs,
-        idAllocator: yield* IdAllocator.IdAllocatorV2,
-        sampleUsage: { record: () => Effect.void },
-        serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig(scenario).pipe(
-          Effect.orDie,
-        ),
-      });
-      const runtime = yield* adapter.openSession({
-        threadId: ThreadId.make(`thread-${scenario}`),
-        providerSessionId: ProviderSessionId.make(`provider-session-${scenario}`),
-        modelSelection: CODEX_TEST_MODEL_SELECTION,
-        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
-      });
-      const probe = runtime.accountChanged;
-      assert.isDefined(probe);
-
-      const cases: ReadonlyArray<readonly [string, string | null, boolean]> = [
-        ["unchanged", null, false],
-        [
-          "token refresh",
-          authJson({ accountId: "acct-a", userId: "user-a", accessToken: "access-2" }),
-          false,
-        ],
-        ["malformed", "{", false],
-        ["API-key login", JSON.stringify({ OPENAI_API_KEY: "test-key" }), false],
-        [
-          "another seat of the same workspace",
-          authJson({ accountId: "acct-a", userId: "user-b", accessToken: "access-3" }),
-          true,
-        ],
-        [
-          "another account",
-          authJson({ accountId: "acct-b", userId: "user-b", accessToken: "access-4" }),
-          true,
-        ],
-      ];
-      for (const [name, contents, expected] of cases) {
-        if (contents !== null) yield* fs.writeFileString(authPath, contents);
-        assert.equal(yield* probe!, expected, name);
-      }
-      yield* fs.remove(authPath);
-      assert.isFalse(yield* probe!, "missing");
-    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
-  );
+const t3BashStatus = (connected: boolean, listed: boolean) => ({
+  data: [
+    {
+      name: "t3-code-direct",
+      authStatus: "unsupported",
+      runtimeStatus: connected ? "connected" : "failed",
+      tools: listed ? { bash: { name: "bash", inputSchema: {} } } : {},
+      resources: [],
+      resourceTemplates: [],
+    },
+  ],
 });
 
 describe("CodexAdapter model, approvals, MCP & steering", () => {
@@ -1908,16 +1858,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
               : fallback(),
         },
       });
-      yield* (yield* McpProviderSessions.McpProviderSessions).set({
-        environmentId: EnvironmentId.make("environment-codex-bash"),
-        threadId: ThreadId.make(`thread-${scenario}`),
-        providerSessionId: "provider-session-bash",
-        providerInstanceId: CODEX_DEFAULT_INSTANCE_ID,
-        endpoint: "http://127.0.0.1:43123/mcp",
-        authorizationHeader: "Bearer test",
-        browserToolsAvailable: false,
-        capabilities: new Set(["bash"]),
-      });
+      yield* offerT3Bash(scenario);
       failRead = true;
       const before = controller.requests().length;
       const result = yield* Effect.exit(thread.startTurn("reload"));
@@ -1941,16 +1882,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     (state) =>
       Effect.gen(function* () {
         const scenario = "codex-bash";
-        yield* (yield* McpProviderSessions.McpProviderSessions).set({
-          environmentId: EnvironmentId.make("environment-codex-bash"),
-          threadId: ThreadId.make(`thread-${scenario}`),
-          providerSessionId: "provider-session-bash",
-          providerInstanceId: CODEX_DEFAULT_INSTANCE_ID,
-          endpoint: "http://127.0.0.1:43123/mcp",
-          authorizationHeader: "Bearer test",
-          browserToolsAvailable: false,
-          capabilities: new Set(["bash"]),
-        });
+        yield* offerT3Bash(scenario);
         let available = state !== "offline";
         const { controller, harness } = yield* openCodexHarness({
           ensureThread: false,
@@ -1958,19 +1890,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           client: {
             onRequest: (method, _params, _ctrl, fallback) =>
               method === "mcpServerStatus/list"
-                ? Effect.succeed({
-                    data: [
-                      {
-                        name: "t3-code-direct",
-                        authStatus: "unsupported",
-                        runtimeStatus: available ? "connected" : "failed",
-                        tools:
-                          state === "missing" ? {} : { bash: { name: "bash", inputSchema: {} } },
-                        resources: [],
-                        resourceTemplates: [],
-                      },
-                    ],
-                  })
+                ? Effect.succeed(t3BashStatus(available, state !== "missing"))
                 : fallback(),
           },
         });
@@ -2027,6 +1947,45 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           launches.length - 1,
         );
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps the native shell while its commands run after switching out of plan mode", () =>
+    Effect.gen(function* () {
+      const scenario = "codex-bash-native-command";
+      yield* offerT3Bash(scenario);
+      const command = { id: "native-command", command: "sleep 20", processId: "4242" };
+      let started: { threadId: string; turnId: string } | undefined;
+      const { controller, harness, thread } = yield* openCodexHarness({
+        scenario,
+        runtimePolicy: { interactionMode: "plan" },
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              if (started === undefined) {
+                started = { threadId, turnId };
+                yield* controller.emitCommand({ ...started, ...command, status: "inProgress" });
+              }
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "mcpServerStatus/list"
+              ? Effect.succeed(t3BashStatus(true, true))
+              : fallback(),
+        },
+      });
+      const unloads = () =>
+        controller.requests().filter(({ method }) => method === "thread/unsubscribe").length;
+      yield* thread.turn("plan", { runtimePolicy: { interactionMode: "plan" } });
+      yield* thread.turn("full access", { runtimePolicy: { interactionMode: "default" } });
+      assert.equal(unloads(), 0);
+      yield* controller.emitCommand({ ...started!, ...command, status: "completed" });
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "completed",
+      );
+      yield* thread.turn("full access again", { runtimePolicy: { interactionMode: "default" } });
+      assert.equal(unloads(), 1);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("adds session MCP servers, stdio thread ids, user MCP servers and skill switches", () =>

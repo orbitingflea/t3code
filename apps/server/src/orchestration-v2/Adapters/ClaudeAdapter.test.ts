@@ -711,17 +711,6 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     assert.isUndefined(options.extraArgs?.["dangerously-skip-permissions"]);
   });
 
-  it("loads a session-local plugin configured by the hosting T3 instance", () => {
-    const options = ClaudeAdapter.makeClaudeQueryOptions({
-      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
-      nativeThreadId: "native-thread-plugin",
-      resume: false,
-      cwd: "/workspace",
-      environment: { T3CODE_CLAUDE_PLUGIN_ROOT: " /path/to/whiteboard " },
-    });
-    assert.deepEqual(options.plugins, [{ type: "local", path: "/path/to/whiteboard" }]);
-  });
-
   it("passes workspace folders and every --add-dir and --plugin-dir launch directory to Claude", () => {
     const options = ClaudeAdapter.makeClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,

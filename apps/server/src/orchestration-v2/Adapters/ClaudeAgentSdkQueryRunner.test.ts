@@ -224,6 +224,7 @@ it.effect("resumes a session whose history exceeds the status-probe output limit
 );
 
 const connectedT3Bash = async () => [
+  { name: "t3-code__extra", status: "failed" },
   { name: "t3-code", status: "connected", tools: [{ name: "bash" }] },
 ];
 

@@ -11,11 +11,8 @@ import {
   revertCodexThreadAfterTurn,
   revertCodexThreadFromKnownTurns,
 } from "../../provider/CodexThreadRevert.ts";
-import {
-  BASH_PROVIDERS,
-  T3BashUnavailableError,
-  usesBash,
-} from "../../fork/backgroundJobs/BashAccess.ts";
+import { BASH_PROVIDERS, usesBash } from "../../fork/backgroundJobs/BashAccess.ts";
+import { requireCodexBash } from "../../fork/backgroundJobs/CodexBash.ts";
 import { DELEGATE_ONLY_PROVIDERS } from "@t3tools/provider-core/server/fork/nativeSubagents";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
@@ -153,7 +150,6 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
 import * as Ref from "effect/Ref";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -171,7 +167,8 @@ import {
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as WindowsProcessEnvironment from "../../process/windowsProcessEnvironment.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
-import { readCodexAccount } from "../../fork/codexAccount.ts";
+import { makeCodexAccountWatch } from "../../fork/codexAccount.ts";
+import { resolveCodexSkillRoot } from "../../fork/codexSkillRoot.ts";
 import { resolveCodexTurnServiceTier } from "../../fork/codexServiceTier.ts";
 import { ServerConfig } from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
@@ -207,7 +204,7 @@ import {
   shouldPersistProviderEvent,
 } from "../../provider/EventNdjsonLogger.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import { resolveCodexLaunchArgs, resolveCodexSkillRoot } from "../../provider/codexLaunchArgs.ts";
+import { resolveCodexLaunchArgs } from "../../provider/codexLaunchArgs.ts";
 import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
@@ -2660,13 +2657,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
       );
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
   const continuationRequests = adapterOptions.continuationRequests;
-  const pathService = yield* Path.Path;
-  const homeDirectory = yield* HostProcess.HomeDirectory;
-  const hostEnvironment = yield* HostProcess.Environment;
   const effectiveCapabilities = codexCapabilitiesWithLaunchHook(
     CodexProviderCapabilities,
-    hostEnvironment,
+    yield* HostProcess.Environment,
   );
+  const watchAccount = yield* makeCodexAccountWatch(fileSystem);
   const skillNamesByCwd = adapterOptions.skillNamesByCwd ?? new Map<string, ReadonlySet<string>>();
   // Lets promotion find a loaded thread's skills without I/O.
   const threadCwds = new Map<ProviderThreadId, string>();
@@ -2723,28 +2718,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           [AGENT_BASE_DIR_ENV]: serverConfig.baseDir,
         };
         const clientSettings = resolvedRuntime?.config ?? adapterOptions.settings;
-        const launchHookSession = yield* LaunchHookSessionContext;
-        const authPath = pathService.join(
-          clientSettings.homePath ||
-            clientEnvironment.CODEX_HOME ||
-            pathService.join(homeDirectory, ".codex"),
-          "auth.json",
-        );
-        // Read before spawn: a switch during startup costs one extra restart, never a missed one.
-        const spawnedAccount =
-          launchHookSession !== undefined
-            ? Option.none<string>()
-            : yield* readCodexAccount(fileSystem, authPath);
-        const client = yield* clientFactory
-          .open({
-            instanceId: adapterOptions.instanceId,
-            threadId: input.threadId,
-            providerSessionId: input.providerSessionId,
-            runtimePolicy: input.runtimePolicy,
-            settings: clientSettings,
-            environment: clientEnvironment,
-          })
-          .pipe(Effect.provideService(LaunchHookSessionContext, launchHookSession));
+        const accountChanged = yield* watchAccount(clientSettings, clientEnvironment);
+        const client = yield* clientFactory.open({
+          instanceId: adapterOptions.instanceId,
+          threadId: input.threadId,
+          providerSessionId: input.providerSessionId,
+          runtimePolicy: input.runtimePolicy,
+          settings: clientSettings,
+          environment: clientEnvironment,
+        });
         const pluginSkillsReady = yield* makeCodexPluginSkillsReady(client);
         const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
         const codexZone = codexTimeZone(resolvedRuntime?.environment ?? adapterOptions.environment);
@@ -9613,29 +9595,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           ).pipe(Effect.raceFirst(Deferred.await(continuation.stop)));
         };
 
-        const bashRegistered = (threadId: string) =>
-          client
-            .request("mcpServerStatus/list", {
-              threadId,
-              serverName: CODEX_T3_DIRECT_MCP_SERVER,
-              detail: "toolsAndAuthOnly",
-            })
-            .pipe(
-              Effect.map(({ data }) =>
-                data.find((server) => server.name === CODEX_T3_DIRECT_MCP_SERVER),
-              ),
-              Effect.repeat({
-                while: (server) => server?.runtimeStatus === "starting",
-                schedule: Schedule.spaced("100 millis"),
-              }),
-              Effect.map(
-                (server) =>
-                  server?.runtimeStatus === "connected" &&
-                  Object.values(server.tools).some((tool) => tool.name === "bash"),
-              ),
-              Effect.timeout(CODEX_THREAD_CONFIG.mcp_optional_startup_grace_ms),
-              Effect.orElseSucceed(() => false),
-            );
+        const requireBash = (threadId: string) =>
+          requireCodexBash(
+            client,
+            threadId,
+            CODEX_T3_DIRECT_MCP_SERVER,
+            CODEX_THREAD_CONFIG.mcp_optional_startup_grace_ms,
+          );
 
         const prepareNativeTurn = Effect.fn("CodexAdapter.prepareNativeTurn")(
           function* (
@@ -9666,17 +9632,31 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const pinned = loadedConfig.get(threadId);
             const asyncCompaction = yield* backgroundCompactionEnabled;
             const wantsBash = usesBash(mcpSession, turnInput.runtimePolicy);
+            // Unloading kills running native commands, so a move to T3 Bash waits until they end.
+            const switchesShell =
+              pinned !== undefined &&
+              (pinned.shell !== "native") !== wantsBash &&
+              !(
+                wantsBash &&
+                (yield* (
+                  runtime.hasPendingBackgroundWorkForThread?.(turnInput.providerThread) ??
+                  Effect.succeed(false)
+                ))
+              );
+            if (switchesShell && mcpServerNames === undefined)
+              return yield* toProtocolError(
+                "Cannot switch shells without the Codex MCP configuration. Retry the turn.",
+              );
+            // Reloading without the server list would lose the user's disabled MCP overrides.
             if (
               pinned !== undefined &&
-              ((pinned.shell !== "native") !== wantsBash ||
-                (mcpServerNames !== undefined &&
-                  (pinned.backgroundCompaction !== asyncCompaction ||
-                    [...pinned.servers].some((name) => !mcpServerNames.all.includes(name)))))
+              mcpServerNames !== undefined &&
+              (switchesShell ||
+                pinned.backgroundCompaction !== asyncCompaction ||
+                [...pinned.servers].some((name) => !mcpServerNames.all.includes(name)))
             ) {
-              if (mcpServerNames === undefined)
-                return yield* toProtocolError(
-                  "Cannot switch shells without the Codex MCP configuration. Retry the turn.",
-                );
+              // Only a fresh load drops the removed server's override or changes async compaction.
+              // Like withLoadedThread, resume with the thread's saved model and cwd.
               yield* unsubscribeNativeThread(threadId);
               loadedConfig.delete(threadId);
               yield* resumeNativeThread(threadId, mcpServerNames, {
@@ -9699,7 +9679,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }
             const current = loadedConfig.get(threadId);
             if (current?.shell === "checking") {
-              if (!(yield* bashRegistered(threadId))) return yield* new T3BashUnavailableError();
+              yield* requireBash(threadId);
               current.shell = "bash";
             }
             const turnStartParams = yield* buildCodexTurnStartParams({
@@ -10294,16 +10274,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             undeliveredResults.delete(item);
           },
           canReuseContextUsage: canReuseCodexContextUsage,
-          accountChanged:
-            launchHookSession !== undefined
-              ? Effect.succeed(false)
-              : readCodexAccount(fileSystem, authPath).pipe(
-                  Effect.map(
-                    (current) =>
-                      Option.isSome(current) &&
-                      (Option.isNone(spawnedAccount) || current.value !== spawnedAccount.value),
-                  ),
-                ),
+          accountChanged,
           normalizeThreadLoadModelSelection: normalizeCodexThreadLoadModelSelection,
           // Exec sessions, background terminals and subagents all live in the app-server process.
           backgroundTasksEndWithProcess: true,
@@ -10427,10 +10398,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       : "user",
                   });
                   const bash = usesBash(mcpSession, threadInput.runtimePolicy);
-                  if (bash && !(yield* bashRegistered(response.thread.id))) {
-                    yield* unsubscribeNativeThread(response.thread.id);
-                    return yield* new T3BashUnavailableError();
-                  }
+                  if (bash)
+                    yield* requireBash(response.thread.id).pipe(
+                      Effect.tapError(() => unsubscribeNativeThread(response.thread.id)),
+                    );
                   recordLoad(
                     response.thread.id,
                     mcpServerNames,

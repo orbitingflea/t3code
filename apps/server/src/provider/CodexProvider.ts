@@ -43,7 +43,6 @@ import {
   codexAppServerArgs,
   codexUsesStrictConfig,
   resolveCodexLaunchArgs,
-  resolveCodexSkillRoot,
 } from "./codexLaunchArgs.ts";
 import {
   buildServerProvider,
@@ -56,6 +55,7 @@ import {
 } from "@t3tools/provider-core/server/snapshotProbe";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
+import { resolveCodexSkillRoot } from "../fork/codexSkillRoot.ts";
 import {
   EXTERNAL_LAUNCH_HOOK_AUTH,
   LaunchHookSessionContext,
