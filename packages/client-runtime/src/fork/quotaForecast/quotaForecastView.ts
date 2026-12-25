@@ -373,19 +373,19 @@ function forecastEmptyText(input: {
   readonly history: GetQuotaForecastHistoryResult | null;
   readonly historyError: string | null;
 }): string {
-  const { budget, provider, horizon, environmentId } = input.selection;
+  const { budget, provider, horizon } = input.selection;
   if (budget !== null) {
     return [`No ${budget.label} monthly budget accounts reported yet.`, budget.error]
       .filter(Boolean)
       .join(" ");
   }
-  const environment = environmentId === null ? undefined : input.presentations.get(environmentId);
-  if (environment !== undefined && environment.connection.phase !== "connected") {
-    return `Not connected to ${environment.entry.target.label}.`;
-  }
+  const offline = [...input.presentations.values()]
+    .filter(({ connection }) => connection.phase !== "connected")
+    .map(({ entry }) => entry.target.label);
   const window = horizon.windowKind === "fiveHour" ? "5-hour" : "weekly";
   return [
     `No ${provider.label} ${window} quota accounts reported yet.`,
+    offline.length > 0 && `Not connected to ${offline.join(", ")}.`,
     poolProblem(input.history, input.historyError),
   ]
     .filter(Boolean)
