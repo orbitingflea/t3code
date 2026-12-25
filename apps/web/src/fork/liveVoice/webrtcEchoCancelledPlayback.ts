@@ -95,6 +95,7 @@ export class WebRtcEchoCancelledAudioSink {
   }
 
   dispose(): void {
+    if (this.output) this.output.context.onstatechange = null;
     this.loopbackAbort.abort();
     void this.output?.context.close().catch(() => undefined);
   }
@@ -104,6 +105,11 @@ export class WebRtcEchoCancelledAudioSink {
     try {
       const context = new AudioContext();
       this.output = { context, destination: context.createGain() };
+      context.onstatechange = () => {
+        if (context.state === "suspended") {
+          void context.resume().catch(() => undefined);
+        }
+      };
       await Promise.race([
         Promise.all([
           context.resume(),

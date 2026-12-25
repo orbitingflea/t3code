@@ -8,6 +8,7 @@ import {
   type SpokenCallPlaybackSnapshot,
 } from "@t3tools/client-runtime/fork/spoken-call-playback";
 import { prepareSpokenCallPcmPlayback } from "./spokenCallPcmPlayback";
+import { WebRtcEchoCancelledAudioSink } from "./webrtcEchoCancelledPlayback";
 
 describe("SpokenCallPlaybackController", () => {
   it("pipelines the next sentence and invalidates prefetch when settings change mid-call", async () => {
@@ -367,5 +368,148 @@ describe("prepareSpokenCallPcmPlayback", () => {
     });
     expect(fetchNotCalled).not.toHaveBeenCalled();
     expect(fallbackMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("resumes a suspended attached AudioContext before starting fallback audio playback and unblocks stop", async () => {
+    const settings: ReadAloudSettings = {
+      ...DEFAULT_READ_ALOUD_SETTINGS,
+      provider: "google-chirp",
+      environmentId: EnvironmentId.make("env-1"),
+      model: "chirp3-hd",
+      voice: "Aoede",
+      speed: 1.35,
+    };
+
+    let state: AudioContextState = "running";
+    let pendingResume = Promise.withResolvers<void>();
+    const resume = vi.fn(() => pendingResume.promise);
+    const fakeContext = {
+      get state() {
+        return state;
+      },
+      resume,
+    } as unknown as AudioContext;
+    const fakeOutput = { context: fakeContext, destination: {} as AudioNode };
+
+    const makeStream = async () => ({
+      url: "http://127.0.0.1:3773/api/voice/synthesis/audio?token=tok-fallback",
+      rate: () => 1.35,
+      urlAt: () => "",
+      timedWords: () => ({
+        subscribe: () => () => {},
+        refresh: () => {},
+        followLevels: () => () => {},
+        secondsAt: () => undefined,
+        stop: () => {},
+      }),
+    });
+
+    const playOrder: string[] = [];
+    const finished = Promise.withResolvers<void>();
+    const playback = await prepareSpokenCallPcmPlayback({
+      text: "Suspended before play",
+      settings,
+      signal: new AbortController().signal,
+      getPcmOutput: () => (state === "running" ? fakeOutput : null),
+      attachAudio: () => () => {},
+      startStream: makeStream,
+      createAudioFallback: (_speech, _settings, options) => {
+        options?.attachAudio?.({} as HTMLAudioElement);
+        return {
+          play: async () => {
+            playOrder.push(`play:${state}`);
+          },
+          pause: () => {},
+          stop: () => finished.resolve(),
+          finished: finished.promise,
+        };
+      },
+    });
+
+    state = "suspended";
+    const playPromise = playback.play();
+    expect(resume).toHaveBeenCalledTimes(1);
+    expect(playOrder).toEqual([]);
+
+    state = "running";
+    pendingResume.resolve();
+    await playPromise;
+    expect(playOrder).toEqual(["play:running"]);
+
+    pendingResume = Promise.withResolvers<void>();
+    const innerPlay = vi.fn(async () => {});
+    const stoppedFinished = Promise.withResolvers<void>();
+    const stoppedPlayback = await prepareSpokenCallPcmPlayback({
+      text: "Stopped during resume",
+      settings,
+      signal: new AbortController().signal,
+      getPcmOutput: () => (state === "running" ? fakeOutput : null),
+      attachAudio: () => () => {},
+      startStream: makeStream,
+      createAudioFallback: (_speech, _settings, options) => {
+        options?.attachAudio?.({} as HTMLAudioElement);
+        return {
+          play: innerPlay,
+          pause: () => {},
+          stop: () => stoppedFinished.resolve(),
+          finished: stoppedFinished.promise,
+        };
+      },
+    });
+
+    state = "suspended";
+    const blockedPlay = stoppedPlayback.play();
+    stoppedPlayback.stop();
+    await blockedPlay;
+    expect(innerPlay).not.toHaveBeenCalled();
+  });
+});
+
+describe("WebRtcEchoCancelledAudioSink", () => {
+  it("resumes its AudioContext when suspended during a call and stops resuming after dispose", async () => {
+    let state: AudioContextState = "running";
+    const resume = vi.fn(async () => {
+      state = "running";
+    });
+    const close = vi.fn(async () => {
+      state = "closed";
+    });
+    const destination = { connect: vi.fn(), disconnect: vi.fn() };
+    const fakeContext: {
+      readonly state: AudioContextState;
+      readonly destination: AudioNode;
+      onstatechange: ((event: Event) => void) | null;
+      resume: typeof resume;
+      close: typeof close;
+      createGain: () => typeof destination;
+    } = {
+      get state() {
+        return state;
+      },
+      destination: {} as AudioNode,
+      onstatechange: null,
+      resume,
+      close,
+      createGain: () => destination,
+    };
+
+    vi.stubGlobal("AudioContext", function FakeAudioContext() {
+      return fakeContext;
+    });
+    try {
+      const sink = new WebRtcEchoCancelledAudioSink();
+      await sink.unlock();
+      resume.mockClear();
+
+      state = "suspended";
+      fakeContext.onstatechange?.(new Event("statechange"));
+      expect(resume).toHaveBeenCalledTimes(1);
+
+      sink.dispose();
+      expect(fakeContext.onstatechange).toBeNull();
+      expect(close).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
