@@ -1,4 +1,5 @@
 import { AUTO_HIDE_COPY } from "../fork/forkCopy";
+import { hiddenCopy, shelfCommands } from "../fork/sidebarHidden/sidebarHidden";
 import {
   gitCommandErrorDetail,
   markedTextEnglish,
@@ -371,12 +372,12 @@ export function useThreadActions() {
     reportFailure: false,
   });
   const settleThreadMutation = useOrchestrationCommand(
-    threadEnvironment.settle,
+    shelfCommands(threadEnvironment).settle,
     { reportFailure: false },
     threadTriagePermitted,
   );
   const unsettleThreadMutation = useOrchestrationCommand(
-    threadEnvironment.unsettle,
+    shelfCommands(threadEnvironment).unsettle,
     { reportFailure: false },
     threadTriagePermitted,
   );
@@ -1059,7 +1060,7 @@ export function useThreadActions() {
       action: "Settled",
       claim: action,
       undo: () => runUndoPlan(target, undoPlan),
-      failureTitle: msg("Failed to undo settle"),
+      failureTitle: hiddenCopy()?.failedToUndoHide ?? msg("Failed to undo settle"),
     });
     return result;
   };

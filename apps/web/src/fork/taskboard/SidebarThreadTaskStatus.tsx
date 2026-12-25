@@ -5,6 +5,7 @@ import {
   IDLE_ANYTASK_POLL_MOUNT_ATOM,
   resolveDisplayAnytaskState,
 } from "@t3tools/client-runtime/fork/anytask-thread-status";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { memo, useSyncExternalStore } from "react";
@@ -80,3 +81,19 @@ export const SidebarThreadTaskStatusPrefix = memo(function SidebarThreadTaskStat
     </span>
   );
 });
+
+/** A sidebar row's title; the layout editor's sample rows have no live task status. */
+export function SidebarThreadTitle(props: {
+  readonly thread: Pick<EnvironmentThreadShell, "environmentId" | "id" | "title">;
+  readonly preview?: boolean | undefined;
+}) {
+  const { environmentId, id, title } = props.thread;
+  return (
+    <>
+      {props.preview ? null : (
+        <SidebarThreadTaskStatusPrefix environmentId={environmentId} threadId={id} />
+      )}
+      {title}
+    </>
+  );
+}

@@ -6,7 +6,6 @@ import {
 } from "../components/ThreadGroupDialog";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { AUTO_HIDE_COPY } from "../fork/forkCopy";
 import { requestCustomSnooze } from "../components/customSnoozeDialogStore";
 import { openGuestShareDialog } from "../components/chat/guestShareDialogState";
 import {
@@ -25,7 +24,6 @@ import { type M, useMessages, msg } from "gt-react";
 
 import { pickSnoozePreset, resolveSnoozePresets } from "../components/Sidebar.snooze";
 import {
-  buildThreadActionMenuItems,
   canMarkLatestRunUnread,
   isThreadTriageAction,
   threadActionRequiresOperate,
@@ -66,12 +64,9 @@ import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
-import {
-  adaptThreadActionMenuForHidden,
-  isHiddenShelfEnabled,
-  isSidebarThreadHidden,
-} from "../fork/sidebarHidden/sidebarHidden";
-import { useSidebarHiddenTriage } from "../fork/sidebarHidden/useSidebarHiddenActions";
+import { isSettledOrHiddenThread } from "@t3tools/client-runtime/fork/sidebar-hidden";
+import { AUTO_HIDE_COPY } from "../fork/forkCopy";
+import { buildThreadActionMenuItems, hiddenCopy } from "../fork/sidebarHidden/sidebarHidden";
 
 function failureToast(title: string, error: unknown, m: M) {
   toastManager.add(
@@ -135,15 +130,6 @@ export function useThreadActionMenu(input: {
     onError: (error) => failureToast(m(msg("Failed to copy thread ID")), error, m),
   });
 
-  const hiddenShelfEnabled = isHiddenShelfEnabled();
-  const hiddenTriage = useSidebarHiddenTriage({
-    hiddenShelfEnabled,
-    settleThread,
-    unsettleThread,
-    failedToSettleTitle: m(msg("Failed to settle thread")),
-    failedToUnsettleTitle: m(msg("Failed to un-settle thread")),
-  });
-
   /** The thread's menu as of now, and a runner for its actions. Null until the thread loads. */
   const readMenu = (shortcutLabel?: ThreadActionMenuState["shortcutLabel"]) => {
     if (threadRef === null) return null;
@@ -163,7 +149,7 @@ export function useThreadActionMenu(input: {
     const groups = joinableGroups([thread]);
     // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
     const wasPoppedOut = isThreadPoppedOut(threadRef);
-    const baseItems = buildThreadActionMenuItems(
+    const items = buildThreadActionMenuItems(
       {
         canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
         canTriage: threadTriagePermitted(threadRef.environmentId),
@@ -175,7 +161,7 @@ export function useThreadActionMenu(input: {
         ...(groups ? { grouped: !!thread.group, groups } : {}),
         branch: thread.branch ?? null,
         isPinned: thread.pinnedAt != null,
-        isSettled: supports.settlement && isSidebarThreadHidden(thread, hiddenShelfEnabled),
+        isSettled: supports.settlement && isSettledOrHiddenThread(thread),
         autoSettleEnabled: thread.autoSettleDisabledAt == null,
         isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
         canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
@@ -193,7 +179,6 @@ export function useThreadActionMenu(input: {
       },
       m,
     );
-    const items = adaptThreadActionMenuForHidden(baseItems, hiddenShelfEnabled, "header");
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();
       if (!api) return;
@@ -303,13 +288,14 @@ export function useThreadActionMenu(input: {
         }
         case "settle":
           if (settleAndAdvance(threadRef)) return;
-          await reportFailure(hiddenTriage.failedToParkTitle, () =>
-            hiddenTriage.parkThread(threadRef),
+          await reportFailure(hiddenCopy()?.failedToHide ?? m(msg("Failed to settle thread")), () =>
+            settleThread(threadRef),
           );
           return;
         case "unsettle":
-          await reportFailure(hiddenTriage.failedToUnparkTitle, () =>
-            hiddenTriage.unparkThread(threadRef),
+          await reportFailure(
+            hiddenCopy()?.failedToUnhide ?? m(msg("Failed to un-settle thread")),
+            () => unsettleThread(threadRef),
           );
           return;
         case "unsnooze":

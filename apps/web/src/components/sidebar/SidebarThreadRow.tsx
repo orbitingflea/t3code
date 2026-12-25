@@ -7,12 +7,9 @@ import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
 import { projectIconTintClassName } from "../../projectIconColors";
-import { isHiddenShelfEnabled } from "../../fork/sidebarHidden/sidebarHidden";
-import {
-  resolveSidebarDropVerbBadge,
-  resolveSidebarHiddenRowAction,
-} from "../../fork/sidebarHidden/sidebarHiddenUi";
-import { SidebarThreadTaskStatusPrefix } from "../../fork/taskboard/SidebarThreadTaskStatus";
+import { hiddenCopy } from "../../fork/sidebarHidden/sidebarHidden";
+import { HiddenText, HideIcon, UnhideIcon } from "../../fork/sidebarHidden/sidebarHiddenUi";
+import { SidebarThreadTitle } from "../../fork/taskboard/SidebarThreadTaskStatus";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
@@ -693,14 +690,18 @@ const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
   ),
   settle: (
     <>
-      <CircleCheckIcon aria-hidden className="size-3" />
-      <T>Settle</T>
+      <HideIcon upstream={CircleCheckIcon} aria-hidden className="size-3" />
+      <HiddenText id="hideAction">
+        <T>Settle</T>
+      </HiddenText>
     </>
   ),
   unsettle: (
     <>
-      <Undo2Icon aria-hidden className="size-3" />
-      <T>Un-settle</T>
+      <UnhideIcon upstream={Undo2Icon} aria-hidden className="size-3" />
+      <HiddenText id="unhideAction">
+        <T>Un-settle</T>
+      </HiddenText>
     </>
   ),
   wake: (
@@ -903,7 +904,6 @@ type SidebarThreadRowProps = {
   section?: SidebarSection | undefined;
   variantAction: SidebarSweepAction;
   settlementSupported: boolean;
-  hiddenShelfEnabled?: boolean | undefined;
   snoozeSupported: boolean;
   pinningSupported: boolean;
   multiplePullRequestsSupported: boolean;
@@ -1361,21 +1361,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     : props.sweepAction === "unsnooze"
       ? "wake"
       : props.sweepAction;
-  const hiddenShelfEnabled = props.hiddenShelfEnabled ?? isHiddenShelfEnabled();
-  const hiddenUnhideAction = resolveSidebarHiddenRowAction("unhide", hiddenShelfEnabled);
-  const hiddenCompactAction = resolveSidebarHiddenRowAction("hide-icon", hiddenShelfEnabled);
-  const hiddenLabeledAction = resolveSidebarHiddenRowAction("hide-labeled", hiddenShelfEnabled);
   const dragDestination =
     destinationVerb !== null ? (
       <span
         role="status"
         className="pointer-events-none ml-auto inline-flex h-5 shrink-0 items-center gap-1 rounded-sm border border-primary/40 bg-primary/10 px-1.5 text-2xs font-medium text-primary"
       >
-        {resolveSidebarDropVerbBadge(
-          destinationVerb,
-          hiddenShelfEnabled,
-          dropVerbBadge[destinationVerb],
-        )}
+        {dropVerbBadge[destinationVerb]}
       </span>
     ) : null;
 
@@ -1448,19 +1440,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       )}
       dir={textDirection(thread.title)}
     >
-      {props.preview ? null : (
-        <SidebarThreadTaskStatusPrefix environmentId={thread.environmentId} threadId={thread.id} />
-      )}
-      {thread.title}
+      <SidebarThreadTitle thread={thread} preview={props.preview} />
       {isRegeneratingTitle ? (
         <ActivityShimmerOverlay className="truncate">
-          {props.preview ? null : (
-            <SidebarThreadTaskStatusPrefix
-              environmentId={thread.environmentId}
-              threadId={thread.id}
-            />
-          )}
-          {thread.title}
+          <SidebarThreadTitle thread={thread} preview={props.preview} />
         </ActivityShimmerOverlay>
       ) : null}
     </span>
@@ -2126,7 +2109,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     render={
                       <button
                         type="button"
-                        aria-label={hiddenUnhideAction?.ariaLabel ?? gt`Un-settle thread`}
+                        aria-label={hiddenCopy()?.unhideThreadAction ?? gt`Un-settle thread`}
                         onClick={handleUnsettleClick}
                         onPointerDown={handleActionPointerDown}
                         className={cn(
@@ -2135,9 +2118,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         )}
                       />
                     }
-                    label={hiddenUnhideAction?.label ?? <T>Un-settle thread</T>}
+                    label={hiddenCopy()?.unhideThreadAction ?? <T>Un-settle thread</T>}
                   >
-                    {hiddenUnhideAction?.content ?? <Undo2Icon className="mb-px size-3.5" />}
+                    <UnhideIcon upstream={Undo2Icon} className="mb-px size-3.5" />
                   </SharedTooltipTrigger>
                 ) : (
                   <span
@@ -2165,15 +2148,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         render={
                           <button
                             type="button"
-                            aria-label={hiddenCompactAction?.ariaLabel ?? gt`Settle thread`}
+                            aria-label={hiddenCopy()?.hideThreadAction ?? gt`Settle thread`}
                             onClick={handleSettleClick}
                             onPointerDown={handleActionPointerDown}
                             className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-2 text-xs text-muted-foreground hover:text-foreground"
                           />
                         }
-                        label={hiddenCompactAction?.label ?? <T>Settle thread</T>}
+                        label={hiddenCopy()?.hideThreadAction ?? <T>Settle thread</T>}
                       >
-                        {hiddenCompactAction?.content ?? <CheckIcon className="size-3" />}
+                        <HideIcon upstream={CheckIcon} className="size-3" />
                       </SharedTooltipTrigger>
                     ) : null}
                   </span>
@@ -2334,20 +2317,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         render={
                           <button
                             type="button"
-                            aria-label={hiddenLabeledAction?.ariaLabel ?? gt`Settle thread`}
+                            aria-label={hiddenCopy()?.hideThreadAction ?? gt`Settle thread`}
                             onClick={handleSettleClick}
                             onPointerDown={handleActionPointerDown}
                             className="-mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-foreground"
                           />
                         }
-                        label={hiddenLabeledAction?.label ?? <T>Settle thread</T>}
+                        label={hiddenCopy()?.hideThreadAction ?? <T>Settle thread</T>}
                       >
-                        {hiddenLabeledAction?.content ?? (
-                          <>
-                            <CheckIcon className="size-3.5" />
-                            <T>Settle</T>
-                          </>
-                        )}
+                        <HideIcon upstream={CheckIcon} className="size-3.5" />
+                        {hiddenCopy()?.hideAction ?? <T>Settle</T>}
                       </SharedTooltipTrigger>
                     ) : null}
                   </span>
@@ -2583,18 +2562,10 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
               )}
               dir={textDirection(thread.title)}
             >
-              <SidebarThreadTaskStatusPrefix
-                environmentId={thread.environmentId}
-                threadId={thread.id}
-              />
-              {thread.title}
+              <SidebarThreadTitle thread={thread} />
               {isRegeneratingTitle ? (
                 <ActivityShimmerOverlay className="truncate">
-                  <SidebarThreadTaskStatusPrefix
-                    environmentId={thread.environmentId}
-                    threadId={thread.id}
-                  />
-                  {thread.title}
+                  <SidebarThreadTitle thread={thread} />
                 </ActivityShimmerOverlay>
               ) : null}
             </span>
