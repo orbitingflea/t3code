@@ -54,12 +54,9 @@ import {
 import { useUiStateStore } from "../../uiStateStore";
 import { type ChatMessage, DEFAULT_INTERACTION_MODE } from "../../types";
 import { AlarmClockIcon } from "lucide-react";
-import {
-  isHiddenShelfEnabled,
-  isSidebarThreadHidden,
-} from "../../fork/sidebarHidden/sidebarHidden";
-import { resolveHiddenStatusLineProps } from "../../fork/sidebarHidden/sidebarHiddenUi";
-import { useSidebarHiddenTriage } from "../../fork/sidebarHidden/useSidebarHiddenActions";
+import { isSettledOrHiddenThread } from "@t3tools/client-runtime/fork/sidebar-hidden";
+import { hiddenCopy, shelfCommands } from "../../fork/sidebarHidden/sidebarHidden";
+import { HiddenThreadStatusLine } from "../../fork/sidebarHidden/sidebarHiddenUi";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { titleRegenerationToast } from "../threadTitleRegenerationToast";
 import { newMessageId } from "~/lib/utils";
@@ -78,11 +75,7 @@ import { vcsEnvironment } from "../../state/vcs";
 import { useChildThreadInputs, readThreadShell, waitForThreadShell } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { environmentShell } from "../../state/shell";
-import {
-  SettledThreadStatusLine,
-  SnoozedThreadStatusLine,
-  ThreadStatusLine,
-} from "./ThreadStatusLine";
+import { SnoozedThreadStatusLine, ThreadStatusLine } from "./ThreadStatusLine";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -272,25 +265,13 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     lastVisitedAt: activeThreadLastVisitedAt,
     latestRunCompletedAt: activeLatestRun?.completedAt ?? null,
   });
-  const hiddenShelfEnabled = isHiddenShelfEnabled();
   const activeThreadSettled =
-    serverConfigLoaded && isSidebarThreadHidden(activeThreadShell, hiddenShelfEnabled);
+    serverConfigLoaded && activeThreadShell != null && isSettledOrHiddenThread(activeThreadShell);
   const unsettleThreadMutation = useOrchestrationCommand(
-    threadEnvironment.unsettle,
+    shelfCommands(threadEnvironment).unsettle,
     { reportFailure: false },
     threadTriagePermitted,
   );
-  const hiddenTriage = useSidebarHiddenTriage({
-    hiddenShelfEnabled,
-    settleThread,
-    unsettleThread: (ref) =>
-      unsettleThreadMutation({
-        environmentId: ref.environmentId,
-        input: { threadId: ref.threadId, reason: "user" },
-      }),
-    failedToSettleTitle: messages(msg("Failed to settle thread")),
-    failedToUnsettleTitle: messages(msg("Failed to un-settle thread")),
-  });
   const [unsettlingThreadKey, setUnsettlingThreadKey] = useState<string | null>(null);
   const isUnsettling = unsettlingThreadKey !== null && unsettlingThreadKey === activeThreadKey;
   const handleUnsettleActiveThread = async () => {
@@ -298,13 +279,16 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     const threadKey = scopedThreadKey(activeThreadRef);
     setUnsettlingThreadKey(threadKey);
     // Commands settle into a result, so this always runs.
-    const result = await hiddenTriage.unparkThread(activeThreadRef);
+    const result = await unsettleThreadMutation({
+      environmentId: activeThreadRef.environmentId,
+      input: { threadId: activeThreadRef.threadId, reason: "user" },
+    });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: hiddenTriage.failedToUnparkTitle,
+          title: hiddenCopy()?.failedToUnhide ?? messages(msg("Failed to un-settle thread")),
           description: thrownErrorMessage(error, messages) ?? messages(msg("An error occurred.")),
         }),
       );
@@ -725,7 +709,6 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     : null;
   const snoozedUntil = activeThreadShell?.snoozedUntil ?? null;
   const settledAt = activeThreadShell?.settledAt ?? null;
-  const hiddenStatus = hiddenShelfEnabled ? resolveHiddenStatusLineProps(isUnsettling) : null;
   const threadStatusLine = activeThreadSnoozed ? (
     limitRecoveryHoldsSnooze ? null : (
       <SnoozedThreadStatusLine
@@ -736,22 +719,12 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       />
     )
   ) : activeThreadSettled ? (
-    hiddenStatus ? (
-      <ThreadStatusLine
-        icon={hiddenStatus.icon}
-        label={hiddenStatus.label}
-        actionLabel={hiddenStatus.actionLabel}
-        actionDisabled={!canTriageThread || isUnsettling}
-        onAction={() => void handleUnsettleActiveThreadStable()}
-      />
-    ) : (
-      <SettledThreadStatusLine
-        settledAt={settledAt}
-        isUnsettling={isUnsettling}
-        actionDisabled={!canTriageThread || isUnsettling}
-        onAction={() => void handleUnsettleActiveThreadStable()}
-      />
-    )
+    <HiddenThreadStatusLine
+      settledAt={settledAt}
+      isUnsettling={isUnsettling}
+      actionDisabled={!canTriageThread || isUnsettling}
+      onAction={() => void handleUnsettleActiveThreadStable()}
+    />
   ) : activeThreadWokeVisible ? (
     <ThreadStatusLine
       icon={<AlarmClockIcon />}
@@ -816,9 +789,11 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         return;
       }
       if (settleAndAdvance(activeThreadRef)) return;
-      void hiddenTriage
-        .parkThread(activeThreadRef)
-        .then(toastThreadActionFailure(hiddenTriage.failedToParkTitle));
+      void settleThread(activeThreadRef).then(
+        toastThreadActionFailure(
+          hiddenCopy()?.failedToHide ?? messages(msg("Failed to settle thread")),
+        ),
+      );
     },
     "thread.pin": ({ event }) => {
       if (eventDocument(event).querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)
