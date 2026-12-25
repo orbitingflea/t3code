@@ -10,6 +10,10 @@ import Constants from "expo-constants";
 import { requireOptionalNativeModule } from "expo";
 import { AppState, Platform } from "react-native";
 
+import { isForegroundHandoffActive } from "../../lib/foreground-handoff";
+import { flushThreadOutbox } from "../../state/thread-outbox";
+import { flushComposerDrafts } from "../../state/use-composer-drafts";
+
 interface T3ForkUpdaterNativeModule {
   readonly getUpdateInfo: (repository: string, feedUrlOverride: string | null) => string;
   readonly openUnknownAppSourcesSettings: () => boolean;
@@ -70,6 +74,15 @@ export function getForkAndroidUpdateController(): AndroidSelfUpdateController {
         await native.installApk(cachedPath, sha256, allowUserPrompt),
       );
     },
+    flushPendingWrites: async () => {
+      const results = await Promise.allSettled([flushComposerDrafts(), flushThreadOutbox()]);
+      const failed = results.find(
+        (result): result is PromiseRejectedResult => result.status === "rejected",
+      );
+      if (failed) throw failed.reason;
+    },
+    isSafeToInstallInBackground: () =>
+      !isForegroundHandoffActive() && AppState.currentState === "background",
   });
   return controller;
 }

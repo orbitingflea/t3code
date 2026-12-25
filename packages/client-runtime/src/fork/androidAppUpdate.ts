@@ -94,6 +94,8 @@ export interface AndroidSelfUpdateAdapter {
     readonly sha256: string;
     readonly allowUserPrompt: boolean;
   }) => Promise<AndroidNativeInstallResult>;
+  readonly flushPendingWrites?: () => Promise<void>;
+  readonly isSafeToInstallInBackground?: () => boolean;
   readonly now?: () => number;
 }
 
@@ -417,9 +419,21 @@ export function createAndroidSelfUpdateController(
   let activeTask: Promise<AndroidSelfUpdateState> | null = null;
   let pendingInstall: Promise<AndroidSelfUpdateState> | null = null;
   let resumeInstallOnForeground = false;
+  let appState: "active" | "background" | "inactive" = "active";
+  let appStateGeneration = 0;
   let backgroundedAtMs: number | null = null;
   const backgroundPrefetchFailed = new Set<number>();
   const backgroundInstallAttempted = new Set<number>();
+
+  const isBackgroundInstallSafe = (): boolean => {
+    if (appState !== "background") return false;
+    if (!adapter.isSafeToInstallInBackground) return true;
+    try {
+      return adapter.isSafeToInstallInBackground();
+    } catch {
+      return false;
+    }
+  };
 
   const setState = (next: AndroidSelfUpdateState): AndroidSelfUpdateState => {
     state = next;
@@ -564,6 +578,11 @@ export function createAndroidSelfUpdateController(
     }
 
     setState(makeState("installing", { update, cachedPath }));
+    if (adapter.flushPendingWrites) {
+      await Promise.resolve()
+        .then(() => adapter.flushPendingWrites?.())
+        .catch(() => undefined);
+    }
     const result = await installPackage({
       cachedPath,
       sha256: update.sha256,
@@ -603,21 +622,43 @@ export function createAndroidSelfUpdateController(
     },
     installUpdate: () => runInstall(),
     handleAppStateChange: (nextState) => {
+      if (nextState !== appState) {
+        appState = nextState;
+        appStateGeneration += 1;
+      }
       if (nextState === "background") {
         backgroundedAtMs = now();
         const config = readFeedConfig();
         if (
           !activeTask &&
+          !pendingInstall &&
           state.phase === "available" &&
           state.update &&
           state.cachedPath &&
           config?.info.canRequestPackageInstalls &&
           config.info.isSelfInstaller &&
-          !backgroundInstallAttempted.has(state.update.versionCode)
+          !backgroundInstallAttempted.has(state.update.versionCode) &&
+          isBackgroundInstallSafe()
         ) {
           const { update, cachedPath } = state;
-          backgroundInstallAttempted.add(update.versionCode);
+          const generation = appStateGeneration;
           void runSerialized(async () => {
+            if (adapter.flushPendingWrites) {
+              try {
+                await adapter.flushPendingWrites();
+              } catch {
+                return state;
+              }
+              if (
+                appStateGeneration !== generation ||
+                pendingInstall ||
+                state.phase !== "available" ||
+                !isBackgroundInstallSafe()
+              ) {
+                return state;
+              }
+            }
+            backgroundInstallAttempted.add(update.versionCode);
             const result = await installPackage({
               cachedPath,
               sha256: update.sha256,

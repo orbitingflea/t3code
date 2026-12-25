@@ -357,4 +357,88 @@ describe("androidAppUpdate", () => {
     expect((await controller.installUpdate()).phase).toBe("installed");
     expect(downloads).toBe(2);
   });
+
+  it("skips silent background install while background restart is unsafe and installs on a later safe background", async () => {
+    let safe = false;
+    const events: Array<string> = [];
+    const controller = makeController({
+      isSafeToInstallInBackground: () => safe,
+      flushPendingWrites: async () => {
+        events.push("flush");
+      },
+      installApk: async () => {
+        events.push("install");
+        return { status: "success" };
+      },
+    });
+    await controller.checkForUpdates("background");
+
+    controller.handleAppStateChange("background");
+    await controller.checkForUpdates("background");
+    expect(events).toEqual([]);
+    expect(controller.getState().phase).toBe("available");
+
+    safe = true;
+    controller.handleAppStateChange("active");
+    controller.handleAppStateChange("background");
+    await controller.checkForUpdates("background");
+    expect(events).toEqual(["flush", "install"]);
+    expect(controller.getState().phase).toBe("installed");
+  });
+
+  it("aborts silent background install when flushing fails or app state changes during flush", async () => {
+    let flushAttempt = 0;
+    const secondFlush = Promise.withResolvers<void>();
+    const installs: Array<boolean> = [];
+    const controller = makeController({
+      isSafeToInstallInBackground: () => true,
+      flushPendingWrites: () => {
+        flushAttempt += 1;
+        if (flushAttempt === 1) return Promise.reject(new Error("disk full"));
+        if (flushAttempt === 2) return secondFlush.promise;
+        return Promise.resolve();
+      },
+      installApk: async ({ allowUserPrompt }) => {
+        installs.push(allowUserPrompt);
+        return { status: "success" };
+      },
+    });
+    await controller.checkForUpdates("background");
+
+    controller.handleAppStateChange("background");
+    await controller.checkForUpdates("background");
+    expect(installs).toEqual([]);
+
+    controller.handleAppStateChange("active");
+    controller.handleAppStateChange("background");
+    controller.handleAppStateChange("active");
+    controller.handleAppStateChange("background");
+    secondFlush.resolve();
+    await controller.checkForUpdates("background");
+    expect(installs).toEqual([]);
+
+    controller.handleAppStateChange("active");
+    controller.handleAppStateChange("background");
+    await controller.checkForUpdates("background");
+    expect(installs).toEqual([false]);
+    expect(controller.getState().phase).toBe("installed");
+  });
+
+  it("flushes pending writes before manual install and proceeds even if flush rejects", async () => {
+    const events: Array<string> = [];
+    const controller = makeController({
+      flushPendingWrites: async () => {
+        events.push("flush");
+        throw new Error("flush failed");
+      },
+      installApk: async () => {
+        events.push("install");
+        return { status: "success" };
+      },
+    });
+    await controller.checkForUpdates("manual");
+
+    expect((await controller.installUpdate()).phase).toBe("installed");
+    expect(events).toEqual(["flush", "install"]);
+  });
 });
