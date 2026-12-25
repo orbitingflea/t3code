@@ -1,31 +1,18 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import {
+  EMPTY_ANYTASK_THREAD_ROLLUP_ATOM,
+  formatAnytaskThreadStatusPrefix,
+  IDLE_ANYTASK_POLL_MOUNT_ATOM,
+  resolveDisplayAnytaskState,
+} from "@t3tools/client-runtime/fork/anytask-thread-status";
 import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
-import type { AnytaskState } from "@t3tools/contracts/fork/anytaskDashboard";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import * as Atom from "effect/reactivity/Atom";
 import { memo, useSyncExternalStore } from "react";
 
 import { useSidebarVisibility } from "../../components/ui/sidebar";
 import { useConnectedEnvironmentIds } from "../../state/environments";
 import { useEnvironmentScope } from "../../state/session";
 import { anytaskBoardAtom, anytaskThreadRollupAtom, EMPTY_ANYTASK_INPUT } from "./anytaskState";
-
-type DisplayAnytaskState = Exclude<AnytaskState, "todo">;
-
-// Match Discord's single-code-point emoji prefixes without U+FE0F variation selectors.
-const ANYTASK_STATUS_EMOJI: Readonly<Record<DisplayAnytaskState, string>> = {
-  blocked: "\u{1f514}",
-  in_progress: "\u23e9",
-  done: "\u2705",
-};
-
-const EMPTY_THREAD_ROLLUP_ATOM = Atom.make<Readonly<Record<string, AnytaskState>>>({}).pipe(
-  Atom.withLabel("environment-data:anytask-thread-rollup:empty"),
-);
-
-const IDLE_POLL_MOUNT_ATOM = Atom.make(null).pipe(
-  Atom.withLabel("environment-data:anytask-board:idle"),
-);
 
 function subscribeDocumentVisibility(onStoreChange: () => void): () => void {
   if (typeof document === "undefined") return () => {};
@@ -48,7 +35,7 @@ const EnvironmentAnytaskBoardPoller = memo(function EnvironmentAnytaskBoardPolle
   useAtomMount(
     canReadFilesystem
       ? anytaskBoardAtom({ environmentId, input: EMPTY_ANYTASK_INPUT })
-      : IDLE_POLL_MOUNT_ATOM,
+      : IDLE_ANYTASK_POLL_MOUNT_ATOM,
   );
   return null;
 });
@@ -82,18 +69,14 @@ export const SidebarThreadTaskStatusPrefix = memo(function SidebarThreadTaskStat
 }) {
   const canReadFilesystem = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const state = useAtomValue(
-    canReadFilesystem ? anytaskThreadRollupAtom(environmentId) : EMPTY_THREAD_ROLLUP_ATOM,
-    (rollup): DisplayAnytaskState | null => {
-      const value = Object.hasOwn(rollup, threadId) ? rollup[threadId] : undefined;
-      return value === "blocked" || value === "in_progress" || value === "done" ? value : null;
-    },
+    canReadFilesystem ? anytaskThreadRollupAtom(environmentId) : EMPTY_ANYTASK_THREAD_ROLLUP_ATOM,
+    (rollup) => resolveDisplayAnytaskState(rollup, threadId),
   );
-  if (state === null) return null;
+  const prefix = formatAnytaskThreadStatusPrefix(state);
+  if (state === null || prefix === null) return null;
   return (
-    <span
-      aria-hidden="true"
-      data-slot="sidebar-thread-task-status"
-      data-task-state={state}
-    >{`${ANYTASK_STATUS_EMOJI[state]} `}</span>
+    <span aria-hidden="true" data-slot="sidebar-thread-task-status" data-task-state={state}>
+      {prefix}
+    </span>
   );
 });

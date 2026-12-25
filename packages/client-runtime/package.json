@@ -288,6 +288,7 @@
     "./fork/live-voice-state-machine": "./src/fork/liveVoiceStateMachine.ts",
     "./fork/live-voice-session": "./src/fork/liveVoiceSession.ts",
     "./fork/live-voice-environment": "./src/fork/liveVoiceEnvironment.ts",
+    "./fork/anytask-thread-status": "./src/fork/anytaskThreadStatus.ts",
     "./fork/spoken-call-bridge": "./src/fork/spokenCallBridge.ts",
     "./fork/spoken-call-playback": "./src/fork/spokenCallPlayback.ts",
     "./fork/spoken-call-speech": "./src/fork/spokenCallSpeech.ts",
