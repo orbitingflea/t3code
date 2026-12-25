@@ -1,10 +1,11 @@
 name: Fork Clients
 
-# Unofficial builds and GitHub Releases of the fork's Windows installer and
-# Android APKs, running on GitHub's standard runners. Pull requests verify
+# Unofficial builds and GitHub Releases of the fork's Windows installer, Linux
+# AppImage and Android APKs, running on GitHub's standard runners. Pull requests verify
 # packaging without signing or publishing. Main runs (manual or daily when main
 # moved) sign the Android APKs, publish a GitHub Release, and update the
-# `update-feed` pointers (`nightly.json` for desktop, `android.json` for mobile).
+# `update-feed` release (`nightly.json` for desktop, `android.json` for mobile),
+# which must already exist.
 #
 #   gh workflow run fork-clients.yml --ref main -f platform=all
 on:
@@ -44,7 +45,6 @@ on:
       - packages/shared/src/fork/cliReleaseRepository.ts
       - scripts/build-cli-archive.ts
       - scripts/build-desktop-artifact.ts
-      - scripts/lib/fork/forkClientRelease.ts
       - scripts/smoke-desktop-app.ts
 
 # release-desktop.yml reads this run's artifact list.
@@ -110,8 +110,8 @@ jobs:
 
           if [[ "$EVENT_NAME" == "schedule" ]]; then
             base="https://github.com/${REPO}/releases/download/update-feed"
-            nightly_sha="$(curl -fsSL "${base}/nightly.json" 2>/dev/null | jq -r '.commit_sha // ""' || true)"
-            android_sha="$(curl -fsSL "${base}/android.json" 2>/dev/null | jq -r '.commitSha // ""' || true)"
+            nightly_sha="$(curl -fsSL "${base}/nightly.json" | jq -r .commit_sha)"
+            android_sha="$(curl -fsSL "${base}/android.json" | jq -r .commitSha)"
             if [[ "$nightly_sha" == "$HEAD_SHA" && "$android_sha" == "$HEAD_SHA" ]]; then
               echo "Skipping scheduled run: both feeds already match ${HEAD_SHA}."
               build_windows=false
@@ -444,14 +444,17 @@ jobs:
           "$adb" install "$APK"
           "$adb" logcat -c
           "$adb" shell monkey -p "$PACKAGE" -c android.intent.category.LAUNCHER 1
-          # A release build that cannot start dies within seconds of loading its JavaScript.
-          sleep 45
+          # The splash screen has no text, so text means the app drew a screen.
+          text="text=\"[^\"]+\"[^>]* package=\"$PACKAGE\""
+          for _ in $(seq 40); do
+            "$adb" exec-out uiautomator dump /dev/tty > "$out/screen.xml" || true
+            if grep -qE "$text" "$out/screen.xml"; then break; fi
+            sleep 3
+          done
           "$adb" exec-out screencap -p > "$out/screen.png"
           "$adb" logcat -d > "$out/logcat.txt"
-          "$adb" shell dumpsys activity activities > "$out/activities.txt"
           if grep -E "Process: $PACKAGE,|>>> $PACKAGE <<<" "$out/logcat.txt"; then exit 1; fi
-          "$adb" shell pidof "$PACKAGE"
-          grep -E "ResumedActivity.*$PACKAGE/" "$out/activities.txt"
+          grep -oE "$text" "$out/screen.xml"
 
       - name: Upload launch output
         if: always()
@@ -522,41 +525,33 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Checkout release helper
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          sparse-checkout: |
-            scripts/lib/fork/forkClientRelease.ts
-          sparse-checkout-cone-mode: false
+      # A rerun keeps its original commit, which main may have left behind.
+      - name: Refuse a commit older than the published one
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          base="https://github.com/${REPO}/releases/download/update-feed"
+          for feed in nightly.json android.json; do
+            published="$(curl -fsSL "${base}/${feed}" | jq -r '.commit_sha // .commitSha')"
+            status="$(gh api "repos/${REPO}/compare/${published}...${HEAD_SHA}" --jq .status)"
+            if [[ "$status" != "ahead" && "$status" != "identical" ]]; then
+              echo "::error::${HEAD_SHA} is ${status} compared with ${published}, which ${feed} already publishes."
+              exit 1
+            fi
+          done
 
-      - name: Setup Node.js
-        if: needs.plan.outputs.build_android == 'true'
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        with:
-          node-version: "24"
-
-      - name: Download Windows assets
+      - name: Download desktop and CLI assets
         if: needs.plan.outputs.build_windows == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: desktop-win-x64
+          pattern: "{desktop,cli}-{win,linux}-x64"
+          merge-multiple: true
           path: release-assets
 
-      - name: Download Linux CLI archive
-        if: needs.plan.outputs.build_windows == 'true'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: cli-linux-x64
-          path: release-assets
-
-      - name: Download Windows CLI archive
-        if: needs.plan.outputs.build_windows == 'true'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: cli-win-x64
-          path: release-assets
-
-      - name: Stage Windows update manifest and CLI checksums
+      - name: Stage update manifests and CLI checksums
         if: needs.plan.outputs.build_windows == 'true'
         run: |
           set -euo pipefail
@@ -574,18 +569,12 @@ jobs:
           )
           ls -la release-assets/
 
-      - name: Download signed Android mobile APK
+      - name: Download signed Android APKs
         if: needs.plan.outputs.build_android == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: android-mobile
-          path: release-assets
-
-      - name: Download signed Android mobile-nitro APK
-        if: needs.plan.outputs.build_android == 'true'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: android-mobile-nitro
+          pattern: android-mobile*
+          merge-multiple: true
           path: release-assets
 
       - name: Generate Android update feed
@@ -597,22 +586,25 @@ jobs:
         run: |
           set -euo pipefail
           tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
-          apk_args=()
+          mkdir -p update-feed-assets
           for apk in release-assets/t3code-fork-mobile.apk release-assets/t3code-fork-mobile-nitro.apk; do
             badging="$("$tools/aapt2" dump badging "$apk")"
-            pkg="$(printf '%s\n' "$badging" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
-            vcode="$(printf '%s\n' "$badging" | sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p")"
-            vname="$(printf '%s\n' "$badging" | sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p")"
-            apk_args+=(--apk "${pkg}=${vname}=${vcode}=${apk}")
-          done
-          mkdir -p update-feed-assets
-          node scripts/lib/fork/forkClientRelease.ts \
-            --repository "$REPO" \
-            --release-tag "$RELEASE_TAG" \
-            --commit-sha "$HEAD_SHA" \
-            --updated-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            --output update-feed-assets/android.json \
-            "${apk_args[@]}"
+            attribute() { sed -n "s/^package: .*\\b$1='\([^']*\)'.*/\1/p" <<< "$badging"; }
+            jq -n \
+              --arg package "$(attribute name)" \
+              --arg versionName "$(attribute versionName)" \
+              --argjson versionCode "$(attribute versionCode)" \
+              --arg releaseTag "$RELEASE_TAG" \
+              --arg assetName "$(basename "$apk")" \
+              --arg downloadUrl "https://github.com/$REPO/releases/download/$RELEASE_TAG/$(basename "$apk")" \
+              --arg sha256 "$(sha256sum "$apk" | cut -d ' ' -f 1)" \
+              --argjson sizeBytes "$(stat -c %s "$apk")" \
+              '{($package): ($ARGS.named | del(.package))}'
+          done | jq -s \
+            --arg updatedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg commitSha "$HEAD_SHA" \
+            '{schemaVersion: 1, $updatedAt, $commitSha, apps: add}' \
+            > update-feed-assets/android.json
           cat update-feed-assets/android.json
 
       - name: Publish release
@@ -622,20 +614,15 @@ jobs:
           RELEASE_TAG: ${{ needs.plan.outputs.release_tag }}
           HEAD_SHA: ${{ github.sha }}
         run: |
-          set -euo pipefail
-          if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" release-assets/* --clobber
-          else
-            gh release create "$RELEASE_TAG" \
-              --target "$HEAD_SHA" \
-              --title "$RELEASE_TAG" \
-              --notes "Automated fork client build from ${HEAD_SHA}." \
-              --draft \
-              --prerelease \
-              --latest=false \
-              release-assets/*
-          fi
-          gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false
+          # Publishes only after every asset is uploaded, and fails on a tag that is
+          # already published: installed apps may be downloading that release.
+          gh release create "$RELEASE_TAG" \
+            --target "$HEAD_SHA" \
+            --title "$RELEASE_TAG" \
+            --notes "Automated fork client build from ${HEAD_SHA}." \
+            --prerelease \
+            --latest=false \
+            release-assets/*
 
       - name: Update feed pointers
         env:
@@ -648,12 +635,6 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p update-feed-assets
-          gh release view update-feed > /dev/null 2>&1 ||
-            gh release create update-feed \
-              --prerelease \
-              --latest=false \
-              --title "Update feed" \
-              --notes "Client auto-update feed pointers for fork builds."
           if [[ "$BUILD_WINDOWS" == "true" ]]; then
             gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" | \
               jq --arg sha "$HEAD_SHA" '{tag_name, name, body, commit_sha: $sha}' \
@@ -663,4 +644,3 @@ jobs:
           if [[ "$BUILD_ANDROID" == "true" ]]; then
             gh release upload update-feed update-feed-assets/android.json --clobber
           fi
-          gh release edit update-feed --draft=false --prerelease --latest=false
