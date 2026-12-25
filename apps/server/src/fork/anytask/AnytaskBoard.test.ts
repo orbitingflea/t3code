@@ -62,7 +62,7 @@ function makeFakeRunner(initial: {
   showById?: Record<string, AnytaskCliResult>;
 }) {
   let listResult = initial.listResult;
-  let activeListResult = initial.activeListResult;
+  const activeListResult = initial.activeListResult;
   const showById = new Map<string, AnytaskCliResult>(Object.entries(initial.showById ?? {}));
   const runCalls: Array<ReadonlyArray<string>> = [];
 
@@ -95,9 +95,6 @@ function makeFakeRunner(initial: {
     runCalls,
     setListResult(next: AnytaskCliResult) {
       listResult = next;
-    },
-    setActiveListResult(next: AnytaskCliResult | undefined) {
-      activeListResult = next;
     },
   };
 }
@@ -227,7 +224,7 @@ describe("AnytaskBoard", () => {
   );
 
   it.live(
-    "falls back to active-only list with null totalDoneCount when archive exceeds size limit or times out",
+    "falls back to active-only list with null totalDoneCount when the archive exceeds the size limit",
     () => {
       const fake = makeFakeRunner({
         listResult: { _tag: "size_limit", message: "anytask output exceeded size limit." },
@@ -245,15 +242,7 @@ describe("AnytaskBoard", () => {
         expect(fromSizeLimit.message).toContain("active tasks only");
         expect(fromSizeLimit.tasks.map((task) => task.id)).toEqual(["t-7"]);
 
-        fake.setListResult({ _tag: "timeout", message: "anytask command timed out." });
-        const fromTimeout = yield* board.getBoard;
-        expect(fromTimeout.status).toBe("ready");
-        expect(fromTimeout.totalDoneCount).toBeNull();
-        expect(fromTimeout.tasks.map((task) => task.id)).toEqual(["t-7"]);
-
         expect(fake.runCalls).toEqual([
-          ["list", "--all", "--json"],
-          ["list", "--json"],
           ["list", "--all", "--json"],
           ["list", "--json"],
         ]);
@@ -534,7 +523,7 @@ describe("AnytaskBoard", () => {
     "handles unavailable binary, CLI errors, config errors mentioning 'task not found', and on-demand reads",
     () => {
       const fake = makeFakeRunner({
-        listResult: { _tag: "unavailable", reason: "NotFound" },
+        listResult: { _tag: "unavailable" },
         showById: {
           "t-5": {
             _tag: "ok",

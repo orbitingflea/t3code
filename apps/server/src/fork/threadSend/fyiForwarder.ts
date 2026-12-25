@@ -171,46 +171,29 @@ export const forwardFyi = Effect.fn("fork.threadSend.forwardFyi")(function* (inp
     message: input.message,
     ...(input.sender === undefined ? {} : { sender: input.sender }),
   };
-  const stdin = yield* encodeFyiForwardPayloadJson(payload).pipe(
-    Effect.catch((error) =>
-      Effect.logWarning("fork.threadSend.fyiForwardFallback", {
-        threadId: input.threadId,
-        reason: error._tag,
-      }).pipe(Effect.as(undefined)),
+  const failure = yield* encodeFyiForwardPayloadJson(payload).pipe(
+    Effect.flatMap((stdin) =>
+      input.processRunner.run({
+        command,
+        args: [],
+        env,
+        stdin,
+        timeout: FYI_FORWARD_TIMEOUT,
+        timeoutBehavior: "timedOutResult",
+        maxOutputBytes: FYI_FORWARD_MAX_OUTPUT_BYTES,
+        outputMode: "truncate",
+      }),
     ),
+    Effect.map((result) => {
+      if (result.timedOut) return "timeout";
+      return result.code === 0 ? undefined : `exit_${result.code ?? "null"}`;
+    }),
+    Effect.catch((error) => Effect.succeed(error._tag)),
   );
-  if (stdin === undefined) return undefined;
-  const result = yield* input.processRunner
-    .run({
-      command,
-      args: [],
-      env,
-      stdin,
-      timeout: FYI_FORWARD_TIMEOUT,
-      timeoutBehavior: "timedOutResult",
-      maxOutputBytes: FYI_FORWARD_MAX_OUTPUT_BYTES,
-      outputMode: "truncate",
-    })
-    .pipe(
-      Effect.catch((error) =>
-        Effect.logWarning("fork.threadSend.fyiForwardFallback", {
-          threadId: input.threadId,
-          reason: error._tag,
-        }).pipe(Effect.as(undefined)),
-      ),
-    );
-  if (result === undefined) return undefined;
-  if (result.timedOut) {
+  if (failure !== undefined) {
     yield* Effect.logWarning("fork.threadSend.fyiForwardFallback", {
       threadId: input.threadId,
-      reason: "timeout",
-    });
-    return undefined;
-  }
-  if (result.code !== 0) {
-    yield* Effect.logWarning("fork.threadSend.fyiForwardFallback", {
-      threadId: input.threadId,
-      reason: `exit_${result.code ?? "null"}`,
+      reason: failure,
     });
     return undefined;
   }
