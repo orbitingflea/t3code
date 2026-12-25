@@ -187,6 +187,9 @@ it("keeps sent messages in the file, ahead of the next text, until they have lef
   writeCacheFile.mockReset();
   await saveComposerDrafts();
   expect(writeCacheFile.mock.lastCall?.[1]).toContain("Update the guide");
+  // Nothing changed since, so a file that could not be read at launch would stay as it is.
+  await saveComposerDrafts();
+  expect(writeCacheFile).toHaveBeenCalledTimes(1);
 });
 
 it("drops a removed environment's unsent new chat, picks and files included", async () => {

@@ -254,10 +254,10 @@ export function flushComposerDrafts(): Promise<void> {
   return writes;
 }
 
-/** Writes every draft now. Unlike {@linkcode flushComposerDrafts}, it rejects when that fails. */
+/** {@linkcode flushComposerDrafts} that also retries a failed write, and rejects when it fails. */
 export async function saveComposerDrafts(): Promise<void> {
-  save();
-  await writes;
+  if (lastWriteFailed) scheduleSave();
+  await flushComposerDrafts();
   if (lastWriteFailed) throw new Error("Could not save the composer drafts.");
 }
 
