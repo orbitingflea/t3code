@@ -63,28 +63,18 @@ export function createLiveVoiceTarget(input: LiveVoiceTargetInput): LiveVoiceTar
     const serverThread = Option.getOrUndefined(details.data)?.thread;
     const threadShell = readThreadShell(threadRef);
     const draftSession = store.getDraftThread(draftTarget);
-    const promotedTarget =
-      typeof draftTarget === "string" ? store.getPromotedDraftRedirect(draftTarget) : null;
-    if (
-      promotedTarget &&
-      (promotedTarget.environmentId !== environmentId || promotedTarget.threadId !== threadId)
-    ) {
-      return null;
-    }
-    const isServerBound = Boolean(serverThread || threadShell || threadCreated || promotedTarget);
-    if (
-      !isServerBound &&
-      draftSession &&
-      (draftSession.environmentId !== environmentId || draftSession.threadId !== threadId)
-    ) {
-      return null;
-    }
-
     const liveTarget = resolveLiveComposerDraftTarget(draftTarget);
+    if (draftSeed.isLocalDraft) {
+      const liveThread = typeof liveTarget === "string" ? draftSession : liveTarget;
+      if (liveThread?.environmentId !== environmentId || liveThread.threadId !== threadId) {
+        return null;
+      }
+    }
+    const isServerBound = Boolean(
+      serverThread || threadShell || threadCreated || typeof liveTarget !== "string",
+    );
     const composerDraft = store.getComposerDraft(
-      draftSeed.isLocalDraft && isServerBound
-        ? threadRef
-        : (liveTarget ?? (isServerBound ? threadRef : draftTarget)),
+      draftSeed.isLocalDraft && isServerBound ? threadRef : (liveTarget ?? threadRef),
     );
     const activeProjectId =
       serverThread?.projectId ??
