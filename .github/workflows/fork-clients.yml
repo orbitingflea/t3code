@@ -4,8 +4,8 @@ name: Fork Clients
 # AppImage and Android APKs, running on GitHub's standard runners. Pull requests verify
 # packaging without signing or publishing. Main runs (manual or daily when main
 # moved) sign the Android APKs, publish a GitHub Release, and update the
-# `update-feed` release (`nightly.json` for desktop, `android.json` for mobile),
-# which must already exist.
+# `update-feed` release (`nightly.json` for desktop, `android.json` for mobile).
+# Create that release once by hand, empty: `gh release create update-feed --prerelease`.
 #
 #   gh workflow run fork-clients.yml --ref main -f platform=all
 on:
@@ -87,7 +87,8 @@ jobs:
           INPUT_PLATFORM: ${{ inputs.platform || 'all' }}
           INPUT_PUBLISH: ${{ inputs.publish }}
           REF_NAME: ${{ github.ref }}
-          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
@@ -109,10 +110,13 @@ jobs:
           fi
 
           if [[ "$EVENT_NAME" == "schedule" ]]; then
-            base="https://github.com/${REPO}/releases/download/update-feed"
-            nightly_sha="$(curl -fsSL "${base}/nightly.json" | jq -r .commit_sha)"
-            android_sha="$(curl -fsSL "${base}/android.json" | jq -r .commitSha)"
-            if [[ "$nightly_sha" == "$HEAD_SHA" && "$android_sha" == "$HEAD_SHA" ]]; then
+            current=0
+            feeds="$(gh release view update-feed --json assets --jq '.assets[].url')"
+            for feed in $feeds; do
+              published="$(curl -fsSL "$feed" | jq -r '.commit_sha // .commitSha')"
+              if [[ "$published" == "$HEAD_SHA" ]]; then current=$((current + 1)); fi
+            done
+            if [[ "$current" == 2 ]]; then
               echo "Skipping scheduled run: both feeds already match ${HEAD_SHA}."
               build_windows=false
               build_android=false
@@ -207,6 +211,7 @@ jobs:
       rust_target: x86_64-unknown-linux-gnu
       resource_key: linux-x64
       cli_archive: true
+      launch_check: true
 
   windows:
     name: Desktop Windows x64
@@ -529,16 +534,17 @@ jobs:
       - name: Refuse a commit older than the published one
         env:
           GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
+          GH_REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          base="https://github.com/${REPO}/releases/download/update-feed"
-          for feed in nightly.json android.json; do
-            published="$(curl -fsSL "${base}/${feed}" | jq -r '.commit_sha // .commitSha')"
-            status="$(gh api "repos/${REPO}/compare/${published}...${HEAD_SHA}" --jq .status)"
+          # A feed that is not there yet, or was deleted to pull a build, blocks nothing.
+          feeds="$(gh release view update-feed --json assets --jq '.assets[].url')"
+          for feed in $feeds; do
+            published="$(curl -fsSL "$feed" | jq -r '.commit_sha // .commitSha')"
+            status="$(gh api "repos/${GH_REPO}/compare/${published}...${HEAD_SHA}" --jq .status)"
             if [[ "$status" != "ahead" && "$status" != "identical" ]]; then
-              echo "::error::${HEAD_SHA} is ${status} compared with ${published}, which ${feed} already publishes."
+              echo "::error::${HEAD_SHA} is ${status} compared with ${published}, which ${feed##*/} already publishes."
               exit 1
             fi
           done
