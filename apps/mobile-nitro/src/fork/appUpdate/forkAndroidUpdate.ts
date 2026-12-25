@@ -13,6 +13,8 @@ import { platformFetch } from "../../platform/globals.ts";
 import { t3Platform } from "../../platform/native.ts";
 import { isAttachmentPickerActive } from "../../state/composerAttachments.ts";
 import { flushComposerDrafts } from "../../state/composerDrafts.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { launchingChatsAtom } from "../../state/threadOutbox.ts";
 
 let controller: AndroidSelfUpdateController | undefined;
 
@@ -44,7 +46,9 @@ export function getForkAndroidUpdateController(): AndroidSelfUpdateController {
     },
     flushPendingWrites: () => flushComposerDrafts(),
     isSafeToInstallInBackground: () =>
-      !isAttachmentPickerActive() && currentAppState() === "background",
+      !isAttachmentPickerActive() &&
+      appAtomRegistry.get(launchingChatsAtom).length === 0 &&
+      currentAppState() === "background",
   });
   return controller;
 }
