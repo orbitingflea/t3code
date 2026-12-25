@@ -11,11 +11,13 @@ import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settin
 import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import type * as SqlClient from "effect/sql/SqlClient";
 
 import { isScheduledFreshRun } from "../../orchestration-v2/contextBoundary.ts";
 import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { continuationFailedBeforePrompt } from "../../orchestration-v2/RestartBackgroundNote.ts";
 import type * as ServerSettings from "../../serverSettings.ts";
+import { loadBoundedRecoveryProjection } from "../recoveryProjection.ts";
 
 export const TRANSIENT_RETRY_PREFIX = "transient-retry:";
 const RETRY_BACKOFF_MS = [10_000, 30_000] as const;
@@ -52,10 +54,16 @@ const ENDED_RUN_STATUSES: ReadonlySet<string> = new Set([
   "rolled_back",
 ]);
 
-const TRANSIENT_RETRY_PROJECTION_FILTER = {
-  turnItemTypes: ["error", "user_message", "run_interrupt_request"] as const,
-  runtimeRequestStatuses: ["pending"] as const,
-};
+export const loadTransientRecoveryProjection = (
+  store: ProjectionStore.ProjectionStoreV2["Service"],
+  threadId: ThreadId,
+  sql?: SqlClient.SqlClient,
+) =>
+  loadBoundedRecoveryProjection(store, threadId, {
+    retryPrefix: TRANSIENT_RETRY_PREFIX,
+    maxConsecutiveRetries: RETRY_BACKOFF_MS.length,
+    ...(sql === undefined ? {} : { sql }),
+  });
 
 /**
  * Retries a thread whose latest run failed with a retryable provider or transport error, after
@@ -183,11 +191,7 @@ const checkStaleTransientRetryUnderLock = Effect.fn(
 ) {
   const existing = yield* deps.projectionStore.findThread(command.threadId);
   if (existing === null) return true;
-  const projection = yield* deps.projectionStore.getThreadRecords(
-    command.threadId,
-    ["runs", "messages", "turnItems", "providerTurns", "runtimeRequests"],
-    TRANSIENT_RETRY_PROJECTION_FILTER,
-  );
+  const projection = yield* loadTransientRecoveryProjection(deps.projectionStore, command.threadId);
   const settings = yield* deps.serverSettings.getSettings.pipe(Effect.orDie);
   if (
     !resolveProjectProviderInstanceEnabled(

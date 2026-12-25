@@ -69,6 +69,7 @@ import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
 import {
   buildTransientRetryCommand,
+  loadTransientRecoveryProjection,
   MAX_FAILURE_AGE_MS,
   SNOOZE_WAKE_MARGIN_MS,
   TRANSIENT_RETRY_PREFIX,
@@ -642,6 +643,7 @@ const withWorker = <A>(
     readonly dispatched: Queue.Queue<{ readonly commandId: string; readonly messageId: string }>;
     readonly fail: (ordinal: number, second: number, userMessageId?: string) => Effect.Effect<void>;
     readonly sql: SqlClient.SqlClient;
+    readonly store: ProjectionStore.ProjectionStoreV2["Service"];
   }) => Effect.Effect<A>,
   options?: {
     readonly startOffsetSeconds?: number;
@@ -705,7 +707,7 @@ const withWorker = <A>(
       yield* fail(1, 0);
       if (options?.beforeLayer !== undefined) yield* options.beforeLayer(sql);
       let nextOrdinal = 2;
-      return yield* body({ dispatched, fail, sql }).pipe(
+      return yield* body({ dispatched, fail, sql, store }).pipe(
         Effect.provide(
           TransientFailureRecoveryWorker.layer.pipe(
             Layer.provide(
@@ -812,18 +814,33 @@ it.effect("the worker creates and uses a fork partial index for failed-run candi
           [retryId(1)],
           "sweep builds the index and dispatches",
         );
-        const plan = yield* sql<{ readonly detail: string }>`
-          EXPLAIN QUERY PLAN
-          SELECT run.thread_id
-          FROM orchestration_v2_projection_runs run
-          JOIN orchestration_v2_projection_threads t ON t.thread_id = run.thread_id
-          WHERE run.status = 'failed' AND run.completed_at >= ${DateTime.formatIso(at(0))}
-            AND t.deleted_at IS NULL`.pipe(Effect.orDie);
+        const [querySql, params] = TransientFailureRecoveryWorker.transientCandidateQuery(
+          sql,
+          DateTime.formatIso(at(0)),
+        ).compile();
+        const plan = yield* sql
+          .unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${querySql}`, params)
+          .pipe(Effect.orDie);
+        const summary = plan.map((r) => r.detail).join("; ");
         assert.isTrue(
           plan.some((row) =>
             row.detail.includes("USING COVERING INDEX fork_transient_failure_runs_idx"),
           ),
-          `candidate query should use covering index fork_transient_failure_runs_idx, got: ${plan.map((r) => r.detail).join("; ")}`,
+          `candidate query should use covering index fork_transient_failure_runs_idx, got: ${summary}`,
+        );
+        assert.isTrue(
+          plan.some((row) =>
+            row.detail.includes("orchestration_v2_projection_runs_last_executed_idx"),
+          ),
+          `candidate query should use last_executed index, got: ${summary}`,
+        );
+        // Recovered thread (now running retry) is excluded by the candidate SQL before record loads.
+        assert.deepStrictEqual(
+          yield* TransientFailureRecoveryWorker.transientCandidateQuery(
+            sql,
+            DateTime.formatIso(at(0)),
+          ).pipe(Effect.orDie),
+          [],
         );
       }),
     {
@@ -833,6 +850,20 @@ it.effect("the worker creates and uses a fork partial index for failed-run candi
           Effect.orDie,
         ),
     },
+  ),
+);
+
+it.effect("bounded transient loader reads only the latest failed run's items", () =>
+  withWorker(0, ({ fail, sql, store }) =>
+    Effect.gen(function* () {
+      yield* fail(2, 5, "user-msg-2");
+      const proj = yield* loadTransientRecoveryProjection(store, threadId, sql).pipe(Effect.orDie);
+      assert.deepStrictEqual(
+        proj.runs.map((r) => r.id),
+        [runId(2)],
+      );
+      assert.isTrue(proj.turnItems.every((i) => i.runId === runId(2)));
+    }),
   ),
 );
 

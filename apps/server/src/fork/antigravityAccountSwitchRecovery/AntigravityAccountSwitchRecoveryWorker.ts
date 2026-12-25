@@ -1,7 +1,7 @@
 import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { routineSpan } from "@t3tools/shared/observability";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -24,7 +24,27 @@ import { forkParked } from "../../serverActivation.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as Cli from "../antigravityCliRuntime/antigravityCliRuntime.ts";
 import { isLaunchHookEnabled } from "../launchHook/launchHook.ts";
+import {
+  affectsRecovery,
+  RECOVERY_CLOCK_MARGIN_MS,
+  recoveryCandidateQuery,
+} from "../recoveryProjection.ts";
 import * as R from "./AntigravityAccountSwitchRecovery.ts";
+
+export const antigravityCandidateQuery = (sql: SqlClient.SqlClient, cutoffIso: string) =>
+  recoveryCandidateQuery(sql, {
+    cutoffIso,
+    seed: sql`SELECT f.thread_id FROM orchestration_v2_projection_turn_items f
+      WHERE f.type = 'error' AND f.status = 'failed'
+        AND CASE WHEN json_valid(f.payload_json)
+          THEN json_extract(f.payload_json, '$.failure.class') = 'usage_limit' ELSE 0 END`,
+    failureWhere: sql`json_extract(e.payload_json, '$.failure.class') = 'usage_limit'`,
+    extraWhere: sql`EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_provider_threads pt
+      WHERE pt.thread_id = t.thread_id
+        AND pt.provider_instance_id = r.provider_instance_id AND pt.driver = 'antigravity'
+    )`,
+  });
 
 const readDiskCli = Effect.fnUntraced(
   function* (stateDir: string, sessionId: string) {
@@ -57,36 +77,32 @@ export const layer = Layer.effectDiscard(
     const nextId = (yield* SecureRandom.SecureRandom).uuidV4();
     const observed = new Map<string, Cli.AntigravityCliAccount | null>();
     const due = DueHint.make();
-    const onEvent = (e: OrchestrationV2DomainEvent) =>
-      e.type.startsWith("thread.") ||
-      e.type === "run.updated" ||
-      e.type === "runtime-request.updated" ||
-      (e.type === "turn-item.updated" && e.payload.type === "error")
-        ? due.invalidate
-        : Effect.void;
-    yield* forkParked(Stream.runForEach(orchestrator.streamDomainEvents, onEvent));
+    yield* forkParked(
+      Stream.runForEach(orchestrator.streamDomainEvents, (e) =>
+        affectsRecovery(e) ? due.invalidate : Effect.void,
+      ),
+    );
     yield* forkParked(Stream.runForEach(settings.streamChanges, () => due.invalidate));
     const sweep = Effect.fn("AntigravityAccountSwitchRecoveryWorker.sweep", {
       attributes: routineSpan,
     })(function* () {
-      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      const now = yield* DateTime.now;
+      const nowMs = DateTime.toEpochMillis(now);
       if (yield* due.isIdle(nowMs)) return;
       const readVersion = yield* due.version;
       const prefs = yield* settings.getSettings;
-      const rows = yield* sql<{ readonly thread_id: ThreadId }>`
-        SELECT t.thread_id FROM orchestration_v2_projection_threads t
-        WHERE t.deleted_at IS NULL AND t.archived_at IS NULL AND t.thread_id IN (
-          SELECT f.thread_id FROM orchestration_v2_projection_turn_items f
-          WHERE f.type = 'error' AND f.status = 'failed'
-            AND CASE WHEN json_valid(f.payload_json)
-              THEN json_extract(f.payload_json, '$.failure.class') = 'usage_limit' ELSE 0 END
-        )`;
+      const cutoffIso = DateTime.formatIso(
+        DateTime.subtract(now, {
+          milliseconds: R.MAX_ACCOUNT_SWITCH_AGE_MS + RECOVERY_CLOCK_MARGIN_MS,
+        }),
+      );
+      const rows = yield* antigravityCandidateQuery(sql, cutoffIso).pipe(NodeSqliteClient.readOnly);
       const eligible = new Set<string>();
       let acted = false;
       let hadError = false;
       let nextDueMs = Infinity;
       const check = Effect.fnUntraced(function* (threadId: ThreadId) {
-        const proj = yield* R.loadRecoveryProjection(projections, threadId);
+        const proj = yield* R.loadRecoveryProjection(projections, threadId, sql);
         const { projectId, modelSelection: ms } = proj.thread;
         if (!resolveProjectProviderInstanceEnabled(prefs, projectId, ms.instanceId))
           return Infinity;
