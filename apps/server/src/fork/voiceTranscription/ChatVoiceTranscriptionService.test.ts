@@ -79,10 +79,7 @@ import {
   VOICE_TRANSCRIPTION_RETRY_DELAY,
 } from "./voiceTranscriptionRunner.ts";
 import * as ChatVoiceTranscriptionService from "./ChatVoiceTranscriptionService.ts";
-import {
-  prepareVoiceMessageForDelivery,
-  undeliveredHistoryAttachments,
-} from "./VoiceTurnDelivery.ts";
+import { prepareVoiceMessageForDelivery } from "./VoiceTurnDelivery.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const antigravityInstanceId = ProviderInstanceId.make("antigravity");
@@ -887,7 +884,7 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("stops waiting for a steered recording and keeps it when its turn ends", () =>
+it.effect("stops waiting for a steered recording when its turn ends", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-steer-ended-" });
@@ -954,7 +951,6 @@ it.effect("stops waiting for a steered recording and keeps it when its turn ends
       });
 
       assert.strictEqual((yield* Fiber.join(delivery))._tag, "cancelled");
-      assert.deepStrictEqual(undeliveredHistoryAttachments(message, false), [att]);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

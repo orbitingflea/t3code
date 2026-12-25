@@ -62,7 +62,7 @@ import { trackDelivery } from "../fork/recoveryHandoff.ts";
 import * as Recovery from "../fork/recoverySession.ts";
 import {
   prepareVoiceMessageForDelivery,
-  undeliveredHistoryAttachments,
+  stripChatVoiceAttachments,
   waitForPendingVoiceTranscriptsBeforeLease,
 } from "../fork/voiceTranscription/VoiceTurnDelivery.ts";
 import * as ServerConfig from "../config.ts";
@@ -2417,7 +2417,7 @@ export const layer: Layer.Layer<
             item.type === "user_message" &&
             item.runId !== null &&
             (runsById.get(item.runId)?.ordinal ?? 0) > lastPromptOrdinal
-              ? undeliveredHistoryAttachments(item, targetSupportsNativeAudio)
+              ? item.attachments
               : [],
           );
           return { handoffs, attachments };
@@ -3195,11 +3195,7 @@ export const layer: Layer.Layer<
                   item.runId !== null &&
                   unansweredRunIds.has(item.runId),
               )
-              .flatMap((item) =>
-                item.type === "user_message"
-                  ? undeliveredHistoryAttachments(item, targetSupportsNativeAudio)
-                  : [],
-              );
+              .flatMap((item) => (item.type === "user_message" ? item.attachments : []));
       const pendingAttachments = (retry: typeof retryHandoff) =>
         [...retry.attachments, ...handedOffAttachments].filter(
           (attachment, index, all) =>
@@ -3554,7 +3550,10 @@ export const layer: Layer.Layer<
           const missedAttachments =
             compact || slashCommand
               ? []
-              : pendingAttachments(retryHandoff).filter(
+              : (targetSupportsNativeAudio
+                  ? pendingAttachments(retryHandoff)
+                  : stripChatVoiceAttachments(pendingAttachments(retryHandoff))
+                ).filter(
                   (missed) =>
                     !turnInput.message.attachments.some((current) => current.id === missed.id),
                 );

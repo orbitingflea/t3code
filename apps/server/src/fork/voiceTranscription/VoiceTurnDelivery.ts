@@ -82,17 +82,10 @@ function voiceTranscriptError(message: OrchestrationV2ConversationMessage): stri
   return null;
 }
 
-/** History carries only text, so a recording still has to ride on the prompt until its words are in that text. */
-export function undeliveredHistoryAttachments(
-  message: Pick<OrchestrationV2ConversationMessage, "attachments" | "voiceTranscripts">,
-  targetSupportsNativeAudio: boolean,
+export function stripChatVoiceAttachments(
+  attachments: ReadonlyArray<ChatAttachment>,
 ): ReadonlyArray<ChatAttachment> {
-  if (targetSupportsNativeAudio) return message.attachments;
-  return message.attachments.filter(
-    (attachment) =>
-      !isChatVoiceAttachment(attachment) ||
-      message.voiceTranscripts?.[attachment.id]?.status !== "completed",
-  );
+  return attachments.filter((attachment) => !isChatVoiceAttachment(attachment));
 }
 
 /** Spoken words reach the model as speech, never as a slash command that the server or provider runs. */
