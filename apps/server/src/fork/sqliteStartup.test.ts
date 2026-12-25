@@ -1,12 +1,17 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, it } from "@effect/vitest";
 import { SILENT_TRIGGER_MESSAGE_ID_PREFIX } from "@t3tools/contracts/fork/threadSendOptions";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
+import { EventId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { runForkSqliteStartup, syncMessageSearchTriggers } from "./sqliteStartup.ts";
 
@@ -15,6 +20,7 @@ const makeLayer = () => {
   return Layer.mergeAll(
     databaseLayer,
     ProjectionStore.layer.pipe(Layer.provide(databaseLayer), Layer.provide(NodeCrypto.layerDigest)),
+    ThreadSearch.layer.pipe(Layer.provide(databaseLayer)),
   );
 };
 
@@ -454,5 +460,261 @@ describe("fork/sqliteStartup", () => {
         // Idempotent second invocation succeeds cleanly.
         yield* runForkSqliteStartup();
       }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("backfills inline_work_output for existing spoken replies once on startup", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const ts = "2026-12-24T12:00:00.000Z";
+      yield* sql`DELETE FROM fork_migrations WHERE name = 'spoken_inline_work_output_v1'`;
+      yield* sql`
+          INSERT INTO orchestration_v2_projection_threads (
+            thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+            active_provider_thread_id, created_at, updated_at, archived_at, deleted_at, payload_json
+          ) VALUES (
+            'thread:spoken-backfill', 'project:spoken-backfill', 'Spoken', 'codex', 'full-access',
+            'default', NULL, ${ts}, ${ts}, NULL, NULL, '{}'
+          )
+        `;
+      const insertTool = (id: string, ordinal: number, payload: Record<string, unknown>) => sql`
+          INSERT INTO orchestration_v2_projection_turn_items (
+            turn_item_id, thread_id, run_id, node_id, provider_thread_id,
+            type, status, ordinal, inline_work_output, payload_json, updated_at
+          ) VALUES (
+            ${id}, 'thread:spoken-backfill', NULL, NULL, NULL,
+            'dynamic_tool', 'completed', ${ordinal}, 0, ${JSON.stringify(payload)}, ${ts}
+          )
+        `;
+      yield* insertTool("item:spoken-output", 1, {
+        id: "item:spoken-output",
+        type: "dynamic_tool",
+        toolName: "custom_tool",
+        output: { spokenMessage: { status: "completed" } },
+      });
+      yield* insertTool("item:voice-speak", 2, {
+        id: "item:voice-speak",
+        type: "dynamic_tool",
+        toolName: "mcp__t3__voice_speak",
+        output: {},
+      });
+      yield* insertTool("item:normal-tool", 3, {
+        id: "item:normal-tool",
+        type: "dynamic_tool",
+        toolName: "read_file",
+        output: { ok: true },
+      });
+
+      yield* runForkSqliteStartup();
+
+      const rows = yield* sql<{
+        readonly turn_item_id: string;
+        readonly inline_work_output: number;
+      }>`
+          SELECT turn_item_id, inline_work_output
+          FROM orchestration_v2_projection_turn_items
+          WHERE thread_id = 'thread:spoken-backfill'
+          ORDER BY ordinal ASC
+        `;
+      assert.deepEqual(rows, [
+        { turn_item_id: "item:spoken-output", inline_work_output: 1 },
+        { turn_item_id: "item:voice-speak", inline_work_output: 1 },
+        { turn_item_id: "item:normal-tool", inline_work_output: 0 },
+      ]);
+
+      // Second run skips backfill because the marker is recorded.
+      let updateCount = 0;
+      const trackingSql = new Proxy(sql, {
+        apply(target, thisArg, argArray) {
+          const rawText = Array.isArray(argArray[0])
+            ? (argArray[0] as ReadonlyArray<string>).join("?")
+            : "";
+          if (rawText.includes("SET inline_work_output = 1")) {
+            updateCount += 1;
+          }
+          return Reflect.apply(target, thisArg, argArray);
+        },
+      });
+      yield* runForkSqliteStartup().pipe(Effect.provideService(SqlClient.SqlClient, trackingSql));
+      assert.equal(updateCount, 0);
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("indexes attachment-only placeholder voice messages once transcription completes", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const threadSearch = yield* ThreadSearch.ThreadSearch;
+      const now = DateTime.makeUnsafe("2026-12-24T12:00:00.000Z");
+      const threadId = ThreadId.make("thread:voice-search");
+      const projectId = ProjectId.make("project:voice-search");
+      const messageId = MessageId.make("msg:voice-search-1");
+      const instanceId = ProviderInstanceId.make("codex");
+      const nowIso = DateTime.formatIso(now);
+
+      yield* sql`
+        INSERT INTO projection_projects (
+          project_id, title, workspace_root, default_model_selection_json, scripts_json,
+          created_at, updated_at, deleted_at
+        ) VALUES (
+          ${projectId}, 'Voice search project', '/tmp/voice-search', NULL, '[]',
+          ${nowIso}, ${nowIso}, NULL
+        )
+      `;
+
+      yield* store.apply({
+        id: EventId.make("evt:voice-search-thread"),
+        type: "thread.created",
+        threadId,
+        occurredAt: now,
+        payload: {
+          createdBy: "user",
+          creationSource: "web",
+          id: threadId,
+          projectId,
+          title: "Voice search thread",
+          providerInstanceId: instanceId,
+          modelSelection: { instanceId, model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          lineage: {
+            parentThreadId: null,
+            relationshipToParent: null,
+            rootThreadId: threadId,
+          },
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+      });
+
+      const baseMessage = {
+        id: messageId,
+        threadId,
+        runId: null,
+        nodeId: null,
+        role: "user" as const,
+        text: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+        attachments: [
+          {
+            type: "file" as const,
+            id: "att-voice-1",
+            name: "voice-1.wav",
+            mimeType: "audio/wav",
+            sizeBytes: 128,
+          },
+        ],
+        streaming: false,
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      // Pending voice message with placeholder text stays excluded from FTS5.
+      yield* store.apply({
+        id: EventId.make("evt:voice-search-pending"),
+        type: "message.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          ...baseMessage,
+          voiceTranscripts: {
+            "att-voice-1": { status: "pending", updatedAt: "2026-12-24T12:00:00.000Z" },
+          },
+        },
+      });
+      const pendingHits = yield* sql`
+          SELECT rowid FROM orchestration_v2_message_search WHERE text MATCH '"analyze"'
+        `;
+      assert.equal(pendingHits.length, 0);
+
+      // Once transcription completes, both FTS5 and thread search find the transcript.
+      yield* store.apply({
+        id: EventId.make("evt:voice-search-completed"),
+        type: "message.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          ...baseMessage,
+          voiceTranscripts: {
+            "att-voice-1": {
+              status: "completed",
+              transcript: "deploy 部署 orbital telemetry",
+              updatedAt: "2026-12-24T12:00:05.000Z",
+            },
+          },
+        },
+      });
+      const completedHits = yield* sql`
+          SELECT rowid FROM orchestration_v2_message_search WHERE text MATCH '"orbital"'
+        `;
+      assert.equal(completedHits.length, 1);
+
+      const ftsSearch = yield* threadSearch.search({
+        query: "orbital",
+        limit: 10,
+      });
+      assert.isTrue(ftsSearch.matches.some((match) => match.threadId === threadId));
+
+      const cjkSearch = yield* threadSearch.search({
+        query: "部署",
+        limit: 10,
+      });
+      assert.isTrue(cjkSearch.matches.some((match) => match.threadId === threadId));
+
+      // A cleared search_text (for example after an upstream search_text refresh migration)
+      // must never fall back to indexing the literal bootstrap prompt, and startup restores
+      // search_text + cjk_bigrams so FTS5, CJK, and scan search find the transcript again.
+      yield* sql`
+        UPDATE orchestration_v2_projection_messages
+        SET search_text = NULL, cjk_bigrams = NULL
+        WHERE message_id = ${messageId}
+      `;
+      const wipedBootstrapHits = yield* sql`
+        SELECT rowid FROM orchestration_v2_message_search WHERE text MATCH '"analyze"'
+      `;
+      assert.equal(wipedBootstrapHits.length, 0);
+      const wipedBootstrapSearch = yield* threadSearch.search({
+        query: "analyze",
+        limit: 10,
+      });
+      assert.isFalse(wipedBootstrapSearch.matches.some((match) => match.threadId === threadId));
+
+      yield* sql`DELETE FROM fork_migrations WHERE name = 'voice_message_search_text_v1'`;
+      yield* runForkSqliteStartup();
+
+      const restoredFtsSearch = yield* threadSearch.search({
+        query: "orbital",
+        limit: 10,
+      });
+      assert.isTrue(restoredFtsSearch.matches.some((match) => match.threadId === threadId));
+
+      const restoredCjkSearch = yield* threadSearch.search({
+        query: "部署",
+        limit: 10,
+      });
+      assert.isTrue(restoredCjkSearch.matches.some((match) => match.threadId === threadId));
+
+      const restoredBootstrapHits = yield* sql`
+        SELECT rowid FROM orchestration_v2_message_search WHERE text MATCH '"analyze"'
+      `;
+      assert.equal(restoredBootstrapHits.length, 0);
+
+      // Scan fallback (without FTS5) also finds the transcribed placeholder message.
+      yield* sql`DROP TABLE orchestration_v2_message_search`;
+      const scanSearch = yield* threadSearch.search({
+        query: "telemetry",
+        limit: 10,
+      });
+      assert.isTrue(scanSearch.matches.some((match) => match.threadId === threadId));
+    }).pipe(Effect.provide(makeLayer())),
   );
 });

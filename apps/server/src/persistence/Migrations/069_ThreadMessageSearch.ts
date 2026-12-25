@@ -45,7 +45,7 @@ export default Effect.gen(function* () {
     INSERT INTO orchestration_v2_message_search (rowid, text)
     SELECT messages.rowid, ${indexedMessageText(sql, "messages.payload_json")}
     FROM orchestration_v2_projection_messages AS messages
-    WHERE ${indexedMessageCondition(sql)}
+    WHERE ${indexedMessageCondition(sql, "messages", false)}
       AND json_extract(messages.payload_json, '$.text') IS NOT NULL
   `;
 });
