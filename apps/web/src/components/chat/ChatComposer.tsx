@@ -2599,6 +2599,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     canOperateThread &&
     environmentUnavailable === null &&
     !projectSelectionRequired &&
+    !isPreparingWorktree &&
     resolveLiveVoiceAvailability({
       ...liveVoice,
       acceptsAudio: modelAcceptsAudio,
