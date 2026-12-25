@@ -4,6 +4,7 @@ import {
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
+  CommandId,
   EnvironmentId,
   EventId,
   MessageId,
@@ -17,6 +18,7 @@ import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttach
 import {
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
+  type RepositoryIdentity,
 } from "@t3tools/contracts/environment";
 import {
   EnvironmentAuthenticatedAuth,
@@ -41,14 +43,18 @@ import { expect, it } from "@effect/vitest";
 import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
 import { restoreHistoryPageBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
+import * as TestClock from "effect/testing/TestClock";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as Etag from "effect/http/Etag";
@@ -158,8 +164,15 @@ const rolledBackRun = Schema.decodeSync(OrchestrationV2Run)({
 const serveOrchestrationHttp = (
   allowed: () => boolean,
   getThreadSnapshot?: ThreadManagementService.ThreadManagementServiceShape["getThreadSnapshot"],
+  options?: {
+    readonly wrapThreadManagement?: (
+      base: ThreadManagementService.ThreadManagementServiceShape,
+    ) => ThreadManagementService.ThreadManagementServiceShape;
+    readonly getRepositoryIdentity?: (workspaceRoot: string) => RepositoryIdentity | null;
+  },
 ) =>
   Effect.gen(function* () {
+    const outerClock = yield* Clock.Clock;
     const runtime = ProviderReplayHarness.layerWithRegistry(
       { name: "thread-transcript" },
       ProviderAdapterRegistry.layerFromAdapters([]),
@@ -189,6 +202,8 @@ const serveOrchestrationHttp = (
         },
       ],
     });
+    const baseTm = Context.get(services, ThreadManagementService.ThreadManagementService);
+    const wrappedTm = options?.wrapThreadManagement ? options.wrapThreadManagement(baseTm) : baseTm;
     const routes = HttpApiBuilder.layer(TranscriptTestApi).pipe(
       Layer.provide(OrchestrationHttp.layer),
       Layer.provide(
@@ -212,12 +227,11 @@ const serveOrchestrationHttp = (
       ),
       Layer.provide(
         Layer.succeedContext(
-          getThreadSnapshot === undefined
-            ? services
-            : Context.add(services, ThreadManagementService.ThreadManagementService, {
-                ...Context.get(services, ThreadManagementService.ThreadManagementService),
-                getThreadSnapshot,
-              }),
+          Context.add(
+            services,
+            ThreadManagementService.ThreadManagementService,
+            getThreadSnapshot === undefined ? wrappedTm : { ...wrappedTm, getThreadSnapshot },
+          ),
         ),
       ),
       Layer.provide(
@@ -225,15 +239,15 @@ const serveOrchestrationHttp = (
           ProjectEnrichmentService,
           Effect.gen(function* () {
             const changes = yield* PubSub.unbounded<ProjectEnrichmentChange>();
-            const empty = {
-              repositoryIdentity: null,
+            const enrichmentFor = (workspaceRoot: string) => ({
+              repositoryIdentity: options?.getRepositoryIdentity?.(workspaceRoot) ?? null,
               faviconPath: null,
               repositoryIdentityResolved: false,
-            };
+            });
             return ProjectEnrichmentService.of({
-              peek: () => Effect.succeed(empty),
+              peek: (root) => Effect.succeed(enrichmentFor(root)),
               request: () => Effect.void,
-              getAvailable: () => Effect.succeed(empty),
+              getAvailable: (root) => Effect.succeed(enrichmentFor(root)),
               readRepositoryIdentity: () => Effect.succeed(null),
               invalidate: () => Effect.void,
               refreshRepositoryIdentity: () => Effect.void,
@@ -242,6 +256,7 @@ const serveOrchestrationHttp = (
           }),
         ),
       ),
+      Layer.provide(Layer.succeed(Clock.Clock, outerClock)),
       Layer.provide(HttpPlatform.layer),
       Layer.provide(Etag.layerWeak),
       Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerDigest)),
@@ -1883,5 +1898,279 @@ it.effect(
       );
       expect(start.detached).toBe(true);
       expect(start.items[0]?.sourceItemId).toBe("item:compat:u");
+    }),
+);
+
+it.effect(
+  "coalesces shell snapshot builds, serves 304 on If-None-Match, and invalidates on sequence, enrichment, and snooze expiry",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(DateTime.toEpochMillis(now));
+      let allowed = true;
+      let readShellCalls = 0;
+      let repoIdentity: RepositoryIdentity | null = null;
+      const gateEntered = yield* Deferred.make<void>();
+      const gateRelease = yield* Deferred.make<void>();
+      let gateFirstBuild = true;
+
+      const { services, eventSink, handler } = yield* serveOrchestrationHttp(
+        () => allowed,
+        undefined,
+        {
+          getRepositoryIdentity: () => repoIdentity,
+          wrapThreadManagement: (base) => ({
+            ...base,
+            readShellSnapshot: (input) =>
+              Effect.gen(function* () {
+                readShellCalls++;
+                if (gateFirstBuild) {
+                  gateFirstBuild = false;
+                  yield* Deferred.succeed(gateEntered, undefined);
+                  yield* Deferred.await(gateRelease);
+                }
+                return yield* base.readShellSnapshot(input);
+              }),
+          }),
+        },
+      );
+      const eventStore = Context.get(services, OrchestrationEventStore.OrchestrationEventStore);
+      const projectEvent = yield* eventStore.appendProjectEvent({
+        eventId: EventId.make("cache-project-create"),
+        aggregateKind: "project",
+        aggregateId: thread.projectId,
+        type: "project.created",
+        occurredAt: DateTime.formatIso(now),
+        commandId: CommandId.make("cmd-cache-project"),
+        causationEventId: null,
+        correlationId: CommandId.make("cmd-cache-project"),
+        payload: {
+          projectId: thread.projectId,
+          title: "Cache Project",
+          workspaceRoot: "/workspace/cache-project",
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: DateTime.formatIso(now),
+          updatedAt: DateTime.formatIso(now),
+        },
+        metadata: {},
+      });
+      yield* Context.get(services, ProjectStore.ProjectStoreV2).apply(projectEvent);
+      yield* eventStore.publishCommitted([projectEvent]);
+
+      const snoozeExpiry = DateTime.makeUnsafe(DateTime.toEpochMillis(now) + 20_000);
+      yield* eventSink.write({
+        events: Array.from({ length: 26 }, (_, index) => {
+          const id = ThreadId.make(`cache-settled-${index}`);
+          return {
+            id: EventId.make(`cache-create-${id}`),
+            type: "thread.created" as const,
+            threadId: id,
+            occurredAt: now,
+            payload: {
+              ...thread,
+              id,
+              lineage: { ...thread.lineage, rootThreadId: id },
+              settledOverride: "settled" as const,
+              settledAt: DateTime.makeUnsafe(Date.UTC(2026, 8, 1 + index)),
+              ...(index === 0 ? { snoozedUntil: snoozeExpiry } : {}),
+            },
+          };
+        }),
+      });
+
+      const fetchShell = (query: string, headers?: Record<string, string>) =>
+        handler(
+          new Request(`http://localhost/api/orchestration/shell${query}`, {
+            headers: {
+              [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT,
+              ...headers,
+            },
+          }),
+        );
+
+      const q = "?omitOlderSettled=1&compactShell=1&compactIds=1";
+      const first = fetchShell(q);
+      yield* Deferred.await(gateEntered);
+      const storm = [first, fetchShell(q), fetchShell(q), fetchShell(q), fetchShell(q)];
+      yield* Deferred.succeed(gateRelease, undefined);
+      const responses = yield* Effect.forEach(storm, (pending) => Effect.promise(() => pending), {
+        concurrency: "unbounded",
+      });
+      expect(readShellCalls).toBe(1);
+      const etag = responses[0]!.headers.get("etag")!;
+      expect(etag).toMatch(/^W\/"shs-[0-9a-f]{32}"$/);
+      for (const res of responses) {
+        expect(res.status).toBe(200);
+        expect(res.headers.get("etag")).toBe(etag);
+      }
+      expect(
+        (yield* decodeShellHttp(yield* Effect.promise(() => responses[0]!.json()))).threads.map(
+          (r) => r.id,
+        ),
+      ).toContain("cache-settled-0");
+
+      for (const inm of [etag, etag.replace(/^W\//, ""), `"other", ${etag}`, "*"]) {
+        const res = yield* Effect.promise(() => fetchShell(q, { "if-none-match": inm }));
+        expect(res.status).toBe(304);
+        expect(res.headers.get("etag")).toBe(etag);
+        expect(res.headers.get("vary")).toBe("Accept-Encoding");
+        expect(yield* Effect.promise(() => res.text())).toBe("");
+      }
+      expect(readShellCalls).toBe(1);
+
+      allowed = false;
+      expect((yield* Effect.promise(() => fetchShell(q, { "if-none-match": etag }))).status).toBe(
+        403,
+      );
+      allowed = true;
+
+      repoIdentity = {
+        canonicalKey: "github.com/test/cache-project",
+        locator: {
+          source: "git-remote",
+          remoteName: "origin",
+          remoteUrl: "https://github.com/test/cache-project.git",
+        },
+      };
+      const enriched = yield* Effect.promise(() => fetchShell(q, { "if-none-match": etag }));
+      expect(enriched.status).toBe(200);
+      const enrichedEtag = enriched.headers.get("etag")!;
+      expect(enrichedEtag).not.toBe(etag);
+      expect(readShellCalls).toBe(2);
+
+      yield* TestClock.adjust(Duration.seconds(10));
+      expect(
+        (yield* Effect.promise(() => fetchShell(q, { "if-none-match": enrichedEtag }))).status,
+      ).toBe(304);
+      expect(readShellCalls).toBe(2);
+
+      yield* TestClock.adjust(Duration.seconds(10));
+      const afterSnooze = yield* Effect.promise(() =>
+        fetchShell(q, { "if-none-match": enrichedEtag }),
+      );
+      expect(afterSnooze.status).toBe(200);
+      expect(readShellCalls).toBe(3);
+      expect(
+        (yield* decodeShellHttp(yield* Effect.promise(() => afterSnooze.json()))).threads.map(
+          (r) => r.id,
+        ),
+      ).not.toContain("cache-settled-0");
+    }),
+);
+
+it.effect(
+  "short-circuits bounded thread 304 without reloading and invalidates on pruning, fork ancestor edits, and deletion",
+  () =>
+    Effect.gen(function* () {
+      let windowCalls = 0;
+      const { services, eventSink, handler } = yield* serveOrchestrationHttp(
+        () => true,
+        undefined,
+        {
+          wrapThreadManagement: (base) => ({
+            ...base,
+            getThreadSnapshotWindow: (threadId, opts) =>
+              Effect.sync(() => {
+                windowCalls++;
+              }).pipe(Effect.andThen(base.getThreadSnapshotWindow(threadId, opts))),
+          }),
+        },
+      );
+      const sql = Context.get(services, SqlClient.SqlClient);
+      yield* eventSink.write({
+        events: items.slice(0, 4).map((item) => ({
+          id: EventId.make(`fast-bounded-${item.id}`),
+          type: "turn-item.updated" as const,
+          threadId: thread.id,
+          occurredAt: now,
+          payload: item,
+        })),
+      });
+      const fetchBounded = (id: ThreadId, headers?: Record<string, string>) =>
+        Effect.promise(() =>
+          handler(
+            new Request(
+              `http://localhost/api/orchestration/threads/${id}/bounded?compactTurnItems=1&compactIds=1`,
+              {
+                headers: {
+                  [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT,
+                  ...headers,
+                },
+              },
+            ),
+          ),
+        );
+
+      const cold = yield* fetchBounded(thread.id);
+      const etag = cold.headers.get("etag")!;
+      expect(windowCalls).toBe(1);
+      expect((yield* fetchBounded(thread.id, { "if-none-match": etag })).status).toBe(304);
+      expect(windowCalls).toBe(1);
+
+      yield* sql`DELETE FROM orchestration_v2_projection_turn_items WHERE thread_id = ${thread.id} AND turn_item_id = ${items[0]!.id}`;
+      expect((yield* fetchBounded(thread.id, { "if-none-match": etag })).status).toBe(200);
+      expect(windowCalls).toBe(2);
+
+      const runId = RunId.make("run:fork-parent:1");
+      const forkId = ThreadId.make("forked-child-thread");
+      const forkPayload = {
+        ...thread,
+        id: forkId,
+        lineage: {
+          rootThreadId: thread.id,
+          parentThreadId: thread.id,
+          relationshipToParent: "fork" as const,
+        },
+        forkedFrom: { type: "run" as const, threadId: thread.id, runId, forkedAt: now },
+      };
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("fork-parent-run"),
+            type: "run.created",
+            threadId: thread.id,
+            occurredAt: now,
+            payload: { ...rolledBackRun, id: runId, status: "completed" },
+          },
+          {
+            id: EventId.make("fork-child-create"),
+            type: "thread.created",
+            threadId: forkId,
+            occurredAt: now,
+            payload: forkPayload,
+          },
+        ],
+      });
+      const forkEtag = (yield* fetchBounded(forkId)).headers.get("etag")!;
+      const callsBefore = windowCalls;
+      expect((yield* fetchBounded(forkId, { "if-none-match": forkEtag })).status).toBe(304);
+      expect(windowCalls).toBe(callsBefore);
+
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("fork-parent-item"),
+            type: "turn-item.updated",
+            threadId: thread.id,
+            occurredAt: now,
+            payload: { ...items[5]!, runId },
+          },
+        ],
+      });
+      expect((yield* fetchBounded(forkId, { "if-none-match": forkEtag })).status).toBe(200);
+      expect(windowCalls).toBe(callsBefore + 1);
+
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("delete-fork"),
+            type: "thread.deleted",
+            threadId: forkId,
+            occurredAt: now,
+            payload: { ...forkPayload, deletedAt: now },
+          },
+        ],
+      });
+      expect((yield* fetchBounded(forkId, { "if-none-match": "*" })).status).toBe(404);
     }),
 );
