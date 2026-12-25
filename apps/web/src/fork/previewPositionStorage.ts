@@ -1,15 +1,16 @@
 const STORAGE_KEY_PREFIX = "t3code:fork:preview-positions:v1:";
 const DEFAULT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const DEFAULT_DEBOUNCE_MS = 300;
+const DEFAULT_LIMIT = 100;
 
-export interface PositionMemory<T> {
+interface PositionMemory<T> {
   readonly get: (key: string | null) => T | undefined;
   readonly set: (key: string | null, position: T) => void;
 }
 
-export interface PersistedPositionOptions<T> {
+interface PersistedPositionOptions<T> {
   readonly storageName: string;
-  readonly limit: number;
+  readonly limit?: number;
   readonly shouldPersistKey?: (key: string) => boolean;
   readonly isValid?: (value: unknown) => value is T;
   readonly serialize?: (value: T) => unknown;
@@ -20,7 +21,7 @@ export interface PersistedPositionOptions<T> {
   readonly ttlMs?: number;
 }
 
-export interface CodePersistedPosition {
+interface CodePersistedPosition {
   readonly scrollTop: number;
   readonly handledRevealKey: string | null;
 }
@@ -31,25 +32,17 @@ interface StoredEntry {
   readonly t: number;
 }
 
-interface ScrollContainerLike {
-  readonly isConnected: boolean;
-  readonly scrollTop: number;
-  readonly addEventListener?: (
-    type: "scroll",
-    listener: () => void,
-    options?: AddEventListenerOptions,
-  ) => void;
-  readonly removeEventListener?: (type: "scroll", listener: () => void) => void;
+interface CodeScrollState {
+  scrollTop: number;
+  readonly scrollContainer: HTMLElement | null;
+  readonly restoreFrameId: number | null;
+  readonly handledRequestId: number | null;
+  readonly revealedScrollTop: number | null;
 }
 
-interface ActiveScrollState {
-  scrollTop: number;
-  readonly scrollContainer: ScrollContainerLike | null;
-  readonly restoreFrameId: number | null;
-  readonly frameId?: number | null;
-  readonly cancelGuard?: (() => void) | null;
-  readonly revealedScrollTop?: number | null;
-  readonly handledRevealKey?: string | null;
+interface TablePosition {
+  position: number | "end";
+  revealKey: string | null;
 }
 
 interface PdfPersistedPosition {
@@ -62,9 +55,6 @@ interface PdfPersistedPosition {
 }
 
 const activeFlushes = new Set<() => void>();
-const flushHooks = new Set<() => void>();
-const codeScrollBaselines = new WeakMap<ActiveScrollState, number>();
-const codeScrollDetach = new WeakMap<ActiveScrollState, () => void>();
 let boundWindow: Window | null = null;
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -120,117 +110,14 @@ function bindPagehide(): void {
   window.addEventListener("pagehide", flushAllPersistedPreviewPositions);
 }
 
-export function registerPreviewPositionFlushHook(hook: () => void): () => void {
-  bindPagehide();
-  flushHooks.add(hook);
-  return () => {
-    flushHooks.delete(hook);
-  };
-}
-
-export function codeRevealKey(revealLine: number | null, revealRequestId: number): string | null {
-  return revealLine === null ? null : `${revealRequestId}:${revealLine}`;
-}
-
-function effectiveHandledRevealKey(state: ActiveScrollState, scrollTop: number): string | null {
-  if (state.revealedScrollTop != null && state.revealedScrollTop === scrollTop) return null;
-  return state.handledRevealKey ?? null;
-}
-
-function isCodeScrollInteractive(state: ActiveScrollState): boolean {
-  return (
-    Boolean(state.scrollContainer?.isConnected) &&
-    state.restoreFrameId === null &&
-    (state.frameId ?? null) === null &&
-    (state.cancelGuard ?? null) === null
-  );
-}
-
-export function syncCodeScrollBaseline(
-  state: ActiveScrollState,
-  scrollTop = state.scrollTop,
-): void {
-  codeScrollBaselines.set(state, scrollTop);
-}
-
-export function persistCodeScrollState(
-  positionKey: string | null,
-  state: ActiveScrollState,
-  memory: PositionMemory<CodePersistedPosition>,
-  scrollTop = state.scrollTop,
-): void {
-  if (positionKey === null) return;
-  const baseline = codeScrollBaselines.get(state) ?? state.scrollTop;
-  if (scrollTop === baseline) return;
-  state.scrollTop = scrollTop;
-  codeScrollBaselines.set(state, scrollTop);
-  memory.set(positionKey, {
-    scrollTop,
-    handledRevealKey: effectiveHandledRevealKey(state, scrollTop),
-  });
-}
-
-export function detachCodeScrollListener(state: ActiveScrollState): void {
-  const detach = codeScrollDetach.get(state);
-  if (!detach) return;
-  codeScrollDetach.delete(state);
-  detach();
-}
-
-export function attachCodeScrollListener(
-  positionKey: string | null,
-  state: ActiveScrollState,
-  memory: PositionMemory<CodePersistedPosition>,
-): void {
-  detachCodeScrollListener(state);
-  const container = state.scrollContainer;
-  if (positionKey === null || !container?.addEventListener || !container.removeEventListener) {
-    return;
-  }
-  const onScroll = () => {
-    if (!isCodeScrollInteractive(state)) return;
-    persistCodeScrollState(positionKey, state, memory, container.scrollTop);
-  };
-  container.addEventListener("scroll", onScroll, { passive: true });
-  codeScrollDetach.set(state, () => {
-    container.removeEventListener?.("scroll", onScroll);
-  });
-}
-
-export function registerScrollContainerFlushHook(
-  positionKey: string | null,
-  statesByKey: ReadonlyMap<string, ActiveScrollState>,
-  memory: PositionMemory<CodePersistedPosition>,
-): (() => void) | undefined {
-  if (positionKey === null) return undefined;
-  const unregister = registerPreviewPositionFlushHook(() => {
-    const state = statesByKey.get(positionKey);
-    if (state?.scrollContainer && isCodeScrollInteractive(state)) {
-      persistCodeScrollState(positionKey, state, memory, state.scrollContainer.scrollTop);
-    }
-  });
-  return () => {
-    unregister();
-    const state = statesByKey.get(positionKey);
-    if (state) detachCodeScrollListener(state);
-  };
-}
-
 export function flushAllPersistedPreviewPositions(): void {
-  for (const hook of flushHooks) {
-    try {
-      hook();
-    } catch {
-      // Isolate hook failures so remaining position memories still flush.
-    }
-  }
   for (const flush of activeFlushes) flush();
 }
 
 export function createPersistedPositionMemory<T>(
   options: PersistedPositionOptions<T>,
 ): PositionMemory<T> {
-  const limit = Math.max(0, Math.floor(options.limit));
+  const limit = Math.max(0, Math.floor(options.limit ?? DEFAULT_LIMIT));
   const storageKey = `${STORAGE_KEY_PREFIX}${options.storageName}`;
   const debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS;
   const ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
@@ -373,10 +260,12 @@ export const previewPositionPersistence = {
   },
   table: {
     storageName: "table",
-    isValid: (v: unknown): v is { position: number | "end"; revealKey: string | null } =>
-      isRecord(v) &&
-      (v.position === "end" || isNonNegInt(v.position)) &&
-      (v.revealKey === null || typeof v.revealKey === "string"),
+    // Reveal request IDs restart after a reload, so a saved key could match a new line click.
+    serialize: ({ position }: TablePosition) => ({ position }),
+    deserialize: (raw: unknown): TablePosition | undefined =>
+      isRecord(raw) && (raw.position === "end" || isNonNegInt(raw.position))
+        ? { position: raw.position, revealKey: null }
+        : undefined,
   },
   notebook: {
     storageName: "notebook",
@@ -418,3 +307,63 @@ export const previewPositionPersistence = {
         : undefined,
   },
 } as const;
+
+const codeScrollPositions = createPersistedPositionMemory<CodePersistedPosition>(
+  previewPositionPersistence.code,
+);
+
+const codeRevealKey = (revealLine: number | null, revealRequestId: number) =>
+  revealLine === null ? null : `${revealRequestId}:${revealLine}`;
+
+/** Starts a code view at its saved offset, without repeating a line reveal the reader already left. */
+export function restoreCodeScroll(
+  positionKey: string | null,
+  revealLine: number | null,
+  revealRequestId: number,
+) {
+  const saved = codeScrollPositions.get(positionKey);
+  const revealKey = codeRevealKey(revealLine, revealRequestId);
+  const requestId =
+    revealKey !== null && saved?.handledRevealKey === revealKey ? revealRequestId : null;
+  return {
+    handledRequestId: requestId,
+    latestRequestId: requestId,
+    scrollTop: saved?.scrollTop ?? 0,
+  };
+}
+
+/** Saves a moved offset. An unmoved one keeps its time, so an idle tab never beats a newer save. */
+export function saveCodeScroll(
+  positionKey: string | null,
+  state: CodeScrollState,
+  revealLine: number | null,
+  revealRequestId: number,
+): void {
+  const { scrollTop } = state;
+  if (scrollTop === (codeScrollPositions.get(positionKey)?.scrollTop ?? 0)) return;
+  codeScrollPositions.set(positionKey, {
+    scrollTop,
+    // CodeView reports where a reveal settled only after its last scroll event.
+    get handledRevealKey() {
+      return state.handledRequestId === revealRequestId && state.revealedScrollTop !== scrollTop
+        ? codeRevealKey(revealLine, revealRequestId)
+        : null;
+    },
+  });
+}
+
+/** Saves the mounted code view's offset on every scroll; each render replaces the last handler. */
+export function trackCodeScroll(
+  positionKey: string | null,
+  state: CodeScrollState,
+  revealLine: number | null,
+  revealRequestId: number,
+): void {
+  const container = state.scrollContainer;
+  if (!container) return;
+  container.onscroll = () => {
+    if (state.scrollContainer !== container || state.restoreFrameId !== null) return;
+    state.scrollTop = container.scrollTop;
+    saveCodeScroll(positionKey, state, revealLine, revealRequestId);
+  };
+}

@@ -1,14 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
-  attachCodeScrollListener,
-  type CodePersistedPosition,
   createPersistedPositionMemory,
   flushAllPersistedPreviewPositions,
   previewPositionPersistence,
-  registerPreviewPositionFlushHook,
-  registerScrollContainerFlushHook,
-  syncCodeScrollBaseline,
 } from "./previewPositionStorage";
 
 const isNonNegNumber = (value: unknown): value is number =>
@@ -473,13 +468,14 @@ describe("previewPositionStorage", () => {
     expect(previewPositionPersistence.markdown.isValid({ index: -1, viewOffset: 0 })).toBe(false);
     expect(previewPositionPersistence.markdown.isValid({ index: 1.5, viewOffset: 0 })).toBe(false);
 
-    expect(previewPositionPersistence.table.isValid({ position: "end", revealKey: null })).toBe(
-      true,
-    );
-    expect(previewPositionPersistence.table.isValid({ position: 42, revealKey: "1:42" })).toBe(
-      true,
-    );
-    expect(previewPositionPersistence.table.isValid({ position: -1, revealKey: null })).toBe(false);
+    const { deserialize } = previewPositionPersistence.table;
+    // Entries from earlier builds still hold a reveal key.
+    expect(deserialize({ position: 42, revealKey: "1:42" })).toEqual({
+      position: 42,
+      revealKey: null,
+    });
+    expect(deserialize({ position: "end" })).toEqual({ position: "end", revealKey: null });
+    expect(deserialize({ position: -1 })).toBeUndefined();
 
     expect(
       previewPositionPersistence.notebook.isValid({ visible: 40, cell: 25, offset: 14.5 }),
@@ -489,141 +485,27 @@ describe("previewPositionStorage", () => {
     );
   });
 
-  it("runs active code scroll flush hooks synchronously before flushing on pagehide", () => {
-    vi.useFakeTimers();
-    const storage = createMemoryStorage();
-    const codeMemory = createPersistedPositionMemory<CodePersistedPosition>({
-      ...previewPositionPersistence.code,
-      limit: 10,
-      storage,
-      debounceMs: 300,
+  it("decodes both stored code shapes", () => {
+    const { deserialize } = previewPositionPersistence.code;
+    expect(deserialize(200)).toEqual({ scrollTop: 200, handledRevealKey: null });
+    expect(deserialize({ scrollTop: 200, handledRevealKey: "1:40" })).toEqual({
+      scrollTop: 200,
+      handledRevealKey: "1:40",
     });
-    const positionKey = JSON.stringify(["env-1", "thread-1", "/repo", "src/app.ts"]);
-    const statesByKey = new Map([
-      [
-        positionKey,
-        {
-          scrollTop: 0,
-          scrollContainer: { isConnected: true, scrollTop: 640 },
-          restoreFrameId: null as number | null,
-        },
-      ],
-    ]);
-
-    const unregister = registerScrollContainerFlushHook(positionKey, statesByKey, codeMemory);
-    const unregisterBroken = registerPreviewPositionFlushHook(() => {
-      throw new Error("boom");
-    });
-
-    flushAllPersistedPreviewPositions();
-    expect(statesByKey.get(positionKey)?.scrollTop).toBe(640);
-
-    const afterReload = createPersistedPositionMemory<CodePersistedPosition>({
-      ...previewPositionPersistence.code,
-      limit: 10,
-      storage,
-    });
-    expect(afterReload.get(positionKey)).toEqual({ scrollTop: 640, handledRevealKey: null });
-
-    // Pending restoreFrameId prevents overwriting a saved offset with 0
-    statesByKey.set(positionKey, {
-      scrollTop: 640,
-      scrollContainer: { isConnected: true, scrollTop: 0 },
-      restoreFrameId: 7,
-    });
-    flushAllPersistedPreviewPositions();
-    expect(codeMemory.get(positionKey)?.scrollTop).toBe(640);
-
-    // Disconnected container is ignored
-    statesByKey.set(positionKey, {
-      scrollTop: 640,
-      scrollContainer: { isConnected: false, scrollTop: 0 },
-      restoreFrameId: null,
-    });
-    flushAllPersistedPreviewPositions();
-    expect(codeMemory.get(positionKey)?.scrollTop).toBe(640);
-
-    // Cleanup stops future saves
-    unregister?.();
-    unregisterBroken();
-    statesByKey.set(positionKey, {
-      scrollTop: 640,
-      scrollContainer: { isConnected: true, scrollTop: 999 },
-      restoreFrameId: null,
-    });
-    flushAllPersistedPreviewPositions();
-    expect(codeMemory.get(positionKey)?.scrollTop).toBe(640);
+    expect(deserialize({ scrollTop: -1, handledRevealKey: null })).toBeUndefined();
   });
 
-  it("deserializes legacy numeric and reveal-tagged code entries and preserves newer cross-tab scrolls on idle pagehide", () => {
-    vi.useFakeTimers();
-    const sharedStorage = createMemoryStorage();
-    let clock = 1_700_000_000_000;
-    const now = () => clock;
-    const key = JSON.stringify(["env-1", "thread-1", "/repo", "src/shared.ts"]);
-
-    // Legacy numeric entry from prior builds hydrates cleanly
-    sharedStorage.setItem(
-      "t3code:fork:preview-positions:v1:code",
-      JSON.stringify({ v: 1, entries: [{ k: key, v: 200, t: clock }] }),
-    );
-
-    const tab1 = createPersistedPositionMemory<CodePersistedPosition>({
-      ...previewPositionPersistence.code,
-      limit: 10,
-      storage: sharedStorage,
-      now,
-      debounceMs: 300,
-    });
-    expect(tab1.get(key)).toEqual({ scrollTop: 200, handledRevealKey: null });
-
-    // Tab 1 scrolls at t+1000 via its scroll listener and flushes with timestamp t+1000
-    clock += 1_000;
-    const listeners = new Set<() => void>();
-    const container = {
-      isConnected: true,
-      scrollTop: 200,
-      addEventListener: (_type: "scroll", listener: () => void) => listeners.add(listener),
-      removeEventListener: (_type: "scroll", listener: () => void) => listeners.delete(listener),
-    };
-    const tab1State = {
-      scrollTop: 200,
-      scrollContainer: container,
-      restoreFrameId: null as number | null,
-      handledRevealKey: "1:40",
-    };
-    syncCodeScrollBaseline(tab1State);
-    const statesByKey = new Map([[key, tab1State]]);
-    const unregister = registerScrollContainerFlushHook(key, statesByKey, tab1);
-    attachCodeScrollListener(key, tab1State, tab1);
-
-    container.scrollTop = 640;
-    for (const listener of listeners) listener();
-    vi.advanceTimersByTime(300);
-
-    // Tab 2 later scrolls to 900 at t+5000
-    clock += 4_000;
-    const tab2 = createPersistedPositionMemory<CodePersistedPosition>({
-      ...previewPositionPersistence.code,
-      limit: 10,
-      storage: sharedStorage,
-      now,
-      debounceMs: 0,
-    });
-    tab2.set(key, { scrollTop: 900, handledRevealKey: null });
-
-    // Tab 1 sits idle and closes at t+10000; pagehide must not overwrite Tab 2's 900
-    clock += 5_000;
-    flushAllPersistedPreviewPositions();
-    unregister?.();
-    expect(listeners.size).toBe(0);
-
-    const reloaded = createPersistedPositionMemory<CodePersistedPosition>({
-      ...previewPositionPersistence.code,
-      limit: 10,
-      storage: sharedStorage,
-      now,
-    });
-    expect(reloaded.get(key)).toEqual({ scrollTop: 900, handledRevealKey: null });
+  it("keeps a table's handled reveal in memory only", () => {
+    const storage = createMemoryStorage();
+    const table = () =>
+      createPersistedPositionMemory({
+        ...previewPositionPersistence.table,
+        storage,
+        debounceMs: 0,
+      });
+    const session = table();
+    session.set("app.log", { position: 900, revealKey: "1:40" });
+    expect(session.get("app.log")?.revealKey).toBe("1:40");
+    expect(table().get("app.log")).toEqual({ position: 900, revealKey: null });
   });
 });

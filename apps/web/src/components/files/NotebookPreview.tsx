@@ -11,14 +11,17 @@ import ReadOnlySourcePreview from "./ReadOnlySourcePreview";
 import DocumentPages from "./DocumentPages";
 import { FileSurfaceNotice, selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
 import type { OfficeWorkerResult } from "./officePreviewProtocol";
-import { previewPositionPersistence } from "~/fork/previewPositionStorage";
-import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
+import {
+  createPersistedPositionMemory,
+  previewPositionPersistence,
+} from "~/fork/previewPositionStorage";
+import { PreviewPositionKey } from "./previewPosition";
 
-const savedPositions = createPositionMemory<{
+const savedPositions = createPersistedPositionMemory<{
   readonly visible: number;
   readonly cell: number;
   readonly offset: number;
-}>(100, previewPositionPersistence.notebook);
+}>(previewPositionPersistence.notebook);
 const cellsOf = (root: HTMLElement) => root.querySelectorAll(":scope > div > div > section");
 
 // Saved notebooks must not load URLs or turn authored links into app actions.

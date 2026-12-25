@@ -276,6 +276,9 @@ describe("code preview persisted line-link reveal behavior", () => {
       await vi.waitFor(() => {
         expect(revealedRow(40)?.hasAttribute("data-file-link-reveal")).toBe(true);
         expect(scroller()?.scrollTop).toBeGreaterThan(0);
+        flushAllPersistedPreviewPositions();
+        const saved = JSON.parse(localStorage.getItem(storageKey)!);
+        expect(saved.entries[0].v.scrollTop ?? saved.entries[0].v).toBe(scroller()?.scrollTop);
       });
       // End the reveal guard without scrolling (e.g. clicking into the pane while leaving scroll idle).
       scroller()!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));

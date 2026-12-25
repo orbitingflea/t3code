@@ -25,8 +25,11 @@ import {
 import { FileMarkdownPreview, fileMarkdownBaseDir } from "./FileMarkdownPreview";
 import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
-import { previewPositionPersistence } from "~/fork/previewPositionStorage";
-import { createPositionMemory, previewPositionKey } from "./previewPosition";
+import {
+  createPersistedPositionMemory,
+  previewPositionPersistence,
+} from "~/fork/previewPositionStorage";
+import { previewPositionKey } from "./previewPosition";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { chatMarkdownImageSource } from "@t3tools/shared/markdownHast";
@@ -232,10 +235,10 @@ export function collectChunkFragments(
   return fragments;
 }
 
-const savedPositions = createPositionMemory<{
+const savedPositions = createPersistedPositionMemory<{
   readonly index: number;
   readonly viewOffset: number;
-}>(100, previewPositionPersistence.markdown);
+}>(previewPositionPersistence.markdown);
 
 type ChunkItem =
   | {
