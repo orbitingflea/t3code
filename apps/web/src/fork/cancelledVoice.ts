@@ -100,6 +100,7 @@ export function useRecordingUndo({
         await editor.restore(recording, draft);
       };
       let release = discard;
+      let restoring = false;
       const id = toastManager.add({
         type: "info",
         title: m(msg("Recording cancelled")),
@@ -112,14 +113,18 @@ export function useRecordingUndo({
         actionProps: {
           children: m(msg("Undo")),
           onClick: () => {
+            if (restoring) return;
+            restoring = true;
             void recover().then(
               () => toastManager.close(id),
-              (error) =>
+              (error) => {
+                restoring = false;
                 toastManager.add({
                   type: "error",
                   title:
                     thrownErrorMessage(error, m) ?? m(msg("Could not finish voice recording.")),
-                }),
+                });
+              },
             );
           },
         },
