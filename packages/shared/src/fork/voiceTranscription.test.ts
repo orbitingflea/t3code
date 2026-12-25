@@ -33,6 +33,7 @@ import {
   renderVoiceMessageText,
   resolveServerModelDictationStatus,
   resolveVoiceTranscriptionPickerState,
+  resolveVoiceTranscriptionTarget,
   retryVoiceTranscripts,
   rewriteVoiceMessageForNonAudioModel,
   scopeServerModelDictationContext,
@@ -67,6 +68,15 @@ function voiceContext(
     })),
   };
 }
+
+const antigravityId = ProviderInstanceId.make("antigravity");
+const voiceSettings = {
+  voiceTranscriptionModelSelection: null,
+  providerInstances: {
+    [antigravityId]: { driver: ProviderDriverKind.make("antigravity"), enabled: true },
+  },
+  projectSettingsOverrides: {},
+};
 
 describe("voiceTranscription shared helpers", () => {
   it("keeps fenced code chips literal while resolving real voice attachments", () => {
@@ -367,12 +377,45 @@ describe("voiceTranscription shared helpers", () => {
         {
           projectId,
           settings: {
+            ...voiceSettings,
             projectSettingsOverrides: {
-              [projectId]: {
-                providerInstances: {
-                  [agy]: { enabled: false },
-                },
-              },
+              [projectId]: { providerInstances: { [agy]: { enabled: false } } },
+            },
+          },
+        },
+      ),
+    ).toBe(false);
+    // Enabling an account for one project turns it on for the machine, not for other projects.
+    const otherProjectId = ProjectId.make("project-other");
+    const oneProjectOnly = {
+      voiceTranscriptionModelSelection: null,
+      providerInstances: {
+        [agy]: { driver: ProviderDriverKind.make("antigravity"), enabled: false },
+      },
+      projectSettingsOverrides: {
+        [projectId]: { providerInstances: { [agy]: { enabled: true } } },
+      },
+    };
+    expect(
+      [projectId, otherProjectId, null].map((candidate) =>
+        canRecordRawAudioForModel(
+          providers.map((provider) => ({ ...provider, supportsVoiceTranscription: true })),
+          { instanceId: agy, model: "gemini-4-carbon" },
+          { projectId: candidate, settings: oneProjectOnly },
+        ),
+      ),
+    ).toEqual([true, false, false]);
+    // A chosen account that is gone must not send the recording to another ready one.
+    expect(
+      canRecordRawAudioForModel(
+        providers.map((provider) => ({ ...provider, supportsVoiceTranscription: true })),
+        { instanceId: agy, model: "gemini-4-carbon" },
+        {
+          settings: {
+            ...voiceSettings,
+            voiceTranscriptionModelSelection: {
+              instanceId: ProviderInstanceId.make("antigravity-work"),
+              model: "gemini-3.8-flash",
             },
           },
         },
@@ -427,12 +470,7 @@ describe("voiceTranscription shared helpers", () => {
     expect(defaultVoiceTranscriptionModelOptions(providers[0]!.models[0]!)).toEqual([
       { id: "thinking_level", value: "medium" },
     ]);
-    expect(
-      resolveVoiceTranscriptionPickerState(
-        { voiceTranscriptionModelSelection: null, projectSettingsOverrides: {} },
-        providers,
-      ),
-    ).toMatchObject({
+    expect(resolveVoiceTranscriptionPickerState(voiceSettings, providers)).toMatchObject({
       savedAvailable: true,
       selection: {
         instanceId: agy,
@@ -443,8 +481,8 @@ describe("voiceTranscription shared helpers", () => {
     expect(
       resolveVoiceTranscriptionPickerState(
         {
+          ...voiceSettings,
           voiceTranscriptionModelSelection: { instanceId: agy, model: "gemini-4-carbon" },
-          projectSettingsOverrides: {},
         },
         providers,
       ).savedAvailable,
@@ -547,47 +585,36 @@ describe("voiceTranscription shared helpers", () => {
         skills: [],
       },
     ];
-    expect(
-      resolveServerModelDictationStatus(
-        { voiceTranscriptionModelSelection: null, projectSettingsOverrides: {} },
-        providers,
-      ),
-    ).toMatchObject({ available: true, modelLabel: "Default (Gemini Helium)" });
-    expect(
-      resolveServerModelDictationStatus(
+    const flash = { ...providers[0]!.models[0]!, slug: "gemini-3.8-flash", name: "Flash" };
+    const label = (models: ServerProvider["models"], saved: string | null) => {
+      const status = resolveServerModelDictationStatus(
         {
-          voiceTranscriptionModelSelection: { instanceId: agy, model: "missing" },
-          projectSettingsOverrides: {},
+          ...voiceSettings,
+          voiceTranscriptionModelSelection:
+            saved === null ? null : { instanceId: agy, model: saved },
         },
-        providers,
-      ),
-    ).toMatchObject({ available: false, configuredModel: "missing" });
-
-    const emptyCatalogProviders: ReadonlyArray<ServerProvider> = [{ ...providers[0]!, models: [] }];
+        [{ ...providers[0]!, models }],
+      );
+      return status.available ? status.modelLabel : null;
+    };
+    expect(label(providers[0]!.models, null)).toBe("Default (Gemini Helium)");
+    expect(label(providers[0]!.models, "missing")).toBeNull();
+    expect(label([flash], null)).toBe("Default (Flash)");
+    expect(label([flash], "gemini-3.8-flash-high")).toBe("Flash");
+    expect(label([], null)).toBe("Default (Gemini Helium)");
+    expect(label([], "gemini-helium")).toBe("Gemini Helium");
+    expect(label([], "gemini-3.8-flash")).toBe("gemini-3.8-flash");
+    expect(label([], "gemini-carbon")).toBeNull();
+    expect(label([{ ...flash, supportsAudioInput: false }], null)).toBeNull();
     expect(
-      resolveServerModelDictationStatus(
-        { voiceTranscriptionModelSelection: null, projectSettingsOverrides: {} },
-        emptyCatalogProviders,
-      ),
-    ).toMatchObject({ available: true, modelLabel: "Default (gemini-helium)" });
-    expect(
-      resolveServerModelDictationStatus(
+      resolveVoiceTranscriptionTarget(
         {
-          voiceTranscriptionModelSelection: { instanceId: agy, model: "gemini-helium" },
-          projectSettingsOverrides: {},
+          ...voiceSettings,
+          voiceTranscriptionModelSelection: { instanceId: agy, model: "gemini-3.8-flash-high" },
         },
-        emptyCatalogProviders,
+        [{ ...providers[0]!, models: [flash] }],
       ),
-    ).toMatchObject({ available: true, modelLabel: "gemini-helium" });
-    expect(
-      resolveServerModelDictationStatus(
-        {
-          voiceTranscriptionModelSelection: { instanceId: agy, model: "gemini-carbon" },
-          projectSettingsOverrides: {},
-        },
-        emptyCatalogProviders,
-      ),
-    ).toMatchObject({ available: false, configuredModel: "gemini-carbon" });
+    ).toMatchObject({ model: { slug: "gemini-3.8-flash" }, thoughtLevel: "high" });
   });
 
   it("detects silent samples without rejecting audible ones", () => {
