@@ -4,6 +4,7 @@ import type { OrchestrationMessageContext } from "@t3tools/contracts/composerCon
 import {
   type RetryChatVoiceTranscriptionInput,
   VOICE_TRANSCRIPTION_WS_METHODS,
+  type VoiceMessageTranscriptEntry,
   type VoiceMessageTranscripts,
 } from "@t3tools/contracts/fork/voiceTranscription";
 import { completedVoiceMessageText } from "@t3tools/shared/fork/voiceTranscription";
@@ -13,6 +14,13 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type * as EnvironmentRegistry from "../connection/registry.ts";
 import { createEnvironmentRpcCommand, runAtomCommand } from "../state/runtime.ts";
 import { withoutVoiceReferences } from "../userMessage.ts";
+
+type VoiceMessageTextInput = {
+  readonly text: string;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly context: OrchestrationMessageContext | undefined;
+  readonly voiceTranscripts: VoiceMessageTranscripts | undefined;
+};
 
 /** Builds an app's Retry action for a failed chat voice transcript. */
 export function createChatVoiceTranscriptionRetry<R, E>(
@@ -28,11 +36,16 @@ export function createChatVoiceTranscriptionRetry<R, E>(
 }
 
 /** A user message as words: finished transcripts stand in for their recordings. */
-export function voiceMessageDisplayText(input: {
-  readonly text: string;
-  readonly attachments: ReadonlyArray<ChatAttachment>;
-  readonly context: OrchestrationMessageContext | undefined;
-  readonly voiceTranscripts: VoiceMessageTranscripts | undefined;
-}): string {
+export function voiceMessageDisplayText(input: VoiceMessageTextInput): string {
   return withoutVoiceReferences(completedVoiceMessageText(input), input.context, input.attachments);
+}
+
+/** A user message for clipboard paste: finished transcripts replace their recordings; unfinished ones keep their references. */
+export function voiceMessageCopyText(input: VoiceMessageTextInput): string {
+  if (input.voiceTranscripts === undefined) return input.text;
+  const completed: Record<string, VoiceMessageTranscriptEntry> = {};
+  for (const [id, entry] of Object.entries(input.voiceTranscripts)) {
+    if (entry.status === "completed") completed[id] = entry;
+  }
+  return completedVoiceMessageText({ ...input, voiceTranscripts: completed });
 }
