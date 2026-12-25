@@ -34,7 +34,7 @@ import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as ServerConfig from "./config.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import * as DeviceService from "./device/DeviceService.ts";
-import { flushCompileCache } from "./compileCache.ts";
+import { scheduleCompileCacheFlush } from "./compileCache.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as EffectWorker from "./orchestration-v2/EffectWorker.ts";
@@ -800,7 +800,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
       }),
     );
     yield* Effect.logDebug("startup phase: complete");
-    yield* flushCompileCache;
+    yield* scheduleCompileCacheFlush();
   }).pipe(
     Effect.withSpan("server.startup", {
       kind: "server",
