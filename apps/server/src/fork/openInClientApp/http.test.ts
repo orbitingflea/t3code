@@ -86,7 +86,7 @@ it.live("redirects the form post into each app with a fresh pairing link", () =>
     const links = yield* auth.listPairingLinks();
     expect(links.map((link) => link.label).toSorted()).toEqual([
       "Desktop app",
-      "T3 Mobile",
+      "T3 Code Preview",
       "T3 Nitro",
     ]);
     expect(links[0]?.scopes).toContain(AuthOrchestrationReadScope);
