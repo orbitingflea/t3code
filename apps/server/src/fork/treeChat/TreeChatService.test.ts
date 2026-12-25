@@ -79,7 +79,6 @@ function makeTestLayer(options?: {
       } as unknown as Effect.Success<
         ReturnType<ThreadManagementService.ThreadManagementService["Service"]["getThreadRecords"]>
       >),
-    hasReceipt: (id) => Effect.succeed(acceptedCommands.has(id)),
     hasAcceptedReceipt: (id) => Effect.succeed(acceptedCommands.has(id)),
     dispatchToThread: (input) => {
       sends.push({ input });

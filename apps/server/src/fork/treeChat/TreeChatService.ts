@@ -414,7 +414,7 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
     const commandIds = sendCommandIds(node.id);
     // A launch can create the thread and then fail before it schedules the run. Only
     // repeating the launch schedules it.
-    if (shell !== null && !(yield* threadManagement.hasReceipt(commandIds.launch))) {
+    if (shell !== null && !(yield* threadManagement.hasAcceptedReceipt(commandIds.launch))) {
       return yield* triggerAgent(shell, { commandId: commandIds.post, ...message });
     }
     if (createThread === undefined || threadLaunch === undefined) {
@@ -465,11 +465,7 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
       clientRequestId: input.clientRequestId,
       voice: claim?.voice,
     }).pipe(Effect.onError(() => releaseClaim));
-    const { threadId, id } = written.node;
-    const undo = TreeChatStore.deleteTreeChatNodes(sql, { threadId, nodeIds: [id] }).pipe(
-      Effect.andThen(releaseClaim),
-    );
-    return { written, undo };
+    return { written, releaseClaim };
   });
 
   const postUserNode: TreeChatServiceShape["postUserNode"] = Effect.fn(
@@ -491,35 +487,33 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
           );
         }
       }
-      const send = (node: TreeChatNode) =>
-        sendUserNode(node, shell, input.createThread).pipe(
-          Effect.mapError((error) =>
-            internalError(`Failed to send Tree Chat card: ${error.message}`),
-          ),
-        );
-
       const existing = yield* TreeChatStore.findTreeChatNodeByClientRequestId(
         sql,
         input.threadId,
         input.clientRequestId,
       );
-      if (existing !== null) {
-        // The first attempt may have stopped between saving the card and sending it.
-        yield* send(existing.node);
-        return existing;
-      }
-
-      const { written, undo } = yield* insertUserNode(input);
-      yield* send(written.node).pipe(
+      // An earlier attempt may have stopped between saving the card and sending it, so a retry
+      // sends too.
+      const { written, releaseClaim } =
+        existing === null
+          ? yield* insertUserNode(input)
+          : { written: existing, releaseClaim: Effect.void };
+      const { threadId, id } = written.node;
+      yield* sendUserNode(written.node, shell, input.createThread).pipe(
         Effect.onError(() =>
           Effect.gen(function* () {
-            const commandIds = sendCommandIds(written.node.id);
+            const commandIds = sendCommandIds(id);
             const accepted =
               (yield* threadManagement.hasAcceptedReceipt(commandIds.launch)) ||
               (yield* threadManagement.hasAcceptedReceipt(commandIds.post));
             // An accepted message is in the thread, so its card must stay and be shown.
-            yield* accepted ? publishNode("node.added", written) : undo;
+            if (accepted) return yield* publishNode("node.added", written);
+            yield* TreeChatStore.deleteTreeChatNodes(sql, { threadId, nodeIds: [id] });
+            yield* releaseClaim;
           }).pipe(Effect.ignore),
+        ),
+        Effect.mapError((error) =>
+          internalError(`Failed to send Tree Chat card: ${error.message}`),
         ),
       );
       return written;

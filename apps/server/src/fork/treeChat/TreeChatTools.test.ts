@@ -89,7 +89,7 @@ function withTreeChatEnv<A, E, R>(
 
 function makeToolkitLayer(enabled: boolean) {
   const threadManagementLayer = Layer.mock(ThreadManagementService.ThreadManagementService)({
-    hasReceipt: () => Effect.succeed(false),
+    hasAcceptedReceipt: () => Effect.succeed(false),
     getThreadShell: () =>
       Effect.succeed(
         McpToolAccessTestkit.liveThreadShell(threadId, {
