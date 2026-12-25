@@ -123,8 +123,8 @@ const notFaked = (api: string) => () => Promise.reject(new Error(`${api} is not 
 
 const makeFakeBrowser = () => {
   const tabs = new Map<number, FakeTab>();
-  /** Origins whose pages are a signed-in T3 Code that offers to pair. */
-  const offering = new Set<string>();
+  /** The pairing link a signed-in T3 Code page mints, by the page's origin. */
+  const offering = new Map<string, string>();
   /** What the worker drew of its badge, by the browser's tab id. */
   const hud: Array<{ readonly tabId: number; readonly command: HudCommand }> = [];
   let nextTabId = 100;
@@ -200,6 +200,7 @@ const makeFakeBrowser = () => {
     scripting: {
       executeScript: (injection: {
         readonly target: { readonly tabId: number };
+        readonly world?: string;
         readonly args: ReadonlyArray<unknown>;
       }) => {
         // The badge is the only injection that takes arguments; page probes are not drawn.
@@ -208,8 +209,9 @@ const makeFakeBrowser = () => {
           return Promise.resolve([]);
         }
         const url = tabs.get(injection.target.tabId)?.url;
-        const offers = url !== undefined && offering.has(new URL(url).origin);
-        return Promise.resolve(offers ? [{ result: true }] : []);
+        const link = url === undefined ? undefined : offering.get(new URL(url).origin);
+        if (link === undefined) return Promise.resolve([]);
+        return Promise.resolve([{ result: injection.world === "MAIN" ? link : true }]);
       },
     },
     debugger: {
@@ -245,8 +247,6 @@ const bodyText = (body: { readonly _tag: string }): string => {
 
 interface FakeNetwork {
   up: boolean;
-  /** Whether the environment still takes the pairing link's one-time token. */
-  tokenSpent: boolean;
   readonly refused: Queue.Queue<void>;
 }
 
@@ -278,17 +278,6 @@ const makeFakeEnvironmentHttp = (requests: Array<RecordedRequest>, network: Fake
           capabilities: { repositoryIdentity: false, accessTokenRenewal: true },
         });
       case "/oauth/token":
-        if (network.tokenSpent) {
-          return respond(
-            {
-              _tag: "EnvironmentAuthInvalidError",
-              code: "auth_invalid",
-              reason: "invalid_credential",
-              traceId: "trace-1",
-            },
-            401,
-          );
-        }
         return respond({
           access_token: "access-1",
           issued_token_type: AuthAccessTokenType,
@@ -310,7 +299,6 @@ const startWorkerIn = Effect.fnUntraced(function* (
   const requests: Array<RecordedRequest> = [];
   const network: FakeNetwork = {
     up: true,
-    tokenSpent: false,
     refused: yield* Queue.unbounded<void>(),
   };
   const sockets = yield* Queue.unbounded<FakeWebSocket>();
@@ -893,27 +881,52 @@ it.effect("pairing with a pasted link ends the offer that failed", () =>
   }),
 );
 
-it.effect("a spent link ends its offer, so the T3 Code page can offer a fresh one", () =>
+it.effect("a failed offer leaves alone a tab that has gone to another site", () =>
   Effect.gen(function* () {
     const worker = yield* startWorker;
-    const { api, offering, tabs } = worker.browser;
+    const { api, tabs } = worker.browser;
     const origin = "https://t3.example";
     const { id } = yield* Effect.promise(() =>
       api.tabs.create({ url: `${origin}/pair-browser#token=pair-secret` }),
     );
     yield* snapshotWhere(worker, (snapshot) => snapshot.pairingOffers.length === 1);
-    // The user went on to another site in that tab, which the outcome must not replace.
     yield* Effect.promise(() => api.tabs.update(id, { url: "https://news.example/story" }));
 
-    worker.network.tokenSpent = true;
+    worker.network.up = false;
     yield* Effect.flip(worker.popup.AcceptPairingOffer({ origin }));
     assert.strictEqual(tabs()[0]?.url, "https://news.example/story");
-    const failed = yield* snapshotWhere(worker, () => true);
-    assert.deepStrictEqual(failed.pairingOffers, []);
+  }),
+);
 
-    offering.add(origin);
-    yield* Effect.promise(() => api.tabs.create({ url: `${origin}/` }));
-    yield* snapshotWhere(worker, (snapshot) => snapshot.pairingOffers.length === 1);
+it.effect("the newest T3 Code page replaces an offer that cannot pair, until one is accepted", () =>
+  Effect.gen(function* () {
+    const worker = yield* startWorker;
+    const { api, offering } = worker.browser;
+    // The hosted app, whose own origin is never the one of the environment it pairs.
+    const origin = "https://app.t3.codes";
+    offering.set(origin, "https://t3.example/pair#token=pair-secret");
+    // Loads the hosted app, then waits for a later page's offer to know that load was handled.
+    const load = Effect.fnUntraced(function* (later: string) {
+      const tab = yield* Effect.promise(() => api.tabs.create({ url: `${origin}/` }));
+      offering.set(later, `${later}/pair#token=pair-secret`);
+      yield* Effect.promise(() => api.tabs.create({ url: `${later}/` }));
+      const { pairingOffers } = yield* snapshotWhere(worker, (snapshot) =>
+        snapshot.pairingOffers.some((offer) => offer.origin === later),
+      );
+      return { tab, offered: pairingOffers.some((offer) => offer.origin === origin) };
+    });
+
+    const first = yield* load("https://one.example");
+    assert.isTrue(first.offered);
+    yield* Effect.promise(() =>
+      api.tabs.update(first.tab.id, { url: "https://news.example/story" }),
+    );
+    yield* Effect.flip(worker.popup.AcceptPairingOffer({ origin }));
+
+    yield* load("https://two.example");
+    yield* worker.popup.AcceptPairingOffer({ origin });
+    yield* snapshotWhere(worker, (snapshot) => snapshot.environments.length === 1);
+    assert.isFalse((yield* load("https://three.example")).offered);
   }),
 );
 

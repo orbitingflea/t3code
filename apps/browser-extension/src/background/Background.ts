@@ -114,12 +114,6 @@ const layerPopup = PopupRpcs.toLayer(
     const httpClient = yield* HttpClient.HttpClient;
     const browser = yield* Connections.describeBrowser;
 
-    const endOffers = (ended: (offer: WorkerState.PairingOffer) => boolean) =>
-      state.update((current) => ({
-        ...current,
-        pairingOffers: current.pairingOffers.filter((offer) => !ended(offer)),
-      }));
-
     const pair = Effect.fn("Background.pair")(function* (link: string) {
       const paired = yield* Pairing.pair({
         link,
@@ -129,11 +123,6 @@ const layerPopup = PopupRpcs.toLayer(
       }).pipe(
         Effect.provideService(Dpop.Dpop, dpop),
         Effect.provideService(HttpClient.HttpClient, httpClient),
-        // A refused one-time token never pairs, and its offer would keep the origin's T3 Code
-        // page from offering a fresh link.
-        Effect.tapError(({ unauthorized }) =>
-          unauthorized ? endOffers((offer) => offer.link === link) : Effect.void,
-        ),
         Effect.mapError((error) => refuse(error.message)),
       );
       const origin = new URL(paired.httpBaseUrl).origin;
@@ -213,6 +202,17 @@ const layerPopup = PopupRpcs.toLayer(
       yield* pair(yield* readLinkFromTab(tab));
     });
 
+    const clearOffer = (origin: string) =>
+      state.update((current) => ({
+        ...current,
+        pairingOffers: current.pairingOffers.filter((offer) => offer.origin !== origin),
+      }));
+
+    // Origins a page load no longer asks for a link in this run: those on this machine, which
+    // pair at once or fail, and those the user accepted. The hosted app is one of these, and its
+    // origin never matches the environment it pairs.
+    const attempted = new Set<string>();
+
     /** Pairs with the T3 Code an offer came from, by its link or by asking its tab again. */
     const acceptOffer = Effect.fn("Background.acceptOffer")(function* (origin: string) {
       const offer = (yield* state.get).pairingOffers.find((known) => known.origin === origin);
@@ -220,20 +220,20 @@ const layerPopup = PopupRpcs.toLayer(
       const link =
         offer.link ??
         (yield* call("tabs.get", () => api.tabs.get(offer.tabId)).pipe(
-          Effect.tapError(() => endOffers((known) => known.origin === origin)),
           Effect.mapError(() => refuse("The T3 Code tab that offered to pair is closed.")),
           // The user accepted the page that offered, not one its tab has gone to since.
           Effect.flatMap((tab) =>
             originOf(tab.url ?? "") === origin ? readLinkFromTab(tab) : Effect.fail(noLink),
           ),
         ));
-      // The offer stays until it pairs or its link is refused. Its page hears either way.
+      // The offer stays until it pairs, so the user can try again. Its page hears either way.
       yield* pair(link).pipe(
         Effect.tapError(({ message }) =>
           offer.link === null ? Effect.void : showPairResult(offer.tabId, origin, message),
         ),
       );
-      yield* endOffers((known) => known.origin === origin);
+      attempted.add(origin);
+      yield* clearOffer(origin);
       if (offer.link !== null) yield* showPairResult(offer.tabId, origin, undefined);
     });
 
@@ -251,9 +251,6 @@ const layerPopup = PopupRpcs.toLayer(
         Effect.ignore,
       );
 
-    // Origins on this machine already asked for a link in this run, so a page that fails to pair
-    // is not asked for a new one on every load.
-    const attempted = new Set<string>();
     // A page or link on this machine pairs on its own: no website can stand up a server there.
     // One from another machine could be any site claiming to be T3 Code, so the user is asked.
     const pairOrOffer = Effect.fn("Background.pairOrOffer")(function* (
@@ -269,13 +266,14 @@ const layerPopup = PopupRpcs.toLayer(
         attempted.add(origin);
         return yield* pair(link ?? (yield* readLinkFromTab(tab)));
       }
-      // A new link replaces the origin's last offer, whose one-time token may be spent.
-      yield* state.update((current) => {
-        const others = current.pairingOffers.filter((offer) => offer.origin !== origin);
-        return link === null && others.length < current.pairingOffers.length
-          ? current
-          : { ...current, pairingOffers: [...others, { origin, tabId: tab.id, link }] };
-      });
+      // The newest page replaces the origin's last offer, whose link may be spent or tab gone.
+      yield* state.update((current) => ({
+        ...current,
+        pairingOffers: [
+          ...current.pairingOffers.filter((offer) => offer.origin !== origin),
+          { origin, tabId: tab.id, link },
+        ],
+      }));
     });
 
     const isPairedAt = (current: WorkerState.State, origin: string) =>
@@ -330,9 +328,7 @@ const layerPopup = PopupRpcs.toLayer(
       const current = yield* state.get;
       if (
         isPairedAt(current, origin) ||
-        (!pairingPage &&
-          (current.dismissedOrigins.includes(origin) ||
-            current.pairingOffers.some((offer) => offer.origin === origin)))
+        (!pairingPage && current.dismissedOrigins.includes(origin))
       ) {
         return;
       }
