@@ -2,7 +2,6 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
   TreeChatDoneOverride,
   TreeChatReactionEmoji,
-  TreeChatVoiceAttachment,
   TreeNodeId,
 } from "@t3tools/contracts/fork/treeChat";
 import { memo } from "react";
@@ -12,6 +11,7 @@ import {
   type TreeCardComposerMode,
   type TreeChatAssistantAvatarInfo,
 } from "./TreeChatCard";
+import type { TreeChatUserNodeSubmitInput } from "./TreeChatVoiceComposerControl";
 import { getTreeChatNodeDoneState, type TreeChatNodeDoneState } from "./treeChatDone";
 import { isTreeNodePinnedUnread } from "./treeChatUnread";
 import type { TreeLayoutResult } from "./treeLayout";
@@ -108,13 +108,7 @@ interface TreeChatStageContentProps {
   readonly onOpenComposer: (nodeId: TreeNodeId, mode: TreeCardComposerMode) => void;
   readonly onClearQuote: (nodeId: TreeNodeId) => void;
   readonly onCloseComposer: (nodeId: TreeNodeId) => void;
-  readonly onSubmitReply: (input: {
-    readonly threadRef: ScopedThreadRef;
-    readonly parentIds: ReadonlyArray<TreeNodeId>;
-    readonly text: string;
-    readonly quote: string | null;
-    readonly voice?: TreeChatVoiceAttachment | undefined;
-  }) => Promise<boolean>;
+  readonly onSubmitReply: (input: TreeChatUserNodeSubmitInput) => Promise<boolean>;
   readonly onSubmitEdit: (input: {
     readonly nodeId: TreeNodeId;
     readonly text: string;

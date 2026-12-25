@@ -15,7 +15,6 @@ import type {
   TreeChatDoneOverride,
   TreeChatNode,
   TreeChatReactionEmoji,
-  TreeChatVoiceAttachment,
   TreeNodeId,
 } from "@t3tools/contracts/fork/treeChat";
 import { formatTreeChatNodeText } from "@t3tools/shared/fork/voiceTranscription";
@@ -53,7 +52,12 @@ import {
 } from "./TreeChatImageLightbox";
 import { TreeChatSelectionToolbar } from "./TreeChatSelectionToolbar";
 import { TreeChatStageContent } from "./TreeChatStage";
-import { TreeChatComposerFields, submitTreeChatUserNode } from "./TreeChatVoiceComposerControl";
+import {
+  submitTreeChatUserNode,
+  TreeChatComposerFields,
+  type TreeChatUserNodeSubmitInput,
+  useTreeChatNodeSubmit,
+} from "./TreeChatVoiceComposerControl";
 import {
   drawTreeChatZoomCanvas,
   extractNodePreview,
@@ -649,18 +653,13 @@ function TreeChatRootComposer(props: {
   readonly threadRef: ScopedThreadRef;
   readonly visible: boolean;
   readonly onClose: () => void;
-  readonly onSubmit: (
-    threadRef: ScopedThreadRef,
-    text: string,
-    voice?: TreeChatVoiceAttachment | undefined,
-  ) => Promise<boolean>;
+  readonly onSubmit: (input: TreeChatUserNodeSubmitInput) => Promise<boolean>;
 }) {
   const { variant = "floating", threadRef, visible, onClose, onSubmit } = props;
   const scopeKey = scopedThreadKey(threadRef);
   const draft = useTreeChatRootDraft(scopeKey);
   const isEmptyVariant = variant === "empty";
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const [submitting, setSubmitting] = useState(false);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses root composer textarea with preventScroll when opened
   useLayoutEffect(() => {
@@ -668,20 +667,16 @@ function TreeChatRootComposer(props: {
     textareaRef.current?.focus({ preventScroll: true });
   }, [visible]);
 
-  const handleSubmit = async (voice?: TreeChatVoiceAttachment): Promise<boolean> => {
-    const trimmed = draft.trim();
-    if ((trimmed.length === 0 && voice === undefined) || submitting) return false;
-    setSubmitting(true);
-    const succeeded = await onSubmit(threadRef, trimmed, voice);
-    setSubmitting(false);
-    if (succeeded) {
-      patchTreeChatViewState(scopeKey, { rootComposerOpen: false, rootDraft: "" });
+  const rootSubmit = useTreeChatNodeSubmit({
+    threadRef,
+    target: { kind: "root" },
+    onSubmit,
+    onCleared: () => {
       if (textareaRef.current?.isConnected) {
         onClose();
       }
-    }
-    return succeeded;
-  };
+    },
+  });
 
   return (
     <div
@@ -704,16 +699,19 @@ function TreeChatRootComposer(props: {
         textareaClassName={isEmptyVariant ? "min-h-[3lh]" : "min-h-[2lh]"}
         footerClassName={isEmptyVariant ? "mt-2" : "mt-1.5"}
         showCancel={!isEmptyVariant}
-        submitting={submitting}
+        submitting={rootSubmit.submitting}
         voice={{
           threadRef,
           target: { kind: "root" },
           visible,
-          onSubmitVoice: handleSubmit,
+          onSubmitVoice: rootSubmit.submitVoice,
         }}
         onDraftChange={(nextValue) => updateTreeChatViewRootDraft(scopeKey, nextValue)}
-        onClose={onClose}
-        onSubmitText={() => handleSubmit()}
+        onClose={() => {
+          rootSubmit.clearPending();
+          onClose();
+        }}
+        onSubmitText={() => rootSubmit.submitText(draft, null)}
       />
     </div>
   );
@@ -980,13 +978,7 @@ export function TreeChatPanel(props: {
     closeTreeChatComposer(threadScopeKey, nodeId);
   };
 
-  const handleSubmitNode = async (input: {
-    readonly threadRef: ScopedThreadRef;
-    readonly parentIds: ReadonlyArray<TreeNodeId>;
-    readonly text: string;
-    readonly quote: string | null;
-    readonly voice?: TreeChatVoiceAttachment | undefined;
-  }): Promise<boolean> => {
+  const handleSubmitNode = async (input: TreeChatUserNodeSubmitInput): Promise<boolean> => {
     const submitScopeKey = scopedThreadKey(input.threadRef);
     const interactionVersionAtSubmit = cameraInteractionVersionRef.current;
     if (activeScopeRef.current === submitScopeKey) {
@@ -2075,19 +2067,6 @@ export function TreeChatPanel(props: {
     patchTreeChatViewState(threadScopeKey, { rootComposerOpen: false });
   };
 
-  const handleSubmitRootNode = (
-    targetThreadRef: ScopedThreadRef,
-    text: string,
-    voice?: TreeChatVoiceAttachment,
-  ) =>
-    stableHandleSubmitNode({
-      threadRef: targetThreadRef,
-      parentIds: [],
-      text,
-      quote: null,
-      ...(voice === undefined ? {} : { voice }),
-    });
-
   const clearZoomHover = () => {
     if (hoveredZoomNodeIdRef.current !== null) {
       hoveredZoomNodeIdRef.current = null;
@@ -2772,7 +2751,7 @@ export function TreeChatPanel(props: {
             threadRef={threadRef}
             visible={visible && emptyTreeReady}
             onClose={closeRootComposerAndBlur}
-            onSubmit={handleSubmitRootNode}
+            onSubmit={stableHandleSubmitNode}
           />
           {errorMessage !== null || subscriptionFailed ? (
             <p className="text-center text-sm text-destructive">
@@ -2975,7 +2954,7 @@ export function TreeChatPanel(props: {
               threadRef={threadRef}
               visible={visible}
               onClose={closeRootComposerAndBlur}
-              onSubmit={handleSubmitRootNode}
+              onSubmit={stableHandleSubmitNode}
             />
           ) : null}
 
