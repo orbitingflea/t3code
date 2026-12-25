@@ -11,6 +11,7 @@ import { WITHHELD, withoutWebhookUrlToken } from "../../scheduledTasks/webhookUr
 const TRACE_ERROR_MAX_CHARS = 500;
 const TRACE_ARG_STRING_MAX_CHARS = 400;
 const TRACE_ARG_ARRAY_MAX_ITEMS = 12;
+const MAX_ARG_UNCLIPPED_CHARS = 8_000;
 const MAX_PROXY_UNWRAP_DEPTH = 4;
 
 const UNCLIPPED_ARG_KEYS = new Set([
@@ -55,7 +56,8 @@ function redactSecrets(value: unknown, depth = 0): unknown {
   const record = asRecord(value);
   if (record === undefined) return value;
   const out: Record<string, unknown> = {};
-  for (const [key, entry] of Object.entries(record)) {
+  for (const [rawKey, entry] of Object.entries(record)) {
+    const key = withoutWebhookUrlToken(rawKey);
     if (key === "schedule") {
       const schedule = asRecord(entry);
       const signature = asRecord(schedule?.signature);
@@ -132,24 +134,33 @@ export function unwrapProxyToolCall(toolName: string | null, rawInput: unknown):
   };
 }
 
-function compactValue(value: unknown, keyHint: string | null, depth = 0): unknown {
+function clipArgString(value: string, maxChars: number): string {
+  if (value.length <= maxChars) return value;
+  return `${value.slice(0, maxChars)}... [truncated]`;
+}
+
+function compactValue(
+  value: unknown,
+  keyHint: string | null,
+  maxUnclippedChars?: number,
+  depth = 0,
+): unknown {
   if (depth > 6) return "[...]";
   if (typeof value === "string") {
     if (keyHint !== null && UNCLIPPED_ARG_KEYS.has(keyHint.toLowerCase())) {
-      return value;
+      return maxUnclippedChars === undefined ? value : clipArgString(value, maxUnclippedChars);
     }
-    if (value.length <= TRACE_ARG_STRING_MAX_CHARS) return value;
-    return `${value.slice(0, TRACE_ARG_STRING_MAX_CHARS)}... [truncated]`;
+    return clipArgString(value, TRACE_ARG_STRING_MAX_CHARS);
   }
   if (Array.isArray(value)) {
     const keepUnclipped = keyHint !== null && UNCLIPPED_ARG_KEYS.has(keyHint.toLowerCase());
     if (keepUnclipped || value.length <= TRACE_ARG_ARRAY_MAX_ITEMS) {
-      return value.map((entry) => compactValue(entry, keyHint, depth + 1));
+      return value.map((entry) => compactValue(entry, keyHint, maxUnclippedChars, depth + 1));
     }
     return [
       ...value
         .slice(0, TRACE_ARG_ARRAY_MAX_ITEMS)
-        .map((entry) => compactValue(entry, null, depth + 1)),
+        .map((entry) => compactValue(entry, null, maxUnclippedChars, depth + 1)),
       `... (+${value.length - TRACE_ARG_ARRAY_MAX_ITEMS} more)`,
     ];
   }
@@ -158,7 +169,7 @@ function compactValue(value: unknown, keyHint: string | null, depth = 0): unknow
   const out: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(record)) {
     if (entry === undefined) continue;
-    out[key] = compactValue(entry, key, depth + 1);
+    out[key] = compactValue(entry, key, maxUnclippedChars, depth + 1);
   }
   return out;
 }
@@ -382,11 +393,17 @@ export function sessionViewItemMetadata(
   item: OrchestrationV2TurnItem,
   message: OrchestrationV2ConversationMessage | undefined,
   view: SessionViewMode,
+  options?: { readonly textOffset?: number | undefined; readonly maxChars?: number | undefined },
 ): SessionViewItemMetadata {
   const kind = classifyTurnItemKind(item, message);
   const { isError, errorText } = toolErrorInfo(item);
   const callId =
     item.type === "subagent" ? item.subagentId : (item.nativeItemRef?.nativeId ?? null);
+  const omitContinuationArgs = view === "activity" && (options?.textOffset ?? 0) > 0;
+  const maxArgChars = Math.min(
+    options?.maxChars ?? MAX_ARG_UNCLIPPED_CHARS,
+    MAX_ARG_UNCLIPPED_CHARS,
+  );
 
   switch (item.type) {
     case "dynamic_tool": {
@@ -397,7 +414,7 @@ export function sessionViewItemMetadata(
         proxyName: unwrapped.proxyName,
         callId,
         isError,
-        args: compactValue(unwrapped.args, null),
+        ...(omitContinuationArgs ? {} : { args: compactValue(unwrapped.args, null, maxArgChars) }),
         ...(view === "trace" ? { output: isError ? errorText : null } : {}),
       };
     }
@@ -408,7 +425,9 @@ export function sessionViewItemMetadata(
         proxyName: null,
         callId,
         isError,
-        args: { command: withoutWebhookUrlToken(item.input) },
+        ...(omitContinuationArgs
+          ? {}
+          : { args: { command: clipArgString(withoutWebhookUrlToken(item.input), maxArgChars) } }),
         ...(view === "trace" ? { output: isError ? errorText : null } : {}),
       };
     case "file_change":
@@ -418,12 +437,16 @@ export function sessionViewItemMetadata(
         proxyName: null,
         callId,
         isError,
-        args: {
-          fileName: item.fileName,
-          ...(item.additions === undefined ? {} : { additions: item.additions }),
-          ...(item.deletions === undefined ? {} : { deletions: item.deletions }),
-          ...(item.changes === undefined ? {} : { changes: item.changes }),
-        },
+        ...(omitContinuationArgs
+          ? {}
+          : {
+              args: {
+                fileName: withoutWebhookUrlToken(item.fileName),
+                ...(item.additions === undefined ? {} : { additions: item.additions }),
+                ...(item.deletions === undefined ? {} : { deletions: item.deletions }),
+                ...(item.changes === undefined ? {} : { changes: redactSecrets(item.changes) }),
+              },
+            }),
         ...(view === "trace" ? { output: isError ? errorText : null } : {}),
       };
     case "file_search":
@@ -433,9 +456,13 @@ export function sessionViewItemMetadata(
         proxyName: null,
         callId,
         isError,
-        args: {
-          pattern: item.pattern === undefined ? null : withoutWebhookUrlToken(item.pattern),
-        },
+        ...(omitContinuationArgs
+          ? {}
+          : {
+              args: {
+                pattern: item.pattern === undefined ? null : withoutWebhookUrlToken(item.pattern),
+              },
+            }),
         ...(view === "trace" ? { output: isError ? errorText : null } : {}),
       };
     case "web_search":
@@ -445,7 +472,9 @@ export function sessionViewItemMetadata(
         proxyName: null,
         callId,
         isError,
-        args: { patterns: (item.patterns ?? []).map(withoutWebhookUrlToken) },
+        ...(omitContinuationArgs
+          ? {}
+          : { args: { patterns: (item.patterns ?? []).map(withoutWebhookUrlToken) } }),
         ...(view === "trace" ? { output: isError ? errorText : null } : {}),
       };
     case "subagent":
@@ -455,11 +484,15 @@ export function sessionViewItemMetadata(
         proxyName: null,
         callId,
         isError,
-        args: {
-          prompt: withoutWebhookUrlToken(item.prompt),
-          ...(item.childThreadId === null ? {} : { childThreadId: item.childThreadId }),
-          providerInstanceId: item.providerInstanceId,
-        },
+        ...(omitContinuationArgs
+          ? {}
+          : {
+              args: {
+                prompt: clipArgString(withoutWebhookUrlToken(item.prompt), maxArgChars),
+                ...(item.childThreadId === null ? {} : { childThreadId: item.childThreadId }),
+                providerInstanceId: item.providerInstanceId,
+              },
+            }),
         ...(view === "trace" ? { output: isError ? errorText : null } : {}),
       };
     case "error":

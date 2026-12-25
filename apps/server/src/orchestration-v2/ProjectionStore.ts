@@ -12664,17 +12664,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         };
       }
       const activity = options.view === "activity";
+      const trace = options.view === "trace";
       const matches = activity
         ? allItems
-        : options.runId === undefined
-          ? sql`FROM orchestration_v2_projection_turn_items
-              INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
-              WHERE thread_id = ${threadId} ${visible}
+        : trace
+          ? sql`${allItems} AND type NOT IN ('reasoning', 'checkpoint', 'todo_list')`
+          : options.runId === undefined
+            ? sql`FROM orchestration_v2_projection_turn_items
+                INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
+                WHERE thread_id = ${threadId} ${visible}
+                  AND type NOT IN ${CONVERSATION_INDEX_EXCLUDED_TYPES}
+                  AND type IN ('user_message', 'assistant_message', 'proposed_plan')`
+            : sql`${allItems}
                 AND type NOT IN ${CONVERSATION_INDEX_EXCLUDED_TYPES}
-                AND type IN ('user_message', 'assistant_message', 'proposed_plan')`
-          : sql`${allItems}
-              AND type NOT IN ${CONVERSATION_INDEX_EXCLUDED_TYPES}
-              AND type IN ('user_message', 'assistant_message', 'proposed_plan')`;
+                AND type IN ('user_message', 'assistant_message', 'proposed_plan')`;
 
       // The cursor is a visible position. Find its key from the nearer end, skipping the
       // lookup entirely for the first page in either direction.
@@ -12804,7 +12807,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 .filter((row) =>
                   options.itemId === undefined
                     ? options.view === "activity" ||
-                      ["user_message", "assistant_message", "proposed_plan"].includes(row.item.type)
+                      (options.view === "trace"
+                        ? !["reasoning", "checkpoint", "todo_list"].includes(row.item.type)
+                        : ["user_message", "assistant_message", "proposed_plan"].includes(
+                            row.item.type,
+                          ))
                     : row.sourceItemId === options.itemId,
                 )
                 .filter(

@@ -288,4 +288,46 @@ it.layer(harnessLayer)("session view HTTP route", (it) => {
       assert.strictEqual(peak, 2);
     }),
   );
+
+  it.effect("bounds serialized response size and stops fetching oversized chunked items", () =>
+    Effect.gen(function* () {
+      const readerAuth = yield* issueBearer(AuthOrchestrationReadScope);
+      let chunkFetches = 0;
+      const bigChunk = "a".repeat(20_000);
+      readThreadImpl = (_scope, input) => {
+        if (input.itemId !== undefined) {
+          chunkFetches += 1;
+          return Effect.succeed(
+            makeReadResult([
+              {
+                ...makeItem(0, bigChunk),
+                textTruncated: true,
+                nextTextOffset: (input.textOffset ?? 0) + bigChunk.length,
+              },
+            ]),
+          );
+        }
+        return Effect.succeed(
+          makeReadResult([
+            {
+              ...makeItem(0, bigChunk),
+              textTruncated: true,
+              nextTextOffset: bigChunk.length,
+            },
+            makeItem(1, "second-item"),
+          ]),
+        );
+      };
+
+      const res = yield* getView(`threadId=${threadId}&afterPosition=-1&limit=10`, readerAuth);
+      assert.strictEqual(res.status, 200);
+      const rawText = yield* res.text;
+      assert.isAtMost(Buffer.byteLength(rawText, "utf8"), 1_200_000);
+      const body = JSON.parse(rawText) as SessionViewOutput;
+      assert.strictEqual(body.items.length, 1);
+      assert.strictEqual(body.hasMore, true);
+      assert.include(body.items[0]?.text ?? "", "... [truncated]");
+      assert.isBelow(chunkFetches, 60);
+    }),
+  );
 });

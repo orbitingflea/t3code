@@ -43,7 +43,6 @@ export interface SessionTimelineIndexRow {
 
 const BATCH_MAX_SIZE = 128;
 const CLASSIC_MESSAGE_TYPES = new Set(["user_message", "assistant_message", "proposed_plan"]);
-const TRACE_OMITTED_TYPES = new Set(["reasoning", "checkpoint", "todo_list"]);
 
 const decodeTurnItem = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2TurnItemJson),
@@ -282,60 +281,6 @@ const collectClassicMessageCandidates = Effect.fn("SessionViews.collectClassicMe
   },
 );
 
-const loadTracePageItems = Effect.fn("SessionViews.loadTracePageItems")(function* (
-  sql: SqlClient.SqlClient,
-  selected: ReadonlyArray<IndexedCandidate>,
-) {
-  if (selected.length === 0) return [] as ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
-  const nonSynthetic = selected.filter(({ row }) => row.synthetic === undefined);
-  const byIdentity = new Map<string, string>();
-  if (nonSynthetic.length > 0) {
-    const sourcesJson = yield* encodeTimelineSources(
-      nonSynthetic.map(({ row }) => ({
-        threadId: row.sourceThreadId,
-        id: row.sourceItemId,
-      })),
-    );
-    const payloads = yield* sql<{
-      readonly thread_id: string;
-      readonly turn_item_id: string;
-      readonly payload_json: string;
-    }>`
-      SELECT item.thread_id, item.turn_item_id, item.payload_json
-      FROM orchestration_v2_projection_turn_items AS item
-      JOIN json_each(${sourcesJson}) AS wanted
-        ON item.thread_id = json_extract(wanted.value, '$.threadId')
-        AND item.turn_item_id = json_extract(wanted.value, '$.id')
-    `;
-    for (const row of payloads) {
-      byIdentity.set(`${row.thread_id}:${row.turn_item_id}`, row.payload_json);
-    }
-  }
-  const items: Array<OrchestrationV2ProjectedTurnItem> = [];
-  for (const { position, row } of selected) {
-    if (row.synthetic !== undefined) {
-      items.push({
-        position,
-        visibility: row.visibility,
-        sourceThreadId: row.sourceThreadId,
-        sourceItemId: row.sourceItemId,
-        item: row.synthetic,
-      });
-      continue;
-    }
-    const payload = byIdentity.get(`${row.sourceThreadId}:${row.sourceItemId}`);
-    if (payload === undefined) continue;
-    items.push({
-      position,
-      visibility: row.visibility,
-      sourceThreadId: row.sourceThreadId,
-      sourceItemId: row.sourceItemId,
-      item: yield* decodeTurnItem(payload),
-    });
-  }
-  return items;
-});
-
 function partitionCandidates(
   visibleRows: ReadonlyArray<SessionTimelineIndexRow>,
   after: number,
@@ -438,124 +383,6 @@ const buildLocalPositionedItems = Effect.fn("SessionViews.buildLocalPositionedIt
   }
   if (descending) items.reverse();
   return items;
-});
-
-const readLocalTracePage = Effect.fn("SessionViews.readLocalTracePage")(function* (
-  sql: SqlClient.SqlClient,
-  threadId: ThreadId,
-  options: ProjectionTimelinePageOptions,
-  hiddenIds: ReadonlyArray<string>,
-): Effect.fn.Return<ProjectionTimelinePage, SqlError.SqlError | Schema.SchemaError> {
-  const visiblePlain =
-    hiddenIds.length === 0
-      ? sql``
-      : sql`AND turn_item_id NOT IN (SELECT value FROM json_each(${encodeIdList(hiddenIds)}))`;
-  const runFilter = options.runId === undefined ? sql`` : sql`AND run_id = ${options.runId}`;
-  const allItems = sql`FROM orchestration_v2_projection_turn_items
-    WHERE thread_id = ${threadId} ${runFilter} ${visiblePlain}`;
-  const totalItems =
-    options.runId === undefined
-      ? yield* readLocalTotalItems(sql, threadId, hiddenIds.length)
-      : yield* readLocalFilteredTotalItems(sql, allItems);
-  if (totalItems === 0) {
-    return { items: [], totalItems: 0, hasMore: false, hasEarlier: false };
-  }
-  const traceExcludedTypes = sql.literal(
-    `(${[...TRACE_OMITTED_TYPES].map((type) => `'${type}'`).join(", ")})`,
-  );
-  const matches = sql`${allItems} AND type NOT IN ${traceExcludedTypes}`;
-  const hasAny = (filter: Statement.Fragment) =>
-    sql`SELECT 1 ${matches} ${filter} LIMIT 1`.pipe(Effect.map((rows) => rows.length > 0));
-
-  const after = options.afterPosition ?? -1;
-  const before = options.beforePosition ?? Number.POSITIVE_INFINITY;
-  const limit = Math.max(0, options.limit);
-  const descending = options.beforePosition !== undefined;
-
-  if (after >= totalItems - 1) {
-    return { items: [], totalItems, hasMore: false, hasEarlier: yield* hasAny(sql``) };
-  }
-  if (descending && before <= 0) {
-    return { items: [], totalItems, hasMore: yield* hasAny(sql``), hasEarlier: false };
-  }
-
-  const afterBoundary =
-    after < 0 ? undefined : yield* lookupLocalBoundary(sql, allItems, totalItems, after);
-  const beforeBoundary =
-    !descending || before >= totalItems
-      ? undefined
-      : yield* lookupLocalBoundary(sql, allItems, totalItems, before);
-  const lowerFilter =
-    afterBoundary === undefined
-      ? sql``
-      : sql`AND (ordinal, turn_item_id) > (${afterBoundary.ordinal}, ${afterBoundary.turn_item_id})`;
-  const upperFilter =
-    beforeBoundary === undefined
-      ? sql``
-      : sql`AND (ordinal, turn_item_id) < (${beforeBoundary.ordinal}, ${beforeBoundary.turn_item_id})`;
-  const hasEarlierAtBoundary =
-    afterBoundary !== undefined &&
-    (yield* hasAny(
-      sql`AND (ordinal, turn_item_id) <= (${afterBoundary.ordinal}, ${afterBoundary.turn_item_id})`,
-    ));
-
-  if (!descending && limit === 0) {
-    return {
-      items: [],
-      totalItems,
-      hasMore: yield* hasAny(lowerFilter),
-      hasEarlier: hasEarlierAtBoundary,
-    };
-  }
-
-  const order = sql.literal(descending ? "DESC" : "ASC");
-  const rows = yield* sql<{
-    readonly ordinal: number;
-    readonly turn_item_id: string;
-    readonly payload_json: string;
-  }>`
-    SELECT ordinal, turn_item_id, payload_json ${matches}
-      ${lowerFilter}
-      ${upperFilter}
-    ORDER BY ordinal ${order}, turn_item_id ${order}
-    LIMIT ${limit + 1}
-  `;
-  const selected: Array<LocalMatchedItem> = [];
-  for (const row of rows.slice(0, limit)) {
-    selected.push({
-      ordinal: row.ordinal,
-      turn_item_id: row.turn_item_id,
-      item: yield* decodeTurnItem(row.payload_json),
-    });
-  }
-  const items = yield* buildLocalPositionedItems(
-    sql,
-    threadId,
-    allItems,
-    selected,
-    descending,
-    descending ? Math.min(before, totalItems) : after,
-    descending ? beforeBoundary : afterBoundary,
-  );
-  if (!descending) {
-    return {
-      items,
-      totalItems,
-      hasMore: rows.length > limit,
-      hasEarlier: hasEarlierAtBoundary,
-    };
-  }
-  const hasMore =
-    beforeBoundary !== undefined &&
-    (yield* hasAny(
-      sql`AND (ordinal, turn_item_id) >= (${beforeBoundary.ordinal}, ${beforeBoundary.turn_item_id})`,
-    ));
-  return {
-    items,
-    totalItems,
-    hasMore,
-    hasEarlier: rows.length > limit || hasEarlierAtBoundary,
-  };
 });
 
 const readLocalClassicMessagesPage = Effect.fn("SessionViews.readLocalClassicMessagesPage")(
@@ -776,7 +603,8 @@ export const tryTimelinePage = Effect.fn("SessionViews.tryTimelinePage")(functio
   if (
     options.itemId !== undefined ||
     options.attachmentId !== undefined ||
-    options.view === "activity"
+    options.view === "activity" ||
+    options.view === "trace"
   ) {
     return null;
   }
@@ -807,42 +635,6 @@ export const tryTimelinePage = Effect.fn("SessionViews.tryTimelinePage")(functio
         beforePosition > afterPosition &&
         (beforePosition === Number.POSITIVE_INFINITY || Number.isSafeInteger(beforePosition))));
   const localTimeline = openLocal !== undefined && canUseLocalTimeline ? yield* openLocal() : null;
-
-  if (options.view === "trace") {
-    if (localTimeline !== null) {
-      return yield* readLocalTracePage(
-        sql,
-        threadId,
-        options,
-        localTimeline.hidden.map((row) => row.turn_item_id),
-      );
-    }
-    const allVisibleRows = yield* readVisible();
-    const visibleRows =
-      options.runId === undefined
-        ? allVisibleRows
-        : allVisibleRows.filter((row) => row.item.runId === options.runId);
-    const { earlier, inRange, afterBefore } = partitionCandidates(
-      visibleRows,
-      after,
-      before,
-      (row) => !TRACE_OMITTED_TYPES.has(row.item.type),
-    );
-    const selected =
-      options.beforePosition === undefined
-        ? inRange.slice(0, limit)
-        : inRange.slice(Math.max(0, inRange.length - limit));
-    const items = yield* loadTracePageItems(sql, selected);
-    const hasMore =
-      options.beforePosition === undefined
-        ? inRange.length > selected.length
-        : afterBefore.length > 0;
-    const hasEarlier =
-      options.beforePosition === undefined
-        ? earlier.length > 0
-        : earlier.length > 0 || inRange.length > selected.length;
-    return { items, totalItems: visibleRows.length, hasMore, hasEarlier };
-  }
 
   const isSubagent = isDelegatedAppThread(thread);
   const initialOpenerItemId = isSubagent

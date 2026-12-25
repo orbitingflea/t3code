@@ -337,3 +337,92 @@ it("unwraps dot, slash, and underscored MCP proxy tool prefixes", () => {
     assert.deepEqual(unwrapped.args, { task: "Keep full brief" });
   }
 });
+
+it("redacts webhook tokens in dynamic_tool keys and file_change fields, omits continuation args, and bounds oversized args", () => {
+  const threadId = ThreadId.make("thread:sv-redact");
+  const runId = RunId.make("run:sv-redact");
+  const secretUrl = "https://example.invalid/api/hooks/hook-9/super-secret-token";
+  const redactedUrl = "https://example.invalid/api/hooks/hook-9/[withheld]";
+
+  const dynamicWithKeyToken: OrchestrationV2TurnItem = {
+    ...baseTurnItem(threadId, runId, 1, "item:dyn-key"),
+    type: "dynamic_tool",
+    toolName: "custom_tool",
+    input: { [secretUrl]: "ok" },
+    output: {},
+  };
+  assert.deepStrictEqual(sessionViewItemMetadata(dynamicWithKeyToken, undefined, "activity").args, {
+    [redactedUrl]: "ok",
+  });
+
+  const fileChangeWithToken: OrchestrationV2TurnItem = {
+    ...baseTurnItem(threadId, runId, 2, "item:fc-token"),
+    type: "file_change",
+    fileName: `logs/${secretUrl}.txt`,
+    changes: [{ path: `nested/${secretUrl}`, operation: "update" }],
+  };
+  assert.deepStrictEqual(sessionViewItemMetadata(fileChangeWithToken, undefined, "activity").args, {
+    fileName: `logs/${redactedUrl}.txt`,
+    changes: [{ path: `nested/${redactedUrl}`, operation: "update" }],
+  });
+
+  const longCmd: OrchestrationV2TurnItem = {
+    ...baseTurnItem(threadId, runId, 3, "item:cmd-long"),
+    type: "command_execution",
+    input: `echo ${"x".repeat(12_000)}`,
+    output: "done",
+    exitCode: 0,
+  };
+  const firstPageMeta = sessionViewItemMetadata(longCmd, undefined, "activity", {
+    textOffset: 0,
+    maxChars: 500,
+  });
+  const firstCmdArg = (firstPageMeta.args as { readonly command: string }).command;
+  assert.isAtMost(firstCmdArg.length, 520);
+  assert.include(firstCmdArg, "... [truncated]");
+  const continuationMeta = sessionViewItemMetadata(longCmd, undefined, "activity", {
+    textOffset: 500,
+    maxChars: 500,
+  });
+  assert.isUndefined(continuationMeta.args);
+
+  const hugeSubagent: OrchestrationV2TurnItem = {
+    ...baseTurnItem(threadId, runId, 4, "item:sub-huge"),
+    type: "subagent",
+    subagentId: NodeId.make("sub-huge"),
+    origin: "app_owned",
+    driver: ProviderDriverKind.make("codex"),
+    childThreadId: ThreadId.make("thread:child-huge"),
+    providerInstanceId: instanceId,
+    prompt: "p".repeat(35_000),
+    result: "completed result",
+  };
+  const subMeta = sessionViewItemMetadata(hugeSubagent, undefined, "activity", {
+    textOffset: 0,
+    maxChars: 20_000,
+  });
+  const subArgs = subMeta.args as {
+    readonly prompt: string;
+    readonly childThreadId: string;
+    readonly providerInstanceId: string;
+  };
+  assert.strictEqual(subArgs.childThreadId, "thread:child-huge");
+  assert.strictEqual(subArgs.providerInstanceId, instanceId);
+  assert.isBelow(Buffer.byteLength(JSON.stringify(subArgs), "utf8"), 10_000);
+  assert.include(subArgs.prompt, "... [truncated]");
+
+  const hugeTask = "t".repeat(12_000);
+  const hugeDynamicTool: OrchestrationV2TurnItem = {
+    ...baseTurnItem(threadId, runId, 5, "item:dyn-huge"),
+    type: "dynamic_tool",
+    toolName: "delegate_task",
+    input: { task: hugeTask },
+    output: {},
+  };
+  assert.include(formatTraceTurnItemText(hugeDynamicTool, () => null) ?? "", hugeTask);
+  assert.include(
+    (sessionViewItemMetadata(hugeDynamicTool, undefined, "trace").args as { readonly task: string })
+      .task,
+    "... [truncated]",
+  );
+});
