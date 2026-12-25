@@ -90,13 +90,17 @@ export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
     const text = `${path}${row ? `:${row}` : ""}${column ? `:${column}` : ""}`;
     links.push({ kind: "path", text, start, end });
   };
-  // `PATH_PATTERN` already finds a quoted `dir/file` without these characters or blanked ones.
-  for (const { 2: path = "", index } of line.matchAll(QUOTED_PATTERN))
-    if (
-      QUOTED_PATH.test(path) &&
-      (/[ ,']/u.test(path) || !/[/\\]/u.test(path) || !prose.startsWith(path, index + 1))
-    )
-      addPath(path, index + 1);
+  const addQuotedPaths = (text: string, offset: number) => {
+    for (const { 2: path = "", index } of text.matchAll(QUOTED_PATTERN)) {
+      const start = offset + index + 1;
+      // The quotes may hold a command or message with its own quotes, as in `'cat "a.txt"'`.
+      if (!QUOTED_PATH.test(path)) addQuotedPaths(path, start);
+      // `PATH_PATTERN` already finds a quoted `dir/file` without these characters or blanked ones.
+      else if (/[ ,']/u.test(path) || !/[/\\]/u.test(path) || !prose.startsWith(path, start))
+        addPath(path, start);
+    }
+  };
+  addQuotedPaths(line, 0);
   for (const { 0: path, index } of prose.matchAll(SPACED_PATTERN))
     if (path.includes(" ")) addPath(path, index);
   for (const { 0: path, 1: folder, index } of prose.matchAll(PATH_PATTERN)) {
