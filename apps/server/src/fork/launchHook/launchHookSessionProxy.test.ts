@@ -6043,15 +6043,17 @@ rl.on("close", () => process.exit(0));
             yield* Scope.close(sessionScope, Exit.void);
           }
 
-          // 4. Initial-open deadline is buffered and forces rollover once the first turn starts;
-          //    spurious wakeups before the replacement turn emits running do not tear it down.
+          // 4. Initial-open deadline replaces the expired lease before any turn starts;
+          //    startTurn emitting running before delivering the prompt is not interrupted mid-send,
+          //    and spurious wakeups before a replacement turn emits running do not tear it down.
           {
             const rig = makeFakeCoordinatorRig();
-            const turn1Id = ProviderTurnId.make("pturn-init-dl-1");
             const turn2Id = ProviderTurnId.make("pturn-init-dl-2");
+            const turn3Id = ProviderTurnId.make("pturn-init-dl-3");
             const attemptId = RunAttemptId.make("attempt-init-dl");
-            const releaseGen2Running = yield* Deferred.make<void>();
-            const gen2ResumeStarted = yield* Deferred.make<void>();
+            const releaseGen3Running = yield* Deferred.make<void>();
+            const gen3ResumeStarted = yield* Deferred.make<void>();
+            let promptOfferFinished = false;
             const factory = makeFakeInnerFactory({
               driver,
               instanceId,
@@ -6059,9 +6061,10 @@ rl.on("close", () => process.exit(0));
               supportsResumeTurn: true,
               timeline: rig.timeline,
               onCreated: (handle) => {
-                if (handle.gen === 1) {
+                if (handle.gen === 2) {
+                  // Simulate ClaudeAdapter ordering: emits `running` before delivering the prompt.
                   handle.onStartTurn = () =>
-                    Effect.sync(() => {
+                    Effect.gen(function* () {
                       Queue.offerUnsafe(handle.events, {
                         type: "provider_turn.updated",
                         driver,
@@ -6069,31 +6072,35 @@ rl.on("close", () => process.exit(0));
                         providerTurn: makeRunningProviderTurn({
                           driver,
                           providerThreadId,
-                          providerTurnId: turn1Id,
+                          providerTurnId: turn2Id,
                           attemptId,
                           status: "running",
                         }),
                       });
+                      yield* Effect.yieldNow;
+                      yield* Effect.yieldNow;
+                      promptOfferFinished = true;
                     });
                   handle.onInterrupt = () =>
                     Effect.sync(() => {
+                      assert.isTrue(promptOfferFinished);
                       Queue.offerUnsafe(handle.events, {
                         type: "turn.terminal",
                         driver,
                         providerThreadId,
-                        providerTurnId: turn1Id,
+                        providerTurnId: turn2Id,
                         runOrdinal: PositiveInt.make(1),
                         status: "interrupted",
                         failure: null,
                         threadDisposition: "reusable",
                       });
                     });
-                } else if (handle.gen === 2) {
+                } else if (handle.gen === 3) {
                   handle.onResumeTurn = () =>
-                    Deferred.succeed(gen2ResumeStarted, undefined).pipe(
+                    Deferred.succeed(gen3ResumeStarted, undefined).pipe(
                       Effect.andThen(
                         Effect.forkIn(
-                          Deferred.await(releaseGen2Running).pipe(
+                          Deferred.await(releaseGen3Running).pipe(
                             Effect.andThen(
                               Effect.sync(() => {
                                 Queue.offerUnsafe(handle.events, {
@@ -6103,7 +6110,7 @@ rl.on("close", () => process.exit(0));
                                   providerTurn: makeRunningProviderTurn({
                                     driver,
                                     providerThreadId,
-                                    providerTurnId: turn2Id,
+                                    providerTurnId: turn3Id,
                                     attemptId,
                                     status: "running",
                                   }),
@@ -6122,21 +6129,21 @@ rl.on("close", () => process.exit(0));
                         type: "turn.terminal",
                         driver,
                         providerThreadId,
-                        providerTurnId: turn2Id,
+                        providerTurnId: turn3Id,
                         runOrdinal: PositiveInt.make(1),
                         status: "interrupted",
                         failure: null,
                         threadDisposition: "reusable",
                       });
                     });
-                } else if (handle.gen === 3) {
+                } else if (handle.gen === 4) {
                   handle.onResumeTurn = () =>
                     Effect.sync(() => {
                       Queue.offerUnsafe(handle.events, {
                         type: "turn.terminal",
                         driver,
                         providerThreadId,
-                        providerTurnId: ProviderTurnId.make("pturn-init-dl-3"),
+                        providerTurnId: ProviderTurnId.make("pturn-init-dl-4"),
                         runOrdinal: PositiveInt.make(1),
                         status: "completed",
                         failure: null,
@@ -6151,7 +6158,8 @@ rl.on("close", () => process.exit(0));
               factory.openInnerSession(args).pipe(
                 Effect.tap(() =>
                   args.launchHookSession?.leaseId === "lease-1" ||
-                  args.launchHookSession?.leaseId === "lease-2"
+                  args.launchHookSession?.leaseId === "lease-2" ||
+                  args.launchHookSession?.leaseId === "lease-3"
                     ? rig
                         .emitRestartDeadline({
                           event: "restart_required",
@@ -6176,6 +6184,8 @@ rl.on("close", () => process.exit(0));
               safepointPollMs: 15,
               interruptTimeoutMs: 5_000,
             });
+            // lease-1 expired during initial open and was replaced with lease-2 before returning.
+            assert.strictEqual(factory.handles.length, 2);
             const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
             yield* Stream.runForEach(proxy.events, (e) => Queue.offer(observed, e)).pipe(
               Effect.forkIn(sessionScope),
@@ -6189,24 +6199,25 @@ rl.on("close", () => process.exit(0));
                 attemptId,
               }),
             );
-            yield* Deferred.await(gen2ResumeStarted);
-            // Send spurious restart_required wakeups while gen 2 has not yet emitted running.
+            yield* Deferred.await(gen3ResumeStarted);
+            // Send spurious restart_required wakeups while gen 3 has not yet emitted running.
             yield* rig.emitRestartRequired({
               event: "restart_required",
-              leaseId: "lease-2",
-              leaseEpoch: 2,
+              leaseId: "lease-3",
+              leaseEpoch: 3,
               reason: "spurious_wakeup",
               deadlineAtMs: 0,
             });
             yield* Effect.yieldNow;
             yield* Effect.yieldNow;
-            assert.strictEqual(factory.handles.length, 2);
-            yield* Deferred.succeed(releaseGen2Running, undefined);
+            assert.strictEqual(factory.handles.length, 3);
+            yield* Deferred.succeed(releaseGen3Running, undefined);
             yield* collectUntil(observed, (list) =>
               list.some((e) => e.type === "turn.terminal" && e.status === "completed"),
             );
-            assert.strictEqual(factory.handles.length, 3);
+            assert.strictEqual(factory.handles.length, 4);
             assert.strictEqual(factory.handles[1]!.interruptedTurns.length, 1);
+            assert.strictEqual(factory.handles[2]!.interruptedTurns.length, 1);
             yield* Scope.close(sessionScope, Exit.void);
           }
 

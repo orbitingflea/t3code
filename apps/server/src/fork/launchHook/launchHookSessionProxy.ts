@@ -216,6 +216,7 @@ interface ActiveProxyTurn {
     | undefined;
   rolloverCount: number;
   rollover: RolloverPhase;
+  turnStartCompleted: boolean;
   userInterruptRequested: boolean;
   terminalEmitted: boolean;
   safepointWatcherFiber: Fiber.Fiber<void, never> | undefined;
@@ -558,6 +559,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         if (
           closed ||
           activeTurn !== turn ||
+          !turn.turnStartCompleted ||
           turn.terminalEmitted ||
           turn.rollover._tag !== "idle" ||
           !matchesLease(pendingDeadline, currentPrepared())
@@ -1305,17 +1307,19 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
                 return false;
               }
               const resolved = interruptOutcome.value;
-              if (resolved._tag === "settled" && resolved.event.status === "failed") {
-                settledFailure = resolved.event.failure;
-                if (
-                  resolved.event.failure.class === "usage_limit" &&
-                  resolved.event.failure.code !== "no_available_account"
-                ) {
-                  effectiveFailure = resolved.event.failure;
-                  releaseReason = "quota_exhausted";
-                }
-                promptDropped = resolved.event.promptDropped === true;
+              if (resolved._tag === "settled") {
+                promptDropped = resolved.event.promptDropped === true || promptDropped;
                 threadDisposition = resolved.event.threadDisposition;
+                if (resolved.event.status === "failed") {
+                  settledFailure = resolved.event.failure;
+                  if (
+                    resolved.event.failure.class === "usage_limit" &&
+                    resolved.event.failure.code !== "no_available_account"
+                  ) {
+                    effectiveFailure = resolved.event.failure;
+                    releaseReason = "quota_exhausted";
+                  }
+                }
               }
             }
           }
@@ -1528,10 +1532,20 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
     });
 
     // Open initial generation before returning the proxy runtime.
-    const initial = yield* openGeneration({
+    let initial = yield* openGeneration({
       resumeNativeThreadId: options.initialNativeThreadId,
       resumeItemIdentityVersion: undefined,
     });
+    if (initial.consumeBufferedDeadline() !== undefined) {
+      // Initial lease expired while opening; replace it before any turn (including /compact) starts.
+      generation += 1;
+      options.launchHook.noteReleaseReason(options.providerSessionId, "credentials_changed");
+      yield* closeScope(initial.innerScope, "credentials_changed");
+      initial = yield* openGeneration({
+        resumeNativeThreadId: options.initialNativeThreadId,
+        resumeItemIdentityVersion: undefined,
+      });
+    }
     yield* installGeneration(initial);
 
     yield* Scope.addFinalizer(
@@ -1661,6 +1675,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         heldTerminalProviderTurnEvent: undefined,
         rolloverCount: 0,
         rollover: IDLE_ROLLOVER,
+        turnStartCompleted: false,
         userInterruptRequested: false,
         terminalEmitted: false,
         safepointWatcherFiber: undefined,
@@ -1671,9 +1686,15 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
     };
 
     const maybeArmSafepointForNewTurn = (turn: ActiveProxyTurn) =>
-      matchesLease(pendingDeadline, currentPrepared()) || hasPendingRestartForCurrentLease()
-        ? ensureSafepointWatcher(turn)
-        : Effect.void;
+      Effect.suspend(() => {
+        turn.turnStartCompleted = true;
+        if (matchesLease(pendingDeadline, currentPrepared())) {
+          return turn.currentInnerProviderTurnId !== undefined
+            ? drainPendingDeadline(turn).pipe(Effect.asVoid)
+            : ensureSafepointWatcher(turn);
+        }
+        return hasPendingRestartForCurrentLease() ? ensureSafepointWatcher(turn) : Effect.void;
+      });
 
     const events: Stream.Stream<
       ProviderAdapter.ProviderAdapterEvent,
