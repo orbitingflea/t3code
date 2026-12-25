@@ -83,6 +83,7 @@ const {
   keepUnsentMessage,
   readComposerDraft,
   restoreComposerDraft,
+  saveComposerDrafts,
   setComposerDraftText,
   setNewChatTarget,
   waitForComposerDraftsLoaded,
@@ -177,6 +178,18 @@ it("keeps sent messages in the file, ahead of the next text, until they have lef
   firstSent();
   secondSent();
   expect(await savedText()).toBe("Update the docs");
+
+  // The typing timer swallows its failed write, so a later save must still write and report it.
+  writeCacheFile.mockRejectedValue(new Error("No space left on device"));
+  setComposerDraftText("env:sending", "Update the guide");
+  await flushComposerDrafts();
+  await expect(saveComposerDrafts()).rejects.toThrow();
+  writeCacheFile.mockReset();
+  await saveComposerDrafts();
+  expect(writeCacheFile.mock.lastCall?.[1]).toContain("Update the guide");
+  // Nothing changed since, so a file that could not be read at launch would stay as it is.
+  await saveComposerDrafts();
+  expect(writeCacheFile).toHaveBeenCalledTimes(1);
 });
 
 it("drops a removed environment's unsent new chat, picks and files included", async () => {

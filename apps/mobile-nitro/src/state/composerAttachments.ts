@@ -492,6 +492,20 @@ export function restoreDraftAttachments(
   ]);
 }
 
+const unsettledSends = new Set<symbol>();
+
+/** Whether a restart now would lose an import, a send or an attachment that only memory holds. */
+export function hasUnsavedComposerContent(): boolean {
+  return (
+    unsettledSends.size > 0 ||
+    appAtomRegistry.get(pendingImportsAtom).length > 0 ||
+    appAtomRegistry.get(draftAttachmentKeysAtom).some((key) => {
+      const { newChat, newChatPicks } = readComposerDraft(key);
+      return !(newChat && newChatPicks);
+    })
+  );
+}
+
 /**
  * Takes `attachments` out of the draft for a send, keeping their uploads until `release`, so a
  * failed send puts them back ({@linkcode restoreDraftAttachments}) without uploading again.
@@ -501,6 +515,8 @@ export function takeDraftAttachments(
   environmentId: EnvironmentId,
   attachments: ReadonlyArray<DraftAttachment>,
 ): () => void {
+  const send = Symbol();
+  unsettledSends.add(send);
   const releases = attachments.map((attachment) => uploads().hold({ environmentId, attachment }));
   const ids = new Set(attachments.map((attachment) => attachment.id));
   // Keep the saved files until the outbox write succeeds and resetNewChat retires the draft.
@@ -512,6 +528,7 @@ export function takeDraftAttachments(
   // A failed send releases before it restores, so let go only once the restored draft holds them.
   return () =>
     queueMicrotask(() => {
+      unsettledSends.delete(send);
       for (const release of releases) release();
     });
 }
@@ -988,12 +1005,6 @@ export async function previewDraftAttachments(
   );
 }
 
-let activeAttachmentPickers = 0;
-
-export function isAttachmentPickerActive(): boolean {
-  return activeAttachmentPickers > 0;
-}
-
 /**
  * apps/mobile's Photo Library and Choose Files: picks into the draft up to the per-message cap,
  * alerting what could not be attached.
@@ -1034,7 +1045,6 @@ async function importPickedAttachments(
     clampFileAttachmentUploadBytes(maxUploadBytes ?? 0),
   );
   let result: Awaited<ReturnType<T3UIKit["pickMedia"]>>;
-  activeAttachmentPickers += 1;
   try {
     result =
       source === "media"
@@ -1052,8 +1062,6 @@ async function importPickedAttachments(
         : mNow(msg("Could not open the file picker.")),
     );
     return;
-  } finally {
-    activeAttachmentPickers -= 1;
   }
   const target = readTarget();
   if (target === null) return discardAttachmentFiles(result.attachments);
