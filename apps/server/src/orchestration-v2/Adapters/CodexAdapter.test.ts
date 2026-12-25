@@ -1949,43 +1949,48 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("keeps the native shell while its commands run after switching out of plan mode", () =>
-    Effect.gen(function* () {
-      const scenario = "codex-bash-native-command";
-      yield* offerT3Bash(scenario);
-      const command = { id: "native-command", command: "sleep 20", processId: "4242" };
-      let started: { threadId: string; turnId: string } | undefined;
-      const { controller, harness, thread } = yield* openCodexHarness({
-        scenario,
-        runtimePolicy: { interactionMode: "plan" },
-        client: {
-          onTurnStart: ({ threadId, turnId, controller }) =>
-            Effect.gen(function* () {
-              if (started === undefined) {
-                started = { threadId, turnId };
-                yield* controller.emitCommand({ ...started, ...command, status: "inProgress" });
-              }
-              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
-            }),
-          onRequest: (method, _params, _ctrl, fallback) =>
-            method === "mcpServerStatus/list"
-              ? Effect.succeed(t3BashStatus(true, true))
-              : fallback(),
-        },
-      });
-      const unloads = () =>
-        controller.requests().filter(({ method }) => method === "thread/unsubscribe").length;
-      yield* thread.turn("plan", { runtimePolicy: { interactionMode: "plan" } });
-      yield* thread.turn("full access", { runtimePolicy: { interactionMode: "default" } });
-      assert.equal(unloads(), 0);
-      yield* controller.emitCommand({ ...started!, ...command, status: "completed" });
-      yield* harness.awaitEventOf(
-        "turn_item.updated",
-        (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "completed",
-      );
-      yield* thread.turn("full access again", { runtimePolicy: { interactionMode: "default" } });
-      assert.equal(unloads(), 1);
-    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  it.effect.each([{ compactionChanges: false }, { compactionChanges: true }])(
+    "keeps native commands running after switching out of plan mode: %o",
+    ({ compactionChanges }) =>
+      Effect.gen(function* () {
+        const scenario = "codex-bash-native-command";
+        let changed = false;
+        yield* offerT3Bash(scenario);
+        const command = { id: "native-command", command: "sleep 20", processId: "4242" };
+        let started: { threadId: string; turnId: string } | undefined;
+        const { controller, harness, thread } = yield* openCodexHarness({
+          scenario,
+          runtimePolicy: { interactionMode: "plan" },
+          backgroundCompaction: Effect.sync(() => changed && compactionChanges),
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                if (started === undefined) {
+                  started = { threadId, turnId };
+                  yield* controller.emitCommand({ ...started, ...command, status: "inProgress" });
+                }
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+            onRequest: (method, _params, _ctrl, fallback) =>
+              method === "mcpServerStatus/list"
+                ? Effect.succeed(t3BashStatus(true, true))
+                : fallback(),
+          },
+        });
+        const unloads = () =>
+          controller.requests().filter(({ method }) => method === "thread/unsubscribe").length;
+        yield* thread.turn("plan", { runtimePolicy: { interactionMode: "plan" } });
+        changed = true;
+        yield* thread.turn("full access", { runtimePolicy: { interactionMode: "default" } });
+        assert.equal(unloads(), 0);
+        yield* controller.emitCommand({ ...started!, ...command, status: "completed" });
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "completed",
+        );
+        yield* thread.turn("full access again", { runtimePolicy: { interactionMode: "default" } });
+        assert.equal(unloads(), 1);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("adds session MCP servers, stdio thread ids, user MCP servers and skill switches", () =>
