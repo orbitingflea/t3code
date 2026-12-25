@@ -152,9 +152,15 @@ describe("HTTP compression and SSE stream delivery", () => {
     ).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect(
-    "keeps SSE no-transform so relays and proxies cannot buffer it and flushes events before EOF",
-    () =>
+  it.effect.each([
+    { acceptEncoding: "zstd, br, gzip", expectedEncoding: "zstd" as const },
+    { acceptEncoding: "gzip, deflate", expectedEncoding: "gzip" as const },
+    { acceptEncoding: "zstd;q=0, gzip", expectedEncoding: "gzip" as const },
+    { acceptEncoding: "identity", expectedEncoding: undefined },
+    { acceptEncoding: undefined, expectedEncoding: undefined },
+  ])(
+    "keeps SSE no-transform, negotiates $expectedEncoding ($acceptEncoding) without double-compressing, and flushes events before EOF",
+    ({ acceptEncoding, expectedEncoding }) =>
       Effect.scoped(
         Effect.gen(function* () {
           const EventPayload = Schema.Struct({ seq: Schema.Number, text: Schema.String });
@@ -165,7 +171,7 @@ describe("HTTP compression and SSE stream delivery", () => {
             HttpRouter.add(
               "GET",
               "/events",
-              Effect.sync(() => eventStreamResponse(Stream.fromQueue(events), encodeEvent)),
+              eventStreamResponse(Stream.fromQueue(events), encodeEvent),
             ),
             ServerHttp.layerHttpCompression,
           ).pipe(Layer.provideMerge(NodeHttpPlatform.layer));
@@ -185,7 +191,7 @@ describe("HTTP compression and SSE stream delivery", () => {
 
           const request = NodeHttp.get(url, {
             agent: false,
-            headers: { "accept-encoding": "zstd, br, gzip" },
+            headers: acceptEncoding === undefined ? {} : { "accept-encoding": acceptEncoding },
           });
           yield* Effect.addFinalizer(() => Effect.sync(() => request.destroy()));
 
@@ -198,12 +204,16 @@ describe("HTTP compression and SSE stream delivery", () => {
             catch: (cause) => new HttpCompressionTestError({ cause }),
           });
           expect(response.statusCode).toBe(200);
-          expect(response.headers["content-encoding"]).toBeUndefined();
+          expect(response.headers["content-encoding"]).toBe(expectedEncoding);
           expect(response.headers["cache-control"]).toBe("no-store, no-transform");
           expect(response.headers["x-accel-buffering"]).toBe("no");
+          expect(response.headers.vary).toBe("Accept-Encoding");
 
+          let rawBytes = 0;
+          let decodedBytes = 0;
           let buffer = "";
-          response.on("data", (chunk: Buffer) => {
+          const onDecoded = (chunk: Buffer) => {
+            decodedBytes += chunk.byteLength;
             buffer += chunk.toString("utf8");
             for (;;) {
               const delimiter = buffer.indexOf("\n\n");
@@ -214,10 +224,20 @@ describe("HTTP compression and SSE stream delivery", () => {
                 Queue.offerUnsafe(receivedFrames, frame);
               }
             }
+          };
+
+          response.on("data", (chunk: Buffer) => {
+            rawBytes += chunk.byteLength;
+            if (expectedEncoding === undefined) onDecoded(chunk);
           });
-          response.once("end", () => {
-            Queue.endUnsafe(receivedFrames);
-          });
+          if (expectedEncoding !== undefined) {
+            const decompressor = decompressStreamFor(expectedEncoding);
+            decompressor.on("data", onDecoded);
+            decompressor.once("end", () => Queue.endUnsafe(receivedFrames));
+            response.pipe(decompressor);
+          } else {
+            response.once("end", () => Queue.endUnsafe(receivedFrames));
+          }
 
           const firstFrame = yield* Queue.take(receivedFrames);
           expect(firstFrame).toBe(`data: ${JSON.stringify(first)}`);
@@ -230,6 +250,11 @@ describe("HTTP compression and SSE stream delivery", () => {
           yield* Queue.end(events);
           const rest = yield* Stream.runCollect(Stream.fromQueue(receivedFrames));
           expect(rest).toEqual([]);
+          if (expectedEncoding !== undefined) {
+            expect(rawBytes).toBeLessThan(decodedBytes);
+          } else {
+            expect(rawBytes).toBe(decodedBytes);
+          }
         }),
       ).pipe(Effect.provide(NodeServices.layer)),
   );
