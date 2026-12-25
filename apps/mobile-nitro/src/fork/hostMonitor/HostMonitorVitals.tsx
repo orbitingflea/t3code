@@ -104,6 +104,7 @@ function RingGauge(props: { readonly fraction: number | null }) {
           <HalfArc side="right" degrees={Math.min(degrees, 180)} color={color} />
           {degrees > 180 ? <HalfArc side="left" degrees={degrees - 180} color={color} /> : null}
           <RoundCap degrees={0} color={color} />
+          {degrees > 180 ? <RoundCap degrees={180} color={color} /> : null}
           <RoundCap degrees={degrees} color={color} />
         </>
       ) : null}

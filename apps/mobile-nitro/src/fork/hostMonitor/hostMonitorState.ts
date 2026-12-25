@@ -107,13 +107,12 @@ export function useMonitorSnapshot(
     paused,
     unreadable: environmentId === null || denied,
   });
-  const offline =
-    environment?.connectionState === "offline" ||
-    environment?.connectionState === "available" ||
-    environment?.connectionState === "error" ||
-    environment?.connectionState === "unsupported";
+  const disconnected =
+    environment !== null &&
+    environment.connectionState !== "connected" &&
+    environment.connectionState !== "connecting";
   const message =
-    shown === null && offline
+    shown === null && disconnected
       ? `${environment.environmentLabel} is not connected.`
       : (unavailableText ?? (shown === null ? HOST_MONITOR_COLLECTING_TEXT : null));
   return { mode, paused, polling, pollFailed: view.stale, shown, message };

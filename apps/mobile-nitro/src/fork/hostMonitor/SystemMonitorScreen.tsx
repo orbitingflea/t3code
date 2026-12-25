@@ -87,7 +87,7 @@ function MonitorPage(props: {
                   {
                     id: "pause",
                     title: paused ? "Resume" : "Pause",
-                    systemImage: paused ? "play.fill" : "pause.fill",
+                    systemImage: paused ? "play.fill" : "pause",
                   },
                 ],
                 onSelect: () =>

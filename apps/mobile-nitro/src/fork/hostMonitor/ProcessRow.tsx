@@ -10,16 +10,19 @@ import {
 } from "@t3tools/client-runtime/fork/host-monitor-view";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { Text, View } from "nitro-ui-renderer";
+import { useRef } from "react";
 
 import { ContextMenu, type MenuEntry } from "../../ui/ContextMenu.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { useTheme } from "../../ui/theme.ts";
+import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
 import { copyText } from "../../ui/uikit.ts";
 import { loadColor } from "./HostMonitorVitals.tsx";
 
 const MAX_INDENT_DEPTH = 4;
 const INDENT = 12;
+const ARROW = 12;
+const EDGE = 8;
 
 export const PROCESS_ROW_HEIGHT = 50;
 export const CPU_COLUMN = { width: 60 } as const;
@@ -32,8 +35,8 @@ export interface ProcessRowData {
   readonly detail: string;
   readonly badge: string;
   readonly depth: number;
-  /** Whether a tap unfolds the row, and if so whether it is open. */
-  readonly fold: "none" | "open" | "closed";
+  /** What a tap does: unfold or fold the row, or nothing. A "leaf" keeps the arrow's space. */
+  readonly fold: "none" | "leaf" | "open" | "closed";
   readonly highlighted: boolean;
   readonly cpu: string;
   readonly cpuLevel: LoadLevel;
@@ -44,6 +47,14 @@ export interface ProcessRowData {
   readonly copyLabel: string;
   /** What `copyLabel` copies, or empty for a group without a name. */
   readonly copyValue: string;
+}
+
+function processFold(
+  item: Extract<ProcessTableItem, { kind: "process" }>,
+  inTree: boolean,
+): ProcessRowData["fold"] {
+  if (inTree && item.hasChildren) return item.expanded ? "open" : "closed";
+  return inTree || item.depth > 0 ? "leaf" : "none";
 }
 
 export function processRowData(
@@ -78,7 +89,7 @@ export function processRowData(
     detail: args,
     badge: item.rolledUpCount > 0 ? `+${item.rolledUpCount}` : "",
     depth: Math.min(item.depth, MAX_INDENT_DEPTH),
-    fold: !options.inTree || !item.hasChildren ? "none" : item.expanded ? "open" : "closed",
+    fold: processFold(item, options.inTree),
     highlighted: item.isTarget,
     pid: item.process.pid,
     copyLabel: "Copy command",
@@ -112,30 +123,44 @@ export function ProcessRow(props: {
 }) {
   const theme = useTheme();
   const { row, onToggle, onShowTree } = props;
+  // A new sample can put another process in this row while its menu is open.
+  const menuRow = useRef(row);
   return (
     <ContextMenu
-      items={() => rowMenu(row, onShowTree !== undefined)}
+      items={() => {
+        menuRow.current = row;
+        return rowMenu(row, onShowTree !== undefined);
+      }}
       onSelect={(id) => {
-        if (id === "tree") onShowTree?.(row);
-        else copyText(id === "pid" ? String(row.pid) : row.copyValue);
+        const chosen = menuRow.current;
+        if (id === "tree") onShowTree?.(chosen);
+        else copyText(id === "pid" ? String(chosen.pid) : chosen.copyValue);
       }}
     >
       <Pressable
-        disabled={row.fold === "none"}
+        disabled={row.fold === "none" || row.fold === "leaf"}
         onPress={() => onToggle(row.key)}
         layout={{
           flexDirection: "row",
           alignItems: "center",
           gap: 8,
           height: PROCESS_ROW_HEIGHT,
-          paddingLeft: row.depth * INDENT,
+          marginLeft: -EDGE,
+          marginRight: -EDGE,
+          paddingLeft: EDGE + row.depth * INDENT,
+          paddingRight: EDGE,
         }}
-        style={{ background: row.highlighted ? theme.subtle : "transparent" }}
+        style={{
+          background: row.highlighted ? colorWithAlpha(theme.foreground, 0.07) : "transparent",
+          cornerRadius: EDGE,
+        }}
       >
-        {row.fold === "none" ? null : (
+        {row.fold === "none" ? null : row.fold === "leaf" ? (
+          <View layout={{ width: ARROW }} />
+        ) : (
           <Icon
             name={row.fold === "open" ? "chevron.down" : "chevron.right"}
-            size={12}
+            size={ARROW}
             color={theme.chevron}
           />
         )}
