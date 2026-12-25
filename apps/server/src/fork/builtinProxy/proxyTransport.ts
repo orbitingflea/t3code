@@ -1,3 +1,4 @@
+import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -119,19 +120,44 @@ const requestedWebSocketProtocols = (
     .filter((entry) => entry.length > 0);
 };
 
-// Effect drops its listeners before closing a socket that is still connecting, and `ws` then
-// emits an `error` nobody handles, which exits the server.
-const upstreamWebSocketConstructor = Layer.effect(
-  Socket.WebSocketConstructor,
-  Effect.gen(function* () {
-    const make = yield* Socket.WebSocketConstructor;
-    return (url, options) => {
-      const socket = make(url, options);
-      socket.addEventListener("error", () => undefined);
-      return socket;
-    };
-  }),
-).pipe(Layer.provide(NodeSocket.layerWebSocketConstructor));
+const openUpstreamWebSocket = (
+  url: string,
+  protocols: ReadonlyArray<string>,
+  headers: Record<string, string>,
+) => {
+  let nativeSocket: (Socket.WebSocketLike & { readonly protocol?: string }) | undefined;
+  const capturingConstructor = Layer.effect(
+    Socket.WebSocketConstructor,
+    Effect.gen(function* () {
+      const make = yield* Socket.WebSocketConstructor;
+      return (socketUrl, options) => {
+        const created = make(socketUrl, options);
+        nativeSocket = created;
+        // Effect drops its listeners before closing a socket that is still connecting, and `ws`
+        // then emits an `error` nobody handles, which exits the server.
+        created.addEventListener("error", () => undefined);
+        return created;
+      };
+    }),
+  ).pipe(Layer.provide(NodeSocket.layerWebSocketConstructor));
+  return Effect.gen(function* () {
+    const socket = yield* Socket.makeWebSocket(url, {
+      openTimeout: "10 seconds",
+      ...(protocols.length > 0 ? { protocols: [...protocols] } : {}),
+      headers,
+    });
+    const reader = yield* socket.reader;
+    const writer = yield* socket.writer;
+    return { reader, writer, protocol: nativeSocket?.protocol ?? "" };
+  }).pipe(Effect.provide(capturingConstructor));
+};
+
+/** The server accepts the first protocol the client offered, so leave only the upstream's choice. */
+const selectClientProtocol = (request: HttpServerRequest.HttpServerRequest, protocol: string) => {
+  const { headers } = NodeHttpServerRequest.toIncomingMessage(request);
+  if (protocol === "") delete headers["sec-websocket-protocol"];
+  else headers["sec-websocket-protocol"] = protocol;
+};
 
 const pumpFrames =
   /* Frame pumping runs continuously; a span per frame stream adds no diagnostic value. */
@@ -155,32 +181,24 @@ export const proxyWebSocket = Effect.fn("BuiltinProxy.proxyWebSocket")(function*
 
   const runBridge = Effect.scoped(
     Effect.gen(function* () {
-      const upstream = yield* Socket.makeWebSocket(wsUrl, {
-        openTimeout: "10 seconds",
-        ...(protocols.length > 0 ? { protocols: [...protocols] } : {}),
-        ...(Object.keys(headers).length > 0 ? { headers } : {}),
-      }).pipe(Effect.provide(upstreamWebSocketConstructor));
-      const upstreamOpened = yield* Effect.gen(function* () {
-        const reader = yield* upstream.reader;
-        const writer = yield* upstream.writer;
-        return { reader, writer };
-      }).pipe(
+      const upstream = yield* openUpstreamWebSocket(wsUrl, protocols, headers).pipe(
         Effect.catch((cause) =>
           Effect.logDebug("Builtin proxy WebSocket upstream failed", { wsUrl, cause }).pipe(
             Effect.as(null),
           ),
         ),
       );
-      if (upstreamOpened === null) {
+      if (upstream === null) {
         return HttpServerResponse.text("Bad Gateway", { status: 502, headers: NO_STORE_HEADERS });
       }
       return yield* Effect.gen(function* () {
+        selectClientProtocol(request, upstream.protocol);
         const client = yield* request.upgrade;
         const clientReader = yield* client.reader;
         const clientWriter = yield* client.writer;
         yield* Effect.raceFirst(
-          pumpFrames(upstreamOpened.reader, clientWriter),
-          pumpFrames(clientReader, upstreamOpened.writer),
+          pumpFrames(upstream.reader, clientWriter),
+          pumpFrames(clientReader, upstream.writer),
         ).pipe(Effect.ignoreCause);
         return HttpServerResponse.empty();
       }).pipe(

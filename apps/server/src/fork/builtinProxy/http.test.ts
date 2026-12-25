@@ -136,7 +136,10 @@ const startUpstreamServer = Effect.fn("BuiltinProxyHttpTest.startUpstreamServer"
               );
             });
           });
-          const wss = new NodeWS.WebSocketServer({ noServer: true });
+          const wss = new NodeWS.WebSocketServer({
+            noServer: true,
+            handleProtocols: (protocols) => [...protocols].at(-1) ?? false,
+          });
           httpServer.on("upgrade", (req, socket, head) => {
             wss.handleUpgrade(req, socket, head, (ws) => {
               const closed = Promise.withResolvers<void>();
@@ -518,7 +521,7 @@ describe("builtin proxy routes", () => {
         // WebSocket proxy over /port/<n>/ with text, binary, subprotocol, and ticket stripping.
         const portWs = new NodeWS.WebSocket(
           `ws://127.0.0.1:${serverPort}/port/${upstream.port}/hmr?wsTicket=op-ticket&token=ok`,
-          ["vite-hmr"],
+          ["other", "vite-hmr"],
         );
         yield* Effect.addFinalizer(() => Effect.sync(() => portWs.terminate()));
         const portClosed = Promise.withResolvers<void>();
@@ -533,6 +536,7 @@ describe("builtin proxy routes", () => {
         );
         expect(upstream.wsConnections[0]?.url).toBe("/hmr?token=ok");
         expect(upstream.wsConnections[0]?.protocol).toBe("vite-hmr");
+        expect(portWs.protocol).toBe("vite-hmr");
 
         const textReply = yield* Effect.promise(
           () =>
