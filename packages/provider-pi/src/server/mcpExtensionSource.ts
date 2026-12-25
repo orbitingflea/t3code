@@ -1,5 +1,6 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Unbundled Node loads the extension as text in dev and tests.
 import * as NodeFS from "node:fs";
+import { FORK_DIRECT_TOOLS } from "@t3tools/provider-core/server/fork/directTools";
 import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
@@ -118,6 +119,7 @@ export const piMcpConfig = {
   SKILL_MENTION_PATTERN: String.raw`(?<=(?:^|\s|${SCRIPT_PUNCTUATION.source})[*~]*)\p{Sc}((?:(?!${SCRIPT_PUNCTUATION.source})\S)+)`,
   SKILL_TRAILING_PUNCTUATION: [...SKILL_TRAILING_PUNCTUATION],
   FILE_CHANGE_TOOLS: PI_FILE_CHANGE_TOOLS,
+  FORK_DIRECT_TOOLS,
 };
 
 declare const __T3CODE_PI_MCP_EXTENSION__: string;

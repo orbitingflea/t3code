@@ -15,6 +15,7 @@ import {
   TREE_CHAT_REPLY_TOOL_NAME,
   TreeNodeId,
 } from "@t3tools/contracts/fork/treeChat";
+import { TREE_CHAT_DIRECT_TOOLS } from "@t3tools/provider-core/server/fork/directTools";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -30,7 +31,7 @@ import * as McpToolAccessTestkit from "../../mcp/McpToolAccess.testkit.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { TREE_CHAT_PANEL_ENV } from "./treeChatCapability.ts";
-import { TREE_CHAT_DIRECT_TOOLS, treeChatThreadsOnly } from "./TreeChatMcpAccess.ts";
+import { treeChatThreadsOnly } from "./TreeChatMcpAccess.ts";
 import * as TreeChatService from "./TreeChatService.ts";
 
 const environmentId = EnvironmentId.make("env-tree-mcp");
