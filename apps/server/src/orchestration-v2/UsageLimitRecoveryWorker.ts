@@ -11,8 +11,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { routineSpan } from "@t3tools/shared/observability";
-
-export const limitRecoveryCommand = Orchestrator.forkLimitRecoveryCommand;
+import { earlyLimitRecoveryCommand, nextThreadRetry } from "../fork/usageLimitEarlyRetry.ts";
 
 // Events that can make a thread a candidate or change its command; streaming items cannot.
 const affectsLimitRecovery = (event: OrchestrationV2DomainEvent) =>
@@ -49,9 +48,9 @@ const makeSweep = Effect.gen(function* () {
     let acted = false;
     let retryAt = Infinity;
     for (const thread of candidates) {
-      const { atMs } = Orchestrator.nextCandidateLimitRetry(thread);
+      const { atMs } = nextThreadRetry(thread);
       if (atMs > nowMs) retryAt = Math.min(retryAt, atMs);
-      const command = limitRecoveryCommand(
+      const command = earlyLimitRecoveryCommand(
         thread,
         preferences.autoResumeLimitedThreads,
         nowMs,
