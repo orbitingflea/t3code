@@ -1,10 +1,7 @@
 import { CommandId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { IDLE_COMPACTION_TEXT, type OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import { type ScheduledTask, scheduledTaskThreadMode } from "@t3tools/contracts/scheduledTask";
-import {
-  resolveIdleCompaction,
-  resolveProjectProviderInstanceEnabled,
-} from "@t3tools/contracts/settings";
+import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -13,9 +10,11 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
 import {
-  DEFAULT_IDLE_COMPACTION_POLICY,
+  idleCompactionAwaitedCapture,
+  idleCompactionCopyWait,
   idleCompactionHeld,
   idleCompactionMessageId,
+  lastUserInputForPolicy,
   resolveIdleCompactionPolicy,
 } from "../fork/idleCompaction/idleCompactionLevels.ts";
 import * as LastUserInput from "../fork/idleCompaction/lastUserInput.ts";
@@ -78,12 +77,8 @@ export const make = Effect.gen(function* () {
         const current = yield* settings.getSettings;
         const thread = yield* projections.getThread(threadId);
         const initialPolicy = resolveIdleCompactionPolicy(current, thread.providerInstanceId);
-        const claudeInstance = Object.hasOwn(current.providerInstances, thread.providerInstanceId)
-          ? current.providerInstances[thread.providerInstanceId]?.driver === "claudeAgent"
-          : thread.providerInstanceId === "claudeAgent";
-        const mode = resolveIdleCompaction(current, thread.providerInstanceId);
         if (
-          (initialPolicy === null && (!claudeInstance || mode === "off")) ||
+          initialPolicy === null ||
           !resolveProjectProviderInstanceEnabled(
             current,
             thread.projectId,
@@ -92,7 +87,7 @@ export const make = Effect.gen(function* () {
         )
           return;
         const nextRunMs = yield* nextScheduledRunMs(threadId, run.userMessageId);
-        if (initialPolicy === null && nextRunMs === null) return;
+        if (initialPolicy.onlyBeforeScheduledRun && nextRunMs === null) return;
         const activeProviderThreadIds =
           thread.activeProviderThreadId === null ? [] : [thread.activeProviderThreadId];
         const records = yield* projections.getThreadRecords(
@@ -122,13 +117,10 @@ export const make = Effect.gen(function* () {
             contextTransferStatuses: ["pending"],
           },
         );
-        const recordsPolicy = resolveIdleCompactionPolicy(
-          current,
-          records.thread.providerInstanceId,
-        );
-        const recordsMode = resolveIdleCompaction(current, records.thread.providerInstanceId);
+        const policy = resolveIdleCompactionPolicy(current, records.thread.providerInstanceId);
         if (
-          (recordsPolicy === null && (recordsMode === "off" || nextRunMs === null)) ||
+          policy === null ||
+          (policy.onlyBeforeScheduledRun && nextRunMs === null) ||
           !resolveProjectProviderInstanceEnabled(
             current,
             records.thread.projectId,
@@ -147,19 +139,14 @@ export const make = Effect.gen(function* () {
           run = latestRun;
           continue;
         }
-        const policy = recordsPolicy ?? DEFAULT_IDLE_COMPACTION_POLICY;
-        const lastUserInputMs =
-          policy.driver === "claudeAgent" ? yield* lastUserInput.atMs(threadId) : null;
+        const lastUserInputMs = yield* lastUserInputForPolicy(lastUserInput, policy, threadId);
         const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
         const window = idleCompactionWindow(records, nowMs, policy, lastUserInputMs);
         if (window?.runId !== run.id) return;
         // The next scheduled run would miss the cache, so compact while it is warm, unless
         // this run's own native background work is still running.
         let compactNow =
-          nextRunMs !== null &&
-          policy.driver === "claudeAgent" &&
-          nextRunMs > window.endMs &&
-          !window.hasNativeBackgroundWork;
+          nextRunMs !== null && nextRunMs > window.endMs && !window.hasNativeBackgroundWork;
         if (compactNow) {
           // Another task may still reuse the warm cache.
           const { tasks } = yield* scheduledTasks.list();
@@ -168,15 +155,19 @@ export const make = Effect.gen(function* () {
             return taskRunMs === null || taskRunMs > window.endMs;
           });
         }
-        if (!compactNow && recordsPolicy === null) return;
+        if (!compactNow && policy.onlyBeforeScheduledRun) return;
         if (!compactNow && nowMs < window.startMs) {
           yield* Effect.sleep(Duration.millis(window.startMs - nowMs));
           continue;
         }
+        if (
+          !latestRun?.checkpointId &&
+          (yield* idleCompactionAwaitedCapture(orchestrator, policy, threadId))
+        )
+          continue;
         // Dispatch treats the run as busy until its turn-end capture commits, and that commit
         // reports the run again, with its checkpoint, before the capture effect settles.
         if (
-          policy.driver === "claudeAgent" &&
           !latestRun?.checkpointId &&
           (yield* orchestrator.hasUnsettledCheckpointCapture(threadId))
         )
@@ -185,19 +176,10 @@ export const make = Effect.gen(function* () {
         // would discard it. If it is dropped instead, the next pass sends a plain /compact.
         // Past the cache expiry the window closes, so a copy that never settles sends nothing.
         if (records.thread.activeProviderThreadId !== null) {
-          const settle = backgroundCompactions.settled(records.thread.activeProviderThreadId);
-          const waited = Number.isFinite(window.endMs)
-            ? yield* settle.pipe(Effect.timeoutOption(Duration.millis(window.endMs - nowMs)))
-            : Option.some(yield* settle);
+          const waited = yield* backgroundCompactions
+            .settled(records.thread.activeProviderThreadId)
+            .pipe(Effect.timeoutOption(idleCompactionCopyWait(window, nowMs)));
           if (Option.isNone(waited) || waited.value) continue;
-        }
-        // Turn-end checkpoint capture holds the latest run as waiting in dispatchMessage; wait
-        // for it to settle and re-check idleness so the command receipt is not burned on a no-op.
-        if (
-          latestRun?.checkpointId === null &&
-          (yield* orchestrator.awaitLatestRunCapture(threadId))
-        ) {
-          continue;
         }
         // An owed wake is about to start its own run; a /compact now would get ahead of it.
         if (window.hasNativeBackgroundWork) {

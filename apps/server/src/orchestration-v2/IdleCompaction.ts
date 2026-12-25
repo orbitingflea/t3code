@@ -121,15 +121,10 @@ export function idleCompactionWindow(
     latestRun.modelSelection.model !== thread.modelSelection.model
   )
     return null;
-  const usages =
-    policy.driver === "claudeAgent"
-      ? providerTurns
-          .filter(
-            (turn) => turn.providerThreadId === providerThread.id && turn.tokenUsage !== undefined,
-          )
-          .map((turn) => turn.tokenUsage!)
-          .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))
-      : [];
+  const usages = providerTurns
+    .filter((turn) => turn.providerThreadId === providerThread.id && turn.tokenUsage !== undefined)
+    .map((turn) => turn.tokenUsage!)
+    .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
   // A request served fully from cache creates no cache entry and reports no
   // TTL, but it still refreshes the cache. Treat it as unknown and skip.
   // Only the cache level is skipped. The idle level can still run.

@@ -17,8 +17,13 @@ import { compactIdleChoice } from "@t3tools/contracts/fork/compactIdleChoice";
 import { MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+
+import type { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
+import type { LastUserInput } from "./lastUserInput.ts";
 
 /**
  * Provider compaction policy: Claude compacts before cache expiry or after an idle wait;
@@ -27,19 +32,23 @@ import * as Schema from "effect/Schema";
 export type IdleCompactionPolicy =
   | {
       readonly driver: "claudeAgent";
+      /** Compact only while the cache is warm and the next scheduled run would miss it. */
+      readonly onlyBeforeScheduledRun: boolean;
       readonly cacheMinTokens: number;
       readonly idle: { readonly afterMs: number; readonly minTokens: number } | null;
     }
   | {
       readonly driver: "antigravity";
+      readonly onlyBeforeScheduledRun: false;
       readonly minTokens: number;
     };
 
-export const DEFAULT_IDLE_COMPACTION_POLICY: IdleCompactionPolicy = {
+export const DEFAULT_IDLE_COMPACTION_POLICY = {
   driver: "claudeAgent",
+  onlyBeforeScheduledRun: false,
   cacheMinTokens: COMPACT_WHEN_IDLE_DEFAULTS.cacheTokens,
   idle: null,
-};
+} satisfies IdleCompactionPolicy;
 
 const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
 const decodeAntigravitySettings = Schema.decodeUnknownOption(AntigravitySettings);
@@ -54,13 +63,18 @@ export function resolveIdleCompactionPolicy(
     : undefined;
   const driver = instance?.driver ?? instanceId;
   if (driver === "claudeAgent") {
-    if (resolveIdleCompaction(settings, instanceId) !== "beforeCacheExpires") return null;
+    const mode = resolveIdleCompaction(settings, instanceId);
+    if (mode === "off") return null;
+    if (mode !== "beforeCacheExpires") {
+      return { ...DEFAULT_IDLE_COMPACTION_POLICY, onlyBeforeScheduledRun: true };
+    }
     const override = decodeClaudeSettings(instance?.config ?? {}).pipe(
       Option.map((config) => config.idleCompaction),
       Option.getOrElse(() => "default" as const),
     );
     return {
       driver: "claudeAgent",
+      onlyBeforeScheduledRun: false,
       cacheMinTokens:
         parseCompactWhenIdleCount(
           settings.compactBeforeCacheExpiresTokens,
@@ -89,7 +103,9 @@ export function resolveIdleCompactionPolicy(
       Option.getOrElse(() => ""),
     );
     const minTokens = parseAntigravityAutoCompactWindow(autoCompactWindow);
-    return minTokens === null ? null : { driver: "antigravity", minTokens };
+    return minTokens === null
+      ? null
+      : { driver: "antigravity", onlyBeforeScheduledRun: false, minTokens };
   }
   return null;
 }
@@ -142,6 +158,40 @@ export const idleCompactionWaitsForBackgroundWork = (policy: IdleCompactionPolic
  */
 export const idleCompactionHeld = (run: OrchestrationV2Run) =>
   run.delegatedCompletion?.delivery != null;
+
+/**
+ * How long a due compaction waits for a background copy that is still being prepared. Only the
+ * cache level loses its purpose at the cache expiry; the other levels wait for the copy to settle.
+ */
+export const idleCompactionCopyWait = (
+  window: { readonly level: IdleCompactionLevel; readonly endMs: number },
+  nowMs: number,
+): Duration.Duration =>
+  window.level === "beforeCacheExpires" ? Duration.millis(window.endMs - nowMs) : Duration.infinity;
+
+/** The last user input, read only for a policy whose idle level counts from it. */
+export const lastUserInputForPolicy = (
+  lastUserInput: LastUserInput["Service"],
+  policy: IdleCompactionPolicy,
+  threadId: ThreadId,
+) =>
+  policy.driver === "claudeAgent" && policy.idle !== null
+    ? lastUserInput.atMs(threadId)
+    : Effect.succeed(null);
+
+/**
+ * Waits for the latest run's turn-end checkpoint capture, true when the thread must be checked
+ * again. A failed capture does not report the run a second time, so Antigravity cannot rely on
+ * that report to compact.
+ */
+export const idleCompactionAwaitedCapture = (
+  orchestrator: Pick<OrchestratorV2["Service"], "awaitLatestRunCapture">,
+  policy: IdleCompactionPolicy,
+  threadId: ThreadId,
+) =>
+  policy.driver === "antigravity"
+    ? orchestrator.awaitLatestRunCapture(threadId)
+    : Effect.succeed(false);
 
 export const idleCompactionMessageId = (
   level: Exclude<IdleCompactionLevel, "onReturn">,
