@@ -59,22 +59,34 @@ async function statMount(entry: MountEntry): Promise<HostMonitorMount | null> {
   };
 }
 
-/** Hung probes cannot be cancelled and each holds one of Node's four default libuv threads. */
+/**
+ * Hung probes cannot be cancelled and each holds one of Node's four default libuv threads. A disk
+ * that cannot be probed keeps its last known values.
+ */
 function makeMountReader() {
   const probing = new Set<string>();
+  let previous = new Map<string, HostMonitorMount>();
   return Effect.fnUntraced(function* (entries: ReadonlyArray<MountEntry>) {
     const mounts = new Map<string, HostMonitorMount>();
     for (const entry of entries) {
-      if (mounts.has(entry.deviceId) || probing.has(entry.deviceId)) continue;
-      if (probing.size >= MAX_HUNG_PROBES) break;
-      probing.add(entry.deviceId);
-      const mount = yield* Effect.promise(() =>
-        statMount(entry)
-          .catch(() => null)
-          .finally(() => probing.delete(entry.deviceId)),
-      ).pipe(Effect.timeoutOption(MOUNT_PROBE_TIMEOUT), Effect.map(Option.getOrNull));
-      if (mount !== null) mounts.set(entry.deviceId, mount);
+      const { deviceId } = entry;
+      if (mounts.has(deviceId)) continue;
+      const lastKnown = previous.get(deviceId) ?? null;
+      let mount = lastKnown;
+      if (!probing.has(deviceId) && probing.size < MAX_HUNG_PROBES) {
+        probing.add(deviceId);
+        mount = yield* Effect.promise(() =>
+          statMount(entry)
+            .catch(() => null)
+            .finally(() => probing.delete(deviceId)),
+        ).pipe(
+          Effect.timeoutOption(MOUNT_PROBE_TIMEOUT),
+          Effect.map(Option.getOrElse(() => lastKnown)),
+        );
+      }
+      if (mount !== null) mounts.set(deviceId, mount);
     }
+    previous = mounts;
     return [...mounts.values()].toSorted((left, right) =>
       left.mountPoint.localeCompare(right.mountPoint),
     );
