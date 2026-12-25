@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema";
 import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
-export const ALLOWED_SSH_KEY_TYPES = [
+const ALLOWED_SSH_KEY_TYPES = [
   "ssh-ed25519",
   "ssh-rsa",
   "ecdsa-sha2-nistp256",
