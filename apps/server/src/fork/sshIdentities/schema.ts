@@ -79,10 +79,6 @@ const ERROR_HTTP_STATUS: Readonly<Record<SshIdentityErrorCode, number>> = {
   github_fetch_failed: 502,
 };
 
-export const NO_STORE_HEADERS = {
-  "cache-control": "no-store",
-} as const;
-
 export class SshIdentityError extends Schema.TaggedError<SshIdentityError>()("SshIdentityError", {
   code: SshIdentityErrorCode,
   message: Schema.String,
@@ -91,7 +87,7 @@ export class SshIdentityError extends Schema.TaggedError<SshIdentityError>()("Ss
     return Effect.succeed(
       HttpServerResponse.jsonUnsafe(
         { code: this.code, message: this.message },
-        { status: ERROR_HTTP_STATUS[this.code], headers: NO_STORE_HEADERS },
+        { status: ERROR_HTTP_STATUS[this.code] },
       ),
     );
   }

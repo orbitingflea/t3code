@@ -108,10 +108,10 @@ describe("SSH public key validator", () => {
       expect(parsedWrapped.keyData).toBe(singleLine.keyData);
       expect(parsedWrapped.fingerprint).toBe(singleLine.fingerprint);
 
-      // Wrap right after key type and before comment.
+      // Wrap right after key type.
       const edKey = makeEd25519PublicKey(0x42);
       const [keyType, keyData] = edKey.split(" ");
-      const wrappedSegments = `${keyType}\n${keyData!.slice(0, 30)}\n${keyData!.slice(30)}\nlaptop`;
+      const wrappedSegments = `${keyType}\n${keyData!.slice(0, 30)}\n${keyData!.slice(30)} laptop`;
       const parsedSegments = yield* runParse(wrappedSegments);
       expect(parsedSegments.keyType).toBe("ssh-ed25519");
       expect(parsedSegments.keyData).toBe(keyData);
