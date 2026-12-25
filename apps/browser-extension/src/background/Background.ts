@@ -220,8 +220,13 @@ const layerPopup = PopupRpcs.toLayer(
             originOf(tab.url ?? "") === origin ? readLinkFromTab(tab) : Effect.fail(noLink),
           ),
         ));
+      // The offer stays until it pairs, so the user can try again. Its page hears either way.
+      yield* pair(link).pipe(
+        Effect.tapError(({ message }) =>
+          offer.link === null ? Effect.void : showPairResult(offer.tabId, origin, message),
+        ),
+      );
       yield* clearOffer(origin);
-      yield* pair(link);
       if (offer.link !== null) yield* showPairResult(offer.tabId, origin, undefined);
     });
 
@@ -247,14 +252,14 @@ const layerPopup = PopupRpcs.toLayer(
       if (isLocalLoopbackHost(new URL(origin).hostname) && !ended) {
         return yield* pair(link ?? (yield* readLinkFromTab(tab)));
       }
-      yield* state.update((current) =>
-        current.pairingOffers.some((offer) => offer.origin === origin)
-          ? current
-          : {
-              ...current,
-              pairingOffers: [...current.pairingOffers, { origin, tabId: tab.id, link }],
-            },
-      );
+      // A new link replaces the origin's last offer, whose one-time token may be spent.
+      yield* state.update((current) => ({
+        ...current,
+        pairingOffers: [
+          ...current.pairingOffers.filter((offer) => offer.origin !== origin),
+          { origin, tabId: tab.id, link },
+        ],
+      }));
     });
 
     const isPairedAt = (current: WorkerState.State, origin: string) =>
@@ -312,8 +317,9 @@ const layerPopup = PopupRpcs.toLayer(
       const current = yield* state.get;
       if (
         isPairedAt(current, origin) ||
-        (current.dismissedOrigins.includes(origin) && !pairingPage) ||
-        current.pairingOffers.some((offer) => offer.origin === origin)
+        (!pairingPage &&
+          (current.dismissedOrigins.includes(origin) ||
+            current.pairingOffers.some((offer) => offer.origin === origin)))
       ) {
         return;
       }

@@ -513,6 +513,38 @@ it.effect("only the tab's own badge takes it back, and the agent is told why it 
   }),
 );
 
+it.effect("taking a tab back ends the open that was still loading it", () =>
+  Effect.gen(function* () {
+    const worker = yield* startWorker;
+    const { socket } = yield* pairAndConnect(worker);
+    const { tabs } = worker.browser.api;
+    const update = tabs.update;
+    const loading = yield* Deferred.make<void>();
+    // The page never finishes loading.
+    tabs.update = (tabId, props) => {
+      if (props.url === undefined) return update(tabId, props);
+      Deferred.doneUnsafe(loading, Effect.void);
+      return tabs.get(tabId);
+    };
+
+    const opening = request(socket, {
+      threadId: "thread-a",
+      operation: "open",
+      input: { url: "https://example.com/" },
+    });
+    yield* Deferred.await(loading);
+    const { environments } = yield* snapshotWhere(
+      worker,
+      (snapshot) => snapshot.environments[0]?.tabs.length === 1,
+    );
+    yield* worker.popup.TakeBackAgentTab({ tabId: environments[0]?.tabs[0]?.tabId ?? "" });
+
+    const opened = yield* responseTo(socket, opening);
+    assert.include(opened.error?.message, "The user took this tab back.");
+    assert.lengthOf(worker.browser.tabs(), 1);
+  }),
+);
+
 it.effect("a handoff keeps the agent out of the tab until the tab's own badge hands it back", () =>
   Effect.gen(function* () {
     const worker = yield* startWorker;
@@ -600,6 +632,11 @@ it.effect("a tab the user hands over goes to the first thread that names it, and
     // The site the user shared needs no answer from them; the tab is then that thread's alone.
     const taken = yield* navigate("thread-a");
     assert.isTrue(taken.ok, JSON.stringify(taken.error));
+    const { tabs } = taken.result as { readonly tabs: ReadonlyArray<{ readonly tabId: string }> };
+    assert.deepStrictEqual(
+      tabs.map((tab) => tab.tabId),
+      [tabId],
+    );
     assert.isFalse((yield* navigate("thread-b")).ok);
 
     const closed = yield* responseTo(
@@ -776,6 +813,27 @@ it.effect("a page pairs the browser only with its own server", () =>
     assert.strictEqual(socket.url.host, "127.0.0.1:3773");
     const { pairingOffers } = yield* snapshotWhere(worker, () => true);
     assert.deepStrictEqual(pairingOffers, []);
+  }),
+);
+
+it.effect("an offer that failed to pair tells its page, and can be accepted again", () =>
+  Effect.gen(function* () {
+    const worker = yield* startWorker;
+    const origin = "https://t3.example";
+    yield* Effect.promise(() =>
+      worker.browser.api.tabs.create({ url: `${origin}/pair-browser#token=pair-secret` }),
+    );
+    yield* snapshotWhere(worker, (snapshot) => snapshot.pairingOffers.length === 1);
+
+    worker.network.up = false;
+    yield* Effect.flip(worker.popup.AcceptPairingOffer({ origin }));
+    assert.include(worker.browser.tabs()[0]?.url, `${origin}/pair-browser#error=`);
+
+    worker.network.up = true;
+    yield* worker.popup.AcceptPairingOffer({ origin });
+    const paired = yield* snapshotWhere(worker, (snapshot) => snapshot.environments.length === 1);
+    assert.deepStrictEqual(paired.pairingOffers, []);
+    assert.strictEqual(worker.browser.tabs()[0]?.url, `${origin}/pair-browser#paired`);
   }),
 );
 

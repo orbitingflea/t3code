@@ -327,8 +327,11 @@ export const layer = (
           }
           if (pin === undefined) {
             const scope = yield* Scope.make();
+            yield* RcMap.get(attached, tabId).pipe(
+              Scope.provide(scope),
+              Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
+            );
             pinned.set(tabId, scope);
-            yield* RcMap.get(attached, tabId).pipe(Scope.provide(scope));
           }
           yield* send(tabId, "Emulation.setEmulatedMedia", {
             features: [{ name: "prefers-color-scheme", value: colorScheme }],
