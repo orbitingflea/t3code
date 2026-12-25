@@ -185,7 +185,7 @@ export function matchesLiveVoiceTarget(
 }
 
 /** Whether a conversation is on, from the first tap until the user hangs up or it fails. */
-export function isLiveVoiceActive(snapshot: LiveVoiceSessionSnapshot): boolean {
+function isLiveVoiceActive(snapshot: LiveVoiceSessionSnapshot): boolean {
   return snapshot.phase !== "idle" && snapshot.phase !== "error" && !snapshot.hangingUp;
 }
 
