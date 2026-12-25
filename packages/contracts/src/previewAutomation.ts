@@ -72,6 +72,7 @@ export const PreviewAutomationProfile = Schema.Struct({
   id: BrowserProfileId,
   name: Schema.String,
   incognito: Schema.optional(Schema.Boolean),
+  note: Schema.optional(Schema.String),
 });
 export type PreviewAutomationProfile = typeof PreviewAutomationProfile.Type;
 

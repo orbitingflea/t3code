@@ -86,6 +86,13 @@ import { PENDING_ATTACHMENT_THREAD_SEGMENT } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import {
+  PROXY_BROWSER_PROFILE_ID,
+  PROXY_BROWSER_PROFILE_NOTE,
+  proxyBrowserArgs,
+  proxyBrowserProfile,
+  wrongNetworkTab,
+} from "../fork/proxyBrowserProfile.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
@@ -642,12 +649,14 @@ const make = Effect.gen(function* () {
   let hostConnectionId: string | null = null;
   let viewerResizeOrder = 0;
 
+  const proxyProfile = proxyBrowserProfile(yield* HostProcess.Environment);
   const contextsProvider = yield* ServerBrowserContextsProvider;
   const contexts = contextsProvider.create({
     profilesDir: NodePath.join(config.stateDir, "server-browser", "profiles"),
     idleBrowserMs: 5 * 60_000,
     executable: () => runPromise(previewBrowser.executable),
     chrome: { version: PreviewBrowser.VERSION, platform: host.platform },
+    profileArgs: (profileId) => proxyBrowserArgs(proxyProfile, profileId),
     // An agent scope keeps Chrome out of the server's memory protection and OOM score.
     launcher: async (executable) => {
       const launch = await runPromise(
@@ -1195,7 +1204,9 @@ const make = Effect.gen(function* () {
   };
 
   const desktopRenders = (snapshot: PreviewSessionSnapshot) =>
-    desktopChannel.available && !snapshot.headless
+    desktopChannel.available &&
+    !snapshot.headless &&
+    snapshot.profileId !== PROXY_BROWSER_PROFILE_ID
       ? runPromise(
           Effect.gen(function* () {
             const key = { threadId: snapshot.threadId, tabId: snapshot.tabId };
@@ -2292,13 +2303,19 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  const openableProfiles = () => [
+    ...(reportedProfiles?.profiles ?? BUILT_IN_BROWSER_PROFILES),
+    ...(proxyProfile ? [proxyProfile.profile] : []),
+  ];
+
   const profileStatus = () => {
-    const profiles = reportedProfiles?.profiles ?? BUILT_IN_BROWSER_PROFILES;
+    const profiles = openableProfiles();
     return {
       profiles: profiles.map((profile) => ({
         id: profile.id,
         name: profile.name,
         ...(profile.kind === "incognito" ? { incognito: true } : {}),
+        ...(profile.id === PROXY_BROWSER_PROFILE_ID ? { note: PROXY_BROWSER_PROFILE_NOTE } : {}),
       })),
       ...(reportedProfiles ? { defaultProfileId: reportedProfiles.defaultProfileId } : {}),
     };
@@ -2306,7 +2323,7 @@ const make = Effect.gen(function* () {
 
   const resolveOpenProfile = (requested: string | undefined): string | undefined => {
     if (requested === undefined) return reportedProfiles?.defaultProfileId;
-    const profiles = reportedProfiles?.profiles ?? BUILT_IN_BROWSER_PROFILES;
+    const profiles = openableProfiles();
     const wanted = requested.toLowerCase();
     const match =
       findBrowserProfile(profiles, requested) ??
@@ -2979,7 +2996,18 @@ const make = Effect.gen(function* () {
           });
         const open = input as PreviewAutomationOpenInput;
         const url = open.url === undefined ? undefined : normalizePreviewUrl(open.url);
-        const reuse = open.reuseExistingTab ?? true;
+        const current =
+          request.tabId === undefined
+            ? undefined
+            : tabs.get(tabKey(request.threadId, request.tabId));
+        const wrongNetwork =
+          current !== undefined && wrongNetworkTab(proxyProfile, open.profileId, current);
+        if (wrongNetwork && request.tabIdExplicit)
+          throw new ServerBrowserPage.ServerBrowserOperationError({
+            tag: "PreviewAutomationExecutionError",
+            message: "This tab has another profile. Omit tabId to open a new tab.",
+          });
+        const reuse = !wrongNetwork && (open.reuseExistingTab ?? true);
         if (
           reuse &&
           !request.tabIdExplicit &&

@@ -33,6 +33,7 @@ import {
 } from "../../../attachmentStore.ts";
 import { resolveAttachmentRelativePath } from "../../../attachmentPaths.ts";
 import * as ServerConfig from "../../../config.ts";
+import { proxyProfileHostId } from "../../../fork/proxyBrowserProfile.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -280,7 +281,7 @@ const handlers = {
       const bound = yield* broker.getThreadBinding(scope.thread.threadId);
       const host = yield* resolvePreviewHost(scope, {
         tabId: input.tabId,
-        browserHostId,
+        browserHostId: yield* proxyProfileHostId({ ...input, browserHostId }),
         loopback: isLoopbackNavigation(page),
         prefer,
       });

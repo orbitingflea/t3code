@@ -65,6 +65,8 @@ interface Options {
   ) => Promise<{ readonly path: string; readonly release: () => Promise<void> } | undefined>;
   readonly diagnose?: (executable: string, cause: unknown) => Promise<unknown>;
   readonly env?: NodeJS.ProcessEnv;
+  /** Chrome arguments for one persistent profile. Throws when the profile must not open. */
+  readonly profileArgs?: (profileId: string) => ReadonlyArray<string>;
   /** Names Chrome in the browser's own user agent, which is all a service worker ever sends. */
   readonly chrome: { readonly version: string; readonly platform: NodeJS.Platform };
   /** Closes the shared browser once it has held no context for this long. */
@@ -371,6 +373,7 @@ export class ServerBrowserContexts {
     if (isolationKey !== undefined || profileId === INCOGNITO_BROWSER_PROFILE_ID) {
       return this.sharedContext(contextOptions);
     }
+    const profileArgs = this.options.profileArgs?.(profileId) ?? [];
     const directory = this.profileDirectory(profileId);
     await this.fs().mkdir(directory, { recursive: true });
     const { executable, ...options } = await this.launchOptions();
@@ -378,6 +381,7 @@ export class ServerBrowserContexts {
     const context = await this.launch(executable, (executablePath) =>
       chromium.launchPersistentContext(directory, {
         ...options,
+        args: [...options.args, ...profileArgs],
         ...contextOptions,
         executablePath,
       }),
