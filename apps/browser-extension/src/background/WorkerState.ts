@@ -90,33 +90,34 @@ const Paired = Schema.Struct({
 });
 type Paired = typeof Paired.Type;
 
-/** Kept for one run of the browser: tabs, and the answers that end with them. */
+const PairingOffer = Schema.Struct({
+  origin: Schema.String,
+  tabId: Schema.Int,
+  /** The link the tab was opened with, or null to ask the page for one once the user accepts. */
+  link: Schema.NullOr(Schema.String),
+});
+export type PairingOffer = typeof PairingOffer.Type;
+
+/** Kept for one run of the browser: tabs, and the offers and answers that end with them. */
 const Agents = Schema.Struct({
   tabs: Schema.Array(AgentTab),
   approvals: Schema.Array(PendingApproval),
   allowances: Schema.Array(ThreadAllowance),
+  /** T3 Code pages on another machine that offered to pair, waiting for the user's answer. */
+  pairingOffers: Schema.Array(PairingOffer),
 });
 type Agents = typeof Agents.Type;
-
-export interface PairingOffer {
-  readonly origin: string;
-  readonly tabId: number;
-  /** The link the tab was opened with, or null to ask the page for one once the user accepts. */
-  readonly link: string | null;
-}
 
 export interface State extends Agents {
   readonly environments: ReadonlyArray<PairedEnvironment>;
   /** The name the user gave this browser, which agents know it by. */
   readonly browserName: string | null;
-  /** T3 Code pages on another machine that offered to pair, waiting for the user's answer. */
-  readonly pairingOffers: ReadonlyArray<PairingOffer>;
   /** Origins the user said "not now" to or removed. Only a pairing link asks for them again. */
   readonly dismissedOrigins: ReadonlyArray<string>;
   readonly connections: Readonly<Record<string, PopupConnection>>;
 }
 
-const NO_AGENTS: Agents = { tabs: [], approvals: [], allowances: [] };
+const NO_AGENTS: Agents = { tabs: [], approvals: [], allowances: [], pairingOffers: [] };
 const PAIRED_KEY = "state";
 const AGENTS_KEY = "agents";
 const CLIENT_ID_KEY = "client-id";
@@ -231,7 +232,6 @@ export const layer = Layer.effect(
       ...restored,
       environments,
       browserName: browserName ?? null,
-      pairingOffers: [],
       dismissedOrigins,
       connections: {},
     });
@@ -271,12 +271,18 @@ export const layer = Layer.effect(
       Effect.forkScoped,
     );
     yield* SubscriptionRef.changes(ref).pipe(
-      Stream.map(({ tabs, approvals, allowances }): Agents => ({ tabs, approvals, allowances })),
+      Stream.map(({ tabs, approvals, allowances, pairingOffers }): Agents => ({
+        tabs,
+        approvals,
+        allowances,
+        pairingOffers,
+      })),
       Stream.changesWith(
         (left, right) =>
           left.tabs === right.tabs &&
           left.approvals === right.approvals &&
-          left.allowances === right.allowances,
+          left.allowances === right.allowances &&
+          left.pairingOffers === right.pairingOffers,
       ),
       Stream.drop(1),
       Stream.runForEach((next) =>
