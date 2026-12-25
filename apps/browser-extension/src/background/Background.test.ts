@@ -837,6 +837,24 @@ it.effect("an offer that failed to pair tells its page, and can be accepted agai
   }),
 );
 
+it.effect("pairing with a pasted link ends the offer that failed", () =>
+  Effect.gen(function* () {
+    const worker = yield* startWorker;
+    const origin = "https://t3.example";
+    yield* Effect.promise(() =>
+      worker.browser.api.tabs.create({ url: `${origin}/pair-browser#token=pair-secret` }),
+    );
+    yield* snapshotWhere(worker, (snapshot) => snapshot.pairingOffers.length === 1);
+    worker.network.up = false;
+    yield* Effect.flip(worker.popup.AcceptPairingOffer({ origin }));
+
+    worker.network.up = true;
+    yield* worker.popup.PairFromLink({ link: `${origin}/pair#token=pair-secret` });
+    const paired = yield* snapshotWhere(worker, (snapshot) => snapshot.environments.length === 1);
+    assert.deepStrictEqual(paired.pairingOffers, []);
+  }),
+);
+
 it("blocks an agent tab's own navigation to the local network, not only what its page loads", () => {
   // A rule that names no resource types leaves out `main_frame`. The browser's own list is
   // what the worker passes, and a browser that gives none falls back to the kinds all know.

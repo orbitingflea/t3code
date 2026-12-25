@@ -133,6 +133,7 @@ const layerPopup = PopupRpcs.toLayer(
           paired,
         ],
         dismissedOrigins: current.dismissedOrigins.filter((dismissed) => dismissed !== origin),
+        pairingOffers: current.pairingOffers.filter((offer) => offer.origin !== origin),
       }));
       yield* connections.connect(paired.environmentId);
     });
@@ -253,13 +254,12 @@ const layerPopup = PopupRpcs.toLayer(
         return yield* pair(link ?? (yield* readLinkFromTab(tab)));
       }
       // A new link replaces the origin's last offer, whose one-time token may be spent.
-      yield* state.update((current) => ({
-        ...current,
-        pairingOffers: [
-          ...current.pairingOffers.filter((offer) => offer.origin !== origin),
-          { origin, tabId: tab.id, link },
-        ],
-      }));
+      yield* state.update((current) => {
+        const others = current.pairingOffers.filter((offer) => offer.origin !== origin);
+        return link === null && others.length < current.pairingOffers.length
+          ? current
+          : { ...current, pairingOffers: [...others, { origin, tabId: tab.id, link }] };
+      });
     });
 
     const isPairedAt = (current: WorkerState.State, origin: string) =>
