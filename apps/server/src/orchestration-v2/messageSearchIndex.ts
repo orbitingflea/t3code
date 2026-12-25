@@ -5,6 +5,7 @@ import { INDEX_DROPPED_ACCENTS } from "@t3tools/shared/paletteSearch";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 
+import { completedVoiceTranscriptConditionSql } from "../fork/sqliteStartupVoiceSearch.ts";
 import { silentTriggerIndexedMessageGuardSql } from "../fork/threadSend/silentGuestShare.ts";
 
 // SQLite's ltrim needs the characters matched by isAttachmentOnlyBootstrapPrompt's \s explicitly.
@@ -12,14 +13,15 @@ const BOOTSTRAP_PREFIX_WHITESPACE =
   "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
 
 export const nonPlaceholderMessageCondition = (sql: SqlClient.SqlClient, row = "messages") =>
-  sql.literal(`
+  sql.literal(`(
   CASE
     WHEN NOT json_valid(${row}.payload_json) THEN NULL
     WHEN substr(json_extract(${row}.payload_json, '$.text'), 1, 11) = 'Ultrathink:' COLLATE NOCASE
       THEN ltrim(substr(json_extract(${row}.payload_json, '$.text'), 12), '${BOOTSTRAP_PREFIX_WHITESPACE}')
     ELSE json_extract(${row}.payload_json, '$.text')
   END COLLATE BINARY <> '${ATTACHMENT_ONLY_BOOTSTRAP_PROMPT.replaceAll("'", "''")}'
-`);
+  OR ${completedVoiceTranscriptConditionSql(row)}
+)`);
 
 const excludedThreadSql = (alias: string) => `
   ${alias}.deleted_at IS NOT NULL

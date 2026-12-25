@@ -1,3 +1,4 @@
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
@@ -18,6 +19,8 @@ interface CapturedTriggerDefinition {
 
 const CREATE_TRIGGER_NAME_PATTERN = /^\s*CREATE\s+TRIGGER\s+(\S+)/i;
 const DROP_TRIGGER_PATTERN = /^\s*DROP\s+TRIGGER\b/i;
+const SPOKEN_INLINE_BACKFILL_NAME = "spoken_inline_work_output_v1";
+const SPOKEN_INLINE_BACKFILL_SINCE = "2026-12-24";
 
 const captureCanonicalMessageSearchTriggers = Effect.fn(
   "ForkSqliteStartup.captureCanonicalMessageSearchTriggers",
@@ -118,6 +121,55 @@ const cleanupLegacyFyiIndex = Effect.fn("ForkSqliteStartup.cleanupLegacyFyiIndex
   );
 });
 
+const backfillSpokenInlineWorkOutput = Effect.fn(
+  "ForkSqliteStartup.backfillSpokenInlineWorkOutput",
+)(function* (sql: SqlClient.SqlClient) {
+  const column = yield* sql`
+    SELECT 1 FROM pragma_table_info('orchestration_v2_projection_turn_items')
+    WHERE name = 'inline_work_output'
+  `;
+  if (column.length === 0) return;
+
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS fork_migrations (
+      name TEXT PRIMARY KEY,
+      applied_at TEXT NOT NULL
+    )
+  `;
+  const done = yield* sql`
+    SELECT 1 FROM fork_migrations
+    WHERE name = ${SPOKEN_INLINE_BACKFILL_NAME}
+  `;
+  if (done.length > 0) return;
+
+  const now = DateTime.formatIso(yield* DateTime.now);
+  yield* sql.withTransaction(
+    Effect.gen(function* () {
+      yield* sql`
+        UPDATE orchestration_v2_projection_turn_items
+        SET inline_work_output = 1
+        WHERE thread_id IN (
+            SELECT thread_id FROM orchestration_v2_projection_threads
+            WHERE updated_at >= ${SPOKEN_INLINE_BACKFILL_SINCE}
+          )
+          AND updated_at >= ${SPOKEN_INLINE_BACKFILL_SINCE}
+          AND type = 'dynamic_tool'
+          AND inline_work_output = 0
+          AND (
+            payload_json LIKE '%spokenMessage%'
+            OR payload_json LIKE '%"toolName":"%voice_speak"%'
+            OR payload_json LIKE '%"toolName":"%voice.speak"%'
+            OR payload_json LIKE '%"toolName":"%voice-speak"%'
+          )
+      `;
+      yield* sql`
+        INSERT OR IGNORE INTO fork_migrations (name, applied_at)
+        VALUES (${SPOKEN_INLINE_BACKFILL_NAME}, ${now})
+      `;
+    }),
+  );
+});
+
 export const runForkSqliteStartup = Effect.fn("ForkSqliteStartup.run")(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`DROP TABLE IF EXISTS fork_display_mode_told;`;
@@ -126,6 +178,7 @@ export const runForkSqliteStartup = Effect.fn("ForkSqliteStartup.run")(function*
   yield* sql`DROP TABLE IF EXISTS fork_idle_wake_inflight;`;
   yield* cleanupLegacyFyiIndex(sql);
   yield* expireLegacyChatGuestShares(sql);
+  yield* backfillSpokenInlineWorkOutput(sql);
   yield* syncMessageSearchTriggers(sql);
   yield* ensureSealedWorkerThreadsSchema(sql);
   yield* ensureTreeChatSchema(sql);
