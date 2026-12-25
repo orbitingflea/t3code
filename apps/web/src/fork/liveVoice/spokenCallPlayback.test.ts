@@ -188,6 +188,21 @@ describe("SpokenCallPlaybackController", () => {
       interruptReason: "barge_in",
     });
 
+    // A long opening clause counts toward the sentence its short closing clause ends.
+    const thirdUtterance = playback.playUtterance(["The deployment is waiting for approval, sir."]);
+    await vi.waitFor(() => {
+      expect(requests).toHaveLength(6);
+    });
+    expect(requests[5]!.text).toBe("sir.");
+    requests[4]!.finish();
+    requests[5]!.progress = { playedSeconds: 0.1, totalSeconds: 0.5 };
+    await vi.waitFor(() => {
+      expect(requests[4]!.stopped).toBe(true);
+      expect(playback.getSnapshot()).toMatchObject({ status: "speaking", queuedCount: 0 });
+    });
+    expect(playback.interrupt("barge_in")).toBe(1);
+    expect((await thirdUtterance).spokenSentenceCount).toBe(1);
+
     playback.dispose();
     expect(disposedDeps).toBe(1);
     playback.dispose();

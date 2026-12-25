@@ -48,6 +48,8 @@ interface QueuedChunk {
   readonly id: number;
   readonly text: string;
   readonly sentenceIndex: number;
+  readonly sentenceOffset: number;
+  readonly sentenceLength: number;
   readonly isFinalChunkOfSentence: boolean;
 }
 
@@ -84,6 +86,20 @@ function settingsCacheKey(settings: SpokenCallSpeechSettings): string {
     settings.language,
     settings.localSystemVoiceOnly ?? false,
   ]);
+}
+
+/** Widens a chunk's progress to its whole sentence, taking speech time as proportional to text length. */
+function sentenceProgress(
+  chunk: QueuedChunk,
+  progress: ReturnType<NonNullable<SpeechPlayback["getProgress"]>> | undefined,
+) {
+  const chunkSeconds = progress?.totalSeconds || 1;
+  const playedSeconds = progress?.totalSeconds ? progress.playedSeconds : 0;
+  const secondsPerCharacter = chunkSeconds / chunk.text.length;
+  return {
+    playedSeconds: chunk.sentenceOffset * secondsPerCharacter + playedSeconds,
+    totalSeconds: chunk.sentenceLength * secondsPerCharacter,
+  };
 }
 
 /**
@@ -135,13 +151,18 @@ export class SpokenCallPlaybackController {
         sentenceIndex === 0 && baseParts.length === 1
           ? splitLeadingSpokenClause(baseParts[0]!)
           : baseParts;
+      const sentenceLength = parts.reduce((length, part) => length + part.length, 0);
+      let sentenceOffset = 0;
       for (let partIndex = 0; partIndex < parts.length; partIndex += 1) {
         chunks.push({
           id: this.nextChunkId++,
           text: parts[partIndex]!,
           sentenceIndex,
+          sentenceOffset,
+          sentenceLength,
           isFinalChunkOfSentence: partIndex === parts.length - 1,
         });
+        sentenceOffset += parts[partIndex]!.length;
       }
     }
 
@@ -186,9 +207,9 @@ export class SpokenCallPlaybackController {
     if (
       utterance !== null &&
       this.activeChunk !== null &&
-      this.activeChunk.isFinalChunkOfSentence &&
-      this.activePlayback !== null &&
-      shouldCountSentenceHeard(this.activePlayback.getProgress?.())
+      shouldCountSentenceHeard(
+        sentenceProgress(this.activeChunk, this.activePlayback?.getProgress?.()),
+      )
     ) {
       spokenSentenceCount = Math.max(spokenSentenceCount, this.activeChunk.sentenceIndex + 1);
     }
@@ -271,6 +292,7 @@ export class SpokenCallPlaybackController {
     try {
       while (!this.disposed && runEpoch === this.epoch && this.queue.length > 0) {
         const current = this.queue.shift()!;
+        this.activeChunk = current;
         const settings = this.deps.getSettings();
         const currentKey = settingsCacheKey(settings);
         let usesSystemVoice = settings.provider === "system";
@@ -326,7 +348,6 @@ export class SpokenCallPlaybackController {
         }
 
         this.activeAbort = null;
-        this.activeChunk = current;
         this.activePlayback = playback;
         this.activeSpeed = settings.speed;
 

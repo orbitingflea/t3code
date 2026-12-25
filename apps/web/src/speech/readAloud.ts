@@ -35,9 +35,11 @@ function systemPlayback(
   utterance.onend = done;
   utterance.onerror = () => reject(new Error("The system voice could not read this response."));
   const listeners = new Set<(word: SpokenWord | null) => void>();
+  let spokenLength = 0;
   // Some voices, such as Chrome's network voices, send no boundaries; those read unhighlighted.
   utterance.onboundary = (event) => {
     if (event.name !== "word") return;
+    spokenLength = event.charIndex + event.charLength;
     const word = spokenWordAt(text, event.charIndex);
     for (const listener of listeners) listener(word);
   };
@@ -64,6 +66,11 @@ function systemPlayback(
         listeners.delete(listener);
       };
     },
+    // Boundaries give a place in the text, not a time, so both values count characters.
+    getProgress: () => ({
+      playedSeconds: spokenLength,
+      totalSeconds: text.replace(/[^\p{L}\p{N}]+$/u, "").length,
+    }),
   };
 }
 
@@ -92,14 +99,7 @@ function primeAudio() {
 
 export type StartedWebReadAloud = Awaited<ReturnType<typeof environmentReadAloud.start>>;
 
-export function startWebReadAloudStream(
-  text: string,
-  settings: ReadAloudSettings,
-  signal: AbortSignal,
-  from?: number,
-): Promise<StartedWebReadAloud> {
-  return environmentReadAloud.start(text, settings, signal, from);
-}
+export const startWebReadAloudStream = environmentReadAloud.start;
 
 export function createWebReadAloudAudioPlayback(
   speech: StartedWebReadAloud,
@@ -202,14 +202,11 @@ export async function prepareWebReadAloudPlayback(
   settings: ReadAloudSettings,
   signal: AbortSignal,
   from?: number,
-  options?: {
-    readonly attachAudio?: (audio: HTMLAudioElement) => (() => void) | null;
-  },
 ): Promise<SpeechPlayback> {
   if (settings.provider === "system")
     return systemPlayback(text, settings.voice, settings.speed, settings.language);
   const speech = await startWebReadAloudStream(text, settings, signal, from);
-  return createWebReadAloudAudioPlayback(speech, settings, options);
+  return createWebReadAloudAudioPlayback(speech, settings);
 }
 
 export const readAloudController = createReadAloudController(
