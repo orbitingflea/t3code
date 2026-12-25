@@ -48,24 +48,14 @@ function sourceLabel(id: string, config: UsageLimitSourceConfig): string {
 
 const unavailable: QuotaForecastShape = {
   getHistory: () =>
-    DateTime.now.pipe(
-      Effect.map((now) => ({
-        now: DateTime.toEpochMillis(now) / 1000,
-        sources: [],
-      })),
-    ),
+    Effect.map(DateTime.now, (now) => ({ now: DateTime.toEpochMillis(now) / 1000, sources: [] })),
   getBudgets: () =>
-    DateTime.now.pipe(
-      Effect.map((now) => ({
-        now: DateTime.toEpochMillis(now) / 1000,
-        budgets: [],
-      })),
-    ),
+    Effect.map(DateTime.now, (now) => ({ now: DateTime.toEpochMillis(now) / 1000, budgets: [] })),
 };
 
 export const make = Effect.gen(function* () {
   const poolApi = yield* makeQuotaPoolApi;
-  const budgetSource = yield* makeMonthlyBudgetSource();
+  const budgetSource = yield* makeMonthlyBudgetSource;
   const settingsService = yield* Settings.ServerSettingsService;
   const secrets = yield* SecretResolver.SecretResolver;
 
@@ -88,40 +78,25 @@ export const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const sourceId = rawId as UsageLimitSourceId;
           const label = sourceLabel(rawId, config);
-          const bearerKey = yield* readBearerKey(config).pipe(Effect.orElseSucceed(() => ""));
-          if (bearerKey.length === 0) {
-            return {
-              sourceId,
-              label,
-              truncated: false,
-              points: [],
-              error:
-                typeof config.managementKey === "string"
-                  ? "No bearer key configured."
-                  : "Could not read the bearer key from its secret provider.",
-            } satisfies QuotaForecastHistorySource;
-          }
-          const result = yield* poolApi
-            .readHistory({ url: config.url, bearerKey }, input)
-            .pipe(Effect.result);
-          if (result._tag === "Failure") {
-            return {
-              sourceId,
-              label,
-              truncated: false,
-              points: [],
-              error: result.failure.detail,
-            } satisfies QuotaForecastHistorySource;
-          }
-          const { intervalSeconds, retentionDays, truncated, points } = result.success;
-          return {
+          const unread = (error: string) => ({
             sourceId,
             label,
-            ...(intervalSeconds !== undefined ? { intervalSeconds } : {}),
-            ...(retentionDays !== undefined ? { retentionDays } : {}),
-            truncated,
-            points,
-          } satisfies QuotaForecastHistorySource;
+            truncated: false,
+            points: [],
+            error,
+          });
+          const bearerKey = yield* readBearerKey(config).pipe(Effect.orElseSucceed(() => ""));
+          if (bearerKey.length === 0) {
+            return unread(
+              typeof config.managementKey === "string"
+                ? "No bearer key configured."
+                : "Could not read the bearer key from its secret provider.",
+            );
+          }
+          return yield* poolApi.readHistory({ url: config.url, bearerKey }, input).pipe(
+            Effect.map((history) => ({ sourceId, label, ...history })),
+            Effect.catch(({ detail }) => Effect.succeed(unread(detail))),
+          );
         }),
       { concurrency: "unbounded" },
     );

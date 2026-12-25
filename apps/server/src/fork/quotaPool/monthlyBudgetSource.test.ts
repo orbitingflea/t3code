@@ -10,7 +10,7 @@ import {
   makeMonthlyBudgetSource,
 } from "./monthlyBudgetSource.ts";
 
-const SAMPLE_PAYLOAD = JSON.stringify({
+const SAMPLE_BUDGET = {
   version: 1,
   id: "gcp",
   label: "GCP",
@@ -44,7 +44,8 @@ const SAMPLE_PAYLOAD = JSON.stringify({
     { ts: 1796112000, spent: 0 },
     { ts: 1797966000, spent: 68 },
   ],
-});
+};
+const SAMPLE_PAYLOAD = JSON.stringify(SAMPLE_BUDGET);
 
 function runnerLayer(
   handler: (command: string) => {
@@ -74,7 +75,7 @@ function runnerLayer(
 describe("monthlyBudgetSource", () => {
   it.effect("returns empty list when command env is unset", () =>
     Effect.gen(function* () {
-      const source = yield* makeMonthlyBudgetSource().pipe(
+      const source = yield* makeMonthlyBudgetSource.pipe(
         Effect.provide(
           Layer.mergeAll(
             Layer.succeed(HostProcess.Environment, {}),
@@ -99,7 +100,7 @@ describe("monthlyBudgetSource", () => {
           return { stdout: SAMPLE_PAYLOAD };
         }),
       );
-      const source = yield* makeMonthlyBudgetSource().pipe(Effect.provide(env));
+      const source = yield* makeMonthlyBudgetSource.pipe(Effect.provide(env));
 
       const first = yield* source.getBudgets({});
       const second = yield* source.getBudgets({});
@@ -127,7 +128,7 @@ describe("monthlyBudgetSource", () => {
           return { stdout: "", stderr: "secret-token-leak: BigQuery timeout", code: 1 };
         }),
       );
-      const source = yield* makeMonthlyBudgetSource().pipe(Effect.provide(env));
+      const source = yield* makeMonthlyBudgetSource.pipe(Effect.provide(env));
 
       const ok = yield* source.getBudgets({});
       expect(ok.budgets[0]?.error).toBeUndefined();
@@ -138,6 +139,34 @@ describe("monthlyBudgetSource", () => {
       expect(failed.budgets[0]?.accounts).toHaveLength(2);
       expect(failed.budgets[0]?.error).toBe("The monthly budget command exited with code 1.");
       expect(failed.budgets[0]?.error).not.toContain("secret-token-leak");
+      expect((yield* source.getBudgets({})).budgets).toEqual(failed.budgets);
+    }),
+  );
+
+  it.effect.each([
+    { problem: "an invalid date", period: { periodStartAt: "2026-13-40" } },
+    { problem: "a reversed period", period: { periodEndAt: "2026-11-01T08:00:00Z" } },
+  ])("keeps the last good snapshot when the command reports $problem", ({ period }) =>
+    Effect.gen(function* () {
+      let stdout = SAMPLE_PAYLOAD;
+      const source = yield* makeMonthlyBudgetSource.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeed(HostProcess.Environment, {
+              [QUOTA_FORECAST_BUDGET_COMMAND_ENV]: "/usr/local/bin/budget-export",
+            }),
+            runnerLayer(() => ({ stdout })),
+          ),
+        ),
+      );
+      yield* source.getBudgets({});
+      stdout = JSON.stringify({ ...SAMPLE_BUDGET, ...period });
+      const { budgets } = yield* source.getBudgets({ force: true });
+      expect(budgets[0]).toMatchObject({
+        periodStartAt: "2026-12-01T08:00:00Z",
+        periodEndAt: "2027-01-01T08:00:00Z",
+        error: "The monthly budget command returned unexpected JSON.",
+      });
     }),
   );
 });
