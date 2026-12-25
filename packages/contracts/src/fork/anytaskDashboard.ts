@@ -71,6 +71,10 @@ export const AnytaskSnapshot = Schema.Struct({
   threadRollup: Schema.NullOr(AnytaskThreadRollup).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(null)),
   ),
+  /** Opaque digest of `threadRollup` for conditional `rollupOnly` polls. */
+  rollupVersion: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** True when a conditional `rollupOnly` poll matched `knownRollupVersion` and omitted `threadRollup`. */
+  unchanged: Schema.optionalKey(Schema.Boolean),
   message: Schema.NullOr(Schema.String),
 });
 export type AnytaskSnapshot = typeof AnytaskSnapshot.Type;
@@ -97,7 +101,12 @@ export const ANYTASK_WS_METHODS = {
   readTask: "fork.anytask.readTask",
 } as const;
 
-export const AnytaskGetBoardInput = Schema.Struct({});
+export const AnytaskGetBoardInput = Schema.Struct({
+  /** Omit full task summaries when the caller only needs per-thread status rollups. */
+  rollupOnly: Schema.optionalKey(Schema.Boolean),
+  /** Skip resending `threadRollup` when the server's current rollup matches this version. */
+  knownRollupVersion: Schema.optionalKey(Schema.String),
+});
 export type AnytaskGetBoardInput = typeof AnytaskGetBoardInput.Type;
 
 export const AnytaskReadTaskInput = Schema.Struct({

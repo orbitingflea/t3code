@@ -5143,7 +5143,10 @@ const layerWsRpc = (
           [WS_METHODS.deviceDetail]: (input) => deviceService.detail(input),
           [WS_METHODS.deviceAction]: (input) => deviceService.action(input),
           [WS_METHODS.subscribeDeviceState]: (_input) => DeviceService.stateStream(deviceService),
-          [ANYTASK_WS_METHODS.getBoard]: () => anytaskBoard.getBoard,
+          [ANYTASK_WS_METHODS.getBoard]: (input) =>
+            input.rollupOnly
+              ? anytaskBoard.getThreadRollup(input.knownRollupVersion)
+              : anytaskBoard.getBoard,
           [ANYTASK_WS_METHODS.readTask]: (input) => anytaskBoard.readTask(input.id),
           ...SpokenCallService.makeSpokenCallWsRpcHandlers(spokenCall),
           ...TreeChatService.makeTreeChatWsRpcHandlers(treeChat),

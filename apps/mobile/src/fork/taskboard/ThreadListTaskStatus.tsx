@@ -1,7 +1,8 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
+  ANYTASK_MOBILE_POLL_INTERVAL_MS,
+  ANYTASK_ROLLUP_ONLY_INPUT,
   createAnytaskBoardAtoms,
-  EMPTY_ANYTASK_INPUT,
   EMPTY_ANYTASK_THREAD_ROLLUP_ATOM,
   IDLE_ANYTASK_POLL_MOUNT_ATOM,
   resolveAnytaskThreadStatusPrefix,
@@ -15,8 +16,13 @@ import { useAppForeground } from "../../lib/appState";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import { useEnvironmentScope } from "../../state/session";
 
-const { anytaskBoardAtom, anytaskThreadRollupAtom } =
-  createAnytaskBoardAtoms(connectionAtomRuntime);
+const { anytaskBoardAtom, anytaskThreadRollupAtom } = createAnytaskBoardAtoms(
+  connectionAtomRuntime,
+  {
+    input: ANYTASK_ROLLUP_ONLY_INPUT,
+    pollIntervalMs: ANYTASK_MOBILE_POLL_INTERVAL_MS,
+  },
+);
 
 const EnvironmentAnytaskBoardPoller = memo(function EnvironmentAnytaskBoardPoller({
   environmentId,
@@ -26,7 +32,7 @@ const EnvironmentAnytaskBoardPoller = memo(function EnvironmentAnytaskBoardPolle
   const canReadFilesystem = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   useAtomMount(
     canReadFilesystem
-      ? anytaskBoardAtom({ environmentId, input: EMPTY_ANYTASK_INPUT })
+      ? anytaskBoardAtom({ environmentId, input: ANYTASK_ROLLUP_ONLY_INPUT })
       : IDLE_ANYTASK_POLL_MOUNT_ATOM,
   );
   return null;

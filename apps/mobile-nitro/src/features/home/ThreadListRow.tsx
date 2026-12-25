@@ -109,7 +109,11 @@ import {
   type ThreadRowItemContent,
   TITLE_TEXT_LAYOUT,
 } from "./ThreadRowLines.tsx";
-import { useThreadTaskStatusPrefix } from "../../fork/taskboard/ThreadListTaskStatus.tsx";
+import type { DisplayAnytaskState } from "@t3tools/client-runtime/fork/anytask-thread-status";
+import {
+  ThreadTaskStatusBadge,
+  useThreadTaskStatus,
+} from "../../fork/taskboard/ThreadListTaskStatus.tsx";
 
 // apps/mobile's ThreadListRow (features/threads/thread-list-items.tsx) and its metrics: body
 // text 16/23, label text 13/17, a 20 pt project icon, 20/10 row padding.
@@ -224,6 +228,19 @@ const TOP_ROW_LAYOUT = {
 const PROJECT_ICON_WRAP_LAYOUT = { height: TITLE_LINE_HEIGHT, justifyContent: "center" as const };
 const FLEX_ONE_LAYOUT = { flex: 1 } as const;
 const CARD_TITLE_LAYOUT = { ...FLEX_ONE_LAYOUT, ...TITLE_TEXT_LAYOUT };
+const TITLE_WITH_STATUS_LAYOUT = {
+  flex: 1,
+  flexDirection: "row" as const,
+  alignItems: "flex-start" as const,
+  gap: 5,
+  minWidth: 0,
+} as const;
+const SLIM_TITLE_WITH_STATUS_LAYOUT = {
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  gap: 5,
+  minWidth: 0,
+} as const;
 const STATUS_CLUSTER_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
@@ -750,7 +767,7 @@ interface ThreadCardLive {
 
 interface ThreadCardProps {
   readonly thread: EnvironmentThreadShell;
-  readonly titlePrefix?: string | null;
+  readonly taskStatus?: DisplayAnytaskState | null;
   readonly wokeAt: string | null;
   readonly pinned: boolean;
   readonly hasQueuedMessages: boolean;
@@ -862,7 +879,16 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         tone,
         environmentId: thread.environmentId,
         title: thread.title,
-        titlePrefix: props.titlePrefix,
+        ...(props.taskStatus == null
+          ? {}
+          : {
+              titlePrefix: (
+                <ThreadTaskStatusBadge
+                  state={props.taskStatus}
+                  dimmed={card.fade || thread.titleRegeneration != null}
+                />
+              ),
+            }),
         titleColor: card.muteTitle ? tone.muted : tone.foreground,
         titleDimmed: thread.titleRegeneration != null,
         searchQuery: context.titleQuery,
@@ -1070,34 +1096,38 @@ function defaultThreadCard(
             )}
           </View>
         )}
-        {cardTitleParts === null ? (
-          <Text
-            fontSize={16}
-            lineHeight={TITLE_LINE_HEIGHT}
-            fontWeight={card.recede ? "regular" : "medium"}
-            color={card.muteTitle ? tone.muted : tone.foreground}
-            numberOfLines={2}
-            layout={CARD_TITLE_LAYOUT}
-            style={
-              card.fade || thread.titleRegeneration != null ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE
-            }
-          >
-            {props.titlePrefix ? `${props.titlePrefix}${thread.title}` : thread.title}
-          </Text>
-        ) : (
-          <View layout={FLEX_ONE_LAYOUT}>
-            <HighlightedTitle
-              prefix={props.titlePrefix}
-              parts={cardTitleParts}
-              color={card.muteTitle ? tone.muted : tone.foreground}
-              style={
-                card.fade || thread.titleRegeneration != null
-                  ? OPACITY_DIM_STYLE
-                  : OPACITY_FULL_STYLE
-              }
-            />
-          </View>
-        )}
+        {(() => {
+          const titleDimmed = card.fade || thread.titleRegeneration != null;
+          const titleNode =
+            cardTitleParts === null ? (
+              <Text
+                fontSize={16}
+                lineHeight={TITLE_LINE_HEIGHT}
+                fontWeight={card.recede ? "regular" : "medium"}
+                color={card.muteTitle ? tone.muted : tone.foreground}
+                numberOfLines={2}
+                layout={CARD_TITLE_LAYOUT}
+                style={titleDimmed ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
+              >
+                {thread.title}
+              </Text>
+            ) : (
+              <View layout={FLEX_ONE_LAYOUT}>
+                <HighlightedTitle
+                  parts={cardTitleParts}
+                  color={card.muteTitle ? tone.muted : tone.foreground}
+                  style={titleDimmed ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
+                />
+              </View>
+            );
+          if (props.taskStatus == null) return titleNode;
+          return (
+            <View layout={TITLE_WITH_STATUS_LAYOUT}>
+              <ThreadTaskStatusBadge state={props.taskStatus} dimmed={titleDimmed} />
+              {titleNode}
+            </View>
+          );
+        })()}
         <View layout={STATUS_CLUSTER_LAYOUT}>
           {props.hasQueuedMessages ? (
             <Icon name="tray.and.arrow.up" size={12} color={tone.muted} opacity={fadeOpacity} />
@@ -1597,7 +1627,7 @@ function ThreadListRowView(props: ThreadRowData) {
     ) : null;
 
   const hostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
-  const titlePrefix = useThreadTaskStatusPrefix(thread.environmentId, thread.id);
+  const taskStatus = useThreadTaskStatus(thread.environmentId, thread.id);
   const projectTitle = project?.title ?? "";
   const openThread = () => {
     rememberActiveThreadSearch();
@@ -1714,7 +1744,7 @@ function ThreadListRowView(props: ThreadRowData) {
           {threadCardLines(
             {
               thread,
-              titlePrefix,
+              taskStatus,
               wokeAt: item.item.wokeAt,
               pinned: item.item.pinned,
               hasQueuedMessages: item.hasQueuedMessages,
@@ -1737,7 +1767,7 @@ function ThreadListRowView(props: ThreadRowData) {
         (usesCustomLayout ? threadCardLines : defaultThreadCard)(
           {
             thread,
-            titlePrefix,
+            taskStatus,
             wokeAt: item.item.wokeAt,
             pinned: item.item.pinned,
             hasQueuedMessages: item.hasQueuedMessages,
@@ -1786,30 +1816,42 @@ function ThreadListRowView(props: ThreadRowData) {
           </>
         )}
         <View layout={FLEX_ONE_LAYOUT}>
-          {folderTitleParts === null ? (
-            <Text
-              fontSize={16}
-              lineHeight={TITLE_LINE_HEIGHT}
-              fontWeight={inFolder && !folderCard?.recede ? "medium" : "regular"}
-              color={
-                tone.status ?? (inFolder && !folderCard?.muteTitle ? tone.foreground : tone.muted)
-              }
-              numberOfLines={1}
-              iosRenderer="core-text"
-              style={regenerating || folderCard?.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
-            >
-              {titlePrefix ? `${titlePrefix}${thread.title}` : thread.title}
-            </Text>
-          ) : (
-            <HighlightedTitle
-              prefix={titlePrefix}
-              parts={folderTitleParts}
-              color={
-                tone.status ?? (inFolder && !folderCard?.muteTitle ? tone.foreground : tone.muted)
-              }
-              style={regenerating || folderCard?.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
-            />
-          )}
+          {(() => {
+            const slimDimmed = regenerating || folderCard?.fade === true;
+            const slimTitleNode =
+              folderTitleParts === null ? (
+                <Text
+                  fontSize={16}
+                  lineHeight={TITLE_LINE_HEIGHT}
+                  fontWeight={inFolder && !folderCard?.recede ? "medium" : "regular"}
+                  color={
+                    tone.status ??
+                    (inFolder && !folderCard?.muteTitle ? tone.foreground : tone.muted)
+                  }
+                  numberOfLines={1}
+                  iosRenderer="core-text"
+                  style={slimDimmed ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
+                >
+                  {thread.title}
+                </Text>
+              ) : (
+                <HighlightedTitle
+                  parts={folderTitleParts}
+                  color={
+                    tone.status ??
+                    (inFolder && !folderCard?.muteTitle ? tone.foreground : tone.muted)
+                  }
+                  style={slimDimmed ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
+                />
+              );
+            if (taskStatus === null) return slimTitleNode;
+            return (
+              <View layout={SLIM_TITLE_WITH_STATUS_LAYOUT}>
+                <ThreadTaskStatusBadge state={taskStatus} dimmed={slimDimmed} />
+                <View layout={FLEX_ONE_LAYOUT}>{slimTitleNode}</View>
+              </View>
+            );
+          })()}
           {context.searchMatch === undefined ? null : (
             <SearchMatchExcerpt
               match={context.searchMatch}

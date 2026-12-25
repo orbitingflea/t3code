@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   ANYTASK_WS_METHODS,
+  AnytaskGetBoardInput,
   AnytaskReadTaskInput,
   AnytaskSnapshot,
   AnytaskTaskId,
@@ -78,6 +79,25 @@ describe("anytaskDashboard contracts", () => {
       message: "Showing active tasks only.",
     });
     expect(activeOnlyFallback.totalDoneCount).toBeNull();
+
+    const unchangedRollup = decodeSnapshot({
+      status: "ready",
+      tasks: [],
+      totalDoneCount: null,
+      threadRollup: null,
+      rollupVersion: "0123456789abcdef",
+      unchanged: true,
+      message: null,
+    });
+    expect(unchangedRollup.unchanged).toBe(true);
+    expect(unchangedRollup.rollupVersion).toBe("0123456789abcdef");
+
+    const decodeBoardInput = Schema.decodeUnknownSync(AnytaskGetBoardInput);
+    expect(decodeBoardInput({})).toEqual({});
+    expect(decodeBoardInput({ rollupOnly: true, knownRollupVersion: "0123456789abcdef" })).toEqual({
+      rollupOnly: true,
+      knownRollupVersion: "0123456789abcdef",
+    });
 
     const decodeInput = Schema.decodeUnknownSync(AnytaskReadTaskInput);
     expect(decodeInput({ id: "t-7" })).toEqual({ id: "t-7" });
