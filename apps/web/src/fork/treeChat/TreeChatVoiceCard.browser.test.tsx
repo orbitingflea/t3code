@@ -1,7 +1,17 @@
+import {
+  PrimaryConnectionTarget,
+  type EnvironmentPresentation,
+  type PreparedConnection,
+} from "@t3tools/client-runtime/connection";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  type AuthSessionState,
+} from "@t3tools/contracts/auth";
 import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { AuthSessionId, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   type TreeChatNode,
@@ -9,12 +19,20 @@ import {
   type TreeChatVoiceAttachment,
   TreeNodeId,
 } from "@t3tools/contracts/fork/treeChat";
+import type { ServerModelDictationContext } from "@t3tools/contracts/fork/voiceTranscription";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  DEFAULT_UNIFIED_SETTINGS,
+  type UnifiedSettings,
+} from "@t3tools/contracts/settings";
+import { decodeServerModelDictationRequest } from "@t3tools/shared/fork/voiceTranscription";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { useRef } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -26,7 +44,10 @@ import { GlobalVoiceInputIndicator } from "../../components/chat/GlobalVoiceInpu
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
 import { useRightPanelStore } from "../../rightPanelStore";
+import { chooseAudioDestination } from "../../speech/voiceConsent";
+import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
+import { environmentSession } from "../../state/session";
 import { environmentThreadShells } from "../../state/threads";
 import { TreeChatCard } from "./TreeChatCard";
 import {
@@ -152,6 +173,7 @@ function VoiceComposerHarness(props: {
   readonly visible?: boolean;
   readonly threadRef?: ScopedThreadRef;
   readonly target?: TreeChatVoiceTarget;
+  readonly onDraftChange?: (text: string) => void;
   readonly onClose: () => void;
   readonly onSubmitText: () => Promise<boolean>;
   readonly onSubmitVoice: (voice: TreeChatVoiceAttachment) => Promise<boolean>;
@@ -178,7 +200,7 @@ function VoiceComposerHarness(props: {
               onSubmitVoice: props.onSubmitVoice,
             }
       }
-      onDraftChange={noop}
+      onDraftChange={props.onDraftChange ?? noop}
       onClose={props.onClose}
       onSubmitText={props.onSubmitText}
     />
@@ -745,4 +767,144 @@ it("shows the voice button on the first Tree Chat card of a new local draft thre
   } finally {
     useComposerDraftStore.getState().clearDraftThread(draftId);
   }
+});
+
+it("omits threadId during server-model dictation for a new Tree Chat topic while keeping reply context", async () => {
+  using _env = setupTreeVoiceTestEnvironment("unused-dictation");
+  using cleanup = new DisposableStack();
+  const previousAudioGrant = window.localStorage.getItem("t3code:voice-audio-grant:v1");
+  cleanup.defer(() => {
+    if (previousAudioGrant === null) {
+      window.localStorage.removeItem("t3code:voice-audio-grant:v1");
+    } else {
+      window.localStorage.setItem("t3code:voice-audio-grant:v1", previousAudioGrant);
+    }
+  });
+  window.localStorage.setItem("t3code:voice-raw-audio:v1", "false");
+  chooseAudioDestination({ kind: "server-model", environmentId: threadRef.environmentId });
+
+  const contexts: Array<ServerModelDictationContext | undefined> = [];
+  const originalFetch = window.fetch.bind(window);
+  using _fetch = stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.endsWith("/api/voice/server-model/transcribe")) {
+      const bodyBytes =
+        input instanceof Request
+          ? new Uint8Array(await input.arrayBuffer())
+          : new Uint8Array(await new Response(init?.body).arrayBuffer());
+      contexts.push(decodeServerModelDictationRequest(bodyBytes).context);
+      return new Response(JSON.stringify({ text: "dictated text" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return originalFetch(input, init);
+  });
+
+  const presentationAtom = Atom.make({
+    entry: { target: { label: "Tree voice env" } },
+    serverConfig: {
+      environment: {
+        capabilities: {
+          serverModelVoiceTranscription: true,
+        },
+      },
+      settings: DEFAULT_SERVER_SETTINGS,
+    },
+  } as unknown as EnvironmentPresentation);
+  const emptyPresentationAtom = Atom.make<EnvironmentPresentation | null>(null);
+  using _presentation = vi
+    .spyOn(environmentPresentations, "presentationAtom")
+    .mockImplementation((envId) =>
+      envId === threadRef.environmentId ? presentationAtom : emptyPresentationAtom,
+    );
+
+  const sessionAtom = Atom.make(
+    AsyncResult.success<AuthSessionState>({
+      authenticated: true,
+      auth: {
+        policy: "loopback-browser",
+        bootstrapMethods: ["one-time-token"],
+        sessionMethods: ["browser-session-cookie"],
+        sessionCookieName: "t3_session",
+      },
+      sessionId: AuthSessionId.make("session-tree-dictation"),
+      sessionMethod: "browser-session-cookie",
+      scopes: [AuthOrchestrationOperateScope, AuthOrchestrationReadScope],
+      expiresAt: DateTime.makeUnsafe("2026-12-21T00:00:00.000Z"),
+    }),
+  );
+  using _session = vi.spyOn(environmentSession, "sessionStateAtom").mockReturnValue(sessionAtom);
+
+  const prepared: PreparedConnection = {
+    environmentId: threadRef.environmentId,
+    label: "Tree voice env",
+    httpBaseUrl: "http://127.0.0.1:41234",
+    socketUrl: "ws://127.0.0.1:41234/ws",
+    httpAuthorization: null,
+    target: new PrimaryConnectionTarget({
+      environmentId: threadRef.environmentId,
+      label: "Tree voice env",
+      httpBaseUrl: "http://127.0.0.1:41234",
+      wsBaseUrl: "ws://127.0.0.1:41234",
+    }),
+  };
+  const preparedAtom = Atom.make(Option.some(prepared));
+  const emptyPreparedAtom = Atom.make(Option.none<PreparedConnection>());
+  using _prepared = vi
+    .spyOn(environmentSession, "preparedConnectionValueAtom")
+    .mockImplementation((envId) =>
+      envId === threadRef.environmentId ? preparedAtom : emptyPreparedAtom,
+    );
+
+  const onDraftChange = vi.fn();
+  await using screen = await render(
+    <VoiceComposerHarness
+      draft=""
+      target={{ kind: "root" }}
+      visible
+      onDraftChange={onDraftChange}
+      onClose={noop}
+      onSubmitText={noopAsync}
+      onSubmitVoice={noopAsync}
+    />,
+  );
+
+  const startButton = screen.getByRole("button", { name: "Start voice input" });
+  await expect.element(startButton).toBeVisible();
+  await startButton.click();
+  const stopButton = screen.getByRole("button", { name: "Stop voice input" });
+  await expect.element(stopButton).toBeVisible();
+  await stopButton.click();
+  await vi.waitFor(() => expect(contexts).toHaveLength(1));
+  expect(contexts[0]).toEqual({
+    projectId: ProjectId.make("project-tree-voice"),
+  });
+  expect(onDraftChange).toHaveBeenCalledWith("dictated text");
+
+  const scopeKey = scopedThreadKey(threadRef);
+  const parentNodeId = TreeNodeId.make("tc-reply-parent");
+  openTreeChatComposer(scopeKey, parentNodeId, { kind: "reply", quote: "quoted branch text" });
+  await screen.rerender(
+    <VoiceComposerHarness
+      draft=""
+      target={{ kind: "reply", nodeId: parentNodeId }}
+      visible
+      onDraftChange={onDraftChange}
+      onClose={noop}
+      onSubmitText={noopAsync}
+      onSubmitVoice={noopAsync}
+    />,
+  );
+
+  await screen.getByRole("button", { name: "Start voice input" }).click();
+  await expect.element(screen.getByRole("button", { name: "Stop voice input" })).toBeVisible();
+  await screen.getByRole("button", { name: "Stop voice input" }).click();
+  await vi.waitFor(() => expect(contexts).toHaveLength(2));
+  expect(contexts[1]).toEqual({
+    threadId: threadRef.threadId,
+    projectId: ProjectId.make("project-tree-voice"),
+    treeParentNodeId: parentNodeId,
+    quotedText: "quoted branch text",
+  });
 });
