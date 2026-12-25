@@ -2275,19 +2275,10 @@ const findStorePackageDirectory = Effect.fn("findStorePackageDirectory")(functio
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const storeDir = path.join(repoRoot, "node_modules/.pnpm");
-  const exists = (candidate: string) =>
-    fs.exists(candidate).pipe(Effect.orElseSucceed(() => false));
-  if (!(yield* exists(storeDir))) return null;
-
-  const flattened = `${packageName.replace("/", "+")}@`;
-  const entries = yield* fs
-    .readDirectory(storeDir)
-    .pipe(Effect.orElseSucceed(() => [] as string[]));
-  for (const entry of entries) {
-    if (!entry.startsWith(flattened)) continue;
-    const candidate = path.join(storeDir, entry, "node_modules", packageName);
-    if (yield* exists(candidate)) return candidate;
+  // pnpm hoists every package to one of these folders, wherever its virtual store is.
+  for (const hoisted of ["node_modules/.pnpm/node_modules", "node_modules"]) {
+    const candidate = path.join(repoRoot, hoisted, packageName);
+    if (yield* fs.exists(candidate).pipe(Effect.orElseSucceed(() => false))) return candidate;
   }
   return null;
 });
