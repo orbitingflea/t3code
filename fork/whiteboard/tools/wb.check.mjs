@@ -6,7 +6,7 @@ import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-const root = NodePath.dirname(NodePath.dirname(new URL(import.meta.url).pathname));
+const root = NodePath.dirname(import.meta.dirname);
 const home = NodeFS.mkdtempSync(`${NodeOS.tmpdir()}/wb-check-`);
 const port = await new Promise((resolve) => {
   const probe = NodeNet.createServer().listen(0, "127.0.0.1", () => {
@@ -329,6 +329,13 @@ try {
       { x: 900, y: 50, rotation: 45 },
       "rotated frame child moved and turned in page coordinates",
     );
+    const stored = () => {
+      const { x, y, rotation } = ok(["read-raw"]).find((record) => record.id === "shape:n");
+      return { x, y, rotation };
+    };
+    const placed = stored();
+    ok(["write", "--id", "shape:n", "--color", "red"]);
+    NodeAssert.deepEqual(stored(), placed, "an edit that moves nothing keeps the stored position");
     ok(["write", "--id", "shape:fa", "--at", "650,100", "--to", "650,200"]);
     NodeAssert.deepEqual(
       item("fa"),

@@ -44,6 +44,8 @@ const appRedirectPlugin = {
 } satisfies Plugin;
 
 export default defineConfig({
+  // The board shares the web app's icons.
+  publicDir: "../../apps/web/public",
   plugins: [react(), disableHmrTransport, appRedirectPlugin],
   resolve: { dedupe: ["prosemirror-state"] },
   define: { __OPEN_VIEWS__: JSON.stringify(config.openViews) },

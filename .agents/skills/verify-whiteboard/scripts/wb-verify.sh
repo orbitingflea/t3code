@@ -79,14 +79,13 @@ up() {
   port=$(free_port) web_port=$(free_port) chat_port=$(free_port)
   printf '{"dataDir":"%s","host":"127.0.0.1","port":%s,"webPort":%s,"chatPort":%s}\n' \
     "$data" "$port" "$web_port" "$chat_port" >"$home/.whiteboard/config.json"
-  cat >"$run/env" <<EOF
-WB_VERIFY_RUN=$run
-WB_VERIFY_HOME=$home
-WB_VERIFY_CHAT=$chat
-WHITEBOARD_URL=http://127.0.0.1:$web_port
-WHITEBOARD_API_URL=http://127.0.0.1:$port
-WB_VERIFY_CHAT_URL=http://127.0.0.1:$chat_port
-EOF
+  printf '%s=%q\n' >"$run/env" \
+    WB_VERIFY_RUN "$run" \
+    WB_VERIFY_HOME "$home" \
+    WB_VERIFY_CHAT "$chat" \
+    WHITEBOARD_URL "http://127.0.0.1:$web_port" \
+    WHITEBOARD_API_URL "http://127.0.0.1:$port" \
+    WB_VERIFY_CHAT_URL "http://127.0.0.1:$chat_port"
 
   # server/config.mjs reads $HOME/.whiteboard/config.json, so a private HOME isolates the ports and data.
   (cd "$WB" && start "$run" sync env HOME="$home" node --import tsx server/main.ts)
@@ -154,16 +153,16 @@ down() {
   for name in "${SERVICES[@]}"; do
     [[ -f $run/pids/$name ]] || continue
     pid=$(cat "$run/pids/$name")
-    kill -0 "$pid" 2>/dev/null && kill -TERM -- "-$pid" 2>/dev/null || true
+    kill -TERM -- "-$pid" 2>/dev/null || true
   done
   for name in "${SERVICES[@]}"; do
     [[ -f $run/pids/$name ]] || continue
     pid=$(cat "$run/pids/$name")
     for _ in $(seq 20); do
-      kill -0 "$pid" 2>/dev/null || break
+      kill -0 -- "-$pid" 2>/dev/null || break
       sleep 0.5
     done
-    kill -0 "$pid" 2>/dev/null && kill -KILL -- "-$pid" 2>/dev/null || true
+    kill -KILL -- "-$pid" 2>/dev/null || true
     rm "$run/pids/$name"
   done
   rm -rf "$run/home" "$run/t3-userdata" "$run/project"

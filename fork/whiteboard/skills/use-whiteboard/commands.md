@@ -29,7 +29,7 @@ wb write [--page P] [--id ID] [--type text|rect|ellipse|line|arrow|note] --at x,
          [--text "..."] [--size w,h] [--color C] [--fill F] [--dash D]
          [--weight s|m|l|xl] [--font draw|sans|serif|mono] [--rotate degrees]
          [--opacity 0..1] [--order front|back]
-wb write [--page P] [--id ID] --type mermaid --at x,y --text=SOURCE [--size w]
+wb write [--page P] --type mermaid --at x,y --text=SOURCE [--size w]
 ```
 
 - `--at` is the top-left corner, or the start point of a line or arrow. A new shape requires it.
