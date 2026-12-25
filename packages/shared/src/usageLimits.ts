@@ -3,6 +3,7 @@ import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
+  UsageLimitsReport,
   ProviderConsumeResetCreditInput,
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
@@ -10,21 +11,22 @@ import type {
   UsageLimitSourceAccount,
   UsageLimitSourceSnapshot,
   UsageLimitSourceSnapshots,
-  UsageLimitsReport,
 } from "@t3tools/contracts/providerUsageLimits";
 import {
-  isProviderAvailable,
-  type ServerProvider,
   type ServerProviderSlashCommand,
+  type ServerProvider,
+  isProviderAvailable,
 } from "@t3tools/contracts/server";
 import {
-  resolveProjectProviderInstanceEnabled,
   type ServerSettings,
+  resolveProjectProviderInstanceEnabled,
 } from "@t3tools/contracts/settings";
+
 import * as DateTime from "effect/DateTime";
+
 import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 import { filterAntigravityHubAccount } from "./fork/antigravityUsageLimits.ts";
-import { createUsageSourceLabels } from "./fork/usageSourceLabel.ts";
+import { createHubAccountOverlay } from "./fork/hubAccountOverlay.ts";
 
 export { filterAntigravityHubAccount };
 
@@ -497,7 +499,6 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       email: previous.email ?? next.email,
       namedBy,
       plan: planSources.get(key)?.plan ?? previous.plan ?? next.plan,
-      quotaWeights: { ...next.quotaWeights, ...previous.quotaWeights },
       accentColor: previous.accentColor ?? next.accentColor,
       environments,
       sourceLabel: environments.length > 0 ? null : (previous.sourceLabel ?? next.sourceLabel),
@@ -533,27 +534,26 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     }
   }
   const labelEnvironment = presentations.size > 1;
-  const hubLabels = createUsageSourceLabels();
+  const hubOverlay = createHubAccountOverlay();
   for (const [environmentId, presentation] of presentations) {
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
       const sourceLabel = labelEnvironment
         ? `${presentation.entry.target.label} · ${source.label}`
         : source.label;
       for (const account of source.accounts) {
+        const rowKey = hubRowKey(resolveKey, environmentId, source, account);
+        hubOverlay.record(rowKey, account);
         if (limitsNotice(account.usageLimits) !== null) continue;
         const resolved = resolveKey(account);
         // A resolved account already has an identity; its public key must stay distinct from others'.
         const hub = resolved ? `${environmentId}:${source.id}` : hubIdentity(environmentId, source);
         const key = `${hub}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
-        const identity = hubRowKey(resolveKey, environmentId, source, account);
-        hubLabels.record(identity, account.label);
-        merge(identity, {
+        merge(rowKey, {
           key,
           driver: account.driver,
           displayName: account.email ? null : hubAccountName(account),
           email: account.email,
           plan: account.plan,
-          quotaWeights: account.quotaWeights,
           accentColor: undefined,
           environments: [],
           sourceLabel,
@@ -572,7 +572,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       }
     }
   }
-  return hubLabels.apply(accounts);
+  return hubOverlay.apply(accounts);
 }
 
 /** Hub accounts whose read failed and that no other report shows as a row, with their names. */
