@@ -156,9 +156,7 @@ export class VoiceInputSession {
   private readonly levelListeners = new Set<() => void>();
   private disposed = false;
   private onSpeechStatus: ((status: EnvironmentSpeechStatus) => void) | undefined;
-  private releaseMicrophone: (() => void) | null = null;
-  private startSerial = 0;
-  private pendingStartTarget: VoiceInputTarget | null = null;
+  private microphone: ReturnType<typeof claimVoiceMicrophone> | null = null;
   private readonly micOwner: VoiceMicrophoneOwner = {
     stop: () => {
       if (this.state.phase === "recording") return this.stop();
@@ -275,10 +273,7 @@ export class VoiceInputSession {
       prepareToRecordAsync: (signal?: AbortSignal) =>
         platform.recorder.prepareToRecordAsync(signal),
       record: () => platform.recorder.record(),
-      stop: () => {
-        const release = this.releaseMicrophone;
-        return platform.recorder.stop().finally(() => release?.());
-      },
+      stop: () => platform.recorder.stop().finally(() => this.releaseMicrophone()),
     };
     this.controller = new VoiceInputController({
       retryFailedRecording: true,
@@ -311,7 +306,12 @@ export class VoiceInputSession {
         };
       },
       getTranscriber: () => (key.grantId ? platform.transcriber : null),
-      requestPermission: async () => ({ granted: true, canAskAgain: true }),
+      requestPermission: async () => {
+        const claim = claimVoiceMicrophone(this.micOwner);
+        this.microphone = claim;
+        if (!(await claim) && this.microphone === claim) this.abandon();
+        return { granted: true, canAskAgain: true };
+      },
       configureRecording: async () => undefined,
       releaseRecording: async () => platform.cancelRecording(),
       deleteRecording: platform.deleteRecording,
@@ -361,7 +361,7 @@ export class VoiceInputSession {
         }
         if (state.phase !== "recording" && state.phase !== "transcribing")
           this.publishActivity(SILENT_ACTIVITY);
-        if (state.phase === "idle" || state.phase === "error") this.releaseMicrophone?.();
+        if (state.phase === "idle" || state.phase === "error") this.releaseMicrophone();
         if (state.phase === "error") {
           this.pendingAction = null;
           return;
@@ -411,25 +411,15 @@ export class VoiceInputSession {
   readonly getLevelHistory = (): Float32Array => this.levelHistory;
 
   /** Starts recording into `target`, or does nothing while another draft holds the microphone. */
-  async start(
+  start(
     target: VoiceInputTarget,
     onSpeechStatus?: (status: EnvironmentSpeechStatus) => void,
   ): Promise<void> {
-    if (this.disposed || voiceInputBlocksSubmission(this.controller.currentState)) return;
-    const serial = ++this.startSerial;
-    this.pendingStartTarget = target;
-    this.publish({ ...this.snapshot, target });
-    const release = await claimVoiceMicrophone(this.micOwner);
-    if (serial !== this.startSerial) {
-      release?.();
-      return;
-    }
-    this.pendingStartTarget = null;
-    if (!release) {
-      this.publish({ ...this.snapshot, target: this.target });
-      return;
-    }
-    this.releaseMicrophone = release;
+    if (this.disposed) return Promise.resolve();
+    const busyElsewhere =
+      voiceInputBlocksSubmission(this.controller.currentState) &&
+      this.target?.ownerKey !== target.ownerKey;
+    if (busyElsewhere) return Promise.resolve();
     this.pendingAction = null;
     this.target = target;
     this.onSpeechStatus = onSpeechStatus;
@@ -485,13 +475,7 @@ export class VoiceInputSession {
   }
 
   abandon(): void {
-    const pendingTarget = this.pendingStartTarget;
-    this.startSerial += 1;
-    this.pendingStartTarget = null;
     this.pendingAction = null;
-    if (pendingTarget && this.snapshot.target === pendingTarget && this.target !== pendingTarget) {
-      this.publish({ ...this.snapshot, target: this.target });
-    }
     this.controller.cancel();
   }
 
@@ -501,16 +485,6 @@ export class VoiceInputSession {
 
   /** The editor for `ownerKey` now shows another draft; only a persistent target whose stored draft still exists keeps going. */
   ownerChanged(ownerKey: string): void {
-    const pendingTarget = this.pendingStartTarget;
-    if (pendingTarget?.ownerKey === ownerKey) {
-      if (!pendingTarget.persistent || pendingTarget.readDraft() === null) {
-        this.startSerial += 1;
-        this.pendingStartTarget = null;
-        if (this.snapshot.target === pendingTarget && this.target !== pendingTarget) {
-          this.publish({ ...this.snapshot, target: this.target });
-        }
-      }
-    }
     if (this.target?.ownerKey !== ownerKey) return;
     if (this.target.persistent && this.target.readDraft() !== null) return;
     this.pendingAction = null;
@@ -519,13 +493,15 @@ export class VoiceInputSession {
 
   dispose(): void {
     this.disposed = true;
-    this.startSerial += 1;
-    this.pendingStartTarget = null;
     this.pendingAction = null;
-    this.releaseMicrophone?.();
+    this.releaseMicrophone();
     this.controller.dispose();
     this.listeners.clear();
     this.activityListeners.clear();
+  }
+
+  private releaseMicrophone(): void {
+    void this.microphone?.then((release) => release?.());
   }
 
   private publish(snapshot: VoiceInputSessionSnapshot): void {

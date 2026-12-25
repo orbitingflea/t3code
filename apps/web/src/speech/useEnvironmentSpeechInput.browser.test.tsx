@@ -769,7 +769,7 @@ it("keeps the microphone claim of a recording restarted while the cancelled one 
     const release = await claimVoiceMicrophone({ stop: () => {} });
     release?.();
   });
-  expect(mocks.voice.state.phase).toBe("idle");
+  await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("idle"));
 });
 
 it("does not re-render the recording editor for microphone levels", async () => {
