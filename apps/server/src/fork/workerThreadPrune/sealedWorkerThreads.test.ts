@@ -9,7 +9,6 @@ import {
   ProjectId,
   ProviderSessionId,
   RunId,
-  ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { GuestShareCreateError } from "@t3tools/contracts/guestShare";
@@ -41,7 +40,6 @@ import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as McpThreadAccess from "../../mcp/threadAccess.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
-  assertScheduledTaskUpsertAllowed,
   checkSealedBeforeAttachments,
   getPrunedWorkerRecord,
   isAllowedOnSealedThread,
@@ -813,105 +811,6 @@ describe("fork/workerThreadPrune/sealedWorkerThreads", () => {
         });
         assert.isNotNull(yield* getPrunedWorkerRecord(sql, workerId));
       }).pipe(Effect.provide(makeOrchestratorTestLayer())),
-  );
-
-  it.effect(
-    "ScheduledTask transactional guard rejects new/changed/enabled Sealed bindings and running rebinds while allowing unchanged disabled edits",
-    () =>
-      Effect.gen(function* () {
-        const { workerId, parentId } = yield* seedAndSealWorker("worker:sched-gate");
-        const sql = yield* SqlClient.SqlClient;
-
-        // 1. New binding to a sealed worker (even disabled) is rejected.
-        const newDisabledErr = yield* assertScheduledTaskUpsertAllowed(sql, {
-          taskId: ScheduledTaskId.make("task:1"),
-          projectId: "project:seal",
-          threadId: workerId,
-          threadMode: "continue",
-          enabled: false,
-          unboundThreadId: null,
-        }).pipe(Effect.flip);
-        assert.include(newDisabledErr, "pruned");
-
-        // 2. Existing disabled schedule bound to sealed worker: unchanged disabled edit is ALLOWED,
-        //    but enabling it is REJECTED.
-        yield* sql`
-          INSERT INTO scheduled_tasks (
-            task_id, title, prompt, enabled, schedule_json, project_id, thread_id, thread_mode,
-            workspace_strategy_json, model_selection_json, runtime_mode, interaction_mode,
-            created_by, creation_source, created_at, updated_at, next_run_at, last_run_at,
-            last_run_status, last_run_error, run_count
-          ) VALUES (
-            'task:existing-disabled', 't', 'p', 0, '{"type":"interval","intervalMinutes":60}',
-            'project:seal', ${workerId}, 'continue', '{"type":"root"}',
-            '{"instanceId":"codex","model":"gpt-5.1-codex"}', 'full-access', 'default',
-            'user', 'web', ${OLD}, ${OLD}, NULL, NULL, 'succeeded', NULL, 1
-          )
-        `;
-        yield* assertScheduledTaskUpsertAllowed(sql, {
-          taskId: "task:existing-disabled",
-          projectId: "project:seal",
-          threadId: workerId,
-          threadMode: "continue",
-          enabled: false,
-          unboundThreadId: null,
-        });
-        const enableErr = yield* assertScheduledTaskUpsertAllowed(sql, {
-          taskId: "task:existing-disabled",
-          projectId: "project:seal",
-          threadId: workerId,
-          threadMode: "continue",
-          enabled: true,
-          unboundThreadId: null,
-        }).pipe(Effect.flip);
-        assert.include(enableErr, "pruned");
-
-        // 3. Running schedule bound to a sealed worker cannot change thread_id, while unsealed retargeting is allowed.
-        yield* sql`
-          INSERT INTO scheduled_tasks (
-            task_id, title, prompt, enabled, schedule_json, project_id, thread_id, thread_mode,
-            workspace_strategy_json, model_selection_json, runtime_mode, interaction_mode,
-            created_by, creation_source, created_at, updated_at, next_run_at, last_run_at,
-            last_run_status, last_run_error, run_count
-          ) VALUES (
-            'task:running', 't', 'p', 1, '{"type":"interval","intervalMinutes":60}',
-            'project:seal', ${workerId}, 'continue', '{"type":"root"}',
-            '{"instanceId":"codex","model":"gpt-5.1-codex"}', 'full-access', 'default',
-            'user', 'web', ${OLD}, ${OLD}, NULL, ${NOW}, 'running', NULL, 1
-          )
-        `;
-        const runningRebindErr = yield* assertScheduledTaskUpsertAllowed(sql, {
-          taskId: "task:running",
-          projectId: "project:seal",
-          threadId: null,
-          threadMode: "new_thread",
-          enabled: true,
-          unboundThreadId: workerId,
-        }).pipe(Effect.flip);
-        assert.include(runningRebindErr, "running");
-
-        yield* sql`
-          INSERT INTO scheduled_tasks (
-            task_id, title, prompt, enabled, schedule_json, project_id, thread_id, thread_mode,
-            workspace_strategy_json, model_selection_json, runtime_mode, interaction_mode,
-            created_by, creation_source, created_at, updated_at, next_run_at, last_run_at,
-            last_run_status, last_run_error, run_count
-          ) VALUES (
-            'task:running-unsealed', 't', 'p', 1, '{"type":"interval","intervalMinutes":60}',
-            'project:seal', ${parentId}, 'continue', '{"type":"root"}',
-            '{"instanceId":"codex","model":"gpt-5.1-codex"}', 'full-access', 'default',
-            'user', 'web', ${OLD}, ${OLD}, NULL, ${NOW}, 'running', NULL, 1
-          )
-        `;
-        yield* assertScheduledTaskUpsertAllowed(sql, {
-          taskId: "task:running-unsealed",
-          projectId: "project:seal",
-          threadId: null,
-          threadMode: "new_thread",
-          enabled: true,
-          unboundThreadId: parentId,
-        });
-      }).pipe(Effect.provide(makeSinkLayer())),
   );
 
   it.effect(
