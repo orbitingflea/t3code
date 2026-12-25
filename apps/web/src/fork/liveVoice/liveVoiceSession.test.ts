@@ -198,12 +198,12 @@ describe("LiveVoiceSessionController", () => {
     // Muting pauses capture and sends buffered speech instead of discarding it.
     h.emitSpeech(20, 0.9);
     h.controller.toggleMute();
+    expect(h.controller.getSnapshot().phase).toBe("muted");
     expect(h.capturePauses()).toBe(1);
     expect(h.controller.getLevelHistory().at(-1)).toBe(0);
     await vi.waitFor(() => {
       expect(h.sent).toHaveLength(1);
     });
-    expect(h.controller.getSnapshot().phase).toBe("muted");
     expect(h.sent[0]!.target.threadId).toBe(targetA.threadId);
 
     // Unmute restarts capture, speak again, then switch to thread B -> flushes thread A first.
@@ -502,10 +502,13 @@ describe("LiveVoiceSessionController", () => {
 
     vad.emitFrames?.(Array.from({ length: 10 }, () => frame(0.9)));
     h.controller.toggleMute();
+    expect(h.controller.getSnapshot().phase).toBe("muted");
     expect(speakingStates.at(-1)).toBe(true);
+    expect(h.controller.cancelUtteranceToDraft()).toBe(false);
     expect(vadFlushCount).toBe(1);
 
     h.controller.toggleMute();
+    expect(h.controller.getSnapshot().phase).toBe("speaking");
     expect(vadResets).toBe(0);
     expect(h.captureStarts()).toBe(1);
     expect(h.sent).toHaveLength(0);
