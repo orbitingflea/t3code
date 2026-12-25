@@ -9,6 +9,7 @@ import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import { setThreadTag, type ThreadCommandInput } from "../operations/commands.ts";
+import type { PendingThreadTriage } from "../platform/threadTriageOutboxStore.ts";
 import type { ThreadShellUpdate } from "../state/threadCommandQueue.ts";
 
 export const hideThread = Effect.fn("SidebarHidden.hideThread")((input: ThreadCommandInput) =>
@@ -33,6 +34,23 @@ export const showHidden: ThreadShellUpdate = (thread) =>
         snoozedAt: null,
         snoozedUntil: null,
       };
+
+/** Hide holds through new activity, so a queued Hide is judged without what activity changes. */
+export const judgedThread = (
+  action: PendingThreadTriage["action"],
+  thread: OrchestrationV2ThreadShell,
+): OrchestrationV2ThreadShell =>
+  action.type === "hide"
+    ? {
+        ...thread,
+        latestRunId: null,
+        status: "idle",
+        itemCount: 0,
+        pendingRuntimeRequest: null,
+        settledOverride: null,
+        settledAt: null,
+      }
+    : thread;
 
 export const showUnhidden: ThreadShellUpdate = (thread, now) => ({
   ...thread,
