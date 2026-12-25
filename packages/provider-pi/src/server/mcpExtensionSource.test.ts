@@ -238,6 +238,7 @@ describe("Pi MCP tool exposure", () => {
       modern: true,
       toolSearchAvailable: true,
       activatesOnRegistration: true,
+      extraTools: [{ name: "voice_speak", description: "Speak to the caller." }],
     });
     await bridge.handlers.get("session_start")!({ systemPrompt: "" }, discoveryContext);
     const start = bridge.handlers.get("before_agent_start");
@@ -245,17 +246,19 @@ describe("Pi MCP tool exposure", () => {
     const prompt = await start!({ systemPrompt: "Pi system prompt" }, discoveryContext);
     assert.include(prompt?.systemPrompt ?? "", "orchestrator_capabilities");
     assert.equal(bridge.servers.length, 0);
-    assert.equal(bridge.tools.length, 8);
+    assert.equal(bridge.tools.length, 10);
     const aliases = [
       "mcp__t3_code__orchestrator_capabilities",
       "mcp__t3_code__delegate_task",
       "mcp__t3_code__task_status",
       "mcp__t3_code__preview_snapshot",
+      "mcp__t3_code__voice_speak",
     ];
     const publicDirect = [
       "mcp__t3-code__orchestrator_capabilities",
       "mcp__t3-code__delegate_task",
       "mcp__t3-code__task_status",
+      "mcp__t3-code__voice_speak",
     ];
     assert.sameMembers(bridge.getActiveTools(), [
       "read",
@@ -273,6 +276,7 @@ describe("Pi MCP tool exposure", () => {
         ["mcp__t3-code__delegate_task", "direct"],
         ["mcp__t3-code__task_status", "direct"],
         ["mcp__t3-code__preview_snapshot", "deferred"],
+        ["mcp__t3-code__voice_speak", "direct"],
       ],
     );
     assert.deepEqual(
