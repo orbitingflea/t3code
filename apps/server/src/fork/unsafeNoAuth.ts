@@ -92,7 +92,7 @@ function readPeerRemoteAddress(source: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-function isTrustedLoopbackPeer(request: HttpServerRequest.HttpServerRequest): boolean {
+export function isTrustedLoopbackPeer(request: HttpServerRequest.HttpServerRequest): boolean {
   const remoteAddress = readPeerRemoteAddress(request.source);
   if (remoteAddress === undefined) return false;
   return TRUSTED_LOOPBACK_PEER_ADDRESSES.has(remoteAddress.toLowerCase());

@@ -1,13 +1,16 @@
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import * as ServerConfig from "../../config.ts";
-import { syncAuthorizedKeys, writeFileAtomicallyWithMode } from "./authorizedKeys.ts";
+import { syncAuthorizedKeys } from "./authorizedKeys.ts";
 import { readSshIdentitiesConfig } from "./config.ts";
 import {
   fetchGitHubSshKeys,
@@ -15,115 +18,79 @@ import {
   type FetchGitHubSshKeysOptions,
 } from "./githubKeys.ts";
 import { parseAndValidateSshPublicKey, sanitizeLabel } from "./publicKey.ts";
-import {
-  SshIdentityStoreFile,
-  sshIdentityError,
-  type SshGitHubIdentityEntry,
-  type SshIdentityEntry,
-  type SshPublicKeyIdentityEntry,
-} from "./schema.ts";
+import { SshIdentityStoreFile, sshIdentityError, type SshIdentityEntry } from "./schema.ts";
 
-const STORE_FILE_NAME = "ssh-identities.json";
-const EMPTY_STORE: SshIdentityStoreFile = { version: 1, owners: {} };
+type Entries = ReadonlyArray<SshIdentityEntry>;
 
-const decodeStoreJson = Schema.decodeUnknownEffect(Schema.fromJsonString(SshIdentityStoreFile));
+const StoreJson = fromJsonStringPretty(SshIdentityStoreFile);
+const decodeStore = Schema.decodeEffect(StoreJson);
+const encodeStore = Schema.encodeEffect(StoreJson);
 
 export interface SshIdentitiesServiceOptions {
   readonly githubFetch?: FetchGitHubSshKeysOptions;
 }
 
-function serializeStore(store: SshIdentityStoreFile): string {
-  return `${JSON.stringify(store, null, 2)}\n`;
-}
+const storePath = Effect.gen(function* () {
+  const path = yield* Path.Path;
+  return path.join((yield* ServerConfig.ServerConfig).stateDir, "ssh-identities.json");
+});
 
-function entriesForOwner(
-  store: SshIdentityStoreFile,
-  ownerKey: string,
-): ReadonlyArray<SshIdentityEntry> {
-  return Object.hasOwn(store.owners, ownerKey) ? (store.owners[ownerKey] ?? []) : [];
-}
+const readStore = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const raw = yield* fs.readFileString(yield* storePath).pipe(
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.succeed(null),
+    ),
+  );
+  const store: SshIdentityStoreFile =
+    raw === null ? { version: 1, owners: {} } : yield* decodeStore(raw);
+  return { raw, store };
+});
 
-function withOwnerEntries(
-  store: SshIdentityStoreFile,
-  ownerKey: string,
-  entries: ReadonlyArray<SshIdentityEntry>,
-): SshIdentityStoreFile {
-  const nextOwners: Record<string, Array<SshIdentityEntry>> = {};
-  for (const [key, value] of Object.entries(store.owners)) {
-    if (key !== ownerKey) {
-      nextOwners[key] = [...value];
-    }
-  }
-  if (entries.length > 0) {
-    nextOwners[ownerKey] = [...entries];
-  }
-  return {
-    version: 1,
-    owners: nextOwners,
-  };
-}
+const newEntryFields = Effect.gen(function* () {
+  const random = yield* SecureRandom.SecureRandom;
+  const now = DateTime.formatIso(yield* DateTime.now);
+  return { id: yield* random.uuidV4(), createdAt: now, updatedAt: now };
+});
 
 export const makeSshIdentitiesService = Effect.fn("ForkSshIdentitiesService.make")(function* (
   options?: SshIdentitiesServiceOptions,
 ) {
-  // Single lock serializes all store writes and authorized_keys syncs.
+  // One lock covers the store and authorized_keys. Requests to GitHub stay outside it.
   const lock = yield* Semaphore.make(1);
 
-  const resolveStorePath = Effect.fnUntraced(function* () {
-    const serverConfig = yield* ServerConfig.ServerConfig;
-    const path = yield* Path.Path;
-    return path.join(serverConfig.stateDir, STORE_FILE_NAME);
-  });
-
-  const readStoreUnlocked = Effect.fn("ForkSshIdentitiesService.readStoreUnlocked")(function* () {
+  /** Saves the entries that `change` returns for the owner, then syncs authorized_keys. */
+  const update = Effect.fn("ForkSshIdentitiesService.update")(function* <A, E, R>(
+    ownerKey: string,
+    change: (entries: Entries) => Effect.Effect<readonly [Entries, A], E, R>,
+  ) {
     const fs = yield* FileSystem.FileSystem;
-    const storePath = yield* resolveStorePath();
-    const raw = yield* fs.readFileString(storePath).pipe(
-      Effect.catchIf(
-        (error) => error.reason._tag === "NotFound",
-        () => Effect.succeed<string | null>(null),
+    const filePath = yield* storePath;
+    const { raw, store } = yield* readStore;
+    const [entries, result] = yield* change(store.owners[ownerKey] ?? []);
+    const owners =
+      entries.length === 0
+        ? Record.remove(store.owners, ownerKey)
+        : { ...store.owners, [ownerKey]: entries };
+    const next = { ...store, owners };
+    const { authorizedKeysPath } = yield* readSshIdentitiesConfig();
+
+    yield* writeFileStringAtomically({ filePath, contents: `${yield* encodeStore(next)}\n` });
+    yield* syncAuthorizedKeys(authorizedKeysPath, next).pipe(
+      Effect.tapError(() =>
+        (raw === null
+          ? fs.remove(filePath, { force: true })
+          : writeFileStringAtomically({ filePath, contents: raw })
+        ).pipe(Effect.ignore({ log: true })),
       ),
     );
-    if (raw === null) {
-      return { store: EMPTY_STORE, previousRaw: null };
-    }
-    const store = yield* decodeStoreJson(raw);
-    return { store, previousRaw: raw };
-  });
-
-  const persistAndSyncUnlocked = Effect.fn("ForkSshIdentitiesService.persistAndSyncUnlocked")(
-    function* (nextStore: SshIdentityStoreFile, previousRaw: string | null) {
-      const storePath = yield* resolveStorePath();
-      const { authorizedKeysPath } = yield* readSshIdentitiesConfig();
-      const fs = yield* FileSystem.FileSystem;
-
-      yield* writeFileAtomicallyWithMode({
-        filePath: storePath,
-        contents: serializeStore(nextStore),
-        fileMode: 0o600,
-      });
-
-      yield* syncAuthorizedKeys(authorizedKeysPath, nextStore).pipe(
-        Effect.tapError(() =>
-          previousRaw === null
-            ? fs.remove(storePath, { force: true }).pipe(Effect.ignore)
-            : writeFileAtomicallyWithMode({
-                filePath: storePath,
-                contents: previousRaw,
-                fileMode: 0o600,
-              }).pipe(Effect.ignore),
-        ),
-      );
-    },
-  );
+    return result;
+  }, lock.withPermits(1));
 
   const list = Effect.fn("ForkSshIdentitiesService.list")(function* (ownerKey: string) {
-    return yield* lock.withPermits(1)(
-      Effect.gen(function* () {
-        const { store } = yield* readStoreUnlocked();
-        return entriesForOwner(store, ownerKey);
-      }),
-    );
+    const { store } = yield* readStore;
+    return store.owners[ownerKey] ?? [];
   });
 
   const addGitHub = Effect.fn("ForkSshIdentitiesService.addGitHub")(function* (
@@ -131,51 +98,26 @@ export const makeSshIdentitiesService = Effect.fn("ForkSshIdentitiesService.make
     rawUsername: string,
   ) {
     const username = yield* normalizeGitHubUsername(rawUsername);
+    const refuseLinked = (entries: Entries) =>
+      entries.some((entry) => entry.kind === "github" && entry.username === username)
+        ? sshIdentityError("duplicate", `GitHub user "${username}" is already linked.`)
+        : Effect.void;
 
-    // Pre-check duplicate before making an outbound GitHub request.
-    const alreadyExists = yield* lock.withPermits(1)(
-      Effect.gen(function* () {
-        const { store } = yield* readStoreUnlocked();
-        return entriesForOwner(store, ownerKey).some(
-          (entry) => entry.kind === "github" && entry.username === username,
-        );
-      }),
-    );
-    if (alreadyExists) {
-      return yield* sshIdentityError("duplicate", `GitHub user "${username}" is already linked.`);
-    }
-
-    // Fetch and validate keys outside the file lock so network latency does not block other callers.
+    yield* refuseLinked(yield* list(ownerKey));
     const keys = yield* fetchGitHubSshKeys(username, options?.githubFetch);
-
-    return yield* lock.withPermits(1)(
-      Effect.gen(function* () {
-        const { store, previousRaw } = yield* readStoreUnlocked();
-        const existingEntries = entriesForOwner(store, ownerKey);
-        if (
-          existingEntries.some((entry) => entry.kind === "github" && entry.username === username)
-        ) {
-          return yield* sshIdentityError(
-            "duplicate",
-            `GitHub user "${username}" is already linked.`,
-          );
-        }
-
-        const now = DateTime.formatIso(yield* DateTime.now);
-        const random = yield* SecureRandom.SecureRandom;
-        const entry: SshGitHubIdentityEntry = {
-          id: yield* random.uuidV4(),
+    return yield* update(
+      ownerKey,
+      Effect.fnUntraced(function* (entries) {
+        yield* refuseLinked(entries);
+        const fields = yield* newEntryFields;
+        const entry: SshIdentityEntry = {
+          ...fields,
           kind: "github",
           username,
-          keys: [...keys],
-          createdAt: now,
-          updatedAt: now,
-          lastSyncedAt: now,
+          keys,
+          lastSyncedAt: fields.updatedAt,
         };
-
-        const nextStore = withOwnerEntries(store, ownerKey, [...existingEntries, entry]);
-        yield* persistAndSyncUnlocked(nextStore, previousRaw);
-        return entry;
+        return [[...entries, entry], entry] as const;
       }),
     );
   });
@@ -186,34 +128,23 @@ export const makeSshIdentitiesService = Effect.fn("ForkSshIdentitiesService.make
     rawLabel?: string | null,
   ) {
     const key = yield* parseAndValidateSshPublicKey(rawPublicKey);
-    const label = sanitizeLabel(rawLabel);
-
-    return yield* lock.withPermits(1)(
-      Effect.gen(function* () {
-        const { store, previousRaw } = yield* readStoreUnlocked();
-        const existingEntries = entriesForOwner(store, ownerKey);
+    return yield* update(
+      ownerKey,
+      Effect.fnUntraced(function* (entries) {
         if (
-          existingEntries.some(
+          entries.some(
             (entry) => entry.kind === "public-key" && entry.key.fingerprint === key.fingerprint,
           )
         ) {
           return yield* sshIdentityError("duplicate", "This SSH public key is already added.");
         }
-
-        const now = DateTime.formatIso(yield* DateTime.now);
-        const random = yield* SecureRandom.SecureRandom;
-        const entry: SshPublicKeyIdentityEntry = {
-          id: yield* random.uuidV4(),
+        const entry: SshIdentityEntry = {
+          ...(yield* newEntryFields),
           kind: "public-key",
-          label,
+          label: sanitizeLabel(rawLabel),
           key,
-          createdAt: now,
-          updatedAt: now,
         };
-
-        const nextStore = withOwnerEntries(store, ownerKey, [...existingEntries, entry]);
-        yield* persistAndSyncUnlocked(nextStore, previousRaw);
-        return entry;
+        return [[...entries, entry], entry] as const;
       }),
     );
   });
@@ -222,18 +153,14 @@ export const makeSshIdentitiesService = Effect.fn("ForkSshIdentitiesService.make
     ownerKey: string,
     id: string,
   ) {
-    return yield* lock.withPermits(1)(
-      Effect.gen(function* () {
-        const { store, previousRaw } = yield* readStoreUnlocked();
-        const existingEntries = entriesForOwner(store, ownerKey);
-        const remainingEntries = existingEntries.filter((entry) => entry.id !== id);
-        if (remainingEntries.length === existingEntries.length) {
+    return yield* update(
+      ownerKey,
+      Effect.fnUntraced(function* (entries) {
+        const remaining = entries.filter((entry) => entry.id !== id);
+        if (remaining.length === entries.length) {
           return yield* sshIdentityError("not_found", "SSH identity was not found.");
         }
-
-        const nextStore = withOwnerEntries(store, ownerKey, remainingEntries);
-        yield* persistAndSyncUnlocked(nextStore, previousRaw);
-        return { deleted: true as const, id };
+        return [remaining, { deleted: true, id }] as const;
       }),
     );
   });
@@ -242,60 +169,30 @@ export const makeSshIdentitiesService = Effect.fn("ForkSshIdentitiesService.make
     ownerKey: string,
     id: string,
   ) {
-    const targetUsername = yield* lock.withPermits(1)(
-      Effect.gen(function* () {
-        const { store } = yield* readStoreUnlocked();
-        const entry = entriesForOwner(store, ownerKey).find((candidate) => candidate.id === id);
-        if (entry === undefined) {
+    const current = (yield* list(ownerKey)).find((entry) => entry.id === id);
+    if (current === undefined) {
+      return yield* sshIdentityError("not_found", "SSH identity was not found.");
+    }
+    if (current.kind !== "github") {
+      return yield* sshIdentityError(
+        "invalid_request",
+        "Only GitHub SSH identities can be refreshed.",
+      );
+    }
+
+    const keys = yield* fetchGitHubSshKeys(current.username, options?.githubFetch);
+    return yield* update(
+      ownerKey,
+      Effect.fnUntraced(function* (entries) {
+        if (!entries.some((entry) => entry.id === id)) {
           return yield* sshIdentityError("not_found", "SSH identity was not found.");
         }
-        if (entry.kind !== "github") {
-          return yield* sshIdentityError(
-            "invalid_request",
-            "Only GitHub SSH identities can be refreshed.",
-          );
-        }
-        return entry.username;
-      }),
-    );
-
-    const keys = yield* fetchGitHubSshKeys(targetUsername, options?.githubFetch);
-
-    return yield* lock.withPermits(1)(
-      Effect.gen(function* () {
-        const { store, previousRaw } = yield* readStoreUnlocked();
-        const existingEntries = entriesForOwner(store, ownerKey);
-        const index = existingEntries.findIndex((candidate) => candidate.id === id);
-        const current = index === -1 ? undefined : existingEntries[index];
-        if (current === undefined || current.kind !== "github") {
-          return yield* sshIdentityError("not_found", "SSH identity was not found.");
-        }
-
         const now = DateTime.formatIso(yield* DateTime.now);
-        const updated: SshGitHubIdentityEntry = {
-          ...current,
-          keys: [...keys],
-          updatedAt: now,
-          lastSyncedAt: now,
-        };
-
-        const nextEntries = existingEntries.map((candidate, candidateIndex) =>
-          candidateIndex === index ? updated : candidate,
-        );
-        const nextStore = withOwnerEntries(store, ownerKey, nextEntries);
-        yield* persistAndSyncUnlocked(nextStore, previousRaw);
-        return updated;
+        const updated = { ...current, keys, updatedAt: now, lastSyncedAt: now };
+        return [entries.map((entry) => (entry.id === id ? updated : entry)), updated] as const;
       }),
     );
   });
 
-  return {
-    list,
-    addGitHub,
-    addPublicKey,
-    deleteEntry,
-    refreshGitHub,
-  };
+  return { list, addGitHub, addPublicKey, deleteEntry, refreshGitHub };
 });
-
-export type SshIdentitiesService = Effect.Success<ReturnType<typeof makeSshIdentitiesService>>;
