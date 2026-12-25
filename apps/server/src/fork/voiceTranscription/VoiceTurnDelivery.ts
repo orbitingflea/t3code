@@ -12,10 +12,12 @@ import {
   modelSupportsNativeAudioInput,
   rewriteVoiceMessageForNonAudioModel,
 } from "@t3tools/shared/fork/voiceTranscription";
+import { disarmSlashCommands } from "@t3tools/shared/model";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Record from "effect/Record";
 import * as Stream from "effect/Stream";
 
 import type * as EventSink from "../../orchestration-v2/EventSink.ts";
@@ -85,6 +87,14 @@ export function stripChatVoiceAttachments(
 ): ReadonlyArray<ChatAttachment> {
   return attachments.filter((attachment) => !isChatVoiceAttachment(attachment));
 }
+
+/** Spoken words reach the model as speech, never as a slash command that the server or provider runs. */
+const spokenTranscripts = (transcripts: VoiceMessageTranscripts): VoiceMessageTranscripts =>
+  Record.map(transcripts, (entry) =>
+    entry.transcript === undefined
+      ? entry
+      : { ...entry, transcript: disarmSlashCommands(entry.transcript) },
+  );
 
 const resolveTargetModelSupportsNativeAudio = Effect.fn(
   "VoiceTurnDelivery.resolveTargetModelSupportsNativeAudio",
@@ -191,6 +201,7 @@ const awaitVoiceTranscripts = Effect.fn("VoiceTurnDelivery.awaitVoiceTranscripts
     Stream.filter(
       ({ event }) =>
         event.type === "run.updated" ||
+        event.type === "provider-turn.updated" ||
         (event.type === "message.updated" && messageIds.has(event.payload.id)),
     ),
     Stream.mapEffect(() => inspect),
@@ -215,7 +226,7 @@ const transcribeVoiceMessage = Effect.fn("VoiceTurnDelivery.transcribeVoiceMessa
   const { text, attachments, context } = rewriteVoiceMessageForNonAudioModel({
     ...message,
     messageId,
-    voiceTranscripts,
+    voiceTranscripts: spokenTranscripts(voiceTranscripts),
   });
   // History may lack these words or already hold them as a failed clip, which it never sends again.
   const unsentTexts = settled.unsentParts.map(
@@ -223,7 +234,7 @@ const transcribeVoiceMessage = Effect.fn("VoiceTurnDelivery.transcribeVoiceMessa
       rewriteVoiceMessageForNonAudioModel({
         ...part,
         messageId: part.id,
-        voiceTranscripts: part.voiceTranscripts ?? {},
+        voiceTranscripts: spokenTranscripts(part.voiceTranscripts ?? {}),
       }).text,
   );
   return {

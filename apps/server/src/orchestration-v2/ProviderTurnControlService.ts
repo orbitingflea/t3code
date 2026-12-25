@@ -444,10 +444,16 @@ export const layer: Layer.Layer<
               providerRegistry,
               eventSink,
               projectionStore: projections,
+              isActive: projections.getProviderControlContext(input.threadId, input).pipe(
+                Effect.map(
+                  ({ run, providerTurn }) =>
+                    providerTurn?.status === "running" ||
+                    (run?.status === "running" &&
+                      run.activeAttemptId === providerTurn?.runAttemptId),
+                ),
+                Effect.orElseSucceed(() => true),
+              ),
             });
-            if (voiceResolution._tag === "cancelled") {
-              return;
-            }
             if (voiceResolution._tag === "failed") {
               return yield* new ProviderTurnControlError({
                 threadId: input.threadId,
@@ -457,7 +463,8 @@ export const layer: Layer.Layer<
                 cause: voiceResolution.error,
               });
             }
-            resolvedSteerMessage = voiceResolution.message;
+            // A cancelled wait means the turn ended; `load` below fails for it, which requeues the message.
+            if (voiceResolution._tag === "ready") resolvedSteerMessage = voiceResolution.message;
           }
           const loaded = yield* load({ ...input, operation: "steer" });
           if (Option.isNone(loaded.session)) return;
