@@ -540,9 +540,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <
         yield* assertMcpRemoteToolCallerNotSealed(
           name,
           scope.thread?.threadId,
-          Option.getOrUndefined(
-            yield* Effect.serviceOption(ThreadManagement.ThreadManagementService),
-          ),
+          Effect.serviceOption(ThreadManagement.ThreadManagementService),
           (message) => new OrchestratorMcpFailure({ code: "invalid_request", message }),
         );
         if (Option.isNone(forwarding)) return yield* linksUnavailable;
