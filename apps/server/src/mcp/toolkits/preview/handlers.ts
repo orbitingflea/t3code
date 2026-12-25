@@ -338,18 +338,40 @@ const handlers = {
   preview_set_appearance: McpToolAccess.actsAsCaller((input) =>
     invokeTargeted<PreviewAutomationSetColorSchemeResult>("setColorScheme", input),
   ),
-  preview_snapshot: McpToolAccess.readsAsCaller((input) => {
-    const { includeImage, save, ...operationInput } = input ?? {};
-    // The saved file is for people, so it keeps the resolution the agent's image is capped below.
-    return invokeTargeted<PreviewAutomationSnapshot | PreviewAutomationSnapshotMetadata>(
-      "snapshot",
-      {
-        ...operationInput,
-        ...(save === true ? { fullScreenshot: true } : {}),
-        ...(includeImage === true || save === true ? {} : { pixelsRequired: false }),
-      },
-    );
-  }),
+  preview_snapshot: McpToolAccess.readsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
+      const { includeImage, save, ...operationInput } = input ?? {};
+      const needsPixels = includeImage === true || save === true;
+      const host = yield* resolvePreviewHost(scope, { tabId: operationInput.tabId });
+      // The saved file is for people, so it keeps the resolution the agent's image is capped below.
+      const snapshot = yield* invokeTargeted<
+        PreviewAutomationSnapshot | PreviewAutomationSnapshotMetadata
+      >(
+        "snapshot",
+        {
+          ...operationInput,
+          ...(save === true ? { fullScreenshot: true } : {}),
+          ...(needsPixels ? {} : { pixelsRequired: false }),
+        },
+        undefined,
+        host,
+      );
+      if (
+        host.kind === "builtin" &&
+        needsPixels &&
+        (!("mimeType" in snapshot.screenshot) ||
+          snapshot.screenshot.mimeType !== "image/png" ||
+          !snapshot.screenshot.data)
+      ) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "Preview snapshot did not contain requested PNG pixels.",
+        });
+      }
+      return snapshot;
+    }),
+  ),
   preview_act: McpToolAccess.actsAsCaller(({ action, ...input }) =>
     // The flat schema offers modifiers to every action; decoding would silently drop them.
     (input.modifiers !== undefined && !("modifiers" in PreviewAutomationActInputs[action].fields)
