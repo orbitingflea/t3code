@@ -21,6 +21,7 @@ import {
   MessageId,
   RunId,
 } from "@t3tools/contracts/baseSchemas";
+import { QUOTA_FORECAST_WS_METHODS } from "@t3tools/contracts/fork/quotaForecast";
 import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -66,6 +67,12 @@ describe("RPC authorization scopes", () => {
   it("keeps triage, which seeds an agent that reads logs and the database, behind operate scope", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.serverPrepareTriage)).toBe(
       AuthOrchestrationOperateScope,
+    );
+  });
+
+  it("keeps cloud budgets, which hold billing details, behind the scope for usage totals", () => {
+    expect(requiredScopeForRpcMethod(QUOTA_FORECAST_WS_METHODS.getBudgets)).toBe(
+      AuthDiagnosticsReadScope,
     );
   });
 
