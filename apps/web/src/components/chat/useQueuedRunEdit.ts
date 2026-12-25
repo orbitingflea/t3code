@@ -26,7 +26,7 @@ import type {
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   restoreAttachmentOnlyBootstrapPrompt,
   stripAttachmentOnlyBootstrapPrompt,
@@ -105,6 +105,17 @@ const queuedRunEdits = makeQueuedRunEditStore<EditingQueuedRun>({
   registry: appAtomRegistry,
   label: "web-queued-run-edits",
 });
+
+export function readQueuedRunEdit(
+  draftTarget: ComposerThreadTarget,
+): Pick<EditingQueuedRun, "existingAttachments" | "context"> | null {
+  if (typeof draftTarget !== "string") return null;
+  for (const [editKey, edit] of Object.entries(appAtomRegistry.get(queuedRunEdits.atom))) {
+    const ref = parseScopedThreadKey(editKey);
+    if (ref && queuedRunEditDraftId(ref, edit.runId) === draftTarget) return edit;
+  }
+  return null;
+}
 
 interface QueuedRunEditContent {
   readonly modelSelection: ModelSelection;

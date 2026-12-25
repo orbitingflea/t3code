@@ -188,12 +188,12 @@ import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection
 import { ComposerCodeBlockNodeView } from "./chat/ComposerCodeBlockNodeView";
 import {
   findAssistantCitationOccurrence,
-  assistantCitationRecordingOffset,
   readStoredAssistantCitationComment,
   resolveAssistantCitationCommentDismissal,
   writeStoredAssistantCitationComment,
   type AssistantCitationOccurrence,
 } from "./chat/assistantCitationCommentDismissal";
+import { assistantCitationRecordingOffset } from "../fork/voiceRecordings";
 import { composerCodeBlockHighlight } from "./composerCodeBlockHighlight";
 import {
   importPastedComposerText,

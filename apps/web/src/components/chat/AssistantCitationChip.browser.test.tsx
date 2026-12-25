@@ -128,7 +128,7 @@ vi.mock(import("@tanstack/react-router"), async (importOriginal) => ({
 }));
 
 import { AssistantCitationChip } from "./AssistantCitationChip";
-import { assistantCitationRecordingOffset } from "./assistantCitationCommentDismissal";
+import { assistantCitationRecordingOffset } from "../../fork/voiceRecordings";
 import { createComposerFileAttachment } from "./composerAttachmentFiles";
 
 const citation = {

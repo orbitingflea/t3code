@@ -356,7 +356,7 @@ export class VoiceInputSession {
           recordingStartedAt,
           sendPending: voiceInputBlocksSubmission(state) && this.pendingSubmission !== null,
         });
-        if (this.target?.attachRecording) {
+        if (this.target) {
           for (const listener of registryListeners) listener();
         }
         if (state.phase !== "recording" && state.phase !== "transcribing")
@@ -468,7 +468,11 @@ export class VoiceInputSession {
   }
 
   /** Only a successful transcript or recording attachment releases the queued send. */
-  queueSubmission(ownerKey: string, submit: (text: string) => void): boolean {
+  queueSubmission(
+    ownerKey: string,
+    submit: (text: string) => void,
+    options?: { readonly chain?: boolean },
+  ): boolean {
     if (
       this.disposed ||
       this.pendingAction === "attach-draft" ||
@@ -477,7 +481,17 @@ export class VoiceInputSession {
     ) {
       return false;
     }
-    this.pendingAction = { ownerKey, submit };
+    const existing = this.pendingAction;
+    this.pendingAction =
+      options?.chain && existing !== null
+        ? {
+            ownerKey,
+            submit: (text) => {
+              existing.submit(text);
+              submit(text);
+            },
+          }
+        : { ownerKey, submit };
     this.publish({ ...this.snapshot, sendPending: true });
     if (this.controller.currentState.phase === "recording") {
       void this.controller.stop();
@@ -575,17 +589,29 @@ export function hasActiveVoiceInput(ownerKey: string): boolean {
   return false;
 }
 
-export function hasActiveVoiceInputMatching(predicate: (ownerKey: string) => boolean): boolean {
+export function findActiveVoiceInputSession(
+  predicate: (ownerKey: string) => boolean,
+): VoiceInputSession | null {
   for (const session of sessions.keys()) {
     if (
       session.ownerKey !== null &&
       voiceInputBlocksSubmission(session.state) &&
       predicate(session.ownerKey)
     ) {
-      return true;
+      return session;
     }
   }
-  return false;
+  return null;
+}
+
+export function hasActiveVoiceInputMatching(predicate: (ownerKey: string) => boolean): boolean {
+  return findActiveVoiceInputSession(predicate) !== null;
+}
+
+export function useActiveVoiceInputSession(
+  predicate: (ownerKey: string) => boolean,
+): VoiceInputSession | null {
+  return useSyncExternalStore(subscribeRegistry, () => findActiveVoiceInputSession(predicate));
 }
 
 function sameKey(session: VoiceInputSession, key: SessionKey): boolean {

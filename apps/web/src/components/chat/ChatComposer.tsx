@@ -1,12 +1,11 @@
 import { copySnapshot } from "./copySnapshot";
 import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
-import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
 import { canRecordRawAudioForModel } from "@t3tools/shared/fork/voiceTranscription";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
-import { RAW_AUDIO_ESCAPE_HINT, useRecordingUndo } from "../../fork/cancelledVoice";
-import { recordingFile } from "../files/voiceWaveform";
-import { readVoiceRecording, saveVoiceRecording } from "../../lib/voiceRecordingStore";
+import { RAW_AUDIO_ESCAPE_HINT } from "../../fork/cancelledVoice";
+import { useCitationVoiceSubmission, useComposerVoiceRecordings } from "../../fork/voiceRecordings";
+import { readVoiceRecording } from "../../lib/voiceRecordingStore";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
@@ -195,7 +194,6 @@ import {
   attachmentsToReleaseOnUploadCapabilityLoss,
   classifyComposerAttachmentFile,
   composerOtherFilesForPresentation,
-  createComposerFileAttachment,
   fileAttachmentCapabilityBlockReason,
   fileAttachmentStagingLimit,
   fileFitsUploadLimit,
@@ -224,10 +222,6 @@ import {
 } from "../../speech/useEnvironmentSpeechInput";
 import { ComposerDictationLevelPill, ComposerSpeechNotice } from "./ComposerSpeechButton";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
-import {
-  type AssistantCitationOccurrence,
-  assistantCitationRecordingOffset,
-} from "./assistantCitationCommentDismissal";
 import { shortcutLabelForCommand, type ShortcutMatchContext } from "../../keybindings";
 import {
   type TerminalContextDraft,
@@ -274,7 +268,6 @@ import {
   terminalContextRecord,
   threadContextReference,
   environmentContextReference,
-  fileContextReference,
 } from "~/lib/composerContextRecords";
 import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachments";
 import { useThreadContextDrop, threadContextDropTargetProps } from "./threadContextDrag";
@@ -1017,6 +1010,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const messageHasPreparingImages =
     questionAttachmentTarget === null && allPreparingComposerImages.length > 0;
   const composerSendHeld = useComposerSendHeld(composerDraftTargetKey);
+  const citationVoice = useCitationVoiceSubmission(
+    questionAttachmentTarget ?? composerDraftTargetKey,
+  );
   const cancelHeldSend = () => cancelHeldComposerSend(composerDraftTargetKey);
   const handleMultipleModelSelectionsChangeStable = useStableCallback(
     (next: React.SetStateAction<ReadonlyArray<ModelSelection> | null>) => {
@@ -1708,6 +1704,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     phase === "running" ||
     isSendBusy ||
     composerSendHeld ||
+    citationVoice.sendPending ||
+    citationVoice.preparing ||
     isSendDisabled ||
     noProviderAvailable ||
     projectSelectionRequired ||
@@ -1754,7 +1752,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const file = composerFilesRef.current.find((candidate) => candidate.id === fileId);
     if (file) {
       if (voiceMessageDuration(file) === null) releaseDraftAttachment(file);
-      else undoRemovedRecording(file, () => releaseDraftAttachment(file));
+      else voiceRecordings.removeDraftRecording(file);
     } else {
       releaseAttachmentUpload(fileId);
     }
@@ -1897,124 +1895,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ? 0
       : (activeEditingQueuedAttachments?.length ?? 0),
   });
-
-  const assertAttachmentCapacity = () => {
-    if (countReservedAttachments() >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
-      throw new VoiceTranscriptionError({
-        code: "unavailable",
-        message: m(
-          msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`,
-        ),
-      });
-    }
-  };
-  const attachRecordedAudio = async (
-    wav: Uint8Array<ArrayBuffer>,
-    stage: (file: File) => Promise<boolean> | boolean,
-  ) => {
-    const file = recordingFile(wav);
-    if (!(await stage(file))) throw new Error(gt`Could not finish voice recording.`);
-    saveVoiceRecording(file);
-  };
-  /** Puts the recording beside `citation`, or at the caret without one. */
-  const attachLiveAudio = (
-    wav: Uint8Array<ArrayBuffer>,
-    citation: AssistantCitationOccurrence | null,
-  ) =>
-    attachRecordedAudio(wav, async (file) => {
-      assertAttachmentCapacity();
-      const offset =
-        citation &&
-        assistantCitationRecordingOffset(
-          readComposerSnapshot().value,
-          citation,
-          composerContextRecords,
-        );
-      const insertion =
-        offset === null ? undefined : composerEditorRef.current?.captureAttachmentInsertion(offset);
-      const { staged } = await stageComposerAttachments([file], { insertion }).finally(() =>
-        insertion?.dispose(),
-      );
-      return staged > 0;
-    });
-  /** The same for the stored draft, while the composer shows another one; its end is the caret. */
-  const attachStoredAudio = (
-    wav: Uint8Array<ArrayBuffer>,
-    citation: AssistantCitationOccurrence | null,
-  ) =>
-    attachRecordedAudio(wav, (file) => {
-      const live = resolveLiveComposerDraftTarget(composerDraftTarget);
-      if (live === null) return false;
-      const attachment = createComposerFileAttachment(file);
-      const { committedIds } = addComposerDraftFiles(live, [attachment], { allowDuplicates: true });
-      const draft = getComposerDraft(live);
-      if (committedIds.length === 0 || !draft) return false;
-      const offset =
-        citation &&
-        assistantCitationRecordingOffset(draft.prompt, citation, composerContextRecords);
-      setComposerDraftPrompt(
-        live,
-        insertInlineContextReference(
-          draft.prompt,
-          offset ?? draft.prompt.length,
-          fileContextReference(attachment),
-        ).prompt,
-      );
-      return true;
-    });
-  const undoRemovedRecording = useRecordingUndo({
-    key: attachmentTargetKey,
-    environmentId,
-    resolveKey: () =>
-      composerTargetKey(
-        resolveLiveComposerDraftTarget(attachmentDraftTarget) ?? attachmentDraftTarget,
-      ),
-    restore: async (file) => {
-      if (dictationDisabled) throw new Error(gt`This draft is no longer available.`);
-      if (isSendBusy || composerSendHeld || speechInput.freezesEditor) {
-        throw new Error(m(msg("Still sending your previous message.")));
-      }
-      const queued = activeEditingQueuedAttachments ?? [];
-      if (
-        composerFiles.some((entry) => entry.id === file.id) ||
-        queued.some((entry) => entry.attachment.id === file.id)
-      )
-        return;
-      assertAttachmentCapacity();
-      if ("file" in file) {
-        const { committedIds } = addComposerFilesToDraft([file], { allowDuplicates: true });
-        if (!committedIds.includes(file.id)) throw new Error(gt`Could not finish voice recording.`);
-        return;
-      }
-      const removed = activeRemovedEditingQueuedAttachments?.find(
-        (entry) => entry.attachment.id === file.id,
-      );
-      if (!removed || !onRestoreEditingQueuedAttachment)
-        throw new Error(gt`This draft is no longer available.`);
-      onRestoreEditingQueuedAttachment(file);
-      const contextId = removed.contextIds[0];
-      if (contextId) {
-        const reference = attachmentContextRecord({
-          attachment: file,
-          attachmentId: file.id,
-          contextId,
-        });
-        setPrompt(
-          ensureInlineContextReferences(getComposerDraft(attachmentDraftTarget)?.prompt ?? "", [
-            reference,
-          ]),
-        );
-      }
-    },
-  });
-  const removeQueuedAttachment = (id: string) => {
-    const file = activeEditingQueuedAttachments?.find(
-      (entry) => entry.attachment.id === id,
-    )?.attachment;
-    if (file && isQueuedFileAttachment(file) && voiceMessageDuration(file) !== null)
-      undoRemovedRecording(file);
-    onRemoveEditingQueuedAttachment(id);
-  };
 
   const answeringPendingQuestion = activePendingProgress !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the shared prompt ref in step with the committed draft prompt for imperative handlers
@@ -2255,6 +2135,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     onTypingGuardDraftChange();
     if (textChanged) pendingPromptHistoryRef.current = null;
+    const previousPrompt = promptRef.current;
     promptRef.current = nextPrompt;
     setPrompt(nextPrompt);
     if (promptHistoryPositionRef.current?.position.recalled !== nextPrompt) {
@@ -2374,7 +2255,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     for (const fileId of attachmentChanges.filesToRemove) {
       const file = composerFiles.find((candidate) => candidate.id === fileId);
-      if (!fromHistory && file && voiceMessageDuration(file) !== null) undoRemovedRecording(file);
+      if (!fromHistory && file && voiceMessageDuration(file) !== null)
+        voiceRecordings.removeEditorDraftRecording(file, previousPrompt, nextPrompt);
       removeComposerDraftFile(attachmentDraftTarget, fileId);
     }
     if (attachmentChanges.filesToRestore.length > 0) {
@@ -2382,7 +2264,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     for (const attachmentId of attachmentChanges.queuedAttachmentIdsToRemove) {
       if (fromHistory) onRemoveEditingQueuedAttachment(attachmentId);
-      else removeQueuedAttachment(attachmentId);
+      else voiceRecordings.removeQueuedAttachment(attachmentId, previousPrompt, nextPrompt);
     }
     for (const attachment of attachmentChanges.queuedAttachmentsToRestore) {
       onRestoreEditingQueuedAttachment?.(attachment);
@@ -2613,7 +2495,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const onHangUpLiveVoice = useLiveVoiceHangUp(environmentId, activeThreadId);
   const speechInput = useEnvironmentSpeechInput({
     acceptsAudio,
-    attachAudio: (wav) => attachLiveAudio(wav, null),
+    attachAudio: (wav) => voiceRecordings.attachLiveAudio(wav, null),
     attachAudioOnCancel: true,
     retryFailedAudio: true,
     environmentId,
@@ -2636,7 +2518,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             const live = resolveLiveComposerDraftTarget(composerDraftTarget);
             if (live !== null) setComposerDraftPrompt(live, text);
           },
-          attachStoredAudio: (wav) => attachStoredAudio(wav, null),
+          attachStoredAudio: (wav) => voiceRecordings.attachStoredAudio(wav, null),
           // The route, not the draft target: a queued-message edit has a draft id but no route.
           open: openDraftRoute,
         },
@@ -2725,7 +2607,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // The pending Submit button follows the answer's own blockers, matching submitComposer.
   const primaryActionSendDisabledReason =
     (activePendingProgress ? attachmentBlockReason : sendDisabledReason) ??
-    (speechInput.preparing ? gt`Preparing voice input` : null);
+    (speechInput.preparing || citationVoice.preparing ? gt`Preparing voice input` : null);
   const primaryActionEnvironmentUnavailable =
     environmentUnavailable !== null ||
     (!activePendingProgress && (noProviderAvailable || projectSelectionRequired));
@@ -3190,11 +3072,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       readonly staysInThread?: boolean;
     },
   ) => {
-    if (voiceInputActive && !options?.afterDictation) {
+    const waitingForCitation = !voiceInputActive && citationVoice.isActive();
+    if ((voiceInputActive || waitingForCitation) && !options?.afterDictation) {
       event?.preventDefault();
       const queuedOwnerKey = attachmentTargetKey;
       const cancelGeneration = composerAttachmentCancelGeneration(queuedOwnerKey);
       const capturedDraftTarget = composerDraftTarget;
+      const capturedQuestionTarget = questionAttachmentTarget;
       const resolvedDispatchMode =
         dispatchMode ??
         resolveComposerDispatchMode({
@@ -3208,11 +3092,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       const capturedSendContext =
         capturedDetachedSend !== null ? (composerRef.current?.getSendContext() ?? null) : null;
       const capturedSubmissionTarget = submissionTarget;
-      submitAfterDictation((transcribedText) => {
+      const afterVoice = (transcribedText: string | null) => {
         if (composerAttachmentCancelGeneration(queuedOwnerKey) !== cancelGeneration) return;
+        const liveTarget = resolveLiveComposerDraftTarget(capturedDraftTarget);
+        const latestDraft =
+          liveTarget !== null
+            ? useComposerDraftStore.getState().getComposerDraft(liveTarget)
+            : null;
         const stillLive =
           composerMountedRef.current && attachmentTargetKeyRef.current === queuedOwnerKey;
         if (stillLive) {
+          if (waitingForCitation && capturedQuestionTarget === null && latestDraft) {
+            promptRef.current = latestDraft.prompt;
+            composerFilesRef.current = latestDraft.files;
+          }
           submitComposerRef.current(dispatchMode, submissionIntent, { afterDictation: true });
           return;
         }
@@ -3230,19 +3123,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         ) {
           return;
         }
-        const liveTarget = resolveLiveComposerDraftTarget(capturedDraftTarget);
-        const latestDraft =
-          liveTarget !== null
-            ? useComposerDraftStore.getState().getComposerDraft(liveTarget)
-            : null;
+        const nextPrompt = transcribedText ?? latestDraft?.prompt ?? null;
+        if (nextPrompt === null) return;
         submitComposerDraft({
           resolve: m,
-          prompt: transcribedText,
+          prompt: nextPrompt,
           submissionTarget: capturedSubmissionTarget,
           event: undefined,
           onSend: (sendEvent) => {
             capturedDetachedSend(sendEvent, resolvedDispatchMode, submissionIntent, undefined, {
-              prompt: transcribedText,
+              prompt: nextPrompt,
               sendContext: {
                 ...capturedSendContext,
                 ...(latestDraft
@@ -3256,13 +3146,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       environmentContexts: latestDraft.environmentContexts,
                     }
                   : {}),
-                prompt: transcribedText,
+                prompt: nextPrompt,
               },
             });
             return true;
           },
         });
-      });
+      };
+      if (waitingForCitation) {
+        citationVoice.submitAfter(() => afterVoice(null));
+      } else {
+        submitAfterDictation(afterVoice);
+      }
       return false;
     }
     if (
@@ -4108,6 +4003,31 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       createLocalFileFallbackPathResolver,
       insertLocalFileFallbackPaths: insertLocalFileFallbackPathsStable,
     });
+
+  const voiceRecordings = useComposerVoiceRecordings({
+    environmentId,
+    composerDraftTarget,
+    attachmentDraftTarget,
+    attachmentTargetKey,
+    questionAttachmentTarget,
+    composerFiles,
+    composerContextRecords,
+    activeEditingQueuedAttachments,
+    activeRemovedEditingQueuedAttachments,
+    pendingThreadImportsRef,
+    composerEditorRef,
+    dictationDisabled,
+    isSendBusy,
+    composerSendHeld,
+    freezesEditor: speechInput.freezesEditor,
+    readComposerSnapshot,
+    countReservedAttachments,
+    stageComposerAttachments,
+    addComposerFilesToDraft,
+    setPrompt,
+    onRemoveEditingQueuedAttachment,
+    onRestoreEditingQueuedAttachment,
+  });
 
   const addComposerAttachmentsAndFocus = (files: File[]) => {
     if (speechInput.freezesEditor) return;
@@ -5511,7 +5431,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     attachments={queuedTiles}
                     environmentId={environmentId}
                     onOpen={onFileOpen}
-                    onRemove={removeQueuedAttachment}
+                    onRemove={voiceRecordings.removeQueuedAttachment}
                   />
                 )}
                 {composerAttachmentMediaRow}
@@ -5574,8 +5494,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         ? undefined
                         : {
                             accepted: acceptsAudio,
-                            attach: attachLiveAudio,
-                            attachStored: attachStoredAudio,
+                            attach: voiceRecordings.attachLiveAudio,
+                            attachStored: voiceRecordings.attachStoredAudio,
                           }
                     }
                     onPaste={onComposerPasteStable}
@@ -5737,13 +5657,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     canSteer={canSteer}
                     alternateShortcutLabel={alternateSendShortcutLabel}
                     stopShortcutLabel={stopShortcutLabel}
-                    voiceInputActive={voiceInputActive}
+                    voiceInputActive={voiceInputActive || citationVoice.active}
                     isSendBusy={isSendBusy}
-                    isSendHeld={composerSendHeld}
+                    isSendHeld={composerSendHeld || citationVoice.sendPending}
                     sendDisabledReason={primaryActionSendDisabledReason}
                     isEnvironmentUnavailable={primaryActionEnvironmentUnavailable}
                     isPreparingWorktree={isPreparingWorktree}
-                    hasSendableContent={hasMessageToSend || voiceInputActive}
+                    hasSendableContent={
+                      hasMessageToSend || voiceInputActive || citationVoice.active
+                    }
                     canResume={showResumeAction}
                     preserveComposerFocusOnPointerDown={isMobileViewport}
                     isEditingQueuedMessage={isEditingQueuedMessage}
