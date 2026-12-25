@@ -133,6 +133,13 @@ export interface RunMigrateDevDbOptions {
   readonly sharedHome?: string | undefined;
 }
 
+/** What a dev database keeps, chosen from the source as it was at `sequence`. */
+interface DevDbSlice {
+  readonly sequence: number;
+  readonly projectIds: ReadonlyArray<string>;
+  readonly threads: ReadonlyArray<{ readonly threadId: string; readonly rootId: string }>;
+}
+
 interface KeptProject {
   readonly title: string;
   readonly threads: number;
@@ -227,6 +234,20 @@ const CLEARED_TABLES: ReadonlyArray<string> = [
   "peer_environment_links",
 ];
 
+// Most of a real database, and none of it decides which threads to keep. A recovery kind that reads
+// one of these must take it off the list.
+const CONTENT_TABLES: ReadonlyArray<string> = [
+  "orchestration_events",
+  "orchestration_v2_projection_messages",
+  "orchestration_v2_turn_item_positions",
+  "projection_thread_activities",
+  "projection_thread_messages",
+  "checkpoint_diff_blobs",
+];
+const TURN_ITEMS_TABLE = "orchestration_v2_projection_turn_items";
+// Recovery reads only open turn items.
+const OPEN_TURN_ITEM = "status IN ('pending', 'running', 'waiting')";
+
 const PROVIDER_SESSIONS_TABLE = "orchestration_v2_projection_provider_sessions";
 const FTS5_SHADOW_SUFFIXES = ["_data", "_idx", "_content", "_docsize", "_config"];
 
@@ -241,14 +262,18 @@ const memberIsVisible = (sql: SqlClient.SqlClient) => sql`
   AND json_extract(member.payload_json, '$.lineage.sideChat') IS NOT 1
   AND json_extract(member.payload_json, '$.lineage.workflowStep') IS NOT 1`;
 
+// Without a slice, copies what choosing one takes: every visible thread, minus its content.
 // One read transaction keeps the copy, and its legacy-thread guard, consistent with concurrent
 // server writes. The server imports V1 threads at boot, and the copy keeps only threads with V2
 // rows, so unimported ones would vanish silently (see LegacyV1ThreadImporter.pendingThreadCount).
-const copySourceSlice = Effect.fn("copyDevDbSourceSlice")(function* (sourcePath: string) {
+const copySourceSlice = Effect.fn("copyDevDbSourceSlice")(function* (
+  sourcePath: string,
+  slice?: DevDbSlice,
+) {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`ATTACH DATABASE ${`${NodeURL.pathToFileURL(sourcePath).href}?mode=ro`} AS src`;
 
-  yield* sql.withTransaction(
+  const sequence = yield* sql.withTransaction(
     Effect.gen(function* () {
       const schema = yield* sql<{ type: string; name: string; sql: string }>`
         SELECT type, name, sql FROM src.sqlite_master
@@ -307,8 +332,19 @@ const copySourceSlice = Effect.fn("copyDevDbSourceSlice")(function* (sourcePath:
       }
 
       for (const table of tables) yield* sql.unsafe(table.sql).unprepared;
-      if (filtered) {
-        yield* sql`CREATE TEMP TABLE copied_threads (thread_id TEXT PRIMARY KEY)`;
+      yield* sql`CREATE TEMP TABLE copied_threads (thread_id TEXT PRIMARY KEY)`;
+      if (slice !== undefined) {
+        // A family with events newer than the slice may have started work since, so it is left out.
+        yield* sql`CREATE TEMP TABLE planned_threads (thread_id TEXT PRIMARY KEY, root_id TEXT)`;
+        for (const { threadId, rootId } of slice.threads) {
+          yield* sql`INSERT INTO planned_threads VALUES (${threadId}, ${rootId})`;
+        }
+        yield* sql`INSERT INTO copied_threads
+          SELECT thread_id FROM planned_threads WHERE root_id NOT IN (
+            SELECT planned.root_id FROM src.orchestration_events event
+            JOIN planned_threads planned ON planned.thread_id = event.stream_id
+            WHERE event.sequence > ${slice.sequence} AND event.aggregate_kind = 'thread')`;
+      } else if (filtered) {
         yield* sql`INSERT OR IGNORE INTO copied_threads
           SELECT family.thread_id FROM src.orchestration_v2_projection_threads family
           JOIN src.orchestration_v2_projection_threads root ON root.thread_id =
@@ -320,18 +356,21 @@ const copySourceSlice = Effect.fn("copyDevDbSourceSlice")(function* (sourcePath:
       }
       for (const { name } of tables) {
         if (cleared.has(name) || virtualTables.includes(name)) continue;
+        if (slice === undefined && CONTENT_TABLES.includes(name)) continue;
         const nullable = threadIdNullable.get(name);
-        const filter = !filtered
-          ? ""
-          : name === "orchestration_events"
+        const filter =
+          name === "orchestration_events"
             ? // Two ranges let SQLite seek the (aggregate_kind, stream_id) index instead of scanning.
               `WHERE (aggregate_kind = 'thread' AND stream_id IN (SELECT thread_id FROM copied_threads))
                 OR aggregate_kind < 'thread' OR aggregate_kind > 'thread'`
             : nullable === undefined || name === PROVIDER_SESSIONS_TABLE
               ? ""
               : `WHERE thread_id IN (SELECT thread_id FROM copied_threads)${nullable ? " OR thread_id IS NULL" : ""}`;
-        yield* sql.unsafe(`INSERT INTO main."${name}" SELECT * FROM src."${name}" ${filter}`)
-          .unprepared;
+        const open =
+          slice === undefined && name === TURN_ITEMS_TABLE ? `AND ${OPEN_TURN_ITEM}` : "";
+        yield* sql.unsafe(
+          `INSERT INTO main."${name}" SELECT * FROM src."${name}" ${filter} ${open}`,
+        ).unprepared;
       }
       yield* sql`DELETE FROM main.sqlite_sequence`;
       yield* sql`INSERT INTO main.sqlite_sequence SELECT name, seq FROM src.sqlite_sequence`;
@@ -339,9 +378,13 @@ const copySourceSlice = Effect.fn("copyDevDbSourceSlice")(function* (sourcePath:
         if (entry.type !== "table") yield* sql.unsafe(entry.sql).unprepared;
       }
       yield* rebuildMessageSearch(sql);
+      const [last] = yield* sql<{ sequence: number }>`
+        SELECT COALESCE(MAX(sequence), 0) AS sequence FROM src.orchestration_events`;
+      return last?.sequence ?? 0;
     }),
   );
   yield* sql`DETACH DATABASE src`;
+  return sequence;
 });
 
 /**
@@ -470,7 +513,10 @@ export const dropResumableFamilies = Effect.fn("dropResumableDevDbFamilies")(fun
   );
 });
 
-const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (input: RunMigrateDevDbInput) {
+const selectSlice = Effect.fn("selectDevDbSlice")(function* (
+  input: RunMigrateDevDbInput,
+  sequence: number,
+) {
   const sql = yield* SqlClient.SqlClient;
 
   yield* sql`CREATE TEMP TABLE live_threads (thread_id TEXT PRIMARY KEY)`;
@@ -508,8 +554,8 @@ const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (input: RunMigra
       COALESCE(q.last_stopped_at, p.updated_at) DESC
     LIMIT ${input.projects}`;
 
-  yield* sql`CREATE TEMP TABLE kept_threads AS
-    SELECT f.thread_id FROM thread_families f
+  const threads = yield* sql<{ threadId: string; rootId: string }>`
+    SELECT f.thread_id AS "threadId", f.root_id AS "rootId" FROM thread_families f
     WHERE f.root_id IN (
       SELECT root_id FROM (
         SELECT
@@ -526,6 +572,23 @@ const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (input: RunMigra
       )
       WHERE recency_rank <= ${input.threadsPerProject}
     )`;
+  const projects = yield* sql<{ project_id: string }>`SELECT project_id FROM kept_projects`;
+  return {
+    sequence,
+    projectIds: projects.map((row) => row.project_id),
+    threads,
+  } satisfies DevDbSlice;
+});
+
+const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (slice: DevDbSlice) {
+  const sql = yield* SqlClient.SqlClient;
+
+  yield* sql`CREATE TEMP TABLE kept_projects (project_id TEXT PRIMARY KEY)`;
+  for (const projectId of slice.projectIds) {
+    yield* sql`INSERT INTO kept_projects VALUES (${projectId})`;
+  }
+  yield* sql`CREATE TEMP TABLE kept_threads AS
+    SELECT thread_id FROM orchestration_v2_projection_threads`;
 
   const threadTables = yield* sql<{ name: string }>`
     SELECT m.name FROM sqlite_master m, pragma_table_info(m.name) c
@@ -698,42 +761,50 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
         ),
       );
 
-  yield* removeDatabaseFiles(snapshotPath);
   const { executedMigrations, pruned } = yield* Effect.gen(function* () {
-    yield* Console.log(`Copying visible threads from ${sourcePath} (read-only)...`);
-    yield* copySourceSlice(sourcePath).pipe(
-      Effect.provide(NodeSqliteClient.layer({ filename: snapshotPath })),
-      Effect.catchTags({
-        SqlError: (cause) =>
-          Effect.fail(
-            new MigrateDevDbPhaseError({ phase: "snapshot", databasePath: sourcePath, cause }),
-          ),
-      }),
-    );
-    // Checkpoints the destination, so it runs after the copy's legacy guard.
-    yield* ensureNotInUse(databasePath);
-
-    // Migrate first so prune queries can use columns missing from older sources.
-    yield* Console.log("Running migrations on the snapshot...");
-    const executed = yield* Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* sql.unsafe("PRAGMA foreign_keys = ON").unprepared;
-      yield* forgetPeerLinksPreviewHistory();
-      return yield* runMigrations();
-    }).pipe(
-      Effect.provide(NodeSqliteClient.layer({ filename: snapshotPath })),
-      wrapPhase("migrate", snapshotPath),
-    );
+    const copyAndMigrate = Effect.fnUntraced(function* (slice?: DevDbSlice) {
+      yield* removeDatabaseFiles(snapshotPath);
+      const sequence = yield* copySourceSlice(sourcePath, slice).pipe(
+        Effect.provide(NodeSqliteClient.layer({ filename: snapshotPath })),
+        Effect.catchTags({
+          SqlError: (cause) =>
+            Effect.fail(
+              new MigrateDevDbPhaseError({ phase: "snapshot", databasePath: sourcePath, cause }),
+            ),
+        }),
+      );
+      // Checkpoints the destination, so it runs after the copy's legacy guard.
+      yield* ensureNotInUse(databasePath);
+      const executed = yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql.unsafe("PRAGMA foreign_keys = ON").unprepared;
+        yield* forgetPeerLinksPreviewHistory();
+        return yield* runMigrations();
+      }).pipe(
+        Effect.provide(NodeSqliteClient.layer({ filename: snapshotPath })),
+        wrapPhase("migrate", snapshotPath),
+      );
+      return { sequence, executed };
+    });
 
     yield* Console.log(
-      `Pruning to ${input.projects} projects, ${input.threadsPerProject} stopped threads each...`,
+      `Choosing ${input.projects} projects, ${input.threadsPerProject} stopped threads each, from ${sourcePath} (read-only)...`,
     );
-    const result = yield* pruneSnapshot(input).pipe(
+    // Migrate first so the queries can use columns missing from older sources.
+    const { sequence } = yield* copyAndMigrate();
+    const slice = yield* selectSlice(input, sequence).pipe(
       Effect.provide(
         ProjectionStore.layer.pipe(
           Layer.provideMerge(NodeSqliteClient.layer({ filename: snapshotPath })),
         ),
       ),
+      wrapPhase("prune", snapshotPath),
+    );
+
+    yield* Console.log("Copying them and running migrations...");
+    const { executed } = yield* copyAndMigrate(slice);
+    const result = yield* pruneSnapshot(slice).pipe(
+      Effect.provide(NodeSqliteClient.layer({ filename: snapshotPath })),
       wrapPhase("prune", snapshotPath),
     );
 
