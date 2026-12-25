@@ -850,7 +850,7 @@ describe("rightPanelStore", () => {
     ]);
   });
 
-  it("updates line reveal requests when reopening a file surface", () => {
+  it("updates line reveal requests when reopening a file surface", async () => {
     useRightPanelStore.getState().openFile(refA, "src/index.ts", 42);
     const requestId = () => {
       const surface = selectActiveRightPanelSurface(
@@ -893,6 +893,11 @@ describe("rightPanelStore", () => {
         },
       ],
     });
+
+    await reloadRightPanelStore();
+    expect(requestId()).toBe(0);
+    useRightPanelStore.getState().openFile(refA, "src/index.ts", 42);
+    expect(requestId()).toBeGreaterThan(0);
   });
 
   it("settles a file's line reveal only for the request that made it", () => {
