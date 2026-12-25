@@ -410,4 +410,19 @@ it("redacts webhook tokens in dynamic_tool keys and file_change fields, omits co
   assert.strictEqual(subArgs.providerInstanceId, instanceId);
   assert.isBelow(Buffer.byteLength(JSON.stringify(subArgs), "utf8"), 10_000);
   assert.include(subArgs.prompt, "... [truncated]");
+
+  const hugeTask = "t".repeat(12_000);
+  const hugeDynamicTool: OrchestrationV2TurnItem = {
+    ...baseTurnItem(threadId, runId, 5, "item:dyn-huge"),
+    type: "dynamic_tool",
+    toolName: "delegate_task",
+    input: { task: hugeTask },
+    output: {},
+  };
+  assert.include(formatTraceTurnItemText(hugeDynamicTool, () => null) ?? "", hugeTask);
+  assert.include(
+    (sessionViewItemMetadata(hugeDynamicTool, undefined, "trace").args as { readonly task: string })
+      .task,
+    "... [truncated]",
+  );
 });

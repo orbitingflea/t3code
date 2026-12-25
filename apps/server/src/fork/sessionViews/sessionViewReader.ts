@@ -508,9 +508,8 @@ export const readLatestRunError = Effect.fn("sessionViews.readLatestRunError")(f
       (afterPosition) => readActivityPage({ afterPosition }),
       firstPage.nextPosition,
       (page) => {
-        pagesRead += 1;
         match = findError(page) ?? match;
-        return pagesRead < MAX_ERROR_SCAN_PAGES;
+        return true;
       },
     );
   } else if (
@@ -607,7 +606,30 @@ export const readSessionView = Effect.fn("sessionViews.readSessionView")(functio
       remainingBytes === undefined
         ? undefined
         : Math.max(1, duplicatesText ? Math.floor(remainingBytes / 2) : remainingBytes);
-    const fullText = yield* readFullItemText(
+    const buildEntries = (text: string) => {
+      const normalized = normalizeTimelineItem(rawItem, text, view);
+      const messageEntry = isConversationMessage
+        ? {
+            role:
+              rawItem.type === "assistant_message"
+                ? ("assistant" as const)
+                : rawItem.createdBy === "system"
+                  ? ("system" as const)
+                  : ("user" as const),
+            runId: rawItem.runId,
+            text,
+          }
+        : undefined;
+      const bytes =
+        maxResponseBytes === undefined
+          ? 0
+          : Buffer.byteLength(encodeUnknownJson(normalized), "utf8") +
+            (messageEntry === undefined
+              ? 0
+              : Buffer.byteLength(encodeUnknownJson(messageEntry), "utf8"));
+      return { normalized, messageEntry, bytes };
+    };
+    let fullText = yield* readFullItemText(
       readThread,
       request.threadId,
       view,
@@ -615,38 +637,37 @@ export const readSessionView = Effect.fn("sessionViews.readSessionView")(functio
       environmentId,
       perItemTextCap,
     );
-    const normalized = normalizeTimelineItem(rawItem, fullText, view);
-    const messageEntry = isConversationMessage
-      ? {
-          role:
-            rawItem.type === "assistant_message"
-              ? ("assistant" as const)
-              : rawItem.createdBy === "system"
-                ? ("system" as const)
-                : ("user" as const),
-          runId: rawItem.runId,
-          text: fullText,
-        }
-      : undefined;
-    const entryBytes =
-      maxResponseBytes === undefined
-        ? 0
-        : Buffer.byteLength(encodeUnknownJson(normalized), "utf8") +
-          (messageEntry === undefined
-            ? 0
-            : Buffer.byteLength(encodeUnknownJson(messageEntry), "utf8"));
+    let built = buildEntries(fullText);
+    let truncatedByBudget = false;
+    if (
+      maxResponseBytes !== undefined &&
+      items.length === 0 &&
+      built.bytes > maxResponseBytes &&
+      fullText.length > 0
+    ) {
+      const scaledCap = Math.max(
+        1,
+        Math.floor(Buffer.byteLength(fullText, "utf8") * (maxResponseBytes / built.bytes) * 0.9),
+      );
+      fullText = boundTextBytes(fullText, scaledCap).text;
+      built = buildEntries(fullText);
+      truncatedByBudget = true;
+    }
     if (
       maxResponseBytes !== undefined &&
       items.length > 0 &&
-      usedBytes + entryBytes > maxResponseBytes
+      usedBytes + built.bytes > maxResponseBytes
     ) {
-      hasMore = true;
+      if (!isLatestMode) hasMore = true;
       break;
     }
-    usedBytes += entryBytes;
-    items.push(normalized);
-    if (messageEntry !== undefined) {
-      messages.push(messageEntry);
+    usedBytes =
+      truncatedByBudget && maxResponseBytes !== undefined
+        ? maxResponseBytes
+        : usedBytes + built.bytes;
+    items.push(built.normalized);
+    if (built.messageEntry !== undefined) {
+      messages.push(built.messageEntry);
     }
   }
 
@@ -656,7 +677,11 @@ export const readSessionView = Effect.fn("sessionViews.readSessionView")(functio
   }
 
   const inlineErrorItemId =
-    view === "activity" && !rawHasMore && thread.status === "failed" && thread.latestRunId !== null
+    request.itemId === undefined &&
+    view === "activity" &&
+    !rawHasMore &&
+    thread.status === "failed" &&
+    thread.latestRunId !== null
       ? rawItems.findLast((item) => item.runId === thread.latestRunId && item.type === "error")
           ?.itemId
       : undefined;

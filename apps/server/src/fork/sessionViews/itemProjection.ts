@@ -142,16 +142,15 @@ function clipArgString(value: string, maxChars: number): string {
 function compactValue(
   value: unknown,
   keyHint: string | null,
-  maxUnclippedChars = MAX_ARG_UNCLIPPED_CHARS,
+  maxUnclippedChars?: number,
   depth = 0,
 ): unknown {
   if (depth > 6) return "[...]";
   if (typeof value === "string") {
-    const limit =
-      keyHint !== null && UNCLIPPED_ARG_KEYS.has(keyHint.toLowerCase())
-        ? maxUnclippedChars
-        : TRACE_ARG_STRING_MAX_CHARS;
-    return clipArgString(value, limit);
+    if (keyHint !== null && UNCLIPPED_ARG_KEYS.has(keyHint.toLowerCase())) {
+      return maxUnclippedChars === undefined ? value : clipArgString(value, maxUnclippedChars);
+    }
+    return clipArgString(value, TRACE_ARG_STRING_MAX_CHARS);
   }
   if (Array.isArray(value)) {
     const keepUnclipped = keyHint !== null && UNCLIPPED_ARG_KEYS.has(keyHint.toLowerCase());
