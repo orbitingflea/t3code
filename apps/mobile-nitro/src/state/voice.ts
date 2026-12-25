@@ -406,15 +406,14 @@ export const replyVoicesAtom = Atom.family((provider: SpeechSynthesisProvider | 
         .map((environmentId) => get(liveVoiceConnectionAtom(environmentId)))
         .filter((prepared) => prepared !== null);
       if (connections.length === 0) return Effect.succeed(null);
-      return Effect.firstSuccessOf(
-        connections.map((prepared) =>
-          getSpeechSynthesisModels(prepared, provider).pipe(
-            Effect.filterOrFail((catalog) =>
-              catalog.models.some((model) => model.voices.length > 0),
-            ),
-          ),
+      const catalogs = connections.map((prepared) => getSpeechSynthesisModels(prepared, provider));
+      return Effect.firstSuccessOf([
+        ...catalogs.map(
+          Effect.filterOrFail((catalog) => catalog.models.some((model) => model.voices.length > 0)),
         ),
-      );
+        // A catalog without voices still says what is missing, such as an API key.
+        ...catalogs,
+      ]);
     })
     .pipe(Atom.withLabel(`nitro:reply-voices:${provider ?? "none"}`)),
 );
