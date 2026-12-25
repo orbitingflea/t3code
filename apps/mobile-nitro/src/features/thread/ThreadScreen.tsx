@@ -97,6 +97,7 @@ import {
   View,
 } from "nitro-ui-renderer";
 
+import { monitorMachine } from "../../fork/hostMonitor/hostMonitorState.ts";
 import { type MessageResolver, m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
@@ -567,6 +568,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   useEffect(() => {
     if (focused && inspectorPreview === undefined) reviewPrompt.threadShown(shellRun);
   }, [focused, inspectorPreview, shellRun]);
+  useEffect(() => {
+    if (focused && inspectorPreview === undefined) monitorMachine(environmentId);
+  }, [environmentId, focused, inspectorPreview]);
 
   useEffect(() => {
     if (projectId === null) return;

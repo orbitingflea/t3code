@@ -1,52 +1,59 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "vite-plus/test";
 
 import {
-  DEFAULT_NAVIGATION_TAB_CAPACITY,
-  enabledNavigationTabs,
+  isDefaultNavigationTabs,
+  moveNavigationTab,
   NAVIGATION_TAB_ORDER,
   overflowNavigationTabs,
-  resolveHiddenNavigationTabs,
-  resolveNavigationTabOrder,
+  resolveNavigationTabs,
   toggleNavigationTabVisibility,
   visibleNavigationTabs,
 } from "./navigationTabs.ts";
 
+const NEVER_CHANGED = { navigationTabOrder: [], hiddenNavigationTabs: [] };
+
 describe("navigationTabs", () => {
-  it("defaults to Chats, PRs, Usage in the bar and Issues in Settings overflow", () => {
-    expect(resolveNavigationTabOrder(undefined)).toEqual(NAVIGATION_TAB_ORDER);
-    expect(visibleNavigationTabs(undefined, undefined, DEFAULT_NAVIGATION_TAB_CAPACITY)).toEqual([
-      "threads",
-      "pullRequests",
-      "usage",
-    ]);
-    expect(overflowNavigationTabs(undefined, undefined, DEFAULT_NAVIGATION_TAB_CAPACITY)).toEqual([
-      "issues",
-    ]);
+  it("defaults to Chats, Usage, System in the bar, Issues in Settings, and PRs hidden", () => {
+    expect(isDefaultNavigationTabs(NEVER_CHANGED)).toBe(true);
+    expect(visibleNavigationTabs(NEVER_CHANGED)).toEqual(["threads", "usage", "system"]);
+    expect(overflowNavigationTabs(NEVER_CHANGED)).toEqual(["issues"]);
   });
 
   it("completes partial or unknown saved orders without duplicates", () => {
-    expect(resolveNavigationTabOrder(["issues", "unknown", "threads", "issues"])).toEqual([
-      "issues",
+    const saved = {
+      navigationTabOrder: ["issues", "unknown", "threads", "issues"],
+      hiddenNavigationTabs: [],
+    };
+    expect(resolveNavigationTabs(saved)).toEqual({
+      navigationTabOrder: ["issues", "threads", "usage", "system", "pullRequests"],
+      hiddenNavigationTabs: [],
+    });
+  });
+
+  it("keeps PRs shown after the user turns them on, and hides them again on request", () => {
+    const shown = toggleNavigationTabVisibility(NEVER_CHANGED, "pullRequests");
+    expect(isDefaultNavigationTabs(shown)).toBe(false);
+    expect(overflowNavigationTabs(shown)).toEqual(["pullRequests", "issues"]);
+    expect(visibleNavigationTabs(moveNavigationTab(shown, "pullRequests", 1))).toEqual([
       "threads",
       "pullRequests",
       "usage",
     ]);
+    expect(isDefaultNavigationTabs(toggleNavigationTabVisibility(shown, "pullRequests"))).toBe(
+      true,
+    );
   });
 
-  it("toggles visibility and promotes overflow tabs into the bar", () => {
-    const hidden = toggleNavigationTabVisibility([], "usage");
-    expect(resolveHiddenNavigationTabs(hidden)).toEqual(["usage"]);
-    expect(enabledNavigationTabs(NAVIGATION_TAB_ORDER, hidden)).toEqual([
-      "threads",
-      "pullRequests",
-      "issues",
-    ]);
-    expect(visibleNavigationTabs(NAVIGATION_TAB_ORDER, hidden)).toEqual([
-      "threads",
-      "pullRequests",
-      "issues",
-    ]);
-    expect(overflowNavigationTabs(NAVIGATION_TAB_ORDER, hidden)).toEqual([]);
-    expect(toggleNavigationTabVisibility(hidden, "usage")).toEqual([]);
+  it("moving a tab leaves the default-hidden PRs hidden", () => {
+    const moved = moveNavigationTab(NEVER_CHANGED, "issues", 0);
+    expect(resolveNavigationTabs(moved).hiddenNavigationTabs).toEqual(["pullRequests"]);
+    expect(visibleNavigationTabs(moved)).toEqual(["issues", "threads", "usage"]);
+    expect(moved.navigationTabOrder).toHaveLength(NAVIGATION_TAB_ORDER.length);
+  });
+
+  it("hiding a tab promotes the next one into the bar", () => {
+    const hidden = toggleNavigationTabVisibility(NEVER_CHANGED, "usage");
+    expect(visibleNavigationTabs(hidden)).toEqual(["threads", "system", "issues"]);
+    expect(overflowNavigationTabs(hidden)).toEqual([]);
   });
 });

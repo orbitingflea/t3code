@@ -230,7 +230,7 @@ function resolveParents(processes: ReadonlyArray<HostMonitorProcess>): Map<numbe
       process.ppid !== process.pid && byPid.has(process.ppid) ? process.ppid : null,
     );
   }
-  const pids = [...parent.keys()].toSorted((left, right) => left - right);
+  const pids = [...parent.keys()].sort((left, right) => left - right);
   for (const start of pids) {
     const seen = new Set<number>();
     let current = parent.get(start) ?? null;
@@ -299,7 +299,7 @@ export function buildProcessTree(
     postOrder.push(node);
     stack.push(...node.children);
   }
-  for (const node of postOrder.toReversed()) {
+  for (const node of [...postOrder].reverse()) {
     for (const child of node.children) {
       node.subtree = addMetrics(node.subtree, child.subtree);
       node.descendantCount += 1 + child.descendantCount;
@@ -402,8 +402,8 @@ export function flattenProcessList(
   const all = collectAllNodes(forest).filter(
     (node) => query === "" || matchesQuery(node.process, query),
   );
-  return all
-    .toSorted((left, right) => compareNodes(left, right, options.sortBy, options.sortDir, false))
+  return [...all]
+    .sort((left, right) => compareNodes(left, right, options.sortBy, options.sortDir, false))
     .map((node) => toFlatLeafRow(node, 0));
 }
 
@@ -492,7 +492,7 @@ function summarizeTopPrograms(nodes: ReadonlyArray<ProcessNode>, limit = 3): str
     }
   }
   return [...counts.entries()]
-    .toSorted(
+    .sort(
       ([leftName, left], [rightName, right]) =>
         right.count - left.count ||
         right.rss - left.rss ||
@@ -671,7 +671,7 @@ export function flattenGroupedProcessList(
   for (const group of groups) {
     items.push(group.row);
     if (!group.row.expanded) continue;
-    const sortedMembers = group.members.toSorted((left, right) =>
+    const sortedMembers = [...group.members].sort((left, right) =>
       compareNodes(left, right, options.sortBy, options.sortDir, false),
     );
     for (const member of sortedMembers) {
@@ -736,7 +736,7 @@ export function flattenFocusedProcessTree(
       metrics: rolledUp ? node.subtree : node.self,
     });
     if (!expanded) return;
-    const sortedChildren = node.children.toSorted((left, right) =>
+    const sortedChildren = [...node.children].sort((left, right) =>
       compareNodes(left, right, options.sortBy, options.sortDir, true),
     );
     for (const child of sortedChildren) {

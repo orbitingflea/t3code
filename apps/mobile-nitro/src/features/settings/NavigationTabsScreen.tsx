@@ -6,11 +6,10 @@ import { useMessages } from "../../i18n/messages.ts";
 import {
   DEFAULT_NAVIGATION_TAB_CAPACITY,
   enabledNavigationTabs,
+  isDefaultNavigationTabs,
   moveNavigationTab,
-  NAVIGATION_TAB_ORDER,
   NAVIGATION_TAB_SETTINGS_LABELS,
-  resolveHiddenNavigationTabs,
-  resolveNavigationTabOrder,
+  resolveNavigationTabs,
   toggleNavigationTabVisibility,
   type NavigationTab,
 } from "../../navigation/navigationTabs.ts";
@@ -27,6 +26,7 @@ export const NAVIGATION_TAB_ICONS: Readonly<Record<NavigationTab, string>> = {
   pullRequests: "arrow.triangle.branch",
   usage: "chart.bar.xaxis",
   issues: "smallcircle.filled.circle",
+  system: "cpu",
 };
 
 function IconActionButton(props: {
@@ -61,15 +61,10 @@ export function NavigationTabsScreen() {
   const m = useMessages();
   const theme = useTheme();
   const preferences = useAtomValue(preferencesAtom);
-  const order = resolveNavigationTabOrder(preferences.navigationTabOrder);
-  const hidden = resolveHiddenNavigationTabs(preferences.hiddenNavigationTabs);
-  const enabled = enabledNavigationTabs(
-    preferences.navigationTabOrder,
-    preferences.hiddenNavigationTabs,
-  );
+  const { navigationTabOrder: order, hiddenNavigationTabs: hidden } =
+    resolveNavigationTabs(preferences);
+  const enabled = enabledNavigationTabs(preferences);
   const capacity = DEFAULT_NAVIGATION_TAB_CAPACITY;
-  const isDefault =
-    hidden.length === 0 && order.every((tab, index) => tab === NAVIGATION_TAB_ORDER[index]);
 
   return (
     <SettingsPage>
@@ -129,30 +124,21 @@ export function NavigationTabsScreen() {
               <IconActionButton
                 icon={isHidden ? "eye.slash" : "eye"}
                 onPress={() => {
-                  void savePreferences({
-                    hiddenNavigationTabs: toggleNavigationTabVisibility(
-                      preferences.hiddenNavigationTabs,
-                      tab,
-                    ),
-                  });
+                  void savePreferences(toggleNavigationTabVisibility(preferences, tab));
                 }}
               />
               <IconActionButton
                 icon="arrow.up"
                 disabled={index === 0}
                 onPress={() => {
-                  void savePreferences({
-                    navigationTabOrder: moveNavigationTab(order, tab, index - 1),
-                  });
+                  void savePreferences(moveNavigationTab(preferences, tab, index - 1));
                 }}
               />
               <IconActionButton
                 icon="arrow.down"
                 disabled={index === order.length - 1}
                 onPress={() => {
-                  void savePreferences({
-                    navigationTabOrder: moveNavigationTab(order, tab, index + 1),
-                  });
+                  void savePreferences(moveNavigationTab(preferences, tab, index + 1));
                 }}
               />
             </View>
@@ -162,7 +148,7 @@ export function NavigationTabsScreen() {
       <Button
         label={m(msg("Reset tabs"))}
         tone="secondary"
-        disabled={isDefault}
+        disabled={isDefaultNavigationTabs(preferences)}
         onPress={() => {
           void savePreferences({ navigationTabOrder: [], hiddenNavigationTabs: [] });
         }}

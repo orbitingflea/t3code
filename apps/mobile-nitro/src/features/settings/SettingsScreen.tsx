@@ -167,6 +167,9 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
       return "overflow-issues";
     case "OverflowUsage":
       return "overflow-usage";
+    case "OverflowSystem":
+    case "SystemProcessTree":
+      return "overflow-system";
     default:
       return null;
   }
@@ -175,13 +178,14 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
 const OVERFLOW_ROUTE: Readonly<
   Record<
     NavigationTab,
-    "OverflowChats" | "OverflowPullRequests" | "OverflowIssues" | "OverflowUsage"
+    "OverflowChats" | "OverflowPullRequests" | "OverflowIssues" | "OverflowUsage" | "OverflowSystem"
   >
 > = {
   threads: "OverflowChats",
   pullRequests: "OverflowPullRequests",
   issues: "OverflowIssues",
   usage: "OverflowUsage",
+  system: "OverflowSystem",
 };
 
 /** apps/mobile's settings list, in its groups. Terms mirror its settings search keywords. */
@@ -363,6 +367,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`bottom tabs`,
             msg({ context: "settings search keyword" })`hide tab`,
             msg({ context: "settings search keyword" })`issues tab`,
+            "system monitor",
           ],
           open: openPage("NavigationTabs"),
         },
@@ -636,10 +641,7 @@ export function SettingsScreen() {
   const environmentMenu = useSettingsEnvironmentMenu();
   const m = useMessages();
   const [query, setQuery] = useState("");
-  const overflowTabs = overflowNavigationTabs(
-    preferences.navigationTabOrder,
-    preferences.hiddenNavigationTabs,
-  );
+  const overflowTabs = overflowNavigationTabs(preferences);
   const accountLabel = !accountLoaded
     ? m(msg("Checking"))
     : account === null

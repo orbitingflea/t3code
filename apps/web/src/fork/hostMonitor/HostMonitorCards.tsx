@@ -1,16 +1,20 @@
-import type {
-  HostMonitorMode,
-  HostMonitorMount,
-  HostMonitorSnapshot,
-} from "@t3tools/contracts/fork/hostMonitor";
+import {
+  formatPercent,
+  metricValue,
+  pressureLevel,
+} from "@t3tools/client-runtime/fork/host-monitor";
+import {
+  memoryUsage,
+  mountFraction,
+  shownMounts,
+} from "@t3tools/client-runtime/fork/host-monitor-view";
+import type { HostMonitorMode, HostMonitorSnapshot } from "@t3tools/contracts/fork/hostMonitor";
 import type { ReactNode } from "react";
 
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { formatBytes } from "../../lib/formatBytes";
 import { cn } from "../../lib/utils";
-import { formatPercent, metricValue, pressureLevel } from "./hostMonitor.logic";
 
-const MAX_MOUNTS = 3;
 const RING_RADIUS = 25;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
@@ -198,9 +202,7 @@ function MemorySection({
   snapshot: HostMonitorSnapshot;
   mode: HostMonitorMode;
 }) {
-  const total = snapshot.memoryTotalBytes;
-  const used = metricValue(snapshot.memoryUsedBytes, mode);
-  const fraction = used === null || total <= 0 ? null : used / total;
+  const { used, total, fraction } = memoryUsage(snapshot, mode);
   const cache = snapshot.memoryCacheBytes;
   const cacheFraction =
     cache === null || total <= 0 ? 0 : Math.max(0, Math.min(cache / total, 1 - (fraction ?? 0)));
@@ -247,33 +249,18 @@ function MemorySection({
   );
 }
 
-function shownMounts(mounts: ReadonlyArray<HostMonitorMount>) {
-  return mounts
-    .toSorted((left, right) =>
-      left.mountPoint === "/"
-        ? -1
-        : right.mountPoint === "/"
-          ? 1
-          : right.totalBytes - left.totalBytes,
-    )
-    .slice(0, MAX_MOUNTS);
-}
-
 function formatRate(value: number | null) {
   return value === null ? "–" : `${formatBytes(value)}/s`;
 }
 
 function DiskSection({ snapshot, mode }: { snapshot: HostMonitorSnapshot; mode: HostMonitorMode }) {
   const mounts = shownMounts(snapshot.mounts);
-  const primary = mounts[0];
-  const primaryFraction =
-    primary && primary.totalBytes > 0 ? primary.usedBytes / primary.totalBytes : null;
   const read = metricValue(snapshot.diskReadBytesPerSec, mode);
   const write = metricValue(snapshot.diskWriteBytesPerSec, mode);
   return (
     <VitalSection
       title="Disk"
-      fraction={primaryFraction}
+      fraction={mountFraction(mounts[0])}
       divider
       meta={
         <>
@@ -289,7 +276,7 @@ function DiskSection({ snapshot, mode }: { snapshot: HostMonitorSnapshot; mode: 
       {mounts.length > 0 ? (
         <div className="hidden flex-col gap-2 md:flex">
           {mounts.map((mount) => {
-            const fraction = mount.totalBytes > 0 ? mount.usedBytes / mount.totalBytes : null;
+            const fraction = mountFraction(mount);
             return (
               <div key={mount.mountPoint} className="flex min-w-0 flex-col gap-1">
                 <div className="flex min-w-0 items-baseline justify-between gap-2 text-xs">

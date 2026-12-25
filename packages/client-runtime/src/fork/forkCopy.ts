@@ -5,6 +5,8 @@ export const WHILE_IDLE_COMPACTION_TITLE = "Context automatically compacted whil
 export const AUTO_WINDOW_COMPACTING_LABEL = "Auto-compacting context…";
 export const AUTO_WINDOW_COMPACTION_TITLE = "Context automatically compacted";
 
+export const SYSTEM_MONITOR_LABEL = "System";
+
 const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
 export function forkToolSummaryLabel(count: number, done: boolean): string {

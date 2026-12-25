@@ -1,3 +1,31 @@
+import {
+  flattenFocusedProcessTree,
+  flattenGroupedProcessList,
+  flattenProcessList,
+  formatDuration,
+  formatPercent,
+  splitCommandDisplay,
+  type ProcessGroupMode,
+  type ProcessGroupRow,
+  type ProcessLeafRow,
+  type ProcessNode,
+  type ProcessSortBy,
+  type ProcessTableItem,
+} from "@t3tools/client-runtime/fork/host-monitor";
+import {
+  DEFAULT_PROCESS_SORT,
+  formatProcessCount,
+  type LoadLevel,
+  nextProcessSort,
+  NO_MATCHING_PROCESSES_TEXT,
+  PROCESS_ENDED_TEXT,
+  PROCESS_FILTER_PLACEHOLDER,
+  PROCESS_GROUP_MODES,
+  PROCESS_TREE_TITLE,
+  processColumnLabel,
+  processCpuLevel,
+  processMemoryLevel,
+} from "@t3tools/client-runtime/fork/host-monitor-view";
 import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts/ipc";
 import type { HostMonitorCgroup, HostMonitorMode } from "@t3tools/contracts/fork/hostMonitor";
 import {
@@ -17,21 +45,6 @@ import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { formatBytes } from "../../lib/formatBytes";
 import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
-import {
-  flattenFocusedProcessTree,
-  flattenGroupedProcessList,
-  flattenProcessList,
-  formatDuration,
-  formatPercent,
-  splitCommandDisplay,
-  type ProcessGroupMode,
-  type ProcessGroupRow,
-  type ProcessLeafRow,
-  type ProcessNode,
-  type ProcessSortBy,
-  type ProcessTableItem,
-  type SortDirection,
-} from "./hostMonitor.logic";
 
 type ProcessMenuAction = "show-tree" | "copy-pid" | "copy-command";
 type GroupMenuAction = "copy-group-value";
@@ -42,12 +55,6 @@ interface FocusedTarget {
   readonly pid: number;
 }
 
-const GROUP_MODES: ReadonlyArray<{ readonly value: ProcessGroupMode; readonly label: string }> = [
-  { value: "processes", label: "Processes" },
-  { value: "programs", label: "Programs" },
-  { value: "cgroups", label: "Cgroups" },
-];
-
 const SORT_COLUMNS: ReadonlyArray<{ readonly value: ProcessSortBy; readonly label: string }> = [
   { value: "name", label: "Process" },
   { value: "pid", label: "PID" },
@@ -55,8 +62,6 @@ const SORT_COLUMNS: ReadonlyArray<{ readonly value: ProcessSortBy; readonly labe
   { value: "cpu", label: "CPU" },
   { value: "memory", label: "Memory" },
 ];
-
-const DESCENDING_ONLY: ReadonlySet<ProcessSortBy> = new Set(["cpu", "memory"]);
 
 /** Deeper rows keep this indent, so a deep tree never pushes into the metric columns on a phone. */
 const MAX_INDENT_DEPTH = 6;
@@ -76,41 +81,18 @@ interface LongPressState {
 const GRID =
   "grid grid-cols-[minmax(0,1fr)_5.25rem_5rem] items-center gap-x-2 sm:gap-x-3 @[38rem]/process-table:grid-cols-[minmax(0,1fr)_4.25rem_4.5rem_5.25rem_5.5rem]";
 
-function defaultDirection(sortBy: ProcessSortBy): SortDirection {
-  return sortBy === "name" || sortBy === "pid" ? "asc" : "desc";
-}
-
-function cpuTone(cpu: number | null): string {
-  if (cpu === null || cpu < 0.05) return "text-muted-foreground";
-  if (cpu >= 150) return "text-error font-medium";
-  if (cpu >= 75) return "text-warning font-medium";
-  return "text-foreground";
-}
-
-function memoryTone(rss: number, memoryTotalBytes: number): string {
-  if (memoryTotalBytes <= 0) return "text-foreground";
-  const percent = (rss / memoryTotalBytes) * 100;
-  if (percent >= 40) return "text-error font-medium";
-  if (percent >= 20) return "text-warning font-medium";
-  return "text-foreground";
-}
+const LOAD_TONE: Readonly<Record<LoadLevel, string>> = {
+  idle: "text-muted-foreground",
+  normal: "text-foreground",
+  warning: "text-warning font-medium",
+  critical: "text-error font-medium",
+};
 
 interface ProcessTableProps {
   readonly forest: ReadonlyArray<ProcessNode>;
   readonly cgroups: ReadonlyArray<HostMonitorCgroup>;
   readonly mode: HostMonitorMode;
   readonly memoryTotalBytes: number;
-}
-
-function formatToolbarCount(mode: ProcessGroupMode, count: number): string {
-  if (mode === "programs") return count === 1 ? "1 program" : `${count} programs`;
-  if (mode === "cgroups") return count === 1 ? "1 cgroup" : `${count} cgroups`;
-  return count === 1 ? "1 process" : `${count} processes`;
-}
-
-function nameColumnLabel(inTree: boolean, groupMode: ProcessGroupMode): string {
-  if (inTree || groupMode === "processes") return "Process";
-  return groupMode === "programs" ? "Program" : "Cgroup";
 }
 
 export function HostMonitorProcessTable({
@@ -120,8 +102,8 @@ export function HostMonitorProcessTable({
   memoryTotalBytes,
 }: ProcessTableProps) {
   const [groupMode, setGroupMode] = useState<ProcessGroupMode>("processes");
-  const [sortBy, setSortBy] = useState<ProcessSortBy>("cpu");
-  const [sortDir, setSortDir] = useState<SortDirection>("desc");
+  const [sort, setSort] = useState(DEFAULT_PROCESS_SORT);
+  const { sortBy, sortDir } = sort;
   const [searchQuery, setSearchQuery] = useState("");
   const [focused, setFocused] = useState<FocusedTarget | null>(null);
   const [collapsedKeys, setCollapsedKeys] = useState<ReadonlySet<string>>(() => new Set());
@@ -199,20 +181,6 @@ export function HostMonitorProcessTable({
     ? splitCommandDisplay(focusedTree.target.process.command, focusedTree.target.process.name)
         .program
     : focused?.program;
-
-  const selectSort = (next: ProcessSortBy) => {
-    if (DESCENDING_ONLY.has(next)) {
-      setSortBy(next);
-      setSortDir("desc");
-      return;
-    }
-    if (next === sortBy) {
-      setSortDir(sortDir === "asc" ? "desc" : "asc");
-      return;
-    }
-    setSortBy(next);
-    setSortDir(defaultDirection(next));
-  };
 
   const toggleCollapsed = (key: string) => {
     const next = new Set(collapsedKeys);
@@ -356,7 +324,7 @@ export function HostMonitorProcessTable({
     return true;
   };
 
-  const firstColumnLabel = nameColumnLabel(focused !== null, groupMode);
+  const firstColumnLabel = processColumnLabel(focused !== null, groupMode);
 
   return (
     <section className="@container/process-table flex min-w-0 shrink-0 grow flex-col md:min-h-0 md:flex-1">
@@ -367,14 +335,14 @@ export function HostMonitorProcessTable({
             className="shrink-0"
             value={[groupMode]}
             onValueChange={(next) => {
-              const value = GROUP_MODES.find((entry) => entry.value === next[0]);
+              const value = PROCESS_GROUP_MODES.find((entry) => entry.value === next[0]);
               if (value) {
                 setGroupMode(value.value);
                 setExpandedGroupKeys(new Set());
               }
             }}
           >
-            {GROUP_MODES.map((entry) => (
+            {PROCESS_GROUP_MODES.map((entry) => (
               <Toggle key={entry.value} value={entry.value}>
                 {entry.label}
               </Toggle>
@@ -384,13 +352,13 @@ export function HostMonitorProcessTable({
             type="search"
             size="sm"
             className="min-w-36 max-w-64 flex-1"
-            placeholder="Filter processes..."
-            aria-label="Filter processes..."
+            placeholder={PROCESS_FILTER_PLACEHOLDER}
+            aria-label={PROCESS_FILTER_PLACEHOLDER}
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.currentTarget.value)}
           />
           <span className="ms-auto shrink-0 text-xs text-muted-foreground tabular-nums">
-            {formatToolbarCount(groupMode, toolbarCount)}
+            {formatProcessCount(groupMode, toolbarCount)}
           </span>
         </div>
       ) : (
@@ -408,7 +376,7 @@ export function HostMonitorProcessTable({
               Back
             </Button>
             <span className="min-w-0 truncate text-sm text-muted-foreground tabular-nums">
-              {`Process tree · ${focusedProgram} (PID ${focused.pid})`}
+              {`${PROCESS_TREE_TITLE} · ${focusedProgram} (PID ${focused.pid})`}
             </span>
           </div>
           {focusedTree !== null && focusedTree.totalCount > 0 ? (
@@ -435,7 +403,7 @@ export function HostMonitorProcessTable({
               aria-sort={
                 sortBy === column.value ? (sortDir === "asc" ? "ascending" : "descending") : "none"
               }
-              onClick={() => selectSort(column.value)}
+              onClick={() => setSort(nextProcessSort(sort, column.value))}
               className={cn(
                 column.value === "pid" || column.value === "uptime"
                   ? "hidden @[38rem]/process-table:flex"
@@ -460,7 +428,7 @@ export function HostMonitorProcessTable({
         </div>
         {items.length === 0 ? (
           <p className="px-3 py-9 text-center text-sm text-muted-foreground sm:px-5">
-            {focused === null ? "No matching processes." : "This process is no longer running."}
+            {focused === null ? NO_MATCHING_PROCESSES_TEXT : PROCESS_ENDED_TEXT}
           </p>
         ) : (
           items.map((item) =>
@@ -586,12 +554,18 @@ function ProcessGroupTableRow({
       >
         {formatDuration(row.maxUptimeSeconds)}
       </div>
-      <div role="cell" className={cn("truncate text-end tabular-nums", cpuTone(metrics.cpu))}>
+      <div
+        role="cell"
+        className={cn("truncate text-end tabular-nums", LOAD_TONE[processCpuLevel(metrics.cpu)])}
+      >
         {formatPercent(metrics.cpu, 1)}
       </div>
       <div
         role="cell"
-        className={cn("truncate text-end tabular-nums", memoryTone(metrics.rss, memoryTotalBytes))}
+        className={cn(
+          "truncate text-end tabular-nums",
+          LOAD_TONE[processMemoryLevel(metrics.rss, memoryTotalBytes)],
+        )}
       >
         {formatBytes(metrics.rss)}
       </div>
@@ -715,12 +689,18 @@ function ProcessTableRow({
       >
         {formatDuration(process.uptimeSeconds)}
       </div>
-      <div role="cell" className={cn("truncate text-end tabular-nums", cpuTone(metrics.cpu))}>
+      <div
+        role="cell"
+        className={cn("truncate text-end tabular-nums", LOAD_TONE[processCpuLevel(metrics.cpu)])}
+      >
         {formatPercent(metrics.cpu, 1)}
       </div>
       <div
         role="cell"
-        className={cn("truncate text-end tabular-nums", memoryTone(metrics.rss, memoryTotalBytes))}
+        className={cn(
+          "truncate text-end tabular-nums",
+          LOAD_TONE[processMemoryLevel(metrics.rss, memoryTotalBytes)],
+        )}
       >
         {formatBytes(metrics.rss)}
       </div>

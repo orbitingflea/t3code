@@ -25,7 +25,7 @@ import {
 } from "../features/prompt-links/threadPromptLink.ts";
 import { t3Platform } from "../platform/native.ts";
 import { selectForgeList } from "../features/forge/forgeList.tsx";
-import type { TabRoutes } from "../routes.ts";
+import type { SettingsRoutes, TabRoutes } from "../routes.ts";
 import { environmentCatalog, environmentPresentations } from "../state/environments.ts";
 import { beginNewChat } from "../state/newChat.ts";
 import { appAtomRegistry } from "../state/registry.ts";
@@ -398,6 +398,15 @@ function resolveScheduledTaskEnvironmentId(preferred?: string): EnvironmentId | 
   return connected?.entry.target.environmentId ?? ordered[0]?.entry.target.environmentId ?? null;
 }
 
+/** Selects `tab`, or its page in Settings while the tab is not in the bar. */
+function openTabOrOverflow(tab: keyof TabRoutes, overflow: keyof SettingsRoutes): void {
+  if (hasTab(tab)) {
+    container?.navigate("Tabs", { screen: tab });
+    return;
+  }
+  showDetailInTab("SettingsTab", { name: overflow }, [], (route) => route.name === overflow);
+}
+
 /** Opens the screen `link` names, after the navigation tree mounts if it has not yet. */
 export function openAppLink(link: AppLink): void {
   if (container === null || !container.isReady()) {
@@ -409,22 +418,14 @@ export function openAppLink(link: AppLink): void {
       container.navigate("Tabs", { screen: hasTab("Chats") ? "Chats" : "SettingsTab" });
       return;
     case "usage":
-      if (hasTab("UsageTab")) {
-        container.navigate("Tabs", { screen: "UsageTab" });
-      } else {
-        showDetailInTab(
-          "SettingsTab",
-          { name: "OverflowUsage" },
-          [],
-          (route) => route.name === "OverflowUsage",
-        );
-      }
+      openTabOrOverflow("UsageTab", "OverflowUsage");
+      return;
+    case "system":
+      openTabOrOverflow("SystemTab", "OverflowSystem");
       return;
     case "workflows":
       selectForgeList("workflows");
-      container.navigate("Tabs", {
-        screen: hasTab("PullRequests") ? "PullRequests" : "SettingsTab",
-      });
+      openTabOrOverflow("PullRequests", "OverflowPullRequests");
       return;
     case "workflow-run": {
       const params = {

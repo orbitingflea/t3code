@@ -735,6 +735,8 @@ private constructor(
     "arrow.triangle.branch" -> "ic_t3_git_branch"
     "point.topleft.down.curvedto.point.bottomright.up" -> "ic_t3_git_merge"
     "exclamationmark.triangle" -> "ic_t3_warning"
+    "pause" -> "ic_pierre_pause"
+    "play.fill" -> "ic_pierre_play_fill"
     else -> null
   }
 

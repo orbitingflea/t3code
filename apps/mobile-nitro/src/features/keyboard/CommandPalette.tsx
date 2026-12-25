@@ -1,3 +1,4 @@
+import { SYSTEM_MONITOR_LABEL } from "@t3tools/client-runtime/fork/copy";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
@@ -125,6 +126,7 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   environments: "desktopcomputer",
   scheduledTasks: "clock",
   usage: "chart.bar.xaxis",
+  system: "cpu",
   archive: "archivebox",
   triage: "stethoscope",
   agents: "person.2",
@@ -479,6 +481,13 @@ function OpenCommandPaletteContent() {
         title: m(msg({ context: "command, opens usage settings" })`Usage`),
         searchTerms: ["limits", "accounts", "quota"],
         run: () => openAppLink({ kind: "usage" }),
+      },
+      {
+        key: "system",
+        kind: "action",
+        title: SYSTEM_MONITOR_LABEL,
+        searchTerms: ["monitor", "processes", "cpu", "memory", "disk"],
+        run: () => openAppLink({ kind: "system" }),
       },
       {
         key: "archive",

@@ -1,4 +1,12 @@
 import { secondTick } from "@t3tools/client-runtime/clock";
+import { buildProcessTree, formatDuration } from "@t3tools/client-runtime/fork/host-monitor";
+import {
+  HOST_MONITOR_COLLECTING_TEXT,
+  HOST_MONITOR_MODES,
+  isSnapshotStale,
+  type ReceivedSnapshot,
+  resolveShownSnapshot,
+} from "@t3tools/client-runtime/fork/host-monitor-view";
 import { AuthEnvironmentMaintainScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { HostMonitorCgroup, HostMonitorMode } from "@t3tools/contracts/fork/hostMonitor";
@@ -20,16 +28,8 @@ import { useEnvironments, usePrimaryEnvironment } from "../../state/environments
 import { useEnvironmentScopeDenied } from "../../state/session";
 import { HostMonitorCards } from "./HostMonitorCards";
 import { HostMonitorProcessTable } from "./HostMonitorProcessTable";
-import { buildProcessTree, formatDuration } from "./hostMonitor.logic";
-import { isSnapshotStale, type ReceivedSnapshot, useHostMonitorSnapshot } from "./hostMonitorState";
+import { useHostMonitorSnapshot } from "./hostMonitorState";
 
-const MODES: ReadonlyArray<{ readonly value: HostMonitorMode; readonly label: string }> = [
-  { value: "live", label: "Live" },
-  { value: "ewma30s", label: "30s" },
-  { value: "ewma5m", label: "5m" },
-];
-
-const UNAVAILABLE_TEXT = "System monitor is unavailable on this host.";
 const EMPTY_CGROUPS: ReadonlyArray<HostMonitorCgroup> = [];
 
 export function HostMonitorPage() {
@@ -138,22 +138,14 @@ function HostMonitorBody({
   if (!paused && held !== null && view.status !== "loading") {
     setHeld(null);
   }
-  const shown: ReceivedSnapshot | null = paused
-    ? held
-    : view.status === "ready"
-      ? view
-      : view.status === "loading"
-        ? held
-        : null;
+  const { shown, unavailableText } = resolveShownSnapshot({
+    view,
+    held,
+    paused,
+    unreadable: environmentId === null || denied,
+  });
   const forest = shown === null ? [] : buildProcessTree(shown.snapshot.processes, mode);
 
-  // A failed first request has no snapshot to show; polling keeps retrying behind this text.
-  const unavailableText =
-    environmentId === null || denied || (shown === null && view.stale)
-      ? UNAVAILABLE_TEXT
-      : view.status === "unavailable"
-        ? view.reason
-        : null;
   const togglePaused = () => {
     if (!paused) setHeld(shown);
     setPaused(!paused);
@@ -175,11 +167,11 @@ function HostMonitorBody({
           className="max-sm:ms-auto"
           value={[mode]}
           onValueChange={(next) => {
-            const value = MODES.find((entry) => entry.value === next[0]);
+            const value = HOST_MONITOR_MODES.find((entry) => entry.value === next[0]);
             if (value) setMode(value.value);
           }}
         >
-          {MODES.map((entry) => (
+          {HOST_MONITOR_MODES.map((entry) => (
             <Toggle key={entry.value} value={entry.value}>
               {entry.label}
             </Toggle>
@@ -198,7 +190,7 @@ function HostMonitorBody({
       {unavailableText !== null ? (
         <CenteredText>{unavailableText}</CenteredText>
       ) : shown === null ? (
-        <CenteredText>Collecting system metrics...</CenteredText>
+        <CenteredText>{HOST_MONITOR_COLLECTING_TEXT}</CenteredText>
       ) : (
         <>
           <LastUpdated shown={shown} paused={paused} pollFailed={view.stale} />
