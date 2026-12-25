@@ -227,9 +227,8 @@ export class LiveVoiceStateMachine {
 
   getSnapshot(): LiveVoiceSegmenterSnapshot {
     return {
-      phase: this.pendingMute !== null ? "muted" : this.phase,
+      phase: this.phase,
       hasBufferedSpeech:
-        this.pendingMute === null &&
         (this.phase === "speaking" || this.phase === "checking_pause") &&
         this.voicedSamples >= this.activeMinSpeechSamples(),
       hasDispatchedEarlyChunk: this.activeUtteranceId !== null,
@@ -242,7 +241,7 @@ export class LiveVoiceStateMachine {
   }
 
   isPendingMute(): boolean {
-    return this.pendingMute !== null;
+    return this.pendingMute === "mute";
   }
 
   reset(): void {
@@ -452,10 +451,7 @@ export class LiveVoiceStateMachine {
   }
 
   cancelToDraft(): ReadonlyArray<LiveVoiceSegmenterAction> {
-    if (
-      this.pendingMute !== null ||
-      (this.phase !== "speaking" && this.phase !== "checking_pause")
-    ) {
+    if (this.phase !== "speaking" && this.phase !== "checking_pause") {
       return [];
     }
     if (this.voicedSamples < this.activeMinSpeechSamples()) {
