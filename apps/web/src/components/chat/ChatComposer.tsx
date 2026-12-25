@@ -569,7 +569,7 @@ export interface ChatComposerProps {
   /** Sending resumes without the user doing anything, such as after messages load. */
   sendBlockClearsItself: boolean;
   isPreparingWorktree: boolean;
-  pendingNewWorktree?: boolean | undefined;
+  voiceCreateBlockReason?: string | null;
   canSteer: boolean;
   bannerItems: readonly ComposerBannerStackItem[];
   /** The Scroll to end button is showing just above the composer, where the level pill floats. */
@@ -2575,12 +2575,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       (providerSendBlockReason !== null &&
         selectedProviderStatus !== null &&
         isProviderCheckPending(selectedProviderStatus)),
-    disabled:
-      dictationDisabled ||
-      isRevertingCheckpoint ||
-      isPreparingWorktree ||
-      environmentUnavailable !== null,
-    pendingNewWorktree: props.pendingNewWorktree,
+    disabled: dictationDisabled || isPreparingWorktree || environmentUnavailable !== null,
+    createBlockReason: props.voiceCreateBlockReason ?? null,
     modelSelection: selectedModelSelection,
     lockedProvider,
     runtimeMode: compatibleRuntimeMode,

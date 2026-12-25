@@ -832,7 +832,7 @@ describe("Live voice UI", () => {
       readonly dictationDownload?: { downloaded: number; total: number } | null;
       readonly dictationPhase?: "idle" | "recording";
       readonly acceptsAudio?: boolean;
-      readonly pendingNewWorktree?: boolean;
+      readonly createBlockReason?: string;
       readonly liveVoiceAllowed?: boolean;
       readonly sendDisabledReason?: string;
       readonly blockClearsItself?: boolean;
@@ -863,7 +863,7 @@ describe("Live voice UI", () => {
           sendDisabledReason: overrides?.sendDisabledReason ?? null,
           blockClearsItself: overrides?.blockClearsItself ?? false,
           disabled: false,
-          pendingNewWorktree: overrides?.pendingNewWorktree ?? false,
+          createBlockReason: overrides?.createBlockReason ?? null,
           modelSelection,
           runtimeMode: "full-access",
           draftSeed: {
@@ -949,10 +949,12 @@ describe("Live voice UI", () => {
     await expect.element(screen.getByRole("button", { name: "Start voice input" })).toBeVisible();
     expect(window.localStorage.getItem(COMPOSER_VOICE_MODE_STORAGE_KEY)).toBe('"live-voice"');
 
-    // Pending worktree also falls back temporarily, then restores when ready.
-    await screen.rerender(renderModeButton({ acceptsAudio: true, pendingNewWorktree: true }));
+    // A draft voice cannot create also falls back temporarily, then restores when ready.
+    await screen.rerender(
+      renderModeButton({ acceptsAudio: true, createBlockReason: "Send a first message" }),
+    );
     await expect.element(screen.getByRole("button", { name: "Start voice input" })).toBeVisible();
-    await screen.rerender(renderModeButton({ acceptsAudio: true, pendingNewWorktree: false }));
+    await screen.rerender(renderModeButton({ acceptsAudio: true }));
     await expect.element(screen.getByRole("button", { name: "Start live voice" })).toBeVisible();
 
     // A block that lasts until the user acts leaves a working mic.
