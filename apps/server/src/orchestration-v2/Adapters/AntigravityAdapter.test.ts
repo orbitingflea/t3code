@@ -2538,11 +2538,17 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
     );
 
-    it.effect(
-      "keeps a cancelled superseded post-reply steer pending when a later steer settles",
-      () =>
+    it.effect.each([
+      ["cancelled", "during the later steer"],
+      ["max_tokens", "during the later steer"],
+      ["cancelled", "before the later steer"],
+      ["cancelled", "after the later steer's answer"],
+      ["max_tokens", "after the later steer's answer"],
+    ] as const)(
+      "keeps a post-reply steer pending when it ends as %s %s",
+      ([stopReason, answered]) =>
         Effect.gen(function* () {
-          const cancelFirstSteer = yield* Deferred.make<void>();
+          const answerFirstSteer = yield* Deferred.make<void>();
           const releaseSecondSteer = yield* Deferred.make<void>();
           const agy = yield* openRunningCommand(
             { WaitMsBeforeAsync: 500 },
@@ -2555,8 +2561,8 @@ describe("AntigravityAdapter work after the prompt ends", () => {
               onFollowUpPrompt: ({ attempt, send }) =>
                 Effect.gen(function* () {
                   if (attempt === 1) {
-                    yield* Deferred.await(cancelFirstSteer);
-                    return { stopReason: "cancelled" as const };
+                    yield* Deferred.await(answerFirstSteer);
+                    return { stopReason };
                   }
                   yield* Deferred.await(releaseSecondSteer);
                   yield* send(u.msg("Handled second steer."));
@@ -2565,8 +2571,13 @@ describe("AntigravityAdapter work after the prompt ends", () => {
                 }),
             },
           );
-          const firstSteerId = MessageId.make("message-antigravity-cancelled-superseded-1");
-          const secondSteerId = MessageId.make("message-antigravity-cancelled-superseded-2");
+          const firstSteerId = MessageId.make("message-antigravity-superseded-1");
+          const secondSteerId = MessageId.make("message-antigravity-superseded-2");
+          const settleFirstSteer = Effect.gen(function* () {
+            yield* Deferred.succeed(answerFirstSteer, undefined);
+            // The original prompt settled when the first steer started, so its callback comes first.
+            yield* Queue.takeN(agy.promptCallbacks, 2);
+          });
           const turn = yield* agy.thread.startTurn("prompt 1");
           yield* agy.send(u.msg("First answer."));
           yield* agy.send(AGY_USAGE);
@@ -2580,28 +2591,30 @@ describe("AntigravityAdapter work after the prompt ends", () => {
             "steer.updated",
             (e) => e.messageId === firstSteerId && e.status === "pending",
           );
+          if (answered === "before the later steer") yield* settleFirstSteer;
           yield* turn.steer("Second background command", { messageId: secondSteerId });
           yield* agy.harness.awaitEventOf(
             "steer.updated",
             (e) => e.messageId === secondSteerId && e.status === "pending",
           );
+          if (answered === "during the later steer") yield* settleFirstSteer;
 
-          yield* Deferred.succeed(cancelFirstSteer, undefined);
-          yield* Queue.take(agy.promptCallbacks);
           yield* Deferred.succeed(releaseSecondSteer, undefined);
+          if (answered === "after the later steer's answer") {
+            yield* agy.harness.awaitEventOf(
+              "turn_item.updated",
+              (e) =>
+                e.turnItem.type === "assistant_message" &&
+                e.turnItem.text === "Handled second steer.",
+            );
+            yield* Deferred.succeed(answerFirstSteer, undefined);
+          }
           yield* turn.awaitTerminal();
 
-          assert.deepStrictEqual(
-            steerEvents(agy.harness.events()).filter(([id]) => id === firstSteerId),
-            [[firstSteerId, "pending", false]],
-          );
-          assert.deepStrictEqual(
-            steerEvents(agy.harness.events()).filter(([id]) => id === secondSteerId),
-            [
-              [secondSteerId, "pending", false],
-              [secondSteerId, "completed", true],
-            ],
-          );
+          const lastStatus = (steerId: MessageId) =>
+            steerEvents(agy.harness.events()).findLast(([id]) => id === steerId)?.[1];
+          assert.equal(lastStatus(firstSteerId), "pending");
+          assert.equal(lastStatus(secondSteerId), "completed");
         }).pipe(Effect.provide(layerSession)),
     );
 

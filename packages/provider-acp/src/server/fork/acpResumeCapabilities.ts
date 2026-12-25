@@ -1,24 +1,36 @@
+import * as Effect from "effect/Effect";
 import type * as EffectAcpSchema from "effect-acp/compat";
+import type * as EffectAcpErrors from "effect-acp/errors";
 
-export type AcpResumeMode = "auto" | "load" | "resume";
+import type * as AcpSessionRuntime from "../AcpSessionRuntime.ts";
 
-type AcpResolvedResumeMethod = "load" | "resume";
+type AcpRuntime = AcpSessionRuntime.AcpSessionRuntime["Service"];
+type AcpResumeMethod = "load" | "resume";
+
+interface AcpResumePreference {
+  /** The agent can only continue a session this way. */
+  readonly resumeMethod?: AcpResumeMethod | undefined;
+  readonly preferResumeSession?: boolean | undefined;
+}
 
 export function resolveAcpResumeMethod(
   init: EffectAcpSchema.InitializeResponse,
-  mode?: AcpResumeMode,
-): AcpResolvedResumeMethod | null {
-  const hasResume = init.agentCapabilities?.sessionCapabilities?.resume != null;
-  if (mode === "resume") {
-    return hasResume ? "resume" : null;
-  }
-  if (init.agentCapabilities?.loadSession === true) {
-    return "load";
-  }
-  return hasResume ? "resume" : null;
+  preference: AcpResumePreference,
+): AcpResumeMethod | null {
+  const advertised = {
+    load: init.agentCapabilities?.loadSession === true,
+    resume: init.agentCapabilities?.sessionCapabilities?.resume != null,
+  };
+  const order: ReadonlyArray<AcpResumeMethod> =
+    preference.resumeMethod !== undefined
+      ? [preference.resumeMethod]
+      : preference.preferResumeSession === true
+        ? ["resume", "load"]
+        : ["load", "resume"];
+  return order.find((method) => advertised[method]) ?? null;
 }
 
-export function acpAgentFingerprint(init: EffectAcpSchema.InitializeResponse): string {
+function agentFingerprint(init: EffectAcpSchema.InitializeResponse): string {
   return JSON.stringify([
     init.agentInfo?.name ?? null,
     init.agentInfo?.version ?? null,
@@ -28,122 +40,71 @@ export function acpAgentFingerprint(init: EffectAcpSchema.InitializeResponse): s
   ]);
 }
 
-function isAcpResumeMethodUnsupportedError(error: unknown): boolean {
-  if (typeof error !== "object" || error === null || !("_tag" in error)) {
-    return false;
-  }
-  const candidate = error as {
-    readonly _tag?: unknown;
-    readonly code?: unknown;
-    readonly method?: unknown;
+const RESUME_METHOD_BY_REQUEST = new Map<string | undefined, AcpResumeMethod>([
+  ["session/load", "load"],
+  ["session/resume", "resume"],
+]);
+
+/** The resume method an agent advertised but answered with "method not found". */
+const unsupportedResumeMethod = (error: EffectAcpErrors.AcpError) =>
+  error._tag === "AcpRequestError" && error.code === -32601
+    ? RESUME_METHOD_BY_REQUEST.get(error.method)
+    : undefined;
+
+/**
+ * Knows whether the session's current agent can continue a session after its process restarts.
+ * Agents can advertise a method they reject, so a rejection holds until that agent accepts the
+ * method or a different agent build answers `initialize`.
+ */
+export function createAcpResumeCapabilityTracker(preference: AcpResumePreference) {
+  let agent: EffectAcpSchema.InitializeResponse | null = null;
+  const rejected = new Set<AcpResumeMethod>();
+
+  const observeAgent = (init: EffectAcpSchema.InitializeResponse) => {
+    if (agent === null || agentFingerprint(agent) !== agentFingerprint(init)) rejected.clear();
+    agent = init;
   };
-  return (
-    candidate._tag === "AcpRequestError" &&
-    candidate.code === -32601 &&
-    (candidate.method === "session/load" || candidate.method === "session/resume")
-  );
-}
-
-interface AcpResumeCapabilityTracker {
-  readonly lastObservedInit: EffectAcpSchema.InitializeResponse | null;
-  observeInitWhenNoActive(init: EffectAcpSchema.InitializeResponse, hasActiveSetup: boolean): void;
-  commit(init: EffectAcpSchema.InitializeResponse): void;
-  recordRejection(init: EffectAcpSchema.InitializeResponse, method: AcpResolvedResumeMethod): void;
-  clearRejection(init: EffectAcpSchema.InitializeResponse, method: AcpResolvedResumeMethod): void;
-  isRejected(init: EffectAcpSchema.InitializeResponse, method: AcpResolvedResumeMethod): boolean;
-  canResumeAfterRestart(
-    activeInit: EffectAcpSchema.InitializeResponse | null,
-    mode?: AcpResumeMode,
-  ): boolean;
-}
-
-export function createAcpResumeCapabilityTracker(): AcpResumeCapabilityTracker {
-  const rejectedByFingerprint = new Map<string, Set<AcpResolvedResumeMethod>>();
-  let lastObservedInit: EffectAcpSchema.InitializeResponse | null = null;
-
-  const isRejected = (
-    init: EffectAcpSchema.InitializeResponse,
-    method: AcpResolvedResumeMethod,
-  ): boolean => rejectedByFingerprint.get(acpAgentFingerprint(init))?.has(method) === true;
+  const trackMethod =
+    (method: AcpResumeMethod) =>
+    <A>(effect: Effect.Effect<A, EffectAcpErrors.AcpError>) =>
+      effect.pipe(
+        Effect.tap(() => Effect.sync(() => rejected.delete(method))),
+        Effect.tapError((error) =>
+          Effect.sync(() => {
+            if (unsupportedResumeMethod(error) === method) rejected.add(method);
+          }),
+        ),
+      );
 
   return {
-    get lastObservedInit() {
-      return lastObservedInit;
+    observeAgent,
+    get canResumeAfterRestart() {
+      const method = agent === null ? null : resolveAcpResumeMethod(agent, preference);
+      return method !== null && !rejected.has(method);
     },
-
-    observeInitWhenNoActive(init, hasActiveSetup) {
-      if (!hasActiveSetup) {
-        lastObservedInit = init;
-      }
-    },
-
-    commit(init) {
-      lastObservedInit = init;
-      const keepFingerprint = acpAgentFingerprint(init);
-      for (const fingerprint of rejectedByFingerprint.keys()) {
-        if (fingerprint !== keepFingerprint) {
-          rejectedByFingerprint.delete(fingerprint);
-        }
-      }
-    },
-
-    recordRejection(init, method) {
-      const fingerprint = acpAgentFingerprint(init);
-      let rejected = rejectedByFingerprint.get(fingerprint);
-      if (rejected === undefined) {
-        rejected = new Set();
-        rejectedByFingerprint.set(fingerprint, rejected);
-      }
-      rejected.add(method);
-    },
-
-    clearRejection(init, method) {
-      const fingerprint = acpAgentFingerprint(init);
-      const rejected = rejectedByFingerprint.get(fingerprint);
-      if (rejected === undefined) return;
-      rejected.delete(method);
-      if (rejected.size === 0) {
-        rejectedByFingerprint.delete(fingerprint);
-      }
-    },
-
-    isRejected,
-
-    canResumeAfterRestart(activeInit, mode) {
-      const init = activeInit ?? lastObservedInit;
-      if (init === null) return false;
-      const method = resolveAcpResumeMethod(init, mode);
-      if (method === null) return false;
-      return !isRejected(init, method);
+    /** Changes the runtime in place, because flavors keep state keyed by the runtime they made. */
+    trackRuntime: (runtime: AcpRuntime): AcpRuntime => {
+      const { initialize, start, loadSession, resumeSession } = runtime;
+      return Object.assign(runtime, {
+        initialize: () =>
+          initialize().pipe(Effect.tap((init) => Effect.sync(() => observeAgent(init)))),
+        start: () =>
+          start().pipe(
+            Effect.tapError((error) => {
+              const method = unsupportedResumeMethod(error);
+              if (method === undefined) return Effect.void;
+              return initialize().pipe(
+                Effect.map((init) => {
+                  observeAgent(init);
+                  rejected.add(method);
+                }),
+                Effect.ignore,
+              );
+            }),
+          ),
+        loadSession: (...args) => loadSession(...args).pipe(trackMethod("load")),
+        resumeSession: (...args) => resumeSession(...args).pipe(trackMethod("resume")),
+      } satisfies Partial<AcpRuntime>);
     },
   };
-}
-
-export function recordInitialResumeRejection(input: {
-  readonly tracker: AcpResumeCapabilityTracker;
-  readonly failure: unknown;
-  readonly initialCapturedInit: EffectAcpSchema.InitializeResponse | undefined;
-  readonly fallbackInit: EffectAcpSchema.InitializeResponse;
-  readonly resumeMethod?: AcpResumeMode | undefined;
-}): void {
-  if (!isAcpResumeMethodUnsupportedError(input.failure)) {
-    return;
-  }
-  const initForRejection = input.initialCapturedInit ?? input.fallbackInit;
-  const op = resolveAcpResumeMethod(initForRejection, input.resumeMethod);
-  if (op !== null) {
-    input.tracker.recordRejection(initForRejection, op);
-  }
-}
-
-export function recordResumeMethodRejectionIfUnsupported(input: {
-  readonly tracker: AcpResumeCapabilityTracker;
-  readonly init: EffectAcpSchema.InitializeResponse;
-  readonly op: AcpResolvedResumeMethod;
-  readonly error: unknown;
-}): void {
-  if (!isAcpResumeMethodUnsupportedError(input.error)) {
-    return;
-  }
-  input.tracker.recordRejection(input.init, input.op);
 }

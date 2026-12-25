@@ -31,20 +31,22 @@ export interface AntigravityRuntimeState {
   readonly appFolder: AntigravityAppFolder;
 }
 
-const runtimeStates = new WeakMap<object, AntigravityRuntimeState>();
+// An own property, so a runtime wrapped with `{ ...runtime }` keeps its state.
+const runtimeStateKey = Symbol("AntigravityRuntimeState");
 
 export function bindAntigravityRuntimeState<T extends object>(
   runtime: T,
   state: AntigravityRuntimeState,
 ): T {
-  runtimeStates.set(runtime, state);
-  return runtime;
+  return Object.assign(runtime, { [runtimeStateKey]: state });
 }
 
 export function readAntigravityRuntimeState(
   runtime: object | undefined,
 ): AntigravityRuntimeState | undefined {
-  return runtime === undefined ? undefined : runtimeStates.get(runtime);
+  return (runtime as { readonly [runtimeStateKey]?: AntigravityRuntimeState } | undefined)?.[
+    runtimeStateKey
+  ];
 }
 
 const AntigravitySessionStateSchema = Schema.fromJsonString(

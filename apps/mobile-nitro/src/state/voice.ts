@@ -54,6 +54,7 @@ import { environmentPresentations } from "./environments.ts";
 import { preferencesAtom } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession, serverEnvironment, sessionHasScope } from "./server.ts";
+import { connectedEnvironmentIdsAtom } from "./threadList.ts";
 import type { ServerModelDictationContext } from "@t3tools/contracts/fork/voiceTranscription";
 import {
   resolveServerModelDictationStatus,
@@ -402,7 +403,7 @@ export const replyVoicesAtom = Atom.family((provider: SpeechSynthesisProvider | 
   connectionAtomRuntime
     .atom((get) => {
       if (provider === null) return Effect.succeed(null);
-      const connections = [...get(environmentPresentations.presentationsAtom).keys()]
+      const connections = get(connectedEnvironmentIdsAtom)
         .map((environmentId) => get(liveVoiceConnectionAtom(environmentId)))
         .filter((prepared) => prepared !== null);
       if (connections.length === 0) return Effect.succeed(null);

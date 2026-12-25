@@ -943,7 +943,7 @@ export const AntigravityDriver: ProviderDriver<
         ...(input.onAuthorizationUrl ? { onAuthorizationUrl: input.onAuthorizationUrl } : {}),
       });
       boundRuntimeState = readAntigravityRuntimeState(runtime);
-      const wrapped = {
+      return {
         ...runtime,
         start: () =>
           runtime.start().pipe(
@@ -954,9 +954,6 @@ export const AntigravityDriver: ProviderDriver<
             ),
           ),
       };
-      return boundRuntimeState === undefined
-        ? wrapped
-        : bindAntigravityRuntimeState(wrapped, boundRuntimeState);
     });
 
     // The agy CLI ignores T3's browser helper during ACP `authenticate`, so Google sign-in runs its

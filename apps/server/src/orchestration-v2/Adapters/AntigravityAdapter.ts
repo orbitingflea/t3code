@@ -23,7 +23,6 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import {
   antigravityRuntimeSessionBelongsToOtherWorkspace,
-  bindAntigravityRuntimeState,
   makeAntigravityLiveStateResolver,
   readAntigravityRuntimeState,
   writeAntigravitySessionState,
@@ -275,7 +274,7 @@ export function makeAntigravityAcpAdapterFlavor(
       let startupDone = false;
       let cancels = 0;
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
-      const wrapped = {
+      return {
         ...runtime,
         handleReadTextFile: (handler) =>
           runtime.handleReadTextFile((request, context) =>
@@ -431,8 +430,6 @@ export function makeAntigravityAcpAdapterFlavor(
           ),
         ),
       } satisfies typeof runtime;
-      const boundState = readAntigravityRuntimeState(runtime);
-      return boundState === undefined ? wrapped : bindAntigravityRuntimeState(wrapped, boundState);
     },
     Effect.mapError((cause): EffectAcpErrors.AcpError =>
       cause._tag === "ProviderSetupError"

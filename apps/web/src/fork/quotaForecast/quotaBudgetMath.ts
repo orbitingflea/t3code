@@ -111,12 +111,11 @@ function normalizePoints(
 
 function computeBurnRate(
   rawPoints: ReadonlyArray<{ readonly tsMs: number; readonly spent: number }>,
-  bridgedPoints: ReadonlyArray<{ readonly tsMs: number; readonly spent: number }>,
   startMs: number,
-  measurementMs: number,
+  sampledMs: number,
   totalSpent: number,
 ): { readonly burnRateUsdPerDay: number; readonly burnRateWindowLabel: string } {
-  const elapsedFromStartMs = measurementMs - startMs;
+  const elapsedFromStartMs = sampledMs - startMs;
   if (elapsedFromStartMs < HOUR_MS) {
     return { burnRateUsdPerDay: 0, burnRateWindowLabel: "Month-to-date average" };
   }
@@ -129,14 +128,14 @@ function computeBurnRate(
     };
   }
 
-  const lookbackStartMs = measurementMs - lookbackSpanMs;
+  const lookbackStartMs = sampledMs - lookbackSpanMs;
   const earliestPoint = rawPoints[0];
   if (
     rawPoints.length >= 2 &&
     earliestPoint !== undefined &&
     earliestPoint.tsMs <= lookbackStartMs
   ) {
-    const spentAtLookback = interpolateSpentAt(bridgedPoints, lookbackStartMs);
+    const spentAtLookback = interpolateSpentAt(rawPoints, lookbackStartMs);
     return {
       burnRateUsdPerDay: Math.max(0, totalSpent - spentAtLookback) / BURN_LOOKBACK_DAYS,
       burnRateWindowLabel: "Last 7d average",
@@ -146,9 +145,9 @@ function computeBurnRate(
   if (
     rawPoints.length >= 2 &&
     earliestPoint !== undefined &&
-    measurementMs - earliestPoint.tsMs >= DAY_MS
+    sampledMs - earliestPoint.tsMs >= DAY_MS
   ) {
-    const spanDays = (measurementMs - earliestPoint.tsMs) / DAY_MS;
+    const spanDays = (sampledMs - earliestPoint.tsMs) / DAY_MS;
     const roundedDays = Math.max(1, Math.round(spanDays));
     return {
       burnRateUsdPerDay: Math.max(0, totalSpent - earliestPoint.spent) / spanDays,
@@ -195,20 +194,20 @@ export function buildBudgetForecastSeries(
   const currentRemainingPct = totalCap > 0 ? clampPct((remainingUsd * 100) / totalCap) : 0;
 
   const rawPoints = normalizePoints(budget.points, startMs, measurementMs);
-  const bridgedSpentPoints =
-    rawPoints.length === 0
-      ? [
+  // Billing exports lag, so the account totals are as of the last sample, not of the check.
+  const sampledMs = rawPoints.at(-1)?.tsMs ?? measurementMs;
+  const spentPoints =
+    rawPoints.length > 0
+      ? rawPoints
+      : [
           { tsMs: startMs, spent: 0 },
-          ...(measurementMs > startMs ? [{ tsMs: measurementMs, spent: effectiveSpent }] : []),
-        ]
-      : rawPoints[rawPoints.length - 1]!.tsMs < measurementMs
-        ? [...rawPoints, { tsMs: measurementMs, spent: effectiveSpent }]
-        : rawPoints;
+          ...(sampledMs > startMs ? [{ tsMs: sampledMs, spent: effectiveSpent }] : []),
+        ];
 
   const historyPoints: ForecastTimelinePoint[] =
     totalCap > 0
-      ? bridgedSpentPoints.map((pt, index) => {
-          const isFinalPoint = index === bridgedSpentPoints.length - 1 && pt.tsMs === measurementMs;
+      ? spentPoints.map((pt, index) => {
+          const isFinalPoint = index === spentPoints.length - 1;
           const ptRemaining = isFinalPoint ? remainingUsd : Math.max(0, totalCap - pt.spent);
           return {
             tsMs: pt.tsMs,
@@ -221,9 +220,8 @@ export function buildBudgetForecastSeries(
 
   const { burnRateUsdPerDay, burnRateWindowLabel } = computeBurnRate(
     rawPoints,
-    bridgedSpentPoints,
     startMs,
-    measurementMs,
+    sampledMs,
     totalSpent,
   );
 
@@ -233,7 +231,7 @@ export function buildBudgetForecastSeries(
 
   if (totalCap > 0) {
     forecastPoints.push({
-      tsMs: measurementMs,
+      tsMs: sampledMs,
       remainingPct: currentRemainingPct,
       accountCount: accounts.length,
       phase: "forecast",
@@ -241,10 +239,10 @@ export function buildBudgetForecastSeries(
 
     let pctBeforeReset = currentRemainingPct;
     if (remainingUsd <= 1e-6) {
-      firstDepletionAtMs = measurementMs;
+      firstDepletionAtMs = sampledMs;
       projectedEndRemainingUsd = 0;
       pctBeforeReset = 0;
-      if (endMs > measurementMs) {
+      if (endMs > sampledMs) {
         forecastPoints.push({
           tsMs: endMs,
           remainingPct: 0,
@@ -252,9 +250,9 @@ export function buildBudgetForecastSeries(
           phase: "forecast",
         });
       }
-    } else if (burnRateUsdPerDay > 1e-6 && endMs > measurementMs) {
+    } else if (burnRateUsdPerDay > 1e-6 && endMs > sampledMs) {
       const timeToEmptyMs = (remainingUsd / burnRateUsdPerDay) * DAY_MS;
-      const emptyAtMs = measurementMs + timeToEmptyMs;
+      const emptyAtMs = sampledMs + timeToEmptyMs;
       if (emptyAtMs < endMs) {
         firstDepletionAtMs = emptyAtMs;
         projectedEndRemainingUsd = 0;
@@ -276,7 +274,7 @@ export function buildBudgetForecastSeries(
       } else {
         projectedEndRemainingUsd = Math.max(
           0,
-          remainingUsd - burnRateUsdPerDay * ((endMs - measurementMs) / DAY_MS),
+          remainingUsd - burnRateUsdPerDay * ((endMs - sampledMs) / DAY_MS),
         );
         pctBeforeReset = clampPct((projectedEndRemainingUsd * 100) / totalCap);
         forecastPoints.push({
@@ -286,7 +284,7 @@ export function buildBudgetForecastSeries(
           phase: "forecast",
         });
       }
-    } else if (endMs > measurementMs) {
+    } else if (endMs > sampledMs) {
       forecastPoints.push({
         tsMs: endMs,
         remainingPct: currentRemainingPct,
@@ -296,7 +294,7 @@ export function buildBudgetForecastSeries(
     }
 
     const totalGainPct = 100 - pctBeforeReset;
-    if (endMs > measurementMs && totalGainPct > 0.05) {
+    if (endMs > sampledMs && totalGainPct > 0.05) {
       const projectedExtraSpend = Math.max(0, remainingUsd - projectedEndRemainingUsd);
       let unallocatedSpend = projectedExtraSpend;
       const resetEvents: ResetStepEvent[] = [];
@@ -342,7 +340,7 @@ export function buildBudgetForecastSeries(
       drainRatePctPerHour,
       firstDepletionAtMs,
       nextRefill:
-        totalCap > 0 && endMs > measurementMs
+        totalCap > 0 && endMs > sampledMs
           ? {
               atMs: endMs,
               gainPct: 100 - (forecastPoints.at(-2)?.remainingPct ?? currentRemainingPct),

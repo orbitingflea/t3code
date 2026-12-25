@@ -30,8 +30,8 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { makeAcpGracefulShutdownController } from "./fork/acpGracefulShutdown.ts";
-import { resolveAcpResumeMethod } from "./fork/acpResumeCapabilities.ts";
 import { makeAcpRuntimeContainment } from "./fork/acpRuntimeContainment.ts";
+import { requireAcpSessionClose } from "./fork/acpSessionClose.ts";
 import { appendAcpStderrTail, sanitizeAcpStderrExcerpt } from "./stderr.ts";
 import {
   collectSessionConfigOptionValues,
@@ -93,7 +93,7 @@ export interface AcpSessionRuntimeOptions {
   readonly spawn: AcpSpawnInput;
   readonly cwd: string;
   readonly resumeSessionId?: string;
-  readonly resumeMethod?: "load" | "resume" | undefined;
+  readonly resumeMethod?: "load" | "resume";
   readonly interruptPromptOnCancel?: boolean;
   readonly forceKillAfter?: Duration.Input;
   readonly gracefulStdinEofExitTimeout?: Duration.Input;
@@ -1083,8 +1083,10 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       const additionalDirectories = sessionSetupFields(initializeResult);
       if (options.resumeSessionId) {
         sessionId = options.resumeSessionId;
-        const resolvedResumeMethod = resolveAcpResumeMethod(initializeResult, options.resumeMethod);
-        if (resolvedResumeMethod === "load") {
+        if (
+          initializeResult.agentCapabilities?.loadSession === true &&
+          options.resumeMethod !== "resume"
+        ) {
           const loadPayload = {
             sessionId,
             cwd: options.cwd,
@@ -1092,7 +1094,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             mcpServers: sessionMcpServers(initializeResult),
           } satisfies EffectAcpSchema.LoadSessionRequest;
           sessionSetupResult = yield* runLoadSession(loadPayload);
-        } else if (resolvedResumeMethod === "resume") {
+        } else if (initializeResult.agentCapabilities?.sessionCapabilities?.resume != null) {
           const resumePayload = {
             sessionId,
             cwd: options.cwd,
@@ -1453,31 +1455,20 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         ),
       );
     },
-    closeSession: Effect.fn("AcpSessionRuntime.closeSession")(function* (sessionId) {
-      yield* ensureConnected;
-      const state = yield* Ref.get(startStateRef);
-      if (state._tag !== "Started") {
-        return yield* new EffectAcpErrors.AcpTransportError({
-          detail: "ACP session runtime has not been started",
-          cause: "ACP session runtime has not been started",
-        });
-      }
-      if (state.result.initializeResult.agentCapabilities?.sessionCapabilities?.close == null) {
-        return yield* new EffectAcpErrors.AcpRequestError({
-          code: -32601,
-          method: "session/close",
-          errorMessage: "ACP agent does not advertise session/close support",
-        });
-      }
-      const requestPayload = {
-        sessionId: sessionId ?? state.result.sessionId,
-      } satisfies EffectAcpSchema.CloseSessionRequest;
-      return yield* runLoggedRequest(
-        "session/close",
-        requestPayload,
-        acp.agent.closeSession(requestPayload),
-      );
-    }),
+    closeSession: (sessionId) =>
+      getStartedState.pipe(
+        Effect.flatMap(requireAcpSessionClose),
+        Effect.flatMap((started) => {
+          const requestPayload = {
+            sessionId: sessionId ?? started.sessionId,
+          } satisfies EffectAcpSchema.CloseSessionRequest;
+          return runLoggedRequest(
+            "session/close",
+            requestPayload,
+            acp.agent.closeSession(requestPayload),
+          );
+        }),
+      ),
     deleteSession: (sessionId) =>
       initialize.pipe(
         Effect.filterOrFail(

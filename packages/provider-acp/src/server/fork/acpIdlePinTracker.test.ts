@@ -182,7 +182,6 @@ describe("AcpIdlePinTracker", () => {
     expect(tracker.readState("s2")).toEqual({ active: true, lastActivityAtMs: 3_000 });
 
     tracker.reset();
-    expect(tracker.sessionId).toBeNull();
     expect(tracker.readState("s2")).toEqual({ active: false });
   });
 

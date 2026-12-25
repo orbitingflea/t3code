@@ -85,12 +85,8 @@ export const ThreadListAnytaskRollupSync = memo(function ThreadListAnytaskRollup
 export function useThreadTaskStatus(
   environmentId: EnvironmentId,
   threadId: ThreadId,
-  enabled = true,
 ): DisplayAnytaskState | null {
-  const canReadFilesystem = useEnvironmentScope(
-    enabled ? environmentId : null,
-    AuthFilesystemReadScope,
-  );
+  const canReadFilesystem = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   return useAtomValue(
     canReadFilesystem ? anytaskThreadRollupAtom(environmentId) : EMPTY_ANYTASK_THREAD_ROLLUP_ATOM,
     (rollup) => resolveDisplayAnytaskState(rollup, threadId),

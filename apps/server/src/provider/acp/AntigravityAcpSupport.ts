@@ -69,6 +69,7 @@ export interface AntigravityAcpRuntimeInput extends Omit<
   | "clientCapabilities"
   | "clientInfo"
   | "onStderr"
+  | "resumeMethod"
   | "sessionMeta"
   | "transformSessionUpdate"
   | "transformStdout"
@@ -169,7 +170,7 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
       authMethodId: (initializeResult) =>
         antigravityAuthMethodId(input.authMethod ?? "oauth-personal", initializeResult),
       authenticateEagerly: true,
-      resumeMethod: input.resumeMethod ?? "resume",
+      resumeMethod: "resume",
       cancelBehavior: "wait-for-prompt",
       forceKillAfter: "1 second",
       gracefulStdinEofExitTimeout: input.gracefulStdinEofExitTimeout ?? "5 seconds",

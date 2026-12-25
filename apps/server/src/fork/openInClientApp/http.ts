@@ -16,7 +16,7 @@ const mobileLink = (scheme: string) => (pairingUrl: string) =>
 const CLIENT_APPS = new Map([
   ["desktop", { label: "Desktop app", link: buildPairingAppLink }],
   ["android-nitro", { label: "T3 Nitro", link: mobileLink("t3nitro") }],
-  ["android-mobile", { label: "T3 Mobile", link: mobileLink("t3code-preview") }],
+  ["android-mobile", { label: "T3 Code Preview", link: mobileLink("t3code-preview") }],
 ]);
 
 const failure = (status: number) =>

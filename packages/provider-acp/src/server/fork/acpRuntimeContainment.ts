@@ -49,7 +49,6 @@ export function makeAcpRuntimeContainment(input: {
       } else {
         yield* input.agentScope.stop(input.scopeUnit);
       }
-      return;
     }
   });
   return input.useWallClock === false

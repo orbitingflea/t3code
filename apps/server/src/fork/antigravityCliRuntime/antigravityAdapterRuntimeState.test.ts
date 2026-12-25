@@ -392,7 +392,11 @@ describe("AntigravityAdapter bound runtime state and session state", () => {
             handleUnknownExtRequest: () => Effect.void,
             extMethod: () => Effect.die("unused"),
             extNotification: () => Effect.die("unused"),
-            initialize: () => Effect.succeed({ protocolVersion: 1 }),
+            initialize: () =>
+              Effect.succeed({
+                protocolVersion: 1,
+                agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } },
+              }),
           }) as unknown as AcpSessionRuntime.AcpSessionRuntime["Service"];
 
         const baseFlavor = withoutProfileHooks(
