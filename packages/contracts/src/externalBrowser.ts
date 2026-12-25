@@ -66,10 +66,14 @@ export type ExternalBrowserOriginApproval = typeof ExternalBrowserOriginApproval
 export const ExternalBrowserHostSummary = Schema.Struct({
   /** Given by the environment, and the same for as long as the browser stays paired. */
   clientId: PreviewAutomationClientId,
+  /** Stable across every environment the same browser installation connects to. */
+  browserId: Schema.optional(TrimmedNonEmptyString),
   /** The paired session serving this browser; revoking it disconnects the browser. */
   sessionId: TrimmedNonEmptyString,
   label: TrimmedNonEmptyString,
   browserName: TrimmedNonEmptyString,
+  /** The browser application itself, before any custom name the user gave it. */
+  appName: Schema.optional(TrimmedNonEmptyString),
   os: TrimmedNonEmptyString,
   /** Whether the browser runs on the environment's machine, so `localhost` means the same there. */
   loopbackShared: Schema.Boolean,
@@ -188,6 +192,8 @@ export const ExternalBrowserWsHelloMessage = Schema.Struct({
   clientId: PreviewAutomationClientId,
   label: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
   browserName: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+  /** The browser application itself, even when the user gave `browserName` a custom name. */
+  appName: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
   /** The user chose `browserName`, so the environment keeps it rather than naming the app itself. */
   named: Schema.optional(Schema.Boolean),
   os: TrimmedNonEmptyString.check(Schema.isMaxLength(32)),

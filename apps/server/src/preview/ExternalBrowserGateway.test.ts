@@ -82,6 +82,7 @@ const decodeServerFrame = Schema.decodeUnknownSync(
 const openSocket = Effect.fn(function* (
   gateway: ExternalBrowserGateway.ExternalBrowserGateway["Service"],
   sessionId: string,
+  localAppName?: Effect.Effect<string | undefined>,
 ) {
   const inbound = yield* Queue.unbounded<string>();
   const sent = yield* Queue.unbounded<ExternalBrowserWsServerMessage>();
@@ -101,7 +102,13 @@ const openSocket = Effect.fn(function* (
     }),
   });
   const served = yield* gateway
-    .serveSocket({ sessionId, socket, destroyTransport: () => undefined, writableLength: () => 0 })
+    .serveSocket({
+      sessionId,
+      socket,
+      destroyTransport: () => undefined,
+      writableLength: () => 0,
+      ...(localAppName === undefined ? {} : { localAppName }),
+    })
     .pipe(Effect.forkScoped);
   const send = (message: ExternalBrowserWsClientMessage) =>
     Queue.offer(inbound, JSON.stringify(message)).pipe(Effect.asVoid);
@@ -339,4 +346,77 @@ it.effect("the user's decision on a new origin reaches the browser that asked", 
       decision: "deny",
     });
   }).pipe(Effect.provide(layerDependencies)),
+);
+
+it.effect(
+  "preserves a browser's cross-environment identity and detected app name when renamed",
+  () =>
+    Effect.gen(function* () {
+      const { gateway } = yield* startGateway(yield* Effect.scope);
+      const localRenamedOldExt = yield* openSocket(
+        gateway,
+        "session-local",
+        Effect.succeed("Google Chrome"),
+      );
+      yield* localRenamedOldExt.send({
+        type: "hello",
+        protocolVersion: EXTERNAL_BROWSER_PROTOCOL_VERSION,
+        clientId: "ext-browser-1",
+        label: "Work on macOS",
+        browserName: "Work",
+        named: true,
+        os: "macOS",
+        loopbackShared: true,
+        supportedOperations: ["open"],
+      });
+      expect(yield* localRenamedOldExt.next).toMatchObject({ type: "welcome" });
+
+      const remoteSameBrowser = yield* openSocket(gateway, "session-remote");
+      yield* remoteSameBrowser.send({
+        type: "hello",
+        protocolVersion: EXTERNAL_BROWSER_PROTOCOL_VERSION,
+        clientId: "ext-browser-1",
+        label: "Work on macOS",
+        browserName: "Work",
+        appName: "Chrome",
+        named: true,
+        os: "macOS",
+        supportedOperations: ["open"],
+      });
+      expect(yield* remoteSameBrowser.next).toMatchObject({ type: "welcome" });
+
+      const otherBrowser = yield* openSocket(gateway, "session-other");
+      yield* otherBrowser.send({
+        type: "hello",
+        protocolVersion: EXTERNAL_BROWSER_PROTOCOL_VERSION,
+        clientId: "ext-browser-2",
+        label: "Work on macOS",
+        browserName: "Work",
+        appName: "Chrome",
+        named: true,
+        os: "macOS",
+        supportedOperations: ["open"],
+      });
+      expect(yield* otherBrowser.next).toMatchObject({ type: "welcome" });
+
+      const { hosts } = yield* gateway.snapshot;
+      const localHost = hosts.find((candidate) => candidate.sessionId === "session-local");
+      const remoteHost = hosts.find((candidate) => candidate.sessionId === "session-remote");
+      const otherHost = hosts.find((candidate) => candidate.sessionId === "session-other");
+
+      expect(localHost).toMatchObject({
+        browserName: "Work",
+        label: "Work on macOS",
+        appName: "Google Chrome",
+      });
+      expect(remoteHost).toMatchObject({
+        browserName: "Work",
+        label: "Work on macOS",
+        appName: "Chrome",
+      });
+      expect(localHost?.browserId).toBeDefined();
+      expect(localHost?.browserId).toBe(remoteHost?.browserId);
+      expect(localHost?.clientId).not.toBe(remoteHost?.clientId);
+      expect(otherHost?.browserId).not.toBe(localHost?.browserId);
+    }).pipe(Effect.provide(layerDependencies)),
 );

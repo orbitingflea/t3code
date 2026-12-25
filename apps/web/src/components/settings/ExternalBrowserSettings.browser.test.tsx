@@ -218,6 +218,181 @@ describe("YourBrowsersView", () => {
       .toBeVisible();
     await expect.element(rows.nth(1).getByRole("button", { name: "Disconnect" })).toBeVisible();
   });
+
+  it("keeps a renamed local browser matched to its installed app across environments", async () => {
+    const renamed = groupBrowsers(
+      [source("chrome", "Chrome")],
+      [
+        {
+          environmentId: local,
+          local: true,
+          hosts: [
+            host("local-work", {
+              browserId: "browser-work",
+              label: "Work on macOS",
+              browserName: "Work",
+              appName: "Google Chrome",
+              loopbackShared: true,
+            }),
+          ],
+        },
+        {
+          environmentId: nucbox,
+          local: false,
+          hosts: [
+            host("remote-work", {
+              browserId: "browser-work",
+              label: "Work on macOS",
+              browserName: "Work",
+              appName: "Chrome",
+            }),
+          ],
+        },
+      ],
+    );
+
+    await using screen = await render(
+      <YourBrowsersView
+        browsers={renamed}
+        environments={environments}
+        launchable
+        loading={false}
+        canInstall
+        onInstall={vi.fn()}
+        onPair={vi.fn()}
+        onDisconnect={vi.fn()}
+        renderPairingLink={() => <button type="button">Copy pairing link</button>}
+        renderOtherWays={() => null}
+      />,
+    );
+
+    const rows = screen.getByRole("list", { name: "Your browsers" }).getByRole("listitem");
+    expect(rows.elements()).toHaveLength(1);
+    await expect.element(rows.nth(0)).toMatchTextContent("Chrome");
+    await expect
+      .element(rows.nth(0))
+      .toMatchTextContent("Connected to Julius's MacBook Pro and 1 more");
+
+    await userEvent.click(screen.getByRole("button", { name: "Manage" }));
+    const dialog = page.getByRole("dialog", { name: "Manage Chrome" });
+    await expect.element(dialog.getByRole("button", { name: "Pair" })).toBeVisible();
+    expect(dialog.getByRole("button", { name: "Copy pairing link" }).query()).toBeNull();
+  });
+
+  it("does not claim another computer's remote browser when the local browser is unpaired", async () => {
+    const remoteChrome = host("remote-other", {
+      browserId: "browser-other",
+      label: "Chrome on macOS",
+      browserName: "Chrome",
+      appName: "Chrome",
+    });
+    const remoteLegacyChrome = host("remote-legacy", {
+      label: "Chrome on Linux",
+      browserName: "Chrome",
+      os: "Linux",
+    });
+    const grouped = groupBrowsers(
+      [source("chrome", "Chrome")],
+      [
+        { environmentId: local, local: true, hosts: [] },
+        { environmentId: nucbox, local: false, hosts: [remoteChrome] },
+        { environmentId: cups, local: false, hosts: [remoteLegacyChrome] },
+      ],
+    );
+
+    await using screen = await render(
+      <YourBrowsersView
+        browsers={grouped}
+        environments={environments}
+        launchable
+        loading={false}
+        canInstall
+        onInstall={vi.fn()}
+        onPair={vi.fn()}
+        onDisconnect={vi.fn()}
+        renderPairingLink={() => <button type="button">Copy pairing link</button>}
+        renderOtherWays={() => null}
+      />,
+    );
+
+    const rows = screen.getByRole("list", { name: "Your browsers" }).getByRole("listitem");
+    expect(rows.elements()).toHaveLength(3);
+    await expect.element(rows.nth(0)).toMatchTextContent("Chrome");
+    await expect.element(rows.nth(0)).toMatchTextContent("Not paired yet.");
+    await expect.element(rows.nth(1)).toMatchTextContent("Connected to nucbox-1");
+    await expect.element(rows.nth(2)).toMatchTextContent("Connected to cups");
+
+    await userEvent.click(rows.nth(0).getByRole("button", { name: "Set up" }));
+    const dialog = page.getByRole("dialog", { name: "Set up Chrome" });
+    const envRows = dialog.getByRole("list", { name: "Environments" }).getByRole("listitem");
+    await expect.element(envRows.nth(1).getByRole("checkbox")).toBeEnabled();
+    await expect.element(envRows.nth(2).getByRole("checkbox")).toBeEnabled();
+    expect(dialog.getByRole("button", { name: "Disconnect" }).query()).toBeNull();
+  });
+
+  it("matches a local fork to its remote connection and separates distinct remote browsers by browserId", () => {
+    const grouped = groupBrowsers(
+      [source("chrome", "Chrome"), source("helium", "Helium")],
+      [
+        {
+          environmentId: local,
+          local: true,
+          hosts: [
+            host("local-helium", {
+              browserId: "browser-helium",
+              label: "Helium on macOS",
+              browserName: "Helium",
+              appName: "Helium",
+              loopbackShared: true,
+            }),
+          ],
+        },
+        {
+          environmentId: nucbox,
+          local: false,
+          hosts: [
+            host("remote-helium", {
+              browserId: "browser-helium",
+              label: "Chrome on macOS",
+              browserName: "Chrome",
+              appName: "Chrome",
+            }),
+            host("other-a", {
+              browserId: "browser-other-a",
+              label: "Chrome on macOS",
+              browserName: "Chrome",
+              appName: "Chrome",
+            }),
+          ],
+        },
+        {
+          environmentId: cups,
+          local: false,
+          hosts: [
+            host("other-b", {
+              browserId: "browser-other-b",
+              label: "Chrome on macOS",
+              browserName: "Chrome",
+              appName: "Chrome",
+            }),
+          ],
+        },
+      ],
+    );
+
+    expect(
+      grouped.map((entry) => ({
+        name: entry.name,
+        local: entry.source !== null,
+        environments: entry.connections.map((connection) => connection.environmentId),
+      })),
+    ).toEqual([
+      { name: "Chrome", local: true, environments: [] },
+      { name: "Helium", local: true, environments: [local, nucbox] },
+      { name: "Chrome", local: false, environments: [nucbox] },
+      { name: "Chrome", local: false, environments: [cups] },
+    ]);
+  });
 });
 
 describe("OtherWaysToPair", () => {
