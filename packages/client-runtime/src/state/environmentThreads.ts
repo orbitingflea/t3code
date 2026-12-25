@@ -66,7 +66,10 @@ import {
   recordProjectionArrayReplacement,
   restoreCachedProjectionVisibility,
 } from "./orchestrationV2Projection.ts";
-import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
+import {
+  THREAD_SNAPSHOT_IDLE_MAX_ENTRIES,
+  THREAD_SNAPSHOT_IDLE_TTL_MS,
+} from "./threadRetention.ts";
 import { removedEnvironmentIds } from "./environmentStreams.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
@@ -1964,8 +1967,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 /**
  * Every open thread's live state, synced once per thread and shared by everyone reading it.
  * The sync starts with the first reader and stops as soon as the last one leaves; its resume
- * snapshot outlives it for the thread snapshot idle TTL, so a warm return paints at once and
- * catches up from its cursor.
+ * snapshot outlives it up to the thread snapshot idle TTL and idle entry cap, so a warm return
+ * paints at once and catches up from its cursor.
  */
 export class EnvironmentThreads extends Context.Service<
   EnvironmentThreads,
@@ -2010,7 +2013,9 @@ const make = Effect.gen(function* () {
   const snapshotLoader = yield* ThreadSnapshotLoader.ThreadSnapshotLoader;
   const historyGap = yield* ClientCapabilities.TimelineHistoryGaps;
   const activeResumes = new Map<EnvironmentIdType, Map<string, ThreadResumeCache>>();
-  const activeStateKeys = new Set<string>();
+  const activeStateCounts = new Map<string, number>();
+  // Effect's RcMap capacity rejects new keys instead of evicting, so track idle keys in LRU order.
+  const idleResumeKeys = new Set<string>();
   // Keyed like the live syncs, and held by each one, so it lives the idle TTL past the last.
   const resumes = yield* RcMap.make({
     lookup: (key: string) =>
@@ -2028,14 +2033,26 @@ const make = Effect.gen(function* () {
         }),
         (cache) =>
           Effect.sync(() => {
+            cache.snapshot = undefined;
+            cache.owner = undefined;
             const { environmentId } = parseThreadKey(key);
             const entries = activeResumes.get(environmentId);
             if (entries === undefined || entries.get(key) !== cache) return;
+            idleResumeKeys.delete(key);
             entries.delete(key);
             if (entries.size === 0) activeResumes.delete(environmentId);
           }),
       ),
     idleTimeToLive: THREAD_SNAPSHOT_IDLE_TTL_MS,
+  });
+  const evictOverflowIdleResumes = Effect.gen(function* () {
+    while (idleResumeKeys.size > THREAD_SNAPSHOT_IDLE_MAX_ENTRIES) {
+      const oldestKey = idleResumeKeys.values().next().value;
+      if (oldestKey === undefined) return;
+      idleResumeKeys.delete(oldestKey);
+      if (activeStateCounts.has(oldestKey)) continue;
+      yield* RcMap.invalidate(resumes, oldestKey);
+    }
   });
   // Clear idle resume snapshots on explicit removal when no live thread sync owns them;
   // mounted thread syncs clear their own resume after stopping inside `onRemoved`.
@@ -2043,7 +2060,7 @@ const make = Effect.gen(function* () {
     Stream.runForEach((environmentId) =>
       Effect.sync(() => {
         for (const [key, cache] of activeResumes.get(environmentId) ?? []) {
-          if (activeStateKeys.has(key)) continue;
+          if (activeStateCounts.has(key)) continue;
           cache.snapshot = undefined;
           cache.owner = undefined;
         }
@@ -2054,13 +2071,29 @@ const make = Effect.gen(function* () {
   const states = yield* RcMap.make({
     lookup: Effect.fn("EnvironmentThreads.sync")(function* (key: string) {
       const { environmentId, threadId } = parseThreadKey(key);
-      const resume = yield* RcMap.get(resumes, key);
-      activeStateKeys.add(key);
-      yield* Effect.addFinalizer(() =>
+      // Acquire before `resumes` so LIFO cleanup releases `resumes` first, then evicts overflow.
+      yield* Effect.acquireRelease(
         Effect.sync(() => {
-          activeStateKeys.delete(key);
+          idleResumeKeys.delete(key);
+          activeStateCounts.set(key, (activeStateCounts.get(key) ?? 0) + 1);
         }),
+        () =>
+          Effect.suspend(() => {
+            const remaining = (activeStateCounts.get(key) ?? 1) - 1;
+            if (remaining > 0) {
+              activeStateCounts.set(key, remaining);
+              return Effect.void;
+            }
+            activeStateCounts.delete(key);
+            if (activeResumes.get(environmentId)?.has(key) !== true) {
+              return Effect.void;
+            }
+            idleResumeKeys.delete(key);
+            idleResumeKeys.add(key);
+            return evictOverflowIdleResumes;
+          }),
       );
+      const resume = yield* RcMap.get(resumes, key);
       const state = yield* SubscriptionRef.make(
         resume.snapshot === undefined
           ? EMPTY_ENVIRONMENT_THREAD_STATE

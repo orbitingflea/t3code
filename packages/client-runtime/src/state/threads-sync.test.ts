@@ -64,7 +64,10 @@ import { MAX_AUTO_CONTINUE_HISTORY_PAGES } from "./threadHistoryMerge.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import * as EnvironmentThreads from "./environmentThreads.ts";
 import { makeEnvironmentThreadState, saveLatestThreadPage } from "./environmentThreads.ts";
-import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
+import {
+  THREAD_SNAPSHOT_IDLE_MAX_ENTRIES,
+  THREAD_SNAPSHOT_IDLE_TTL_MS,
+} from "./threadRetention.ts";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   type EnvironmentThreadState,
@@ -2734,5 +2737,162 @@ describe("EnvironmentThreads", () => {
       expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(2);
       expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE + 4);
     }),
+  );
+
+  it.effect(
+    "bounds idle thread resumes with LRU eviction without evicting active subscribers",
+    () =>
+      Effect.gen(function* () {
+        const persisted = new Map<ThreadId, OrchestrationV2ThreadDetailSnapshot>();
+        const diskLoads: Array<ThreadId> = [];
+        const subscribeCounts = new Map<ThreadId, number>();
+        const subscribeAfterSequences = new Map<ThreadId, number | undefined>();
+        const projectionFor = (threadId: ThreadId): OrchestrationV2ThreadProjection => ({
+          ...BASE_PROJECTION,
+          thread: { ...BASE_PROJECTION.thread, id: threadId, title: `Thread ${threadId}` },
+        });
+        const client = {
+          [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input: {
+            readonly threadId: ThreadId;
+            readonly afterSequence?: number;
+          }) =>
+            Stream.suspend(() => {
+              subscribeCounts.set(input.threadId, (subscribeCounts.get(input.threadId) ?? 0) + 1);
+              subscribeAfterSequences.set(input.threadId, input.afterSequence);
+              return Stream.concat(
+                input.afterSequence === undefined
+                  ? Stream.make(snapshot(projectionFor(input.threadId), 10), synchronized())
+                  : Stream.make(synchronized()),
+                Stream.never,
+              );
+            }),
+        } as unknown as WsRpcProtocolClient;
+        const supervisorState = yield* SubscriptionRef.make<SupervisorConnectionState>(
+          AVAILABLE_CONNECTION_STATE,
+        );
+        const supervisorSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
+          Option.some(testSession(client, Effect.succeed({ threadSnapshotPagination: true }))),
+        );
+        const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
+          Option.some(PREPARED),
+        );
+        const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+          target: TARGET,
+          state: supervisorState,
+          session: supervisorSession,
+          prepared,
+          connect: Effect.void,
+          disconnect: Effect.void,
+          retryNow: Effect.void,
+        });
+        const cache = Persistence.EnvironmentCacheStore.of({
+          loadShell: () => Effect.succeedNone,
+          saveShell: () => Effect.void,
+          loadThread: (_environmentId, threadId) =>
+            Effect.sync(() => {
+              diskLoads.push(threadId);
+              return Option.fromNullishOr(persisted.get(threadId));
+            }),
+          saveThread: (_environmentId, detail) =>
+            Effect.sync(() => {
+              persisted.set(detail.projection.thread.id, detail);
+            }),
+          saveThreadIfNewer: () => Effect.succeed(false),
+          removeThread: () => Effect.void,
+          loadServerConfig: () => Effect.succeedNone,
+          saveServerConfig: () => Effect.void,
+          loadVcsRefs: () => Effect.succeedNone,
+          saveVcsRefs: () => Effect.void,
+          removeVcsRefs: () => Effect.void,
+          clearVcsRefs: () => Effect.void,
+          clear: () => Effect.void,
+        });
+        const snapshotLoader = ThreadSnapshotLoader.ThreadSnapshotLoader.of({
+          load: (_prepared, threadId) =>
+            Effect.succeed({
+              _tag: "present" as const,
+              snapshot: { snapshotSequence: 10, projection: projectionFor(threadId) },
+            }),
+        });
+        const entries = yield* SubscriptionRef.make(new Map([[TARGET.environmentId, {}]]));
+        const registry = {
+          entries,
+          run: (_environmentId: EnvironmentId, effect: Effect.Effect<unknown>) =>
+            Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          followStream: (_environmentId: EnvironmentId, stream: Stream.Stream<unknown>) =>
+            Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"];
+        const historyController = yield* ThreadHistoryController.ThreadHistoryController.pipe(
+          Effect.provide(ThreadHistoryController.layer),
+        );
+        const context = yield* Layer.build(
+          EnvironmentThreads.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry),
+                Layer.succeed(Persistence.EnvironmentCacheStore, cache),
+                Layer.succeed(ThreadSnapshotLoader.ThreadSnapshotLoader, snapshotLoader),
+                Layer.succeed(ThreadHistoryController.ThreadHistoryController, historyController),
+              ),
+            ),
+          ),
+        );
+        const threads = Context.get(context, EnvironmentThreads.EnvironmentThreads);
+        const openAndClose = (threadId: ThreadId) =>
+          threads.changes({ environmentId: TARGET.environmentId, threadId }).pipe(
+            Stream.filter((value) => value.status === "live" && Option.isSome(value.data)),
+            Stream.runHead,
+          );
+
+        // Hold an active subscriber open across overflow churn.
+        const activeId = ThreadId.make("active-thread");
+        const activeReady = yield* Queue.unbounded<void>();
+        const activeScope = yield* Scope.make();
+        yield* threads.changes({ environmentId: TARGET.environmentId, threadId: activeId }).pipe(
+          Stream.runForEach((value) =>
+            value.status === "live" && Option.isSome(value.data)
+              ? Queue.offer(activeReady, undefined)
+              : Effect.void,
+          ),
+          Effect.forkIn(activeScope),
+        );
+        yield* Queue.take(activeReady);
+
+        const cap = THREAD_SNAPSHOT_IDLE_MAX_ENTRIES;
+        for (let i = 0; i < cap; i += 1) {
+          yield* openAndClose(ThreadId.make(`thread-${i}`));
+        }
+
+        // Refresh thread-0 so thread-1 becomes the least-recently-used idle thread.
+        diskLoads.length = 0;
+        yield* openAndClose(ThreadId.make("thread-0"));
+        expect(diskLoads).toEqual([]);
+
+        // Closing one more thread overflows the cap and evicts thread-1, not thread-0 or activeId.
+        yield* openAndClose(ThreadId.make(`thread-${cap}`));
+
+        // Active subscriber shares its live sync with zero extra subscriptions or cache loads.
+        const activeSubscribesBefore = subscribeCounts.get(activeId);
+        diskLoads.length = 0;
+        yield* openAndClose(activeId);
+        expect(diskLoads).toEqual([]);
+        expect(subscribeCounts.get(activeId)).toBe(activeSubscribesBefore);
+
+        // Retained threads (refreshed thread-0 and surviving thread-2) reopen from memory.
+        yield* openAndClose(ThreadId.make("thread-0"));
+        yield* openAndClose(ThreadId.make("thread-2"));
+        expect(diskLoads).toEqual([]);
+
+        // Evicted thread-1 reloads cleanly from disk cache and resumes via afterSequence.
+        const evictedId = ThreadId.make("thread-1");
+        const reopened = yield* openAndClose(evictedId);
+        expect(diskLoads).toEqual([evictedId]);
+        expect(subscribeAfterSequences.get(evictedId)).toBe(10);
+        expect(Option.getOrThrow(Option.getOrThrow(reopened).data).thread.title).toBe(
+          `Thread ${evictedId}`,
+        );
+
+        yield* Scope.close(activeScope, Exit.void);
+      }),
   );
 });
