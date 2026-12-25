@@ -542,6 +542,20 @@ function installInProcessAppServer(
   };
 }
 
+const SHIFT_GUARD_DELAY_MS = 500;
+
+function installShiftGuardClock() {
+  const readNow = performance.now.bind(performance);
+  let offsetMs = 0;
+  const spy = vi.spyOn(performance, "now").mockImplementation(() => readNow() + offsetMs);
+  return {
+    advance: (ms: number) => {
+      offsetMs += ms;
+    },
+    [Symbol.dispose]: () => spy.mockRestore(),
+  };
+}
+
 async function dragBetweenElements(source: Element, target: Element) {
   const from = source.getBoundingClientRect();
   const initialTo = target.getBoundingClientRect();
@@ -595,6 +609,11 @@ async function waitForSidebarLocator() {
 describe("sidebar unified Hidden shelf (real app, mock-free)", () => {
   it("supports unified Hidden shelf, right-click Hide/Unhide, banner Unhide, and drag-and-drop in default and Boring modes", async () => {
     using stack = new DisposableStack();
+    using shiftGuardClock = installShiftGuardClock();
+    const drag = (source: Element, target: Element) => {
+      shiftGuardClock.advance(SHIFT_GUARD_DELAY_MS);
+      return dragBetweenElements(source, target);
+    };
     const style = document.createElement("style");
     style.textContent = appCss;
     document.head.append(style);
@@ -723,7 +742,7 @@ describe("sidebar unified Hidden shelf (real app, mock-free)", () => {
     const hiddenHeader = document.querySelector('[data-testid="sidebar-settled-header"]');
     expect(chatNormalRow).not.toBeNull();
     expect(hiddenHeader).not.toBeNull();
-    await dragBetweenElements(chatNormalRow!, hiddenHeader!);
+    await drag(chatNormalRow!, hiddenHeader!);
 
     await vi.waitFor(() => {
       expect(
@@ -746,7 +765,7 @@ describe("sidebar unified Hidden shelf (real app, mock-free)", () => {
     );
     expect(classicHiddenRow).not.toBeNull();
     expect(normalAnchorRow).not.toBeNull();
-    await dragBetweenElements(classicHiddenRow!, normalAnchorRow!);
+    await drag(classicHiddenRow!, normalAnchorRow!);
 
     await vi.waitFor(() => {
       expect(
@@ -788,7 +807,7 @@ describe("sidebar unified Hidden shelf (real app, mock-free)", () => {
     const boringHiddenHeader = document.querySelector('[data-testid="sidebar-settled-header"]');
     expect(normalRow).not.toBeNull();
     expect(boringHiddenHeader).not.toBeNull();
-    await dragBetweenElements(normalRow!, boringHiddenHeader!);
+    await drag(normalRow!, boringHiddenHeader!);
 
     await vi.waitFor(() => {
       expect(
@@ -811,7 +830,7 @@ describe("sidebar unified Hidden shelf (real app, mock-free)", () => {
     const folderHeader = document.querySelector('[data-testid="sidebar-project-folder"]');
     expect(hiddenRow).not.toBeNull();
     expect(folderHeader).not.toBeNull();
-    await dragBetweenElements(hiddenRow!, folderHeader!);
+    await drag(hiddenRow!, folderHeader!);
 
     await vi.waitFor(() => {
       expect(
