@@ -19,18 +19,21 @@ import {
 } from "./linkedThreadSurface";
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
 import type { ChatFileAttachment } from "./types";
-import { isSplitRendered } from "./fork/rightPanelSplit/renderedSplit";
 import {
   applySplitChange,
   isUserSplitChange,
   mergePersistedRightPanelState,
+  parseOpenFileOptions,
   persistedSplitFields,
   reconcileSplit,
-  shownPanelKinds,
+  shownPanelKindsForThread,
+  type OpenFileOptions,
   type RightPanelSplit,
   type SplitChange,
   type SplitWriteKind,
 } from "./fork/rightPanelSplit/splitLayout.logic";
+
+export type { OpenFileOptions };
 
 const RIGHT_PANEL_KINDS = [
   "diff",
@@ -199,11 +202,6 @@ export interface ThreadRightPanelState {
 export interface ThreadPanelVisibility {
   inlineOpen: boolean;
   popoverOpen: boolean;
-}
-
-/** `keepExplorer`: a file dropped beside the standalone Files tab opens next to it. */
-export interface OpenFileOptions {
-  readonly keepExplorer?: boolean;
 }
 
 interface RightPanelStoreState {
@@ -1145,7 +1143,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           if (request.kind === "diff") {
             const current = selectThreadRightPanelState(state.byThreadKey, ref);
             if (current.proactiveDiffTurnId === request.turnId) return state;
-            const shownPanels = shownPanelKinds(current, isSplitRendered(threadKey));
+            const shownPanels = shownPanelKindsForThread(current, threadKey);
             const pullRequestActive =
               shownPanels.includes("pull-request") || shownPanels.includes("pull-requests");
             opened =
@@ -1412,14 +1410,13 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             if (requestedPath === ".") {
               return upsertSurface(current, singletonSurface("files"));
             }
-            const tabMode: FileTabMode = typeof options === "string" ? options : "kept";
-            const keepExplorer = typeof options === "object" && options.keepExplorer === true;
+            const { tabMode, keepExplorer } = parseOpenFileOptions(options);
             const relativePath = normalizeWorkspaceFilePath(requestedPath);
-            const baseSurfaces = keepExplorer
+            const withoutStandaloneExplorer = keepExplorer
               ? current.surfaces
               : current.surfaces.filter((surface) => surface.kind !== "files");
             const surfaceId = `file:${relativePath}` as const;
-            const existing = baseSurfaces.find(
+            const existing = withoutStandaloneExplorer.find(
               (surface): surface is FileSurface =>
                 surface.id === surfaceId && surface.kind === "file",
             );
@@ -1430,16 +1427,22 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               ++lastFileRevealRequestId,
               preview ? "preview" : "kept",
             );
-            const previewIndex = preview ? baseSurfaces.findIndex(isPreviewFileSurface) : -1;
+            const previewIndex = preview
+              ? withoutStandaloneExplorer.findIndex(isPreviewFileSurface)
+              : -1;
             return {
               ...current,
               isOpen: true,
               activeSurfaceId: surface.id,
               surfaces: existing
-                ? baseSurfaces.map((entry) => (entry.id === surface.id ? surface : entry))
+                ? withoutStandaloneExplorer.map((entry) =>
+                    entry.id === surface.id ? surface : entry,
+                  )
                 : previewIndex < 0
-                  ? [...baseSurfaces, surface]
-                  : baseSurfaces.map((entry, index) => (index === previewIndex ? surface : entry)),
+                  ? [...withoutStandaloneExplorer, surface]
+                  : withoutStandaloneExplorer.map((entry, index) =>
+                      index === previewIndex ? surface : entry,
+                    ),
             };
           }),
         ),

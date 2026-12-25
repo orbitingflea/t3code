@@ -1,6 +1,12 @@
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 
-import type { RightPanelKind, RightPanelSurface, ThreadRightPanelState } from "~/rightPanelStore";
+import type {
+  FileTabMode,
+  RightPanelKind,
+  RightPanelSurface,
+  ThreadRightPanelState,
+} from "~/rightPanelStore";
+import { isSplitRendered } from "./renderedSplit";
 
 export type PaneSide = "left" | "right";
 
@@ -506,6 +512,27 @@ export function shownPanelKinds(
   const active = thread.surfaces.find((surface) => surface.id === thread.activeSurfaceId);
   const unfocused = splitRendered ? unfocusedPaneSurface(thread) : null;
   return [active, unfocused].flatMap((surface) => (surface ? [surface.kind] : []));
+}
+
+export function shownPanelKindsForThread(
+  thread: ThreadRightPanelState,
+  threadKey: string,
+): RightPanelKind[] {
+  return shownPanelKinds(thread, isSplitRendered(threadKey));
+}
+
+/** `keepExplorer`: a file dropped beside the standalone Files tab opens next to it. */
+export interface OpenFileOptions {
+  readonly keepExplorer?: boolean;
+}
+
+export function parseOpenFileOptions(options: FileTabMode | OpenFileOptions): {
+  readonly tabMode: FileTabMode;
+  readonly keepExplorer: boolean;
+} {
+  return typeof options === "string"
+    ? { tabMode: options, keepExplorer: false }
+    : { tabMode: "kept", keepExplorer: options.keepExplorer === true };
 }
 
 export type SplitMenuAction = "split-right" | "split-left" | "move-to-other-pane" | "unsplit";
