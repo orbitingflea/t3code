@@ -205,8 +205,12 @@ const appLinking = {
       cloudConfigured: hasCloudPublicConfig(),
       isAndroid: Platform.OS === "android",
     });
-    const held = Platform.OS === "android" && url !== null && holdLaunchSheetLink(url, opensSheet);
-    return held || url === null ? launchWorkspaceURL() : url;
+    if (url === null) return launchWorkspaceURL();
+    const held =
+      Platform.OS === "android" &&
+      shouldHandleAppLink(url, hasCloudPublicConfig()) &&
+      holdLaunchSheetLink(url, opensSheet);
+    return held ? launchWorkspaceURL() : url;
   },
   getActionFromState: (
     state: Parameters<typeof getActionFromState>[0],
