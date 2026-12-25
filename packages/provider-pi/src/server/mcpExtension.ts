@@ -38,7 +38,6 @@ type McpTool = {
   readonly inputSchema?: Record<string, unknown>;
   readonly annotations?: { readonly readOnlyHint?: boolean };
   readonly outputSchema?: Record<string, unknown>;
-  readonly _meta?: Record<string, unknown>;
 };
 
 function env(name: string): string | undefined {
@@ -660,11 +659,9 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // bridge as the credential owner: mcp.json overrides native registrations.
   const supportsExposure = "registerMcpServer" in pi && typeof pi.registerMcpServer === "function";
   const directTools = new Set(["orchestrator_capabilities", "delegate_task", "task_status"]);
-  const alwaysLoadTools = new Set<string>();
   const ALIAS_PREFIX = "mcp__t3_code__";
   let deferOptionalTools = supportsExposure;
-  const isDeferred = (name: string) =>
-    deferOptionalTools && !directTools.has(name) && !alwaysLoadTools.has(name);
+  const isDeferred = (name: string) => deferOptionalTools && !directTools.has(name);
   // An alias follows its public tool: gone when --exclude-tools removed it,
   // off while a direct one is off.
   const followsPublicTool = (
@@ -685,10 +682,6 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     // model-only keeps it out of codemode.
     const prefixes = supportsExposure ? ["mcp__t3-code__", ALIAS_PREFIX] : ["mcp__t3-code__"];
     readOnlyMcpTools.clear();
-    alwaysLoadTools.clear();
-    for (const tool of catalog) {
-      if (tool._meta?.["anthropic/alwaysLoad"] === true) alwaysLoadTools.add(tool.name);
-    }
     for (const tool of catalog) {
       const name = tool.name;
       for (const prefix of prefixes) {

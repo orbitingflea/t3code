@@ -288,29 +288,6 @@ describe("Pi MCP tool exposure", () => {
     assert.equal(bridge.requests.at(-1)?.method, "tools/call");
   });
 
-  it("exposes tools annotated with anthropic/alwaysLoad directly alongside core tools", async () => {
-    const bridge = await loadMcpBridge({
-      modern: true,
-      toolSearchAvailable: true,
-      activatesOnRegistration: true,
-      extraTools: [
-        {
-          name: "voice_speak",
-          description: "Speak aloud during an active live voice call.",
-          _meta: { "anthropic/alwaysLoad": true },
-        },
-      ],
-    });
-    await bridge.handlers.get("session_start")!({ systemPrompt: "" }, discoveryContext);
-    await bridge.handlers.get("before_agent_start")!(
-      { systemPrompt: "Pi system prompt" },
-      discoveryContext,
-    );
-    const voiceTool = bridge.tools.find((tool) => tool.name === "mcp__t3-code__voice_speak");
-    assert.equal(voiceTool?.exposure, "direct");
-    assert.include(bridge.declaredTools(), "mcp__t3-code__voice_speak");
-  });
-
   it("restores gateway declarations after model switches and older tree loadouts without excluded tools", async () => {
     const bridge = await loadMcpBridge({
       modern: true,

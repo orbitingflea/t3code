@@ -74,7 +74,6 @@ export async function loadMcpBridge(
       readonly name: string;
       readonly description: string;
       readonly annotations?: { readonly readOnlyHint?: boolean };
-      readonly _meta?: Record<string, unknown>;
     }>;
   } = {},
 ) {
