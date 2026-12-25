@@ -2541,6 +2541,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       ["cancelled", "before the later steer"],
       ["cancelled", "after the later steer's answer"],
       ["max_tokens", "after the later steer's answer"],
+      ["cancelled", "after the later steer's answer and a session update"],
     ] as const)(
       "keeps a post-reply steer pending when it ends as %s %s",
       ([stopReason, answered]) =>
@@ -2559,11 +2560,18 @@ describe("AntigravityAdapter work after the prompt ends", () => {
                 Effect.gen(function* () {
                   if (attempt === 1) {
                     yield* Deferred.await(answerFirstSteer);
+                    if (answered.endsWith("session update")) {
+                      // Let the adapter take the later answer before this update reaches it.
+                      yield* TestClock.adjust(0);
+                      yield* send(AGY_USAGE);
+                    }
                     return { stopReason };
                   }
                   yield* Deferred.await(releaseSecondSteer);
                   yield* send(u.msg("Handled second steer."));
                   yield* send(AGY_USAGE);
+                  if (answered.startsWith("after"))
+                    yield* Deferred.succeed(answerFirstSteer, undefined);
                   return { stopReason: "end_turn" as const };
                 }),
             },
@@ -2597,15 +2605,6 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           if (answered === "during the later steer") yield* settleFirstSteer;
 
           yield* Deferred.succeed(releaseSecondSteer, undefined);
-          if (answered === "after the later steer's answer") {
-            yield* agy.harness.awaitEventOf(
-              "turn_item.updated",
-              (e) =>
-                e.turnItem.type === "assistant_message" &&
-                e.turnItem.text === "Handled second steer.",
-            );
-            yield* Deferred.succeed(answerFirstSteer, undefined);
-          }
           yield* turn.awaitTerminal();
 
           const lastStatus = (steerId: MessageId) =>
