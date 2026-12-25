@@ -1,6 +1,6 @@
-import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
 import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { routineSpan } from "@t3tools/shared/observability";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -17,12 +17,16 @@ import * as Scheduler from "../../scheduling/Scheduler.ts";
 import { forkParked } from "../../serverActivation.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import {
+  affectsRecovery,
+  RECOVERY_CLOCK_MARGIN_MS,
+  recoveryCandidateQuery,
+} from "../recoveryProjection.ts";
+import {
   buildTransientRetryCommand,
+  loadTransientRecoveryProjection,
   MAX_FAILURE_AGE_MS,
   transientFailureRecoveryDecision,
 } from "./TransientFailureRecovery.ts";
-
-const CLOCK_MARGIN_MS = 60_000;
 
 /**
  * Keeps failed-run candidate sweeps off the rest of the runs table. Building it is one pass over
@@ -40,11 +44,14 @@ const createFailedRunsIndex = (sql: SqlClient.SqlClient) =>
     ),
   );
 
-const affectsRecovery = (event: OrchestrationV2DomainEvent) =>
-  event.type.startsWith("thread.") ||
-  event.type === "run.updated" ||
-  event.type === "runtime-request.updated" ||
-  (event.type === "turn-item.updated" && event.payload.type === "error");
+export const transientCandidateQuery = (sql: SqlClient.SqlClient, cutoffIso: string) =>
+  recoveryCandidateQuery(sql, {
+    cutoffIso,
+    seed: sql`SELECT run.thread_id FROM orchestration_v2_projection_runs run
+      WHERE run.status = 'failed' AND run.completed_at >= ${cutoffIso}`,
+    failureWhere: sql`json_extract(e.payload_json, '$.failure.class') IN ('provider_error', 'transport_error')
+      AND json_extract(e.payload_json, '$.failure.retryable') = 1`,
+  });
 
 const makeSweep = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -74,20 +81,17 @@ const makeSweep = Effect.gen(function* () {
       const preferences = yield* settings.getSettings;
       const cutoffIso = DateTime.formatIso(
         DateTime.subtract(now, {
-          milliseconds: MAX_FAILURE_AGE_MS + CLOCK_MARGIN_MS,
+          milliseconds: MAX_FAILURE_AGE_MS + RECOVERY_CLOCK_MARGIN_MS,
         }),
       );
-      const candidates = yield* sql<{ readonly thread_id: ThreadId }>`
-        SELECT run.thread_id
-        FROM orchestration_v2_projection_runs run
-        JOIN orchestration_v2_projection_threads t ON t.thread_id = run.thread_id
-        WHERE run.status = 'failed' AND run.completed_at >= ${cutoffIso}
-          AND t.deleted_at IS NULL`;
+      const candidates = yield* transientCandidateQuery(sql, cutoffIso).pipe(
+        NodeSqliteClient.readOnly,
+      );
       let acted = false;
       let nextDueMs = Infinity;
-      for (const thread_id of new Set(candidates.map((row) => row.thread_id))) {
+      for (const { thread_id } of candidates) {
         yield* Effect.gen(function* () {
-          const projection = yield* projections.getThreadProjection(thread_id);
+          const projection = yield* loadTransientRecoveryProjection(projections, thread_id, sql);
           if (
             !resolveProjectProviderInstanceEnabled(
               preferences,

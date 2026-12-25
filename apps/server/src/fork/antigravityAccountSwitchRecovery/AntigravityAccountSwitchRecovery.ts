@@ -9,10 +9,12 @@ import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settin
 import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import type * as SqlClient from "effect/sql/SqlClient";
 import { isScheduledFreshRun } from "../../orchestration-v2/contextBoundary.ts";
 import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { continuationFailedBeforePrompt } from "../../orchestration-v2/RestartBackgroundNote.ts";
 import type * as ServerSettings from "../../serverSettings.ts";
+import { loadBoundedRecoveryProjection } from "../recoveryProjection.ts";
 
 export const ACCOUNT_SWITCH_RETRY_PREFIX = "account-switch-retry:";
 export const MAX_ACCOUNT_SWITCH_RETRIES = 3;
@@ -26,23 +28,14 @@ const toMs = DateTime.toEpochMillis;
 export const loadRecoveryProjection = (
   store: ProjectionStore.ProjectionStoreV2["Service"],
   threadId: ThreadId,
+  sql?: SqlClient.SqlClient,
 ) =>
-  store.getThreadRecords(
-    threadId,
-    [
-      "runs",
-      "messages",
-      "turnItems",
-      "providerTurns",
-      "runtimeRequests",
-      "attempts",
-      "providerThreads",
-    ],
-    {
-      turnItemTypes: ["error", "user_message", "run_interrupt_request"],
-      runtimeRequestStatuses: ["pending"],
-    },
-  );
+  loadBoundedRecoveryProjection(store, threadId, {
+    retryPrefix: ACCOUNT_SWITCH_RETRY_PREFIX,
+    maxConsecutiveRetries: MAX_ACCOUNT_SWITCH_RETRIES,
+    includeAntigravityContext: true,
+    ...(sql === undefined ? {} : { sql }),
+  });
 
 type Projection = Effect.Success<ReturnType<typeof loadRecoveryProjection>>;
 

@@ -83,6 +83,7 @@ import {
   ACCOUNT_SWITCH_RETRY_PREFIX,
   antigravityAccountSwitchRecoveryDecision,
   buildAccountSwitchRetryCommand,
+  loadRecoveryProjection,
   MAX_ACCOUNT_SWITCH_AGE_MS,
   MAX_ACCOUNT_SWITCH_RETRIES,
 } from "./AntigravityAccountSwitchRecovery.ts";
@@ -631,6 +632,7 @@ const withWorker = <A>(
   body: (ctx: {
     readonly dispatched: Queue.Queue<{ readonly commandId: string; readonly messageId: string }>;
     readonly sql: SqlClient.SqlClient;
+    readonly store: ProjectionStore.ProjectionStoreV2["Service"];
     readonly stateDir: string;
     readonly tokenPath: string;
     readonly liveSessionRef: Ref.Ref<
@@ -792,6 +794,7 @@ const withWorker = <A>(
       return yield* body({
         dispatched,
         sql,
+        store,
         stateDir,
         tokenPath,
         liveSessionRef,
@@ -857,26 +860,58 @@ const withWorker = <A>(
   });
 
 describe("AntigravityAccountSwitchRecoveryWorker", () => {
-  it.effect("uses the 099_BackgroundRecoveryIndexes partial index for candidate sweeps", () =>
-    withWorker(({ sql }) =>
-      Effect.gen(function* () {
-        const plan = yield* sql<{ readonly detail: string }>`
-          EXPLAIN QUERY PLAN
-          SELECT t.thread_id FROM orchestration_v2_projection_threads t
-          WHERE t.deleted_at IS NULL AND t.archived_at IS NULL AND t.thread_id IN (
-            SELECT f.thread_id FROM orchestration_v2_projection_turn_items f
-            WHERE f.type = 'error' AND f.status = 'failed'
-              AND CASE WHEN json_valid(f.payload_json)
-                THEN json_extract(f.payload_json, '$.failure.class') = 'usage_limit' ELSE 0 END
-          )`.pipe(Effect.orDie);
-        assert.isTrue(
-          plan.some((row) =>
-            row.detail.includes("orchestration_v2_projection_turn_items_usage_limit_idx"),
-          ),
-          `expected usage_limit partial index, got: ${plan.map((r) => r.detail).join("; ")}`,
-        );
-      }),
-    ),
+  it.effect(
+    "uses partial and last-executed indexes and bounds projection loads to the latest run",
+    () =>
+      withWorker(({ sql, store, fail }) =>
+        Effect.gen(function* () {
+          const [querySql, params] =
+            AntigravityAccountSwitchRecoveryWorker.antigravityCandidateQuery(
+              sql,
+              DateTime.formatIso(at(-60)),
+            ).compile();
+          const plan = yield* sql
+            .unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${querySql}`, params)
+            .pipe(Effect.orDie);
+          const summary = plan.map((r) => r.detail).join("; ");
+          assert.isTrue(
+            plan.some((r) =>
+              r.detail.includes("orchestration_v2_projection_turn_items_usage_limit_idx"),
+            ),
+            `expected usage_limit partial index, got: ${summary}`,
+          );
+          assert.isTrue(
+            plan.some((r) =>
+              r.detail.includes("orchestration_v2_projection_runs_last_executed_idx"),
+            ),
+            `expected last_executed index, got: ${summary}`,
+          );
+          assert.deepStrictEqual(
+            yield* AntigravityAccountSwitchRecoveryWorker.antigravityCandidateQuery(
+              sql,
+              DateTime.formatIso(at(-60)),
+            ).pipe(Effect.orDie),
+            [{ thread_id: threadId }],
+          );
+          // Expired cutoff excludes historical usage_limit threads before loading records.
+          assert.deepStrictEqual(
+            yield* AntigravityAccountSwitchRecoveryWorker.antigravityCandidateQuery(
+              sql,
+              DateTime.formatIso(at(60)),
+            ).pipe(Effect.orDie),
+            [],
+          );
+          // Bounded loader fetches only the latest run's items instead of full run history.
+          yield* fail(2, 10, "user-msg-2");
+          const proj = yield* loadRecoveryProjection(store, threadId, sql).pipe(Effect.orDie);
+          assert.deepStrictEqual(
+            proj.runs.map((r) => r.id),
+            [runId(2)],
+          );
+          assert.isTrue(proj.turnItems.every((i) => i.runId === runId(2)));
+          assert.isTrue(proj.attempts.every((a) => a.runId === runId(2)));
+        }),
+      ),
   );
 
   it.effect("dispatches immediately when a live session reports accountChanged", () =>
