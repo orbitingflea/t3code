@@ -13,25 +13,33 @@ import { liveVoiceStatusLabel } from "./liveVoiceStatus.ts";
 
 const ACTION = 44;
 const ICON = 16;
+const TINT = 32;
 
 function BarAction(props: {
   readonly icon: string;
   readonly title: string;
   readonly onPress: () => void;
+  readonly tone?: "danger";
 }) {
   const theme = useTheme();
+  const danger = props.tone === "danger";
   return (
     <Pressable
       onPress={props.onPress}
       accessibilityTitle={props.title}
       layout={{ width: ACTION, height: ACTION, justifyContent: "center", alignItems: "center" }}
     >
-      <Icon name={props.icon} size={ICON} color={theme.foreground} />
+      <View
+        layout={{ width: TINT, height: TINT, justifyContent: "center", alignItems: "center" }}
+        style={danger ? { background: theme.dangerBackground, cornerRadius: TINT / 2 } : undefined}
+      >
+        <Icon name={props.icon} size={ICON} color={danger ? theme.danger : theme.foreground} />
+      </View>
     </Pressable>
   );
 }
 
-/** The live voice conversation running in this thread: what it is doing, and mute. */
+/** The live voice conversation running in this thread: what it is doing, mute and hang up. */
 export function LiveVoiceBar(props: { readonly threadRef: ScopedThreadRef }) {
   const theme = useTheme();
   const m = useMessages();
@@ -102,6 +110,14 @@ export function LiveVoiceBar(props: { readonly threadRef: ScopedThreadRef }) {
               : m(msg({ context: "microphone" })`Mute`)
           }
           onPress={liveVoiceSession.toggleMute}
+        />
+      )}
+      {failed ? null : (
+        <BarAction
+          icon="phone.down.fill"
+          title={m(msg("Hang up"))}
+          onPress={liveVoiceSession.hangUp}
+          tone="danger"
         />
       )}
     </View>

@@ -56,7 +56,7 @@ export function useComposerVoiceButton(input: {
     liveVoiceAvailable: liveAvailable,
     activeLiveMode: null,
   });
-  // The composer shows its hang-up button instead.
+  // The bar above the composer hangs up.
   if (effectiveMode === null || input.liveHere) return null;
   if (!dictation.shown && !dictation.active && !liveAvailable) return null;
 

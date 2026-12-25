@@ -253,14 +253,19 @@ function RoundButton(props: {
   readonly enabled?: boolean;
   /** A spinner in place of the icon; presses do nothing. */
   readonly busy?: boolean;
-  readonly tone?: "danger";
+  readonly tone?: "danger" | "neutral";
   /** A native menu over the button, opened by a long press. */
   readonly menu?: React.ReactNode;
 }) {
   const theme = useTheme();
+  const tone =
+    props.tone === "danger"
+      ? { background: theme.dangerBackground, icon: theme.danger }
+      : props.tone === "neutral"
+        ? { background: theme.composerActionNeutral, icon: theme.foreground }
+        : { background: theme.primary, icon: theme.primaryForeground };
   const busy = props.busy === true;
   const enabled = (props.enabled ?? true) && !busy;
-  const danger = props.tone === "danger";
   const sendSize = props.large ? 42 : 30;
   const sendIconSize = props.large ? 19 : 15;
   const iconSize = props.large ? 20 : 18;
@@ -287,12 +292,7 @@ function RoundButton(props: {
             alignItems: "center",
           }}
           style={{
-            background:
-              !enabled && !busy
-                ? theme.composerSendDisabled
-                : danger
-                  ? theme.dangerBackground
-                  : theme.primary,
+            background: !enabled && !busy ? theme.composerActionNeutral : tone.background,
             cornerRadius: sendSize / 2,
           }}
         >
@@ -302,7 +302,7 @@ function RoundButton(props: {
             <Icon
               name={props.icon}
               size={sendIconSize}
-              color={!enabled ? theme.tertiary : danger ? theme.danger : theme.primaryForeground}
+              color={enabled ? tone.icon : theme.tertiary}
             />
           )}
         </View>
@@ -1231,10 +1231,14 @@ export const Composer = memo(function Composer(props: {
   );
   const empty = !hasContent;
   const onStop = props.run?.controls.interruptibleRunId != null ? props.run.onStop : null;
-  const showHangUp = liveHere && empty && queuedEdit === null && !dictating;
   const showStop = empty && onStop !== null && queuedEdit === null && !dictating;
   const showResume =
-    empty && !showStop && !workspaceBlocked && queuedEdit === null && controls?.canResume === true;
+    empty &&
+    !liveHere &&
+    !showStop &&
+    !workspaceBlocked &&
+    queuedEdit === null &&
+    controls?.canResume === true;
   const compaction = useCompactBeforeSend(props.threadRef, composerKey, {
     enabled:
       props.run !== undefined &&
@@ -1584,10 +1588,8 @@ export const Composer = memo(function Composer(props: {
     }
   }, [dictation.sendReady, sendOpen, importsPending, attachments, draftKey]);
 
-  const hungUpAt = useRef(0);
   const resume = async () => {
-    // A double tap on Hang up may reach Stop, but must not start the agent again.
-    if (resuming || props.run === undefined || Date.now() - hungUpAt.current < 500) return;
+    if (resuming || props.run === undefined) return;
     setResuming(true);
     await props.run.onResume();
     setResuming(false);
@@ -1818,26 +1820,12 @@ export const Composer = memo(function Composer(props: {
         enabled={canOperate}
       />
     );
-  const hangUpButton = liveHere ? (
-    <RoundButton
-      icon="phone.down.fill"
-      title={m(msg("Hang up"))}
-      onPress={() => {
-        hungUpAt.current = Date.now();
-        liveVoiceSession.hangUp();
-      }}
-      filled={showHangUp}
-      large={usesLargeControls}
-      tone="danger"
-    />
-  ) : null;
   const trailingControls = (
     <>
       {compactControl}
       {/* The expanded row spells out the model, as apps/mobile's expanded toolbar does. */}
       <ModelChip threadRef={props.threadRef} compact={!expanded} />
       {expanded ? <View layout={{ flex: 1 }} /> : null}
-      {showHangUp ? null : hangUpButton}
       {voiceButton === null ? null : voiceButton.mode === "dictation" ? (
         <VoiceButton
           icon={
@@ -1882,8 +1870,15 @@ export const Composer = memo(function Composer(props: {
           busy={dictation.sendQueued}
           onSend={sendDictation}
         />
-      ) : showHangUp ? (
-        hangUpButton
+      ) : showStop && liveHere ? (
+        <RoundButton
+          icon="stop.fill"
+          title={m(msg("Hang up"))}
+          onPress={liveVoiceSession.hangUp}
+          filled
+          large={usesLargeControls}
+          tone="neutral"
+        />
       ) : showStop ? (
         <RoundButton
           icon="stop.fill"
@@ -1986,7 +1981,7 @@ export const Composer = memo(function Composer(props: {
           request={props.run.userInput}
           canOperate={canOperate}
           onStop={onStop}
-          composerShowsStop={showStop && !showHangUp}
+          composerShowsStop={showStop}
         />
       ) : null}
       {queuedEdit === null ? null : (
