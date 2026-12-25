@@ -8,7 +8,7 @@ import type {
   ForecastSeriesResult,
   ForecastTimelinePoint,
   ResetStepEvent,
-} from "./quotaForecastMath";
+} from "./quotaForecastMath.ts";
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -86,7 +86,7 @@ function toAccountRows(
         atOrPastRotate: acct.rotateAt !== undefined && acct.spent >= acct.rotateAt,
       };
     })
-    .toSorted((left, right) => {
+    .sort((left, right) => {
       if (left.active !== right.active) return left.active ? -1 : 1;
       return right.spent - left.spent || left.label.localeCompare(right.label);
     });
@@ -105,7 +105,7 @@ function normalizePoints(
     byTs.set(tsMs, prev === undefined ? pt.spent : Math.max(prev, pt.spent));
   }
   return [...byTs.entries()]
-    .toSorted((a, b) => a[0] - b[0])
+    .sort((a, b) => a[0] - b[0])
     .map(([tsMs, spent]) => ({ tsMs, spent: Math.max(0, spent) }));
 }
 

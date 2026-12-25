@@ -66,25 +66,21 @@ export const FORECAST_PROVIDERS: ReadonlyArray<{
   readonly id: QuotaForecastProvider;
   readonly driver: ServerProvider["driver"];
   readonly label: string;
-  readonly color: string;
 }> = [
   {
     id: "claude",
     driver: ProviderDriverKind.make("claudeAgent"),
     label: "Claude",
-    color: "light-dark(#c45a37,#fa9079)",
   },
   {
     id: "codex",
     driver: ProviderDriverKind.make("codex"),
     label: "Codex",
-    color: "light-dark(#3976bf,#8bbafa)",
   },
   {
     id: "agy",
     driver: ProviderDriverKind.make("antigravity"),
     label: "Antigravity",
-    color: "#8c7bd1",
   },
 ];
 
@@ -269,7 +265,7 @@ export function discoverAntigravityFamilies(
     }
   }
   return [...keys]
-    .toSorted((a, b) => familySortRank(a) - familySortRank(b) || a.localeCompare(b))
+    .sort((a, b) => familySortRank(a) - familySortRank(b) || a.localeCompare(b))
     .map((key) => ({ key, label: formatAntigravityFamilyLabel(key) }));
 }
 
@@ -292,7 +288,7 @@ export function mergeHistoryPoints(
     }
   }
   return [...byTs.entries()]
-    .toSorted((a, b) => a[0] - b[0])
+    .sort((a, b) => a[0] - b[0])
     .map(([ts, accountsMap]) => ({
       ts,
       accounts: [...accountsMap.values()],
@@ -324,7 +320,7 @@ function historyWindowForAccount(
     if (family && account.families[family]) {
       scoped = account.families[family];
     } else if (!family) {
-      const firstKey = Object.keys(account.families).toSorted(
+      const firstKey = Object.keys(account.families).sort(
         (a, b) => familySortRank(a) - familySortRank(b) || a.localeCompare(b),
       )[0];
       scoped = firstKey ? account.families[firstKey] : account.windows;

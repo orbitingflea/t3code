@@ -1,0 +1,223 @@
+import type {
+  ForecastSeriesResult,
+  ForecastTimelinePoint,
+  ResetStepEvent,
+} from "./quotaForecastMath.ts";
+
+export interface ForecastReadout {
+  readonly x: number;
+  readonly y: number;
+  readonly tsMs: number;
+  readonly remainingPct: number;
+  readonly phase: "history" | "forecast";
+  readonly resetEvents: ReadonlyArray<ResetStepEvent>;
+}
+
+export interface ForecastPlotArea {
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
+}
+
+const dateFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+const timeFormat = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
+export const formatForecastDate = (tsMs: number) => dateFormat.format(tsMs);
+export const formatForecastTime = (tsMs: number) => timeFormat.format(tsMs);
+
+function formatAxisTick(tsMs: number, nowMs: number, spanMs: number): string {
+  const diffMs = tsMs - nowMs;
+  if (Math.abs(diffMs) < 90_000) return "Now";
+  if (spanMs <= 48 * 3_600_000) {
+    const hours = Math.round(diffMs / 3_600_000);
+    if (hours === 0) return "Now";
+    return hours > 0 ? `+${hours}h` : `${hours}h`;
+  }
+  return formatForecastDate(tsMs);
+}
+
+function buildPolylinePath(
+  points: ReadonlyArray<ForecastTimelinePoint>,
+  toX: (ts: number) => number,
+  toY: (pct: number) => number,
+): string {
+  if (points.length === 0) return "";
+  let path = "";
+  for (let i = 0; i < points.length; i += 1) {
+    const pt = points[i]!;
+    const cmd = i === 0 ? "M" : "L";
+    path += `${cmd}${toX(pt.tsMs).toFixed(1)},${toY(pt.remainingPct).toFixed(1)} `;
+  }
+  return path.trim();
+}
+
+function buildAreaPath(
+  points: ReadonlyArray<ForecastTimelinePoint>,
+  toX: (ts: number) => number,
+  toY: (pct: number) => number,
+  baselineY: number,
+): string {
+  if (points.length < 2) return "";
+  const line = buildPolylinePath(points, toX, toY);
+  const firstX = toX(points[0]!.tsMs).toFixed(1);
+  const lastX = toX(points[points.length - 1]!.tsMs).toFixed(1);
+  return `${line} L${lastX},${baselineY.toFixed(1)} L${firstX},${baselineY.toFixed(1)} Z`;
+}
+
+function computeXTicks(
+  startMs: number,
+  nowMs: number,
+  endMs: number,
+  plotWidth: number,
+): ReadonlyArray<number> {
+  const spanMs = endMs - startMs;
+  if (spanMs <= 0) return [nowMs];
+  const maxTicks = Math.max(3, Math.min(7, Math.floor(plotWidth / 92)));
+  const candidates = [
+    3_600_000,
+    2 * 3_600_000,
+    3 * 3_600_000,
+    6 * 3_600_000,
+    12 * 3_600_000,
+    24 * 3_600_000,
+    48 * 3_600_000,
+    4 * 24 * 3_600_000,
+    7 * 24 * 3_600_000,
+    10 * 24 * 3_600_000,
+    14 * 24 * 3_600_000,
+  ];
+  let step = candidates[candidates.length - 1]!;
+  for (const candidate of candidates) {
+    if (spanMs / candidate <= maxTicks) {
+      step = candidate;
+      break;
+    }
+  }
+  const edgeGapMs = (64 / plotWidth) * spanMs;
+  const ticks: number[] = [];
+  if (nowMs - startMs >= edgeGapMs) ticks.push(startMs);
+  const firstOffset = Math.ceil((startMs - nowMs) / step);
+  const lastOffset = Math.floor((endMs - nowMs) / step);
+  for (let k = firstOffset; k <= lastOffset; k += 1) {
+    const ts = nowMs + k * step;
+    if (k === 0 || (ts - startMs >= edgeGapMs && endMs - ts >= edgeGapMs)) ticks.push(ts);
+  }
+  if (endMs - nowMs >= edgeGapMs) ticks.push(endMs);
+  return ticks;
+}
+
+function sampleSeriesAt(
+  series: ForecastSeriesResult,
+  targetTsMs: number,
+  toX: (ts: number) => number,
+  toY: (pct: number) => number,
+): ForecastReadout | null {
+  const targetX = toX(targetTsMs);
+  // Prefer snapping to an explicit refill step when the pointer is within 10px of one.
+  let snappedStep: ForecastTimelinePoint | null = null;
+  let bestStepDist = 11;
+  for (const pt of series.forecastPoints) {
+    if (!pt.resetEvents?.length) continue;
+    const dist = Math.abs(toX(pt.tsMs) - targetX);
+    if (dist < bestStepDist) {
+      bestStepDist = dist;
+      snappedStep = pt;
+    }
+  }
+  if (snappedStep) {
+    return {
+      x: toX(snappedStep.tsMs),
+      y: toY(snappedStep.remainingPct),
+      tsMs: snappedStep.tsMs,
+      remainingPct: snappedStep.remainingPct,
+      phase: "forecast",
+      resetEvents: snappedStep.resetEvents ?? [],
+    };
+  }
+
+  const historyEnd = series.historyPoints.at(-1);
+  const isHistory = historyEnd !== undefined && targetTsMs <= historyEnd.tsMs;
+  const pts = isHistory ? series.historyPoints : series.forecastPoints;
+  if (pts.length === 0) return null;
+
+  const first = pts[0]!;
+  const last = pts[pts.length - 1]!;
+  if (targetTsMs <= first.tsMs) {
+    return {
+      x: toX(first.tsMs),
+      y: toY(first.remainingPct),
+      tsMs: first.tsMs,
+      remainingPct: first.remainingPct,
+      phase: first.phase,
+      resetEvents: [],
+    };
+  }
+  if (targetTsMs >= last.tsMs) {
+    return {
+      x: toX(last.tsMs),
+      y: toY(last.remainingPct),
+      tsMs: last.tsMs,
+      remainingPct: last.remainingPct,
+      phase: last.phase,
+      resetEvents: [],
+    };
+  }
+
+  for (let i = 1; i < pts.length; i += 1) {
+    const prev = pts[i - 1]!;
+    const curr = pts[i]!;
+    if (curr.tsMs < targetTsMs) continue;
+    const span = curr.tsMs - prev.tsMs;
+    const ratio = span > 0 ? (targetTsMs - prev.tsMs) / span : 1;
+    const pct = prev.remainingPct + (curr.remainingPct - prev.remainingPct) * ratio;
+    return {
+      x: toX(targetTsMs),
+      y: toY(pct),
+      tsMs: targetTsMs,
+      remainingPct: pct,
+      phase: curr.phase,
+      resetEvents: [],
+    };
+  }
+  return null;
+}
+
+export function layoutForecastChart(series: ForecastSeriesResult, area: ForecastPlotArea) {
+  const { left, right, top, bottom } = area;
+  const plotWidth = right - left;
+  const spanMs = Math.max(1, series.endMs - series.startMs);
+  const toX = (tsMs: number) => left + ((tsMs - series.startMs) / spanMs) * plotWidth;
+  const toY = (pct: number) => bottom - (Math.max(0, Math.min(100, pct)) / 100) * (bottom - top);
+  const { historyPoints, forecastPoints, firstDepletionAtMs } = series;
+  return {
+    nowX: toX(series.nowMs),
+    toX,
+    toY,
+    historyLine: buildPolylinePath(historyPoints, toX, toY),
+    historyArea: buildAreaPath(historyPoints, toX, toY, bottom),
+    forecastLine: buildPolylinePath(forecastPoints, toX, toY),
+    forecastArea: buildAreaPath(forecastPoints, toX, toY, bottom),
+    xTicks: computeXTicks(series.startMs, series.nowMs, series.endMs, plotWidth).map((tsMs) => ({
+      tsMs,
+      x: toX(tsMs),
+      label: formatAxisTick(tsMs, series.nowMs, spanMs),
+    })),
+    resetMarkers: forecastPoints
+      .filter((point) => Boolean(point.resetEvents?.length))
+      .map((point) => ({ x: toX(point.tsMs), y: toY(point.remainingPct) })),
+    depletionX:
+      firstDepletionAtMs !== null && firstDepletionAtMs <= series.endMs
+        ? toX(firstDepletionAtMs)
+        : null,
+    sampleAt: (x: number) => {
+      const ratio = (Math.max(left, Math.min(right, x)) - left) / plotWidth;
+      return sampleSeriesAt(series, series.startMs + ratio * spanMs, toX, toY);
+    },
+  };
+}

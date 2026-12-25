@@ -37,6 +37,8 @@ import {
 import { useNavigation } from "nitro-ui-navigation";
 import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
+import { FORECAST_VIEW, QuotaForecast } from "../../fork/quotaForecast/QuotaForecast.tsx";
+import { refreshQuotaForecast } from "../../fork/quotaForecast/quotaForecastState.ts";
 import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { environmentPresentations } from "../../state/environments.ts";
@@ -60,12 +62,13 @@ import { PROVIDER_LABEL, PROVIDER_ORDER } from "./usageProviders.ts";
 import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
-type UsageView = UsageChartMetric | "limits";
+type UsageView = UsageChartMetric | "limits" | typeof FORECAST_VIEW.value;
 const TOKENS_LABEL = msg({ context: "usage view tab" })`Tokens`;
 const VIEW_OPTIONS = [
   { value: "cost", label: msg({ context: "usage view tab" })`Cost` },
   { value: "tokens", label: TOKENS_LABEL },
   { value: "limits", label: msg({ context: "usage view tab, subscription limits" })`Limits` },
+  FORECAST_VIEW,
 ] as const satisfies readonly { value: UsageView; label: string | Msg }[];
 
 const WINDOW_OPTIONS = [
@@ -112,7 +115,8 @@ export function UsageScreen() {
     readonly days: number;
     readonly window: ReturnType<typeof makeWindow>;
   } | null>(null);
-  const showingLimits = view === "limits";
+  const showingForecast = view === FORECAST_VIEW.value;
+  const showingLimits = view === "limits" || showingForecast;
   const accessPending = useAtomValue(usageAccessPendingAtom);
   const loadsUsage = !showingLimits || accessPending;
   const resolvedWindowSelection =
@@ -140,7 +144,10 @@ export function UsageScreen() {
     })),
   );
   const isFocused = useIsFocused();
-  const limits = useRefreshLimits(selectedEnvironmentIds, isFocused && showingLimits);
+  const limits = useRefreshLimits(
+    showingForecast ? null : selectedEnvironmentIds,
+    isFocused && showingLimits,
+  );
   const sourceMessages = showingLimits
     ? []
     : usageSourceMessages(
@@ -166,7 +173,7 @@ export function UsageScreen() {
       );
 
   const selectView = useCallback((next: UsageView) => {
-    if (next !== "limits") {
+    if (next !== "limits" && next !== FORECAST_VIEW.value) {
       setWindowSelection((current) => current ?? { days: 30, window: makeWindow(30) });
     }
     setView(next);
@@ -191,6 +198,11 @@ export function UsageScreen() {
       refreshingRef.current = false;
       setRefreshingUsage(false);
     });
+  };
+
+  const refreshLimits = () => {
+    if (showingForecast) refreshQuotaForecast();
+    void limits.refresh();
   };
 
   const chartDays =
@@ -254,7 +266,7 @@ export function UsageScreen() {
   };
 
   const filters = [
-    ...(showEnvironmentFilter ? [environmentFilter] : []),
+    ...(showEnvironmentFilter && !showingForecast ? [environmentFilter] : []),
     ...(!showingLimits && environments.length > 0 ? [providerFilter] : []),
   ];
 
@@ -291,7 +303,7 @@ export function UsageScreen() {
     [failedLabelsKey],
   );
   const limitBlocks = useUsageLimitBlocks({
-    enabled: showingLimits,
+    enabled: view === "limits",
     now: limits.now,
     failedLabels: stableFailedLabels,
     selectedEnvironmentIds,
@@ -301,6 +313,8 @@ export function UsageScreen() {
 
   if (accessPrompts.length > 0) {
     add("access", <UsageAccessCard prompts={accessPrompts} />, JSON.stringify(accessPrompts));
+  } else if (showingForecast) {
+    add("forecast", <QuotaForecast />, "forecast");
   } else if (showingLimits) {
     for (const block of limitBlocks) blocks.push(block);
   } else if (window !== null) {
@@ -458,7 +472,7 @@ export function UsageScreen() {
           ? {
               refreshControl: {
                 refreshing: showingLimits ? limits.refreshing : refreshingUsage,
-                onRefresh: showingLimits ? () => void limits.refresh() : refreshWindow,
+                onRefresh: showingLimits ? refreshLimits : refreshWindow,
               },
             }
           : {})}

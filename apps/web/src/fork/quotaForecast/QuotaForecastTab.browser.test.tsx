@@ -19,7 +19,6 @@ import { render } from "../../../test/render";
 import { removeLocalStorageItem } from "../../hooks/useLocalStorage";
 import { environmentPresentations } from "../../state/presentation";
 import { QuotaForecastTab } from "./QuotaForecastTab";
-import { SEVEN_DAY_HORIZON } from "./quotaForecastMath";
 import { quotaForecastBudgetsAtom, quotaForecastHistoryAtom } from "./quotaForecastState";
 
 const NOW_MS = Date.parse("2026-12-20T12:00:00.000Z");
@@ -27,8 +26,8 @@ const FORECAST_NOW_MS = Date.parse("2030-06-15T12:00:00.000Z");
 const CHECKED_AT = "2026-12-20T11:59:00.000Z";
 const ENV_ID = EnvironmentId.make("env-1");
 const SEVEN_DAY_QUERY_INPUT = {
-  lookbackSeconds: Math.round(SEVEN_DAY_HORIZON.lookbackMs / 1000),
-  stepSeconds: SEVEN_DAY_HORIZON.stepSeconds,
+  lookbackSeconds: 172_800,
+  stepSeconds: 1_800,
 } as const;
 
 function makeProvider(

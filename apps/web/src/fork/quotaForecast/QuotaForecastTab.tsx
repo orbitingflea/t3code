@@ -1,7 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { QuotaForecastProvider } from "@t3tools/contracts/fork/quotaForecast";
-import { collectLimitAccounts } from "@t3tools/shared/usageLimits";
+import {
+  resolveQuotaForecast,
+  selectQuotaForecast,
+} from "@t3tools/client-runtime/fork/quota-forecast-view";
 import { ArrowRightLeftIcon, CloudIcon } from "lucide-react";
 import { useEffect, useImperativeHandle, useState, type Ref } from "react";
 
@@ -10,65 +11,21 @@ import { Button } from "../../components/ui/button";
 import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { environmentPresentations } from "../../state/presentation";
-import { QuotaForecastBudgetSkeleton, QuotaForecastBudgetView } from "./QuotaForecastBudgetView";
-import { QuotaForecastPoolView } from "./QuotaForecastPoolView";
-import {
-  buildForecastSeries,
-  collectHistoryWeights,
-  discoverAntigravityFamilies,
-  extractLiveForecastAccounts,
-  FIVE_HOUR_DURATION_MS,
-  FIVE_HOUR_HORIZON,
-  FORECAST_PROVIDERS,
-  HORIZON_BY_LABEL,
-  HORIZON_OPTIONS,
-  mergeHistoryPoints,
-  SEVEN_DAY_DURATION_MS,
-  SEVEN_DAY_HORIZON,
-} from "./quotaForecastMath";
 import {
   updateQuotaForecastPreferences,
   useQuotaForecastPreferences,
 } from "./quotaForecastPreferences";
 import { useQuotaForecastBudgets, useQuotaForecastHistory } from "./quotaForecastState";
+import { QuotaForecastBudgetSkeleton, QuotaForecastView } from "./QuotaForecastView";
 
 export const FORECAST_TAB = { value: "forecast", label: "Forecast" } as const;
-const BUDGET_TAB_PREFIX = "budget:";
 
-function isForecastProvider(value: string | null | undefined): value is QuotaForecastProvider {
-  return FORECAST_PROVIDERS.some((item) => item.id === value);
-}
-
-function budgetTabKey(id: string): string {
-  return `${BUDGET_TAB_PREFIX}${id}`;
-}
-
-function poolEnvironmentPriority(presentation: {
-  readonly connection: { readonly phase: string };
-  readonly serverConfig: {
-    readonly usageLimitSources?: ReadonlyArray<{ readonly kind: string }> | undefined;
-    readonly settings?:
-      | {
-          readonly usageLimitSources?:
-            | Readonly<Record<string, { readonly enabled: boolean; readonly kind: string }>>
-            | undefined;
-        }
-      | undefined;
-  } | null;
-}): number {
-  const { serverConfig } = presentation;
-  if (serverConfig === null) return 0;
-  const hasLivePool =
-    serverConfig.usageLimitSources?.some((source) => source.kind === "pool") ?? false;
-  const hasConfiguredPool =
-    hasLivePool ||
-    Object.values(serverConfig.settings?.usageLimitSources ?? {}).some(
-      (source) => source.enabled && source.kind === "pool",
-    );
-  if (!hasConfiguredPool) return 0;
-  if (presentation.connection.phase !== "connected") return 1;
-  return hasLivePool ? 3 : 2;
-}
+const BUDGET_COLOR = "light-dark(#2a8560,#5fd3a4)";
+const PROVIDER_COLORS = {
+  claude: "light-dark(#c45a37,#fa9079)",
+  codex: "light-dark(#3976bf,#8bbafa)",
+  agy: "#8c7bd1",
+} as const;
 
 export function QuotaForecastTab({
   now: refreshedAt,
@@ -80,134 +37,31 @@ export function QuotaForecastTab({
   const [openedAt, setOpenedAt] = useState(() => Date.now());
   const nowMs = Math.max(refreshedAt, openedAt, Date.parse(`${useNowMinute()}:00Z`));
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
-
   const preferences = useQuotaForecastPreferences();
-  const activeHorizon = HORIZON_BY_LABEL[preferences.horizon];
-
-  const allLimitAccounts = collectLimitAccounts(presentations);
-  const availableProvider = FORECAST_PROVIDERS.find((item) =>
-    allLimitAccounts.some((acct) => acct.driver === item.driver && !acct.limits.unavailable),
-  )?.id;
-
-  const { windowKind } = activeHorizon;
-  const weekly = windowKind === "sevenDay";
-  const windowDurationMs = weekly ? SEVEN_DAY_DURATION_MS : FIVE_HOUR_DURATION_MS;
-  const windowHorizons = HORIZON_OPTIONS.filter((item) => item.windowKind === windowKind);
-
-  let queryEnvId: EnvironmentId | null = null;
-  let queryEnvPriority = 0;
-  for (const [envId, presentation] of presentations) {
-    const priority = poolEnvironmentPriority(presentation);
-    if (priority > queryEnvPriority) {
-      queryEnvId = envId;
-      queryEnvPriority = priority;
-    }
-  }
-  const hasPoolSources = queryEnvId !== null;
-
-  const lookbackSeconds = Math.round(activeHorizon.lookbackMs / 1000);
-  const historyState = useQuotaForecastHistory(queryEnvId, {
-    lookbackSeconds,
-    stepSeconds: activeHorizon.stepSeconds,
-  });
-  const budgetsState = useQuotaForecastBudgets();
-  const { budgets } = budgetsState;
-
-  const preferredBudgetId =
-    preferences.provider?.startsWith(BUDGET_TAB_PREFIX) === true
-      ? preferences.provider.slice(BUDGET_TAB_PREFIX.length)
-      : null;
-  const activeBudget =
-    preferredBudgetId !== null
-      ? (budgets.find((item) => item.id === preferredBudgetId) ?? null)
-      : availableProvider === undefined && preferences.provider === null
-        ? (budgets[0] ?? null)
-        : null;
-  const waitingForPreferredBudget =
-    preferredBudgetId !== null && activeBudget === null && budgetsState.loading;
-
-  const provider: QuotaForecastProvider = isForecastProvider(preferences.provider)
-    ? preferences.provider
-    : (availableProvider ?? "claude");
-  const providerMeta =
-    FORECAST_PROVIDERS.find((item) => item.id === provider) ?? FORECAST_PROVIDERS[0]!;
-  const activeSelectionKey = activeBudget
-    ? budgetTabKey(activeBudget.id)
-    : waitingForPreferredBudget && preferences.provider !== null
-      ? preferences.provider
-      : provider;
+  const { budgets, refreshBudgets } = useQuotaForecastBudgets();
+  const selection = selectQuotaForecast(presentations, preferences, budgets);
+  const { budget, horizon, waitingForBudget } = selection;
+  const history = useQuotaForecastHistory(selection.environmentId, selection.historyInput);
+  const { families, family, preferencesToSave, waitingForHistory, view, emptyText } =
+    resolveQuotaForecast({
+      presentations,
+      preferences,
+      selection,
+      history: history.data,
+      historyError: history.error,
+      nowMs,
+    });
 
   useImperativeHandle(refreshRef, () => () => {
     setOpenedAt(Date.now());
-    historyState.refetch();
-    budgetsState.refetch();
+    history.refresh();
+    refreshBudgets();
   });
-
-  const historySources = historyState.data?.sources ?? [];
-  const agyFamilies =
-    activeBudget === null && !waitingForPreferredBudget && provider === "agy"
-      ? discoverAntigravityFamilies(presentations, historySources)
-      : [];
-  const activeFamily =
-    provider === "agy"
-      ? (agyFamilies.find((f) => f.key === preferences.family)?.key ?? agyFamilies[0]?.key)
-      : undefined;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- locks the first auto-selected provider and Antigravity model family into the preferences store so later arrivals or switches keep the displayed selection.
   useEffect(() => {
-    const resolvedInitial =
-      preferences.provider ??
-      availableProvider ??
-      (budgets[0] ? budgetTabKey(budgets[0].id) : null);
-    const nextProvider =
-      preferredBudgetId !== null && !waitingForPreferredBudget && activeBudget === null
-        ? (availableProvider ?? "claude")
-        : resolvedInitial;
-    const nextFamily = preferences.family ?? activeFamily ?? null;
-    if (nextProvider !== preferences.provider || nextFamily !== preferences.family) {
-      updateQuotaForecastPreferences({ provider: nextProvider, family: nextFamily });
-    }
-  }, [
-    activeBudget,
-    activeFamily,
-    availableProvider,
-    budgets,
-    preferredBudgetId,
-    preferences.family,
-    preferences.provider,
-    waitingForPreferredBudget,
-  ]);
-
-  const liveAccounts = extractLiveForecastAccounts(
-    presentations,
-    provider,
-    windowKind,
-    activeFamily,
-    nowMs,
-  );
-  const mergedHistory = mergeHistoryPoints(historySources);
-  const liveSources =
-    queryEnvId === null
-      ? []
-      : (presentations.get(queryEnvId)?.serverConfig?.usageLimitSources ?? []);
-  const series = buildForecastSeries({
-    nowMs,
-    lookbackMs: activeHorizon.lookbackMs,
-    horizonMs: activeHorizon.horizonMs,
-    windowDurationMs,
-    liveAccounts,
-    historyPoints: mergedHistory,
-    historyWeights: collectHistoryWeights(liveSources, windowKind),
-    provider,
-    windowKind,
-    family: activeFamily,
+    if (preferencesToSave) updateQuotaForecastPreferences(preferencesToSave);
   });
-
-  const sourceErrors = historySources
-    .filter((source) => source.error)
-    .map((source) => `${source.label}: ${source.error}`);
-  const waitingForHistory =
-    hasPoolSources && historyState.data === null && historyState.error === null;
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -215,75 +69,57 @@ export function QuotaForecastTab({
         <ToggleGroup
           aria-label="Provider"
           variant="segmented"
-          value={[activeSelectionKey]}
+          value={[selection.key]}
           onValueChange={(next) => {
-            const value = next[0];
-            if (!value) return;
-            if (isForecastProvider(value)) {
-              updateQuotaForecastPreferences({ provider: value });
-              return;
-            }
-            if (
-              value.startsWith(BUDGET_TAB_PREFIX) &&
-              budgets.some((item) => budgetTabKey(item.id) === value)
-            ) {
-              updateQuotaForecastPreferences({ provider: value });
-            }
+            if (next[0]) updateQuotaForecastPreferences({ provider: next[0] });
           }}
         >
-          {FORECAST_PROVIDERS.map((item) => (
-            <Toggle key={item.id} value={item.id}>
+          {selection.options.map((option) => (
+            <Toggle key={option.key} value={option.key}>
               <span className="inline-flex items-center gap-1.5">
-                <ProviderInstanceIcon
-                  driverKind={item.driver}
-                  displayName={item.label}
-                  indicatorBackground="var(--background)"
-                  className="size-3.5 shrink-0"
-                  iconClassName="size-3.5"
-                />
-                {item.label}
-              </span>
-            </Toggle>
-          ))}
-          {budgets.map((budget) => (
-            <Toggle key={budgetTabKey(budget.id)} value={budgetTabKey(budget.id)}>
-              <span className="inline-flex items-center gap-1.5">
-                <CloudIcon aria-hidden="true" className="size-3.5 shrink-0" />
-                {budget.label}
+                {option.driver ? (
+                  <ProviderInstanceIcon
+                    driverKind={option.driver}
+                    displayName={option.label}
+                    indicatorBackground="var(--background)"
+                    className="size-3.5 shrink-0"
+                    iconClassName="size-3.5"
+                  />
+                ) : (
+                  <CloudIcon aria-hidden="true" className="size-3.5 shrink-0" />
+                )}
+                {option.label}
               </span>
             </Toggle>
           ))}
         </ToggleGroup>
 
-        {activeBudget === null && !waitingForPreferredBudget ? (
+        {budget === null && !waitingForBudget ? (
           <>
             <Button
               size="compact"
               variant="outline"
-              title={weekly ? "Switch to 5 hours" : "Switch to weekly"}
+              title={horizon.windowKind === "sevenDay" ? "Switch to 5 hours" : "Switch to weekly"}
               onClick={() =>
-                updateQuotaForecastPreferences({
-                  horizon: (weekly ? FIVE_HOUR_HORIZON : SEVEN_DAY_HORIZON).label,
-                })
+                updateQuotaForecastPreferences({ horizon: selection.otherWindowHorizon })
               }
             >
-              {weekly ? "weekly" : "5 hours"}
+              {selection.windowLabel}
               <ArrowRightLeftIcon aria-hidden="true" />
             </Button>
 
-            {provider === "agy" && agyFamilies.length > 1 && activeFamily ? (
+            {families.length > 1 && family ? (
               <ToggleGroup
                 aria-label="Model family"
                 variant="segmented"
-                value={[activeFamily]}
+                value={[family]}
                 onValueChange={(next) => {
-                  const val = next[0];
-                  if (val) updateQuotaForecastPreferences({ family: val });
+                  if (next[0]) updateQuotaForecastPreferences({ family: next[0] });
                 }}
               >
-                {agyFamilies.map((fam) => (
-                  <Toggle key={fam.key} value={fam.key}>
-                    {fam.label}
+                {families.map((item) => (
+                  <Toggle key={item.key} value={item.key}>
+                    {item.label}
                   </Toggle>
                 ))}
               </ToggleGroup>
@@ -293,43 +129,36 @@ export function QuotaForecastTab({
               <ToggleGroup
                 aria-label="Forecast horizon"
                 variant="segmented"
-                value={[activeHorizon.label]}
+                value={[horizon.label]}
                 onValueChange={(next) => {
-                  const selected = windowHorizons.find((item) => item.label === next[0]);
+                  const selected = selection.horizons.find((item) => item.label === next[0]);
                   if (selected) updateQuotaForecastPreferences({ horizon: selected.label });
                 }}
               >
-                {windowHorizons.map((opt) => (
-                  <Toggle key={opt.label} value={opt.label}>
-                    {opt.label}
+                {selection.horizons.map((item) => (
+                  <Toggle key={item.label} value={item.label}>
+                    {item.label}
                   </Toggle>
                 ))}
               </ToggleGroup>
             </div>
           </>
-        ) : activeBudget?.periodLabel ? (
+        ) : budget?.periodLabel ? (
           <span className="ms-auto text-xs text-muted-foreground tabular-nums">
-            {activeBudget.periodLabel}
+            {budget.periodLabel}
           </span>
         ) : null}
       </div>
 
-      {waitingForPreferredBudget ? (
+      {waitingForBudget ? (
         <QuotaForecastBudgetSkeleton />
-      ) : activeBudget !== null ? (
-        <QuotaForecastBudgetView budget={activeBudget} nowMs={nowMs} />
+      ) : view === null ? (
+        <p className="py-8 text-sm text-muted-foreground">{emptyText}</p>
       ) : (
-        <QuotaForecastPoolView
-          series={series}
-          providerLabel={providerMeta.label}
-          providerColor={providerMeta.color}
-          windowKind={windowKind}
-          horizonLabel={activeHorizon.label}
-          nowMs={nowMs}
-          hasPoolSources={hasPoolSources}
+        <QuotaForecastView
+          view={view}
+          color={budget ? BUDGET_COLOR : PROVIDER_COLORS[selection.provider.id]}
           waitingForHistory={waitingForHistory}
-          historyError={historyState.error}
-          sourceErrors={sourceErrors}
         />
       )}
     </div>
