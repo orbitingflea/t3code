@@ -537,14 +537,16 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <
         if (target === undefined) return yield* here(params);
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
         yield* (remote as RemoteCheck<typeof params>)(params);
-        yield* assertMcpRemoteToolCallerNotSealed(
-          name,
-          scope.thread?.threadId,
-          Option.getOrUndefined(
-            yield* Effect.serviceOption(ThreadManagement.ThreadManagementService),
-          ),
-          (message) => new OrchestratorMcpFailure({ code: "invalid_request", message }),
-        );
+        if (name === "t3_thread_send" && scope.thread !== undefined) {
+          yield* assertMcpRemoteToolCallerNotSealed(
+            name,
+            scope.thread.threadId,
+            Option.getOrUndefined(
+              yield* Effect.serviceOption(ThreadManagement.ThreadManagementService),
+            ),
+            (message) => new OrchestratorMcpFailure({ code: "invalid_request", message }),
+          );
+        }
         if (Option.isNone(forwarding)) return yield* linksUnavailable;
         const result = yield* forwarding.value.call(scope, tool, target, {
           ...params,

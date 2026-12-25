@@ -2,7 +2,14 @@ import { expect, it } from "@effect/vitest";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  EventId,
+  MessageId,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { DeviceId } from "@t3tools/contracts/device";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { PreviewTabId } from "@t3tools/contracts/preview";
@@ -475,16 +482,57 @@ it.effect("saves the uncapped screenshot while the agent sees the capped one", (
   ).pipe(Effect.provide(layerTest)),
 );
 
+const layerExternalTest = McpHttpServer.layerPreviewToolkit.pipe(
+  Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+  Layer.provideMerge(
+    McpToolAccessTestkit.threadRunLayer({
+      runId: RunId.make("run:mcp-test"),
+      userMessageId: MessageId.make("msg:mcp-test"),
+      runtimeMode: "full-access",
+    }),
+  ),
+  Layer.provideMerge(ServerSettings.layerTest()),
+  Layer.provideMerge(PreviewAutomationBroker.layer),
+  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-http-server-ext-" })),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
+
 it.effect("a browser that withholds the picture still answers with what it read", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      yield* serveSnapshots("mcp-withheld-client", {
-        ...snapshotResult,
-        screenshot: { width: 10, height: 5 },
-      });
+      const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+      const connected = yield* Deferred.make<void>();
+      const clientId = "mcp-withheld-client";
+      const events = yield* broker.connect(
+        { clientId, environmentId },
+        {
+          external: {
+            label: "Chrome on Linux",
+            browserName: "Chrome",
+            os: "Linux",
+            loopbackShared: true,
+          },
+        },
+      );
+      yield* Stream.runForEach(events, (event) =>
+        event.type === "connected"
+          ? Deferred.succeed(connected, undefined)
+          : broker.respond({
+              clientId,
+              connectionId: event.connectionId,
+              requestId: event.request.requestId,
+              ok: true,
+              result: {
+                ...snapshotResult,
+                screenshot: { width: 10, height: 5 },
+              },
+            }),
+      ).pipe(Effect.forkScoped);
+      yield* Deferred.await(connected);
+      yield* broker.bindThread(threadId, clientId);
 
       const snapshot = yield* callSnapshot({
-        tabId: alternateTabId,
+        tabId: PreviewTabId.make("ext:withheld"),
         save: true,
         includeImage: true,
       });
@@ -498,7 +546,35 @@ it.effect("a browser that withholds the picture still answers with what it read"
         text: expect.stringContaining("No picture included"),
       });
     }),
-  ).pipe(Effect.provide(layerTest)),
+  ).pipe(Effect.provide(layerExternalTest)),
+);
+
+it.effect(
+  "fails built-in preview_snapshot with invalid_request when requested PNG pixels are missing",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* serveSnapshots("mcp-missing-png-client", {
+          ...snapshotResult,
+          screenshot: { width: 10, height: 5 },
+        });
+
+        const snapshot = yield* callSnapshot({
+          tabId: alternateTabId,
+          save: true,
+          includeImage: true,
+        });
+
+        expect(snapshot.isError).toBe(true);
+        expect(snapshot.structuredContent).toMatchObject({
+          error: {
+            _tag: "OrchestratorMcpFailure",
+            operation: "snapshot",
+            message: "Preview snapshot did not contain requested PNG pixels.",
+          },
+        });
+      }),
+    ).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("keeps screenshot results only for provider instances that recover them", () =>

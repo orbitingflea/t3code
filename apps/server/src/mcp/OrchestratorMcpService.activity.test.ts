@@ -827,6 +827,100 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
     }),
   );
 
+  it.effect("readThread expands assistant citations on user messages with voice transcripts", () =>
+    Effect.gen(function* () {
+      const voiceCitationId = TurnItemId.make("voice-citation");
+      const voiceQuote = serializeAssistantCitation({
+        version: 1,
+        environmentId,
+        threadId: parentThreadId,
+        messageId: MessageId.make("answer-voice"),
+        text: "Quoted excerpt",
+        comment: "Clarify this",
+        start: 0,
+        end: "Quoted excerpt".length,
+        prefix: "",
+        suffix: "",
+      });
+      const shell = makeShell({ threadId: parentThreadId, title: "Parent" });
+      const projection = makeProjection(shell, {
+        runs: [makeRun({ id: activeRunId, ordinal: 1, status: "running" })],
+      });
+      const voiceRow: OrchestrationV2ThreadProjection["visibleTurnItems"][number] = {
+        position: 0,
+        visibility: "local",
+        sourceThreadId: parentThreadId,
+        sourceItemId: voiceCitationId,
+        item: {
+          id: voiceCitationId,
+          threadId: parentThreadId,
+          runId: activeRunId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 0,
+          type: "user_message",
+          messageId: MessageId.make("voice-citation-msg"),
+          createdBy: "user",
+          creationSource: "web",
+          inputIntent: "turn_start",
+          text: `Check ${voiceQuote}`,
+          attachments: [
+            {
+              type: "file",
+              id: "voice-1",
+              name: "Voice.wav",
+              mimeType: "audio/wav",
+              sizeBytes: 32_044,
+            },
+          ],
+          voiceTranscripts: {
+            "voice-1": {
+              status: "completed",
+              transcript: "Spoken follow-up",
+              updatedAt: "2026-12-20T01:00:00.000Z",
+            },
+          },
+          status: "completed",
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+        },
+      };
+      const layer = layerService({
+        getTimelinePage: () =>
+          Effect.succeed({
+            items: [voiceRow],
+            totalItems: 1,
+            hasMore: false,
+            hasEarlier: false,
+          }),
+        getThreadRecords: () => Effect.succeed(projection),
+        getProjectThreadRecords: () => Effect.succeed(projection),
+        getRunCount: () => Effect.succeed(projection.runs.length),
+        getThreadShell: () => Effect.succeed(shell),
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const result = yield* service.readThread(makeScope(), {
+          threadId: parentThreadId,
+          view: "messages",
+          itemId: voiceCitationId,
+          maxCharsPerItem: 2_000,
+        });
+        const text = result.items[0]?.text ?? "";
+        expect(text).toContain("Spoken follow-up");
+        expect(text).toContain("<assistant_citations>");
+        expect(text).toContain("Quoted excerpt");
+        expect(text).toContain("Clarify this");
+        expect(text).not.toContain("t3-citation://");
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
   it.effect("readThread returns the newest items that fit the response budget", () =>
     Effect.gen(function* () {
       const shell = makeShell({ threadId: parentThreadId, title: "Parent" });

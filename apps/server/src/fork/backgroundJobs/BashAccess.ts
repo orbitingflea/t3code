@@ -22,6 +22,8 @@ export class T3BashUnavailableError extends Schema.TaggedError<T3BashUnavailable
   }
 }
 
+export const BASH_PROXY_DIRECT_TOOLS = ["bash"] as const;
+
 export const BASH_PROVIDERS = {
   claudeAgent: { disallowedTools: ["Bash", "PowerShell", "Monitor"] },
   codex: { threadConfig: { "features.shell_tool": false } },

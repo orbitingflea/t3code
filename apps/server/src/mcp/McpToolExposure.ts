@@ -2,6 +2,7 @@ import type { McpToolExposureMode } from "@t3tools/provider-core/server/mcpSessi
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
+import { BASH_PROXY_DIRECT_TOOLS } from "../fork/backgroundJobs/BashAccess.ts";
 import { SPOKEN_CALL_DIRECT_TOOLS } from "../fork/spokenCall/SpokenCallMcpAccess.ts";
 import { TREE_CHAT_DIRECT_TOOLS } from "../fork/treeChat/TreeChatMcpAccess.ts";
 
@@ -18,7 +19,11 @@ const DIRECT_TOOLS: ReadonlySet<string> = new Set([
   ...TREE_CHAT_DIRECT_TOOLS,
 ]);
 
-const PROXY_DIRECT_TOOLS: ReadonlySet<string> = new Set([...DIRECT_TOOLS, TOOL_CALL, "bash"]);
+const PROXY_DIRECT_TOOLS: ReadonlySet<string> = new Set([
+  ...DIRECT_TOOLS,
+  TOOL_CALL,
+  ...BASH_PROXY_DIRECT_TOOLS,
+]);
 
 const MAX_RESULTS = 10;
 // Antigravity caps inline MCP tool results around 10 KB; stay comfortably under it so JSON schemas never truncate.

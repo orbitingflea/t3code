@@ -1496,13 +1496,15 @@ function timelineItem(input: {
   const voiceTranscripts = item.type === "user_message" ? item.voiceTranscripts : undefined;
   const itemText =
     item.type === "user_message" && hasVoiceTranscripts(voiceTranscripts)
-      ? renderVoiceMessageText({
-          text: item.text,
-          attachments: item.attachments,
-          context: item.context,
-          voiceTranscripts,
-          mode: "display",
-        })
+      ? expandAssistantCitationsForProvider(
+          renderVoiceMessageText({
+            text: item.text,
+            attachments: item.attachments,
+            context: item.context,
+            voiceTranscripts,
+            mode: "display",
+          }),
+        )
       : view === "trace"
         ? formatTraceTurnItemText(item, turnItemText)
         : turnItemText(item);
@@ -4504,17 +4506,16 @@ const make = Effect.gen(function* () {
             threadLinkFor(scope, input.threadId, target.thread.title),
           ),
           Effect.mapError((error) =>
-            isOrchestratorWorkerHistoryPrunedError(error)
-              ? failure("thread_not_sendable", error.message)
-              : isThreadManagementError(error)
-                ? threadManagementFailure(error)
-                : error._tag === "OrchestratorSteerBlockedByQuestionError" ||
-                    error._tag === "OrchestratorSubagentThreadReadOnlyError"
-                  ? failure("thread_not_sendable", error.message)
-                  : failure(
-                      "orchestration_error",
-                      `Unable to send to thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
-                    ),
+            isThreadManagementError(error)
+              ? threadManagementFailure(error)
+              : error._tag === "OrchestratorSteerBlockedByQuestionError" ||
+                  error._tag === "OrchestratorSubagentThreadReadOnlyError" ||
+                  isOrchestratorWorkerHistoryPrunedError(error)
+                ? failure("thread_not_sendable", error.message)
+                : failure(
+                    "orchestration_error",
+                    `Unable to send to thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+                  ),
           ),
         );
       if (result.delivery === "skipped") return result;
