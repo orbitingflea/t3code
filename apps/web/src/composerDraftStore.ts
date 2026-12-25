@@ -5278,17 +5278,21 @@ export function restoreFailedDraftThread(
   draftThread: DraftThreadState,
   threadId: ThreadId,
 ): void {
-  useComposerDraftStore.setState((state) => ({
-    draftThreadsByThreadKey: {
-      ...state.draftThreadsByThreadKey,
-      [draftId]: {
-        ...(state.draftThreadsByThreadKey[draftId] ?? draftThread),
-        threadId,
-        ...(threadId !== draftThread.threadId ? { createdAt: new Date().toISOString() } : {}),
-        promotedTo: null,
+  useComposerDraftStore.setState((state) => {
+    const { [draftId]: _removedRedirect, ...promotedDraftRedirects } = state.promotedDraftRedirects;
+    return {
+      draftThreadsByThreadKey: {
+        ...state.draftThreadsByThreadKey,
+        [draftId]: {
+          ...(state.draftThreadsByThreadKey[draftId] ?? draftThread),
+          threadId,
+          ...(threadId !== draftThread.threadId ? { createdAt: new Date().toISOString() } : {}),
+          promotedTo: null,
+        },
       },
-    },
-  }));
+      promotedDraftRedirects,
+    };
+  });
 }
 
 export function finalizePromotedDraftThreadByRef(threadRef: ScopedThreadRef): void {

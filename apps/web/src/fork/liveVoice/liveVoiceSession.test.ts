@@ -600,15 +600,16 @@ describe("LiveVoiceSessionController", () => {
     }
   });
 
-  it("stops sending once a local draft was discarded or restored under a new thread (#1450, #1452)", () => {
+  it("stops sending once a local draft was discarded or restored under a new thread (#1450, #1452, #1879, #1881)", () => {
     const environmentId = EnvironmentId.make("env-left-draft");
     const projectId = ProjectId.make("proj-left-draft");
     const threadId = ThreadId.make("thread-left-draft");
     const draftId = DraftId.make("draft-left-draft");
-    const makeDraftTarget = (isLocalDraft: boolean) =>
+    const retryThreadId = ThreadId.make("thread-left-draft-retry");
+    const makeDraftTarget = (isLocalDraft: boolean, targetThreadId = threadId) =>
       createLiveVoiceTarget({
         environmentId,
-        threadId,
+        threadId: targetThreadId,
         ownerKey: draftId,
         label: "Left draft",
         draftTarget: draftId,
@@ -641,11 +642,12 @@ describe("LiveVoiceSessionController", () => {
       store.markDraftThreadPromoting(draftId);
       store.finalizePromotedDraftThread(draftId);
       expect(target.readSendOptions()).not.toBeNull();
-      restoreFailedDraftThread(draftId, sentDraft, ThreadId.make("thread-left-draft-retry"));
+      restoreFailedDraftThread(draftId, sentDraft, retryThreadId);
       expect.soft(target.readSendOptions()).toBeNull();
 
       shellSpy.mockRestore();
-      useComposerDraftStore.setState({ promotedDraftRedirects: {} });
+      const restoredOptions = makeDraftTarget(true, retryThreadId).readSendOptions();
+      expect.soft(restoredOptions?.bootstrap?.createThread).toBeDefined();
       store.clearDraftThread(draftId);
       expect.soft(target.readSendOptions()).toBeNull();
       // Editing a queued message uses a temporary draft; its thread still takes speech afterwards.
