@@ -240,6 +240,20 @@ export function DockedLiveVoiceBar(props: {
                 >
                   {isMuted ? <MicOffIcon /> : <MicIcon />}
                 </SharedTooltipTrigger>
+                <SharedTooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="destructive-subtle"
+                      aria-label="Hang up live voice"
+                      onClick={() => void controller.hangUp()}
+                    />
+                  }
+                  label="Hang up"
+                >
+                  <PhoneOffIcon />
+                </SharedTooltipTrigger>
               </>
             )}
           </ComposerBanner.Actions>

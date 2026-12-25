@@ -13,7 +13,6 @@ import {
   CheckIcon,
   ChevronLeftIcon,
   Minimize2Icon,
-  PhoneOffIcon,
   PlayIcon,
   CornerUpRightIcon,
   ListPlusIcon,
@@ -72,7 +71,7 @@ interface ComposerPrimaryActionsProps {
   onResume?: () => void;
   onPreviousPendingQuestion: () => void;
   onInterrupt: () => void;
-  /** Ends the voice conversation in this thread; null while there is none. */
+  /** Ends the voice conversation in this thread, which Stop does first; null while there is none. */
   onHangUp?: (() => void) | null;
   stopRef?: Ref<ComposerStopHandle | null>;
   compactBeforeSendTokens?: number | null;
@@ -161,40 +160,7 @@ function useStopPhase(input: {
     onInterrupt();
   };
   useImperativeHandle(stopRef, () => ({ requestStop: () => requestStop(false) }));
-  // A repeat click may reach Stop once the call ends, but nothing else.
-  const guardHangUp = () => setStopPhase((current) => current ?? "landed");
-  return [stopPhase, requestStop, guardHangUp] as const;
-}
-
-const dangerActionClassName =
-  "flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 inset-shadow-control-highlight transition-colors duration-150 hover:bg-destructive active:inset-shadow-control-pressed active:shadow-none disabled:cursor-default disabled:opacity-64 disabled:hover:bg-destructive/90 [&_svg]:pointer-events-none";
-
-function HangUpButton({
-  insidePendingAction,
-  preserveComposerFocusOnPointerDown,
-  onHangUp,
-}: {
-  insidePendingAction: boolean;
-  preserveComposerFocusOnPointerDown: boolean;
-  onHangUp: () => void;
-}) {
-  const gt = useGT();
-  return (
-    <SharedTooltipTrigger
-      render={
-        <button
-          type="button"
-          className={cn(dangerActionClassName, insidePendingAction ? "size-8 sm:size-7" : "size-8")}
-          onPointerDown={preserveComposerFocusOnPointerDown ? preventPointerFocus : undefined}
-          onClick={onHangUp}
-          aria-label={gt`Hang up`}
-        />
-      }
-      label={gt`Hang up`}
-    >
-      <PhoneOffIcon className="size-4" aria-hidden="true" />
-    </SharedTooltipTrigger>
-  );
+  return [stopPhase, requestStop] as const;
 }
 
 function StopGenerationButton({
@@ -204,6 +170,7 @@ function StopGenerationButton({
   stopShortcutLabel,
   preserveComposerFocusOnPointerDown,
   onStop,
+  onHangUp,
 }: {
   stopPhase: StopPhase;
   canOperateThread: boolean;
@@ -211,30 +178,36 @@ function StopGenerationButton({
   stopShortcutLabel: string | null;
   preserveComposerFocusOnPointerDown: boolean;
   onStop: () => void;
+  onHangUp: (() => void) | null;
 }) {
   const gt = useGT();
-  const isStopDisabled = stopPhase === "pending";
+  const isStopping = stopPhase === "pending";
   return (
     <SharedTooltipTrigger
       render={
         <button
           type="button"
           className={cn(
-            dangerActionClassName,
+            "flex shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors duration-150 active:inset-shadow-control-pressed active:shadow-none disabled:cursor-default disabled:opacity-64 [&_svg]:pointer-events-none",
+            onHangUp
+              ? "bg-foreground/12 text-foreground hover:bg-foreground/18"
+              : "bg-destructive/90 text-white shadow-xs shadow-destructive/24 inset-shadow-control-highlight hover:bg-destructive disabled:hover:bg-destructive/90",
             insidePendingAction ? "size-8 sm:size-7" : "size-8 sm:h-8 sm:w-8",
           )}
           onPointerDown={preserveComposerFocusOnPointerDown ? preventPointerFocus : undefined}
-          disabled={!canOperateThread || isStopDisabled}
-          onClick={onStop}
-          aria-label={stopPhase === "pending" ? gt`Stopping` : gt`Stop generation`}
+          disabled={isStopping || (!onHangUp && !canOperateThread)}
+          onClick={onHangUp ?? onStop}
+          aria-label={isStopping ? gt`Stopping` : onHangUp ? gt`Hang up` : gt`Stop generation`}
         />
       }
       label={
-        stopPhase === "pending"
+        isStopping
           ? gt`Stopping…`
-          : stopShortcutLabel
-            ? gt`Interrupt (${{ shortcut: stopShortcutLabel }})`
-            : gt({ context: "verb, stops the running agent" })`Interrupt`
+          : onHangUp
+            ? gt`Hang up`
+            : stopShortcutLabel
+              ? gt`Interrupt (${{ shortcut: stopShortcutLabel }})`
+              : gt({ context: "verb, stops the running agent" })`Interrupt`
       }
     >
       <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
@@ -244,10 +217,7 @@ function StopGenerationButton({
   );
 }
 
-/**
- * The collapsed mobile composer's Hang up or Stop, shown in place of `children` during a voice
- * conversation or while a turn can be stopped.
- */
+/** The collapsed mobile composer's Stop, shown in place of `children` while a turn can be stopped. */
 export function CollapsedComposerStopAction({
   children,
   stopShortcutLabel = null,
@@ -271,7 +241,7 @@ export function CollapsedComposerStopAction({
   onHangUp?: (() => void) | null;
   stopRef?: Ref<ComposerStopHandle | null>;
 }) {
-  const [stopPhase, requestStop, guardHangUp] = useStopPhase({
+  const [stopPhase, requestStop] = useStopPhase({
     runId,
     canInterrupt,
     canOperateThread,
@@ -282,7 +252,7 @@ export function CollapsedComposerStopAction({
     if (stopPhase === "landed") event.stopPropagation();
   };
   if (
-    !(onHangUp !== null || canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") ||
+    !(canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") ||
     hasSendableContent ||
     isEditingQueuedMessage
   ) {
@@ -298,25 +268,15 @@ export function CollapsedComposerStopAction({
       data-chat-composer-collapsed-controls="true"
       className="flex shrink-0"
     >
-      {onHangUp !== null ? (
-        <HangUpButton
-          insidePendingAction={false}
-          preserveComposerFocusOnPointerDown
-          onHangUp={() => {
-            guardHangUp();
-            onHangUp();
-          }}
-        />
-      ) : (
-        <StopGenerationButton
-          stopPhase={stopPhase}
-          canOperateThread={canOperateThread}
-          insidePendingAction={false}
-          stopShortcutLabel={stopShortcutLabel}
-          preserveComposerFocusOnPointerDown
-          onStop={() => requestStop(true)}
-        />
-      )}
+      <StopGenerationButton
+        stopPhase={stopPhase}
+        canOperateThread={canOperateThread}
+        insidePendingAction={false}
+        stopShortcutLabel={stopShortcutLabel}
+        preserveComposerFocusOnPointerDown
+        onStop={() => requestStop(true)}
+        onHangUp={onHangUp}
+      />
     </span>
   );
 }
@@ -357,7 +317,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const gt = useGT();
   const m = useMessages();
   const formattingLocale = useFormattingLocale();
-  const [stopPhase, requestStop, guardHangUp] = useStopPhase({
+  const [stopPhase, requestStop] = useStopPhase({
     runId,
     canInterrupt,
     canOperateThread,
@@ -420,22 +380,9 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       stopShortcutLabel={stopShortcutLabel}
       preserveComposerFocusOnPointerDown={preserveComposerFocusOnPointerDown}
       onStop={() => requestStop(true)}
+      onHangUp={onHangUp}
     />
   );
-  const renderEndButton = (insidePendingAction: boolean) =>
-    onHangUp !== null ? (
-      <HangUpButton
-        key="hang-up"
-        insidePendingAction={insidePendingAction}
-        preserveComposerFocusOnPointerDown={preserveComposerFocusOnPointerDown}
-        onHangUp={() => {
-          guardHangUp();
-          onHangUp();
-        }}
-      />
-    ) : canStop ? (
-      renderStopGenerationButton(insidePendingAction)
-    ) : null;
 
   // Keep the clicked target at the right edge even if typing changes the primary action.
   const withStopButton = (action: ReactNode) => (
@@ -503,21 +450,16 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
             m,
           )}
         </button>
-        {renderEndButton(true)}
+        {canStop ? renderStopGenerationButton(true) : null}
       </div>
     );
   }
 
-  if (
-    (onHangUp !== null || canStop) &&
-    !hasSendableContent &&
-    !isEditingQueuedMessage &&
-    !isSendHeld
-  ) {
+  if (canStop && !hasSendableContent && !isEditingQueuedMessage && !isSendHeld) {
     return (
       <>
         {children}
-        {renderEndButton(false)}
+        {renderStopGenerationButton(false)}
       </>
     );
   }

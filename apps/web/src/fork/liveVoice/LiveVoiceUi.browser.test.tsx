@@ -733,7 +733,7 @@ describe("Live voice UI", () => {
       expect(interrupts).toBe(2);
       await expect.element(screen.getByText("Listening")).toBeVisible();
 
-      await screen.getByRole("button", { name: "End voice call" }).click();
+      await screen.getByRole("button", { name: "Hang up live voice" }).click();
       await expect.element(screen.getByRole("button", { name: "Start voice call" })).toBeVisible();
     } finally {
       __resetClientSettingsPersistenceForTests();

@@ -1707,8 +1707,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     iconOnlyBlockCount: expandedControlsIconOnlyBlockCount,
   } = useRestingComposerControlsLayout(null, true);
   const hasMessageToSend = composerSendState.hasSendableContent || messageHasPreparingImages;
+  const onHangUpLiveVoice = useLiveVoiceHangUp(environmentId, activeThreadId);
   const showResumeAction =
     canResume &&
+    onHangUpLiveVoice === null &&
     !composerDraftHasUserContent(composerDraft) &&
     !messageHasPreparingImages &&
     !isEditingQueuedMessage;
@@ -2611,7 +2613,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     available: canFollowLiveVoice,
     shown: !hiddenThread,
   });
-  const onHangUpLiveVoice = useLiveVoiceHangUp(environmentId, activeThreadId);
   const speechInput = useEnvironmentSpeechInput({
     acceptsAudio,
     attachAudio: (wav) => attachLiveAudio(wav, null),
@@ -5657,7 +5658,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       preserveComposerFocusOnPointerDown
                       onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}
                       onInterrupt={handleInterruptPrimaryActionStable}
-                      onHangUp={onHangUpLiveVoice}
                     />
                   </div>
                 ) : null}

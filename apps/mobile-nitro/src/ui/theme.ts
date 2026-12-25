@@ -26,7 +26,7 @@ import {
 const FIXED = {
   light: {
     composerShadow: "rgba(0, 0, 0, 0.15)",
-    composerSendDisabled: "rgba(0, 0, 0, 0.09)",
+    composerActionNeutral: "rgba(0, 0, 0, 0.09)",
     done: "#007a55",
     working: "#0084d1",
     workingHalo: "rgba(0, 166, 244, 0.25)",
@@ -52,7 +52,7 @@ const FIXED = {
   },
   dark: {
     composerShadow: "rgba(0, 0, 0, 0.35)",
-    composerSendDisabled: "rgba(255, 255, 255, 0.14)",
+    composerActionNeutral: "rgba(255, 255, 255, 0.14)",
     done: "#5ee9b5",
     working: "#00bcff",
     workingHalo: "rgba(0, 188, 255, 0.25)",
