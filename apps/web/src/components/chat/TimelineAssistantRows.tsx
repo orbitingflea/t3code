@@ -1,3 +1,4 @@
+import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
 import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
 import {
   clearReadAloudHover,
@@ -10,6 +11,7 @@ import { MessageId, type TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   agentDelegateWorktrees,
+  agentGitDirectories,
   agentWorkingDirectories,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT, useMessages } from "gt-react";
@@ -67,6 +69,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
                 void reading.then(() => toastReadAloudError(readAloudId, gt`Could not read aloud`));
             }}
           >
+<<<<<<< 9bd78de8f1b82f2c91fa5bfe9b279496e108ed66
             <AssistantCitationSource
               messageId={row.message.id}
               {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
@@ -89,6 +92,25 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
                   const items = readThreadTurnItems(threadRef);
                   const visited = agentWorkingDirectories(items, reply, markdownCwd);
                   return [
+=======
+            <ChatMarkdown
+              text={messageText}
+              // Adding offsets only at completion replaces static list HTML and clears selections.
+              speechOffsets={ctx.readAloudEnabled && !emptyResponse}
+              renderInsights
+              previewMarkdownFences
+              cwd={ctx.markdownCwd}
+              agentDirectories={() => {
+                const { threadRef, markdownCwd } = ctx;
+                const reply = row.projectedItem;
+                if (!threadRef || !reply || !markdownCwd) return { worked: [] };
+                const items = readThreadTurnItems(threadRef);
+                const visited = agentWorkingDirectories(items, reply, markdownCwd);
+                return {
+                  git: () =>
+                    agentGitDirectories(items, reply, markdownCwd, [markdownCwd, ...visited]),
+                  worked: [
+>>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
                     () => visited,
                     async () =>
                       agentDelegateWorktrees(
@@ -100,6 +122,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
                           reply.sourceThreadId,
                         ),
                       ),
+<<<<<<< 9bd78de8f1b82f2c91fa5bfe9b279496e108ed66
                   ];
                 }}
                 threadRef={ctx.threadRef ?? undefined}
@@ -117,6 +140,24 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
           </div>
         )}
         <AssistantMessageAttachments message={row.message} />
+=======
+                  ],
+                };
+              }}
+              threadRef={ctx.threadRef ?? undefined}
+              isStreaming={Boolean(row.message.streaming)}
+              streamingId={row.message.id}
+              lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
+              skills={ctx.skills}
+              headingLevelOffset={MESSAGE_HEADING_LEVEL}
+              onUseArtifactTemplate={ctx.onUseArtifactTemplate}
+              onRunShellCommand={ctx.onRunShellCommand}
+              onImageExpand={ctx.onImageExpand}
+              mediaSizes={row.message.mediaSizes}
+            />
+          </AssistantCitationSource>
+        </div>
+>>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
         {!row.showAssistantMeta &&
         !row.assistantMetaBelow &&
         row.projectedItem?.item.status === "interrupted" ? (
@@ -442,19 +483,35 @@ export function HtmlRenderTimelineRow({
   const active = use(ThreadFindTimelineContext)?.activeFindMatch?.entryId === row.id;
   const { onAppFullscreenChange } = ctx;
   const onFullscreenChange = (fullscreen: boolean) => onAppFullscreenChange(row.id, fullscreen);
+  const { threadRef } = ctx;
+  const selectionAction = (action: typeof ctx.onCiteAssistantText) =>
+    threadRef && action
+      ? (text: string) => action(htmlRenderCitation(threadRef, row.id, text))
+      : undefined;
 
   if (ctx.renderHtmlRender) {
     return <div className="min-w-0 px-1">{ctx.renderHtmlRender(row)}</div>;
   }
   return (
     <div className="html-preview-lane relative min-w-0 px-1">
-      <HtmlRenderFrame
-        key={row.htmlRender.attachmentId}
-        environmentId={ctx.activeThreadEnvironmentId}
-        htmlRender={row.htmlRender}
-        threadRef={ctx.threadRef ?? undefined}
-        onFullscreenChange={onFullscreenChange}
-      />
+      <AssistantCitationSource
+        messageId={MessageId.make(row.id)}
+        itemKey={row.id}
+        {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
+        request={ctx.citationRequest}
+        listRef={ctx.listRef}
+        textInFrame
+      >
+        <HtmlRenderFrame
+          onCite={selectionAction(ctx.onCiteAssistantText)}
+          onAskInSideChat={selectionAction(ctx.onAskAssistantTextInSideChat)}
+          key={row.htmlRender.attachmentId}
+          environmentId={ctx.activeThreadEnvironmentId}
+          htmlRender={row.htmlRender}
+          threadRef={ctx.threadRef ?? undefined}
+          onFullscreenChange={onFullscreenChange}
+        />
+      </AssistantCitationSource>
       {/* The highlight observer needs a data-thread-find-text node to notice this row mounting. */}
       <span
         aria-hidden

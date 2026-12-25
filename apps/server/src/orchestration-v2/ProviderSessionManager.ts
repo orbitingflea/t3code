@@ -29,6 +29,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerSettings as ServerSettingsValue } from "@t3tools/contracts/settings";
+import type { ThreadPullRequestWatch } from "@t3tools/contracts/threadPullRequest";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -85,7 +86,9 @@ import { sleepDynamicIdleTimeout } from "../fork/acpIdleReaping/acpIdleTimeout.t
 import { openSessionWithLaunchHookRollover } from "../fork/launchHook/launchHookSessionProxy.ts";
 import { makeLaunchHookCoordinator } from "../fork/launchHook/launchHookWatch.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import * as AgentPullRequestEnds from "./AgentPullRequestEnds.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import {
@@ -111,6 +114,7 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { pullRequestWatchWillWake } from "./pullRequestWatch.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 
@@ -190,6 +194,10 @@ const delegatedTaskWillWake = (records: {
       delivery !== "disposed"
     );
   });
+
+/** An older watch still wakes the thread, but the current goal is not waiting for it. */
+const watchRequestedSince = (watch: ThreadPullRequestWatch, since: number) =>
+  Date.parse(watch.requestedAt ?? watch.startedAt) >= since;
 
 export const ProviderSessionReleaseReason = Schema.Literals([
   "idle_timeout",
@@ -558,6 +566,7 @@ export const layerWithOptions = (
   | ProviderAdapterRegistry.ProviderAdapterRegistryV2
   | ProviderInstallationGate.ProviderInstallationGate
   | ThreadCommandExecutor.ThreadCommandExecutor
+  | AgentPullRequestEnds.AgentPullRequestEnds
   | ThreadViewers.ThreadViewers
 > =>
   Layer.effect(
@@ -568,6 +577,7 @@ export const layerWithOptions = (
       const prepareTextCache = yield* DocumentText.makeAttachmentTextPreparer();
       const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const agentPullRequestEnds = yield* AgentPullRequestEnds.AgentPullRequestEnds;
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
@@ -1032,7 +1042,11 @@ export const layerWithOptions = (
               ...gatewayHooks(threadId, routedFingerprint),
               tools: yield* routeThroughGateway(credential.config, tools),
               hasPendingWake: Effect.gen(function* () {
-                const { subagents } = yield* projectionStore.getThreadRecords(
+                // Before the watches: a command gone from here has already ended its watch.
+                const agentEnds = [
+                  ...(agentPullRequestEnds.byThread.get(threadId)?.values() ?? []),
+                ];
+                const { thread, subagents } = yield* projectionStore.getThreadRecords(
                   threadId,
                   ["subagents"],
                   { subagentStatuses: ACTIVE_SUBAGENT_STATUSES },
@@ -1040,13 +1054,42 @@ export const layerWithOptions = (
                 const runIds = subagents.flatMap((task) =>
                   task.origin === "app_owned" && task.runId !== null ? [task.runId] : [],
                 );
-                if (runIds.length === 0) return false;
-                const { thread, runs } = yield* projectionStore.getThreadRecords(
-                  threadId,
-                  ["runs"],
-                  { runIds },
+                if (runIds.length > 0) {
+                  const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+                    runIds,
+                  });
+                  if (delegatedTaskWillWake({ thread, runs, subagents })) return true;
+                }
+                if (thread.archivedAt !== null || thread.deletedAt !== null) return false;
+                const watches = threadPullRequestsOf(thread).flatMap((link) =>
+                  link.watch !== undefined &&
+                  pullRequestWatchWillWake(link) &&
+                  !agentEnds.some((end) => AgentPullRequestEnds.endsPullRequest(end, link.number))
+                    ? [link.watch]
+                    : [],
                 );
-                return delegatedTaskWillWake({ thread, runs, subagents });
+                if (watches.length === 0) return false;
+                const { runs, providerThreads } = yield* projectionStore.getThreadRecords(
+                  threadId,
+                  ["runs", "providerThreads"],
+                  {
+                    latestStartedRunOnly: true,
+                    providerThreadIds:
+                      thread.activeProviderThreadId === null ? [] : [thread.activeProviderThreadId],
+                  },
+                );
+                // A goal can span several runs, so its own start decides when the provider reports it.
+                const goalStartedAt = providerThreads[0]?.goal?.startedAt;
+                const runStartedAt = runs[0]?.startedAt;
+                const since =
+                  goalStartedAt !== undefined
+                    ? Date.parse(goalStartedAt)
+                    : runStartedAt == null
+                      ? undefined
+                      : DateTime.toEpochMillis(runStartedAt);
+                return (
+                  since !== undefined && watches.some((watch) => watchRequestedSince(watch, since))
+                );
               }).pipe(Effect.orElseSucceed(() => false)),
             });
             reserveMcpCredential(threadId, credential.config.providerSessionId);
