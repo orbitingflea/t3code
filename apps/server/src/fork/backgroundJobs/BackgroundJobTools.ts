@@ -1,5 +1,10 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
-import { PositiveInt, type RunId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import {
+  NodeId,
+  PositiveInt,
+  type ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -239,23 +244,60 @@ const prepareCommandLaunch = Effect.fn("BackgroundJobTools.prepareCommandLaunch"
   },
 );
 
-const resolveBackgroundRunId = (
+const resolveBackgroundRunId = Effect.fn("BackgroundJobTools.resolveBackgroundRunId")(function* (
+  threadId: ThreadId,
   thread: NonNullable<Effect.Success<ReturnType<typeof loadCaller>>["caller"]> | undefined,
   providerInstanceId: CommandCheckCallerContext["providerInstanceId"],
-):
-  | { readonly kind: "resolved"; readonly runId: RunId | null | undefined }
-  | { readonly kind: "ambiguous" } => {
-  const subagents = (thread?.pendingBackgroundTasks ?? []).filter(
+) {
+  const candidates = (thread?.pendingBackgroundTasks ?? []).filter(
     (task) => task.kind === "subagent" && task.providerInstanceId === providerInstanceId,
   );
-  if (subagents.length === 0) return { kind: "resolved", runId: thread?.latestRunId };
-  const runIds = new Set(subagents.map((task) => task.runId));
-  if (runIds.size > 1 || (subagents.length > 1 && runIds.has(undefined))) {
-    return { kind: "ambiguous" };
+  if (candidates.length === 0) return thread?.latestRunId;
+  const subagentIds = candidates.flatMap((task) => {
+    const trimmed = task.taskId.trim();
+    return trimmed.length > 0 ? [NodeId.make(trimmed)] : [];
+  });
+  const appOwnedIds =
+    subagentIds.length === 0
+      ? new Set<string>()
+      : yield* (yield* ThreadManagementService.ThreadManagementService)
+          .getThreadRecords(threadId, ["subagents"], { subagentIds })
+          .pipe(
+            Effect.map(
+              ({ subagents }) =>
+                new Set(
+                  subagents
+                    .filter((subagent) => subagent.origin === "app_owned")
+                    .map((subagent) => String(subagent.id)),
+                ),
+            ),
+            Effect.tapError((error) =>
+              Effect.logWarning("background-jobs.resolve-owner-subagents-failed", {
+                threadId,
+                error,
+              }),
+            ),
+            Effect.mapError(
+              () =>
+                new OrchestratorMcpFailure({
+                  code: "orchestration_error",
+                  message: "Could not read thread subagents to resolve background job owner.",
+                }),
+            ),
+          );
+  const nativeSubagents = candidates.filter((task) => !appOwnedIds.has(task.taskId));
+  if (nativeSubagents.length === 0) return thread?.latestRunId;
+  const runIds = new Set(nativeSubagents.map((task) => task.runId));
+  if (runIds.size > 1 || (nativeSubagents.length > 1 && runIds.has(undefined))) {
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message:
+        "Cannot determine which run owns this background job because pending subagents from multiple runs share this provider session.",
+    });
   }
   const [ownerRunId] = runIds;
-  return { kind: "resolved", runId: ownerRunId ?? thread?.latestRunId };
-};
+  return ownerRunId ?? thread?.latestRunId;
+});
 
 const handlers = {
   bash: McpToolAccess.actsAsCaller((input) =>
@@ -298,17 +340,14 @@ const handlers = {
           message: "Use the T3 `bash` tool for shell commands.",
         });
       const jobs = yield* BackgroundJobService;
-      const resolved =
+      const backgroundRunId =
         launch.caller.runId === null
-          ? resolveBackgroundRunId(launch.thread, launch.caller.providerInstanceId)
+          ? yield* resolveBackgroundRunId(
+              launch.threadId,
+              launch.thread,
+              launch.caller.providerInstanceId,
+            )
           : undefined;
-      if (resolved?.kind === "ambiguous") {
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message:
-            "Cannot determine which run owns this background job because pending subagents from multiple runs share this provider session.",
-        });
-      }
       return yield* jobs
         .start({
           threadId: launch.threadId,
@@ -316,7 +355,7 @@ const handlers = {
           cwd: launch.cwd,
           name: input.name,
           caller: launch.caller,
-          ...(resolved === undefined ? {} : { backgroundRunId: resolved.runId }),
+          ...(backgroundRunId === undefined ? {} : { backgroundRunId }),
         })
         .pipe(Effect.mapError(mapJobError));
     }),

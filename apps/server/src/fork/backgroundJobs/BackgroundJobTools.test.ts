@@ -1,8 +1,11 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { EnvironmentId, NodeId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Subagent,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -104,12 +107,27 @@ function makeOutsideClientScope(): McpInvocationContext.McpInvocationScope {
 const makeToolsTestLayer = (input: {
   readonly baseDir: string;
   readonly shells: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>;
+  readonly subagents?: ReadonlyMap<
+    ThreadId,
+    ReadonlyArray<Pick<OrchestrationV2Subagent, "id" | "origin">>
+  >;
   readonly workspaceRoot: string;
   readonly hook?: string;
   readonly timeoutMs?: string;
 }) => {
   const threadsLayer = Layer.succeed(ThreadManagementService.ThreadManagementService, {
     getThreadShell: (threadId: ThreadId) => Effect.succeed(input.shells.get(threadId) ?? null),
+    getThreadRecords: (
+      threadId: ThreadId,
+      _fields: ReadonlyArray<string>,
+      filter?: { readonly subagentIds?: ReadonlyArray<NodeId> },
+    ) => {
+      const records = input.subagents?.get(threadId) ?? [];
+      const wanted = filter?.subagentIds ? new Set<string>(filter.subagentIds) : undefined;
+      return Effect.succeed({
+        subagents: wanted ? records.filter((record) => wanted.has(record.id)) : records,
+      });
+    },
   } as unknown as ThreadManagementService.ThreadManagementService["Service"]);
 
   const projectsLayer = Layer.succeed(ProjectService.ProjectService, {
@@ -441,7 +459,7 @@ it.live("checks the resolved job and caller before launch and requires an explic
 );
 
 it.effect(
-  "refuses t3_background_job_start when pending subagents from multiple runs share a provider, while allowing same-run or other-provider subagents",
+  "refuses t3_background_job_start when pending native subagents from multiple runs share a provider, while ignoring app-owned delegated tasks and allowing same-run or other-provider subagents",
   () =>
     withTempDir((dir) =>
       Effect.gen(function* () {
@@ -449,6 +467,10 @@ it.effect(
         const untaggedPairThread = ThreadId.make("thread-untagged-pair");
         const sameRunThread = ThreadId.make("thread-same-run");
         const otherProviderThread = ThreadId.make("thread-other-provider");
+        const delegatedAndNativeThread = ThreadId.make("thread-delegated-and-native");
+        const delegatedOnlyThread = ThreadId.make("thread-delegated-only");
+        const delegatedTaskId = NodeId.make("node:delegated-task:1");
+        const nativeSubagentId = NodeId.make("node:native-subagent:2");
         const shells = new Map<ThreadId, OrchestrationV2ThreadShell>([
           [
             ambiguousThread,
@@ -532,6 +554,55 @@ it.effect(
               ],
             }),
           ],
+          [
+            delegatedAndNativeThread,
+            makeThreadShell(delegatedAndNativeThread, {
+              activeRunId: null,
+              latestRunId: RunId.make("run-3"),
+              pendingBackgroundTasks: [
+                {
+                  taskId: delegatedTaskId,
+                  kind: "subagent",
+                  providerInstanceId: ProviderInstanceId.make("pi"),
+                  runId: RunId.make("run-1"),
+                },
+                {
+                  taskId: nativeSubagentId,
+                  kind: "subagent",
+                  providerInstanceId: ProviderInstanceId.make("pi"),
+                  runId: RunId.make("run-2"),
+                },
+              ],
+            }),
+          ],
+          [
+            delegatedOnlyThread,
+            makeThreadShell(delegatedOnlyThread, {
+              activeRunId: null,
+              latestRunId: RunId.make("run-2"),
+              pendingBackgroundTasks: [
+                {
+                  taskId: delegatedTaskId,
+                  kind: "subagent",
+                  providerInstanceId: ProviderInstanceId.make("pi"),
+                  runId: RunId.make("run-1"),
+                },
+              ],
+            }),
+          ],
+        ]);
+        const subagents = new Map<
+          ThreadId,
+          ReadonlyArray<Pick<OrchestrationV2Subagent, "id" | "origin">>
+        >([
+          [
+            delegatedAndNativeThread,
+            [
+              { id: delegatedTaskId, origin: "app_owned" },
+              { id: nativeSubagentId, origin: "provider_native" },
+            ],
+          ],
+          [delegatedOnlyThread, [{ id: delegatedTaskId, origin: "app_owned" }]],
         ]);
 
         yield* Effect.gen(function* () {
@@ -576,10 +647,32 @@ it.effect(
           expect(otherProvider.isError).toBe(false);
           const otherProviderId = (otherProvider.value as { id: string }).id;
 
+          const delegatedAndNative = yield* callTool(
+            makeThreadScope(delegatedAndNativeThread),
+            "t3_background_job_start",
+            { command: "sleep 30" },
+          );
+          expect(delegatedAndNative.isError).toBe(false);
+          const delegatedAndNativeId = (delegatedAndNative.value as { id: string }).id;
+
+          const delegatedOnly = yield* callTool(
+            makeThreadScope(delegatedOnlyThread),
+            "t3_background_job_start",
+            { command: "sleep 30" },
+          );
+          expect(delegatedOnly.isError).toBe(false);
+          const delegatedOnlyId = (delegatedOnly.value as { id: string }).id;
+
           const pending = yield* jobs.inspectPending();
           expect(pending.find((job) => job.record.id === sameRunId)?.record.runId).toBe("run-1");
           expect(pending.find((job) => job.record.id === otherProviderId)?.record.runId).toBe(
             "run-1",
+          );
+          expect(pending.find((job) => job.record.id === delegatedAndNativeId)?.record.runId).toBe(
+            "run-2",
+          );
+          expect(pending.find((job) => job.record.id === delegatedOnlyId)?.record.runId).toBe(
+            "run-2",
           );
 
           yield* callTool(makeThreadScope(sameRunThread), "t3_background_job_stop", {
@@ -588,11 +681,18 @@ it.effect(
           yield* callTool(makeThreadScope(otherProviderThread), "t3_background_job_stop", {
             id: otherProviderId,
           });
+          yield* callTool(makeThreadScope(delegatedAndNativeThread), "t3_background_job_stop", {
+            id: delegatedAndNativeId,
+          });
+          yield* callTool(makeThreadScope(delegatedOnlyThread), "t3_background_job_stop", {
+            id: delegatedOnlyId,
+          });
         }).pipe(
           Effect.provide(
             makeToolsTestLayer({
               baseDir: dir,
               shells,
+              subagents,
               workspaceRoot: dir,
             }),
           ),
