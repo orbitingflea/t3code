@@ -2821,7 +2821,7 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
   const holdStart = plan.findIndex((detail) => detail.startsWith("SEARCH task "));
   assert.isAtLeast(holdStart, 0);
   const [taskLookup, runLookup, itemLookup] = plan.slice(holdStart, holdStart + 3);
-  assert.include(taskLookup, "orchestration_v2_projection_subagents_settled_idx");
+  assert.include(taskLookup, "orchestration_v2_projection_subagents_owed_delivery_idx");
   assert.include(
     runLookup,
     "SEARCH r USING INDEX sqlite_autoindex_orchestration_v2_projection_runs_1",

@@ -254,6 +254,24 @@ const backfillVoiceMessageSearchText = Effect.fn(
   );
 });
 
+const ensureVoiceTranscriptIndex = Effect.fn("ForkSqliteStartup.ensureVoiceTranscriptIndex")(
+  function* (sql: SqlClient.SqlClient) {
+    const messagesTable = yield* sql`
+      SELECT 1 FROM sqlite_schema
+      WHERE type = 'table' AND name = 'orchestration_v2_projection_messages'
+    `;
+    if (messagesTable.length === 0) return;
+
+    yield* sql`
+      CREATE INDEX IF NOT EXISTS fork_projection_messages_voice_transcripts_idx
+      ON orchestration_v2_projection_messages(thread_id)
+      WHERE role = 'user'
+        AND json_valid(payload_json)
+        AND json_type(payload_json, '$.voiceTranscripts') = 'object'
+    `;
+  },
+);
+
 export const runForkSqliteStartup = Effect.fn("ForkSqliteStartup.run")(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`DROP TABLE IF EXISTS fork_display_mode_told;`;
@@ -262,6 +280,7 @@ export const runForkSqliteStartup = Effect.fn("ForkSqliteStartup.run")(function*
   yield* sql`DROP TABLE IF EXISTS fork_idle_wake_inflight;`;
   yield* cleanupLegacyFyiIndex(sql);
   yield* expireLegacyChatGuestShares(sql);
+  yield* ensureVoiceTranscriptIndex(sql);
   yield* backfillSpokenInlineWorkOutput(sql);
   yield* backfillVoiceMessageSearchText(sql);
   yield* syncMessageSearchTriggers(sql);

@@ -269,10 +269,11 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
    * once the run is over: a steer can still start another attempt of a running one.
    */
   const deleteStepNodes = Effect.fnUntraced(function* (betweenPages: Effect.Effect<void>) {
-    const rebuilt = sql`
+    const stepCandidate = sql`
       node.kind IN ('tool_call', 'assistant_message', 'reasoning')
-      AND node.status IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
-      AND EXISTS (
+      AND node.status IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')`;
+    const rebuiltChecks = sql`
+      EXISTS (
         SELECT 1 FROM orchestration_v2_projection_turn_items AS item
           INDEXED BY orchestration_v2_projection_turn_items_node_ordinal_idx
         WHERE item.node_id = node.node_id AND item.run_id IS node.run_id
@@ -292,24 +293,24 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
         )
       ))`;
     let deleted = 0;
-    for (let cursor = Number.MAX_SAFE_INTEGER; ;) {
+    for (let cursor: string | undefined; ;) {
       const nodes = yield* sql<{
-        readonly row_id: number;
         readonly node_id: string;
         readonly rebuilt: number;
       }>`
-        SELECT node.rowid AS row_id, node.node_id, ${rebuilt} AS rebuilt
+        SELECT node.node_id, ${rebuiltChecks} AS rebuilt
         FROM orchestration_v2_projection_nodes AS node
-        WHERE node.rowid < ${cursor}
-        ORDER BY node.rowid DESC LIMIT ${NODE_PAGE_SIZE}
+          INDEXED BY orchestration_v2_projection_nodes_rebuilt_step_idx
+        WHERE ${stepCandidate}
+          ${cursor === undefined ? sql`` : sql`AND node.node_id < ${cursor}`}
+        ORDER BY node.node_id DESC LIMIT ${NODE_PAGE_SIZE}
       `.pipe(NodeSqliteClient.readOnly);
       const nodeIds = nodes.filter((node) => node.rebuilt === 1).map((node) => node.node_id);
       yield* Effect.yieldNow;
       if (nodeIds.length > 0) {
-        // Other writes ran since the read, and a new node can hold a deleted one's rowid.
         const rows = yield* sql`
           DELETE FROM orchestration_v2_projection_nodes AS node
-          WHERE node.node_id IN ${sql.in(nodeIds)} AND ${rebuilt}
+          WHERE node.node_id IN ${sql.in(nodeIds)} AND ${stepCandidate} AND ${rebuiltChecks}
           RETURNING 1
         `;
         deleted += rows.length;
@@ -318,7 +319,7 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
       yield* betweenPages;
       const last = nodes.at(-1);
       if (last === undefined || nodes.length < NODE_PAGE_SIZE) return deleted;
-      cursor = last.row_id;
+      cursor = last.node_id;
     }
   });
 

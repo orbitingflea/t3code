@@ -25,6 +25,7 @@ import WorkflowRunsByWorkflowIndexMigration from "../persistence/Migrations/154_
 import WorkflowExpiryIndexesMigration from "../persistence/Migrations/155_WorkflowExpiryIndexes.ts";
 import WorkflowRunsParentWaitIndexMigration from "../persistence/Migrations/158_WorkflowRunsParentWaitIndex.ts";
 import WorkflowStepMessageMigration from "../persistence/Migrations/182_WorkflowStepMessage.ts";
+import WorkflowWaitIndexesMigration from "../persistence/Migrations/183_WorkflowWaitIndexes.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 
@@ -56,6 +57,7 @@ const withStore = <A, E>(
         Effect.andThen(WorkflowExpiryIndexesMigration),
         Effect.andThen(WorkflowRunsParentWaitIndexMigration),
         Effect.andThen(WorkflowStepMessageMigration),
+        Effect.andThen(WorkflowWaitIndexesMigration),
       ),
     );
     return yield* Effect.provide(
@@ -659,6 +661,9 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
         listOfStatusTag: store.runsWhere({ status: "completed", tag: "pr" }),
         listPage: store.runsWhere({ workflow: "intake", before: "r2", limit: 1 }),
         counts: store.counts,
+        waitingOnPerson: store.waitingOnPerson,
+        requests: store.requests,
+        waitsPastDeadline: store.waitsPastDeadline,
         unfinished: store.unfinished,
         untold: store.untold,
         waitsToWake: store.waitsToWake,
@@ -682,6 +687,20 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
         const scans = plan.filter((detail) => /^SCAN (workflow_runs|c|r)$/.test(detail));
         assert.deepStrictEqual(scans, [], `${name}: ${JSON.stringify(plan)}`);
       }
+      assert.isTrue(
+        plans.waitsPastDeadline!.some((detail) => detail.includes("workflow_waits_open_deadline")),
+        JSON.stringify(plans.waitsPastDeadline),
+      );
+      for (const name of ["requests", "counts", "waitingOnPerson"] as const) {
+        assert.isTrue(
+          plans[name]!.some((detail) => detail.includes("workflow_waits_open_requests")),
+          `${name}: ${JSON.stringify(plans[name])}`,
+        );
+      }
+      assert.isFalse(
+        plans.requests!.some((detail) => detail.includes("TEMP B-TREE")),
+        JSON.stringify(plans.requests),
+      );
       // A list of one status comes in index order, with no sort of every run of that status.
       assert.isFalse(
         plans.listOfStatus!.some((detail) => detail.includes("TEMP B-TREE")),
