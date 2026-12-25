@@ -116,6 +116,9 @@ describe("SSH public key validator", () => {
       expect(parsedSegments.keyType).toBe("ssh-ed25519");
       expect(parsedSegments.keyData).toBe(keyData);
       expect(parsedSegments.comment).toBe("laptop");
+
+      const comment = "frontend private key AAAA-team";
+      expect((yield* runParse(`${edKey} ${comment}`)).comment).toBe(comment);
     }),
   );
 
@@ -130,6 +133,7 @@ describe("SSH public key validator", () => {
         "-----BEGIN EC PRIVATE KEY-----\nMHcCAQEEIA==\n-----END EC PRIVATE KEY-----",
         "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIA==\n-----END PRIVATE KEY-----",
         "-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIIFDjBABgkqhkiG9w0BBQ0wMzAb\n-----END ENCRYPTED PRIVATE KEY-----",
+        "---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----\nP2/56wAAAi4AAAA3\n---- END SSH2 ENCRYPTED PRIVATE KEY ----",
         "PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none\nComment: test\nPublic-Lines: 1\nAAAAC3NzaC1lZDI1NTE5\nPrivate-Lines: 1\nAAAA\n",
         rawOpenSshPrivateKey,
         wrapAtColumn(rawOpenSshPrivateKey, 12),
