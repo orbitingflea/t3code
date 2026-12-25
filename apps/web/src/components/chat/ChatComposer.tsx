@@ -1919,6 +1919,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     wav: Uint8Array<ArrayBuffer>,
     stage: (file: File) => Promise<boolean> | boolean,
   ) => {
+    assertAttachmentCapacity();
     const file = recordingFile(wav);
     if (!(await stage(file))) throw new Error(gt`Could not finish voice recording.`);
     saveVoiceRecording(file);
@@ -1929,7 +1930,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     citation: AssistantCitationOccurrence | null,
   ) =>
     attachRecordedAudio(wav, async (file) => {
-      assertAttachmentCapacity();
       const offset =
         citation &&
         assistantCitationRecordingOffset(
