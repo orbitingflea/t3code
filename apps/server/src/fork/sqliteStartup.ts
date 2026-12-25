@@ -1,10 +1,19 @@
+import { OrchestrationV2ConversationMessageJson } from "@t3tools/contracts/orchestrationV2";
+import {
+  completedVoiceMessageText,
+  hasVoiceTranscripts,
+} from "@t3tools/shared/fork/voiceTranscription";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 
 import {
+  cjkSearchPairs,
   createMessageSearchTriggers,
+  plainSearchText,
   rebuildMessageSearch,
   recreateMessageSearchTriggers,
 } from "../orchestration-v2/messageSearchIndex.ts";
@@ -21,6 +30,10 @@ const CREATE_TRIGGER_NAME_PATTERN = /^\s*CREATE\s+TRIGGER\s+(\S+)/i;
 const DROP_TRIGGER_PATTERN = /^\s*DROP\s+TRIGGER\b/i;
 const SPOKEN_INLINE_BACKFILL_NAME = "spoken_inline_work_output_v1";
 const SPOKEN_INLINE_BACKFILL_SINCE = "2026-12-24";
+const VOICE_SEARCH_TEXT_BACKFILL_NAME = "voice_message_search_text_v1";
+const decodeConversationMessage = Schema.decodeUnknownOption(
+  Schema.fromJsonString(OrchestrationV2ConversationMessageJson),
+);
 
 const captureCanonicalMessageSearchTriggers = Effect.fn(
   "ForkSqliteStartup.captureCanonicalMessageSearchTriggers",
@@ -158,13 +171,84 @@ const backfillSpokenInlineWorkOutput = Effect.fn(
           AND (
             payload_json LIKE '%spokenMessage%'
             OR payload_json LIKE '%"toolName":"%voice_speak"%'
-            OR payload_json LIKE '%"toolName":"%voice.speak"%'
-            OR payload_json LIKE '%"toolName":"%voice-speak"%'
           )
       `;
       yield* sql`
         INSERT OR IGNORE INTO fork_migrations (name, applied_at)
         VALUES (${SPOKEN_INLINE_BACKFILL_NAME}, ${now})
+      `;
+    }),
+  );
+});
+
+const backfillVoiceMessageSearchText = Effect.fn(
+  "ForkSqliteStartup.backfillVoiceMessageSearchText",
+)(function* (sql: SqlClient.SqlClient) {
+  const columns = yield* sql`
+    SELECT name FROM pragma_table_info('orchestration_v2_projection_messages')
+    WHERE name IN ('search_text', 'cjk_bigrams')
+  `;
+  if (columns.length < 2) return;
+
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS fork_migrations (
+      name TEXT PRIMARY KEY,
+      applied_at TEXT NOT NULL
+    )
+  `;
+  const done = yield* sql`
+    SELECT 1 FROM fork_migrations
+    WHERE name = ${VOICE_SEARCH_TEXT_BACKFILL_NAME}
+  `;
+  if (done.length > 0) return;
+
+  const now = DateTime.formatIso(yield* DateTime.now);
+  const pageSize = 500;
+  yield* sql.withTransaction(
+    Effect.gen(function* () {
+      let afterRowid: string | undefined;
+      while (true) {
+        const rows = yield* sql<{
+          readonly cursor: string;
+          readonly payload_json: string;
+          readonly search_text: string | null;
+          readonly cjk_bigrams: string | null;
+        }>`
+          SELECT
+            CAST(rowid AS TEXT) AS cursor,
+            payload_json,
+            search_text,
+            cjk_bigrams
+          FROM orchestration_v2_projection_messages
+          WHERE streaming = 0
+            AND role = 'user'
+            ${afterRowid === undefined ? sql`` : sql`AND rowid > ${afterRowid}`}
+            AND payload_json LIKE '%"voiceTranscripts":{%'
+            AND json_valid(payload_json)
+            AND json_type(payload_json, '$.voiceTranscripts') = 'object'
+          ORDER BY rowid
+          LIMIT ${pageSize}
+        `;
+        for (const row of rows) {
+          const decoded = decodeConversationMessage(row.payload_json);
+          if (Option.isNone(decoded)) continue;
+          const message = decoded.value;
+          if (!hasVoiceTranscripts(message.voiceTranscripts)) continue;
+          const searchText = plainSearchText(completedVoiceMessageText(message));
+          const cjkBigrams = cjkSearchPairs(searchText);
+          if (searchText === row.search_text && cjkBigrams === row.cjk_bigrams) continue;
+          yield* sql`
+            UPDATE orchestration_v2_projection_messages
+            SET search_text = ${searchText}, cjk_bigrams = ${cjkBigrams}
+            WHERE rowid = ${row.cursor}
+          `;
+        }
+        if (rows.length < pageSize) break;
+        afterRowid = rows.at(-1)!.cursor;
+      }
+      yield* sql`
+        INSERT OR IGNORE INTO fork_migrations (name, applied_at)
+        VALUES (${VOICE_SEARCH_TEXT_BACKFILL_NAME}, ${now})
       `;
     }),
   );
@@ -179,6 +263,7 @@ export const runForkSqliteStartup = Effect.fn("ForkSqliteStartup.run")(function*
   yield* cleanupLegacyFyiIndex(sql);
   yield* expireLegacyChatGuestShares(sql);
   yield* backfillSpokenInlineWorkOutput(sql);
+  yield* backfillVoiceMessageSearchText(sql);
   yield* syncMessageSearchTriggers(sql);
   yield* ensureSealedWorkerThreadsSchema(sql);
   yield* ensureTreeChatSchema(sql);

@@ -670,6 +670,44 @@ describe("fork/sqliteStartup", () => {
       });
       assert.isTrue(cjkSearch.matches.some((match) => match.threadId === threadId));
 
+      // A cleared search_text (for example after an upstream search_text refresh migration)
+      // must never fall back to indexing the literal bootstrap prompt, and startup restores
+      // search_text + cjk_bigrams so FTS5, CJK, and scan search find the transcript again.
+      yield* sql`
+        UPDATE orchestration_v2_projection_messages
+        SET search_text = NULL, cjk_bigrams = NULL
+        WHERE message_id = ${messageId}
+      `;
+      const wipedBootstrapHits = yield* sql`
+        SELECT rowid FROM orchestration_v2_message_search WHERE text MATCH '"analyze"'
+      `;
+      assert.equal(wipedBootstrapHits.length, 0);
+      const wipedBootstrapSearch = yield* threadSearch.search({
+        query: "analyze",
+        limit: 10,
+      });
+      assert.isFalse(wipedBootstrapSearch.matches.some((match) => match.threadId === threadId));
+
+      yield* sql`DELETE FROM fork_migrations WHERE name = 'voice_message_search_text_v1'`;
+      yield* runForkSqliteStartup();
+
+      const restoredFtsSearch = yield* threadSearch.search({
+        query: "orbital",
+        limit: 10,
+      });
+      assert.isTrue(restoredFtsSearch.matches.some((match) => match.threadId === threadId));
+
+      const restoredCjkSearch = yield* threadSearch.search({
+        query: "部署",
+        limit: 10,
+      });
+      assert.isTrue(restoredCjkSearch.matches.some((match) => match.threadId === threadId));
+
+      const restoredBootstrapHits = yield* sql`
+        SELECT rowid FROM orchestration_v2_message_search WHERE text MATCH '"analyze"'
+      `;
+      assert.equal(restoredBootstrapHits.length, 0);
+
       // Scan fallback (without FTS5) also finds the transcribed placeholder message.
       yield* sql`DROP TABLE orchestration_v2_message_search`;
       const scanSearch = yield* threadSearch.search({
