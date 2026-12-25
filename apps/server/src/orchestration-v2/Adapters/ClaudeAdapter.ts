@@ -2011,7 +2011,6 @@ export const makeClaudeQueryRunner = (
           ...(sdkOptions.disallowedTools ?? []),
         ],
         ...(resumeSessionAt === undefined ? {} : { resumeSessionAt }),
-<<<<<<< 9db27ef7267eea9a78c8c939eb2be99c6eb785aa
         env: applyLaunchHookClaudeEnvironment(
           {
             ...(sdkOptions.env ?? hostEnvironment),
@@ -2025,6 +2024,7 @@ export const makeClaudeQueryRunner = (
                 }
               : {}),
             [PortScanner.AGENT_THREAD_ENV]: input.threadId,
+            CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1",
             // Claude keys task lists by session, so /clear would start an empty one.
             CLAUDE_CODE_TASK_LIST_ID: claudeTaskListId(
               sdkOptions.env ?? hostEnvironment,
@@ -2033,25 +2033,6 @@ export const makeClaudeQueryRunner = (
           },
           launchHookSession,
         ),
-=======
-        env: {
-          ...(sdkOptions.env ?? hostEnvironment),
-          // The CLI would re-run a failed request by itself, then run the resume prompt as a second turn.
-          ...(input.resume && !endsOnFailedRequest
-            ? {
-                CLAUDE_CODE_RESUME_INTERRUPTED_TURN: "1",
-                CLAUDE_CODE_RESUME_REASON: "user_resume",
-              }
-            : {}),
-          [PortScanner.AGENT_THREAD_ENV]: input.threadId,
-          CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1",
-          // Claude keys task lists by session, so /clear would start an empty one.
-          CLAUDE_CODE_TASK_LIST_ID: claudeTaskListId(
-            sdkOptions.env ?? hostEnvironment,
-            input.threadId,
-          ),
-        },
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
       };
       // The SDK can prepend a scope wrapper to native binaries; script entries run through node.
       const binaryPath = queryOptions.pathToClaudeCodeExecutable;

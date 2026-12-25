@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { scopedIdleCompaction as upstreamScopedIdleCompaction } from "@t3tools/client-runtime/provider-advanced";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { compactIdleChoice } from "@t3tools/contracts/fork/compactIdleChoice";
 import {
@@ -10,7 +11,6 @@ import {
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type ProjectScopedServerSettingKey,
   type ProjectSettingsOverrides,
-  readsIdleCompactionModes,
   ServerSettings,
   type ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
@@ -245,7 +245,6 @@ export function scopedSettingsAreMixed(
   );
 }
 
-<<<<<<< 9db27ef7267eea9a78c8c939eb2be99c6eb785aa
 /**
  * Servers store the idle compaction mode differently by version, so selected
  * environments are compared by the mode each resolves to, and "Never" is offered
@@ -255,12 +254,10 @@ export function scopedIdleCompaction(targets: readonly Pick<ScopedSettingsTarget
   const modes = targets.map((candidate) => compactIdleChoice(candidate.settings));
   return {
     mixed: modes.some((mode) => mode !== modes[0]),
-    neverAvailable: targets.every((candidate) => readsIdleCompactionModes(candidate.settings)),
+    neverAvailable: upstreamScopedIdleCompaction(targets).neverAvailable,
   };
 }
 
-=======
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
 export type ScopedSettingSource = ProjectSettingSource | "mixed";
 
 export function scopedSettingsSource(

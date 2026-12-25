@@ -2249,25 +2249,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       ? {
           accessibilityLabel: PHONE_HIDE_COPY.unhideTitle(thread.title),
           icon: "arrow.uturn.backward" as const,
-<<<<<<< 9db27ef7267eea9a78c8c939eb2be99c6eb785aa
           label: SIDEBAR_HIDDEN_COPY.unhideAction,
-          swipeHint: PHONE_HIDE_COPY.swipeToUnhide,
-          swipeSnoozeHint: PHONE_HIDE_COPY.swipeToUnhideOrSnooze,
-=======
-          label: gt({ context: "verb, thread action" })`Un-settle`,
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
           onPress: handleUnsettle,
         }
       : {
           accessibilityLabel: PHONE_HIDE_COPY.hideTitle(thread.title),
           icon: "checkmark" as const,
-<<<<<<< 9db27ef7267eea9a78c8c939eb2be99c6eb785aa
           label: SIDEBAR_HIDDEN_COPY.hideAction,
-          swipeHint: PHONE_HIDE_COPY.swipeToHide,
-          swipeSnoozeHint: PHONE_HIDE_COPY.swipeToHideOrSnooze,
-=======
-          label: gt({ context: "verb, thread action" })`Settle`,
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
           onPress: handleSettle,
         };
   }, [

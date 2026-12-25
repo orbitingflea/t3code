@@ -135,23 +135,7 @@ export interface T3AcpInstructionState {
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
 
-<<<<<<< 9db27ef7267eea9a78c8c939eb2be99c6eb785aa
-export function t3AcpInstructionsText(input: {
-  readonly state: T3AcpInstructionState;
-  readonly provider?: string;
-}): string {
-  const instructions = [
-    input.state.interactionMode === "plan"
-      ? T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
-      : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
-    ...(input.state.hasT3Mcp
-      ? [
-          ...(input.state.hasBrowserTools ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
-          ...(input.state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
-          t3OrchestrationInstructions(input.provider).trim(),
-          ...(input.state.toolExposure === "deferred-proxy"
-=======
-export function t3AcpInstructions(state: T3AcpInstructionState): string {
+export function t3AcpInstructions(state: T3AcpInstructionState, provider?: string): string {
   return [
     state.interactionMode === "plan"
       ? T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
@@ -160,20 +144,14 @@ export function t3AcpInstructions(state: T3AcpInstructionState): string {
       ? [
           ...(state.hasBrowserTools ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
           ...(state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
-          T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
+          t3OrchestrationInstructions(provider).trim(),
           ...(state.toolExposure === "deferred-proxy"
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
             ? [T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
             : []),
           T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
         ]
       : []),
-<<<<<<< 9db27ef7267eea9a78c8c939eb2be99c6eb785aa
-  ];
-  return instructions.join("\n\n");
-=======
   ].join("\n\n");
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
 }
 
 /** ACP lacks system/developer fields; inject context on first prompt and tool/mode changes. */
@@ -192,15 +170,7 @@ export function t3AcpPromptWithInstructions(input: {
   ) {
     return input.prompt;
   }
-<<<<<<< 9db27ef7267eea9a78c8c939eb2be99c6eb785aa
-  const instructions = t3AcpInstructionsText({
-    state: input.state,
-    ...(input.provider === undefined ? {} : { provider: input.provider }),
-  });
-  return `<t3_code_instructions>\n${instructions}\n</t3_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
-=======
-  return `<t3_code_instructions>\n${t3AcpInstructions(input.state)}\n</t3_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
+  return `<t3_code_instructions>\n${t3AcpInstructions(input.state, input.provider)}\n</t3_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
 }
 
 const T3_PROMPT_START = /^<t3_code(?:_orchestration)?_instructions>/;

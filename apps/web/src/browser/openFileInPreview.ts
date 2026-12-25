@@ -64,15 +64,12 @@ export async function openUrlInPreview<E>(input: {
   readonly openPreview: OpenPreviewMutation<E>;
   readonly profileId?: PreviewOpenInput["profileId"];
   readonly background?: boolean;
-<<<<<<< 9db27ef7267eea9a78c8c939eb2be99c6eb785aa
   /** If aborted before the open finishes, keeps the opened tab in the background instead of focusing it. */
   readonly signal?: AbortSignal;
   /** Runs right after the panel opens the tab, in the same task as that write. */
   readonly onOpened?: () => void;
-=======
   /** From `startPanelOpen`, when the open began before this call. */
   readonly openPanel?: ReturnType<typeof startPanelOpen>;
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
 }): Promise<AtomCommandResult<void, E | BrowserSettingsReadError>> {
   // Read before any await: a side chat pane that unmounts meanwhile drops its host mapping.
   const threadRef = rightPanelHostRef(input.threadRef);
@@ -120,12 +117,10 @@ export async function openUrlInPreview<E>(input: {
       return;
     }
     applyPreviewServerSnapshot(threadRef, snapshot);
-<<<<<<< 9db27ef7267eea9a78c8c939eb2be99c6eb785aa
-    useRightPanelStore.getState().openBrowser(threadRef, snapshot.tabId);
-    input.onOpened?.();
-=======
-    openPanel(() => useRightPanelStore.getState().openBrowser(threadRef, snapshot.tabId));
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
+    openPanel(() => {
+      useRightPanelStore.getState().openBrowser(threadRef, snapshot.tabId);
+      input.onOpened?.();
+    });
   });
 }
 

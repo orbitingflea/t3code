@@ -121,11 +121,8 @@ interface SendOptions {
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly notification?: OrchestrationV2Notification;
   readonly explicitQueue?: true;
-<<<<<<< 9db27ef7267eea9a78c8c939eb2be99c6eb785aa
   readonly context?: OrchestrationMessageContext;
-=======
   readonly outputSchema?: OrchestrationV2Run["outputSchema"];
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
 }
 
 const dispatchMessage = (
@@ -153,11 +150,8 @@ const dispatchMessage = (
   ...(options.scheduledTaskId === undefined ? {} : { scheduledTaskId: options.scheduledTaskId }),
   ...(options.notification === undefined ? {} : { notification: options.notification }),
   ...(options.explicitQueue === undefined ? {} : { explicitQueue: options.explicitQueue }),
-<<<<<<< 9db27ef7267eea9a78c8c939eb2be99c6eb785aa
   ...(options.context === undefined ? {} : { context: options.context }),
-=======
   ...(options.outputSchema === undefined ? {} : { outputSchema: options.outputSchema }),
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
   dispatchMode,
   createdBy: options.createdBy ?? "user",
   creationSource: options.creationSource ?? "web",

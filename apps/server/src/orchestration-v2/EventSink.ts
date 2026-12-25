@@ -692,10 +692,6 @@ const layerBase: Layer.Layer<
       return { ...event, payload: { ...event.payload, goal } };
     });
 
-<<<<<<< 9db27ef7267eea9a78c8c939eb2be99c6eb785aa
-    const normalizeEvents = Effect.fn("EventSink.normalizeEvents")(function* (
-      inputEvents: ReadonlyArray<OrchestrationV2DomainEvent>,
-=======
     // Before a run's turn starts, an older run can still store the roster, so the snapshot that
     // the starting run read earlier must not put ended work back.
     const keepStoredBackgroundTasks = Effect.fnUntraced(function* (
@@ -724,9 +720,8 @@ const layerBase: Layer.Layer<
       };
     });
 
-    const normalizeEvents = (
-      events: ReadonlyArray<OrchestrationV2DomainEvent>,
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
+    const normalizeEvents = Effect.fn("EventSink.normalizeEvents")(function* (
+      inputEvents: ReadonlyArray<OrchestrationV2DomainEvent>,
       moveTurnItemToEnd?: OrchestrationV2TurnItem["id"],
       keepStoredContextUsage = false,
     ) {
