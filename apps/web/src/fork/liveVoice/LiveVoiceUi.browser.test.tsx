@@ -334,15 +334,8 @@ describe("Live voice UI", () => {
 
   it("hands the microphone over only after its previous owner stopped (#1347)", async () => {
     const events: string[] = [];
-    let finishStop!: () => void;
-    const stopping = new Promise<void>((resolve) => {
-      finishStop = resolve;
-    });
-    await claimVoiceMicrophone({
-      stop: () => {
-        events.push("stopping");
-        return stopping.then(() => void events.push("stopped"));
-      },
+    const releaseFirst = await claimVoiceMicrophone({
+      stop: () => void events.push("stopping"),
     });
 
     const superseded = claimVoiceMicrophone({ stop: () => {} });
@@ -353,7 +346,8 @@ describe("Live voice UI", () => {
     expect(await superseded).toBeNull();
     expect(events).toEqual(["stopping"]);
 
-    finishStop();
+    events.push("stopped");
+    releaseFirst?.();
     const release = await next;
     expect(events).toEqual(["stopping", "stopped", "claimed"]);
     release?.();

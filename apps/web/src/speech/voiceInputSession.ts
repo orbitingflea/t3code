@@ -347,6 +347,9 @@ export class VoiceInputSession {
         }
       },
       onStateChange: (state) => {
+        // Once recording, only a stopped recorder frees the microphone.
+        if (this.snapshot.state.phase === "preparing" && state.phase !== "recording")
+          this.releaseMicrophone();
         if (this.disposed) return;
         const recordingStartedAt =
           state.phase !== "recording" ? null : (this.snapshot.recordingStartedAt ?? Date.now());
@@ -361,7 +364,6 @@ export class VoiceInputSession {
         }
         if (state.phase !== "recording" && state.phase !== "transcribing")
           this.publishActivity(SILENT_ACTIVITY);
-        if (state.phase === "idle" || state.phase === "error") this.releaseMicrophone();
         if (state.phase === "error") {
           this.pendingAction = null;
           return;
@@ -494,7 +496,6 @@ export class VoiceInputSession {
   dispose(): void {
     this.disposed = true;
     this.pendingAction = null;
-    this.releaseMicrophone();
     this.controller.dispose();
     this.listeners.clear();
     this.activityListeners.clear();

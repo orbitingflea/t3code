@@ -27,11 +27,7 @@ export function claimVoiceMicrophone(owner: VoiceMicrophoneOwner): Promise<(() =
               channel.close();
               unlock();
             };
-            takeover.signal.addEventListener("abort", () => {
-              void Promise.resolve(owner.stop())
-                .catch(() => undefined)
-                .then(release);
-            });
+            takeover.signal.addEventListener("abort", () => void owner.stop());
             resolve(release);
           }),
       )

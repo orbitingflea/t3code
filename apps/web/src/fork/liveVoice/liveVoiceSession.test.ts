@@ -182,12 +182,13 @@ describe("LiveVoiceSessionController", () => {
 
     // Existing microphone owner is stopped cleanly before live voice starts.
     let priorStopped = 0;
-    const priorOwner: VoiceMicrophoneOwner = {
+    const releasePrior = await claimVoiceMicrophone({
       stop: () => {
         priorStopped += 1;
+        releasePrior?.();
       },
-    };
-    expect(await claimVoiceMicrophone(priorOwner)).not.toBeNull();
+    });
+    expect(releasePrior).not.toBeNull();
 
     await h.controller.start(targetA);
     expect(priorStopped).toBe(1);
@@ -328,11 +329,13 @@ describe("LiveVoiceSessionController", () => {
     const owner: VoiceMicrophoneOwner = {
       stop: () => {
         stopped += 1;
+        release?.();
       },
     };
     const staleRelease = await claimVoiceMicrophone(owner);
     staleRelease?.();
-    expect(await claimVoiceMicrophone(owner)).not.toBeNull();
+    const release = await claimVoiceMicrophone(owner);
+    expect(release).not.toBeNull();
     staleRelease?.();
     const takeoverRelease = await claimVoiceMicrophone({ stop: () => {} });
     expect(stopped).toBe(1);
