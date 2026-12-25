@@ -4,9 +4,11 @@ const { pathToFileURL } = require("node:url");
 const { getDefaultConfig } = require("expo/metro-config");
 const { withUniwindConfig } = require("uniwind/metro");
 const extraThemes = require("./generated-uniwind-theme-names.json");
+const forkCliReleaseRepository = require("./plugins/forkCliReleaseRepositoryBabel.cjs");
 
 /** @type {import("expo/metro-config").MetroConfig} */
 const config = getDefaultConfig(__dirname);
+config.cacheVersion = `${config.cacheVersion ?? "1"}:${forkCliReleaseRepository.resolveBuildCliReleaseRepository()}`;
 const workspaceRoot = path.resolve(__dirname, "../..");
 const generatedLicenseModuleRoot = path.join(__dirname, ".generated", "third-party-licenses");
 const licenseGeneratorSource = path.join(
