@@ -439,3 +439,164 @@ it.live("checks the resolved job and caller before launch and requires an explic
     }),
   ),
 );
+
+it.effect(
+  "refuses t3_background_job_start when pending subagents from multiple runs share a provider, while allowing same-run or other-provider subagents",
+  () =>
+    withTempDir((dir) =>
+      Effect.gen(function* () {
+        const ambiguousThread = ThreadId.make("thread-ambiguous");
+        const untaggedPairThread = ThreadId.make("thread-untagged-pair");
+        const sameRunThread = ThreadId.make("thread-same-run");
+        const otherProviderThread = ThreadId.make("thread-other-provider");
+        const shells = new Map<ThreadId, OrchestrationV2ThreadShell>([
+          [
+            ambiguousThread,
+            makeThreadShell(ambiguousThread, {
+              activeRunId: null,
+              latestRunId: RunId.make("run-2"),
+              pendingBackgroundTasks: [
+                {
+                  taskId: "sub-1",
+                  kind: "subagent",
+                  providerInstanceId: ProviderInstanceId.make("pi"),
+                  runId: RunId.make("run-1"),
+                },
+                {
+                  taskId: "sub-2",
+                  kind: "subagent",
+                  providerInstanceId: ProviderInstanceId.make("pi"),
+                  runId: RunId.make("run-2"),
+                },
+              ],
+            }),
+          ],
+          [
+            untaggedPairThread,
+            makeThreadShell(untaggedPairThread, {
+              activeRunId: null,
+              latestRunId: RunId.make("run-2"),
+              pendingBackgroundTasks: [
+                {
+                  taskId: "sub-1",
+                  kind: "subagent",
+                  providerInstanceId: ProviderInstanceId.make("pi"),
+                },
+                {
+                  taskId: "sub-2",
+                  kind: "subagent",
+                  providerInstanceId: ProviderInstanceId.make("pi"),
+                },
+              ],
+            }),
+          ],
+          [
+            sameRunThread,
+            makeThreadShell(sameRunThread, {
+              activeRunId: null,
+              latestRunId: RunId.make("run-2"),
+              pendingBackgroundTasks: [
+                {
+                  taskId: "sub-1",
+                  kind: "subagent",
+                  providerInstanceId: ProviderInstanceId.make("pi"),
+                  runId: RunId.make("run-1"),
+                },
+                {
+                  taskId: "sub-2",
+                  kind: "subagent",
+                  providerInstanceId: ProviderInstanceId.make("pi"),
+                  runId: RunId.make("run-1"),
+                },
+              ],
+            }),
+          ],
+          [
+            otherProviderThread,
+            makeThreadShell(otherProviderThread, {
+              activeRunId: null,
+              latestRunId: RunId.make("run-2"),
+              pendingBackgroundTasks: [
+                {
+                  taskId: "sub-1",
+                  kind: "subagent",
+                  providerInstanceId: ProviderInstanceId.make("pi"),
+                  runId: RunId.make("run-1"),
+                },
+                {
+                  taskId: "sub-2",
+                  kind: "subagent",
+                  providerInstanceId: ProviderInstanceId.make("other-pi"),
+                  runId: RunId.make("run-2"),
+                },
+              ],
+            }),
+          ],
+        ]);
+
+        yield* Effect.gen(function* () {
+          const jobs = yield* BackgroundJobService;
+
+          const ambiguous = yield* callTool(
+            makeThreadScope(ambiguousThread),
+            "t3_background_job_start",
+            { command: "sleep 30" },
+          );
+          expect(ambiguous.isError).toBe(true);
+          expect(ambiguous.value).toMatchObject({
+            _tag: "OrchestratorMcpFailure",
+            code: "invalid_request",
+          });
+
+          const untaggedPair = yield* callTool(
+            makeThreadScope(untaggedPairThread),
+            "t3_background_job_start",
+            { command: "sleep 30" },
+          );
+          expect(untaggedPair.isError).toBe(true);
+          expect(untaggedPair.value).toMatchObject({
+            _tag: "OrchestratorMcpFailure",
+            code: "invalid_request",
+          });
+          expect(yield* jobs.inspectPending()).toHaveLength(0);
+
+          const sameRun = yield* callTool(
+            makeThreadScope(sameRunThread),
+            "t3_background_job_start",
+            { command: "sleep 30" },
+          );
+          expect(sameRun.isError).toBe(false);
+          const sameRunId = (sameRun.value as { id: string }).id;
+
+          const otherProvider = yield* callTool(
+            makeThreadScope(otherProviderThread),
+            "t3_background_job_start",
+            { command: "sleep 30" },
+          );
+          expect(otherProvider.isError).toBe(false);
+          const otherProviderId = (otherProvider.value as { id: string }).id;
+
+          const pending = yield* jobs.inspectPending();
+          expect(pending.find((job) => job.record.id === sameRunId)?.record.runId).toBe("run-1");
+          expect(pending.find((job) => job.record.id === otherProviderId)?.record.runId).toBe(
+            "run-1",
+          );
+
+          yield* callTool(makeThreadScope(sameRunThread), "t3_background_job_stop", {
+            id: sameRunId,
+          });
+          yield* callTool(makeThreadScope(otherProviderThread), "t3_background_job_stop", {
+            id: otherProviderId,
+          });
+        }).pipe(
+          Effect.provide(
+            makeToolsTestLayer({
+              baseDir: dir,
+              shells,
+              workspaceRoot: dir,
+            }),
+          ),
+        );
+      }),
+    ),
+);
