@@ -13,7 +13,7 @@ describe("resolveComposerVoiceMode", () => {
           dictationCanStart: true,
           dictationActive: false,
           liveVoiceAllowed: true,
-          liveVoiceCanStart: true,
+          liveVoiceAvailable: true,
           activeLiveMode: null,
         }),
       ).toEqual({
@@ -31,7 +31,7 @@ describe("resolveComposerVoiceMode", () => {
         dictationCanStart: false,
         dictationActive: true,
         liveVoiceAllowed: true,
-        liveVoiceCanStart: true,
+        liveVoiceAvailable: true,
         activeLiveMode: null,
       }),
     ).toEqual({
@@ -48,7 +48,7 @@ describe("resolveComposerVoiceMode", () => {
         dictationCanStart: true,
         dictationActive: false,
         liveVoiceAllowed: true,
-        liveVoiceCanStart: true,
+        liveVoiceAvailable: true,
         activeLiveMode: "live-voice",
       }),
     ).toEqual({
@@ -63,7 +63,7 @@ describe("resolveComposerVoiceMode", () => {
         dictationCanStart: true,
         dictationActive: false,
         liveVoiceAllowed: true,
-        liveVoiceCanStart: true,
+        liveVoiceAvailable: true,
         activeLiveMode: "live-voice",
       }),
     ).toEqual({
@@ -78,7 +78,7 @@ describe("resolveComposerVoiceMode", () => {
         dictationCanStart: true,
         dictationActive: false,
         liveVoiceAllowed: true,
-        liveVoiceCanStart: false,
+        liveVoiceAvailable: false,
         activeLiveMode: "live-voice",
       }),
     ).toEqual({
@@ -87,7 +87,7 @@ describe("resolveComposerVoiceMode", () => {
     });
   });
 
-  it("falls back to dictation when live voice cannot start and dictation can start", () => {
+  it("falls back to dictation when live voice is unavailable and dictation can start", () => {
     expect(
       resolveComposerVoiceMode({
         preferredMode: "live-voice",
@@ -95,7 +95,7 @@ describe("resolveComposerVoiceMode", () => {
         dictationCanStart: true,
         dictationActive: false,
         liveVoiceAllowed: true,
-        liveVoiceCanStart: false,
+        liveVoiceAvailable: false,
         activeLiveMode: null,
       }),
     ).toEqual({
@@ -104,7 +104,7 @@ describe("resolveComposerVoiceMode", () => {
     });
   });
 
-  it("keeps the preferred live mode without flicker when both dictation and live voice are disabled", () => {
+  it("keeps the preferred live mode without flicker when live voice is unavailable and dictation is disabled", () => {
     expect(
       resolveComposerVoiceMode({
         preferredMode: "voice-call",
@@ -112,7 +112,7 @@ describe("resolveComposerVoiceMode", () => {
         dictationCanStart: false,
         dictationActive: false,
         liveVoiceAllowed: true,
-        liveVoiceCanStart: false,
+        liveVoiceAvailable: false,
         activeLiveMode: null,
       }),
     ).toEqual({
@@ -129,7 +129,7 @@ describe("resolveComposerVoiceMode", () => {
         dictationCanStart: true,
         dictationActive: false,
         liveVoiceAllowed: false,
-        liveVoiceCanStart: false,
+        liveVoiceAvailable: false,
         activeLiveMode: "live-voice",
       }),
     ).toEqual({
@@ -144,7 +144,7 @@ describe("resolveComposerVoiceMode", () => {
         dictationCanStart: false,
         dictationActive: false,
         liveVoiceAllowed: false,
-        liveVoiceCanStart: false,
+        liveVoiceAvailable: false,
         activeLiveMode: "voice-call",
       }),
     ).toEqual({
@@ -161,7 +161,7 @@ describe("resolveComposerVoiceMode", () => {
         dictationCanStart: false,
         dictationActive: false,
         liveVoiceAllowed: true,
-        liveVoiceCanStart: true,
+        liveVoiceAvailable: true,
         activeLiveMode: null,
       }),
     ).toEqual({
@@ -176,7 +176,7 @@ describe("resolveComposerVoiceMode", () => {
         dictationCanStart: false,
         dictationActive: false,
         liveVoiceAllowed: true,
-        liveVoiceCanStart: true,
+        liveVoiceAvailable: true,
         activeLiveMode: "voice-call",
       }),
     ).toEqual({
@@ -191,7 +191,7 @@ describe("resolveComposerVoiceMode", () => {
         dictationCanStart: false,
         dictationActive: false,
         liveVoiceAllowed: false,
-        liveVoiceCanStart: false,
+        liveVoiceAvailable: false,
         activeLiveMode: null,
       }),
     ).toEqual({
@@ -204,11 +204,12 @@ describe("resolveComposerVoiceMode", () => {
 describe("resolveLiveVoiceDisabledReason", () => {
   const threadId = ThreadId.make("thread-1");
 
-  it("prioritizes pending worktree, then audio support, then generic unavailability", () => {
+  it("prioritizes pending worktree, then audio support, then the send block, then generic unavailability", () => {
     expect(
       resolveLiveVoiceDisabledReason({
         pendingNewWorktree: true,
         acceptsAudio: false,
+        sendDisabledReason: null,
         disabled: true,
         threadId: null,
       }),
@@ -218,6 +219,7 @@ describe("resolveLiveVoiceDisabledReason", () => {
       resolveLiveVoiceDisabledReason({
         pendingNewWorktree: false,
         acceptsAudio: false,
+        sendDisabledReason: null,
         disabled: false,
         threadId,
       }),
@@ -227,6 +229,17 @@ describe("resolveLiveVoiceDisabledReason", () => {
       resolveLiveVoiceDisabledReason({
         pendingNewWorktree: false,
         acceptsAudio: true,
+        sendDisabledReason: "Workspace folder missing",
+        disabled: true,
+        threadId,
+      }),
+    ).toBe("Workspace folder missing");
+
+    expect(
+      resolveLiveVoiceDisabledReason({
+        pendingNewWorktree: false,
+        acceptsAudio: true,
+        sendDisabledReason: null,
         disabled: true,
         threadId,
       }),
@@ -236,6 +249,7 @@ describe("resolveLiveVoiceDisabledReason", () => {
       resolveLiveVoiceDisabledReason({
         pendingNewWorktree: false,
         acceptsAudio: true,
+        sendDisabledReason: null,
         disabled: false,
         threadId,
       }),

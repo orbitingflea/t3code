@@ -44,10 +44,14 @@ export interface ComposerVoiceDictationProps {
 
 export interface ComposerVoiceLiveProps extends Omit<
   LiveVoiceToggleButtonProps,
-  "mode" | "tooltipHint"
+  "mode" | "tooltipHint" | "disabledReason"
 > {
   readonly allowed: boolean;
   readonly acceptsAudio: boolean;
+  readonly pendingNewWorktree?: boolean | undefined;
+  readonly sendDisabledReason: string | null;
+  readonly blockClearsItself: boolean;
+  readonly disabled: boolean;
 }
 
 export interface ComposerVoiceModeButtonProps {
@@ -114,10 +118,14 @@ export function ComposerVoiceModeButton(props: ComposerVoiceModeButtonProps) {
   const liveVoiceDisabledReason = resolveLiveVoiceDisabledReason({
     pendingNewWorktree: liveVoice.pendingNewWorktree === true,
     acceptsAudio: liveVoice.acceptsAudio,
+    sendDisabledReason: liveVoice.sendDisabledReason,
     disabled: liveVoice.disabled,
     threadId: liveVoice.threadId,
   });
-  const liveVoiceCanStart = liveVoice.allowed && liveVoiceDisabledReason === null;
+  const liveVoiceAvailable =
+    liveVoice.acceptsAudio &&
+    liveVoice.pendingNewWorktree !== true &&
+    (liveVoiceDisabledReason === null || liveVoice.blockClearsItself);
 
   const resolution = resolveComposerVoiceMode({
     preferredMode,
@@ -125,7 +133,7 @@ export function ComposerVoiceModeButton(props: ComposerVoiceModeButtonProps) {
     dictationCanStart: dictation.shown && !dictation.disabled,
     dictationActive,
     liveVoiceAllowed: liveVoice.allowed,
-    liveVoiceCanStart,
+    liveVoiceAvailable,
     activeLiveMode,
   });
 
@@ -141,8 +149,7 @@ export function ComposerVoiceModeButton(props: ComposerVoiceModeButtonProps) {
     ownerKey: liveVoice.ownerKey,
     label: liveVoice.label,
     draftTarget: liveVoice.draftTarget,
-    disabled: liveVoice.disabled || !liveVoice.acceptsAudio,
-    pendingNewWorktree: liveVoice.pendingNewWorktree,
+    disabledReason: liveVoiceDisabledReason,
     modelSelection: liveVoice.modelSelection,
     lockedProvider: liveVoice.lockedProvider,
     runtimeMode: liveVoice.runtimeMode,
