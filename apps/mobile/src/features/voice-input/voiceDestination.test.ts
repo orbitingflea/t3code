@@ -60,6 +60,7 @@ vi.mock("../../state/presentation", () => ({
           },
           settings: {
             voiceTranscriptionModelSelection: null,
+            providerInstances: { antigravity: { driver: "antigravity", enabled: true } },
             projectSettingsOverrides: {},
           },
         },
