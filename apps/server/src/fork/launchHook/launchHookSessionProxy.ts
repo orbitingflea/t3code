@@ -217,6 +217,7 @@ interface ActiveProxyTurn {
   rolloverCount: number;
   rollover: RolloverPhase;
   turnStartCompleted: boolean;
+  readonly startSettled: Deferred.Deferred<void>;
   userInterruptRequested: boolean;
   terminalEmitted: boolean;
   safepointWatcherFiber: Fiber.Fiber<void, never> | undefined;
@@ -369,6 +370,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         if (activeTurn === turn) {
           activeTurn = null;
         }
+        Deferred.doneUnsafe(turn.startSettled, Exit.void);
         return stopSafepointWatcher(turn);
       });
 
@@ -504,18 +506,20 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       yield* clearActiveTurn(turn);
     });
 
+    const canRolloverTurn = (turn: ActiveProxyTurn | null): turn is ActiveProxyTurn =>
+      !closed &&
+      turn !== null &&
+      activeTurn === turn &&
+      turn.turnStartCompleted &&
+      !turn.isCompact &&
+      !turn.userInterruptRequested &&
+      !turn.terminalEmitted &&
+      turn.rollover._tag === "idle" &&
+      turn.rolloverCount < MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN &&
+      currentRuntime()?.isRolloverSafe !== undefined;
+
     const isSafepointReady = Effect.fnUntraced(function* (turn: ActiveProxyTurn) {
-      if (
-        closed ||
-        activeTurn !== turn ||
-        !turn.turnStartCompleted ||
-        turn.isCompact ||
-        turn.userInterruptRequested ||
-        turn.terminalEmitted ||
-        turn.rollover._tag !== "idle" ||
-        turn.rolloverCount >= MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN ||
-        turn.currentInnerProviderTurnId === undefined
-      ) {
+      if (!canRolloverTurn(turn) || turn.currentInnerProviderTurnId === undefined) {
         return false;
       }
       const runtime = currentRuntime();
@@ -543,10 +547,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         );
         if (hasBg) return false;
       }
-      if (runtime.isRolloverSafe === undefined) {
-        return false;
-      }
-      return yield* runtime.isRolloverSafe.pipe(Effect.catchCause(() => Effect.succeed(false)));
+      return yield* runtime.isRolloverSafe!.pipe(Effect.catchCause(() => Effect.succeed(false)));
     });
 
     const wakeSafepointWatcher = (turn: ActiveProxyTurn) => {
@@ -557,25 +558,11 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
 
     const drainPendingDeadline = (turn: ActiveProxyTurn): Effect.Effect<boolean> =>
       Effect.suspend(() => {
-        if (
-          closed ||
-          activeTurn !== turn ||
-          !turn.turnStartCompleted ||
-          turn.terminalEmitted ||
-          turn.rollover._tag !== "idle" ||
-          !matchesLease(pendingDeadline, currentPrepared())
-        ) {
+        if (!canRolloverTurn(turn) || !matchesLease(pendingDeadline, currentPrepared())) {
           return Effect.succeed(false);
         }
         const deadline = pendingDeadline;
         pendingDeadline = undefined;
-        if (
-          turn.isCompact ||
-          turn.rolloverCount >= MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN ||
-          currentRuntime()?.isRolloverSafe === undefined
-        ) {
-          return Effect.succeed(false);
-        }
         return startRotation(turn, generation, {
           kind: "restart_deadline",
           reason: deadline.reason,
@@ -583,16 +570,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       });
 
     const ensureSafepointWatcher = Effect.fnUntraced(function* (turn: ActiveProxyTurn) {
-      if (
-        closed ||
-        activeTurn !== turn ||
-        !turn.turnStartCompleted ||
-        turn.isCompact ||
-        turn.userInterruptRequested ||
-        turn.terminalEmitted ||
-        turn.rollover._tag !== "idle" ||
-        turn.rolloverCount >= MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN
-      ) {
+      if (!canRolloverTurn(turn)) {
         return;
       }
       if (turn.safepointWatcherFiber !== undefined) {
@@ -661,17 +639,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
 
     const schedulePendingRollover = (turn: ActiveProxyTurn): Effect.Effect<boolean> =>
       Effect.suspend(() => {
-        if (
-          closed ||
-          activeTurn !== turn ||
-          !turn.turnStartCompleted ||
-          turn.terminalEmitted ||
-          turn.userInterruptRequested ||
-          turn.isCompact ||
-          turn.rollover._tag !== "idle" ||
-          turn.rolloverCount >= MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN ||
-          currentRuntime()?.isRolloverSafe === undefined
-        ) {
+        if (!canRolloverTurn(turn)) {
           return Effect.succeed(false);
         }
         if (matchesLease(pendingDeadline, currentPrepared())) {
@@ -703,9 +671,14 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       expectedGeneration: number,
       event: LaunchHookRestartRequiredEvent,
     ): Effect.fn.Return<boolean> {
-      if (closed || expectedGeneration < generation) return true;
-      if (expectedGeneration > generation) return false;
-      if (!matchesLease(event, currentPrepared())) return true;
+      const checkGeneration = (): boolean | undefined => {
+        if (closed || expectedGeneration < generation) return true;
+        if (expectedGeneration > generation) return false;
+        if (!matchesLease(event, currentPrepared())) return true;
+        return undefined;
+      };
+      const initialCheck = checkGeneration();
+      if (initialCheck !== undefined) return initialCheck;
       const turn = activeTurn;
       if (
         turn === null ||
@@ -715,6 +688,22 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         currentRuntime()?.isRolloverSafe === undefined
       ) {
         return false;
+      }
+      if (!turn.turnStartCompleted) {
+        yield* Deferred.await(turn.startSettled).pipe(
+          Effect.timeoutOption(Duration.millis(interruptTimeoutMs)),
+        );
+        const afterWait = checkGeneration();
+        if (afterWait !== undefined) return afterWait;
+        if (
+          activeTurn !== turn ||
+          !turn.turnStartCompleted ||
+          turn.terminalEmitted ||
+          turn.rolloverCount >= MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN ||
+          currentRuntime()?.isRolloverSafe === undefined
+        ) {
+          return false;
+        }
       }
       if (turn.rollover._tag !== "idle") {
         // Already rotating out this exact generation: no extra work needed.
@@ -729,9 +718,6 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         return false;
       }
       pendingDeadline = event;
-      if (!turn.turnStartCompleted) {
-        return true;
-      }
       return yield* schedulePendingRollover(turn);
     });
 
@@ -1693,6 +1679,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         rolloverCount: 0,
         rollover: IDLE_ROLLOVER,
         turnStartCompleted: false,
+        startSettled: Deferred.makeUnsafe<void>(),
         userInterruptRequested: false,
         terminalEmitted: false,
         safepointWatcherFiber: undefined,
@@ -1707,6 +1694,18 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         turn.turnStartCompleted = true;
         return schedulePendingRollover(turn).pipe(Effect.asVoid);
       });
+
+    const runTurnStart = <E>(
+      turn: ActiveProxyTurn,
+      providerThread: OrchestrationV2ProviderThread,
+      start: Effect.Effect<void, E>,
+    ) =>
+      options.launchHook.observeProviderThread(options.providerSessionId, providerThread).pipe(
+        Effect.andThen(start),
+        Effect.tap(() => maybeArmSafepointForNewTurn(turn)),
+        Effect.onError(() => clearActiveTurn(turn)),
+        Effect.ensuring(Effect.sync(() => Deferred.doneUnsafe(turn.startSettled, Exit.void))),
+      );
 
     const events: Stream.Stream<
       ProviderAdapter.ProviderAdapterEvent,
@@ -1862,13 +1861,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         requireRuntime().pipe(
           Effect.flatMap((runtime) => {
             const turn = beginTurnTracking(input, isCompactTurnText(input.message.text), false);
-            return options.launchHook
-              .observeProviderThread(options.providerSessionId, input.providerThread)
-              .pipe(
-                Effect.andThen(runtime.startTurn(input)),
-                Effect.tap(() => maybeArmSafepointForNewTurn(turn)),
-                Effect.onError(() => clearActiveTurn(turn)),
-              );
+            return runTurnStart(turn, input.providerThread, runtime.startTurn(input));
           }),
         ),
       ...(initialRuntime.resumeTurn === undefined
@@ -1890,13 +1883,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
                     false,
                     true,
                   );
-                  return options.launchHook
-                    .observeProviderThread(options.providerSessionId, input.providerThread)
-                    .pipe(
-                      Effect.andThen(runtime.resumeTurn(input)),
-                      Effect.tap(() => maybeArmSafepointForNewTurn(turn)),
-                      Effect.onError(() => clearActiveTurn(turn)),
-                    );
+                  return runTurnStart(turn, input.providerThread, runtime.resumeTurn(input));
                 }),
               ),
           }),

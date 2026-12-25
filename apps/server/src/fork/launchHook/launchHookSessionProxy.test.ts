@@ -6475,15 +6475,18 @@ rl.on("close", () => process.exit(0));
               );
             }
 
+            let deadlineFiber: Fiber.Fiber<boolean, never> | undefined = undefined;
             if (spec.trigger === "deadline") {
-              const handled = yield* rig.emitRestartDeadline({
-                event: "restart_required",
-                leaseId: "lease-1",
-                leaseEpoch: 1,
-                reason: spec.label,
-                deadlineAtMs: 0,
-              });
-              assert.isTrue(handled);
+              deadlineFiber = yield* Effect.forkIn(
+                rig.emitRestartDeadline({
+                  event: "restart_required",
+                  leaseId: "lease-1",
+                  leaseEpoch: 1,
+                  reason: spec.label,
+                  deadlineAtMs: 0,
+                }),
+                sessionScope,
+              );
             } else {
               yield* rig.emitRestartRequired({
                 event: "restart_required",
@@ -6504,6 +6507,9 @@ rl.on("close", () => process.exit(0));
 
             yield* Deferred.succeed(allowFinish, undefined);
             yield* Fiber.join(startFiber);
+            if (deadlineFiber !== undefined) {
+              assert.isTrue(yield* Fiber.join(deadlineFiber));
+            }
             assert.isFalse(closedEarly);
 
             yield* collectUntilMatch(observed, (list) =>
@@ -6540,6 +6546,74 @@ rl.on("close", () => process.exit(0));
           runningBeforeSuspend: true,
           trigger: "deadline",
         });
+
+        // Bounded fallback when in-flight startTurn hangs past interruptTimeoutMs or fails/stops.
+        for (const mode of ["timeout", "interrupted"] as const) {
+          const rig = makeFakeCoordinatorRig();
+          const attemptId = RunAttemptId.make(`attempt-fallback-${mode}`);
+          const suspended = yield* Deferred.make<void>();
+          const neverFinish = yield* Deferred.make<void>();
+          const factory = makeFakeInnerFactory({
+            driver,
+            instanceId,
+            providerSessionId,
+            supportsResumeTurn: true,
+            timeline: rig.timeline,
+            onCreated: (handle) => {
+              handle.onStartTurn = () =>
+                Deferred.succeed(suspended, undefined).pipe(
+                  Effect.andThen(Deferred.await(neverFinish)),
+                );
+            },
+          });
+          const sessionScope = yield* Scope.make();
+          const proxy = yield* openSessionWithLaunchHookRollover({
+            launchHook: rig.coordinator,
+            sessionScope,
+            providerSessionId,
+            threadId,
+            driver,
+            modelSelection: { instanceId, model: "test-model" },
+            cwd: "/tmp/workspace",
+            openInnerSession: factory.openInnerSession,
+            safepointPollMs: 15,
+            interruptTimeoutMs: 500,
+          });
+          const startFiber = yield* Effect.forkIn(
+            proxy.startTurn(
+              makeTurnInput({
+                driver,
+                instanceId,
+                threadId,
+                providerThread: pThread,
+                attemptId,
+              }),
+            ),
+            sessionScope,
+          );
+          yield* Deferred.await(suspended);
+          const deadlineFiber = yield* Effect.forkIn(
+            rig.emitRestartDeadline({
+              event: "restart_required",
+              leaseId: "lease-1",
+              leaseEpoch: 1,
+              reason: `fallback_${mode}`,
+              deadlineAtMs: 0,
+            }),
+            sessionScope,
+          );
+          for (let i = 0; i < 6; i += 1) {
+            yield* Effect.yieldNow;
+          }
+          if (mode === "timeout") {
+            yield* TestClock.adjust(Duration.millis(500));
+          } else {
+            yield* Fiber.interrupt(startFiber);
+          }
+          assert.isFalse(yield* Fiber.join(deadlineFiber));
+          assert.strictEqual(factory.handles.length, 1);
+          yield* Scope.close(sessionScope, Exit.void);
+        }
       }),
   );
 });
