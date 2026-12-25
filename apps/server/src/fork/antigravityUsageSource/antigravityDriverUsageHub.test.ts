@@ -15,8 +15,10 @@ import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEve
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
@@ -35,6 +37,7 @@ import { AntigravityDriver } from "../../provider/Drivers/AntigravityDriver.ts";
 import * as ModelManifest from "../../provider/ModelManifest.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
 import * as ProviderHostLive from "../../provider/ProviderHostLive.ts";
+import { mergeProviderSnapshot } from "../../provider/ProviderRegistry.ts";
 
 const noManagedRuntime: ProviderInstallState = {
   driver: ProviderDriverKind.make("antigravity"),
@@ -339,7 +342,7 @@ it.layer(layerTest)("AntigravityDriver usage hub gating", (it) => {
   );
 
   it.effect(
-    "does not ask for usage access while a matching CLIProxy source supplies the limits",
+    "drops the saved address without asking for access while a CLIProxy source supplies the limits",
     () =>
       Effect.gen(function* () {
         const harness = yield* makeDriverHarness({
@@ -350,8 +353,22 @@ it.layer(layerTest)("AntigravityDriver usage hub gating", (it) => {
         const { snapshot } = harness.instance;
 
         yield* snapshot.refresh;
+        const nextDenied = yield* snapshot.streamChanges.pipe(
+          Stream.filter((next) => "email" in next.auth),
+          Stream.runHead,
+          Effect.forkChild({ startImmediately: true }),
+        );
         yield* snapshot.refreshUsage!({ fresh: true });
-        expect((yield* snapshot.getSnapshot).usageLimits).toBeUndefined();
+        const denied = Option.getOrThrow(yield* Fiber.join(nextDenied));
+        expect(denied.usageLimits).toBeUndefined();
+        const saved = {
+          ...denied,
+          auth: { status: "authenticated", type: "oauth-personal", email: "user@example.com" },
+        } as const;
+        expect(mergeProviderSnapshot(saved, denied).auth).toMatchObject({
+          status: "authenticated",
+          email: undefined,
+        });
 
         yield* harness.setUsageLimitSources({});
         yield* snapshot.refreshUsage!({ fresh: true });

@@ -478,8 +478,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         : undefined;
     const changed = yield* SubscriptionRef.modify(metadata, (state) => {
       if (state.draft.usageLimits?.needsUsageAccess) return [false, state] as const;
-      // The address is read with usage access, so it goes with it.
-      const { email: _email, ...auth } = state.draft.auth;
+      // The address is read with usage access, so it goes with it. The explicit undefined also
+      // clears the address the registry saved.
+      const auth = { ...state.draft.auth, email: undefined };
       return [true, { ...state, draft: { ...state.draft, auth, usageLimits: denied } }] as const;
     });
     if (changed && denied) yield* (yield* Deferred.await(applyUsageLimits))(denied);
