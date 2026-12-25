@@ -9,7 +9,7 @@ Agent tabs are tabs the agent opened, and tabs you [hand over](#hand-one-of-your
 Open **Settings → Browser**. **Your browsers** offers **Install extension** next to each browser on this computer; for any other browser, open **Other ways to pair**, pick the environment, choose **Install extension**, and pick your browser. Your environment ships the extension, so it always matches the server you run.
 
 - **Browser on the same machine as the environment**: T3 Code unpacks the extension and shows the folder and the steps below.
-- **Browser on another machine**: T3 Code shows a command to run there. It downloads the extension into `~/.t3/browser-extension/<browser>` and prints the same steps. There is also a link to the `.zip`.
+- **Browser on another machine**: T3 Code shows a command to run there. It downloads the extension into `~/.t3/browser-extension/<browser>` and prints the same steps. There is also a link to the `.zip`. On Windows it shows the `.zip` and the steps instead: unzip it into a folder you will keep.
 
 Then load it:
 
