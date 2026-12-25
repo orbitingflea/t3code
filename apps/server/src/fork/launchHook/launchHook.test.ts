@@ -41,6 +41,7 @@ import { AgentScope, type AgentScopeShape, agentScopeCommand } from "@t3tools/sh
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { CommandResolutionCache, SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -138,17 +139,19 @@ import {
   isLaunchHookEnabled,
   launchHookAntigravityRuntimeState,
   launchHookCodexFallbackModels,
-  launchHookIsolatedProbeEnvironment,
+  makeLaunchHookIsolatedProbeEnvironment,
   launchHookNoAvailableAccountFailure,
   launchHookRetryDelayMs,
   mapDriverToLaunchHookProvider,
   persistLaunchHookHostConfigDir,
+  pruneLaunchHookHostConfigDirs,
   readLaunchHookHostConfigDir,
   readLaunchHookHostConfigDirByNativeId,
   resolveLaunchHookCommand,
   resolveLaunchHookSpawnCommand,
   resolveReusableProviderSessionId,
   runLaunchHookPrepare,
+  withHostLaunchHookEnvironment,
   withOptionalEphemeralLaunchHookSession,
   type LaunchHookPreparedSession,
 } from "./launchHook.ts";
@@ -649,33 +652,60 @@ const waitForCondition = Effect.fn("launchHook.test.waitForCondition")(function*
 });
 
 describe("launchHook core protocol and command shaping", () => {
-  it("stays default-off when env vars are unset and falls back from T3CODE_LAUNCH_HOOK to AGENT_LAUNCH_HOOK", () => {
-    assert.strictEqual(isLaunchHookEnabled({}), false);
-    assert.strictEqual(resolveLaunchHookCommand({}), undefined);
-    assert.strictEqual(resolveLaunchHookCommand({ [LAUNCH_HOOK_ENV]: "   " }), undefined);
+  it.effect(
+    "stays default-off when env vars are unset and falls back from T3CODE_LAUNCH_HOOK to AGENT_LAUNCH_HOOK",
+    () =>
+      Effect.gen(function* () {
+        assert.strictEqual(isLaunchHookEnabled({}), false);
+        assert.strictEqual(yield* resolveLaunchHookCommand({}), undefined);
+        assert.strictEqual(
+          yield* resolveLaunchHookCommand({ [LAUNCH_HOOK_ENV]: "   " }),
+          undefined,
+        );
 
-    assert.deepStrictEqual(
-      resolveLaunchHookCommand({ [AGENT_LAUNCH_HOOK_ENV]: "/usr/local/bin/my-hook" }),
-      ["/usr/local/bin/my-hook"],
-    );
-    assert.deepStrictEqual(
-      resolveLaunchHookCommand({
-        [LAUNCH_HOOK_ENV]: "node /opt/hooks/runner.mjs",
-        [AGENT_LAUNCH_HOOK_ENV]: "/usr/local/bin/fallback",
+        assert.deepStrictEqual(
+          yield* resolveLaunchHookCommand({ [AGENT_LAUNCH_HOOK_ENV]: "/usr/local/bin/my-hook" }),
+          ["/usr/local/bin/my-hook"],
+        );
+        assert.deepStrictEqual(
+          yield* resolveLaunchHookCommand({
+            [LAUNCH_HOOK_ENV]: "node /opt/hooks/runner.mjs",
+            [AGENT_LAUNCH_HOOK_ENV]: "/usr/local/bin/fallback",
+          }),
+          ["node", "/opt/hooks/runner.mjs"],
+        );
+
+        // Existing executable path with spaces resolves as a single command rather than splitting.
+        const spacedDir = createTempDir("t3-launch-hook space ");
+        try {
+          const spacedHook = NodePath.join(spacedDir, "my hook");
+          NodeFS.writeFileSync(spacedHook, "#!/bin/sh\n", { mode: 0o755 });
+          assert.deepStrictEqual(
+            yield* resolveLaunchHookCommand({ [LAUNCH_HOOK_ENV]: spacedHook }),
+            [spacedHook],
+          );
+        } finally {
+          NodeFS.rmSync(spacedDir, { recursive: true, force: true });
+        }
+
+        assert.strictEqual(
+          mapDriverToLaunchHookProvider(ProviderDriverKind.make("claudeAgent")),
+          "claude",
+        );
+        assert.strictEqual(
+          mapDriverToLaunchHookProvider(ProviderDriverKind.make("codex")),
+          "codex",
+        );
+        assert.strictEqual(
+          mapDriverToLaunchHookProvider(ProviderDriverKind.make("antigravity")),
+          "agy",
+        );
+        assert.strictEqual(
+          mapDriverToLaunchHookProvider(ProviderDriverKind.make("cursor")),
+          undefined,
+        );
       }),
-      ["node", "/opt/hooks/runner.mjs"],
-    );
-    assert.strictEqual(
-      mapDriverToLaunchHookProvider(ProviderDriverKind.make("claudeAgent")),
-      "claude",
-    );
-    assert.strictEqual(mapDriverToLaunchHookProvider(ProviderDriverKind.make("codex")), "codex");
-    assert.strictEqual(
-      mapDriverToLaunchHookProvider(ProviderDriverKind.make("antigravity")),
-      "agy",
-    );
-    assert.strictEqual(mapDriverToLaunchHookProvider(ProviderDriverKind.make("cursor")), undefined);
-  });
+  );
 
   it("places bwrap inside AgentScope (systemd-run --scope outer, bwrap inner) and is a no-op when disabled", () => {
     const noop = applyLaunchHookCommand({
@@ -1230,7 +1260,7 @@ describe("launchHook core protocol and command shaping", () => {
           },
         });
       } finally {
-        NodeFS.rmSync(tempDir, { recursive: true, force: true });
+        NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       }
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
@@ -1386,7 +1416,7 @@ describe("launchHook core protocol and command shaping", () => {
             error_kind: "auth_failed",
           });
         } finally {
-          NodeFS.rmSync(tempDir, { recursive: true, force: true });
+          NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
         }
       }),
   );
@@ -1555,7 +1585,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
           yield* manager.close(sessionId);
         }).pipe(Effect.provide(layer));
       } finally {
-        NodeFS.rmSync(tempDir, { recursive: true, force: true });
+        NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       }
     }),
   );
@@ -1734,7 +1764,9 @@ describe("launchHook mock-hook lifecycle integration", () => {
             yield* waitForCondition(
               () =>
                 NodeFS.existsSync(NodePath.join(tempDir, "launch-hook-sessions")) &&
-                NodeFS.readdirSync(NodePath.join(tempDir, "launch-hook-sessions")).length >= 3,
+                NodeFS.readdirSync(NodePath.join(tempDir, "launch-hook-sessions")).filter((name) =>
+                  name.endsWith(".json"),
+                ).length >= 3,
             );
             assert.isDefined(
               yield* readLaunchHookHostConfigDirByNativeId({
@@ -1777,7 +1809,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
             "codex-native-fork-99",
           );
         } finally {
-          NodeFS.rmSync(tempDir, { recursive: true, force: true });
+          NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
         }
       }),
   );
@@ -1916,7 +1948,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
               timeline.indexOf("open:lease:psess_watch-1:2"),
           );
         } finally {
-          NodeFS.rmSync(tempDir, { recursive: true, force: true });
+          NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
         }
       }),
   );
@@ -2297,7 +2329,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
             rate_limit: { reset_at: Date.parse("2026-12-06T04:00:00.000Z") / 1_000 },
           });
         } finally {
-          NodeFS.rmSync(tempDir, { recursive: true, force: true });
+          NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
         }
       }),
   );
@@ -2340,7 +2372,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
             assert.strictEqual(found?.retryAfterSeconds, 60);
           }
         } finally {
-          NodeFS.rmSync(tempDir, { recursive: true, force: true });
+          NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
         }
       }),
   );
@@ -2392,7 +2424,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
         assert.deepStrictEqual(restartEvents, ["lease:reconnect-1:2"]);
         yield* Scope.close(scope, Exit.void);
       } finally {
-        NodeFS.rmSync(tempDir, { recursive: true, force: true });
+        NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       }
     }),
   );
@@ -2449,7 +2481,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
             );
           }).pipe(Effect.provide(layer));
         } finally {
-          NodeFS.rmSync(tempDir, { recursive: true, force: true });
+          NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
         }
       }),
   );
@@ -2467,6 +2499,8 @@ describe("launchHook mock-hook lifecycle integration", () => {
           const baseFs = yield* FileSystem.FileSystem;
           const blockingFs = {
             ...baseFs,
+            open: () =>
+              Deferred.succeed(writeStarted, undefined).pipe(Effect.andThen(Effect.never)),
             writeFileString: () =>
               Deferred.succeed(writeStarted, undefined).pipe(Effect.andThen(Effect.never)),
           } as unknown as FileSystem.FileSystem;
@@ -2526,7 +2560,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
           assert.strictEqual(releaseCalls[0]?.lease_id, "lease-interrupt-1");
           assert.strictEqual(releaseCalls[0]?.lease_epoch, 1);
         } finally {
-          NodeFS.rmSync(tempDir, { recursive: true, force: true });
+          NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
         }
       }).pipe(Effect.provide(NodeServices.layer)),
   );
@@ -2588,7 +2622,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
           false,
         );
       } finally {
-        NodeFS.rmSync(tempDir, { recursive: true, force: true });
+        NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       }
     }).pipe(
       Effect.provide(
@@ -2736,7 +2770,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
         assert.strictEqual(input.resume_id, undefined);
         assert.strictEqual(input.fork_source_dir, undefined);
       } finally {
-        NodeFS.rmSync(tempDir, { recursive: true, force: true });
+        NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       }
     }),
   );
@@ -2837,7 +2871,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
             assert.strictEqual(yield* manager.isLive(sessionId), false);
           }).pipe(Effect.provide(layer));
         } finally {
-          NodeFS.rmSync(tempDir, { recursive: true, force: true });
+          NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
         }
       }),
   );
@@ -2993,7 +3027,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
           assert.include(interrupts, "pturn:run:tighten-1");
         }).pipe(Effect.provide(layer));
       } finally {
-        NodeFS.rmSync(tempDir, { recursive: true, force: true });
+        NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       }
     }),
   );
@@ -3163,7 +3197,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
             assert.isUndefined(persistedSubagentDir);
           }).pipe(Effect.provide(layer));
         } finally {
-          NodeFS.rmSync(tempDir, { recursive: true, force: true });
+          NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
         }
       }),
   );
@@ -3176,7 +3210,9 @@ describe("launchHook mock-hook lifecycle integration", () => {
       try {
         const listenersBefore = new Set(process.listeners("SIGTERM"));
         const watch = yield* makeLaunchHookWatch({
-          hookCommand: resolveLaunchHookCommand({ [LAUNCH_HOOK_ENV]: mock.hookCommand })!,
+          hookCommand: (yield* resolveLaunchHookCommand({
+            [LAUNCH_HOOK_ENV]: mock.hookCommand,
+          }))!,
           env: process.env,
           scope,
           initialBackoffMs: 25,
@@ -3214,7 +3250,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
         assert.strictEqual(remainingListeners.length, 0);
       } finally {
         yield* Scope.close(scope, Exit.void);
-        NodeFS.rmSync(tempDir, { recursive: true, force: true });
+        NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       }
     }),
   );
@@ -3226,7 +3262,9 @@ describe("launchHook mock-hook lifecycle integration", () => {
       const scope = yield* Scope.make();
       try {
         const watch = yield* makeLaunchHookWatch({
-          hookCommand: resolveLaunchHookCommand({ [LAUNCH_HOOK_ENV]: mock.hookCommand })!,
+          hookCommand: (yield* resolveLaunchHookCommand({
+            [LAUNCH_HOOK_ENV]: mock.hookCommand,
+          }))!,
           env: process.env,
           scope,
           initialBackoffMs: 20,
@@ -3249,7 +3287,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
         assert.strictEqual(watchStarts.length, 1);
       } finally {
         yield* Scope.close(scope, Exit.void);
-        NodeFS.rmSync(tempDir, { recursive: true, force: true });
+        NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       }
     }),
   );
@@ -3345,9 +3383,14 @@ describe("provider startup status probes with external launch hook", () => {
         assert.strictEqual(capabilitiesCalls, 0);
         assert.strictEqual(spawned.length, 1);
         assert.deepStrictEqual(spawned[0]!.args, ["--version"]);
-        assert.strictEqual(
-          spawned[0]!.env?.CLAUDE_CONFIG_DIR,
-          launchHookIsolatedProbeEnvironment("claude", hookEnv).CLAUDE_CONFIG_DIR,
+        const claudeProbeDir = String(spawned[0]!.env?.CLAUDE_CONFIG_DIR ?? "");
+        assert.isTrue(
+          claudeProbeDir.includes("t3code-launch-hook-probe-claude-") &&
+            claudeProbeDir.endsWith(`${NodePath.sep}empty`),
+        );
+        assert.notStrictEqual(
+          claudeProbeDir,
+          NodePath.join(NodeOS.tmpdir(), "t3code-launch-hook-probe-claude-empty"),
         );
         assert.strictEqual(draft.installed, true);
         assert.strictEqual(draft.version, "2.1.337");
@@ -3422,9 +3465,14 @@ describe("provider startup status probes with external launch hook", () => {
         assert.strictEqual(appServerProbeCalls, 0);
         assert.strictEqual(spawned.length, 1);
         assert.deepStrictEqual(spawned[0]!.args, ["--version"]);
-        assert.strictEqual(
-          spawned[0]!.env?.CODEX_HOME,
-          launchHookIsolatedProbeEnvironment("codex", hookEnv).CODEX_HOME,
+        const codexProbeDir = String(spawned[0]!.env?.CODEX_HOME ?? "");
+        assert.isTrue(
+          codexProbeDir.includes("t3code-launch-hook-probe-codex-") &&
+            codexProbeDir.endsWith(`${NodePath.sep}empty`),
+        );
+        assert.notStrictEqual(
+          codexProbeDir,
+          NodePath.join(NodeOS.tmpdir(), "t3code-launch-hook-probe-codex-empty"),
         );
         assert.strictEqual(draft.installed, true);
         assert.strictEqual(draft.version, "0.174.0");
@@ -3674,10 +3722,13 @@ describe("provider startup status probes with external launch hook", () => {
             environment: [
               { name: "HOME", value: fakeHome, sensitive: false },
               { name: "T3_ACP_ANTIGRAVITY", value: "1", sensitive: false },
-              { name: LAUNCH_HOOK_ENV, value: "/usr/local/bin/example-hook", sensitive: false },
             ],
           }).pipe(
             Effect.provide(installationLayer),
+            Effect.provideService(HostProcess.Environment, {
+              ...process.env,
+              [LAUNCH_HOOK_ENV]: "/usr/local/bin/example-hook",
+            }),
             Effect.provideService(FileSystem.FileSystem, spyFs),
           );
 
@@ -4130,9 +4181,14 @@ describe("provider startup status probes with external launch hook", () => {
             environment: [
               { name: "HOME", value: fakeHome, sensitive: false },
               { name: "T3_ACP_ANTIGRAVITY", value: "1", sensitive: false },
-              { name: LAUNCH_HOOK_ENV, value: mock.hookCommand, sensitive: false },
             ],
-          }).pipe(Effect.provide(installationLayer));
+          }).pipe(
+            Effect.provide(installationLayer),
+            Effect.provideService(HostProcess.Environment, {
+              ...process.env,
+              [LAUNCH_HOOK_ENV]: mock.hookCommand,
+            }),
+          );
 
           yield* waitForCondition(
             () => mock.readLog().some((entry) => entry.op === "release"),
@@ -4193,9 +4249,14 @@ describe("provider startup status probes with external launch hook", () => {
             environment: [
               { name: "HOME", value: fakeHome, sensitive: false },
               { name: "T3_ACP_ANTIGRAVITY", value: "1", sensitive: false },
-              { name: LAUNCH_HOOK_ENV, value: mock.hookCommand, sensitive: false },
             ],
-          }).pipe(Effect.provide(installationLayer));
+          }).pipe(
+            Effect.provide(installationLayer),
+            Effect.provideService(HostProcess.Environment, {
+              ...process.env,
+              [LAUNCH_HOOK_ENV]: mock.hookCommand,
+            }),
+          );
 
           const warmSnapshot = yield* warmInstance.snapshot.refresh;
           assert.strictEqual(warmSnapshot.version, "1.5.24");
@@ -4921,5 +4982,140 @@ describe("provider startup status probes with external launch hook", () => {
           NodeFS.rmSync(dir, { recursive: true, force: true });
         }
       }),
+  );
+
+  it("clears inherited CLAUDE_CONFIG_DIR when session.env omits it (#919) and aligns host hook env (#916)", () => {
+    const claudeSession: LaunchHookPreparedSession = {
+      sessionId: "s-clear-claude-dir",
+      provider: "claude",
+      leaseId: "l-clear",
+      leaseEpoch: 1,
+      hostConfigDir: "/tmp/lease/.claude",
+      mounts: [{ src: "/tmp/lease/.claude", dst: "/home/u/.claude", rw: true }],
+      env: { HOOK_ONLY: "1" },
+      extraArgs: [],
+    };
+    const cleared = applyLaunchHookClaudeEnvironment(
+      { PATH: "/usr/bin", CLAUDE_CONFIG_DIR: "/ambient/custom-claude" },
+      claudeSession,
+    );
+    assert.strictEqual(cleared.CLAUDE_CONFIG_DIR, undefined);
+    assert.strictEqual(cleared.HOOK_ONLY, "1");
+
+    const hostOn = withHostLaunchHookEnvironment(
+      { PATH: "/usr/bin", [LAUNCH_HOOK_ENV]: "" },
+      { [LAUNCH_HOOK_ENV]: "/usr/local/bin/hook" },
+    );
+    assert.strictEqual(hostOn[LAUNCH_HOOK_ENV], "/usr/local/bin/hook");
+
+    const hostOff = withHostLaunchHookEnvironment(
+      { PATH: "/usr/bin", [LAUNCH_HOOK_ENV]: "/per-instance/hook", [AGENT_LAUNCH_HOOK_ENV]: "/x" },
+      {},
+    );
+    assert.strictEqual(hostOff[LAUNCH_HOOK_ENV], undefined);
+    assert.strictEqual(hostOff[AGENT_LAUNCH_HOOK_ENV], undefined);
+  });
+
+  it.live(
+    "creates a private 0o700 probe dir cleaned up on scope exit and prunes stale host_config_dir records",
+    () =>
+      Effect.gen(function* () {
+        let createdParentDir = "";
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const env = yield* makeLaunchHookIsolatedProbeEnvironment("claude", {
+              PATH: "/usr/bin",
+            });
+            const probeDir = env.CLAUDE_CONFIG_DIR!;
+            createdParentDir = NodePath.dirname(probeDir);
+            assert.isFalse(NodeFS.existsSync(probeDir));
+            const mode = NodeFS.statSync(createdParentDir).mode & 0o777;
+            assert.strictEqual(mode, 0o700);
+          }),
+        );
+        assert.isFalse(NodeFS.existsSync(createdParentDir));
+
+        const stateDir = createTempDir("t3-launch-hook-prune-");
+        try {
+          const liveDirs = [1, 2, 3, 4].map((i) => {
+            const dir = NodePath.join(stateDir, `cfg-${i}`);
+            NodeFS.mkdirSync(dir, { recursive: true });
+            return dir;
+          });
+          // Session 1: active & backdated -> must be protected.
+          // Session 2: dangling hostConfigDir (removed on disk) -> pruned immediately.
+          // Session 3: backdated & unread -> pruned by maxAgeMs.
+          // Session 4: backdated then read -> read refreshes mtime so it survives.
+          for (let i = 0; i < 4; i++) {
+            yield* persistLaunchHookHostConfigDir({
+              stateDir,
+              provider: "claude",
+              providerSessionId: `psess-prune-${i + 1}`,
+              hostConfigDir: liveDirs[i]!,
+            });
+          }
+          NodeFS.rmSync(liveDirs[1]!, { recursive: true, force: true });
+
+          const recordsDir = NodePath.join(stateDir, "launch-hook-sessions");
+          const files = NodeFS.readdirSync(recordsDir).filter((name) => name.endsWith(".json"));
+          assert.strictEqual(files.length, 4);
+          const nowSec = (yield* Clock.currentTimeMillis) / 1000;
+          for (const name of files) {
+            NodeFS.utimesSync(NodePath.join(recordsDir, name), nowSec - 7200, nowSec - 7200);
+          }
+
+          // Reading session 4 refreshes its mtime so TTL pruning retains it.
+          assert.strictEqual(
+            yield* readLaunchHookHostConfigDir({
+              stateDir,
+              provider: "claude",
+              providerSessionId: "psess-prune-4",
+            }),
+            liveDirs[3],
+          );
+
+          const removed = yield* pruneLaunchHookHostConfigDirs({
+            stateDir,
+            activeSessionIds: new Set(["psess-prune-1"]),
+            maxAgeMs: 3_600_000,
+            maxEntries: 2,
+          });
+          assert.strictEqual(removed, 2);
+          assert.strictEqual(
+            yield* readLaunchHookHostConfigDir({
+              stateDir,
+              provider: "claude",
+              providerSessionId: "psess-prune-1",
+            }),
+            liveDirs[0],
+          );
+          assert.strictEqual(
+            yield* readLaunchHookHostConfigDir({
+              stateDir,
+              provider: "claude",
+              providerSessionId: "psess-prune-2",
+            }),
+            undefined,
+          );
+          assert.strictEqual(
+            yield* readLaunchHookHostConfigDir({
+              stateDir,
+              provider: "claude",
+              providerSessionId: "psess-prune-3",
+            }),
+            undefined,
+          );
+          assert.strictEqual(
+            yield* readLaunchHookHostConfigDir({
+              stateDir,
+              provider: "claude",
+              providerSessionId: "psess-prune-4",
+            }),
+            liveDirs[3],
+          );
+        } finally {
+          NodeFS.rmSync(stateDir, { recursive: true, force: true });
+        }
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

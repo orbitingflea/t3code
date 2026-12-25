@@ -1,10 +1,6 @@
-// oxlint-disable effecttsgo/node-builtin-import -- external launch hook spawns local binaries and uses host paths.
-import * as NodeChildProcess from "node:child_process";
-import * as NodeCrypto from "node:crypto";
-import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
-import * as NodePath from "node:path";
-
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodePath from "@effect/platform-node/NodePath";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { CodexSettings } from "@t3tools/contracts/settings";
 import type { CustomModelSetting } from "@t3tools/contracts/model";
 import type {
@@ -27,22 +23,29 @@ import {
   type ServerProviderPresentation,
 } from "@t3tools/provider-core/server/snapshotProbe";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
-import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
   withUserAgyState,
@@ -250,22 +253,58 @@ export type LaunchHookCommandSpec = readonly [
   ...prefixArgs: ReadonlyArray<string>,
 ];
 
-export function resolveLaunchHookCommand(
-  env: NodeJS.ProcessEnv,
-): LaunchHookCommandSpec | undefined {
+function readRawLaunchHookCommand(env: NodeJS.ProcessEnv): string | undefined {
   const raw = env[LAUNCH_HOOK_ENV]?.trim() || env[AGENT_LAUNCH_HOOK_ENV]?.trim();
-  if (!raw) return undefined;
-  if (!/\s/.test(raw) || NodeFS.existsSync(raw)) {
+  return raw ? raw : undefined;
+}
+
+export const resolveLaunchHookCommand = Effect.fn("launchHook.resolveCommand")(function* (
+  env: NodeJS.ProcessEnv,
+): Effect.fn.Return<LaunchHookCommandSpec | undefined> {
+  const raw = readRawLaunchHookCommand(env);
+  if (raw === undefined) return undefined;
+  if (!/\s/.test(raw)) {
+    return [raw];
+  }
+  const existsAsLiteralPath = yield* FileSystem.FileSystem.pipe(
+    Effect.flatMap((fs) => fs.exists(raw)),
+    Effect.provide(NodeServices.layer),
+    Effect.orElseSucceed(() => false),
+  );
+  if (existsAsLiteralPath) {
     return [raw];
   }
   const tokens = splitCommandTokens(raw);
   if (tokens.length === 0) return undefined;
   const [command, ...prefixArgs] = tokens;
   return [command!, ...prefixArgs];
-}
+});
 
 export function isLaunchHookEnabled(env: NodeJS.ProcessEnv): boolean {
-  return resolveLaunchHookCommand(env) !== undefined;
+  const raw = readRawLaunchHookCommand(env);
+  if (raw === undefined) return false;
+  return !/\s/.test(raw) || splitCommandTokens(raw).length > 0;
+}
+
+/** Aligns per-instance env launch-hook variables to the host process environment. */
+export function withHostLaunchHookEnvironment(
+  instanceEnvironment: NodeJS.ProcessEnv,
+  hostEnvironment: NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv {
+  const {
+    [LAUNCH_HOOK_ENV]: _ignoredLaunchHook,
+    [AGENT_LAUNCH_HOOK_ENV]: _ignoredAgentLaunchHook,
+    ...rest
+  } = instanceEnvironment;
+  return {
+    ...rest,
+    ...(hostEnvironment[LAUNCH_HOOK_ENV] === undefined
+      ? {}
+      : { [LAUNCH_HOOK_ENV]: hostEnvironment[LAUNCH_HOOK_ENV] }),
+    ...(hostEnvironment[AGENT_LAUNCH_HOOK_ENV] === undefined
+      ? {}
+      : { [AGENT_LAUNCH_HOOK_ENV]: hostEnvironment[AGENT_LAUNCH_HOOK_ENV] }),
+  };
 }
 
 export const EXTERNAL_LAUNCH_HOOK_AUTH = {
@@ -275,19 +314,28 @@ export const EXTERNAL_LAUNCH_HOOK_AUTH = {
 } satisfies ServerProvider["auth"];
 
 /**
- * Points CLI config/home env vars at a nonexistent tmpdir path during `--version` probes so bare
- * startup checks never read or mutate default user CLI directories (`~/.claude`, `~/.codex`).
+ * Points CLI config/home env vars at a nonexistent child inside a fresh 0o700 scoped temp dir
+ * so bare startup probes neither read default user directories nor collide in shared `/tmp`.
  */
-export function launchHookIsolatedProbeEnvironment(
+export const makeLaunchHookIsolatedProbeEnvironment = Effect.fn(
+  "launchHook.makeIsolatedProbeEnvironment",
+)(function* (
   provider: "claude" | "codex",
   environment: NodeJS.ProcessEnv,
-): NodeJS.ProcessEnv {
-  const probeDir = NodePath.join(NodeOS.tmpdir(), `t3code-launch-hook-probe-${provider}-empty`);
-  if (provider === "claude") {
-    return { ...environment, CLAUDE_CONFIG_DIR: probeDir };
-  }
-  return { ...environment, CODEX_HOME: probeDir };
-}
+): Effect.fn.Return<NodeJS.ProcessEnv, PlatformError.PlatformError, Scope.Scope> {
+  return yield* Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const privateTempDir = yield* fs.makeTempDirectoryScoped({
+      prefix: `t3code-launch-hook-probe-${provider}-`,
+    });
+    const probeDir = path.join(privateTempDir, "empty");
+    if (provider === "claude") {
+      return { ...environment, CLAUDE_CONFIG_DIR: probeDir };
+    }
+    return { ...environment, CODEX_HOME: probeDir };
+  }).pipe(Effect.provide(NodeServices.layer));
+});
 
 const CodexCatalogAdapterSchema = Schema.Struct({
   codex: Schema.optional(Schema.Struct({ minVersion: Schema.optional(Schema.NonEmptyString) })),
@@ -351,27 +399,32 @@ export const checkCodexProviderStatusWithLaunchHook = Effect.fn(
   readonly slashCommands: ReadonlyArray<ServerProviderSlashCommand>;
   readonly managedAuth?: ServerProvider["auth"] | undefined;
 }): Effect.fn.Return<ServerProviderDraft, never, ChildProcessSpawner.ChildProcessSpawner> {
-  const isolatedEnv = launchHookIsolatedProbeEnvironment("codex", input.environment);
-  const versionResult = yield* resolveSpawnCommand(input.codexSettings.binaryPath, ["--version"], {
-    env: isolatedEnv,
-    extendEnv: true,
-  }).pipe(
-    Effect.flatMap((spawnCommand) =>
-      spawnAndCollect(
-        input.codexSettings.binaryPath,
-        ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-          cwd: process.cwd(),
+  const versionResult = yield* Effect.scoped(
+    makeLaunchHookIsolatedProbeEnvironment("codex", input.environment).pipe(
+      Effect.flatMap((isolatedEnv) =>
+        resolveSpawnCommand(input.codexSettings.binaryPath, ["--version"], {
           env: isolatedEnv,
           extendEnv: true,
-          forceKillAfter: "2 seconds",
-          shell: spawnCommand.shell,
-        }),
+        }).pipe(
+          Effect.flatMap((spawnCommand) =>
+            spawnAndCollect(
+              input.codexSettings.binaryPath,
+              ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+                cwd: process.cwd(),
+                env: isolatedEnv,
+                extendEnv: true,
+                forceKillAfter: "2 seconds",
+                shell: spawnCommand.shell,
+              }),
+            ),
+          ),
+        ),
       ),
+      Effect.timeoutOption(
+        resolveProviderProbeTimeoutMs("codex", DEFAULT_TIMEOUT_MS, input.environment),
+      ),
+      Effect.result,
     ),
-    Effect.timeoutOption(
-      resolveProviderProbeTimeoutMs("codex", DEFAULT_TIMEOUT_MS, input.environment),
-    ),
-    Effect.result,
   );
   if (Result.isFailure(versionResult)) {
     const installed = !isCommandMissingCause(versionResult.failure);
@@ -481,59 +534,41 @@ const defaultLaunchHookSubprocessRunner: LaunchHookSubprocessRunner = ({
   env,
   timeoutMs,
 }) =>
-  Effect.callback<LaunchHookProcessResult, LaunchHookCommandError>((resume) => {
-    const child = NodeChildProcess.spawn(command, args, {
-      env,
-      shell: false,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    const stdoutChunks: Array<Buffer> = [];
-    const stderrChunks: Array<Buffer> = [];
-    let settled = false;
-    const finish = (
-      outcome:
-        | { readonly ok: true; readonly result: LaunchHookProcessResult }
-        | { readonly ok: false; readonly error: LaunchHookCommandError },
-    ) => {
-      if (settled) return;
-      settled = true;
-      if (outcome.ok) resume(Effect.succeed(outcome.result));
-      else resume(Effect.fail(outcome.error));
-    };
-
-    child.stdout.on("data", (chunk: Buffer) => stdoutChunks.push(chunk));
-    child.stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
-    child.on("error", (cause) =>
-      finish({
-        ok: false,
-        error: new LaunchHookCommandError({
+  Effect.scoped(
+    Effect.gen(function* () {
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const stdinBytes = new TextEncoder().encode(stdin);
+      const handle = yield* spawner.spawn(
+        ChildProcess.make(command, args, {
+          env,
+          extendEnv: false,
+          shell: false,
+          detached: false,
+          stdin: Stream.make(stdinBytes),
+          forceKillAfter: "2 seconds",
+        }),
+      );
+      const [stdout, stderr, exitCode] = yield* Effect.all(
+        [
+          Stream.mkString(Stream.decodeText(handle.stdout)),
+          Stream.mkString(Stream.decodeText(handle.stderr)),
+          handle.exitCode,
+        ],
+        { concurrency: "unbounded" },
+      );
+      return { code: Number(exitCode), stdout, stderr } satisfies LaunchHookProcessResult;
+    }),
+  ).pipe(
+    Effect.provide(NodeServices.layer),
+    Effect.mapError(
+      (cause) =>
+        new LaunchHookCommandError({
           subcommand: args.at(-1) ?? command,
           exitCode: null,
-          detail: cause.message,
+          detail: cause instanceof Error ? cause.message : String(cause),
           cause,
         }),
-      }),
-    );
-    child.on("close", (code) =>
-      finish({
-        ok: true,
-        result: {
-          code,
-          stdout: Buffer.concat(stdoutChunks).toString("utf8"),
-          stderr: Buffer.concat(stderrChunks).toString("utf8"),
-        },
-      }),
-    );
-    child.stdin.on("error", () => {});
-    child.stdin.end(stdin, "utf8");
-
-    return Effect.sync(() => {
-      if (settled) return;
-      try {
-        child.kill("SIGTERM");
-      } catch {}
-    });
-  }).pipe(
+    ),
     Effect.timeoutOrElse({
       duration: Duration.millis(timeoutMs),
       orElse: () =>
@@ -664,16 +699,20 @@ export const acquireEphemeralLaunchHookSession = Effect.fn("launchHook.acquireEp
     readonly timeoutMs?: number | undefined;
   }): Effect.fn.Return<LaunchHookPreparedSession | undefined, LaunchHookError, Scope.Scope> {
     if (input.env === undefined) return undefined;
-    const hookCommand = resolveLaunchHookCommand(input.env);
+    const hookCommand = yield* resolveLaunchHookCommand(input.env);
     if (hookCommand === undefined) return undefined;
     const env = input.env;
     const model = input.model?.trim();
+    const ephemeralId = yield* SecureRandom.SecureRandom.pipe(
+      Effect.flatMap((random) => random.uuidV4()),
+      Effect.provide(NodeCrypto.layer),
+    );
     return yield* Effect.acquireRelease(
       runLaunchHookPrepare({
         hookCommand,
         payload: {
           v: 1,
-          session_id: `t3code-ephemeral-${input.provider}-${NodeCrypto.randomUUID()}`,
+          session_id: `t3code-ephemeral-${input.provider}-${ephemeralId}`,
           provider: input.provider,
           lane: input.lane ?? "call",
           ...(model ? { model } : {}),
@@ -888,13 +927,14 @@ export function applyLaunchHookCodexEnvironment(
   return { ...rest, ...session.env };
 }
 
-/** Applies hook env (including standard CLAUDE_CONFIG_DIR inside bwrap) to the spawned CLI. */
+/** Clears inherited CLAUDE_CONFIG_DIR before applying hook env overrides. */
 export function applyLaunchHookClaudeEnvironment(
   environment: NodeJS.ProcessEnv,
   session: LaunchHookPreparedSession | undefined,
 ): NodeJS.ProcessEnv {
   if (session === undefined) return environment;
-  return { ...environment, ...session.env };
+  const { CLAUDE_CONFIG_DIR: _suppressedClaudeConfigDir, ...rest } = environment;
+  return { ...rest, ...session.env };
 }
 
 /** Points host-side Claude readers/workers (outside bwrap) at the real host_config_dir. */
@@ -989,24 +1029,100 @@ const PersistedHostConfigDirSchema = Schema.fromJsonString(
 const encodePersistedHostConfigDir = Schema.encodeSync(PersistedHostConfigDirSchema);
 const decodePersistedHostConfigDir = Schema.decodeUnknownOption(PersistedHostConfigDirSchema);
 
-function hostConfigDirRecordPath(stateDir: string, key: string): string {
-  const hash = NodeCrypto.createHash("sha256").update(key).digest("hex");
-  return NodePath.join(stateDir, "launch-hook-sessions", `${hash}.json`);
-}
+const LAUNCH_HOOK_SESSION_RECORD_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1_000;
+const LAUNCH_HOOK_SESSION_RECORD_MAX_ENTRIES = 10_000;
 
-const writeJsonFileAtomically = Effect.fn("launchHook.writeJsonFileAtomically")(function* (
-  filePath: string,
-  contents: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const dir = NodePath.dirname(filePath);
-  const tempPath = `${filePath}.${NodeCrypto.randomUUID()}.tmp`;
-  yield* fs.makeDirectory(dir, { recursive: true });
-  yield* fs.writeFileString(tempPath, contents);
-  yield* fs
-    .rename(tempPath, filePath)
-    .pipe(Effect.onError(() => fs.remove(tempPath, { force: true }).pipe(Effect.ignore)));
+const sha256Hex = (value: string): Effect.Effect<string> =>
+  Digest.Digest.pipe(
+    Effect.flatMap((digest) => digest.digestHex(Digest.sha256, new TextEncoder().encode(value))),
+    Effect.provide(NodeCrypto.layerDigest),
+  );
+
+const hostConfigDirRecordPath = Effect.fnUntraced(function* (stateDir: string, key: string) {
+  const path = yield* Path.Path;
+  const hash = yield* sha256Hex(key);
+  return path.join(stateDir, "launch-hook-sessions", `${hash}.json`);
 });
+
+/**
+ * Removes corrupt, dangling (missing hostConfigDir), expired, and excess non-active
+ * host_config_dir JSON records under `<stateDir>/launch-hook-sessions`.
+ */
+export const pruneLaunchHookHostConfigDirs = Effect.fn("launchHook.pruneHostConfigDirs")(
+  function* (input: {
+    readonly stateDir: string;
+    readonly activeSessionIds?: ReadonlySet<string> | undefined;
+    readonly maxAgeMs?: number | undefined;
+    readonly maxEntries?: number | undefined;
+  }): Effect.fn.Return<number, never, FileSystem.FileSystem> {
+    return yield* Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = path.join(input.stateDir, "launch-hook-sessions");
+      const maxAgeMs = input.maxAgeMs ?? LAUNCH_HOOK_SESSION_RECORD_MAX_AGE_MS;
+      const maxEntries = Math.max(0, input.maxEntries ?? LAUNCH_HOOK_SESSION_RECORD_MAX_ENTRIES);
+      const activeSessionIds = input.activeSessionIds;
+      const entries = yield* fs.readDirectory(dir).pipe(Effect.option);
+      if (Option.isNone(entries)) return 0;
+
+      const nowMs = yield* Clock.currentTimeMillis;
+      const cutoffMs = nowMs - maxAgeMs;
+      const evictable: Array<{ readonly filePath: string; readonly mtimeMs: number }> = [];
+      let removed = 0;
+
+      for (const name of entries.value) {
+        if (!name.endsWith(".json")) continue;
+        const filePath = path.join(dir, name);
+        const stat = yield* fs.stat(filePath).pipe(Effect.option);
+        if (Option.isNone(stat) || stat.value.type !== "File") continue;
+
+        const raw = yield* fs.readFileString(filePath).pipe(Effect.option);
+        const record = Option.flatMap(raw, decodePersistedHostConfigDir);
+        if (Option.isNone(record)) {
+          yield* fs.remove(filePath, { force: true }).pipe(Effect.ignore);
+          removed += 1;
+          continue;
+        }
+        if (
+          record.value.providerSessionId !== undefined &&
+          activeSessionIds?.has(record.value.providerSessionId)
+        ) {
+          continue;
+        }
+        const hostDirExists = yield* fs
+          .exists(record.value.hostConfigDir)
+          .pipe(Effect.orElseSucceed(() => true));
+        if (!hostDirExists) {
+          yield* fs.remove(filePath, { force: true }).pipe(Effect.ignore);
+          removed += 1;
+          continue;
+        }
+        const mtimeMs = Option.map(stat.value.mtime, (date) => date.getTime()).pipe(
+          Option.getOrElse(() => 0),
+        );
+        if (mtimeMs < cutoffMs) {
+          yield* fs.remove(filePath, { force: true }).pipe(Effect.ignore);
+          removed += 1;
+        } else {
+          evictable.push({ filePath, mtimeMs });
+        }
+      }
+
+      if (evictable.length > maxEntries) {
+        evictable.sort((a, b) => a.mtimeMs - b.mtimeMs);
+        const excess = evictable.length - maxEntries;
+        for (let i = 0; i < excess; i += 1) {
+          yield* fs.remove(evictable[i]!.filePath, { force: true }).pipe(Effect.ignore);
+          removed += 1;
+        }
+      }
+      return removed;
+    }).pipe(
+      Effect.provide(NodePath.layer),
+      Effect.catchCause(() => Effect.succeed(0)),
+    );
+  },
+);
 
 export const persistLaunchHookHostConfigDir = Effect.fn("launchHook.persistHostConfigDir")(
   function* (input: {
@@ -1016,26 +1132,33 @@ export const persistLaunchHookHostConfigDir = Effect.fn("launchHook.persistHostC
     readonly hostConfigDir: string;
     readonly nativeSessionId?: string | undefined;
   }) {
-    const contents = `${encodePersistedHostConfigDir({
-      provider: input.provider,
-      hostConfigDir: input.hostConfigDir,
-      providerSessionId: input.providerSessionId,
-      ...(input.nativeSessionId === undefined ? {} : { nativeSessionId: input.nativeSessionId }),
-    })}\n`;
-    const sessionPath = hostConfigDirRecordPath(
-      input.stateDir,
-      `session:${input.providerSessionId}`,
-    );
-    yield* writeJsonFileAtomically(sessionPath, contents);
-    if (input.nativeSessionId !== undefined && input.nativeSessionId.length > 0) {
-      const nativePath = hostConfigDirRecordPath(
+    return yield* Effect.gen(function* () {
+      const contents = `${encodePersistedHostConfigDir({
+        provider: input.provider,
+        hostConfigDir: input.hostConfigDir,
+        providerSessionId: input.providerSessionId,
+        ...(input.nativeSessionId === undefined ? {} : { nativeSessionId: input.nativeSessionId }),
+      })}\n`;
+      const sessionPath = yield* hostConfigDirRecordPath(
         input.stateDir,
-        `native:${input.provider}:${input.nativeSessionId}`,
+        `session:${input.providerSessionId}`,
       );
-      yield* writeJsonFileAtomically(nativePath, contents);
-    }
+      yield* writeFileStringAtomically({ filePath: sessionPath, contents });
+      if (input.nativeSessionId !== undefined && input.nativeSessionId.length > 0) {
+        const nativePath = yield* hostConfigDirRecordPath(
+          input.stateDir,
+          `native:${input.provider}:${input.nativeSessionId}`,
+        );
+        yield* writeFileStringAtomically({ filePath: nativePath, contents });
+      }
+    }).pipe(Effect.provide(NodePath.layer));
   },
 );
+
+const touchRecordMtime = Effect.fnUntraced(function* (fs: FileSystem.FileSystem, filePath: string) {
+  const now = DateTime.toDateUtc(yield* DateTime.now);
+  yield* fs.utimes(filePath, now, now).pipe(Effect.ignore);
+});
 
 export const readLaunchHookHostConfigDir = Effect.fn("launchHook.readHostConfigDir")(
   function* (input: {
@@ -1043,15 +1166,24 @@ export const readLaunchHookHostConfigDir = Effect.fn("launchHook.readHostConfigD
     readonly provider: LaunchHookProvider;
     readonly providerSessionId: string;
   }) {
-    const fs = yield* FileSystem.FileSystem;
-    const filePath = hostConfigDirRecordPath(input.stateDir, `session:${input.providerSessionId}`);
-    const raw = yield* fs.readFileString(filePath).pipe(Effect.option);
-    if (Option.isNone(raw)) return undefined;
-    return decodePersistedHostConfigDir(raw.value).pipe(
-      Option.filter((record) => record.provider === input.provider),
-      Option.map((record) => record.hostConfigDir),
-      Option.getOrUndefined,
-    );
+    return yield* Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const filePath = yield* hostConfigDirRecordPath(
+        input.stateDir,
+        `session:${input.providerSessionId}`,
+      );
+      const raw = yield* fs.readFileString(filePath).pipe(Effect.option);
+      if (Option.isNone(raw)) return undefined;
+      const hostConfigDir = decodePersistedHostConfigDir(raw.value).pipe(
+        Option.filter((record) => record.provider === input.provider),
+        Option.map((record) => record.hostConfigDir),
+        Option.getOrUndefined,
+      );
+      if (hostConfigDir !== undefined) {
+        yield* touchRecordMtime(fs, filePath);
+      }
+      return hostConfigDir;
+    }).pipe(Effect.provide(NodePath.layer));
   },
 );
 
@@ -1062,16 +1194,22 @@ export const readLaunchHookHostConfigDirByNativeId = Effect.fn(
   readonly provider: LaunchHookProvider;
   readonly nativeSessionId: string;
 }) {
-  const fs = yield* FileSystem.FileSystem;
-  const filePath = hostConfigDirRecordPath(
-    input.stateDir,
-    `native:${input.provider}:${input.nativeSessionId}`,
-  );
-  const raw = yield* fs.readFileString(filePath).pipe(Effect.option);
-  if (Option.isNone(raw)) return undefined;
-  return decodePersistedHostConfigDir(raw.value).pipe(
-    Option.filter((record) => record.provider === input.provider),
-    Option.map((record) => record.hostConfigDir),
-    Option.getOrUndefined,
-  );
+  return yield* Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const filePath = yield* hostConfigDirRecordPath(
+      input.stateDir,
+      `native:${input.provider}:${input.nativeSessionId}`,
+    );
+    const raw = yield* fs.readFileString(filePath).pipe(Effect.option);
+    if (Option.isNone(raw)) return undefined;
+    const hostConfigDir = decodePersistedHostConfigDir(raw.value).pipe(
+      Option.filter((record) => record.provider === input.provider),
+      Option.map((record) => record.hostConfigDir),
+      Option.getOrUndefined,
+    );
+    if (hostConfigDir !== undefined) {
+      yield* touchRecordMtime(fs, filePath);
+    }
+    return hostConfigDir;
+  }).pipe(Effect.provide(NodePath.layer));
 });

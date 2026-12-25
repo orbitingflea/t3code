@@ -63,7 +63,7 @@ import {
   applyLaunchHookCommand,
   checkCodexProviderStatusWithLaunchHook,
   isLaunchHookEnabled,
-  launchHookIsolatedProbeEnvironment,
+  makeLaunchHookIsolatedProbeEnvironment,
   runWithEphemeralLaunchHookSession,
 } from "../fork/launchHook/launchHook.ts";
 import {
@@ -735,9 +735,17 @@ export const withCodexAppServerClient = Effect.fn("withCodexAppServerClient")(fu
           binaryPath: input.binaryPath,
           launchArgs: input.launchArgs,
           cwd: input.cwd,
-          environment: launchHookIsolatedProbeEnvironment(
+          environment: yield* makeLaunchHookIsolatedProbeEnvironment(
             "codex",
             input.environment ?? process.env,
+          ).pipe(
+            Effect.mapError(
+              (cause) =>
+                new CodexErrors.CodexAppServerSpawnError({
+                  command: input.binaryPath,
+                  cause,
+                }),
+            ),
           ),
         }
       : input,

@@ -100,35 +100,49 @@ const drivers: ReadonlyArray<AnyProviderDriver<ClaudeDriverEnv | CodexDriverEnv>
 
 describe("reset credits under the launch hook", () => {
   it.effect.each([LAUNCH_HOOK_ENV, AGENT_LAUNCH_HOOK_ENV])(
-    "offers no direct redemption for Claude or Codex when %s is set",
+    "uses HostProcess.Environment (ignoring per-instance overrides) to disable direct redemption when %s is set (#916)",
     (variable) =>
       Effect.gen(function* () {
-        const hooked = [{ name: variable, value: "launch-hook", sensitive: false }];
-        const entries = [ClaudeDriver, CodexDriver].flatMap((driver) =>
-          [
-            { suffix: "direct", environment: [] },
-            { suffix: "hooked", environment: hooked },
-          ].map(({ suffix, environment }) => ({
-            instanceId: ProviderInstanceId.make(`${driver.driverKind}_${suffix}`),
-            hooked: suffix === "hooked",
+        const perInstanceHooked = [{ name: variable, value: "launch-hook", sensitive: false }];
+        const perInstanceCleared = [{ name: variable, value: "", sensitive: false }];
+
+        const makeEntries = (environment: typeof perInstanceHooked) =>
+          [ClaudeDriver, CodexDriver].map((driver) => ({
+            instanceId: ProviderInstanceId.make(`${driver.driverKind}_inst`),
             entry: {
               driver: driver.driverKind,
               enabled: false,
               environment,
               config: { ...driver.defaultConfig(), enabled: false },
             },
-          })),
-        );
-        const { registry } = yield* makeProviderInstanceRegistry({
+          }));
+
+        // Host unset, per-instance sets hook -> direct redemption stays enabled (matches ProviderSessionManager).
+        const hostOffEntries = makeEntries(perInstanceHooked);
+        const hostOff = yield* makeProviderInstanceRegistry({
           drivers,
           configMap: Object.fromEntries(
-            entries.map(({ instanceId, entry }) => [instanceId, entry]),
+            hostOffEntries.map(({ instanceId, entry }) => [instanceId, entry]),
           ),
-        });
-        for (const { instanceId, hooked } of entries) {
-          const instance = yield* registry.getInstance(instanceId);
+        }).pipe(Effect.provideService(HostProcess.Environment, {}));
+        for (const { instanceId } of hostOffEntries) {
+          const instance = yield* hostOff.registry.getInstance(instanceId);
           expect(instance).toBeDefined();
-          expect(instance?.consumeResetCredit === undefined, instanceId).toBe(hooked);
+          expect(instance?.consumeResetCredit === undefined, `${instanceId}:hostOff`).toBe(false);
+        }
+
+        // Host set, per-instance clears hook -> direct redemption stays disabled (matches ProviderSessionManager).
+        const hostOnEntries = makeEntries(perInstanceCleared);
+        const hostOn = yield* makeProviderInstanceRegistry({
+          drivers,
+          configMap: Object.fromEntries(
+            hostOnEntries.map(({ instanceId, entry }) => [instanceId, entry]),
+          ),
+        }).pipe(Effect.provideService(HostProcess.Environment, { [variable]: "launch-hook" }));
+        for (const { instanceId } of hostOnEntries) {
+          const instance = yield* hostOn.registry.getInstance(instanceId);
+          expect(instance).toBeDefined();
+          expect(instance?.consumeResetCredit === undefined, `${instanceId}:hostOn`).toBe(true);
         }
       }).pipe(Effect.provide(layerTest)),
   );

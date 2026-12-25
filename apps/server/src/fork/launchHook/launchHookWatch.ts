@@ -30,6 +30,7 @@ import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts
 import {
   mapDriverToLaunchHookProvider,
   persistLaunchHookHostConfigDir,
+  pruneLaunchHookHostConfigDirs,
   readLaunchHookHostConfigDir,
   readLaunchHookHostConfigDirByNativeId,
   resolveLaunchHookCommand,
@@ -493,7 +494,7 @@ function modelForPrepare(modelSelection: ModelSelection): string | undefined {
 export const makeLaunchHookCoordinator = Effect.fn("launchHook.makeCoordinator")(function* (
   options: MakeLaunchHookCoordinatorOptions,
 ): Effect.fn.Return<LaunchHookCoordinator> {
-  const hookCommand = resolveLaunchHookCommand(options.env);
+  const hookCommand = yield* resolveLaunchHookCommand(options.env);
   if (hookCommand === undefined) {
     return NOOP_COORDINATOR;
   }
@@ -501,6 +502,22 @@ export const makeLaunchHookCoordinator = Effect.fn("launchHook.makeCoordinator")
   const activeBySessionId = new Map<string, ActiveSessionLease>();
   const sessionIdByLeaseId = new Map<string, string>();
   const teardownWaiters = new Map<string, Deferred.Deferred<void>>();
+
+  const SESSION_RECORD_PRUNE_INTERVAL_MS = 60 * 60 * 1_000;
+  let lastPrunedAtMs = yield* Clock.currentTimeMillis;
+
+  const scheduleSessionRecordPrune = (stateDir: string) =>
+    pruneLaunchHookHostConfigDirs({
+      stateDir,
+      activeSessionIds: new Set(activeBySessionId.keys()),
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+      Effect.forkIn(options.layerScope),
+    );
+
+  if (options.stateDir !== undefined) {
+    yield* scheduleSessionRecordPrune(options.stateDir);
+  }
 
   const triggerRelease = (
     lease: ActiveSessionLease,
@@ -788,14 +805,24 @@ export const makeLaunchHookCoordinator = Effect.fn("launchHook.makeCoordinator")
     readonly hostConfigDir: string;
     readonly nativeSessionId?: string | undefined;
   }) => {
-    if (options.stateDir === undefined) return Effect.void;
+    const stateDir = options.stateDir;
+    if (stateDir === undefined) return Effect.void;
     return persistLaunchHookHostConfigDir({
-      stateDir: options.stateDir,
+      stateDir,
       provider: input.provider,
       providerSessionId: input.providerSessionId,
       hostConfigDir: input.hostConfigDir,
       ...(input.nativeSessionId === undefined ? {} : { nativeSessionId: input.nativeSessionId }),
     }).pipe(
+      Effect.tap(() =>
+        Effect.gen(function* () {
+          const nowMs = yield* Clock.currentTimeMillis;
+          if (nowMs - lastPrunedAtMs >= SESSION_RECORD_PRUNE_INTERVAL_MS) {
+            lastPrunedAtMs = nowMs;
+            yield* scheduleSessionRecordPrune(stateDir);
+          }
+        }),
+      ),
       Effect.provideService(FileSystem.FileSystem, options.fileSystem),
       Effect.catch((error) =>
         Effect.logWarning("launch-hook.persist-host-config-dir-failed", {
