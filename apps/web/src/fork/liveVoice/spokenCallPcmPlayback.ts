@@ -15,7 +15,6 @@ const VOICE_LOAD_TIMEOUT_MS = 1_500;
 
 async function readBrowserSystemVoices(
   signal: AbortSignal,
-  timeoutMs = VOICE_LOAD_TIMEOUT_MS,
 ): Promise<ReadonlyArray<SpeechSynthesisVoice>> {
   if (typeof speechSynthesis === "undefined") {
     throw new Error("System voices are not available in this browser.");
@@ -42,7 +41,7 @@ async function readBrowserSystemVoices(
     };
     const timer = setTimeout(() => {
       finish(speechSynthesis.getVoices());
-    }, timeoutMs);
+    }, VOICE_LOAD_TIMEOUT_MS);
     const cleanup = () => {
       clearTimeout(timer);
       speechSynthesis.removeEventListener("voiceschanged", onVoicesChanged);
@@ -267,12 +266,11 @@ export async function prepareSpokenCallPcmPlayback(input: {
   readonly startStream?: typeof startWebReadAloudStream;
   readonly createAudioFallback?: typeof createWebReadAloudAudioPlayback;
   readonly fetchImpl?: typeof fetch;
-  readonly voiceLoadTimeoutMs?: number | undefined;
 }): Promise<SpeechPlayback> {
   if (input.settings.provider === "system") {
     let effectiveSettings = input.settings;
     if (input.settings.localSystemVoiceOnly) {
-      const voices = await readBrowserSystemVoices(input.signal, input.voiceLoadTimeoutMs);
+      const voices = await readBrowserSystemVoices(input.signal);
       input.signal.throwIfAborted();
       const localVoice = selectLocalSystemVoice({
         voices,

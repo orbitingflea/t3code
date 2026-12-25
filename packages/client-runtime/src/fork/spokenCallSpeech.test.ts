@@ -62,8 +62,7 @@ describe("spokenCallSpeech", () => {
     expect(explicitResolved.localSystemVoiceOnly).toBeUndefined();
   });
 
-  it("selects only localService browser voices when Read Aloud is Off", () => {
-    const envId = EnvironmentId.make("env-1");
+  it("selects only localService browser voices", () => {
     const voices = [REMOTE_DEFAULT, LOCAL_EN, LOCAL_FR];
 
     expect(filterLocalSystemVoices(voices).map((v) => v.voiceURI)).toEqual([
@@ -71,54 +70,40 @@ describe("spokenCallSpeech", () => {
       "local-amelie",
     ]);
 
-    const resolvedFromDefault = resolveSpokenCallSpeechSettings({
-      settings: DEFAULT_READ_ALOUD_SETTINGS,
-      boundEnvironmentId: envId,
-      availableSystemVoices: voices,
-      fallbackLanguage: "en-US",
-    });
-    expect(resolvedFromDefault.voice).toBe("local-samantha");
-    expect(resolvedFromDefault.localSystemVoiceOnly).toBe(true);
-
-    const resolvedIgnoringRemoteVoice = resolveSpokenCallSpeechSettings({
-      settings: {
-        ...DEFAULT_READ_ALOUD_SETTINGS,
-        provider: "off",
-        environmentId: null,
-        voice: REMOTE_DEFAULT.voiceURI,
-        language: "fr",
-      },
-      boundEnvironmentId: envId,
-      availableSystemVoices: voices,
-      fallbackLanguage: "en-US",
-    });
-    expect(resolvedIgnoringRemoteVoice.voice).toBe("local-amelie");
-
-    const resolvedKeepingLocalVoice = resolveSpokenCallSpeechSettings({
-      settings: {
-        ...DEFAULT_READ_ALOUD_SETTINGS,
-        provider: "off",
-        environmentId: null,
-        voice: LOCAL_FR.voiceURI,
-      },
-      boundEnvironmentId: envId,
-      availableSystemVoices: voices,
-      fallbackLanguage: "en-US",
-    });
-    expect(resolvedKeepingLocalVoice.voice).toBe("local-amelie");
-
-    const resolvedWithoutLocalVoices = resolveSpokenCallSpeechSettings({
-      settings: DEFAULT_READ_ALOUD_SETTINGS,
-      boundEnvironmentId: envId,
-      availableSystemVoices: [REMOTE_DEFAULT],
-      fallbackLanguage: "en-US",
-    });
-    expect(resolvedWithoutLocalVoices.voice).toBe("");
-    expect(resolvedWithoutLocalVoices.localSystemVoiceOnly).toBe(true);
+    expect(
+      selectLocalSystemVoice({
+        voices,
+        fallbackLanguage: "en-US",
+      })?.voiceURI,
+    ).toBe("local-samantha");
 
     expect(
       selectLocalSystemVoice({
-        voices: [REMOTE_DEFAULT, LOCAL_EN, LOCAL_FR],
+        voices,
+        preferredVoiceURI: REMOTE_DEFAULT.voiceURI,
+        language: "fr",
+        fallbackLanguage: "en-US",
+      })?.voiceURI,
+    ).toBe("local-amelie");
+
+    expect(
+      selectLocalSystemVoice({
+        voices,
+        preferredVoiceURI: LOCAL_FR.voiceURI,
+        fallbackLanguage: "en-US",
+      })?.voiceURI,
+    ).toBe("local-amelie");
+
+    expect(
+      selectLocalSystemVoice({
+        voices: [REMOTE_DEFAULT],
+        fallbackLanguage: "en-US",
+      }),
+    ).toBeNull();
+
+    expect(
+      selectLocalSystemVoice({
+        voices,
         language: "de-DE",
       })?.voiceURI,
     ).toBe("local-amelie");
@@ -133,8 +118,6 @@ describe("spokenCallSpeech", () => {
         voice: REMOTE_DEFAULT.voiceURI,
       },
       boundEnvironmentId: envId,
-      availableSystemVoices: [REMOTE_DEFAULT, LOCAL_EN],
-      fallbackLanguage: "en-US",
     });
     expect(explicitSystem.provider).toBe("system");
     expect(explicitSystem.voice).toBe(REMOTE_DEFAULT.voiceURI);

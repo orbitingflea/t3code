@@ -25,6 +25,7 @@ import {
   __resetClientSettingsPersistenceForTests,
   __setClientSettingsForTests,
   getClientSettings,
+  updateClientSettings,
 } from "../../hooks/useSettings";
 import { claimVoiceMicrophone } from "../voiceMicrophone";
 import { serverEnvironment } from "../../state/server";
@@ -1135,7 +1136,26 @@ describe("Live voice UI", () => {
       ).rejects.toThrow("No on-device system voice is available in this browser.");
       expect(spokenUtterances).toHaveLength(2);
 
-      // Explicit system provider still honors a user-configured voice.
+      // Explicit system provider keeps network voices visible in the picker and honors the saved voice.
+      voices = [remoteVoice];
+      target.dispatchEvent(new Event("voiceschanged"));
+      await updateClientSettings({
+        readAloud: {
+          ...DEFAULT_READ_ALOUD_SETTINGS,
+          provider: "system",
+          environmentId: null,
+          voice: remoteVoice.voiceURI,
+        },
+      });
+      await expect.element(voiceTrigger).toBeVisible();
+      await expect.element(voiceTrigger).toHaveTextContent("Google US English");
+      await voiceTrigger.click();
+      await expect.element(screen.getByRole("option", { name: "Google US English" })).toBeVisible();
+      await screen.getByRole("option", { name: "Default" }).click();
+      await vi.waitFor(() => {
+        expect(getClientSettings().readAloud.voice).toBe("");
+      });
+
       const explicitSystemSettings = resolveSpokenCallSpeechSettings({
         settings: {
           ...DEFAULT_READ_ALOUD_SETTINGS,

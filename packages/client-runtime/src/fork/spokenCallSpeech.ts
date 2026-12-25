@@ -75,8 +75,6 @@ export function selectLocalSystemVoice<T extends SystemSpeechVoice>(input: {
 export function resolveSpokenCallSpeechSettings(input: {
   readonly settings: ReadAloudSettings;
   readonly boundEnvironmentId: EnvironmentId;
-  readonly availableSystemVoices?: ReadonlyArray<SystemSpeechVoice> | undefined;
-  readonly fallbackLanguage?: string | undefined;
 }): SpokenCallSpeechSettings {
   const { settings, boundEnvironmentId } = input;
   const speed =
@@ -93,23 +91,12 @@ export function resolveSpokenCallSpeechSettings(input: {
     };
   }
 
-  const preferredVoice = settings.environmentId === null ? settings.voice : "";
-  const voice =
-    input.availableSystemVoices !== undefined
-      ? (selectLocalSystemVoice({
-          voices: input.availableSystemVoices,
-          preferredVoiceURI: preferredVoice,
-          language: settings.language,
-          fallbackLanguage: input.fallbackLanguage,
-        })?.voiceURI ?? "")
-      : preferredVoice;
-
   return {
     ...settings,
     provider: "system",
     environmentId: null,
     model: "",
-    voice,
+    voice: settings.environmentId === null ? settings.voice : "",
     speed,
     localSystemVoiceOnly: true,
   };

@@ -117,7 +117,7 @@ export function SpokenCallSettingsPopover(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to browser speechSynthesis voice list while system voice settings are open
   useEffect(() => {
     if (!open || activeProvider !== "system" || typeof speechSynthesis === "undefined") return;
-    const syncVoices = () => setSystemVoices(filterLocalSystemVoices(speechSynthesis.getVoices()));
+    const syncVoices = () => setSystemVoices(speechSynthesis.getVoices());
     syncVoices();
     speechSynthesis.addEventListener("voiceschanged", syncVoices);
     return () => speechSynthesis.removeEventListener("voiceschanged", syncVoices);
@@ -130,9 +130,11 @@ export function SpokenCallSettingsPopover(props: {
   );
   const activeModel = effective.model || catalog.defaultModel;
   const modelEntry = selectableModels.find((entry) => entry.id === activeModel);
+  const visibleSystemVoices =
+    readAloud.provider === "off" ? filterLocalSystemVoices(systemVoices) : systemVoices;
   const voices =
     activeProvider === "system"
-      ? systemVoices.map((voice) => ({ id: voice.voiceURI, name: voice.name }))
+      ? visibleSystemVoices.map((voice) => ({ id: voice.voiceURI, name: voice.name }))
       : (modelEntry?.voices ?? []).map((voice) => ({
           id: voice,
           name: modelEntry?.voiceNames?.[voice] ?? voice,
@@ -153,7 +155,7 @@ export function SpokenCallSettingsPopover(props: {
     activeProvider === "system" &&
     readAloud.provider === "off" &&
     effective.voice.length > 0 &&
-    !systemVoices.some((voice) => voice.voiceURI === effective.voice)
+    !visibleSystemVoices.some((voice) => voice.voiceURI === effective.voice)
       ? ""
       : effective.voice;
   const selectedVoiceValue = effectiveVoice.length > 0 ? effectiveVoice : DEFAULT_VOICE_VALUE;
@@ -296,8 +298,11 @@ export function SpokenCallSettingsPopover(props: {
               <span className="text-xs font-medium text-muted-foreground">Voice</span>
               <Select
                 value={selectedVoiceValue}
-                onValueChange={(value) => {
-                  if (!value) return;
+                onValueChange={(value, eventDetails) => {
+                  if (!value || eventDetails.reason === "none") {
+                    eventDetails.cancel();
+                    return;
+                  }
                   updateReadAloud({
                     voice: value === DEFAULT_VOICE_VALUE ? "" : value,
                     ...(activeProvider === "system" ? { environmentId: null, model: "" } : {}),
