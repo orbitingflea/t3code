@@ -988,6 +988,12 @@ export async function previewDraftAttachments(
   );
 }
 
+let activeAttachmentPickers = 0;
+
+export function isAttachmentPickerActive(): boolean {
+  return activeAttachmentPickers > 0;
+}
+
 /**
  * apps/mobile's Photo Library and Choose Files: picks into the draft up to the per-message cap,
  * alerting what could not be attached.
@@ -1028,6 +1034,7 @@ async function importPickedAttachments(
     clampFileAttachmentUploadBytes(maxUploadBytes ?? 0),
   );
   let result: Awaited<ReturnType<T3UIKit["pickMedia"]>>;
+  activeAttachmentPickers += 1;
   try {
     result =
       source === "media"
@@ -1045,6 +1052,8 @@ async function importPickedAttachments(
         : mNow(msg("Could not open the file picker.")),
     );
     return;
+  } finally {
+    activeAttachmentPickers -= 1;
   }
   const target = readTarget();
   if (target === null) return discardAttachmentFiles(result.attachments);

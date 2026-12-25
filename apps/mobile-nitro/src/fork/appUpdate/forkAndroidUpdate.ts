@@ -8,9 +8,11 @@ import {
 } from "@t3tools/client-runtime/fork/android-app-update";
 import { Platform } from "nitro-ui-core";
 
-import { onAppStateChange } from "../../platform/deviceSignals.ts";
+import { currentAppState, onAppStateChange } from "../../platform/deviceSignals.ts";
 import { platformFetch } from "../../platform/globals.ts";
 import { t3Platform } from "../../platform/native.ts";
+import { isAttachmentPickerActive } from "../../state/composerAttachments.ts";
+import { flushComposerDrafts } from "../../state/composerDrafts.ts";
 
 let controller: AndroidSelfUpdateController | undefined;
 
@@ -40,6 +42,9 @@ export function getForkAndroidUpdateController(): AndroidSelfUpdateController {
         await t3Platform().installAndroidForkApk(cachedPath, sha256, allowUserPrompt),
       );
     },
+    flushPendingWrites: () => flushComposerDrafts(),
+    isSafeToInstallInBackground: () =>
+      !isAttachmentPickerActive() && currentAppState() === "background",
   });
   return controller;
 }
