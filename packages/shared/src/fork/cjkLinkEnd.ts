@@ -6,8 +6,8 @@ const CONNECTORS = "〜－＿＃＆･";
 const CLAUSE_MARKS = "、。，．：；！？｡､＂＇〝〞〟";
 /** CJK brackets, connectors, and marks that may appear inside a link after `blankCjkPunctuation`. */
 export const CJK_LINK_CHARS = `${BRACKETS}${CONNECTORS}${CLAUSE_MARKS}`;
-/** Letters of scripts that put no space before a quote. */
-export const CJK_LETTERS = String.raw`\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}`;
+/** Letters of scripts that put no space before a quote. `ー` belongs to no single script. */
+export const CJK_LETTERS = String.raw`ー\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}`;
 const CJK_PUNCTUATION = new RegExp(`[${BRACKETS}${CLAUSE_MARKS}]`, "gu");
 const LINK_GOES_ON = /^[-./:?#&=_%+~][\p{L}\p{N}]/u;
 
