@@ -30,6 +30,21 @@ export function waitedBackgroundJobs(
   return hasActiveRun ? EMPTY_TASKS : jobs;
 }
 
+/**
+ * Merges active server background-job threads into awareness candidate IDs without duplicates.
+ */
+export function mergeBackgroundJobThreadIds(
+  candidateIds: ReadonlyArray<ThreadId>,
+  activeJobThreadIds: ReadonlySet<ThreadId>,
+): ReadonlyArray<ThreadId> {
+  if (activeJobThreadIds.size === 0) return candidateIds;
+  const merged = new Set(candidateIds);
+  for (const threadId of activeJobThreadIds) {
+    merged.add(threadId);
+  }
+  return Array.from(merged);
+}
+
 export interface BackgroundJobPendingWorkShape {
   readonly forThread: (threadId: ThreadId) => ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
   readonly activeThreadIds: () => ReadonlySet<ThreadId>;

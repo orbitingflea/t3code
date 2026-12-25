@@ -28,13 +28,18 @@ function nextRetry(failedAt: DateTime.Utc, resetMs: number, runMessageId?: strin
 /** Next attempt for a recovery candidate; refused-continuation backoffs wait for `usageLimitResetAt`. */
 export function nextThreadRetry(thread: LimitedThread) {
   const resetMs = Date.parse(thread.usageLimitResetAt ?? "");
-  return thread.refusedContinuationOfRunId !== undefined
-    ? { atMs: resetMs, kind: "limit-resume" }
-    : nextRetry(
-        thread.latestRunCompletedAt ?? thread.latestRunRequestedAt ?? thread.updatedAt,
-        resetMs,
-        thread.latestRunMessageId,
-      );
+  const base =
+    thread.refusedContinuationOfRunId !== undefined
+      ? { atMs: resetMs, kind: "limit-resume" }
+      : nextRetry(
+          thread.latestRunCompletedAt ?? thread.latestRunRequestedAt ?? thread.updatedAt,
+          resetMs,
+          thread.latestRunMessageId,
+        );
+  const snoozedMs =
+    thread.snoozedUntil == null ? -Infinity : DateTime.toEpochMillis(thread.snoozedUntil);
+  const atMs = Math.max(base.atMs, snoozedMs);
+  return atMs < resetMs ? { atMs, kind: base.kind } : { atMs, kind: "limit-resume" };
 }
 
 /** When the limited run may be continued, given the reset its recovery waits for. */
@@ -69,11 +74,7 @@ export function earlyLimitRecoveryCommand(
   const resetMs = Date.parse(thread.usageLimitResetAt ?? "");
   if (!Number.isFinite(resetMs)) return null;
   const retry = nextThreadRetry(thread);
-  if (
-    retry.atMs > nowMs ||
-    (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs)
-  )
-    return null;
+  if (retry.atMs > nowMs) return null;
   const command = limitRecoveryCommand(thread, autoResume, Math.max(nowMs, resetMs), snooze);
   if (command?.type !== "message.dispatch" || retry.kind === "limit-resume") return command;
   return {

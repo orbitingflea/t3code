@@ -357,6 +357,7 @@ it.layer(layerTest)("usage-limit early retry", (it) => {
           now: currentNow,
           autoResume: false,
           snooze: false,
+          includePendingResumes: true,
         });
         const candidate = candidates.find((row) => row.id === threadId)!;
         return earlyLimitRecoveryCommand(candidate, false, DateTime.toEpochMillis(currentNow));

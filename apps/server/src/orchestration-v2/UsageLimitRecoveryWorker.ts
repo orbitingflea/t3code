@@ -44,6 +44,7 @@ const makeSweep = Effect.gen(function* () {
       now,
       autoResume: preferences.autoResumeLimitedThreads,
       snooze: preferences.snoozeLimitedThreads,
+      includePendingResumes: true,
     });
     let acted = false;
     let retryAt = Infinity;
