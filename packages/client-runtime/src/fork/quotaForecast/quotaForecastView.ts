@@ -166,6 +166,13 @@ function selectForecastFamily(
 const remainingTone = (remainingPct: number, low = remainingPct <= 10): ForecastTone =>
   remainingPct === 0 ? "danger" : low ? "warning" : "default";
 
+const poolProblem = (history: GetQuotaForecastHistoryResult | null, historyError: string | null) =>
+  historyError ??
+  (history?.sources ?? [])
+    .filter((source) => source.error)
+    .map((source) => `${source.label}: ${source.error}`)
+    .join(" · ");
+
 function buildPoolForecastView(input: {
   readonly presentations: Presentations;
   readonly selection: QuotaForecastSelection;
@@ -203,12 +210,7 @@ function buildPoolForecastView(input: {
 
   const { firstDepletionAtMs, nextRefill } = series;
   const hasHistory = series.historyPoints.length > 0;
-  const problem =
-    historyError ??
-    sources
-      .filter((source) => source.error)
-      .map((source) => `${source.label}: ${source.error}`)
-      .join(" · ");
+  const problem = poolProblem(history, historyError);
   const showPlans = series.accounts.some((account) => account.plan !== series.accounts[0]?.plan);
   return {
     label: provider.label,
@@ -365,12 +367,27 @@ function buildBudgetForecastView(
   };
 }
 
-function forecastEmptyText({ budget, provider, horizon }: QuotaForecastSelection): string {
-  if (budget === null) {
-    const window = horizon.windowKind === "fiveHour" ? "5-hour" : "weekly";
-    return `No ${provider.label} ${window} quota accounts reported yet.`;
+function forecastEmptyText(input: {
+  readonly presentations: Presentations;
+  readonly selection: QuotaForecastSelection;
+  readonly history: GetQuotaForecastHistoryResult | null;
+  readonly historyError: string | null;
+}): string {
+  const { budget, provider, horizon, environmentId } = input.selection;
+  if (budget !== null) {
+    return [`No ${budget.label} monthly budget accounts reported yet.`, budget.error]
+      .filter(Boolean)
+      .join(" ");
   }
-  return [`No ${budget.label} monthly budget accounts reported yet.`, budget.error]
+  const environment = environmentId === null ? undefined : input.presentations.get(environmentId);
+  if (environment !== undefined && environment.connection.phase !== "connected") {
+    return `Not connected to ${environment.entry.target.label}.`;
+  }
+  const window = horizon.windowKind === "fiveHour" ? "5-hour" : "weekly";
+  return [
+    `No ${provider.label} ${window} quota accounts reported yet.`,
+    poolProblem(input.history, input.historyError),
+  ]
     .filter(Boolean)
     .join(" ");
 }
@@ -403,6 +420,6 @@ export function resolveQuotaForecast(input: {
     view: budget
       ? buildBudgetForecastView(budget, nowMs)
       : buildPoolForecastView({ presentations, selection, family, history, historyError, nowMs }),
-    emptyText: forecastEmptyText(selection),
+    emptyText: forecastEmptyText({ presentations, selection, history, historyError }),
   };
 }
