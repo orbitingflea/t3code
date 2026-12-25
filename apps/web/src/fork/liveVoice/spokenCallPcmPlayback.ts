@@ -97,6 +97,7 @@ function createStreamingPcmPlayback(input: {
   readonly sampleRate: number;
   readonly streamAbort: AbortController;
   readonly output: SpokenCallPcmOutput;
+  readonly speed: number;
   readonly openAudioAt: (seconds: number, speed: number) => SpokenCallSpeechPlayback;
 }): SpokenCallSpeechPlayback {
   const { context, destination } = input.output;
@@ -115,7 +116,7 @@ function createStreamingPcmPlayback(input: {
   let streamError: Error | null = null;
   let settled = false;
   let isPlaying = false;
-  let requestedSpeed: number | null = null;
+  let requestedSpeed = input.speed;
   let continuation: { readonly audio: SpokenCallSpeechPlayback; readonly from: number } | null =
     null;
 
@@ -183,7 +184,7 @@ function createStreamingPcmPlayback(input: {
   // Web Audio changes pitch along with speed, so an audio element plays the rest of the sentence.
   // Until the sentence has fully arrived, the server may not have its compressed audio there yet.
   const applyRequestedSpeed = () => {
-    if (requestedSpeed === null || !started || !streamDone || streamError || settled) return;
+    if (requestedSpeed === input.speed || !started || !streamDone || streamError || settled) return;
     const from = playedPcmSeconds();
     stopSources();
     setPlaying(false);
@@ -442,6 +443,7 @@ export async function prepareSpokenCallPcmPlayback(input: {
       sampleRate,
       streamAbort,
       output,
+      speed: input.settings.speed,
       openAudioAt: (seconds, speed) => openAudio(speech.urlAt(seconds), speed),
     });
   } catch (error) {
