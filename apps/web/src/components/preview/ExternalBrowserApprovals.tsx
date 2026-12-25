@@ -17,7 +17,7 @@ import { Button } from "../ui/button";
 export type ExternalBrowserApproval = ExternalBrowserThreadState["pendingApprovals"][number];
 
 /** The sites an agent is waiting to open in the user's own browser, each with its answer. */
-export function ExternalBrowserApprovalList({
+function ExternalBrowserApprovalList({
   approvals,
   canAnswer,
   onAnswer,

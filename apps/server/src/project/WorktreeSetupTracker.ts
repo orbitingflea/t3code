@@ -110,7 +110,7 @@ interface TrackedSetup {
   readonly fiber: Fiber.Fiber<unknown, unknown> | null;
 }
 
-export const make = Effect.gen(function* () {
+const make = Effect.gen(function* () {
   const setups = yield* Ref.make(new Map<ThreadId, TrackedSetup>());
   const workspaceHolds = new Map<
     ThreadId,

@@ -437,14 +437,14 @@ function mapTiledPictures(
 }
 
 /** Points tiled picture fills at their own source, so a picture drawn both tiled and sized on a page keeps both. */
-export function withIntrinsicTiles(page: DisplayPage): DisplayPage {
+function withIntrinsicTiles(page: DisplayPage): DisplayPage {
   return mapTiledPictures(page, (fill, source) => ({
     ...fill,
     pictureSrc: intrinsicSource(source),
   }));
 }
 
-export function scaleTiledPictures(
+function scaleTiledPictures(
   page: DisplayPage,
   scaleFor: (source: string) => { readonly x: number; readonly y: number } | undefined,
 ): DisplayPage {
@@ -466,7 +466,7 @@ export function scaleTiledPictures(
  * Each picture's drawn size on a page in device pixels at `density`, before cropping and up to `maxImageSide`. Tiled
  * fills repeat at the bitmap's own size, so they have none.
  */
-export function pictureSizes(page: DisplayPage, density: number) {
+function pictureSizes(page: DisplayPage, density: number) {
   const sizes = new Map<string, { width: number; height: number }>();
   const primitives = [
     ...page.primitives,

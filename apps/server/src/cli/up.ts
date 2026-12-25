@@ -41,7 +41,7 @@ import { resolveHostCliCommand } from "./invocation.ts";
 import * as CliService from "./service.ts";
 import { createUpdateProgress } from "./updateProgress.ts";
 
-export const UpConnectHooks = Context.Reference<{
+const UpConnectHooks = Context.Reference<{
   readonly hasCloudPublicConfig: boolean;
   readonly linkEnvironmentForConnect: typeof linkEnvironmentForConnect;
   readonly disconnectCloud: typeof disconnectCloud;
@@ -73,7 +73,7 @@ interface Setup {
  * T3 Connect is on when this CLI asked for a managed link, or when the desktop or
  * web app made one: that saves the tunnel config but no CLI marker. Revoked is off.
  */
-export const connectEnabled = (link: {
+const connectEnabled = (link: {
   readonly cliDesired: boolean;
   readonly cliMode: CliState.CliDesiredLinkMode;
   readonly managedTunnel: boolean;
@@ -118,7 +118,7 @@ const readSetup = Effect.fn("cli.up.read_setup")(function* () {
  * route, starting a machine with no service from T3 Connect. Any route flag
  * means it asks nothing and keeps the routes not named as they are.
  */
-export const planRoutes = (
+const planRoutes = (
   setup: { readonly installed: boolean; readonly connect: boolean | null; readonly lan: boolean },
   flags: { readonly connect: Option.Option<boolean>; readonly lan: Option.Option<boolean> },
 ) => {

@@ -12,7 +12,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as ProcessRunner from "../../processRunner.ts";
 
-export const QUOTA_FORECAST_BUDGET_COMMAND_ENV = "T3CODE_QUOTA_FORECAST_BUDGET_COMMAND";
+const QUOTA_FORECAST_BUDGET_COMMAND_ENV = "T3CODE_QUOTA_FORECAST_BUDGET_COMMAND";
 
 const CACHE_TTL_MS = 5 * 60_000;
 

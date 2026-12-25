@@ -10,7 +10,7 @@ function record(value: unknown): Record<string, unknown> | undefined {
 
 type AnsweredQuestion = Pick<OrchestrationV2UserInputQuestion, "id" | "options">;
 
-export function getQuestionAnswerText(
+function getQuestionAnswerText(
   value: unknown,
   question?: Pick<AnsweredQuestion, "options">,
 ): string {

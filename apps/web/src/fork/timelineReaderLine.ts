@@ -466,7 +466,7 @@ export function holdTimelineReaderLine({
  * The scrollTop that moves the reader's line by `drift` as far as the scroll range allows, or
  * null when that moves it under half a pixel.
  */
-export function readerLineScrollTop(
+function readerLineScrollTop(
   geometry: {
     readonly scrollTop: number;
     readonly scrollHeight: number;

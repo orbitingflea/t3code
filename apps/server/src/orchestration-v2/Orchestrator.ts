@@ -1209,7 +1209,7 @@ const withoutChecksAnswer = (
  * repository) can name one pull request twice. One link stands for all of them in the first
  * one's place: a visible one if any is, keeping a watch any of them holds.
  */
-export function foldDuplicatesInto(
+function foldDuplicatesInto(
   existing: ThreadPullRequestLink,
   links: ReadonlyArray<ThreadPullRequestLink>,
 ): {

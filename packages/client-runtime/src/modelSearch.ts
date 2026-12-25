@@ -59,14 +59,6 @@ function buildModelPickerSearchText(model: ModelPickerSearchableModel): string {
   );
 }
 
-export function scoreModelPickerSearch(
-  model: ModelPickerSearchableModel,
-  query: string,
-): number | null {
-  const parsed = parseModelPickerQuery(query);
-  return parsed === null ? 0 : scoreParsedModelPickerSearch(model, parsed);
-}
-
 function parseModelPickerQuery(query: string) {
   const tokens = normalizeModelSearchText(query)
     .split(/\s+/u)

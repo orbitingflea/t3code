@@ -20,7 +20,7 @@ const clockFormatQuery = ChildProcess.make(
   { stdin: "ignore", stderr: "ignore", forceKillAfter: "1 second" },
 );
 
-export const readGnomeHourCycle = Effect.gen(function* () {
+const readGnomeHourCycle = Effect.gen(function* () {
   const env = yield* HostProcess.Environment;
   if (!env.XDG_CURRENT_DESKTOP?.toUpperCase().split(":").includes("GNOME")) return undefined;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;

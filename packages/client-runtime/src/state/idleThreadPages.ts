@@ -27,7 +27,7 @@ interface SeenThread {
  * An environment's first rows are never returned: at launch that is every row. A finished row that
  * joins them later started and finished since, and one that leaves the list keeps its last state.
  */
-export function threadsThatWentIdle(
+function threadsThatWentIdle(
   seen: ReadonlyMap<string, SeenThread>,
   threads: ReadonlyArray<ListedThread>,
   now: string,

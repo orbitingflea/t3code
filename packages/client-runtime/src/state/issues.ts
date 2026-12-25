@@ -62,7 +62,7 @@ class IssueSummaryRequest extends Request.Class<
 const savedList = persistQuery(IssueListResult);
 
 /** A cold start shows this until the trackers answer, so it must not continue from an old cursor. */
-export const issueListPersistence: QueryPersistence<IssueListResult> = {
+const issueListPersistence: QueryPersistence<IssueListResult> = {
   load: (environmentId, key) =>
     Effect.map(
       savedList.load(environmentId, key),

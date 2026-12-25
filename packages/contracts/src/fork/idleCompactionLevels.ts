@@ -29,7 +29,7 @@ export const forkIdleCompactionLevel = (
       ? "autoWindow"
       : undefined;
 
-export const ANTIGRAVITY_AUTO_COMPACT_WINDOW_DEFAULT = 256_000;
+const ANTIGRAVITY_AUTO_COMPACT_WINDOW_DEFAULT = 256_000;
 const ANTIGRAVITY_AUTO_COMPACT_WINDOW_PATTERN = /^(?:|0|[1-9]\d{5}|1000000)$/;
 
 /**

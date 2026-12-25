@@ -27,10 +27,7 @@ const QUESTION_MARK = /[?？]/;
 // Avoid splitting on ASCII `?` inside URLs (e.g. `https://example.com?foo=bar`).
 const SENTENCE_QUESTION_MARK = /？|\?(?=\s|$)/;
 
-export function resolveConfirmDialogCopy(
-  message: string,
-  resolve: MessageResolver,
-): ConfirmationCopy {
+function resolveConfirmDialogCopy(message: string, resolve: MessageResolver): ConfirmationCopy {
   const normalizedMessage = message.trim();
   const lines = normalizedMessage.split("\n");
   const questionLineIndex = lines.findIndex((line) => QUESTION_MARK.test(line.trim().slice(-1)));

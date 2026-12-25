@@ -456,7 +456,7 @@ function withConfiguredSelectDefault(
   );
 }
 
-export function applyConfiguredCodexServiceTier(
+function applyConfiguredCodexServiceTier(
   models: ReadonlyArray<ServerProviderModel>,
   serviceTier: string | undefined,
 ): ReadonlyArray<ServerProviderModel> {

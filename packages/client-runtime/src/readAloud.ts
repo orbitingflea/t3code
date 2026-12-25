@@ -58,7 +58,7 @@ export function isAppleWebKit(userAgent: string): boolean {
  * Asks an environment to load its local model before playback, at most once per interval for each
  * environment and model. A failed request is retried the next time.
  */
-export function createReadAloudWarmup(
+function createReadAloudWarmup(
   warm: (environmentId: EnvironmentId, model: string) => Promise<unknown>,
   now: () => number = Date.now,
 ) {
@@ -165,7 +165,7 @@ function levelAt(levels: ReadonlyArray<SpeechSynthesisLevel>, seconds: number) {
  * moves. Words missing from the environment are estimated once it reports the audio length.
  * `levels` also follows the loudness it measured, for players that cannot measure their audio.
  */
-export function createTimedWords(input: {
+function createTimedWords(input: {
   readonly text: string;
   readonly load: (
     after: number,

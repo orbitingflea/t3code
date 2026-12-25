@@ -85,7 +85,7 @@ export type LaunchHookWatchEvent =
   | LaunchHookRestartRequiredEvent
   | { readonly event: "credential_update" };
 
-export function parseDeadlineAtMs(value: string | number | null | undefined): number | undefined {
+function parseDeadlineAtMs(value: string | number | null | undefined): number | undefined {
   if (value === null || value === undefined) return undefined;
   if (typeof value === "number") {
     if (!Number.isFinite(value) || value <= 0) return undefined;
@@ -141,7 +141,7 @@ function encodeWatchReport(
   })}\n`;
 }
 
-export function decodeWatchEvent(line: string): LaunchHookWatchEvent | undefined {
+function decodeWatchEvent(line: string): LaunchHookWatchEvent | undefined {
   const trimmed = line.trim();
   if (trimmed.length === 0) return undefined;
   const decoded = decodeWatchEnvelope(trimmed);

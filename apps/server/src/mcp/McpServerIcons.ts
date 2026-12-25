@@ -80,7 +80,7 @@ const readCapped = <E>(body: Stream.Stream<Uint8Array, E>, limit: number) =>
  * (for `example.com:8443` too): `mcp.axiom.co` falls back to `axiom.co`, never a suffix such as
  * `co.uk` or `vercel.app`, and a name under no listed suffix, like `app.localhost`, has none.
  */
-export function faviconCandidates(url: URL): ReadonlyArray<string> {
+function faviconCandidates(url: URL): ReadonlyArray<string> {
   const own = `${url.protocol}//${url.host}/favicon.ico`;
   const { domain, isIcann, isPrivate } = parse(url.hostname, { allowPrivateDomains: true });
   const fallback =
@@ -94,7 +94,7 @@ export function faviconCandidates(url: URL): ReadonlyArray<string> {
  * Where a redirect may go: only within the origin it came from. Another site's name can resolve to
  * a private address, so an icon behind a cross-site redirect is simply not shown.
  */
-export function redirectAllowed(from: URL, to: URL): boolean {
+function redirectAllowed(from: URL, to: URL): boolean {
   return to.origin === from.origin;
 }
 

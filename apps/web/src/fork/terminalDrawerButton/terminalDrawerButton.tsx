@@ -13,8 +13,8 @@ import { useControlDefaults, useHasControlDefaults } from "../controlDefaults";
 import { TERMINAL_DRAWER_BUTTON_COPY as COPY } from "../forkCopy";
 
 /** This device's choice to show the top-right terminal drawer button. */
-export const TERMINAL_DRAWER_BUTTON_SHOWN_STORAGE_KEY = "t3code:fork:terminal-drawer-button-shown";
-export const TERMINAL_DRAWER_BUTTON_SHOWN_DEFAULT = false;
+const TERMINAL_DRAWER_BUTTON_SHOWN_STORAGE_KEY = "t3code:fork:terminal-drawer-button-shown";
+const TERMINAL_DRAWER_BUTTON_SHOWN_DEFAULT = false;
 
 const useTerminalDrawerButtonShown = () =>
   useLocalStorage(

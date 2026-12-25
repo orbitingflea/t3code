@@ -118,7 +118,7 @@ function resolveBrowserFaviconStorage(): StateStorage {
   };
 }
 
-export const useBrowserFaviconStore = create<BrowserFaviconStoreState>()(
+const useBrowserFaviconStore = create<BrowserFaviconStoreState>()(
   persist(
     (set) => ({
       byKey: {},
@@ -336,12 +336,4 @@ function lookupFaviconEntry(
   } catch {
     return null;
   }
-}
-
-export function resetBrowserFaviconsForTests(): void {
-  useBrowserFaviconStore.setState({
-    byKey: {},
-    pendingByThreadKey: {},
-  });
-  useBrowserFaviconStore.persist.clearStorage();
 }

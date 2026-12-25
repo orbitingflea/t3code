@@ -35,7 +35,7 @@ export interface WorkspaceRevision {
   readonly pending: boolean;
 }
 
-export function advanceWorkspaceVisit(
+function advanceWorkspaceVisit(
   visit: WorkspaceVisit | null,
   input: WorkspaceVisitInput,
   instanceId: string,
@@ -55,10 +55,7 @@ export function advanceWorkspaceVisit(
     : visit;
 }
 
-export function workspaceRevisionOf(
-  visit: WorkspaceVisit,
-  mutationId: string | null,
-): WorkspaceRevision {
+function workspaceRevisionOf(visit: WorkspaceVisit, mutationId: string | null): WorkspaceRevision {
   if (!visit.awaitsBaseline) return { revision: mutationId, pending: false };
   if (visit.baseline === undefined) return { revision: visit.revision, pending: true };
   return { revision: mutationId === visit.baseline ? visit.revision : mutationId, pending: false };

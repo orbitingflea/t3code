@@ -150,7 +150,7 @@ export function matchesPullRequestQuery(entry: PullRequestListEntry, query: stri
   return normalizedQuery.split(/\s+/u).every((term) => haystack.includes(term));
 }
 
-export function narrowPullRequestMentions<A extends { login: string; name: string | null }>(
+function narrowPullRequestMentions<A extends { login: string; name: string | null }>(
   users: ReadonlyArray<A>,
   typed: string,
   limit: number,
@@ -166,7 +166,7 @@ export function narrowPullRequestMentions<A extends { login: string; name: strin
 }
 
 /** Candidates the typed sigil links, by number prefix or title. */
-export function narrowPullRequestReferences<
+function narrowPullRequestReferences<
   A extends { reference: string; number: number; title: string },
 >(
   candidates: ReadonlyArray<A>,

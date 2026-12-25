@@ -119,7 +119,7 @@ export interface ModelSwitchChange {
  * What a recorded model switch visibly changed, or null when it changed neither the model nor the
  * effort. The composer omits an untouched effort, so an unset effort reads as the model's default.
  */
-export function resolveModelSwitchChange(
+function resolveModelSwitchChange(
   { from, to }: OrchestrationV2ModelSwitch,
   providers: ReadonlyArray<ServerProvider>,
 ): ModelSwitchChange | null {

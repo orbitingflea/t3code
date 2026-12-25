@@ -54,7 +54,7 @@ const ATTACHMENT_PLACEHOLDER_OPENING = ATTACHMENT_ONLY_BOOTSTRAP_PROMPT.slice(
 
 // Suggestions insert only text. A model can echo the placeholder from any earlier upload,
 // sometimes cut short, so match its opening rather than the whole string.
-export function repeatsAttachmentPrompt(
+function repeatsAttachmentPrompt(
   turn: Pick<ProviderAdapterTurnInput, "message" | "inlineContextLength">,
   suggestion: string,
 ): boolean {

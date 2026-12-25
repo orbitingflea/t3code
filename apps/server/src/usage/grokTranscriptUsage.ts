@@ -7,7 +7,7 @@ import {
   type UsageRecord,
 } from "@t3tools/provider-core/server/usage";
 
-export const GROK_COST_USD_TICKS_PER_DOLLAR = 10_000_000_000;
+const GROK_COST_USD_TICKS_PER_DOLLAR = 10_000_000_000;
 
 // One check decides whether a cost was reported, so a turn's split cannot count a model both ways.
 function validCostTicks(ticks: unknown): number | null {
@@ -60,7 +60,7 @@ function grokTotalsToUsage(totals: GrokUsageTotals): UsageTokenTotals {
   };
 }
 
-export function parseGrokLine(line: string): readonly UsageRecord[] {
+function parseGrokLine(line: string): readonly UsageRecord[] {
   let parsed: unknown;
   try {
     parsed = JSON.parse(line);

@@ -82,7 +82,7 @@ export function pullRequestReviewerEntries(
 }
 
 // Loaded rows retain the request state updated by mutations.
-export function mergeReviewerCandidates(
+function mergeReviewerCandidates(
   loaded: ReadonlyArray<PullRequestReviewerCandidate>,
   searched: ReadonlyArray<PullRequestReviewerCandidate>,
   query: string,

@@ -31,7 +31,7 @@ export interface PullRequestEventsInput {
  * also sends frames with an id alone, which only move the cursor, and `: ok` keep-alives; a
  * generic SSE decoder drops the former without recording their id.
  */
-export function frameReader(cursor: { lastEventId: string | undefined }) {
+function frameReader(cursor: { lastEventId: string | undefined }) {
   let reports = false;
   return (line: string): boolean => {
     if (line === "") {

@@ -57,7 +57,7 @@ export class SpeechAligner extends Context.Service<
  * A word as the aligner spells it: lowercase ASCII letters and apostrophes, or undefined when it
  * has letters outside the Latin script. Digits and symbols drop out, which can leave nothing.
  */
-export function alignerSpelling(word: string) {
+function alignerSpelling(word: string) {
   let spelled = "";
   for (const character of word.toLowerCase().normalize("NFKD")) {
     if (/[a-z']/.test(character)) spelled += character;

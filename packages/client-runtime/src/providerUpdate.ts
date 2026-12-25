@@ -23,7 +23,7 @@ export interface ProviderVersionAdvisory {
   readonly targetVersion: string | null;
 }
 
-export function getProviderVersionAdvisoryPresentation(
+function getProviderVersionAdvisoryPresentation(
   advisory: ServerProviderVersionAdvisory | undefined,
   compatibility?: ServerProviderCompatibilityAdvisory | undefined,
   showCompatibility = true,
