@@ -1776,6 +1776,8 @@
   "080216bcb7953282": "Navigateur d’aperçu",
   "cc274ca68179cb42": "Accès des agents au navigateur",
   "f10b70ce3d236ea6": "Autorise les agents à utiliser le navigateur d’aperçu intégré.",
+  "1ad25441a030d246": "Préférer votre propre navigateur",
+  "8c100161d174cd74": "Les agents ouvrent les pages dans un navigateur que vous avez appairé plutôt que dans l'aperçu intégré, dès qu'il y en a un de connecté.",
   "053874d81eaeaa89": "Limites d’utilisation",
   "0b9bf3c26e587da8": "Reprendre après les limites d’utilisation",
   "537b13fd9a0e132a": "Reprend automatiquement les fils quand leurs limites d’utilisation sont réinitialisées. Vous pouvez annuler la reprise automatique dans chaque fil.",

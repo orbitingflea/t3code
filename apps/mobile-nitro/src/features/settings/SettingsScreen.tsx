@@ -460,6 +460,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`default permissions`,
             msg({ context: "settings search keyword" })`response streaming`,
             msg({ context: "settings search keyword" })`browser access`,
+            msg("Prefer your own browser"),
             msg({ context: "settings search keyword" })`suggest next prompt`,
             msg({ context: "settings search keyword" })`tab complete`,
             msg({ context: "settings search keyword" })`autocomplete`,

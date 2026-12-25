@@ -289,4 +289,27 @@ describe("SettingsServerControlsRouteScreen", () => {
       input: { patch: { revokeCodexMcpToolApprovals: [schedule] } },
     });
   });
+
+  it("toggles preferExternalBrowser at environment scope and disables it for projects", async () => {
+    act(() => root.render(<SettingsThreadsRouteScreen />));
+
+    const preferBrowser = [
+      ...container.querySelectorAll<HTMLButtonElement>('[role="switch"]'),
+    ].find((button) => button.textContent === "Prefer your own browser")!;
+    expect(preferBrowser.disabled).toBe(false);
+    expect(preferBrowser.getAttribute("aria-checked")).toBe("false");
+
+    await act(async () => preferBrowser.click());
+    expect(mocks.updateSettings).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "local",
+      input: { patch: { preferExternalBrowser: true } },
+    });
+
+    mocks.projectSelected = true;
+    act(() => root.render(<SettingsThreadsRouteScreen key="project" />));
+    const projectSwitch = [
+      ...container.querySelectorAll<HTMLButtonElement>('[role="switch"]'),
+    ].find((button) => button.textContent === "Prefer your own browser")!;
+    expect(projectSwitch.disabled).toBe(true);
+  });
 });

@@ -739,6 +739,15 @@ export function ServerSettingsScreen() {
                 m(msg("Agent browser access")),
                 m(msg("Allow agents to use the in-app preview browser.")),
               )}
+              {toggle(
+                "preferExternalBrowser",
+                m(msg("Prefer your own browser")),
+                m(
+                  msg(
+                    "Agents open pages in a browser you paired instead of the built-in preview, whenever one is connected.",
+                  ),
+                ),
+              )}
             </GroupedSection>
             {!projectSelected && autoSettleRef !== null ? (
               <GroupedSection title={m(msg("Usage limits"))}>
