@@ -2,6 +2,7 @@ import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 import * as NodeURL from "node:url";
 import * as NodeChildProcess from "node:child_process";
 
@@ -179,6 +180,11 @@ export function ensureElectronRuntime() {
   const electronDir = NodePath.dirname(electronPackageJsonPath);
   const platformPath = getPlatformPath();
   const electronPath = NodePath.join(electronDir, "dist", platformPath);
+  // Worktrees can share this package folder, so one process at a time checks and repairs it.
+  const lock = new NodeSqlite.DatabaseSync(NodePath.join(electronDir, "runtime.lock"), {
+    timeout: 10 * 60 * 1000,
+  });
+  lock.exec("BEGIN EXCLUSIVE");
   const needsInstall = () =>
     missingRuntimePaths(electronDir, platformPath).length > 0 ||
     invalidRuntimePaths(electronDir, platformPath).length > 0;
@@ -205,6 +211,7 @@ export function ensureElectronRuntime() {
 
   ensureExecutable(electronPath);
   repairPathFile(electronDir, platformPath);
+  lock.close();
 
   return electronPath;
 }

@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- runs before dependencies are installed, so only Node built-ins exist.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
@@ -16,6 +17,18 @@ const lock = new NodeSqlite.DatabaseSync(NodePath.join(worktree, ".t3", "setup.l
   timeout: 60 * 60 * 1000,
 });
 lock.exec("BEGIN EXCLUSIVE");
+
+// Vite+ keeps its pnpm off PATH.
+const { packageManager } = JSON.parse(
+  NodeFS.readFileSync(NodePath.join(worktree, "package.json"), "utf8"),
+) as { packageManager: string };
+const vitePlusPnpm = NodePath.join(
+  NodeOS.homedir(),
+  ".vite-plus/package_manager/pnpm",
+  packageManager.replace("pnpm@", ""),
+  "pnpm/bin",
+);
+process.env.PATH = [process.env.PATH, vitePlusPnpm].join(NodePath.delimiter);
 
 const succeeds = (command: string) =>
   NodeChildProcess.spawnSync(command, { cwd: worktree, shell: true, stdio: "ignore" }).status === 0;
