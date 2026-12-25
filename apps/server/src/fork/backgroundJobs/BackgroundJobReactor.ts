@@ -1,4 +1,4 @@
-import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { backgroundWorkNotification } from "@t3tools/provider-core/server/notification";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -14,7 +14,17 @@ import * as ThreadManagementService from "../../orchestration-v2/ThreadManagemen
 import { BackgroundJobService, type InspectedBackgroundJob } from "./BackgroundJobService.ts";
 
 const DEFAULT_SWEEP_INTERVAL: Duration.Input = "2 seconds";
+const MAX_RECOVERY_ATTEMPTS = 5;
 const WAKE_COMMAND_MAX_CHARS = 200;
+
+function isMissingThreadError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const record = error as { readonly _tag?: unknown; readonly cause?: unknown };
+  return (
+    record._tag === "ProjectionStoreThreadNotFoundError" ||
+    (record.cause !== undefined && isMissingThreadError(record.cause))
+  );
+}
 const WAKE_TAIL_MAX_BYTES = 4096;
 const WAKE_TAIL_MAX_LINES = 40;
 
@@ -64,22 +74,37 @@ const make = Effect.gen(function* () {
   const jobs = yield* BackgroundJobService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const sweepLock = yield* Semaphore.make(1);
+  const pendingRecovery = new Map<ThreadId, number>();
+
+  const recoverThread = Effect.fn("BackgroundJobReactor.recoverThread")(function* (
+    threadId: ThreadId,
+    jobId?: string,
+  ) {
+    const recovered = yield* threads.recoverDelegatedTask(threadId).pipe(Effect.result);
+    if (Result.isFailure(recovered)) {
+      const attempts = (pendingRecovery.get(threadId) ?? 0) + 1;
+      if (isMissingThreadError(recovered.failure) || attempts >= MAX_RECOVERY_ATTEMPTS) {
+        pendingRecovery.delete(threadId);
+      } else {
+        pendingRecovery.set(threadId, attempts);
+      }
+      yield* Effect.logWarning("background-jobs.delegated-task-settle-failed", {
+        ...(jobId === undefined ? {} : { jobId }),
+        threadId,
+        attempts,
+        error: recovered.failure,
+      });
+      return;
+    }
+    pendingRecovery.delete(threadId);
+  });
 
   /** The job owes its thread nothing more, so a delegated task it held can now settle. */
   const settle = Effect.fn("BackgroundJobReactor.settle")(function* (
     input: Parameters<typeof jobs.markDelivered>[0],
   ) {
     yield* jobs.markDelivered(input);
-    const { threadId } = input.record;
-    yield* threads.recoverDelegatedTask(threadId).pipe(
-      Effect.catch((error) =>
-        Effect.logWarning("background-jobs.delegated-task-settle-failed", {
-          jobId: input.record.id,
-          threadId,
-          error,
-        }),
-      ),
-    );
+    yield* recoverThread(input.record.threadId, input.record.id);
   });
 
   const deliverWake = Effect.fn("BackgroundJobReactor.deliverWake")(function* (
@@ -107,7 +132,11 @@ const make = Effect.gen(function* () {
         jobId: record.id,
         threadId: record.threadId,
       });
-      yield* settle({ record, exitCode, deliveredAt: nowIso });
+      if (shell === null) {
+        yield* jobs.markDelivered({ record, exitCode, deliveredAt: nowIso });
+      } else {
+        yield* settle({ record, exitCode, deliveredAt: nowIso });
+      }
       return;
     }
 
@@ -188,6 +217,12 @@ const make = Effect.gen(function* () {
 
   // Periodic 2s reactor sweep; untraced to avoid flooding rotating trace logs when idle.
   const runSweep = Effect.fnUntraced(function* () {
+    const retryThreads = [...pendingRecovery.keys()];
+    if (retryThreads.length > 0) {
+      yield* Effect.forEach(retryThreads, (threadId) => recoverThread(threadId), {
+        discard: true,
+      });
+    }
     const inspected = yield* jobs.inspectPending();
     const pending = inspected.filter(
       (

@@ -14,6 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -259,6 +260,7 @@ const makeWithPendingWork = Effect.gen(function* () {
     string,
     { readonly threadId: ThreadId; readonly task: OrchestrationV2PendingBackgroundTask } | null
   >();
+  const stateLock = yield* Semaphore.make(1);
   // Tracks spawns that have not yet published so thread-wide stops cannot race past handoff.
   const inFlightSpawns = new Map<ThreadId, Set<{ cancelled: boolean }>>();
 
@@ -739,61 +741,98 @@ const makeWithPendingWork = Effect.gen(function* () {
     }
     const nowMs = yield* Clock.currentTimeMillis;
     const inspected = yield* inspectRecord(record, nowMs);
-    if (inspected.state.kind === "stopped") {
-      pending.delete(record.id);
-      return {
-        id: record.id,
-        status: "already_stopped",
-        ...(record.exitCode === undefined ? {} : { exitCode: record.exitCode }),
-        logPath: inspected.logPath,
-      } satisfies StoppedBackgroundJob;
-    }
-    if (inspected.state.kind === "exited") {
-      if (needsInspection(record)) addPendingRecord(record);
-      return {
-        id: record.id,
-        status: "already_exited",
-        exitCode: inspected.state.exitCode,
-        logPath: inspected.logPath,
-      } satisfies StoppedBackgroundJob;
-    }
+    const decision = yield* stateLock.withPermits(1)(
+      Effect.gen(function* () {
+        const latest = yield* store.readRecord(input.id).pipe(
+          Effect.mapError(
+            (cause) =>
+              new BackgroundJobStartError({
+                message: "Could not read background job metadata.",
+                cause,
+              }),
+          ),
+        );
+        if (latest === undefined || latest.threadId !== input.threadId) {
+          return yield* new BackgroundJobNotFoundError({
+            id: input.id,
+            message: `Background job "${input.id}" was not found for this thread.`,
+          });
+        }
+        if (latest.stoppedAt !== undefined) {
+          pending.delete(latest.id);
+          return {
+            kind: "done" as const,
+            result: {
+              id: latest.id,
+              status: "already_stopped",
+              ...(latest.exitCode === undefined ? {} : { exitCode: latest.exitCode }),
+              logPath: inspected.logPath,
+            } satisfies StoppedBackgroundJob,
+          };
+        }
+        if (inspected.state.kind === "exited" || latest.deliveredAt !== undefined) {
+          if (needsInspection(latest)) addPendingRecord(latest);
+          else pending.delete(latest.id);
+          return {
+            kind: "done" as const,
+            result: {
+              id: latest.id,
+              status: "already_exited",
+              exitCode:
+                inspected.state.kind === "exited"
+                  ? inspected.state.exitCode
+                  : (latest.exitCode ?? null),
+              logPath: inspected.logPath,
+            } satisfies StoppedBackgroundJob,
+          };
+        }
 
-    // Write stoppedAt + deliveredAt before sending the kill signal so a concurrent reactor sweep
-    // never dispatches a spurious exit notification for a job the agent explicitly stopped.
-    const nowIso = DateTime.formatIso(yield* DateTime.now);
-    const updated: BackgroundJobRecord = {
-      ...record,
-      stoppedAt: nowIso,
-      finishedAt: nowIso,
-      deliveredAt: nowIso,
-    };
-    yield* writeRecord(updated).pipe(
-      Effect.mapError(
-        (cause) =>
-          new BackgroundJobStartError({
-            message: "Could not save background job metadata.",
-            cause,
-          }),
-      ),
+        // Write stoppedAt + deliveredAt before sending the kill signal so a concurrent reactor sweep
+        // never dispatches a spurious exit notification for a job the agent explicitly stopped.
+        const nowIso = DateTime.formatIso(yield* DateTime.now);
+        const updated: BackgroundJobRecord = {
+          ...latest,
+          stoppedAt: nowIso,
+          finishedAt: nowIso,
+          deliveredAt: nowIso,
+        };
+        yield* writeRecord(updated).pipe(
+          Effect.mapError(
+            (cause) =>
+              new BackgroundJobStartError({
+                message: "Could not save background job metadata.",
+                cause,
+              }),
+          ),
+        );
+        pending.delete(updated.id);
+        return { kind: "stop" as const, record: latest };
+      }),
     );
-    pending.delete(updated.id);
 
-    if (record.unit !== undefined) {
-      if (record.limits && agentScope.reapScope) {
-        if (!(yield* agentScope.reapScope(record.unit)).reaped) {
-          yield* writeRecord(record).pipe(Effect.ignore({ log: true }));
-          addPendingRecord(record);
+    if (decision.kind === "done") return decision.result;
+    const stoppedRecord = decision.record;
+
+    if (stoppedRecord.unit !== undefined) {
+      if (stoppedRecord.limits && agentScope.reapScope) {
+        if (!(yield* agentScope.reapScope(stoppedRecord.unit)).reaped) {
+          yield* stateLock.withPermits(1)(
+            Effect.gen(function* () {
+              yield* writeRecord(stoppedRecord).pipe(Effect.ignore({ log: true }));
+              addPendingRecord(stoppedRecord);
+            }),
+          );
           return yield* new BackgroundJobStartError({
             message: "Stop was requested, but process group termination could not be confirmed.",
           });
         }
-      } else yield* agentScope.stop(record.unit).pipe(Effect.ignore({ log: true }));
-    } else if (record.pid !== undefined) {
-      yield* Effect.sync(() => terminateDetachedPid(record.pid!));
+      } else yield* agentScope.stop(stoppedRecord.unit).pipe(Effect.ignore({ log: true }));
+    } else if (stoppedRecord.pid !== undefined) {
+      yield* Effect.sync(() => terminateDetachedPid(stoppedRecord.pid!));
     }
 
     return {
-      id: record.id,
+      id: stoppedRecord.id,
       status: "stopped",
       logPath: inspected.logPath,
     } satisfies StoppedBackgroundJob;
@@ -808,38 +847,48 @@ const makeWithPendingWork = Effect.gen(function* () {
     }
     const nowMs = yield* Clock.currentTimeMillis;
     const inspected = yield* inspectRecord(record, nowMs);
-    if (inspected.state.kind === "stopped") {
-      pending.delete(record.id);
-      return;
-    }
-
-    const nowIso = DateTime.formatIso(yield* DateTime.now);
-    const updated: BackgroundJobRecord =
-      inspected.state.kind === "exited"
-        ? {
-            ...inspected.record,
-            exitCode: inspected.state.exitCode,
-            finishedAt: record.finishedAt ?? nowIso,
-            deliveredAt: nowIso,
-          }
-        : {
-            ...record,
-            stoppedAt: nowIso,
-            finishedAt: nowIso,
-            deliveredAt: nowIso,
-          };
-    yield* writeRecord(updated).pipe(
-      Effect.catchCause((cause) =>
-        Effect.logWarning("background-jobs.thread-stop-record-write-failed", {
-          jobId: record.id,
-          threadId: record.threadId,
-          cause,
-        }),
-      ),
+    const shouldTerminate = yield* stateLock.withPermits(1)(
+      Effect.gen(function* () {
+        const latest = yield* store.readRecord(record.id).pipe(Effect.orElseSucceed(() => record));
+        if (latest === undefined || !needsInspection(latest)) {
+          pending.delete(record.id);
+          return "none" as const;
+        }
+        const nowIso = DateTime.formatIso(yield* DateTime.now);
+        const updated: BackgroundJobRecord =
+          inspected.state.kind === "exited"
+            ? {
+                ...latest,
+                ...(inspected.record.limitFailure === undefined
+                  ? {}
+                  : { limitFailure: inspected.record.limitFailure }),
+                exitCode: inspected.state.exitCode,
+                finishedAt: latest.finishedAt ?? nowIso,
+                deliveredAt: nowIso,
+              }
+            : {
+                ...latest,
+                stoppedAt: nowIso,
+                finishedAt: nowIso,
+                deliveredAt: nowIso,
+              };
+        yield* writeRecord(updated).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("background-jobs.thread-stop-record-write-failed", {
+              jobId: record.id,
+              threadId: record.threadId,
+              cause,
+            }),
+          ),
+        );
+        pending.delete(updated.id);
+        return inspected.state.kind === "exited" ? ("exited" as const) : ("running" as const);
+      }),
     );
-    pending.delete(updated.id);
 
-    if (inspected.state.kind === "exited") {
+    if (shouldTerminate === "none") return;
+
+    if (shouldTerminate === "exited") {
       if (inspected.record.limitFailure && record.unit && agentScope.exitReason) {
         yield* agentScope.exitReason(record.unit, true).pipe(Effect.ignore({ log: true }));
       }
@@ -909,18 +958,33 @@ const makeWithPendingWork = Effect.gen(function* () {
   const markDelivered: BackgroundJobServiceShape["markDelivered"] = Effect.fn(
     "BackgroundJobService.markDelivered",
   )(function* (input) {
-    if (pending.get(input.record.id) === undefined) return;
-    const updated: BackgroundJobRecord = {
-      ...input.record,
-      exitCode: input.exitCode,
-      finishedAt: input.record.finishedAt ?? input.deliveredAt,
-      deliveredAt: input.deliveredAt,
-    };
-    const saved = yield* writeRecord(updated).pipe(Effect.isSuccess);
-    if (!saved) return;
-    pending.delete(updated.id);
-    if (updated.limitFailure && updated.unit && agentScope.exitReason)
-      yield* agentScope.exitReason(updated.unit, true);
+    const clearUnit = yield* stateLock.withPermits(1)(
+      Effect.gen(function* () {
+        if (pending.get(input.record.id) === undefined) return false;
+        const loaded = yield* store.readRecord(input.record.id).pipe(Effect.option);
+        if (Option.isNone(loaded)) return false;
+        const latest = loaded.value;
+        if (latest?.stoppedAt !== undefined || latest?.deliveredAt !== undefined) {
+          pending.delete(input.record.id);
+          return false;
+        }
+        const updated: BackgroundJobRecord = {
+          ...(latest ?? input.record),
+          ...(input.record.limitFailure === undefined
+            ? {}
+            : { limitFailure: input.record.limitFailure }),
+          exitCode: input.exitCode,
+          finishedAt: (latest ?? input.record).finishedAt ?? input.deliveredAt,
+          deliveredAt: input.deliveredAt,
+        };
+        const saved = yield* writeRecord(updated).pipe(Effect.isSuccess);
+        if (!saved) return false;
+        pending.delete(updated.id);
+        return Boolean(updated.limitFailure && updated.unit);
+      }),
+    );
+    if (clearUnit && input.record.unit && agentScope.exitReason)
+      yield* agentScope.exitReason(input.record.unit, true);
   });
 
   const pendingWork: BackgroundJobPendingWorkShape = {
