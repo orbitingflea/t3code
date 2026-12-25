@@ -5,7 +5,7 @@ import type {
   OrchestrationV2Command,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
-import { ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as DateTime from "effect/DateTime";
@@ -392,6 +392,95 @@ it.effect(
           expect(threads.settled).toContain(archivedThreadId);
           const archivedJobs = yield* service.list(archivedThreadId);
           expect(archivedJobs[0]!.delivered).toBe(true);
+        }).pipe(Effect.provide(makeReactorTestLayer(dir, threads.layer)));
+      }),
+    ),
+);
+
+it.effect(
+  "skips waking stopped delegated threads while still waking stopped top-level and restart-cancelled delegated threads",
+  () =>
+    withTempDir((dir) =>
+      Effect.gen(function* () {
+        const stoppedSubagent = ThreadId.make("thread-subagent-stopped");
+        const stoppedRemote = ThreadId.make("thread-remote-stopped");
+        const stoppedTopLevel = ThreadId.make("thread-top-level-stopped");
+        const restartCancelledSubagent = ThreadId.make("thread-subagent-restart");
+        const threads = makeFakeThreads(
+          new Map([
+            [
+              stoppedSubagent,
+              makeThreadShell(stoppedSubagent, {
+                lineage: {
+                  rootThreadId: ThreadId.make("thread-root"),
+                  parentThreadId: ThreadId.make("thread-root"),
+                  relationshipToParent: "subagent",
+                },
+                latestRunStopRequested: true,
+              }),
+            ],
+            [
+              stoppedRemote,
+              makeThreadShell(stoppedRemote, {
+                delegatedFrom: {
+                  environmentId: EnvironmentId.make("env-parent"),
+                  threadId: ThreadId.make("thread-remote-parent"),
+                  title: "Parent",
+                },
+                latestRunStopRequested: true,
+              }),
+            ],
+            [
+              stoppedTopLevel,
+              makeThreadShell(stoppedTopLevel, {
+                latestRunStopRequested: true,
+              }),
+            ],
+            [
+              restartCancelledSubagent,
+              makeThreadShell(restartCancelledSubagent, {
+                lineage: {
+                  rootThreadId: ThreadId.make("thread-root"),
+                  parentThreadId: ThreadId.make("thread-root"),
+                  relationshipToParent: "subagent",
+                },
+                status: "cancelled",
+                latestRunStopRequested: false,
+              }),
+            ],
+          ]),
+        );
+
+        yield* Effect.gen(function* () {
+          for (const [id, threadId] of [
+            ["job_subagent_stopped", stoppedSubagent],
+            ["job_remote_stopped", stoppedRemote],
+            ["job_top_level_stopped", stoppedTopLevel],
+            ["job_subagent_restart", restartCancelledSubagent],
+          ] as const) {
+            yield* seedJobOnDisk({
+              record: {
+                id,
+                threadId,
+                command: `echo ${id}`,
+                cwd: dir,
+                startedAt: "2026-12-12T20:00:00.000Z",
+              },
+              exitFile: "0\n",
+            });
+          }
+
+          const reactor = yield* BackgroundJobReactor;
+          const service = yield* BackgroundJobService;
+          yield* reactor.sweep;
+
+          expect(threads.dispatched.map((message) => message.threadId).toSorted()).toEqual(
+            [restartCancelledSubagent, stoppedTopLevel].toSorted(),
+          );
+          expect(threads.settled).toContain(stoppedSubagent);
+          expect(threads.settled).toContain(stoppedRemote);
+          expect((yield* service.list(stoppedSubagent))[0]!.delivered).toBe(true);
+          expect((yield* service.list(stoppedRemote))[0]!.delivered).toBe(true);
         }).pipe(Effect.provide(makeReactorTestLayer(dir, threads.layer)));
       }),
     ),

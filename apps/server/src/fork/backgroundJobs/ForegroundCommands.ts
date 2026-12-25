@@ -7,8 +7,13 @@ import * as Effect from "effect/Effect";
 export class ForegroundCommands extends Context.Reference<{
   readonly onRunUpdated: (threadId: ThreadId, run: OrchestrationV2Run) => Effect.Effect<void>;
   readonly interrupt: (threadId: ThreadId, runId: RunId) => Effect.Effect<void>;
+  readonly stopThreadJobs: (threadId: ThreadId) => Effect.Effect<void>;
 }>("t3/fork/backgroundJobs/ForegroundCommands", {
-  defaultValue: () => ({ interrupt: () => Effect.void, onRunUpdated: () => Effect.void }),
+  defaultValue: () => ({
+    interrupt: () => Effect.void,
+    onRunUpdated: () => Effect.void,
+    stopThreadJobs: () => Effect.void,
+  }),
 }) {}
 
 export function makeForegroundCommands() {

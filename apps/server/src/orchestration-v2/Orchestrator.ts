@@ -9201,6 +9201,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       return;
     }
+    if (
+      isDelegatedAppThread(projection.thread) &&
+      command.creationSource === "server" &&
+      command.notification?.source.kind === "command"
+    ) {
+      const latestRun = latestExecutedRun(projection.runs);
+      const stoppedSource =
+        command.notification.sourceRunId !== undefined &&
+        (yield* stopReachedRun(command, command.threadId, command.notification.sourceRunId));
+      const stoppedLatest =
+        latestRun !== null && (yield* stopReachedRun(command, command.threadId, latestRun.id));
+      if (stoppedSource || stoppedLatest) {
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "thread.metadata-updated",
+          threadId: command.threadId,
+          occurredAt: yield* DateTime.now,
+          payload: projection.thread,
+        });
+        return;
+      }
+    }
     const destination = command.modelSelection ?? projection.thread.modelSelection;
     const queuedDestination =
       command.modelSelection === undefined ? queueTailModelSelection(projection) : destination;
@@ -20651,6 +20675,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             event.threadId,
             endRestartLoad(event.threadId, event.payload.runId),
           );
+        }
+      }
+      if (committed.committed && (command.type === "thread.stop" || command.holdQueue === true)) {
+        const stoppedThread = yield* findThread(command.threadId).pipe(
+          Effect.orElseSucceed(() => null),
+        );
+        if (stoppedThread !== null && isDelegatedAppThread(stoppedThread)) {
+          yield* foregroundCommands.stopThreadJobs(command.threadId);
         }
       }
       if (stoppedRun) {

@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
@@ -15,6 +16,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import { AgentScope, type AgentScopeShape } from "@t3tools/shared/AgentScope";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -25,6 +27,10 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import * as ServerConfig from "../config.ts";
+import { BackgroundJobPendingWork } from "../fork/backgroundJobs/BackgroundJobPendingWork.ts";
+import * as BackgroundJobReactor from "../fork/backgroundJobs/BackgroundJobReactor.ts";
+import * as BackgroundJobService from "../fork/backgroundJobs/BackgroundJobService.ts";
 import { ClaudeProviderCapabilities } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -523,4 +529,336 @@ it.effect("task_cancel stops a remote descendant without reacquiring its parent 
 
 it.effect("a native background subagent delegates after its parent's run completes", () =>
   cancelBackgroundOnlyTask("subagent", { cancelAt: "delegate" }),
+);
+
+function killTestProcessGroup(pid: number): void {
+  if (!Number.isInteger(pid) || pid <= 0) return;
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {}
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch {}
+}
+
+it.live(
+  "task_cancel stops handed-off server background jobs on child and descendants without waking them, while top-level Stop preserves its own",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cancel-bg-jobs-" });
+        const cwd = directory;
+        const stateDir = path.join(directory, "bg-state");
+        const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
+        const adapter = McpToolkitSupport.makeScriptedProviderAdapter({
+          instanceId,
+          driver,
+          model: modelSelection.model,
+          cwd,
+          capabilities: ClaudeProviderCapabilities,
+          turns,
+        });
+        const reapedUnits: Array<string> = [];
+        let unitCounter = 0;
+        const scope: AgentScopeShape = {
+          ...AgentScope.defaultValue(),
+          wrap: ({ command, args }) =>
+            Effect.sync(() => ({
+              command,
+              args,
+              unit: `t3code-job-${++unitCounter}.scope`,
+            })),
+          reapScope: (unit) =>
+            Effect.sync(() => {
+              reapedUnits.push(unit);
+              return { reaped: true, hadLiveProcesses: true };
+            }),
+        };
+        const jobsLayer = BackgroundJobService.layerWithPendingWork.pipe(
+          Layer.provide(ServerConfig.layerTest(stateDir, stateDir)),
+          Layer.provide(Layer.succeed(AgentScope, scope)),
+          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        );
+        const baseLayer = McpToolkitSupport.makeMcpTestBaseLayer({
+          prefix: "t3-cancel-bg-jobs-",
+          name: "task-cancel-bg-jobs",
+          adapterRegistry: ProviderAdapterRegistry.layerSingle(adapter),
+          providerRegistry: ProviderRegistryMock.layer([provider]),
+          environmentDescriptor: descriptorOf(
+            EnvironmentId.make("environment:task-cancel-bg"),
+            "Task Cancel BG",
+          ),
+        }).pipe(Layer.provideMerge(jobsLayer));
+        const appLayer = Layer.mergeAll(
+          OrchestratorMcpService.layer,
+          BackgroundJobReactor.layer,
+        ).pipe(Layer.provideMerge(baseLayer));
+
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const jobs = yield* BackgroundJobService.BackgroundJobService;
+          const pendingWork = yield* BackgroundJobPendingWork;
+          const reactor = yield* BackgroundJobReactor.BackgroundJobReactor;
+          const eventSink = yield* EventSink.EventSinkV2;
+
+          const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
+            eventSink.latestSequence().pipe(
+              Effect.flatMap((afterSequence) =>
+                eventSink.stream({ afterSequence }).pipe(
+                  Stream.map((stored) => stored.event),
+                  Stream.filter(predicate),
+                  Stream.take(1),
+                  Stream.runDrain,
+                  Effect.forkScoped,
+                ),
+              ),
+            );
+          const turnRunning = () =>
+            watch(
+              (event) =>
+                event.type === "provider-turn.updated" && event.payload.status === "running",
+            );
+
+          const parentThreadId = ThreadId.make("thread:cancel-bg-parent");
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create-parent"),
+            threadId: parentThreadId,
+            projectId: ProjectId.make("project:cancel-bg"),
+            title: "Parent",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const parentRunning = yield* turnRunning();
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("start-parent"),
+            threadId: parentThreadId,
+            messageId: MessageId.make("message:start-parent"),
+            text: "Start work",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          yield* Fiber.join(parentRunning);
+
+          const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+          const childRunning = yield* turnRunning();
+          yield* orchestrator.dispatch({
+            type: "delegated_task.request",
+            commandId: CommandId.make("delegate-child"),
+            parentThreadId,
+            parentRunId: parentRun.id,
+            parentNodeId: parentRun.rootNodeId!,
+            task: "Child task",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            completionWake: "always",
+            createdBy: "agent",
+            creationSource: "mcp",
+          });
+          yield* worker.drain();
+          yield* Fiber.join(childRunning);
+
+          const childTask = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
+          const childThreadId = childTask.childThreadId!;
+          const childRun = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+
+          const grandchildRunning = yield* turnRunning();
+          yield* orchestrator.dispatch({
+            type: "delegated_task.request",
+            commandId: CommandId.make("delegate-grandchild"),
+            parentThreadId: childThreadId,
+            parentRunId: childRun.id,
+            parentNodeId: childRun.rootNodeId!,
+            task: "Grandchild task",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            completionWake: "always",
+            createdBy: "agent",
+            creationSource: "mcp",
+          });
+          yield* worker.drain();
+          yield* Fiber.join(grandchildRunning);
+
+          const grandchildTask = (yield* orchestrator.getThreadProjection(childThreadId))
+            .subagents[0]!;
+          const grandchildThreadId = grandchildTask.childThreadId!;
+          const grandchildRun = (yield* orchestrator.getThreadProjection(grandchildThreadId))
+            .runs[0]!;
+
+          const makeCaller = (runId: typeof parentRun.id, subagent: boolean) => ({
+            environmentId: EnvironmentId.make("environment:task-cancel-bg"),
+            sessionId: "session-bg",
+            runId,
+            providerInstanceId: instanceId,
+            provider: driver,
+            runtimeMode: "full-access" as const,
+            interactionMode: "default" as const,
+            subagent,
+          });
+
+          // Parent, child, and grandchild each hand off a background job.
+          const jobsDir = path.join(stateDir, "userdata", "jobs");
+          yield* Effect.addFinalizer(() =>
+            Effect.gen(function* () {
+              const entries = yield* fs
+                .readDirectory(jobsDir)
+                .pipe(Effect.orElseSucceed(() => [] as Array<string>));
+              for (const id of entries) {
+                const raw = yield* fs
+                  .readFileString(path.join(jobsDir, id, "job.json"))
+                  .pipe(Effect.orElseSucceed(() => ""));
+                const match = /"pid":(\d+)/.exec(raw);
+                if (match) killTestProcessGroup(Number.parseInt(match[1]!, 10));
+              }
+            }),
+          );
+          yield* jobs.bash({
+            threadId: parentThreadId,
+            cwd,
+            command: "sleep 30",
+            wait: 0,
+            caller: makeCaller(parentRun.id, false),
+          });
+          yield* jobs.bash({
+            threadId: childThreadId,
+            cwd,
+            command: "sleep 30",
+            wait: 0,
+            caller: makeCaller(childRun.id, true),
+          });
+          yield* jobs.bash({
+            threadId: grandchildThreadId,
+            cwd,
+            command: "sleep 30",
+            wait: 0,
+            caller: makeCaller(grandchildRun.id, true),
+          });
+
+          // Finish child and grandchild turns so both sit waiting on their handed-off jobs.
+          const finishTurn = (threadId: ThreadId) =>
+            Effect.gen(function* () {
+              const started = turns.find((entry) => entry.turn.threadId === threadId)!;
+              const turn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns[0]!;
+              const now = yield* DateTime.now;
+              const done = yield* watch(
+                (event) =>
+                  event.type === "run.updated" &&
+                  event.payload.id === started.turn.runId &&
+                  event.payload.status === "completed",
+              );
+              for (const event of [
+                {
+                  type: "provider_turn.updated",
+                  driver,
+                  providerTurn: { ...turn, status: "completed", completedAt: now },
+                },
+                {
+                  type: "turn.terminal",
+                  driver,
+                  providerThreadId: turn.providerThreadId,
+                  providerTurnId: turn.id,
+                  runOrdinal: started.turn.runOrdinal,
+                  status: "completed",
+                  failure: null,
+                  threadDisposition: "reusable",
+                },
+              ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>) {
+                yield* Queue.offer(started.events, event);
+              }
+              yield* Fiber.join(done);
+            });
+          yield* finishTurn(grandchildThreadId);
+          yield* finishTurn(childThreadId);
+          yield* worker.drain();
+
+          const parentScope: McpInvocationScope = {
+            environmentId: EnvironmentId.make("environment:task-cancel-bg"),
+            requestNamespace: "provider-session:cancel-bg",
+            thread: {
+              threadId: parentThreadId,
+              providerSessionId: "provider-session:cancel-bg",
+              providerInstanceId: instanceId,
+            },
+            client: undefined,
+            capabilities: new Set(["orchestration"]),
+            issuedAt: 1,
+          };
+
+          const cancelled = yield* service.cancelTask(parentScope, {
+            taskId: childTask.id,
+            clientRequestId: "cancel-child-bg",
+          });
+          assert.equal(cancelled.status, "cancel_requested");
+          yield* worker.drain();
+
+          // Child and grandchild background jobs must be stopped and removed from pending work.
+          const [childJob] = yield* jobs.list(childThreadId);
+          const [grandchildJob] = yield* jobs.list(grandchildThreadId);
+          assert.equal(childJob?.status, "stopped");
+          assert.equal(childJob?.delivered, true);
+          assert.equal(grandchildJob?.status, "stopped");
+          assert.equal(grandchildJob?.delivered, true);
+          assert.deepEqual(pendingWork.forThread(childThreadId), []);
+          assert.deepEqual(pendingWork.forThread(grandchildThreadId), []);
+          assert.isAtLeast(reapedUnits.length, 2);
+
+          // Reactor sweep must not wake cancelled child or grandchild.
+          yield* reactor.sweep;
+          assert.equal((yield* orchestrator.getThreadProjection(childThreadId)).runs.length, 1);
+          assert.equal(
+            (yield* orchestrator.getThreadProjection(grandchildThreadId)).runs.length,
+            1,
+          );
+
+          // Even a late racing wake dispatched under the lock must not start a new run on child.
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("background-job:wake:late-stale-job"),
+            threadId: childThreadId,
+            messageId: MessageId.make("background-job:late-stale-job"),
+            text: "Background job late completed (exit 0)",
+            notification: {
+              sourceRunId: childRun.id,
+              source: { kind: "command", commandCount: 1 },
+              outcome: "completed",
+              summary: 'Command "sleep 30" finished (exit 0)',
+              detail: "sleep 30",
+            },
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "agent",
+            creationSource: "server",
+          });
+          assert.equal((yield* orchestrator.getThreadProjection(childThreadId)).runs.length, 1);
+
+          // Stopping the top-level parent thread must still preserve its own handed-off job.
+          yield* orchestrator.dispatch({
+            type: "thread.stop",
+            commandId: CommandId.make("stop-top-level-parent"),
+            threadId: parentThreadId,
+            stopDelegatedTasks: false,
+          });
+          const [parentJob] = yield* jobs.list(parentThreadId);
+          assert.equal(parentJob?.status, "running");
+          assert.equal(parentJob?.delivered, false);
+          assert.lengthOf(pendingWork.forThread(parentThreadId), 1);
+          assert.deepEqual(reapedUnits.toSorted(), ["t3code-job-2.scope", "t3code-job-3.scope"]);
+        }).pipe(Effect.provide(appLayer));
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
 );
