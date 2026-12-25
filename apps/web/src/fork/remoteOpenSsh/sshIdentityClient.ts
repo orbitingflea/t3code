@@ -8,14 +8,14 @@ import { connectionAtomRuntime } from "~/connection/runtime";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { readPreparedConnection } from "~/state/session";
 
-export interface SshPublicKeyRecord {
+interface SshPublicKeyRecord {
   readonly keyType: string;
   readonly keyData: string;
   readonly fingerprint: string;
   readonly comment: string | null;
 }
 
-export interface SshGitHubIdentityEntry {
+interface SshGitHubIdentityEntry {
   readonly id: string;
   readonly kind: "github";
   readonly username: string;
@@ -25,7 +25,7 @@ export interface SshGitHubIdentityEntry {
   readonly lastSyncedAt: string;
 }
 
-export interface SshPublicKeyIdentityEntry {
+interface SshPublicKeyIdentityEntry {
   readonly id: string;
   readonly kind: "public-key";
   readonly label: string | null;
@@ -47,7 +47,7 @@ export type SshIdentityErrorCode =
   | "duplicate"
   | "not_found";
 
-export interface SshIdentitiesSnapshot {
+interface SshIdentitiesSnapshot {
   readonly ownerEmail: string | null;
   readonly webEditorUrl: string | null;
   readonly entries: ReadonlyArray<SshIdentityEntry>;
@@ -58,17 +58,16 @@ export interface BuiltinProxyStatus {
   readonly webVscodePath: string;
 }
 
-export type FetchSshIdentitiesResult =
+type FetchSshIdentitiesResult =
   | { readonly status: "ok"; readonly data: SshIdentitiesSnapshot }
   | { readonly status: "unsupported" }
   | { readonly status: "error"; readonly message: string };
 
-export type MutateSshIdentityResult<T> =
+type MutateSshIdentityResult<T> =
   | { readonly ok: true; readonly value: T }
   | {
       readonly ok: false;
       readonly code: SshIdentityErrorCode | "network_error";
-      readonly message: string;
     };
 
 const SSH_IDENTITIES_PATH = "/api/ssh-identities";
@@ -300,22 +299,18 @@ export async function addGitHubSshIdentity(
     const payload = await readJsonSafely(response);
     if (!response.ok) {
       const error = parseErrorPayload(payload);
-      return { ok: false, code: error.code, message: error.message };
+      return { ok: false, code: error.code };
     }
     const entry =
       payload && typeof payload === "object"
         ? (payload as { readonly entry?: unknown }).entry
         : null;
     if (!isSshIdentityEntry(entry) || entry.kind !== "github") {
-      return { ok: false, code: "network_error", message: "" };
+      return { ok: false, code: "network_error" };
     }
     return { ok: true, value: entry };
-  } catch (error) {
-    return {
-      ok: false,
-      code: "network_error",
-      message: error instanceof Error ? error.message : String(error),
-    };
+  } catch {
+    return { ok: false, code: "network_error" };
   }
 }
 
@@ -336,47 +331,34 @@ export async function addPublicKeySshIdentity(
     const payload = await readJsonSafely(response);
     if (!response.ok) {
       const error = parseErrorPayload(payload);
-      return { ok: false, code: error.code, message: error.message };
+      return { ok: false, code: error.code };
     }
     const entry =
       payload && typeof payload === "object"
         ? (payload as { readonly entry?: unknown }).entry
         : null;
     if (!isSshIdentityEntry(entry) || entry.kind !== "public-key") {
-      return { ok: false, code: "network_error", message: "" };
+      return { ok: false, code: "network_error" };
     }
     return { ok: true, value: entry };
-  } catch (error) {
-    return {
-      ok: false,
-      code: "network_error",
-      message: error instanceof Error ? error.message : String(error),
-    };
+  } catch {
+    return { ok: false, code: "network_error" };
   }
 }
 
 export async function deleteSshIdentity(
   environmentId: EnvironmentId,
   id: string,
-): Promise<MutateSshIdentityResult<string>> {
+): Promise<boolean> {
   try {
     const response = await authorizedEnvironmentFetch(
       environmentId,
       `${SSH_IDENTITIES_PATH}/${encodeURIComponent(id)}`,
       { method: "DELETE" },
     );
-    const payload = await readJsonSafely(response);
-    if (!response.ok) {
-      const error = parseErrorPayload(payload);
-      return { ok: false, code: error.code, message: error.message };
-    }
-    return { ok: true, value: id };
-  } catch (error) {
-    return {
-      ok: false,
-      code: "network_error",
-      message: error instanceof Error ? error.message : String(error),
-    };
+    return response.ok;
+  } catch {
+    return false;
   }
 }
 

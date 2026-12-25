@@ -3,7 +3,7 @@ import { getLocale, useLocale } from "gt-react";
 
 import { editorLabelForPlatform } from "~/editorLabels";
 
-export type SshUiLocale = "en" | "zh";
+type SshUiLocale = "en" | "zh";
 
 export function resolveSshUiLocale(locale: string | null | undefined): SshUiLocale {
   return locale?.toLowerCase().startsWith("zh") ? "zh" : "en";

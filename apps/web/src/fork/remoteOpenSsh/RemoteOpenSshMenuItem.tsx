@@ -17,14 +17,12 @@ import type { RemoteOpenState } from "~/remoteOpen";
 import { useSshOnboardingCopy } from "./sshOnboardingCopy";
 
 export function RemoteOpenSshTouchControl({
-  presentation,
   isPanel,
   compact,
   disabled,
   markFavoriteShortcut,
   onOpenWeb,
 }: {
-  readonly presentation: "toolbar" | "menu";
   readonly isPanel: boolean;
   readonly compact: boolean;
   readonly disabled: boolean;
@@ -32,14 +30,6 @@ export function RemoteOpenSshTouchControl({
   readonly onOpenWeb: () => void;
 }) {
   const copy = useSshOnboardingCopy();
-  if (presentation === "menu") {
-    return (
-      <MenuItem density="touch" disabled={disabled} onClick={onOpenWeb}>
-        <VisualStudioCode aria-hidden="true" className="size-4 text-foreground opacity-100" />
-        <MenuItemLabel>{copy.openInWebEditor}</MenuItemLabel>
-      </MenuItem>
-    );
-  }
   const label = isPanel ? copy.openInWebEditor : copy.webEditorName;
   const control = (
     <ThreadDetailsControl
@@ -78,20 +68,18 @@ export function RemoteOpenSshWebMenuItem({
   visible,
   selected,
   disabled,
-  density,
   onSelect,
 }: {
   readonly visible: boolean;
   readonly selected: boolean;
   readonly disabled: boolean;
-  readonly density: "default" | "touch";
   readonly onSelect: () => void;
 }) {
   const copy = useSshOnboardingCopy();
   if (!visible) return null;
 
   return (
-    <MenuItem density={density} disabled={disabled} onClick={onSelect}>
+    <MenuItem disabled={disabled} onClick={onSelect}>
       <VisualStudioCode aria-hidden="true" className="text-foreground opacity-100" />
       <MenuItemLabel>{copy.webEditorName}</MenuItemLabel>
       {selected ? <CheckIcon aria-hidden="true" className="ms-auto size-3.5 text-primary" /> : null}
@@ -106,17 +94,15 @@ function formatSshHostMenuLabel(prefix: string, target: string): string {
 export function RemoteOpenSshMenuItem({
   remote,
   hasEditors,
-  density,
   onManageKeys,
 }: {
-  readonly remote: RemoteOpenState;
+  readonly remote: Exclude<RemoteOpenState, { readonly mode: "local-exec" }>;
   readonly hasEditors: boolean;
-  readonly density: "default" | "touch";
-  readonly onManageKeys?: () => void;
+  readonly onManageKeys: () => void;
 }) {
   const router = useRouter({ warn: false });
   const copy = useSshOnboardingCopy();
-  if (remote.mode === "local-exec" || !hasEditors) return null;
+  if (!hasEditors) return null;
 
   const hostLabel =
     remote.mode === "remote-links"
@@ -126,14 +112,11 @@ export function RemoteOpenSshMenuItem({
   return (
     <>
       <MenuSeparator />
-      {onManageKeys !== undefined ? (
-        <MenuItem density={density} onClick={onManageKeys}>
-          <KeyRoundIcon aria-hidden="true" className="text-muted-foreground" />
-          <MenuItemLabel className="max-w-56">{copy.manageKeysMenuItem}</MenuItemLabel>
-        </MenuItem>
-      ) : null}
+      <MenuItem onClick={onManageKeys}>
+        <KeyRoundIcon aria-hidden="true" className="text-muted-foreground" />
+        <MenuItemLabel className="max-w-56">{copy.manageKeysMenuItem}</MenuItemLabel>
+      </MenuItem>
       <MenuItem
-        density={density}
         onClick={() => {
           void router?.navigate({ to: "/settings/general", hash: "remote-open-ssh" });
         }}

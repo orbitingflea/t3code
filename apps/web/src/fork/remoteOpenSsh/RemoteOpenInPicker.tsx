@@ -107,7 +107,6 @@ export function RemoteOpenInPicker({
     return (
       <>
         <RemoteOpenSshTouchControl
-          presentation="toolbar"
           isPanel={isPanel}
           compact={compact}
           disabled={!openInCwd}
@@ -149,19 +148,16 @@ export function RemoteOpenInPicker({
   const editorItems = (
     <>
       {unavailableReason !== null ? (
-        <MenuItem density="default" disabled>
-          {unavailableReason}
-        </MenuItem>
+        <MenuItem disabled>{unavailableReason}</MenuItem>
       ) : (
         <>
           {options.length === 0 && !remoteSsh.webVscodeAvailable && (
-            <MenuItem density="default" disabled>
+            <MenuItem disabled>
               <T>No installed editors found</T>
             </MenuItem>
           )}
           {options.map(({ label, Icon, value, kind }) => (
             <MenuItem
-              density="default"
               disabled={!openInCwd || !canOpenEditor}
               key={value}
               onClick={() => {
@@ -178,14 +174,13 @@ export function RemoteOpenInPicker({
             </MenuItem>
           ))}
           <RemoteOpenSshWebMenuItem
-            density="default"
             disabled={!openInCwd}
             selected={remoteSsh.webEditorSelected}
             visible={remoteSsh.webVscodeAvailable}
             onSelect={() => remoteSsh.openWebEditor(true)}
           />
           {remote.mode === "remote-links" && !remoteHintSeen && !remoteSsh.identitiesSupported && (
-            <MenuItem density="default" disabled>
+            <MenuItem disabled>
               {environmentLabel !== null
                 ? gt`Opens over SSH. Needs your key on ${{ environment: environmentLabel }}`
                 : gt`Opens over SSH. Needs your key on this machine`}
@@ -196,7 +191,6 @@ export function RemoteOpenInPicker({
       <RemoteOpenSshMenuItem
         remote={remote}
         hasEditors={remoteCapableEditors.length > 0}
-        density="default"
         onManageKeys={remoteSsh.openManageKeys}
       />
     </>

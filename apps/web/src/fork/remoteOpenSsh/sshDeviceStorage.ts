@@ -12,7 +12,7 @@ export const REMOTE_OPEN_SSH_PREFERENCE_KEY = "t3code:fork:remote-open-ssh-prefe
 /** Per-environment flag indicating this browser/device has already seen the first-launch hint. */
 export const REMOTE_OPEN_SSH_LAUNCH_HINT_SEEN_KEY = "t3code:fork:remote-open-ssh-launch-hint-seen";
 
-export type RemoteEditorModePreference = "desktop" | "vscode-web";
+type RemoteEditorModePreference = "desktop" | "vscode-web";
 
 const BooleanByEnvironmentSchema = Schema.Record(Schema.String, Schema.Boolean);
 const PreferenceByEnvironmentSchema = Schema.Record(
@@ -54,20 +54,14 @@ export function setDeviceKeyConfirmedStorage(
 export function useDeviceKeyConfirmed(
   environmentId: EnvironmentId,
 ): readonly [confirmed: boolean, setConfirmed: (confirmed: boolean) => void] {
-  const [map, setMap] = useLocalStorage(
+  const [map] = useLocalStorage(
     REMOTE_OPEN_SSH_DEVICE_CONFIRMED_KEY,
     EMPTY_BOOL_MAP,
     BooleanByEnvironmentSchema,
   );
   const confirmed = map[environmentId] === true;
   const setConfirmed = (next: boolean) => {
-    setMap((prev) => {
-      if (!next) {
-        return environmentId in prev ? withoutKey(prev, environmentId) : prev;
-      }
-      if (prev[environmentId] === true) return prev;
-      return { ...prev, [environmentId]: true };
-    });
+    setDeviceKeyConfirmedStorage(environmentId, next);
   };
   return [confirmed, setConfirmed] as const;
 }
@@ -76,7 +70,7 @@ export function useRemoteEditorModePreference(
   environmentId: EnvironmentId,
 ): readonly [
   preference: RemoteEditorModePreference | null,
-  setPreference: (preference: RemoteEditorModePreference | null) => void,
+  setPreference: (preference: RemoteEditorModePreference) => void,
 ] {
   const [map, setMap] = useLocalStorage(
     REMOTE_OPEN_SSH_PREFERENCE_KEY,
@@ -84,11 +78,8 @@ export function useRemoteEditorModePreference(
     PreferenceByEnvironmentSchema,
   );
   const preference = map[environmentId] ?? null;
-  const setPreference = (next: RemoteEditorModePreference | null) => {
+  const setPreference = (next: RemoteEditorModePreference) => {
     setMap((prev) => {
-      if (next === null) {
-        return environmentId in prev ? withoutKey(prev, environmentId) : prev;
-      }
       if (prev[environmentId] === next) return prev;
       return { ...prev, [environmentId]: next };
     });
