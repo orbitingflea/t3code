@@ -1,7 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import {
+  type AndroidNativeDownloadResult,
   type AndroidNativeUpdateInfo,
+  type AndroidSelfUpdateAdapter,
   createAndroidSelfUpdateController,
   describeAndroidSelfUpdate,
   isAllowedAndroidUpdateDownloadUrl,
@@ -31,6 +33,24 @@ function makeManifest(versionCode = 12, downloadUrl?: string): string {
         sizeBytes: 1024,
       },
     },
+  });
+}
+
+function makeController(overrides: Partial<AndroidSelfUpdateAdapter>) {
+  return createAndroidSelfUpdateController({
+    getUpdateInfo: () => ({
+      packageName: TEST_PACKAGE,
+      versionName: "0.1.16",
+      versionCode: 10,
+      repository: "acme/t3code",
+      canRequestPackageInstalls: true,
+      isSelfInstaller: true,
+    }),
+    openUnknownAppSourcesSettings: () => true,
+    fetchManifest: async () => makeManifest(12),
+    downloadApk: async () => ({ ok: true, cachedPath: "/cache/update-12.apk" }),
+    installApk: async () => ({ status: "success" }),
+    ...overrides,
   });
 }
 
@@ -121,10 +141,12 @@ describe("androidAppUpdate", () => {
     expect(describeAndroidSelfUpdate(first).title).toBe("Allow app installs");
 
     info = { ...info, canRequestPackageInstalls: true };
+    const prompted = Promise.withResolvers<void>();
+    controller.subscribe(({ phase }) => {
+      if (phase === "pending-user-action") prompted.resolve();
+    });
     controller.handleAppStateChange("active");
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
+    await prompted.promise;
 
     expect(installCalls).toEqual([true]);
     expect(controller.getState().phase).toBe("pending-user-action");
@@ -232,5 +254,107 @@ describe("androidAppUpdate", () => {
     const result = await controller.checkForUpdates("manual");
     expect(result.phase).toBe("error");
     expect(result.message).toContain("not allowed");
+  });
+
+  it("shows a manual check that joins a background check, including its failure", async () => {
+    const feed = Promise.withResolvers<string>();
+    const controller = makeController({ fetchManifest: () => feed.promise });
+
+    void controller.checkForUpdates("background");
+    expect(controller.getState().phase).toBe("idle");
+    const manual = controller.checkForUpdates("manual");
+    expect(controller.getState().phase).toBe("checking");
+
+    feed.reject(new Error("offline"));
+    expect(await manual).toMatchObject({ phase: "error", message: "offline" });
+  });
+
+  it("shows progress for an install requested during a background download", async () => {
+    const download = Promise.withResolvers<AndroidNativeDownloadResult>();
+    const started = Promise.withResolvers<(fraction: number) => void>();
+    const controller = makeController({
+      downloadApk: (_options, onProgress) => {
+        started.resolve(onProgress);
+        return download.promise;
+      },
+    });
+
+    void controller.checkForUpdates("background");
+    const onProgress = await started.promise;
+    onProgress(0.2);
+    expect(controller.getState().phase).toBe("available");
+
+    const install = controller.installUpdate();
+    expect(describeAndroidSelfUpdate(controller.getState()).disabled).toBe(true);
+    onProgress(0.5);
+    expect(controller.getState()).toMatchObject({ phase: "downloading", progress: 0.5 });
+
+    const phases: Array<string> = [];
+    controller.subscribe(({ phase }) => phases.push(phase));
+    download.resolve({ ok: true, cachedPath: "/cache/update-12.apk" });
+    expect((await install).phase).toBe("installed");
+    expect(phases).not.toContain("available");
+  });
+
+  it("installs the newest release when requested during a background recheck", async () => {
+    const recheck = Promise.withResolvers<string>();
+    let fetches = 0;
+    const controller = makeController({
+      fetchManifest: async () => (++fetches === 1 ? makeManifest(12) : recheck.promise),
+    });
+    await controller.checkForUpdates("manual");
+
+    void controller.checkForUpdates("background");
+    const install = controller.installUpdate();
+    const phases = [controller.getState().phase];
+    controller.subscribe(({ phase }) => phases.push(phase));
+    recheck.resolve(makeManifest(13));
+
+    expect(await install).toMatchObject({ phase: "installed", update: { versionCode: 13 } });
+    expect(phases).not.toContain("available");
+  });
+
+  it("offers a retry when the native download or install rejects", async () => {
+    let downloads = 0;
+    let installs = 0;
+    const controller = makeController({
+      downloadApk: async () => {
+        if (++downloads === 1) throw new Error("download rejected");
+        return { ok: true, cachedPath: "/cache/update-12.apk" };
+      },
+      installApk: async () => {
+        if (++installs === 1) throw new Error("install rejected");
+        return { status: "success" };
+      },
+    });
+
+    for (const message of ["download rejected", "install rejected"]) {
+      const failed = await controller.installUpdate();
+      expect(failed).toMatchObject({ phase: "error", message });
+      expect(describeAndroidSelfUpdate(failed)).toMatchObject({
+        action: "install",
+        disabled: false,
+      });
+    }
+    expect((await controller.installUpdate()).phase).toBe("installed");
+  });
+
+  it("downloads again after a silent install rejects the cached package", async () => {
+    const silentInstall = Promise.withResolvers<{ status: "error" }>();
+    let downloads = 0;
+    const controller = makeController({
+      downloadApk: async () => ({ ok: true, cachedPath: `/cache/${++downloads}.apk` }),
+      installApk: async ({ allowUserPrompt }) =>
+        allowUserPrompt ? { status: "success" } : silentInstall.promise,
+    });
+    await controller.checkForUpdates("background");
+
+    controller.handleAppStateChange("background");
+    const settled = controller.checkForUpdates("background");
+    silentInstall.resolve({ status: "error" });
+    expect(await settled).toMatchObject({ phase: "available", cachedPath: null });
+
+    expect((await controller.installUpdate()).phase).toBe("installed");
+    expect(downloads).toBe(2);
   });
 });
