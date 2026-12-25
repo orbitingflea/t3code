@@ -9,6 +9,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
+import * as ProcessRunner from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as UsageLimitSources from "../../usage/UsageLimitSources.ts";
 import { makeQuotaPoolApi, quotaPoolEndpoint } from "./quotaPoolApi.ts";
@@ -69,6 +70,8 @@ const SAMPLE_USAGE_PAYLOAD = {
       read_at: NOW_S - 30,
       email: "beta@example.test",
       plan: "pro",
+      weight_5h: -1,
+      weight_7d: 0,
       reset_credits: {
         available_count: 1,
         next_expires_at: NOW_S + 172_800,
@@ -266,6 +269,7 @@ describe("quotaPoolApi", () => {
       const codex = result.accounts[1]!;
       expect(codex.driver).toBe("codex");
       expect(codex.plan).toBe("ChatGPT Pro 200 Subscription");
+      expect(codex.quotaWeights).toEqual({});
       expect(codex.usageLimits.windows.map((w) => [w.id, w.usedPercent])).toEqual([
         ["primary", 65],
         ["secondary", 50],
@@ -434,6 +438,7 @@ describe("quotaPoolApi", () => {
         emptySecretResolver,
         alwaysAllowBackground,
         NodeCrypto.layer,
+        Layer.succeed(ProcessRunner.ProcessRunner, { run: () => Effect.die("unused") }),
       );
 
       const sources = yield* UsageLimitSources.make.pipe(Effect.provide(testEnv));
