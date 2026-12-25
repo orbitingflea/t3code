@@ -487,6 +487,12 @@ interface CloudKeyTarget {
 
 export const setCloudVoiceKey = createRuntimeCommand(connectionAtomRuntime, {
   label: "nitro:voice:set-cloud-key",
-  execute: ({ prepared, provider, value }: CloudKeyTarget) =>
-    setCloudSpeechKey(prepared, provider, value),
+  execute: ({ prepared, provider, value }: CloudKeyTarget, registry) =>
+    setCloudSpeechKey(prepared, provider, value).pipe(
+      Effect.tap(() =>
+        Effect.sync(() =>
+          registry.refresh(replyVoicesAtom(provider === "openai" ? "openai-realtime" : provider)),
+        ),
+      ),
+    ),
 });
