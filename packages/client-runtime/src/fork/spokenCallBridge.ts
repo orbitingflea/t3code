@@ -7,12 +7,16 @@ import {
   type SpokenCallStreamEvent,
   type SpokenCallUtteranceId,
 } from "@t3tools/contracts/fork/spokenCall";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { EnvironmentRegistry } from "../connection/index.ts";
+import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcSubscriptionAtomFamily,
@@ -31,6 +35,15 @@ export interface SpokenCallBridge {
   readonly dispose: () => void;
 }
 
+const sessionLost = Stream.unwrap(
+  Effect.map(EnvironmentSupervisor.EnvironmentSupervisor, (supervisor) =>
+    SubscriptionRef.changes(supervisor.session),
+  ),
+).pipe(
+  Stream.filter(Option.isNone),
+  Stream.map(() => ({ type: "session_lost" }) as const),
+);
+
 /** Connects this device to a thread's spoken replies, over the client's own connection runtime. */
 export function createSpokenCallBridge<R, ER>(options: {
   readonly runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>;
@@ -41,6 +54,7 @@ export function createSpokenCallBridge<R, ER>(options: {
     label: "fork:spoken-call:stream",
     tag: SPOKEN_CALL_WS_METHODS.subscribe,
     idleTtlMs: 0,
+    transform: (stream) => Stream.merge(stream, sessionLost),
   });
   const reportClientStateCommand = createEnvironmentRpcCommand(options.runtime, {
     label: "fork:spoken-call:report-client-state",
@@ -64,7 +78,7 @@ export function createSpokenCallBridge<R, ER>(options: {
     });
 
     let disposed = false;
-    let lastEvent: SpokenCallStreamEvent | null = null;
+    let lastEvent: SpokenCallStreamEvent | { readonly type: "session_lost" } | null = null;
     let desiredUserSpeaking = false;
     let lastReportedUserSpeaking: boolean | null = null;
 
@@ -96,7 +110,15 @@ export function createSpokenCallBridge<R, ER>(options: {
         if (Option.isNone(value)) return;
         const event = value.value;
         if (event === lastEvent) return;
+        const previous = lastEvent;
         lastEvent = event;
+        // The server ends a reply with its subscription, and "ready" opens a new one.
+        if (
+          previous?.type === "play" &&
+          (event.type === "session_lost" || event.type === "ready")
+        ) {
+          input.onCancel({ type: "cancel", utteranceId: previous.utteranceId });
+        }
         if (event.type === "ready") {
           if (desiredUserSpeaking) {
             sendUserSpeaking(true, true);
