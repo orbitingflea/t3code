@@ -396,6 +396,9 @@ const makeState = (
   message: partial.message ?? null,
 });
 
+const errorMessage = (error: unknown, fallback: string): string =>
+  (error instanceof Error && error.message.trim()) || fallback;
+
 export function createAndroidSelfUpdateController(
   adapter: AndroidSelfUpdateAdapter,
 ): AndroidSelfUpdateController {
@@ -438,8 +441,35 @@ export function createAndroidSelfUpdateController(
     return promise;
   };
 
+  const downloadUpdate = (update: AndroidAppReleaseEntry): Promise<AndroidNativeDownloadResult> =>
+    adapter
+      .downloadApk(
+        { url: update.downloadUrl, sha256: update.sha256, versionCode: update.versionCode },
+        (progress) => {
+          if (state.phase === "downloading" && state.update?.versionCode === update.versionCode) {
+            setState(makeState("downloading", { update, progress }));
+          }
+        },
+      )
+      .catch((error: unknown) => ({
+        ok: false,
+        error: errorMessage(error, "Could not download the update."),
+      }));
+
+  const installPackage = (
+    options: Parameters<AndroidSelfUpdateAdapter["installApk"]>[0],
+  ): Promise<AndroidNativeInstallResult> =>
+    adapter.installApk(options).catch((error: unknown) => ({
+      status: "error",
+      message: errorMessage(error, "Could not install the update."),
+    }));
+
   const runInstall = () => {
     if (pendingInstall) return pendingInstall;
+    if (activeTask && state.update) {
+      const { update, cachedPath } = state;
+      setState(makeState(cachedPath ? "installing" : "downloading", { update, cachedPath }));
+    }
     const promise = (async () => {
       if (activeTask) await activeTask;
       return runSerialized(performInstall);
@@ -450,75 +480,48 @@ export function createAndroidSelfUpdateController(
     return promise;
   };
 
-  const performCheck = async (mode: "background" | "manual"): Promise<AndroidSelfUpdateState> => {
+  const showChecking = () =>
+    setState(makeState("checking", { update: state.update, cachedPath: state.cachedPath }));
+
+  // The phase records what the user waits for, so a request made during silent work makes it visible.
+  const performCheck = async (): Promise<AndroidSelfUpdateState> => {
     const config = readFeedConfig();
     if (!config) return setState(makeState("disabled"));
-    const previous = state;
-    if (mode === "manual") {
-      setState(makeState("checking", { update: previous.update, cachedPath: previous.cachedPath }));
-    }
+    const fail = (message: string) =>
+      state.phase === "checking"
+        ? setState(
+            makeState("error", { update: state.update, cachedPath: state.cachedPath, message }),
+          )
+        : state;
 
     let rawManifest: string;
     try {
       rawManifest = await fetchManifest(config.feedUrl);
     } catch (error) {
-      if (mode === "background") return previous;
-      const message =
-        error instanceof Error && error.message.trim()
-          ? error.message.trim()
-          : "Could not check for updates.";
-      return setState(
-        makeState("error", { update: previous.update, cachedPath: previous.cachedPath, message }),
-      );
+      return fail(errorMessage(error, "Could not check for updates."));
     }
+    if (pendingInstall && state.update) return state;
 
     const manifest = parseAndroidUpdateFeed(rawManifest);
-    if (!manifest) {
-      return mode === "background"
-        ? previous
-        : setState(
-            makeState("error", {
-              update: previous.update,
-              message: "Update feed could not be read.",
-            }),
-          );
-    }
+    if (!manifest) return fail("Update feed could not be read.");
 
     const resolved = resolveAvailableAndroidUpdate(manifest, config.info, config.feedUrl);
     if (resolved.kind === "up-to-date") return setState(makeState("up-to-date"));
-    if (resolved.kind === "invalid-url") {
-      return mode === "background"
-        ? previous
-        : setState(
-            makeState("error", {
-              update: previous.update,
-              message: "Update download URL is not allowed.",
-            }),
-          );
-    }
+    if (resolved.kind === "invalid-url") return fail("Update download URL is not allowed.");
     const available = resolved.entry;
 
-    let cachedPath = cachedPathFor(available);
+    const isBackground = state.phase !== "checking";
+    const cachedPath = cachedPathFor(available);
     setState(makeState("available", { update: available, cachedPath }));
 
     if (
-      mode === "background" &&
+      isBackground &&
       config.info.canRequestPackageInstalls &&
       cachedPath === null &&
       !backgroundPrefetchFailed.has(available.versionCode)
     ) {
-      const downloaded = await adapter.downloadApk(
-        {
-          url: available.downloadUrl,
-          sha256: available.sha256,
-          versionCode: available.versionCode,
-        },
-        () => {},
-      );
-      if (downloaded.ok) {
-        cachedPath = downloaded.cachedPath;
-        return setState(makeState("available", { update: available, cachedPath }));
-      }
+      const downloaded = await downloadUpdate(available);
+      if (downloaded.ok) return setState({ ...state, cachedPath: downloaded.cachedPath });
       backgroundPrefetchFailed.add(available.versionCode);
     }
     return state;
@@ -531,7 +534,8 @@ export function createAndroidSelfUpdateController(
     let update = state.update;
     let cachedPath = update ? cachedPathFor(update) : null;
     if (!update) {
-      const checked = await performCheck("manual");
+      showChecking();
+      const checked = await performCheck();
       if (checked.phase !== "available" || !checked.update) return checked;
       update = checked.update;
       cachedPath = checked.cachedPath;
@@ -547,14 +551,7 @@ export function createAndroidSelfUpdateController(
 
     if (!cachedPath) {
       setState(makeState("downloading", { update, progress: 0 }));
-      const downloaded = await adapter.downloadApk(
-        { url: update.downloadUrl, sha256: update.sha256, versionCode: update.versionCode },
-        (progress) => {
-          if (state.phase === "downloading" && state.update?.versionCode === update.versionCode) {
-            setState(makeState("downloading", { update, progress }));
-          }
-        },
-      );
+      const downloaded = await downloadUpdate(update);
       if (!downloaded.ok) {
         return setState(
           makeState("error", {
@@ -567,7 +564,7 @@ export function createAndroidSelfUpdateController(
     }
 
     setState(makeState("installing", { update, cachedPath }));
-    const result = await adapter.installApk({
+    const result = await installPackage({
       cachedPath,
       sha256: update.sha256,
       allowUserPrompt: true,
@@ -600,7 +597,10 @@ export function createAndroidSelfUpdateController(
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    checkForUpdates: (mode) => runSerialized(() => performCheck(mode)),
+    checkForUpdates: (mode) => {
+      if (mode === "manual" && !(activeTask && state.update)) showChecking();
+      return runSerialized(performCheck);
+    },
     installUpdate: () => runInstall(),
     handleAppStateChange: (nextState) => {
       if (nextState === "background") {
@@ -618,14 +618,13 @@ export function createAndroidSelfUpdateController(
           const { update, cachedPath } = state;
           backgroundInstallAttempted.add(update.versionCode);
           void runSerialized(async () => {
-            const result = await adapter.installApk({
+            const result = await installPackage({
               cachedPath,
               sha256: update.sha256,
               allowUserPrompt: false,
             });
-            return result.status === "success"
-              ? setState(makeState("installed", { update }))
-              : state;
+            if (result.status === "success") return setState(makeState("installed", { update }));
+            return result.status === "error" ? setState({ ...state, cachedPath: null }) : state;
           });
         }
         return;
@@ -641,7 +640,7 @@ export function createAndroidSelfUpdateController(
       const elapsed = backgroundedAtMs === null ? 0 : now() - backgroundedAtMs;
       backgroundedAtMs = null;
       if (elapsed >= FOREGROUND_RECHECK_INTERVAL_MS) {
-        void runSerialized(() => performCheck("background"));
+        void runSerialized(performCheck);
       }
     },
   };

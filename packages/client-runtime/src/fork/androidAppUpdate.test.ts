@@ -141,10 +141,12 @@ describe("androidAppUpdate", () => {
     expect(describeAndroidSelfUpdate(first).title).toBe("Allow app installs");
 
     info = { ...info, canRequestPackageInstalls: true };
+    const prompted = Promise.withResolvers<void>();
+    controller.subscribe(({ phase }) => {
+      if (phase === "pending-user-action") prompted.resolve();
+    });
     controller.handleAppStateChange("active");
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
+    await prompted.promise;
 
     expect(installCalls).toEqual([true]);
     expect(controller.getState().phase).toBe("pending-user-action");
@@ -261,7 +263,7 @@ describe("androidAppUpdate", () => {
     void controller.checkForUpdates("background");
     expect(controller.getState().phase).toBe("idle");
     const manual = controller.checkForUpdates("manual");
-    expect.soft(controller.getState().phase).toBe("checking");
+    expect(controller.getState().phase).toBe("checking");
 
     feed.reject(new Error("offline"));
     expect(await manual).toMatchObject({ phase: "error", message: "offline" });
@@ -283,9 +285,9 @@ describe("androidAppUpdate", () => {
     expect(controller.getState().phase).toBe("available");
 
     const install = controller.installUpdate();
-    expect.soft(describeAndroidSelfUpdate(controller.getState()).disabled).toBe(true);
+    expect(describeAndroidSelfUpdate(controller.getState()).disabled).toBe(true);
     onProgress(0.5);
-    expect.soft(controller.getState()).toMatchObject({ phase: "downloading", progress: 0.5 });
+    expect(controller.getState()).toMatchObject({ phase: "downloading", progress: 0.5 });
 
     const phases: Array<string> = [];
     controller.subscribe(({ phase }) => phases.push(phase));
@@ -350,7 +352,7 @@ describe("androidAppUpdate", () => {
     controller.handleAppStateChange("background");
     const settled = controller.checkForUpdates("background");
     silentInstall.resolve({ status: "error" });
-    expect.soft(await settled).toMatchObject({ phase: "available", cachedPath: null });
+    expect(await settled).toMatchObject({ phase: "available", cachedPath: null });
 
     expect((await controller.installUpdate()).phase).toBe("installed");
     expect(downloads).toBe(2);
