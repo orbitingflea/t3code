@@ -115,19 +115,19 @@ async function processPending(generation: number, minSamples: number): Promise<v
   if (!session || generation !== currentGeneration) {
     return;
   }
-  try {
-    while (pendingPcm.length >= minSamples) {
-      const pcm = pendingPcm.slice(0, SILERO_FRAME_SAMPLES);
+  while (pendingPcm.length >= minSamples) {
+    const pcm = pendingPcm.slice(0, SILERO_FRAME_SAMPLES);
+    pendingPcm = pendingPcm.slice(SILERO_FRAME_SAMPLES);
+    try {
       const speechProbability = await runSingleFrame(session, pcm);
-      pendingPcm = pendingPcm.slice(SILERO_FRAME_SAMPLES);
       postResponse({ type: "frame", generation, pcm: pcm.buffer, speechProbability }, [pcm.buffer]);
+    } catch (error) {
+      postResponse({
+        type: "error",
+        generation,
+        message: `Silero VAD inference failed: ${errorMessage(error)}`,
+      });
     }
-  } catch (error) {
-    postResponse({
-      type: "error",
-      generation,
-      message: `Silero VAD inference failed: ${errorMessage(error)}`,
-    });
   }
 }
 
