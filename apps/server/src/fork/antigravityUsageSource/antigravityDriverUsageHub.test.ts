@@ -70,6 +70,7 @@ const makeDriverHarness = Effect.fn("makeAntigravityDriverUsageHubHarness")(func
   readonly withOAuthToken?: boolean;
   readonly withUsageHomeToken?: boolean;
   readonly withLogoutAgent?: boolean;
+  readonly usageAccess?: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -214,7 +215,7 @@ const makeDriverHarness = Effect.fn("makeAntigravityDriverUsageHubHarness")(func
     instanceId,
     displayName: "Antigravity",
     enabled: true,
-    usageAccess: Effect.succeed(true),
+    usageAccess: Effect.succeed(options.usageAccess ?? true),
     config: AntigravityDriver.defaultConfig(),
     environment:
       options.instanceHubUrlsEnv === undefined
@@ -334,6 +335,27 @@ it.layer(layerTest)("AntigravityDriver usage hub gating", (it) => {
         expect((yield* harness.instance.snapshot.getSnapshot).usageLimits).toBeUndefined();
         expect(harness.acquireCalls()).toBe(0);
         expect(harness.spawns).toEqual([]);
+      }),
+  );
+
+  it.effect(
+    "does not ask for usage access while a matching CLIProxy source supplies the limits",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeDriverHarness({
+          hostHubUrlsEnv: "http://snapshot.test:8317",
+          usageLimitSources: MATCHING_CLIPROXY_SOURCES,
+          usageAccess: false,
+        });
+        const { snapshot } = harness.instance;
+
+        yield* snapshot.refresh;
+        yield* snapshot.refreshUsage!({ fresh: true });
+        expect((yield* snapshot.getSnapshot).usageLimits).toBeUndefined();
+
+        yield* harness.setUsageLimitSources({});
+        yield* snapshot.refreshUsage!({ fresh: true });
+        expect((yield* snapshot.getSnapshot).usageLimits?.needsUsageAccess).toBe(true);
       }),
   );
 

@@ -471,14 +471,18 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const denyUsage = Effect.gen(function* () {
     yield* resetUsage;
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
-    const denied = { checkedAt, windows: [], needsUsageAccess: true } as const;
+    // Limits that another source reports need no access here, so nothing asks for it.
+    const denied =
+      !options.shouldProbeUsage || (yield* options.shouldProbeUsage)
+        ? ({ checkedAt, windows: [], needsUsageAccess: true } as const)
+        : undefined;
     const changed = yield* SubscriptionRef.modify(metadata, (state) => {
       if (state.draft.usageLimits?.needsUsageAccess) return [false, state] as const;
       // The address is read with usage access, so it goes with it.
       const { email: _email, ...auth } = state.draft.auth;
       return [true, { ...state, draft: { ...state.draft, auth, usageLimits: denied } }] as const;
     });
-    if (changed) yield* (yield* Deferred.await(applyUsageLimits))(denied);
+    if (changed && denied) yield* (yield* Deferred.await(applyUsageLimits))(denied);
   });
 
   const checkProvider = Effect.fn("checkAntigravityProvider")(function* () {
