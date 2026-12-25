@@ -6,7 +6,7 @@ import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-const root = NodePath.dirname(NodePath.dirname(new URL(import.meta.url).pathname));
+const root = NodePath.dirname(import.meta.dirname);
 const home = NodeFS.mkdtempSync(`${NodeOS.tmpdir()}/wb-check-`);
 const port = await new Promise((resolve) => {
   const probe = NodeNet.createServer().listen(0, "127.0.0.1", () => {
@@ -335,6 +335,15 @@ try {
       { x: 650, y: 100, rotation: 90, start: { x: 650, y: 100 }, end: { x: 650, y: 200 } },
       "rotated frame arrow endpoints set in page coordinates",
     );
+    // At 10 degrees, unlike 90, converting to page coordinates and back changes the stored numbers.
+    ok(["write", "--id", "shape:f", "--rotate", "10"]);
+    const stored = () => {
+      const { x, y, rotation } = ok(["read-raw"]).find((record) => record.id === "shape:n");
+      return { x, y, rotation };
+    };
+    const placed = stored();
+    ok(["write", "--id", "shape:n", "--color", "red"]);
+    NodeAssert.deepEqual(stored(), placed, "an edit that moves nothing keeps the stored position");
     checked++;
   }
 

@@ -22,7 +22,7 @@ const usage = `usage:
            [--text "..."] [--size w,h | w] [--color C] [--fill F] [--dash D]
            [--weight s|m|l|xl] [--font draw|sans|serif|mono] [--rotate degrees]
            [--opacity 0..1] [--order front|back]
-  wb write [--page P] [--id ID] --type mermaid --at x,y --text=SOURCE [--size w]
+  wb write [--page P] --type mermaid --at x,y --text=SOURCE [--size w]
   wb delete <id...>
   wb shot [x,y,w,h | board://r/x,y,w,h] [--page P] [--out file] [--theme light|dark]
   wb read-raw
@@ -469,7 +469,9 @@ async function write() {
     transform.x = x;
     transform.y = y;
   }
-  place(byId, shape, transform);
+  // Converting to page coordinates and back rounds, so an edit that moves nothing skips it.
+  const moves = [flags.at, flags.to, flags.rotate, flags.page].some((flag) => flag !== undefined);
+  if (moves) place(byId, shape, transform);
   if (shape.type === "mermaid") await editMermaid(shape, !flags.id);
   else {
     if (flags.text !== undefined) shape.props.richText = richText(flags.text);
