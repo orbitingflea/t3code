@@ -270,6 +270,14 @@ export function defaultVoiceTranscriptionModelOptions(
     : undefined;
 }
 
+/** A saved model runs before the account has listed its models, so the choices must hold it too. */
+function withModel(
+  models: ReadonlyArray<VoiceTranscriptionModel>,
+  model: VoiceTranscriptionModel,
+): ReadonlyArray<VoiceTranscriptionModel> {
+  return models.some(({ slug }) => slug === model.slug) ? models : [...models, model];
+}
+
 export function filterVoiceTranscriptionProviders(
   providers: ReadonlyArray<ServerProvider> | null | undefined,
 ): ReadonlyArray<ServerProvider> {
@@ -305,7 +313,11 @@ export function resolveVoiceTranscriptionPickerState(
         ]
       : defaultOptions;
   return {
-    voiceProviders: filterVoiceTranscriptionProviders(providers),
+    voiceProviders: filterVoiceTranscriptionProviders(providers).map((provider) =>
+      target.available && provider.instanceId === target.instanceId
+        ? { ...provider, models: withModel(provider.models, target.model) }
+        : provider,
+    ),
     selection: target.available
       ? {
           instanceId: target.instanceId,
@@ -366,11 +378,9 @@ export function buildVoiceTranscriptionChoiceRows(
         : (displayNameCounts.get(baseLabel) ?? 0) > 1 && baseLabel !== provider.instanceId
           ? `${baseLabel} (${provider.instanceId})`
           : baseLabel;
-    const unlisted =
-      provider === savedProvider &&
-      selectedModel !== undefined &&
-      !models.some((model) => model.slug === selectedModel.slug);
-    for (const model of unlisted ? [...models, selectedModel] : models) {
+    const choices =
+      provider === savedProvider && selectedModel ? withModel(models, selectedModel) : models;
+    for (const model of choices) {
       const selected = provider === savedProvider && model.slug === selectedModel?.slug;
       const options = defaultVoiceTranscriptionModelOptions(model);
       rows.push({

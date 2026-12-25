@@ -56,7 +56,8 @@ function lacksModel(
     const provider = providers.find((candidate) => candidate.instanceId === instanceId);
     return (
       !provider ||
-      !isProviderEnabledForVoiceTranscription(provider, { settings, projectId }) ||
+      // All projects share this setting, so an account that only one project may use counts.
+      !isProviderEnabledForVoiceTranscription(provider) ||
       (source.driver !== undefined && provider.driver !== source.driver) ||
       !isVoiceTranscriptionModelAvailable(provider, model)
     );

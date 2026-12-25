@@ -632,6 +632,18 @@ describe("voiceTranscription shared helpers", () => {
       },
     });
 
+    const beforeModelList = resolveVoiceTranscriptionPickerState(
+      {
+        ...voiceSettings,
+        voiceTranscriptionModelSelection: { instanceId: agy, model: "gemini-3.8-flash" },
+      },
+      [{ ...providers[0]!, models: [] }],
+    );
+    expect(beforeModelList.voiceProviders[0]?.models.map(({ slug }) => slug)).toEqual([
+      "gemini-helium",
+      "gemini-3.8-flash",
+    ]);
+
     const projectId = ProjectId.make("project-with-voice");
     const oneProjectSettings = {
       ...voiceSettings,
