@@ -223,7 +223,15 @@ function scenarioCommands(scenario: OrchestratorV2Scenario): ReadonlyArray<Orche
 }
 
 const findPendingRuntimeRequest = (projection: OrchestrationV2ThreadProjection) =>
-  projection.runtimeRequests.find((request) => request.status === "pending");
+  projection.runtimeRequests.find(
+    (request) =>
+      request.status === "pending" &&
+      // The turn item that holds the questions can be stored after its request.
+      (request.kind !== "user_input" ||
+        projection.turnItems.some(
+          (item) => item.type === "user_input_request" && item.requestId === request.id,
+        )),
+  );
 
 // A run completes before its turn-end checkpoint capture; the scenario settles after both.
 const hasActiveRun = (projection: OrchestrationV2ThreadProjection) =>
