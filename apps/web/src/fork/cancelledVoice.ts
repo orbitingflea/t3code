@@ -99,14 +99,15 @@ export function useRecordingUndo({
         if (!editor) throw new Error(m(msg("This draft is no longer available.")));
         await editor.restore(recording, draft);
       };
+      let release = discard;
       const id = toastManager.add({
-        id: `removed-recording:${recording.id}`,
         type: "info",
         title: m(msg("Recording cancelled")),
         timeout: 10_000,
         data: { hideCopyButton: true },
         onRemove: () => {
-          if (!isDrafted(recording.id)) discard?.();
+          unsubscribe();
+          release?.();
         },
         actionProps: {
           children: m(msg("Undo")),
@@ -122,6 +123,12 @@ export function useRecordingUndo({
             );
           },
         },
+      });
+      // Undo and Ctrl+Z both hand the upload back to a draft, which may send it before the notice is gone.
+      const unsubscribe = useComposerDraftStore.subscribe(() => {
+        if (!isDrafted(recording.id)) return;
+        release = undefined;
+        toastManager.close(id);
       });
     });
   };

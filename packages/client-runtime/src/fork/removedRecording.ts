@@ -1,7 +1,7 @@
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { insertInlineContextReference } from "../composerEditor/inlineContextReferences.ts";
 
-/** Puts a removed reference back where `before` had it, or at the end once the text around it changed. */
+/** Puts a removed reference back where `before` had it, or at the end once the text on both sides changed. */
 export function restoreInlineContextReference(
   prompt: string,
   before: string,
@@ -13,9 +13,11 @@ export function restoreInlineContextReference(
   if (!removed) return prompt;
   const lead = before.slice(0, removed.start);
   const tail = before.slice(removed.end);
-  const offset = prompt.startsWith(lead)
-    ? lead.length
-    : prompt.length - (prompt.endsWith(tail) ? tail.length : 0);
+  const offset = prompt.endsWith(tail)
+    ? prompt.length - tail.length
+    : prompt.startsWith(lead)
+      ? lead.length
+      : prompt.length;
   return insertInlineContextReference(prompt, offset, removed).prompt;
 }
 
