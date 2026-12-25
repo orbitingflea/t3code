@@ -32,7 +32,7 @@ interface HostMonitorState {
   } | null;
 }
 
-/** Kept while no screen reads it: opening a thread chooses the machine before the tab opens. */
+/** Kept while no screen reads it: a thread chooses the machine before the tab opens. */
 const hostMonitorStateAtom = Atom.make<HostMonitorState>({ mode: "live", machine: null }).pipe(
   Atom.keepAlive,
   Atom.withLabel("nitro:host-monitor-state"),
@@ -42,7 +42,7 @@ export function setMonitorMode(mode: HostMonitorMode): void {
   appAtomRegistry.update(hostMonitorStateAtom, (state) => ({ ...state, mode }));
 }
 
-/** Monitors a machine from now on: that of a thread as it opens, or one picked by hand. */
+/** Monitors a machine from now on: that of a thread as it comes into view, or one picked by hand. */
 export function monitorMachine(environmentId: EnvironmentId): void {
   appAtomRegistry.update(hostMonitorStateAtom, (state) =>
     state.machine?.environmentId === environmentId

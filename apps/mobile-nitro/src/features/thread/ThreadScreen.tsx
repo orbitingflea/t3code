@@ -561,7 +561,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   useEffect(() => {
     void visitThread(threadRef);
-    monitorMachine(threadRef.environmentId);
   }, [threadRef]);
 
   const focused = useIsFocused();
@@ -569,6 +568,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   useEffect(() => {
     if (focused && inspectorPreview === undefined) reviewPrompt.threadShown(shellRun);
   }, [focused, inspectorPreview, shellRun]);
+  useEffect(() => {
+    if (focused && inspectorPreview === undefined) monitorMachine(environmentId);
+  }, [environmentId, focused, inspectorPreview]);
 
   useEffect(() => {
     if (projectId === null) return;
