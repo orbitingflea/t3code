@@ -9,6 +9,7 @@ import android.graphics.RectF
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.renderer.AndroidHost
@@ -16,6 +17,7 @@ import com.margelo.nitro.renderer.NativeView
 import com.margelo.nitro.renderer.ViewOperations
 import com.margelo.nitro.renderer.ViewState
 import org.json.JSONArray
+import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
@@ -70,6 +72,8 @@ private class UsageBarChartCanvasView(context: Context) : View(context) {
   private var buckets: List<ChartBucket> = emptyList()
   private var maxTotal = 0.0
   private var selectedIndex = -1
+  private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+  private var downX = 0f
   var onSelectIndex: Callback<(index: Double) -> Unit>? = null
 
   fun update(dataJson: String, ruleColorHex: String) {
@@ -148,7 +152,8 @@ private class UsageBarChartCanvasView(context: Context) : View(context) {
     if (buckets.isEmpty() || width <= 0) return false
     when (event.actionMasked) {
       MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
-        parent?.requestDisallowInterceptTouchEvent(true)
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) downX = event.x
+        if (abs(event.x - downX) > touchSlop) parent?.requestDisallowInterceptTouchEvent(true)
         val ratio = (event.x / width.toFloat()).coerceIn(0f, 0.9999f)
         val index = max(0, min(buckets.size - 1, floor(ratio * buckets.size).toInt()))
         if (index != selectedIndex) {
