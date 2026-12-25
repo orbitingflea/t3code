@@ -1,10 +1,9 @@
-import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
   createQuotaForecastQueries,
   type QuotaForecastHistoryQueryKey,
 } from "@t3tools/client-runtime/fork/quota-forecast-queries";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { useContext } from "react";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { environmentPresentations } from "../../state/presentation";
@@ -27,10 +26,12 @@ export function useQuotaForecastHistory(
   );
 }
 
-export function useQuotaForecastBudgets() {
-  const registry = useContext(RegistryContext);
+export function useQuotaForecastBudgets(
+  selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
+) {
+  const triggerRefresh = useAtomSet(queries.refreshBudgetsAtom);
   return {
-    budgets: useAtomValue(queries.budgetsAtom),
-    refreshBudgets: () => queries.refreshBudgets(registry),
+    budgets: useAtomValue(queries.budgetsAtomFor(selectedEnvironmentIds)),
+    refreshBudgets: () => triggerRefresh(selectedEnvironmentIds),
   };
 }

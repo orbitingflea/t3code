@@ -731,4 +731,131 @@ describe("QuotaForecastTab loading and shared history cache", () => {
     await expect.element(screen.getByText("Pool remaining")).toBeVisible();
     window.localStorage.clear();
   });
+
+  it("keeps budgets with the same id from different environments separate and honors the environment filter", async () => {
+    using _guest = visitGuestPage();
+    window.localStorage.clear();
+    const budgetNowMs = Date.parse("2030-06-23T07:00:00.000Z");
+    const localEnvId = EnvironmentId.make("env-local");
+    const vpsEnvId = EnvironmentId.make("env-vps");
+    const claude = makeProvider("claudeAgent", forecastWindows);
+
+    const makePresentation = (label: string) =>
+      ({
+        entry: { target: { _tag: "PrimaryConnectionTarget", label } },
+        connection: { phase: "connected" },
+        serverConfig: {
+          providers: [claude],
+          usageLimitSources: [],
+        },
+        refusedRouteIds: [],
+      }) as unknown as EnvironmentPresentationWithProviders;
+
+    const makeBudget = (
+      id: string,
+      label: string,
+      accountLabel: string,
+      spent: number,
+    ): GetQuotaForecastBudgetsResult["budgets"][number] => ({
+      id,
+      label,
+      currency: "USD",
+      periodLabel: "2030-06 (PT)",
+      periodStartAt: "2030-06-01T07:00:00Z",
+      periodEndAt: "2030-07-01T07:00:00Z",
+      checkedAt: "2030-06-23T07:00:00Z",
+      billingEnabled: true,
+      accounts: [{ id: `${id}-acct`, label: accountLabel, active: true, spent, cap: 100 }],
+      points: [
+        { ts: Date.parse("2030-06-01T07:00:00Z") / 1000, spent: 0 },
+        { ts: Date.parse("2030-06-23T07:00:00Z") / 1000, spent },
+      ],
+    });
+
+    const localBudgetsAtom = quotaForecastBudgetsAtom({
+      environmentId: localEnvId,
+      input: localEnvId,
+    });
+    const vpsBudgetsAtom = quotaForecastBudgetsAtom({
+      environmentId: vpsEnvId,
+      input: vpsEnvId,
+    });
+
+    using stack = new DisposableStack();
+    const registry = stack.adopt(
+      AtomRegistry.make({
+        initialValues: [
+          Atom.initialValue(
+            environmentPresentations.presentationsWithProvidersAtom,
+            new Map<EnvironmentId, EnvironmentPresentationWithProviders>([
+              [localEnvId, makePresentation("Local")],
+              [vpsEnvId, makePresentation("VPS")],
+            ]),
+          ),
+          Atom.initialValue(
+            localBudgetsAtom,
+            AsyncResult.success({
+              now: budgetNowMs / 1000,
+              budgets: [makeBudget("gcp", "GCP", "Local Billing", 20)],
+            }),
+          ),
+          Atom.initialValue(
+            vpsBudgetsAtom,
+            AsyncResult.success({
+              now: budgetNowMs / 1000,
+              budgets: [
+                makeBudget("gcp", "GCP", "VPS Billing", 60),
+                makeBudget("aws", "AWS", "VPS AWS", 30),
+              ],
+            }),
+          ),
+        ],
+      }),
+      (value) => value.dispose(),
+    );
+    registry.mount(environmentPresentations.presentationsWithProvidersAtom);
+    registry.mount(localBudgetsAtom);
+    registry.mount(vpsBudgetsAtom);
+
+    const refreshRef = { current: null as (() => void) | null };
+
+    await using screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <QuotaForecastTab now={budgetNowMs} refreshRef={refreshRef} />
+      </RegistryContext.Provider>,
+      { router: false }, // QuotaForecastTab renders standalone without router context.
+    );
+
+    await screen.getByRole("button", { name: "GCP · Local" }).click();
+    await expect.element(screen.getByText("Local Billing")).toBeVisible();
+    await expect.element(screen.getByText("$80 of $100 cap")).toBeVisible();
+
+    await screen.getByRole("button", { name: "GCP · VPS" }).click();
+    await expect.element(screen.getByText("VPS Billing")).toBeVisible();
+    await expect.element(screen.getByText("$40 of $100 cap")).toBeVisible();
+
+    await screen.rerender(
+      <RegistryContext.Provider value={registry}>
+        <QuotaForecastTab
+          selectedEnvironmentIds={new Set([localEnvId])}
+          now={budgetNowMs}
+          refreshRef={refreshRef}
+        />
+      </RegistryContext.Provider>,
+    );
+
+    await expect.element(screen.getByRole("button", { name: "GCP" })).toBeVisible();
+    expect(screen.container.textContent).not.toContain("VPS Billing");
+    expect(screen.container.textContent).not.toContain("AWS");
+
+    await screen.getByRole("button", { name: "GCP" }).click();
+    await expect.element(screen.getByText("Local Billing")).toBeVisible();
+    await expect.element(screen.getByText("$80 of $100 cap")).toBeVisible();
+
+    using refreshSpy = vi.spyOn(registry, "refresh");
+    refreshRef.current?.();
+    expect(refreshSpy).toHaveBeenCalledWith(localBudgetsAtom);
+    expect(refreshSpy).not.toHaveBeenCalledWith(vpsBudgetsAtom);
+    window.localStorage.clear();
+  });
 });

@@ -3,6 +3,7 @@ import {
   resolveQuotaForecast,
   selectQuotaForecast,
 } from "@t3tools/client-runtime/fork/quota-forecast-view";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ArrowRightLeftIcon, CloudIcon } from "lucide-react";
 import { useEffect, useImperativeHandle, useState, type Ref } from "react";
 
@@ -28,17 +29,27 @@ const PROVIDER_COLORS = {
 } as const;
 
 export function QuotaForecastTab({
+  selectedEnvironmentIds = null,
   now: refreshedAt,
   refreshRef,
 }: {
+  readonly selectedEnvironmentIds?: ReadonlySet<EnvironmentId> | null;
   readonly now: number;
   readonly refreshRef: Ref<() => void>;
 }) {
   const [openedAt, setOpenedAt] = useState(() => Date.now());
   const nowMs = Math.max(refreshedAt, openedAt, Date.parse(`${useNowMinute()}:00Z`));
-  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  const allPresentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  const presentations =
+    selectedEnvironmentIds === null
+      ? allPresentations
+      : new Map(
+          [...allPresentations].filter(([environmentId]) =>
+            selectedEnvironmentIds.has(environmentId),
+          ),
+        );
   const preferences = useQuotaForecastPreferences();
-  const { budgets, refreshBudgets } = useQuotaForecastBudgets();
+  const { budgets, refreshBudgets } = useQuotaForecastBudgets(selectedEnvironmentIds);
   const selection = selectQuotaForecast(presentations, preferences, budgets);
   const { budget, horizon, waitingForBudget } = selection;
   const history = useQuotaForecastHistory(selection.environmentId, selection.historyInput);

@@ -562,7 +562,11 @@ export function UsagePage() {
                     : gt`Select an environment to see usage.`}
               </p>
             ) : showingForecast ? (
-              <QuotaForecastTab now={limitsNow} refreshRef={forecastRefreshRef} />
+              <QuotaForecastTab
+                selectedEnvironmentIds={selectedEnvironmentIds}
+                now={limitsNow}
+                refreshRef={forecastRefreshRef}
+              />
             ) : showingLimits ? (
               <UsageLimitsSection
                 selectedEnvironmentIds={selectedEnvironmentIds}

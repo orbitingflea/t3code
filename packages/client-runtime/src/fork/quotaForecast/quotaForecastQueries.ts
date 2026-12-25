@@ -31,10 +31,15 @@ export interface QuotaForecastHistoryQueryKey {
   readonly stepSeconds: number;
 }
 
+export interface QuotaForecastBudgetEntry {
+  readonly environmentId: EnvironmentId;
+  readonly budget: QuotaForecastBudgetSnapshot;
+}
+
 export interface QuotaForecastBudgets {
   /** The connected environments; a disconnected one still contributes the budgets it last sent. */
   readonly envIds: ReadonlyArray<EnvironmentId>;
-  readonly budgets: ReadonlyArray<QuotaForecastBudgetSnapshot>;
+  readonly budgets: ReadonlyArray<QuotaForecastBudgetEntry>;
   readonly loading: boolean;
 }
 
@@ -101,35 +106,68 @@ export function createQuotaForecastQueries<R, ER>(
     }),
   });
 
-  const budgetsAtom = Atom.make((get): QuotaForecastBudgets => {
-    const envIds: EnvironmentId[] = [];
-    const disconnected: EnvironmentId[] = [];
-    for (const [environmentId, presentation] of get(presentationsAtom)) {
-      if (presentation.serverConfig === null) continue;
-      (presentation.connection.phase === "connected" ? envIds : disconnected).push(environmentId);
-    }
-    const budgets = new Map<string, QuotaForecastBudgetSnapshot>();
-    let loading = false;
-    for (const environmentId of [...envIds, ...disconnected]) {
-      const result = get(environmentBudgetsAtom({ environmentId, input: environmentId }));
-      const data = AsyncResult.getOrElse(result, () => null);
-      if (data === null) {
-        loading ||= envIds.includes(environmentId) && result.waiting && result._tag !== "Failure";
-        continue;
+  const budgetsForKeyAtom = Atom.family((selectionKey: string | null) => {
+    const allowed =
+      selectionKey === null
+        ? null
+        : new Set(JSON.parse(selectionKey) as ReadonlyArray<EnvironmentId>);
+    return Atom.make((get): QuotaForecastBudgets => {
+      const envIds: EnvironmentId[] = [];
+      const disconnected: EnvironmentId[] = [];
+      for (const [environmentId, presentation] of get(presentationsAtom)) {
+        if (allowed !== null && !allowed.has(environmentId)) continue;
+        if (presentation.serverConfig === null) continue;
+        (presentation.connection.phase === "connected" ? envIds : disconnected).push(environmentId);
       }
-      for (const budget of data.budgets) {
-        if (!budgets.has(budget.id)) budgets.set(budget.id, budget);
+      const budgets: QuotaForecastBudgetEntry[] = [];
+      let loading = false;
+      for (const environmentId of [...envIds, ...disconnected]) {
+        const result = get(environmentBudgetsAtom({ environmentId, input: environmentId }));
+        const data = AsyncResult.getOrElse(result, () => null);
+        if (data === null) {
+          loading ||= envIds.includes(environmentId) && result.waiting && result._tag !== "Failure";
+          continue;
+        }
+        const seen = new Set<string>();
+        for (const budget of data.budgets) {
+          if (seen.has(budget.id)) continue;
+          seen.add(budget.id);
+          budgets.push({ environmentId, budget });
+        }
       }
-    }
-    return { envIds, budgets: [...budgets.values()], loading };
-  }).pipe(Atom.withLabel("quota-forecast:all-budgets"));
+      return { envIds, budgets, loading };
+    }).pipe(Atom.withLabel(`quota-forecast:budgets:${selectionKey ?? "all"}`));
+  });
 
-  const refreshBudgets = (registry: AtomRegistry.AtomRegistry) => {
-    for (const environmentId of registry.get(budgetsAtom).envIds) {
-      forcedBudgetRefreshEnvs.add(environmentId);
-      registry.refresh(environmentBudgetsAtom({ environmentId, input: environmentId }));
-    }
+  const budgetsAtomFor = (selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null) =>
+    budgetsForKeyAtom(
+      selectedEnvironmentIds === null ? null : JSON.stringify([...selectedEnvironmentIds].sort()),
+    );
+
+  const budgetsAtom = budgetsAtomFor(null);
+
+  const refreshBudgetsAtom = Atom.fnSync(
+    (selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null, get) => {
+      for (const environmentId of get(budgetsAtomFor(selectedEnvironmentIds)).envIds) {
+        forcedBudgetRefreshEnvs.add(environmentId);
+        get.refresh(environmentBudgetsAtom({ environmentId, input: environmentId }));
+      }
+    },
+  );
+
+  const refreshBudgets = (
+    registry: AtomRegistry.AtomRegistry,
+    selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
+  ) => {
+    registry.set(refreshBudgetsAtom, selectedEnvironmentIds);
   };
 
-  return { historyAtom, environmentBudgetsAtom, budgetsAtom, refreshBudgets };
+  return {
+    historyAtom,
+    environmentBudgetsAtom,
+    budgetsAtom,
+    budgetsAtomFor,
+    refreshBudgets,
+    refreshBudgetsAtom,
+  };
 }
