@@ -173,14 +173,9 @@ const checkProjects = (
         files: [...files].map(([file, names]) => [file, [...names]]),
       });
     });
-  const activeShares = shares.filter((share) => share.length > 0);
-  // One share needs no worker thread; spawning one re-parses typescript-legacy and Effect.
-  if (activeShares.length <= 1) {
-    return Promise.resolve((activeShares[0] ?? []).map(findSchemas));
-  }
-  const workers = activeShares.map(
-    (share) => new NodeWorkerThreads.Worker(new URL(import.meta.url), { workerData: share }),
-  );
+  const workers = shares
+    .filter((share) => share.length > 0)
+    .map((share) => new NodeWorkerThreads.Worker(new URL(import.meta.url), { workerData: share }));
   return Promise.all(
     workers.map(
       (worker) =>

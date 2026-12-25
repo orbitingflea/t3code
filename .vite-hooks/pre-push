@@ -1,2 +1,7 @@
-check=$(git config --path --get leakcheck.script) || exit 0
+check=$(git config --path --get leakcheck.script) || {
+  code=$?
+  # 1 means the key is not set; any other failure must not skip the check.
+  [ "$code" -eq 1 ] && exit 0
+  exit "$code"
+}
 python3 "$check" pre-push "$@"
