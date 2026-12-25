@@ -26,7 +26,7 @@ import {
   SEVEN_DAY_DURATION_MS,
   SEVEN_DAY_HORIZON,
 } from "./quotaForecastMath.ts";
-import type { QuotaForecastBudgets } from "./quotaForecastQueries.ts";
+import type { QuotaForecastBudgetEntry, QuotaForecastBudgets } from "./quotaForecastQueries.ts";
 
 type Presentations = ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders>;
 
@@ -44,7 +44,9 @@ export const DEFAULT_QUOTA_FORECAST_PREFERENCES: QuotaForecastPreferences = {
 };
 
 const BUDGET_KEY_PREFIX = "budget:";
-const budgetKey = (budget: QuotaForecastBudgetSnapshot) => `${BUDGET_KEY_PREFIX}${budget.id}`;
+const budgetKey = ({ environmentId, budget }: QuotaForecastBudgetEntry) =>
+  `${BUDGET_KEY_PREFIX}${encodeURIComponent(environmentId)}:${budget.id}`;
+const legacyBudgetKey = (budget: QuotaForecastBudgetSnapshot) => `${BUDGET_KEY_PREFIX}${budget.id}`;
 
 export type ForecastTone = "default" | "muted" | "warning" | "danger";
 
@@ -119,23 +121,53 @@ export function selectQuotaForecast(
     accounts.some((account) => account.driver === item.driver && !account.limits.unavailable),
   )?.id;
   const { provider: saved } = preferences;
-  const savedBudgetMissing =
-    saved?.startsWith(BUDGET_KEY_PREFIX) === true &&
-    !budgets.some((budget) => budgetKey(budget) === saved);
-  const waitingForBudget = savedBudgetMissing && loading;
+  const savedIsBudget = saved?.startsWith(BUDGET_KEY_PREFIX) === true;
+  const savedBudget = savedIsBudget
+    ? (budgets.find((entry) => budgetKey(entry) === saved) ??
+      budgets.find((entry) => legacyBudgetKey(entry.budget) === saved))
+    : undefined;
+  const savedBudgetMissing = savedIsBudget && savedBudget === undefined;
+  const savedBudgetEnvKey = savedIsBudget ? saved.slice(BUDGET_KEY_PREFIX.length) : "";
+  const savedBudgetInScope =
+    !savedBudgetEnvKey.includes(":") ||
+    [...presentations.keys()].some((id) =>
+      savedBudgetEnvKey.startsWith(`${encodeURIComponent(id)}:`),
+    );
+  const waitingForBudget = savedBudgetMissing && savedBudgetInScope && loading;
   const firstKey = available ?? (budgets[0] ? budgetKey(budgets[0]) : null);
-  const key = (savedBudgetMissing && !loading ? null : saved) ?? firstKey ?? "claude";
+  const key =
+    (savedBudget
+      ? budgetKey(savedBudget)
+      : savedBudgetMissing && !waitingForBudget
+        ? null
+        : saved) ??
+    firstKey ??
+    "claude";
+  const duplicateBudgetLabels = new Set(
+    budgets
+      .map((entry) => entry.budget.label)
+      .filter((label, index, labels) => labels.indexOf(label) !== index),
+  );
+  const budgetOptionLabel = (entry: QuotaForecastBudgetEntry) => {
+    if (!duplicateBudgetLabels.has(entry.budget.label)) return entry.budget.label;
+    const envLabel = presentations.get(entry.environmentId)?.entry.target.label;
+    return envLabel ? `${entry.budget.label} · ${envLabel}` : entry.budget.label;
+  };
   const horizon = HORIZON_BY_LABEL[preferences.horizon];
   const environmentId = poolEnvironment(presentations);
   return {
     /** The provider or budget on screen; `waitingForBudget` when its budget has not loaded. */
     key,
-    keyToSave: saved ?? firstKey,
+    keyToSave: (savedBudget ? budgetKey(savedBudget) : saved) ?? firstKey,
     options: [
       ...FORECAST_PROVIDERS.map(({ id, driver, label }) => ({ key: id as string, driver, label })),
-      ...budgets.map((budget) => ({ key: budgetKey(budget), driver: null, label: budget.label })),
+      ...budgets.map((entry) => ({
+        key: budgetKey(entry),
+        driver: null,
+        label: budgetOptionLabel(entry),
+      })),
     ],
-    budget: budgets.find((budget) => budgetKey(budget) === key) ?? null,
+    budget: budgets.find((entry) => budgetKey(entry) === key)?.budget ?? null,
     waitingForBudget,
     provider: FORECAST_PROVIDERS.find((item) => item.id === key) ?? FORECAST_PROVIDERS[0]!,
     horizon,
