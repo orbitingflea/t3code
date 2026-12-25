@@ -26,7 +26,6 @@ import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
-import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -437,7 +436,6 @@ describe("AcpAdapter dynamic canResumeAfterRestart & capability hygiene", () => 
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const host = yield* ProviderHost.ProviderHost;
-        const digest = yield* Digest.Digest;
         const random = yield* SecureRandom.SecureRandom;
         const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ag-resume-mode-" });
 
@@ -460,7 +458,6 @@ describe("AcpAdapter dynamic canResumeAfterRestart & capability hygiene", () => 
               }),
             withProcess: (_stop, task) => task,
             defaultModel: Effect.undefined,
-            digest,
             random,
             fileSystem: fs,
             path,

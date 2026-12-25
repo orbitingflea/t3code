@@ -42,7 +42,6 @@ import {
   sentMessageFromToolItem,
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
-import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -463,7 +462,6 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
         flavor: {
           ...makeAntigravityAcpAdapterFlavor({
             ...adapterOptions,
-            digest: yield* Digest.Digest,
             random: yield* SecureRandom.SecureRandom,
             fileSystem: yield* FileSystem.FileSystem,
             path: yield* Path.Path,
@@ -804,7 +802,6 @@ describe("AntigravityAdapter profile MCP wait", () => {
         } as unknown as AcpSessionRuntime.AcpSessionRuntime["Service"];
         const flavor = makeAntigravityAcpAdapterFlavor({
           instanceId: ProviderInstanceId.make("antigravity-mcp-wait-test"),
-          digest: undefined as never,
           random,
           fileSystem,
           path,

@@ -22,7 +22,6 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as Cause from "effect/Cause";
-import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -41,6 +40,7 @@ import { makeTurnInput } from "../../orchestration-v2/Adapters/AcpAdapter.testki
 import { makeAntigravityAcpAdapterFlavor } from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
 import {
   bindAntigravityRuntimeState,
+  makeAntigravitySessionStateRecorder,
   readAntigravityRuntimeState,
   readAntigravitySessionState,
 } from "./antigravityCliRuntime.ts";
@@ -77,7 +77,6 @@ describe("AntigravityAdapter bound runtime state and session state", () => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const host = yield* ProviderHost.ProviderHost;
-        const digest = yield* Digest.Digest;
         const random = yield* SecureRandom.SecureRandom;
         const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ag-bound-hooks-" });
         const cliRoot = path.join(tmp, "custom-home", ".gemini");
@@ -216,7 +215,7 @@ describe("AntigravityAdapter bound runtime state and session state", () => {
             Effect.succeed(bindAntigravityRuntimeState({ ...baseRuntime }, boundState)),
           withProcess: (_stop, task) => task,
           defaultModel: Effect.undefined,
-          digest,
+          rememberSessionState: yield* makeAntigravitySessionStateRecorder,
           random,
           fileSystem: fs,
           path,
@@ -300,7 +299,6 @@ describe("AntigravityAdapter bound runtime state and session state", () => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const host = yield* ProviderHost.ProviderHost;
-        const digest = yield* Digest.Digest;
         const random = yield* SecureRandom.SecureRandom;
         const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ag-refusal-wake-" });
         const instanceId = ProviderInstanceId.make("antigravity-refusal-test");
@@ -407,7 +405,6 @@ describe("AntigravityAdapter bound runtime state and session state", () => {
             makeRuntime: () => Effect.succeed(makeMockRuntime()),
             withProcess: (_stop, task) => task,
             defaultModel: Effect.undefined,
-            digest,
             random,
             fileSystem: fs,
             path,
@@ -581,7 +578,6 @@ describe("AntigravityAdapter bound runtime state and session state", () => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const host = yield* ProviderHost.ProviderHost;
-        const digest = yield* Digest.Digest;
         const random = yield* SecureRandom.SecureRandom;
         const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ag-steering-subagent-" });
         const instanceId = ProviderInstanceId.make("antigravity-steering-subagent");
@@ -675,7 +671,6 @@ describe("AntigravityAdapter bound runtime state and session state", () => {
             makeRuntime: () => Effect.succeed(makeMockRuntime()),
             withProcess: (_stop, task) => task,
             defaultModel: Effect.undefined,
-            digest,
             random,
             fileSystem: fs,
             path,
@@ -802,7 +797,6 @@ describe("AntigravityAdapter bound runtime state and session state", () => {
           makeRuntime: () => Effect.die("unused"),
           withProcess: (_stop, task) => task,
           defaultModel: Effect.undefined,
-          digest: yield* Digest.Digest,
           random: yield* SecureRandom.SecureRandom,
           fileSystem: yield* FileSystem.FileSystem,
           path: yield* Path.Path,

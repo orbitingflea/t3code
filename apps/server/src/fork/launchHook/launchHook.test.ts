@@ -1517,7 +1517,6 @@ describe("launchHook core protocol and command shaping", () => {
           withProcess: (_close, effect) => effect,
           defaultModel: Effect.succeed("gemini-3-pro"),
           profileDirectory: "/tmp/unused",
-          digest: yield* Digest.Digest,
           random: yield* SecureRandom.SecureRandom,
           fileSystem: yield* FileSystem.FileSystem,
           path: yield* Path.Path,
