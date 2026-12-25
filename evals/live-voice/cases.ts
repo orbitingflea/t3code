@@ -253,7 +253,13 @@ export const cases: ReadonlyArray<Case> = [
     turns: [
       {
         say: "Where do we decide that someone has to sign in again?",
-        expect: { reply: "spoken", html: false },
+        expect: {
+          reply: "spoken",
+          html: false,
+          must: [
+            "expired|r[ua]ns? out|require[- ]?session|no (?:live |valid |active )?session|sends? .{0,15}(?:back|to the)",
+          ],
+        },
       },
     ],
   },
