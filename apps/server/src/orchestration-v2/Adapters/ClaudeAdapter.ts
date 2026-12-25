@@ -2203,22 +2203,16 @@ export const makeClaudeQueryRunner = (
           : [];
       const closeStdio = Effect.sync(() => stdio?.close());
       const spawnClaudeCodeProcess = (spawnOptions: ClaudeSpawnOptions) => {
-        const effectiveSpawn =
-          hookedBinary !== undefined || launchHookSession === undefined
-            ? spawnOptions
-            : (() => {
-                const wrapped = applyLaunchHookCommand({
-                  command: spawnOptions.command,
-                  args: spawnOptions.args,
-                  session: launchHookSession,
-                });
-                return {
-                  ...spawnOptions,
-                  command: wrapped.command,
-                  args: [...wrapped.args],
-                };
-              })();
-        const child = spawnProcess(effectiveSpawn);
+        const hooked = applyLaunchHookCommand({
+          command: spawnOptions.command,
+          args: spawnOptions.args,
+          session: hookedBinary === undefined ? launchHookSession : undefined,
+        });
+        const child = spawnProcess({
+          ...spawnOptions,
+          command: hooked.command,
+          args: [...hooked.args],
+        });
         spawnedProcess = child;
         if (stdio) {
           child.once("error", stdio.close);

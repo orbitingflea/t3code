@@ -4,7 +4,6 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
 import { makeAntigravityBash } from "../../fork/backgroundJobs/AntigravityBash.ts";
-import { AgentScopeThreadId } from "@t3tools/shared/AgentScope";
 import type { SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -35,10 +34,8 @@ import {
   antigravityToolDaemonOutlivesPrompt,
 } from "../../fork/antigravityForegroundIdle/toolClassification.ts";
 import { readAntigravityPromptHistoryEpoch } from "../../fork/antigravityPromptHistory/antigravityPromptHistoryEpoch.ts";
-import {
-  LaunchHookSessionContext,
-  type LaunchHookPreparedSession,
-} from "../../fork/launchHook/launchHook.ts";
+import { LaunchHookSessionContext } from "../../fork/launchHook/launchHook.ts";
+import { makeLaunchHookSessionByThread } from "../../fork/launchHook/launchHookSessionByThread.ts";
 import type { AntigravityAuth } from "../../provider/AntigravityAuth.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
@@ -209,7 +206,7 @@ interface AntigravityFlavorServices {
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
   readonly host: ProviderHost.ProviderHost["Service"];
-  readonly activeLaunchHookByThreadId?: ReadonlyMap<string, LaunchHookPreparedSession>;
+  readonly launchHookSessions?: ReturnType<typeof makeLaunchHookSessionByThread>;
 }
 
 export function makeAntigravityAcpAdapterFlavor(
@@ -225,10 +222,9 @@ export function makeAntigravityAcpAdapterFlavor(
   const makeRuntime = Effect.fn("AntigravityAdapter.makeRuntime")(
     function* (input: AcpAdapterRuntimeInput) {
       const scope = yield* Scope.fork(yield* Effect.scope);
-      const threadId = yield* AgentScopeThreadId;
-      const launchHookSession =
-        (yield* LaunchHookSessionContext) ??
-        (threadId === undefined ? undefined : options.activeLaunchHookByThreadId?.get(threadId));
+      const launchHookSession = yield* (
+        options.launchHookSessions?.current ?? LaunchHookSessionContext
+      );
       const profileMcpLogFile =
         profileDirectory === undefined
           ? undefined
@@ -625,14 +621,14 @@ export function makeAntigravityAcpAdapterFlavor(
 export const makeAntigravityAdapter = Effect.fn("makeAntigravityAdapter")(function* (
   options: AntigravityAdapterOptions,
 ) {
-  const activeLaunchHookByThreadId = new Map<string, LaunchHookPreparedSession>();
+  const launchHookSessions = makeLaunchHookSessionByThread();
   const services = {
     bash: yield* makeAntigravityBash,
     random: yield* SecureRandom.SecureRandom,
     fileSystem: yield* FileSystem.FileSystem,
     path: yield* Path.Path,
     host: yield* ProviderHost.ProviderHost,
-    activeLaunchHookByThreadId,
+    launchHookSessions,
     rememberSessionState: yield* makeAntigravitySessionStateRecorder,
   };
   const adapter = yield* makeAcpAdapter({
@@ -650,19 +646,7 @@ export const makeAntigravityAdapter = Effect.fn("makeAntigravityAdapter")(functi
     openSession: Effect.fn("AntigravityAdapterV2.openSession")(function* (
       input: ProviderAdapter.ProviderAdapterOpenSessionInput,
     ) {
-      const launchHookSession = yield* LaunchHookSessionContext;
-      if (launchHookSession !== undefined) {
-        const key = String(input.threadId);
-        activeLaunchHookByThreadId.set(key, launchHookSession);
-        yield* Scope.addFinalizer(
-          yield* Effect.scope,
-          Effect.sync(() => {
-            if (activeLaunchHookByThreadId.get(key) === launchHookSession) {
-              activeLaunchHookByThreadId.delete(key);
-            }
-          }),
-        );
-      }
+      yield* launchHookSessions.hold(input.threadId);
       return yield* services.bash.open(input, adapter.openSession);
     }),
   };

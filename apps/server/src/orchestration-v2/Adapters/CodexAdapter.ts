@@ -2455,15 +2455,12 @@ export const openCodexAppServerClient: (
   const agentScope = yield* AgentScope;
   const portDiscovery = yield* PortScanner.PortDiscovery;
   const scope = yield* Scope.Scope;
-  const launchHookSession = yield* LaunchHookSessionContext;
   const environment = applyLaunchHookCodexEnvironment(
     {
       ...codexAppServerEnvironment(input.environment),
-      ...(launchHookSession === undefined && input.settings.homePath
-        ? { CODEX_HOME: input.settings.homePath }
-        : {}),
+      ...(input.settings.homePath ? { CODEX_HOME: input.settings.homePath } : {}),
     },
-    launchHookSession,
+    yield* LaunchHookSessionContext,
   );
   const binaryPath = input.settings.binaryPath || "codex";
   const args = yield* resolveCodexAppServerArgs({

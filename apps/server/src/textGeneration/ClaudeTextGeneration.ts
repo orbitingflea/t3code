@@ -38,18 +38,11 @@ import {
   hasClaudeManagedMcpConfig,
   makeClaudeEnvironment,
 } from "../provider/Drivers/ClaudeHome.ts";
-import {
-  readClaudeLaunchArgSettings,
-  readClaudeUserSettings,
-} from "../provider/Drivers/ClaudeSkills.ts";
+import { readClaudeLaunchArgSettings } from "../provider/Drivers/ClaudeSkills.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
-import {
-  acquireEphemeralLaunchHookSession,
-  applyLaunchHookClaudeEnvironment,
-  claudeHostEnvironment,
-  resolveLaunchHookSpawnCommand,
-} from "../fork/launchHook/launchHook.ts";
+import { makeClaudeHelperSession } from "../fork/launchHook/claudeHelperSession.ts";
+import { resolveLaunchHookSpawnCommand } from "../fork/launchHook/launchHook.ts";
 
 const CLAUDE_TIMEOUT_MS = 180_000;
 /** `--tools` takes bare names; patterns go in the allow list. */
@@ -288,27 +281,20 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       ),
     );
     const apiModelId = resolveClaudeCatalogApiModelId(catalog, resolvedModelSelection);
-    const launchHookSession = yield* acquireEphemeralLaunchHookSession({
-      provider: "claude",
+    const helperSession = yield* makeClaudeHelperSession({
+      settings: claudeSettings,
       cwd: workingDirectory,
-      env: claudeEnvironment,
+      environment: claudeEnvironment,
       model: apiModelId,
     }).pipe(
       Effect.mapError(
         (cause) => new TextGenerationError({ operation, detail: cause.message, cause }),
       ),
     );
-    const spawnEnvironment = applyLaunchHookClaudeEnvironment(claudeEnvironment, launchHookSession);
     const settings = {
       ...(investigate
         ? investigationSettings(
-            yield* readClaudeUserSettings(
-              launchHookSession === undefined
-                ? claudeSettings
-                : { ...claudeSettings, homePath: "" },
-              workingDirectory,
-              claudeHostEnvironment(claudeEnvironment, launchHookSession),
-            ).pipe(
+            yield* helperSession.userSettings.pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               Effect.provideService(Path.Path, path),
             ),
@@ -390,7 +376,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
           "--permission-mode",
           "dontAsk",
         ],
-        { env: spawnEnvironment, session: launchHookSession },
+        helperSession.spawnOptions,
       );
       const command = ChildProcess.make(spawnCommand.command, spawnCommand.args, {
         ...spawnCommand.options,

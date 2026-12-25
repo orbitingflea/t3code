@@ -807,47 +807,25 @@ export const runWithEphemeralLaunchHookSession = Effect.fn("launchHook.runWithEp
 );
 
 /**
- * Runs a scoped operation under an ephemeral `call`-lane launch-hook lease when configured, or
- * directly with `undefined` when unset. Inner resources finalize before the lease is released,
- * and hook acquisition failures map through `mapHookError`.
+ * Runs an effect under an ephemeral `call`-lane lease when `env` names a launch hook. The effect's
+ * own resources finalize before the lease is released.
  */
-export const withOptionalEphemeralLaunchHookSession = Effect.fn(
-  "launchHook.withOptionalEphemeralSession",
-)(function* <A, E, EHook, R>(input: {
-  readonly provider: LaunchHookProvider;
-  readonly cwd: string;
-  readonly env: NodeJS.ProcessEnv | undefined;
-  readonly lane?: LaunchHookLane | undefined;
-  readonly model?: string | undefined;
-  readonly mapHookError: (error: LaunchHookError) => EHook;
-  readonly run: (
-    session: LaunchHookPreparedSession | undefined,
-  ) => Effect.Effect<A, E, R | Scope.Scope>;
-  readonly runner?: LaunchHookSubprocessRunner | undefined;
-  readonly timeoutMs?: number | undefined;
-}): Effect.fn.Return<A, E | EHook, Exclude<R, Scope.Scope>> {
-  if (input.env === undefined || !isLaunchHookEnabled(input.env)) {
-    return yield* Effect.scoped(input.run(undefined));
-  }
-  return yield* Effect.scoped(
-    Effect.gen(function* () {
-      const launchHookSession = yield* acquireEphemeralLaunchHookSession({
-        provider: input.provider,
-        cwd: input.cwd,
-        env: input.env,
-        ...(input.lane === undefined ? {} : { lane: input.lane }),
-        ...(input.model === undefined ? {} : { model: input.model }),
-        ...(input.runner === undefined ? {} : { runner: input.runner }),
-        ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
-      }).pipe(Effect.mapError(input.mapHookError));
-      return yield* Effect.scoped(
-        input
-          .run(launchHookSession)
-          .pipe(Effect.provideService(LaunchHookSessionContext, launchHookSession)),
-      );
-    }),
-  );
-});
+export const withEphemeralLaunchHookSession =
+  <EHook>(input: {
+    readonly provider: LaunchHookProvider;
+    readonly cwd: string;
+    readonly env: NodeJS.ProcessEnv | undefined;
+    readonly model?: string | undefined;
+    readonly mapHookError: (error: LaunchHookError) => EHook;
+  }) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.scoped(effect).pipe(
+      Effect.provideServiceEffect(
+        LaunchHookSessionContext,
+        acquireEphemeralLaunchHookSession(input).pipe(Effect.mapError(input.mapHookError)),
+      ),
+      Effect.scoped,
+    );
 
 /**
  * Wraps a provider command with bwrap bind mounts when the launch hook returned mounts.

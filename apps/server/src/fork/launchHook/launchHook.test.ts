@@ -153,7 +153,7 @@ import {
   resolveReusableProviderSessionId,
   runLaunchHookPrepare,
   withHostLaunchHookEnvironment,
-  withOptionalEphemeralLaunchHookSession,
+  withEphemeralLaunchHookSession,
   type LaunchHookPreparedSession,
 } from "./launchHook.ts";
 import {
@@ -4476,7 +4476,7 @@ describe("provider startup status probes with external launch hook", () => {
   );
 
   it.effect(
-    "withOptionalEphemeralLaunchHookSession falls back directly when unset and finalizes inner scope before release when set",
+    "withEphemeralLaunchHookSession falls back directly when unset and finalizes inner scope before release when set",
     () =>
       Effect.gen(function* () {
         const dir = createTempDir("t3-lh-opt-ephemeral-");
@@ -4486,45 +4486,41 @@ describe("provider startup status probes with external launch hook", () => {
           const events: Array<string> = [];
 
           // Unset env: runs directly with undefined session and never calls hook.
-          const directResult = yield* withOptionalEphemeralLaunchHookSession({
-            provider: "claude",
-            cwd: dir,
-            env: { PATH: hostEnv.PATH },
-            mapHookError: (error) => error.message,
-            run: (session) =>
-              Effect.gen(function* () {
-                const ctx = yield* LaunchHookSessionContext;
-                assert.isUndefined(session);
-                assert.isUndefined(ctx);
-                return "direct-ok";
-              }),
-          });
+          const directResult = yield* Effect.gen(function* () {
+            assert.isUndefined(yield* LaunchHookSessionContext);
+            return "direct-ok";
+          }).pipe(
+            withEphemeralLaunchHookSession({
+              provider: "claude",
+              cwd: dir,
+              env: { PATH: hostEnv.PATH },
+              mapHookError: (error) => error.message,
+            }),
+          );
           assert.strictEqual(directResult, "direct-ok");
           assert.strictEqual(mock.readLog().length, 0);
 
           // Set via AGENT_LAUNCH_HOOK: acquires call-lane lease, closes inner finalizer before release.
-          const hookedResult = yield* withOptionalEphemeralLaunchHookSession({
-            provider: "claude",
-            cwd: dir,
-            env: { ...process.env, [AGENT_LAUNCH_HOOK_ENV]: mock.hookCommand },
-            model: "claude-sonnet-4-6",
-            mapHookError: (error) => error.message,
-            run: (session) =>
-              Effect.gen(function* () {
-                const ctx = yield* LaunchHookSessionContext;
-                assert.isDefined(session);
-                assert.strictEqual(ctx, session);
-                yield* Effect.addFinalizer(() =>
-                  Effect.sync(() => {
-                    const releaseCount = mock
-                      .readLog()
-                      .filter((entry) => entry.op === "release").length;
-                    events.push(`inner-finalizer:releases=${releaseCount}`);
-                  }),
-                );
-                return "hooked-ok";
+          const hookedResult = yield* Effect.gen(function* () {
+            assert.isDefined(yield* LaunchHookSessionContext);
+            yield* Effect.addFinalizer(() =>
+              Effect.sync(() => {
+                const releaseCount = mock
+                  .readLog()
+                  .filter((entry) => entry.op === "release").length;
+                events.push(`inner-finalizer:releases=${releaseCount}`);
               }),
-          });
+            );
+            return "hooked-ok";
+          }).pipe(
+            withEphemeralLaunchHookSession({
+              provider: "claude",
+              cwd: dir,
+              env: { ...process.env, [AGENT_LAUNCH_HOOK_ENV]: mock.hookCommand },
+              model: "claude-sonnet-4-6",
+              mapHookError: (error) => error.message,
+            }),
+          );
           assert.strictEqual(hookedResult, "hooked-ok");
           assert.deepStrictEqual(events, ["inner-finalizer:releases=0"]);
           const log = mock.readLog();
