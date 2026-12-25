@@ -469,8 +469,16 @@ describe("LiveVoiceSessionController", () => {
     let vadResets = 0;
     let vadFlushCount = 0;
     const pendingFlushes: Array<() => void> = [];
+    const speakingStates: boolean[] = [];
 
     const h = createHarness({
+      connectSpokenCall: () => ({
+        setUserSpeaking: (userSpeaking) => {
+          speakingStates.push(userSpeaking);
+        },
+        reportPlayback: () => {},
+        dispose: () => {},
+      }),
       createVadClient: async (options) => {
         vad.emitFrames = options.onFrames;
         return {
@@ -489,16 +497,18 @@ describe("LiveVoiceSessionController", () => {
       },
     });
 
-    await h.controller.start(makeTarget("thread-rapid-unmute"));
+    await h.controller.start(makeTarget("thread-rapid-unmute"), { mode: "spoken" });
     expect(h.captureStarts()).toBe(1);
 
     vad.emitFrames?.(Array.from({ length: 10 }, () => frame(0.9)));
     h.controller.toggleMute();
     expect(h.controller.getSnapshot().phase).toBe("muted");
+    expect(speakingStates.at(-1)).toBe(true);
+    expect(h.controller.cancelUtteranceToDraft()).toBe(false);
     expect(vadFlushCount).toBe(1);
 
     h.controller.toggleMute();
-    expect(h.controller.getSnapshot().phase).toBe("muted");
+    expect(h.controller.getSnapshot().phase).toBe("speaking");
     expect(vadResets).toBe(0);
     expect(h.captureStarts()).toBe(1);
     expect(h.sent).toHaveLength(0);
@@ -513,6 +523,21 @@ describe("LiveVoiceSessionController", () => {
     expect(vadResets).toBe(1);
     expect(h.captureStarts()).toBe(2);
     expect(h.controller.getSnapshot().phase).toBe("listening");
+
+    // Mute, unmute, mute before the flush settles ends muted.
+    vad.emitFrames?.(Array.from({ length: 20 }, () => frame(0.9)));
+    h.controller.toggleMute();
+    h.controller.toggleMute();
+    h.controller.toggleMute();
+    for (const settle of pendingFlushes.splice(0)) settle();
+    await vi.waitFor(() => {
+      expect(h.sent).toHaveLength(2);
+    });
+    expect(h.controller.getSnapshot().phase).toBe("muted");
+    expect(h.captureStarts()).toBe(2);
+
+    h.controller.toggleMute();
+    expect(h.captureStarts()).toBe(3);
 
     const hangUpPromise = h.controller.hangUp();
     await vi.waitFor(() => {

@@ -422,7 +422,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
           if (
             generation !== this.sessionGeneration ||
             this.micGatedForPlayback ||
-            this.fsm?.getSnapshot().phase === "muted"
+            this.fsm?.getSnapshot().muted
           ) {
             return;
           }
@@ -430,7 +430,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
         },
         onLevel: (level) => {
           if (generation !== this.sessionGeneration) return;
-          const suppressed = this.micGatedForPlayback || this.fsm?.getSnapshot().phase === "muted";
+          const suppressed = this.micGatedForPlayback || this.fsm?.getSnapshot().muted;
           this.pushLevel(suppressed ? 0 : level);
         },
         onError: (failure) => {
@@ -566,13 +566,15 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     const fsm = this.fsm;
     if (!fsm || !this.target || this.pendingHangUp) return;
     const generation = this.sessionGeneration;
-    const nextMuted = fsm.getSnapshot().phase !== "muted";
+    const { muted } = fsm.getSnapshot();
     this.abortPauseCheck();
     if (fsm.isPendingMute()) {
-      fsm.setMuted(false);
+      if (muted) fsm.setMuted(false);
+      else fsm.beginMute();
+      this.syncActiveSnapshot(generation);
       return;
     }
-    if (!nextMuted) {
+    if (muted) {
       const actions = fsm.setMuted(false);
       this.vadClient?.reset();
       if (!this.micGatedForPlayback) {
@@ -594,7 +596,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
       }
       const actions = fsm.finishMute();
       this.vadClient?.reset();
-      if (fsm.getSnapshot().phase !== "muted" && !this.micGatedForPlayback) {
+      if (!fsm.getSnapshot().muted && !this.micGatedForPlayback) {
         this.capture?.start();
       }
       this.handleActions(actions, generation);
@@ -616,8 +618,8 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     const fsm = this.fsm;
     const target = this.target;
     if (!fsm || !target || this.pendingHangUp) return false;
-    const phase = fsm.getSnapshot().phase;
-    if (phase !== "speaking" && phase !== "checking_pause") return false;
+    const { muted, phase } = fsm.getSnapshot();
+    if (muted || (phase !== "speaking" && phase !== "checking_pause")) return false;
     const generation = this.sessionGeneration;
     this.abortPauseCheck();
     const actions = fsm.cancelToDraft();
@@ -673,13 +675,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
       this.micGatedForPlayback = false;
 
       try {
-        if (
-          capture &&
-          vadClient &&
-          fsm &&
-          target &&
-          (fsm.getSnapshot().phase !== "muted" || fsm.isPendingMute())
-        ) {
+        if (capture && vadClient && fsm && target && fsm.getSnapshot().phase !== "muted") {
           await capture.stop().catch(() => undefined);
           if (generation === this.sessionGeneration) {
             await vadClient.flush().catch(() => undefined);
@@ -757,7 +753,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
       this.clearMicGateResumeTimer();
       if (!this.micGatedForPlayback) {
         this.micGatedForPlayback = true;
-        if (this.fsm?.getSnapshot().phase !== "muted") {
+        if (!this.fsm?.getSnapshot().muted) {
           this.capture?.pause();
           this.vadClient?.reset();
           this.resetLevels();
@@ -792,7 +788,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     this.micGatedForPlayback = false;
     if (generation !== this.sessionGeneration || this.pendingHangUp) return;
     this.vadClient?.reset();
-    if (this.fsm && this.fsm.getSnapshot().phase !== "muted") {
+    if (this.fsm && !this.fsm.getSnapshot().muted) {
       this.capture?.start();
     }
   }
@@ -1036,16 +1032,15 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     this.updatePlaybackMicGate(generation, false);
     this.spokenCallBridge?.setUserSpeaking(this.isUserBusyForSpokenCall());
     const seg = this.fsm.getSnapshot();
-    const phase: LiveVoiceSessionPhase =
-      seg.phase === "muted"
-        ? "muted"
-        : seg.phase === "speaking"
-          ? "speaking"
-          : seg.phase === "checking_pause"
-            ? "checking_pause"
-            : this.pendingSends > 0
-              ? "sending"
-              : "listening";
+    const phase: LiveVoiceSessionPhase = seg.muted
+      ? "muted"
+      : seg.phase === "speaking"
+        ? "speaking"
+        : seg.phase === "checking_pause"
+          ? "checking_pause"
+          : this.pendingSends > 0
+            ? "sending"
+            : "listening";
     this.publish({
       phase,
       mode: this.mode,

@@ -59,6 +59,8 @@ const DEFAULT_LIVE_VOICE_SEGMENTER_CONFIG: LiveVoiceSegmenterConfig = {
 };
 
 export interface LiveVoiceSegmenterSnapshot {
+  /** What the user last asked for; `phase` follows once the audio already recorded is handled. */
+  readonly muted: boolean;
   readonly phase: LiveVoiceSegmenterPhase;
   readonly hasBufferedSpeech: boolean;
   readonly hasDispatchedEarlyChunk: boolean;
@@ -227,9 +229,9 @@ export class LiveVoiceStateMachine {
 
   getSnapshot(): LiveVoiceSegmenterSnapshot {
     return {
-      phase: this.pendingMute !== null ? "muted" : this.phase,
+      muted: this.pendingMute === null ? this.phase === "muted" : this.pendingMute === "mute",
+      phase: this.phase,
       hasBufferedSpeech:
-        this.pendingMute === null &&
         (this.phase === "speaking" || this.phase === "checking_pause") &&
         this.voicedSamples >= this.activeMinSpeechSamples(),
       hasDispatchedEarlyChunk: this.activeUtteranceId !== null,
@@ -452,10 +454,7 @@ export class LiveVoiceStateMachine {
   }
 
   cancelToDraft(): ReadonlyArray<LiveVoiceSegmenterAction> {
-    if (
-      this.pendingMute !== null ||
-      (this.phase !== "speaking" && this.phase !== "checking_pause")
-    ) {
+    if (this.phase !== "speaking" && this.phase !== "checking_pause") {
       return [];
     }
     if (this.voicedSamples < this.activeMinSpeechSamples()) {
