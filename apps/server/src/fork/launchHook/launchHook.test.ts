@@ -5075,9 +5075,10 @@ describe("provider startup status probes with external launch hook", () => {
             liveDirs[3],
           );
 
+          const activeIds = new Set(["psess-prune-1"]);
           const removed = yield* pruneLaunchHookHostConfigDirs({
             stateDir,
-            activeSessionIds: new Set(["psess-prune-1"]),
+            isSessionActive: (id) => activeIds.has(id),
             maxAgeMs: 3_600_000,
             maxEntries: 2,
           });
@@ -5106,6 +5107,74 @@ describe("provider startup status probes with external launch hook", () => {
             }),
             undefined,
           );
+          assert.strictEqual(
+            yield* readLaunchHookHostConfigDir({
+              stateDir,
+              provider: "claude",
+              providerSessionId: "psess-prune-4",
+            }),
+            liveDirs[3],
+          );
+
+          // Transient read errors must keep valid records, and a session activating mid-scan
+          // must not be deleted during the removal pass.
+          const realFs = yield* FileSystem.FileSystem;
+          const failReadFs = FileSystem.FileSystem.of({
+            ...realFs,
+            readFileString: (filePath) =>
+              Effect.fail(
+                PlatformError.systemError({
+                  _tag: "PermissionDenied",
+                  module: "FileSystem",
+                  method: "readFileString",
+                  pathOrDescriptor: filePath,
+                  description: "simulated EACCES",
+                }),
+              ),
+          });
+          assert.strictEqual(
+            yield* pruneLaunchHookHostConfigDirs({
+              stateDir,
+              maxAgeMs: 0,
+              maxEntries: 0,
+            }).pipe(Effect.provideService(FileSystem.FileSystem, failReadFs)),
+            0,
+          );
+          assert.strictEqual(
+            yield* readLaunchHookHostConfigDir({
+              stateDir,
+              provider: "claude",
+              providerSessionId: "psess-prune-4",
+            }),
+            liveDirs[3],
+          );
+
+          // Simulate psess-prune-4 becoming active after readFileString but before remove.
+          let activatedDuringScan = false;
+          const racingFs = FileSystem.FileSystem.of({
+            ...realFs,
+            readFileString: (filePath, encoding) =>
+              realFs.readFileString(filePath, encoding).pipe(
+                Effect.tap((content) =>
+                  Effect.sync(() => {
+                    if (content.includes("psess-prune-4")) {
+                      activatedDuringScan = true;
+                      activeIds.add("psess-prune-4");
+                    }
+                  }),
+                ),
+              ),
+          });
+          assert.strictEqual(
+            yield* pruneLaunchHookHostConfigDirs({
+              stateDir,
+              isSessionActive: (id) => activeIds.has(id),
+              maxAgeMs: 0,
+              maxEntries: 0,
+            }).pipe(Effect.provideService(FileSystem.FileSystem, racingFs)),
+            0,
+          );
+          assert.isTrue(activatedDuringScan);
           assert.strictEqual(
             yield* readLaunchHookHostConfigDir({
               stateDir,
