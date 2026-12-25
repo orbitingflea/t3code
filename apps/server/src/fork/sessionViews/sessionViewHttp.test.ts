@@ -322,12 +322,13 @@ it.layer(harnessLayer)("session view HTTP route", (it) => {
       const res = yield* getView(`threadId=${threadId}&afterPosition=-1&limit=10`, readerAuth);
       assert.strictEqual(res.status, 200);
       const rawText = yield* res.text;
-      assert.isAtMost(Buffer.byteLength(rawText, "utf8"), 1_200_000);
+      assert.isAtMost(Buffer.byteLength(rawText, "utf8"), 1_048_576);
       const body = JSON.parse(rawText) as SessionViewOutput;
       assert.strictEqual(body.items.length, 1);
       assert.strictEqual(body.hasMore, true);
+      assert.strictEqual(body.truncated, true);
       assert.include(body.items[0]?.text ?? "", "... [truncated]");
-      assert.isBelow(chunkFetches, 60);
+      assert.isBelow(chunkFetches, 35);
     }),
   );
 });

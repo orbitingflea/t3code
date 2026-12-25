@@ -266,15 +266,16 @@ it.effect(
               earlierPosition: null,
             });
           }
+          const scoped = [
+            { ...baseItem, position: 298, itemId: TurnItemId.make("old-item"), runId: olderRun },
+            { ...baseItem, position: 299, itemId: TurnItemId.make("new-item"), runId },
+          ].filter((item) => input.runId === undefined || item.runId === input.runId);
           return Effect.succeed({
             thread: detail,
             recentRuns: [],
-            items: [
-              { ...baseItem, position: 298, itemId: TurnItemId.make("old-item"), runId: olderRun },
-              { ...baseItem, position: 299, itemId: TurnItemId.make("new-item"), runId },
-            ],
-            nextPosition: 299,
-            earlierPosition: 298,
+            items: scoped,
+            nextPosition: scoped.at(-1)?.position ?? null,
+            earlierPosition: null,
             hasMore: false,
           });
         };
@@ -594,5 +595,216 @@ it.effect(
       });
       assert.isNull(hugeOut.error);
       assert.isAtMost(scanPages, 5);
+    }),
+);
+
+it.effect(
+  "enforces maxResponseBytes across envelope and error, marks latest truncation without dropping error, and avoids cutting whole activity items",
+  () =>
+    Effect.gen(function* () {
+      const baseItem = makeTimeline(1)[0]!;
+      const oneMiB = 1_048_576;
+
+      // Latest mode dropping older items marks truncated=true while keeping hasMore=false.
+      const manyItems = Array.from({ length: 30 }, (_, position) => ({
+        ...baseItem,
+        position,
+        itemId: TurnItemId.make(`latest-${position}`),
+        type: "assistant_message" as const,
+        text: "x".repeat(60_000),
+      }));
+      const latestTrimmed = yield* readSessionView(
+        () =>
+          Effect.succeed({
+            thread: threadDetail(30),
+            recentRuns: [],
+            items: manyItems,
+            nextPosition: 29,
+            earlierPosition: null,
+            hasMore: false,
+          }),
+        { threadId, view: "messages", messagesLimit: 30, maxResponseBytes: oneMiB },
+      );
+      assert.isBelow(latestTrimmed.items.length, 30);
+      assert.strictEqual(latestTrimmed.hasMore, false);
+      assert.strictEqual(latestTrimmed.truncated, true);
+      assert.isAtMost(Buffer.byteLength(JSON.stringify(latestTrimmed), "utf8"), oneMiB);
+
+      // Oversized newest item on a failed thread keeps hasMore=false, marks truncated=true, and preserves error.
+      const failedThread = threadDetail(2, { status: "failed", latestRunId: runId });
+      const oversizedLatest = yield* readSessionView(
+        (input) => {
+          if (input.view === "activity") {
+            return Effect.succeed({
+              thread: failedThread,
+              recentRuns: [],
+              items: [
+                {
+                  ...baseItem,
+                  position: 2,
+                  itemId: TurnItemId.make("err-oversized"),
+                  type: "error",
+                  status: "failed",
+                  text: "fatal crash",
+                },
+              ],
+              nextPosition: 2,
+              earlierPosition: null,
+              hasMore: false,
+            });
+          }
+          return Effect.succeed({
+            thread: failedThread,
+            recentRuns: [],
+            items: [
+              { ...baseItem, position: 0, itemId: TurnItemId.make("older"), text: "older" },
+              {
+                ...baseItem,
+                position: 1,
+                itemId: TurnItemId.make("huge"),
+                type: "assistant_message",
+                text: "z".repeat(3_000_000),
+              },
+            ],
+            nextPosition: 1,
+            earlierPosition: null,
+            hasMore: false,
+          });
+        },
+        { threadId, view: "messages", messagesLimit: 10, maxResponseBytes: oneMiB },
+      );
+      assert.strictEqual(oversizedLatest.items.length, 1);
+      assert.strictEqual(oversizedLatest.hasMore, false);
+      assert.strictEqual(oversizedLatest.truncated, true);
+      assert.strictEqual(oversizedLatest.error, "fatal crash");
+      assert.isAtMost(Buffer.byteLength(JSON.stringify(oversizedLatest), "utf8"), oneMiB);
+
+      // Activity view emits whole items that fit instead of halving them, and ends the page
+      // before an item whose serialized JSON exceeds remaining budget instead of truncating it.
+      const reasoningFit = yield* readSessionView(
+        () =>
+          Effect.succeed({
+            thread: threadDetail(3),
+            recentRuns: [],
+            items: [
+              {
+                ...baseItem,
+                position: 0,
+                itemId: TurnItemId.make("r-0"),
+                type: "reasoning",
+                text: "a".repeat(474_000),
+              },
+              {
+                ...baseItem,
+                position: 1,
+                itemId: TurnItemId.make("r-1"),
+                type: "reasoning",
+                text: "b".repeat(474_000),
+              },
+              {
+                ...baseItem,
+                position: 2,
+                itemId: TurnItemId.make("r-2"),
+                type: "reasoning",
+                text: "s".repeat(60_000),
+              },
+            ],
+            nextPosition: 2,
+            earlierPosition: null,
+            hasMore: false,
+          }),
+        { threadId, view: "activity", afterPosition: -1, limit: 10, maxResponseBytes: oneMiB },
+      );
+      assert.strictEqual(reasoningFit.items.length, 3);
+      assert.strictEqual(reasoningFit.items[1]?.text.length, 474_000);
+      assert.strictEqual(reasoningFit.items[2]?.text.length, 60_000);
+      assert.strictEqual(reasoningFit.hasMore, false);
+      assert.strictEqual(reasoningFit.truncated, false);
+      assert.isAtMost(Buffer.byteLength(JSON.stringify(reasoningFit), "utf8"), oneMiB);
+
+      const toolJson = JSON.stringify({
+        toolName: "bash",
+        input: { command: "echo hi" },
+        output: { stdout: "t".repeat(80_000) },
+      });
+      const toolEndPage = yield* readSessionView(
+        () =>
+          Effect.succeed({
+            thread: threadDetail(3),
+            recentRuns: [],
+            items: [
+              {
+                ...baseItem,
+                position: 0,
+                itemId: TurnItemId.make("t-0"),
+                type: "reasoning",
+                text: "a".repeat(474_000),
+              },
+              {
+                ...baseItem,
+                position: 1,
+                itemId: TurnItemId.make("t-1"),
+                type: "reasoning",
+                text: "b".repeat(474_000),
+              },
+              {
+                ...baseItem,
+                position: 2,
+                itemId: TurnItemId.make("t-2"),
+                type: "dynamic_tool",
+                toolName: "bash",
+                text: toolJson,
+              },
+            ],
+            nextPosition: 2,
+            earlierPosition: null,
+            hasMore: false,
+          }),
+        { threadId, view: "activity", afterPosition: -1, limit: 10, maxResponseBytes: oneMiB },
+      );
+      assert.strictEqual(toolEndPage.items.length, 2);
+      assert.strictEqual(toolEndPage.hasMore, true);
+      assert.strictEqual(toolEndPage.truncated, true);
+      assert.isAtMost(Buffer.byteLength(JSON.stringify(toolEndPage), "utf8"), oneMiB);
+
+      // Failed activity view with a large inline error still stays within 1 MiB.
+      const largeInlineError = yield* readSessionView(
+        () =>
+          Effect.succeed({
+            thread: threadDetail(3, { status: "failed", latestRunId: runId }),
+            recentRuns: [],
+            items: [
+              {
+                ...baseItem,
+                position: 0,
+                itemId: TurnItemId.make("e-0"),
+                type: "reasoning",
+                text: "a".repeat(300_000),
+              },
+              {
+                ...baseItem,
+                position: 1,
+                itemId: TurnItemId.make("e-1"),
+                type: "reasoning",
+                text: "b".repeat(300_000),
+              },
+              {
+                ...baseItem,
+                position: 2,
+                itemId: TurnItemId.make("e-2"),
+                type: "error",
+                status: "failed",
+                text: "e".repeat(400_000),
+              },
+            ],
+            nextPosition: 2,
+            earlierPosition: null,
+            hasMore: false,
+          }),
+        { threadId, view: "activity", messagesLimit: 10, maxResponseBytes: oneMiB },
+      );
+      assert.isNotNull(largeInlineError.error);
+      assert.isAtMost(Buffer.byteLength(largeInlineError.error ?? "", "utf8"), 20_000);
+      assert.isAtMost(Buffer.byteLength(JSON.stringify(largeInlineError), "utf8"), oneMiB);
     }),
 );
