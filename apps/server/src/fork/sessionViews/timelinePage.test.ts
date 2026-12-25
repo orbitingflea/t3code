@@ -21,6 +21,7 @@ import type {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Statement from "effect/sql/Statement";
 
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
@@ -798,6 +799,25 @@ it.effect(
       assert.deepStrictEqual(
         matchingRunItem.items.map((row) => [row.sourceItemId, row.position]),
         [[TurnItemId.make("item:second-asst"), 2]],
+      );
+
+      const statements: Array<string> = [];
+      const traceLookahead = yield* store
+        .getTimelinePage(tid, {
+          view: "trace",
+          afterPosition: -1,
+          limit: 1,
+        })
+        .pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) => {
+            statements.push(statement.compile()[0]);
+            return Effect.succeed(statement);
+          }),
+        );
+      assert.strictEqual(traceLookahead.hasMore, true);
+      assert.lengthOf(traceLookahead.items, 1);
+      assert.isFalse(
+        statements.some((query) => query.includes("payload_json") && query.includes("LIMIT ?")),
       );
     }).pipe(Effect.provide(makeProjectionLayer())),
 );

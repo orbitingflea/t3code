@@ -25,6 +25,7 @@ import { readSessionView, type SessionViewReadRequest } from "./sessionViewReade
 export const SESSION_VIEW_HTTP_PATH = "/api/fork/session-view" as const;
 
 const SESSION_VIEW_MAX_LIMIT = 100;
+const SESSION_VIEW_MAX_RESPONSE_BYTES = 1_048_576;
 const sessionViewReads = Semaphore.makeUnsafe(2);
 const isSessionViewMode = Schema.is(SessionViewMode);
 
@@ -149,7 +150,7 @@ export const layerRoutes = Layer.unwrap(
                     orchestratorMcp,
                   ),
                 ),
-              query,
+              { ...query, maxResponseBytes: SESSION_VIEW_MAX_RESPONSE_BYTES },
             ),
           );
           return HttpServerResponse.jsonUnsafe(output, { status: 200 });

@@ -1525,7 +1525,10 @@ function timelineItem(input: {
       : input.messagesByThreadId
           .get(input.row.sourceThreadId)
           ?.find((candidate) => candidate.id === messageId);
-  const meta = sessionViewItemMetadata(item, message, view);
+  const meta = sessionViewItemMetadata(item, message, view, {
+    textOffset: offset,
+    maxChars: input.maxChars,
+  });
   const { args, ...restMeta } = meta;
   const finalized =
     isTerminalTaskStatus(input.row.item.status) && !hasPendingVoiceTranscripts(voiceTranscripts);

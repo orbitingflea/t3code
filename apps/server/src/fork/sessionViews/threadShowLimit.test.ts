@@ -422,3 +422,177 @@ it("validates --limit and --run-id flag combinations cleanly", () => {
     null,
   );
 });
+
+it.effect(
+  "does not duplicate stalled text chunks, handles null earlierPosition forward fallback, scans past newer runs, and bounds error scan pages",
+  () =>
+    Effect.gen(function* () {
+      const baseItem = makeTimeline(1)[0]!;
+
+      const stalledReader: SessionViewThreadReader = (input) => {
+        if (input.itemId !== undefined) {
+          return Effect.succeed({
+            thread: threadDetail(1),
+            recentRuns: [],
+            items: [
+              {
+                ...baseItem,
+                text: "part-1",
+                textTruncated: true,
+                nextTextOffset: 6,
+              },
+            ],
+            nextPosition: 0,
+            hasMore: false,
+          });
+        }
+        return Effect.succeed({
+          thread: threadDetail(1),
+          recentRuns: [],
+          items: [
+            {
+              ...baseItem,
+              text: "part-1",
+              textTruncated: true,
+              nextTextOffset: 6,
+            },
+          ],
+          nextPosition: 0,
+          hasMore: false,
+        });
+      };
+      const stalledOut = yield* readSessionView(stalledReader, {
+        threadId,
+        view: "messages",
+        afterPosition: -1,
+        limit: 1,
+      });
+      assert.strictEqual(stalledOut.items[0]?.text, "part-1\n... [truncated]");
+
+      const failedThread = threadDetail(200, { status: "failed", latestRunId: runId });
+      const nullEarlierReader: SessionViewThreadReader = (input) => {
+        if (input.view !== "activity") {
+          return Effect.succeed({
+            thread: failedThread,
+            recentRuns: [],
+            items: [],
+            nextPosition: null,
+            hasMore: false,
+          });
+        }
+        if (input.afterPosition === undefined) {
+          return Effect.succeed({
+            thread: failedThread,
+            recentRuns: [],
+            items: [{ ...baseItem, position: 0, text: "page-0" }],
+            nextPosition: 0,
+            earlierPosition: null,
+            hasMore: true,
+          });
+        }
+        return Effect.succeed({
+          thread: failedThread,
+          recentRuns: [],
+          items: [
+            {
+              ...baseItem,
+              position: 1,
+              itemId: TurnItemId.make("err-null-earlier"),
+              type: "error",
+              status: "failed",
+              text: "found-with-null-earlier",
+            },
+          ],
+          nextPosition: 1,
+          earlierPosition: null,
+          hasMore: false,
+        });
+      };
+      const nullEarlierOut = yield* readSessionView(nullEarlierReader, {
+        threadId,
+        view: "messages",
+        messagesLimit: 0,
+      });
+      assert.strictEqual(nullEarlierOut.error, "found-with-null-earlier");
+
+      const newerRun = RunId.make("run:show-limit-newer");
+      let observedErrorRunId: RunId | undefined;
+      const newerRunReader: SessionViewThreadReader = (input) => {
+        if (input.view !== "activity") {
+          return Effect.succeed({
+            thread: failedThread,
+            recentRuns: [],
+            items: [],
+            nextPosition: null,
+            hasMore: false,
+          });
+        }
+        observedErrorRunId = input.runId;
+        if (input.beforePosition === undefined) {
+          return Effect.succeed({
+            thread: failedThread,
+            recentRuns: [],
+            items: [{ ...baseItem, position: 20, runId: newerRun, text: "newer-run-item" }],
+            nextPosition: 20,
+            earlierPosition: 20,
+            hasMore: false,
+          });
+        }
+        return Effect.succeed({
+          thread: failedThread,
+          recentRuns: [],
+          items: [
+            {
+              ...baseItem,
+              position: 10,
+              itemId: TurnItemId.make("err-under-newer"),
+              runId,
+              type: "error",
+              status: "failed",
+              text: "older-failed-run-error",
+            },
+          ],
+          nextPosition: 10,
+          earlierPosition: 10,
+          hasMore: false,
+        });
+      };
+      const newerRunOut = yield* readSessionView(newerRunReader, {
+        threadId,
+        view: "messages",
+        messagesLimit: 0,
+      });
+      assert.strictEqual(observedErrorRunId, runId);
+      assert.strictEqual(newerRunOut.error, "older-failed-run-error");
+
+      let scanPages = 0;
+      const hugeFailedReader: SessionViewThreadReader = (input) => {
+        if (input.view !== "activity") {
+          return Effect.succeed({
+            thread: failedThread,
+            recentRuns: [],
+            items: [],
+            nextPosition: null,
+            hasMore: false,
+          });
+        }
+        scanPages += 1;
+        const pos = (input.beforePosition ?? 1000) - 10;
+        return Effect.succeed({
+          thread: failedThread,
+          recentRuns: [],
+          items: [{ ...baseItem, position: pos, runId, text: `step-${pos}` }],
+          nextPosition: pos,
+          earlierPosition: pos,
+          hasMore: true,
+        });
+      };
+      const hugeOut = yield* readSessionView(hugeFailedReader, {
+        threadId,
+        view: "messages",
+        messagesLimit: 0,
+      });
+      assert.isNull(hugeOut.error);
+      assert.isAtMost(scanPages, 5);
+    }),
+);
