@@ -13,17 +13,7 @@ interface SpawnRequest {
   };
 }
 
-type WorkerRequest =
-  | { readonly _tag: "Close" }
-  | { readonly _tag: "Unref"; readonly id: number }
-  | { readonly _tag: "Ref"; readonly id: number }
-  | SpawnRequest;
-
-interface CommandEntry {
-  readonly child: NodeChildProcess.ChildProcess;
-  target: number | undefined;
-  referenced: boolean;
-}
+type WorkerRequest = { readonly _tag: "Close" } | SpawnRequest;
 
 interface SocketWithHandle extends NodeNet.Socket {
   readonly _handle?: {
@@ -36,7 +26,12 @@ interface InitMessage {
   readonly token: string;
 }
 
+// Effect's proxy client cannot say which commands may outlive the server. A command with this name
+// carries that instead: the worker releases the pid in its argument and starts no process.
+export const RELEASE_COMMAND = "t3-process-launcher-release";
+
 function runWorker(
+  RELEASE_COMMAND: string,
   ChildProcess: typeof NodeChildProcess,
   Net: typeof NodeNet,
   Util: typeof NodeUtil,
@@ -81,30 +76,20 @@ function runWorker(
       });
     });
 
-  // Live spawned commands keyed by request id, plus in-flight spawns and early unrefs.
-  const commands = new Map<number, CommandEntry>();
-  const pending = new Set<number>();
-  const unreferenced = new Set<number>();
+  // Each command that dies with the server, by pid, with the process or group that kills it.
+  const owned = new Map<number, { child: NodeChildProcess.ChildProcess; target: number }>();
   let closing = false;
   let disconnected = false;
 
-  const killTarget = (target: number) => {
+  const kill = (target: number) => {
     try {
       process.kill(target, "SIGKILL");
     } catch {}
   };
 
-  const setReferenced = (id: number, referenced: boolean) => {
-    const entry = commands.get(id);
-    if (entry === undefined) {
-      if (!pending.has(id)) return;
-      if (referenced) unreferenced.delete(id);
-      else unreferenced.add(id);
-      return;
-    }
-    entry.referenced = referenced;
-    if (referenced) entry.child.ref();
-    else entry.child.unref();
+  const release = (pid: number) => {
+    owned.get(pid)?.child.unref();
+    owned.delete(pid);
   };
 
   const spawn = async (
@@ -112,7 +97,6 @@ function runWorker(
     token: string,
     { args, command, id, options }: SpawnRequest,
   ) => {
-    pending.add(id);
     const stdio = await Promise.allSettled(
       options.stdio.map((mode, fd) =>
         mode === "pipe" ? connect(socketPath, token, id, fd) : mode,
@@ -125,9 +109,7 @@ function runWorker(
     try {
       const failure = stdio.find((result) => result.status === "rejected");
       if (failure) throw failure.reason;
-      const referenced = !unreferenced.delete(id);
-      pending.delete(id);
-      if (disconnected && !closing && referenced) return;
+      if (disconnected && !closing) return;
       // Commands share file status flags of each socket, and libuv only sets fds 0..2 blocking.
       for (const socket of sockets) {
         const errno = (socket as SocketWithHandle)._handle?.setBlocking?.(true);
@@ -137,31 +119,19 @@ function runWorker(
         ...options,
         stdio: values as NodeChildProcess.StdioOptions,
       });
-      const entry: CommandEntry = {
-        child,
-        target: undefined,
-        referenced,
-      };
-      commands.set(id, entry);
-      if (!referenced) child.unref();
       child.on("spawn", () => {
-        if (child.pid !== undefined) {
-          entry.target = options.detached ? -child.pid : child.pid;
-          if (disconnected && !closing && entry.referenced) killTarget(entry.target);
-        }
-        send({ _tag: "Spawned", id, pid: child.pid });
+        const pid = child.pid!;
+        const target = options.detached ? -pid : pid;
+        if (disconnected && !closing) kill(target);
+        else owned.set(pid, { child, target });
+        send({ _tag: "Spawned", id, pid });
       });
-      child.on("error", (error) => {
-        if (entry.target === undefined) commands.delete(id);
-        send({ _tag: "Error", id, error: serializeError(error) });
-      });
+      child.on("error", (error) => send({ _tag: "Error", id, error: serializeError(error) }));
       child.on("exit", (code, signal) => {
-        commands.delete(id);
+        owned.delete(child.pid!);
         send({ _tag: "Exit", id, code, signal });
       });
     } catch (error) {
-      pending.delete(id);
-      unreferenced.delete(id);
       send({ _tag: "Error", id, error: serializeError(error) });
     } finally {
       for (const socket of sockets) socket.destroy();
@@ -171,42 +141,35 @@ function runWorker(
   process.on("SIGINT", () => {});
   process.on("SIGTERM", () => {});
 
-  // Unexpected disconnect kills only referenced commands; unreferenced commands and deliberate Close survive.
+  // A server that was killed never stops its commands, so they die with its channel. A deliberate
+  // close leaves them, as do released commands.
   process.on("disconnect", () => {
     disconnected = true;
     if (closing) return;
-    for (const entry of commands.values()) {
-      if (!entry.referenced || entry.target === undefined) continue;
-      killTarget(entry.target);
-    }
+    for (const { target } of owned.values()) kill(target);
   });
 
   process.once("message", ({ socketPath, token }: InitMessage) => {
     process.on("message", (request: WorkerRequest) => {
-      switch (request._tag) {
-        case "Close":
-          closing = true;
-          return;
-        case "Unref":
-          setReferenced(request.id, false);
-          return;
-        case "Ref":
-          setReferenced(request.id, true);
-          return;
-        default:
-          void spawn(socketPath, token, request);
+      if (request._tag === "Close") {
+        closing = true;
+      } else if (request.command === RELEASE_COMMAND) {
+        release(Number(request.args[0]));
+        send({ _tag: "Error", id: request.id, error: { message: "released", code: "ENOENT" } });
+      } else {
+        void spawn(socketPath, token, request);
       }
     });
-    send({ _tag: "Ready", supportsRef: true });
+    send({ _tag: "Ready" });
   });
 }
 
 export function runProxyProcessWorker(): void {
-  runWorker(NodeChildProcess, NodeNet, NodeUtil);
+  runWorker(RELEASE_COMMAND, NodeChildProcess, NodeNet, NodeUtil);
 }
 
 export const PROXY_PROCESS_WORKER_ARGS: ReadonlyArray<string> = [
   "--input-type=module",
   "-e",
-  `import * as ChildProcess from "node:child_process";\nimport * as Net from "node:net";\nimport * as Util from "node:util";\n(${runWorker.toString()})(ChildProcess, Net, Util);`,
+  `import * as ChildProcess from "node:child_process";\nimport * as Net from "node:net";\nimport * as Util from "node:util";\n(${runWorker.toString()})(${JSON.stringify(RELEASE_COMMAND)}, ChildProcess, Net, Util);`,
 ];

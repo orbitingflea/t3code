@@ -1,6 +1,5 @@
 import * as NodeModule from "node:module";
 import * as NodeURL from "node:url";
-import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChildProcessSpawner";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -16,6 +15,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProcessLauncher from "../process/ProcessLauncher.ts";
+import { layerProxyProcess } from "./processLauncherProxy.ts";
 
 const BIN_ENTRYPOINT_PATH = NodeURL.fileURLToPath(new URL("../bin.ts", import.meta.url));
 
@@ -121,7 +121,7 @@ const assertProcessAliveWithoutSigkill = (pid: number) =>
   });
 
 const makeBinLauncherProxyLayer = () =>
-  NodeChildProcessSpawner.layerProxyProcess({
+  layerProxyProcess({
     executable: process.execPath,
     args: [BIN_ENTRYPOINT_PATH, "__process-launcher"],
   });
@@ -240,7 +240,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         makeLayer: makeBinLauncherProxyLayer,
       },
     ])(
-      "spares unreferenced commands and kills referenced/re-referenced commands on unexpected disconnect ($name)",
+      "spares unreferenced commands and kills the others on unexpected disconnect ($name)",
       (variant) =>
         Effect.gen(function* () {
           const captured = yield* captureFirstHelper;
@@ -290,25 +290,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
             Effect.sync(() => killProcessGroupQuietly(referencedPid)),
           );
 
-          const rereferencedHandle = yield* spawner.spawn(
-            ChildProcess.make("sleep", ["600"], {
-              detached: true,
-              stdin: "ignore",
-              stdout: "ignore",
-              stderr: "ignore",
-            }),
-          );
-          const reref = yield* rereferencedHandle.unref;
-          yield* reref;
-          const rereferencedPid = Number(rereferencedHandle.pid);
-          yield* Effect.addFinalizer(() =>
-            Effect.sync(() => killProcessGroupQuietly(rereferencedPid)),
-          );
-
-          // Round-trip a trivial spawn so prior Unref/Ref messages are handled before disconnect.
-          const probeCode = yield* spawner.exitCode(ChildProcess.make("true", []));
-          expect(Number(probeCode)).toBe(0);
-
           // Disconnect without sending Close to simulate unexpected parent death.
           helper.disconnect();
 
@@ -322,7 +303,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
 
           yield* assertProcessAliveWithoutSigkill(unreferencedPid);
           expect(["gone", "Z", "X"]).toContain(yield* readProcState(referencedPid));
-          expect(["gone", "Z", "X"]).toContain(yield* readProcState(rereferencedPid));
         }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     );
   },
