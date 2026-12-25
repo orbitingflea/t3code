@@ -2,7 +2,7 @@ import type {
   SpokenCallInterruptReason,
   SpokenCallPlaybackOutcome,
 } from "@t3tools/contracts/fork/spokenCall";
-import { type ReadAloudSettings, SPEECH_SYNTHESIS_MAX_TEXT } from "@t3tools/contracts/readAloud";
+import { SPEECH_SYNTHESIS_MAX_TEXT } from "@t3tools/contracts/readAloud";
 import {
   shouldCountSentenceHeard,
   splitLeadingSpokenClause,
@@ -10,6 +10,7 @@ import {
 import { splitReadAloudText } from "@t3tools/shared/read-aloud";
 
 import type { SpeechPlayback } from "../readAloud.ts";
+import type { SpokenCallSpeechSettings } from "./spokenCallSpeech.ts";
 
 export type SpokenCallPlaybackStatus = "idle" | "synthesizing" | "speaking";
 
@@ -28,10 +29,10 @@ export interface SpokenCallPlaybackReport {
 }
 
 export interface SpokenCallPlaybackDeps {
-  readonly getSettings: () => ReadAloudSettings;
+  readonly getSettings: () => SpokenCallSpeechSettings;
   readonly preparePlayback: (
     text: string,
-    settings: ReadAloudSettings,
+    settings: SpokenCallSpeechSettings,
     signal: AbortSignal,
   ) => Promise<SpeechPlayback>;
   readonly onStateChange?: (snapshot: SpokenCallPlaybackSnapshot) => void;
@@ -69,7 +70,7 @@ const IDLE_PLAYBACK_SNAPSHOT: SpokenCallPlaybackSnapshot = {
   error: null,
 };
 
-function settingsCacheKey(settings: ReadAloudSettings): string {
+function settingsCacheKey(settings: SpokenCallSpeechSettings): string {
   return JSON.stringify([
     settings.provider,
     settings.environmentId,
@@ -77,6 +78,7 @@ function settingsCacheKey(settings: ReadAloudSettings): string {
     settings.voice,
     settings.speed,
     settings.language,
+    settings.localSystemVoiceOnly ?? false,
   ]);
 }
 

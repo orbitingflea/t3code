@@ -1,4 +1,7 @@
-import { resolveSpokenCallSpeechSettings } from "@t3tools/client-runtime/fork/spoken-call-speech";
+import {
+  filterLocalSystemVoices,
+  resolveSpokenCallSpeechSettings,
+} from "@t3tools/client-runtime/fork/spoken-call-speech";
 import { getSpeechSynthesisModels } from "@t3tools/client-runtime/voice-input";
 import {
   CloudSpeechSynthesisProvider,
@@ -114,7 +117,7 @@ export function SpokenCallSettingsPopover(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to browser speechSynthesis voice list while system voice settings are open
   useEffect(() => {
     if (!open || activeProvider !== "system" || typeof speechSynthesis === "undefined") return;
-    const syncVoices = () => setSystemVoices(speechSynthesis.getVoices());
+    const syncVoices = () => setSystemVoices(filterLocalSystemVoices(speechSynthesis.getVoices()));
     syncVoices();
     speechSynthesis.addEventListener("voiceschanged", syncVoices);
     return () => speechSynthesis.removeEventListener("voiceschanged", syncVoices);
@@ -146,10 +149,17 @@ export function SpokenCallSettingsPopover(props: {
     });
   };
 
-  const selectedVoiceValue = effective.voice.length > 0 ? effective.voice : DEFAULT_VOICE_VALUE;
+  const effectiveVoice =
+    activeProvider === "system" &&
+    readAloud.provider === "off" &&
+    effective.voice.length > 0 &&
+    !systemVoices.some((voice) => voice.voiceURI === effective.voice)
+      ? ""
+      : effective.voice;
+  const selectedVoiceValue = effectiveVoice.length > 0 ? effectiveVoice : DEFAULT_VOICE_VALUE;
   const selectedVoiceLabel =
-    effective.voice.length > 0
-      ? (voices.find((entry) => entry.id === effective.voice)?.name ?? effective.voice)
+    effectiveVoice.length > 0
+      ? (voices.find((entry) => entry.id === effectiveVoice)?.name ?? effectiveVoice)
       : "Default";
   const environmentLabel = prepared?.label ?? "this environment";
 
@@ -288,7 +298,10 @@ export function SpokenCallSettingsPopover(props: {
                 value={selectedVoiceValue}
                 onValueChange={(value) => {
                   if (!value) return;
-                  updateReadAloud({ voice: value === DEFAULT_VOICE_VALUE ? "" : value });
+                  updateReadAloud({
+                    voice: value === DEFAULT_VOICE_VALUE ? "" : value,
+                    ...(activeProvider === "system" ? { environmentId: null, model: "" } : {}),
+                  });
                 }}
               >
                 <SelectTrigger size="sm" aria-label="Voice call voice">

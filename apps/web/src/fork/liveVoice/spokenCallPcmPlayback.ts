@@ -1,5 +1,8 @@
+import {
+  selectLocalSystemVoice,
+  type SpokenCallSpeechSettings,
+} from "@t3tools/client-runtime/fork/spoken-call-speech";
 import type { SpeechPlayback } from "@t3tools/client-runtime/read-aloud";
-import type { ReadAloudSettings } from "@t3tools/contracts/readAloud";
 
 import {
   createWebReadAloudAudioPlayback,
@@ -7,6 +10,50 @@ import {
   startWebReadAloudStream,
   type StartedWebReadAloud,
 } from "../../speech/readAloud";
+
+const VOICE_LOAD_TIMEOUT_MS = 1_500;
+
+async function readBrowserSystemVoices(
+  signal: AbortSignal,
+  timeoutMs = VOICE_LOAD_TIMEOUT_MS,
+): Promise<ReadonlyArray<SpeechSynthesisVoice>> {
+  if (typeof speechSynthesis === "undefined") {
+    throw new Error("System voices are not available in this browser.");
+  }
+  const immediate = speechSynthesis.getVoices();
+  if (immediate.length > 0 || typeof speechSynthesis.addEventListener !== "function") {
+    return immediate;
+  }
+  signal.throwIfAborted();
+  return new Promise<ReadonlyArray<SpeechSynthesisVoice>>((resolve, reject) => {
+    const finish = (voices: ReadonlyArray<SpeechSynthesisVoice>) => {
+      cleanup();
+      resolve(voices);
+    };
+    const onVoicesChanged = () => {
+      const next = speechSynthesis.getVoices();
+      if (next.length > 0) finish(next);
+    };
+    const onAbort = () => {
+      cleanup();
+      reject(
+        signal.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError"),
+      );
+    };
+    const timer = setTimeout(() => {
+      finish(speechSynthesis.getVoices());
+    }, timeoutMs);
+    const cleanup = () => {
+      clearTimeout(timer);
+      speechSynthesis.removeEventListener("voiceschanged", onVoicesChanged);
+      signal.removeEventListener("abort", onAbort);
+    };
+    speechSynthesis.addEventListener("voiceschanged", onVoicesChanged);
+    signal.addEventListener("abort", onAbort, { once: true });
+    const afterSubscribe = speechSynthesis.getVoices();
+    if (afterSubscribe.length > 0) finish(afterSubscribe);
+  });
+}
 
 export interface SpokenCallPcmOutput {
   readonly context: AudioContext;
@@ -213,16 +260,32 @@ function createStreamingPcmPlayback(input: {
 
 export async function prepareSpokenCallPcmPlayback(input: {
   readonly text: string;
-  readonly settings: ReadAloudSettings;
+  readonly settings: SpokenCallSpeechSettings;
   readonly signal: AbortSignal;
   readonly getPcmOutput: () => SpokenCallPcmOutput | null;
   readonly attachAudio: (audio: HTMLAudioElement) => (() => void) | null;
   readonly startStream?: typeof startWebReadAloudStream;
   readonly createAudioFallback?: typeof createWebReadAloudAudioPlayback;
   readonly fetchImpl?: typeof fetch;
+  readonly voiceLoadTimeoutMs?: number | undefined;
 }): Promise<SpeechPlayback> {
   if (input.settings.provider === "system") {
-    return prepareWebReadAloudPlayback(input.text, input.settings, input.signal, undefined, {
+    let effectiveSettings = input.settings;
+    if (input.settings.localSystemVoiceOnly) {
+      const voices = await readBrowserSystemVoices(input.signal, input.voiceLoadTimeoutMs);
+      input.signal.throwIfAborted();
+      const localVoice = selectLocalSystemVoice({
+        voices,
+        preferredVoiceURI: input.settings.voice,
+        language: input.settings.language,
+        fallbackLanguage: typeof navigator === "undefined" ? undefined : navigator.language,
+      });
+      if (!localVoice) {
+        throw new Error("No on-device system voice is available in this browser.");
+      }
+      effectiveSettings = { ...input.settings, voice: localVoice.voiceURI };
+    }
+    return prepareWebReadAloudPlayback(input.text, effectiveSettings, input.signal, undefined, {
       attachAudio: input.attachAudio,
     });
   }

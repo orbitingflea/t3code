@@ -2,13 +2,13 @@ import type {
   SpokenCallPlaybackDeps,
   SpokenCallPlaybackSnapshot,
 } from "@t3tools/client-runtime/fork/spoken-call-playback";
-import type { ReadAloudSettings } from "@t3tools/contracts/readAloud";
+import type { SpokenCallSpeechSettings } from "@t3tools/client-runtime/fork/spoken-call-speech";
 
 import { prepareSpokenCallPcmPlayback } from "./spokenCallPcmPlayback";
 import { WebRtcEchoCancelledAudioSink } from "./webrtcEchoCancelledPlayback";
 
 export function createBrowserSpokenCallPlaybackDeps(input: {
-  readonly getSettings: () => ReadAloudSettings;
+  readonly getSettings: () => SpokenCallSpeechSettings;
   readonly onStateChange?: (snapshot: SpokenCallPlaybackSnapshot) => void;
   readonly onError?: (message: string) => void;
 }): SpokenCallPlaybackDeps {

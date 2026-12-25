@@ -2,11 +2,13 @@ import {
   LiveVoiceSessionController,
   type LiveVoiceSessionDeps,
 } from "@t3tools/client-runtime/fork/live-voice-session";
+import { resolveSpokenCallSpeechSettings } from "@t3tools/client-runtime/fork/spoken-call-speech";
 import "~/index.css";
 
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { DEFAULT_READ_ALOUD_SETTINGS } from "@t3tools/contracts/readAloud";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import * as Atom from "effect/reactivity/Atom";
@@ -16,6 +18,8 @@ import { page } from "vite-plus/test/browser";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { render } from "../../../test/render";
 import { SpokenMessageTimelineRow } from "./SpokenMessageTimelineRow";
+import { SpokenCallSettingsPopover } from "./SpokenCallSettingsPopover";
+import { prepareSpokenCallPcmPlayback } from "./spokenCallPcmPlayback";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import {
   __resetClientSettingsPersistenceForTests,
@@ -975,5 +979,194 @@ describe("Live voice UI", () => {
     await screen.getByRole("menuitemradio", { name: /Voice call/ }).click();
     expect(window.localStorage.getItem(COMPOSER_VOICE_MODE_STORAGE_KEY)).toBe('"voice-call"');
     await expect.element(screen.getByRole("button", { name: "Start voice call" })).toBeVisible();
+  });
+
+  it("keeps Read Aloud Off fallback and voice picker strictly on local on-device browser voices", async () => {
+    const remoteVoice = {
+      voiceURI: "google-remote-en",
+      name: "Google US English",
+      lang: "en-US",
+      localService: false,
+      default: true,
+    } as SpeechSynthesisVoice;
+    const localVoice = {
+      voiceURI: "local-samantha",
+      name: "Samantha",
+      lang: "en-US",
+      localService: true,
+      default: false,
+    } as SpeechSynthesisVoice;
+    const localFrenchVoice = {
+      voiceURI: "local-amelie",
+      name: "Amelie",
+      lang: "fr-CA",
+      localService: true,
+      default: false,
+    } as SpeechSynthesisVoice;
+
+    let voices: SpeechSynthesisVoice[] = [remoteVoice, localVoice, localFrenchVoice];
+    const spokenUtterances: SpeechSynthesisUtterance[] = [];
+    const target = new EventTarget();
+    const fakeSpeechSynthesis = {
+      getVoices: () => voices,
+      speak: (utterance: SpeechSynthesisUtterance) => {
+        spokenUtterances.push(utterance);
+        queueMicrotask(() => utterance.onend?.(new Event("end") as SpeechSynthesisEvent));
+      },
+      resume: () => {},
+      pause: () => {},
+      cancel: () => {},
+      addEventListener: target.addEventListener.bind(target),
+      removeEventListener: target.removeEventListener.bind(target),
+      dispatchEvent: target.dispatchEvent.bind(target),
+    } as unknown as SpeechSynthesis;
+
+    const originalDescriptor = Object.getOwnPropertyDescriptor(window, "speechSynthesis");
+    const originalUtteranceDescriptor = Object.getOwnPropertyDescriptor(
+      window,
+      "SpeechSynthesisUtterance",
+    );
+    class FakeSpeechSynthesisUtterance {
+      text: string;
+      lang = "";
+      rate = 1;
+      voice: SpeechSynthesisVoice | null = null;
+      onend: ((event: SpeechSynthesisEvent) => void) | null = null;
+      onerror: ((event: SpeechSynthesisErrorEvent) => void) | null = null;
+      onboundary: ((event: SpeechSynthesisEvent) => void) | null = null;
+      constructor(text: string) {
+        this.text = text;
+      }
+    }
+    Object.defineProperty(window, "speechSynthesis", {
+      configurable: true,
+      value: fakeSpeechSynthesis,
+    });
+    Object.defineProperty(window, "SpeechSynthesisUtterance", {
+      configurable: true,
+      value: FakeSpeechSynthesisUtterance,
+    });
+
+    const environmentId = EnvironmentId.make("env-local-voice-1");
+    const h = createControllerHarness();
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      readAloud: {
+        ...DEFAULT_READ_ALOUD_SETTINGS,
+        provider: "off",
+        environmentId: null,
+        voice: remoteVoice.voiceURI,
+      },
+    });
+
+    try {
+      await using screen = await render(
+        <SpokenCallSettingsPopover
+          environmentId={environmentId}
+          controller={h.controller}
+          triggerSize="icon-xs"
+          side="bottom"
+        />,
+      );
+
+      await screen.getByRole("button", { name: "Voice call audio settings" }).click();
+      const voiceTrigger = screen.getByRole("combobox", { name: "Voice call voice" });
+      await expect.element(voiceTrigger).toBeVisible();
+      await expect.element(voiceTrigger).toHaveTextContent("Default");
+      await voiceTrigger.click();
+
+      await expect.element(screen.getByRole("option", { name: "Samantha" })).toBeVisible();
+      await expect.element(screen.getByRole("option", { name: "Amelie" })).toBeVisible();
+      expect(screen.getByRole("option", { name: "Google US English" }).query()).toBeNull();
+
+      await screen.getByRole("option", { name: "Samantha" }).click();
+      await vi.waitFor(() => {
+        expect(getClientSettings().readAloud.voice).toBe("local-samantha");
+      });
+      expect(getClientSettings().readAloud.provider).toBe("off");
+
+      // Default Read Aloud Off fallback must explicitly bind a local voice instead of leaving utterance.voice null.
+      const fallbackSettings = resolveSpokenCallSpeechSettings({
+        settings: DEFAULT_READ_ALOUD_SETTINGS,
+        boundEnvironmentId: environmentId,
+      });
+      const localPlayback = await prepareSpokenCallPcmPlayback({
+        text: "Hello on device.",
+        settings: fallbackSettings,
+        signal: new AbortController().signal,
+        getPcmOutput: () => null,
+        attachAudio: () => null,
+      });
+      await localPlayback.play();
+      await localPlayback.finished;
+      expect(spokenUtterances).toHaveLength(1);
+      expect(spokenUtterances[0]?.voice?.voiceURI).toBe("local-samantha");
+      expect(spokenUtterances[0]?.voice?.localService).toBe(true);
+
+      // Asynchronous browser voice loading waits for voiceschanged and still selects a local voice.
+      voices = [];
+      const asyncPlaybackPromise = prepareSpokenCallPcmPlayback({
+        text: "Loaded asynchronously.",
+        settings: fallbackSettings,
+        signal: new AbortController().signal,
+        getPcmOutput: () => null,
+        attachAudio: () => null,
+      });
+      queueMicrotask(() => {
+        voices = [remoteVoice, localVoice];
+        target.dispatchEvent(new Event("voiceschanged"));
+      });
+      const asyncPlayback = await asyncPlaybackPromise;
+      await asyncPlayback.play();
+      await asyncPlayback.finished;
+      expect(spokenUtterances).toHaveLength(2);
+      expect(spokenUtterances[1]?.voice?.voiceURI).toBe("local-samantha");
+
+      // When only network-backed voices exist, Read Aloud Off refuses to speak rather than sending text remotely.
+      voices = [remoteVoice];
+      await expect(
+        prepareSpokenCallPcmPlayback({
+          text: "Do not send remotely.",
+          settings: fallbackSettings,
+          signal: new AbortController().signal,
+          getPcmOutput: () => null,
+          attachAudio: () => null,
+        }),
+      ).rejects.toThrow("No on-device system voice is available in this browser.");
+      expect(spokenUtterances).toHaveLength(2);
+
+      // Explicit system provider still honors a user-configured voice.
+      const explicitSystemSettings = resolveSpokenCallSpeechSettings({
+        settings: {
+          ...DEFAULT_READ_ALOUD_SETTINGS,
+          provider: "system",
+          voice: remoteVoice.voiceURI,
+        },
+        boundEnvironmentId: environmentId,
+      });
+      const explicitPlayback = await prepareSpokenCallPcmPlayback({
+        text: "Explicit system voice.",
+        settings: explicitSystemSettings,
+        signal: new AbortController().signal,
+        getPcmOutput: () => null,
+        attachAudio: () => null,
+      });
+      await explicitPlayback.play();
+      await explicitPlayback.finished;
+      expect(spokenUtterances).toHaveLength(3);
+      expect(spokenUtterances[2]?.voice?.voiceURI).toBe("google-remote-en");
+    } finally {
+      __resetClientSettingsPersistenceForTests();
+      if (originalDescriptor) {
+        Object.defineProperty(window, "speechSynthesis", originalDescriptor);
+      } else {
+        Reflect.deleteProperty(window, "speechSynthesis");
+      }
+      if (originalUtteranceDescriptor) {
+        Object.defineProperty(window, "SpeechSynthesisUtterance", originalUtteranceDescriptor);
+      } else {
+        Reflect.deleteProperty(window, "SpeechSynthesisUtterance");
+      }
+    }
   });
 });

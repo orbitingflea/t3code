@@ -173,6 +173,9 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps<LiveVo
     resolveSpokenCallSpeechSettings({
       settings: getClientSettings().readAloud,
       boundEnvironmentId: environmentId,
+      availableSystemVoices:
+        typeof speechSynthesis === "undefined" ? undefined : speechSynthesis.getVoices(),
+      fallbackLanguage: typeof navigator === "undefined" ? undefined : navigator.language,
     });
 
   return {
