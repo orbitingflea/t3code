@@ -97,6 +97,7 @@ export type EventSinkV2Error = typeof EventSinkV2Error.Type;
 
 interface ProviderBatchPublication {
   readonly publish: Array<Effect.Effect<void>>;
+  readonly afterHooks: Array<Effect.Effect<void>>;
   readonly projection: ProjectionStore.ProviderBatchProjection;
   eventCount: number;
 }
@@ -356,11 +357,16 @@ export class EventSinkV2 extends Context.Service<EventSinkV2, EventSinkV2Shape>(
 
 /**
  * Runs inside the write transaction after projections apply and returns an Effect to run after
- * commit under the ordered publish lane. The returned Effect must not acquire SQLite locks.
+ * commit under the ordered publish lane. The returned Effect must not block on slow I/O or acquire
+ * SQLite locks; enqueue work onto an external writer instead.
  */
-export type StoredEventsCommitHook = (
-  storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>,
-) => Effect.Effect<Effect.Effect<void>>;
+export interface StoredEventsCommitHook {
+  /** When set, events outside this set may take the progress fast path without invoking `prepare`. */
+  readonly eventTypes?: ReadonlySet<OrchestrationV2DomainEvent["type"]>;
+  readonly prepare: (
+    storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>,
+  ) => Effect.Effect<Effect.Effect<void>>;
+}
 
 class StoredEventsCommitHookTag extends Context.Service<
   StoredEventsCommitHookTag,
@@ -759,12 +765,18 @@ const layerBase: Layer.Layer<
         yield* projectionStore.applyStoredEvents(storedEvents);
         // Read lineage here, on the connection this transaction holds; see makeRunOutcomeRecorder.
         const outcomes = yield* runOutcomes.prepare(storedEvents);
+        const batch = yield* CurrentProviderBatch;
         const afterHook =
-          onCommitted === undefined ? Effect.void : yield* onCommitted(storedEvents);
+          onCommitted === undefined ? Effect.void : yield* onCommitted.prepare(storedEvents);
         // Outcomes record before publication; commit hooks run after so subscribers never wait on I/O.
-        return runOutcomes
+        const publish = runOutcomes
           .record(outcomes)
-          .pipe(Effect.andThen(publishCommittedEvents(storedEvents)), Effect.andThen(afterHook));
+          .pipe(Effect.andThen(publishCommittedEvents(storedEvents)));
+        if (batch !== undefined) {
+          batch.afterHooks.push(afterHook);
+          return publish;
+        }
+        return publish.pipe(Effect.andThen(afterHook));
       });
 
     // The enclosing write or commit span already traces this per-event projection merge.
@@ -913,6 +925,8 @@ const layerBase: Layer.Layer<
         input.replaceProviderSessionSequences === undefined &&
         input.commandId === undefined &&
         input.unlessNativeThreadOwned === undefined &&
+        (onCommitted === undefined ||
+          (onCommitted.eventTypes !== undefined && !onCommitted.eventTypes.has(event.type))) &&
         prepareInsert &&
         projectionStore.prepareProgress &&
         Option.isNone(yield* Effect.serviceOption(sql.transactionService))
@@ -1771,6 +1785,7 @@ const layerBase: Layer.Layer<
       if ((yield* CurrentProviderBatch) !== undefined) return yield* effect;
       const batch: ProviderBatchPublication = {
         publish: [],
+        afterHooks: [],
         eventCount: 0,
         projection: {
           nodeReads: new Map(),
@@ -1791,7 +1806,12 @@ const layerBase: Layer.Layer<
             ),
           ),
         ),
-        () => Effect.forEach(batch.publish, (publish) => publish, { discard: true }),
+        () =>
+          Effect.forEach(batch.publish, (publish) => publish, { discard: true }).pipe(
+            Effect.andThen(
+              Effect.forEach(batch.afterHooks, (afterHook) => afterHook, { discard: true }),
+            ),
+          ),
       ).pipe(
         // Normalization mutates run-local state, so only retry before its transaction body starts.
         Effect.retry({
@@ -1828,6 +1848,7 @@ const layerBase: Layer.Layer<
       ) {
         const batch = yield* CurrentProviderBatch;
         const publicationCount = batch?.publish.length ?? 0;
+        const afterHookCount = batch?.afterHooks.length ?? 0;
         const eventCount = batch?.eventCount ?? 0;
         const projectedSequence = batch?.projection.projectedSequence;
         const threadTouches = new Map(batch?.projection.threadTouches);
@@ -1836,6 +1857,7 @@ const layerBase: Layer.Layer<
             Effect.sync(() => {
               if (batch !== undefined) {
                 batch.publish.length = publicationCount;
+                batch.afterHooks.length = afterHookCount;
                 batch.eventCount = eventCount;
                 batch.projection.projectedSequence = projectedSequence;
                 batch.projection.nodeReads.clear();

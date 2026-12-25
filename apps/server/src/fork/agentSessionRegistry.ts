@@ -1,16 +1,24 @@
 import {
   isProviderNativeSubagentThread,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2StoredEvent,
+  OrchestrationV2TurnItemJson,
 } from "@t3tools/contracts/orchestrationV2";
-import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EventId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { Quiescence } from "@t3tools/shared/Quiescence";
+import type * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import { isScheduledFreshRun } from "../orchestration-v2/contextBoundary.ts";
@@ -23,13 +31,27 @@ const DRIVER_TO_AGENT: Readonly<Record<string, string>> = {
   antigravity: "agy",
 };
 
+const HANDLED_EVENT_TYPES: ReadonlySet<OrchestrationV2DomainEvent["type"]> = new Set([
+  "provider-thread.updated",
+]);
+
 interface PublicAgentSessionRecord {
   readonly agent: string;
   readonly sessionId: string;
   readonly threadId: ThreadId;
   readonly scheduledFresh: boolean;
   readonly runId?: RunId | undefined;
+  readonly verifyEventId?: EventId | undefined;
 }
+
+interface QueuedSessionPublish {
+  readonly records: ReadonlyArray<PublicAgentSessionRecord>;
+  readonly releaseQueued: () => void;
+}
+
+const decodeTurnItem = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(OrchestrationV2TurnItemJson),
+);
 
 const encodePublicAgentSessionRecord = Schema.encodeEffect(
   Schema.fromJsonString(
@@ -47,50 +69,82 @@ export const makeCommitHook = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
+  const sql = yield* SqlClient.SqlClient;
   const { baseDir } = yield* ServerConfig.ServerConfig;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const quiescence = yield* Quiescence;
 
-  const publishRecords = Effect.fn("AgentSessionRegistry.publishRecords")(
-    function* (records: ReadonlyArray<PublicAgentSessionRecord>) {
-      for (const { agent, sessionId, threadId, scheduledFresh, runId } of records) {
-        yield* Effect.gen(function* () {
-          const hash = Hex.encode(
-            yield* digest.digest(Digest.sha256, new TextEncoder().encode(sessionId)),
-          );
-          const filePath = path.join(baseDir, "public", "sessions", `${agent}-${hash}.json`);
-          const encoded = yield* encodePublicAgentSessionRecord({
-            v: 1,
-            sessionId,
-            threadId,
-            scheduledFresh,
-            ...(runId === undefined ? {} : { runId }),
-          });
-          yield* writeFileStringAtomically({
-            filePath,
-            contents: `${encoded}\n`,
-          }).pipe(
-            Effect.provideService(FileSystem.FileSystem, fileSystem),
-            Effect.provideService(Path.Path, path),
-          );
-        }).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("Failed to publish public agent session file", {
-              threadId,
-              agent,
-              error: String(error),
-            }),
-          ),
+  const isEventCommitted = (eventId: EventId) =>
+    sql.withTransaction(
+      sql<{ readonly ok: number }>`
+        SELECT 1 AS ok
+        FROM orchestration_events
+        WHERE event_id = ${eventId}
+        LIMIT 1
+      `.pipe(Effect.map((rows) => rows.length > 0)),
+    );
+
+  const publishRecords = Effect.fn("AgentSessionRegistry.publishRecords")(function* (
+    records: ReadonlyArray<PublicAgentSessionRecord>,
+  ) {
+    for (const { agent, sessionId, threadId, scheduledFresh, runId, verifyEventId } of records) {
+      yield* Effect.gen(function* () {
+        if (verifyEventId !== undefined && !(yield* isEventCommitted(verifyEventId))) {
+          return;
+        }
+        const hash = Hex.encode(
+          yield* digest.digest(Digest.sha256, new TextEncoder().encode(sessionId)),
         );
-      }
-    },
-    (effect) => quiescence.busy(effect),
+        const filePath = path.join(baseDir, "public", "sessions", `${agent}-${hash}.json`);
+        const encoded = yield* encodePublicAgentSessionRecord({
+          v: 1,
+          sessionId,
+          threadId,
+          scheduledFresh,
+          ...(runId === undefined ? {} : { runId }),
+        });
+        yield* writeFileStringAtomically({
+          filePath,
+          contents: `${encoded}\n`,
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        );
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Failed to publish public agent session file", {
+            threadId,
+            agent,
+            error: String(error),
+          }),
+        ),
+      );
+    }
+  });
+
+  const queue = yield* Queue.unbounded<QueuedSessionPublish, Cause.Done>();
+  const workerLoop = Stream.fromQueue(queue).pipe(
+    Stream.runForEach((entry) =>
+      quiescence.busy(
+        Effect.suspend(() => {
+          entry.releaseQueued();
+          return publishRecords(entry.records);
+        }),
+      ),
+    ),
+  );
+  yield* Effect.acquireRelease(Effect.forkDetach(workerLoop), (fiber) =>
+    Queue.end(queue).pipe(Effect.andThen(Fiber.await(fiber)), Effect.asVoid),
   );
 
   // Untraced: runs inside the enclosing EventSink write span on the active transaction connection.
-  const prepare: StoredEventsCommitHook = Effect.fnUntraced(function* (
+  const prepare: StoredEventsCommitHook["prepare"] = Effect.fnUntraced(function* (
     storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>,
   ) {
+    const nestedTransaction = Option.match(yield* Effect.serviceOption(sql.transactionService), {
+      onNone: () => false,
+      onSome: ([, depth]) => depth > 0,
+    });
     const records: Array<PublicAgentSessionRecord> = [];
     for (const { event } of storedEvents) {
       if (event.type !== "provider-thread.updated") continue;
@@ -101,15 +155,16 @@ export const makeCommitHook = Effect.gen(function* () {
         continue;
       }
       const threadId = providerThread.appThreadId ?? event.threadId;
+      const originRunOrdinal = providerThread.firstRunOrdinal ?? providerThread.lastRunOrdinal;
       const resolved = yield* Effect.gen(function* () {
-        if (providerThread.lastRunOrdinal === null) {
+        if (originRunOrdinal === null) {
           const { thread } = yield* projections.getThreadRecords(threadId, []);
           return isProviderNativeSubagentThread(thread)
             ? undefined
             : { scheduledFresh: false, runId: undefined };
         }
         const { thread, runs } = yield* projections.getThreadRecords(threadId, ["runs"], {
-          runOrdinal: providerThread.lastRunOrdinal,
+          runOrdinal: originRunOrdinal,
         });
         if (isProviderNativeSubagentThread(thread)) {
           return undefined;
@@ -121,21 +176,32 @@ export const makeCommitHook = Effect.gen(function* () {
         if (run.freshContext !== true) {
           return { scheduledFresh: isScheduledFreshRun(run, []), runId: undefined };
         }
-        const { turnItems: runPrompts } = yield* projections.getThreadRecords(
+        const { turnItems: byMessage } = yield* projections.getThreadRecords(
           threadId,
           ["turnItems"],
           {
-            turnItemRunId: run.id,
-            turnItemTypes: ["user_message"],
+            firstUserMessageItemForMessageId: run.userMessageId,
           },
         );
-        const turnItems =
-          runPrompts.length > 0
-            ? runPrompts
-            : (yield* projections.getThreadRecords(threadId, ["turnItems"], {
-                firstUserMessageItemForMessageId: run.userMessageId,
-              })).turnItems;
-        const scheduledFresh = isScheduledFreshRun(run, turnItems);
+        if (isScheduledFreshRun(run, byMessage)) {
+          return { scheduledFresh: true, runId: run.id };
+        }
+        const firstRunPromptRows = yield* sql<{ readonly payload_json: string }>`
+          SELECT payload_json
+          FROM orchestration_v2_projection_turn_items
+            INDEXED BY orchestration_v2_projection_turn_items_run_ordinal_idx
+          WHERE run_id = ${run.id}
+            AND thread_id = ${threadId}
+            AND type = 'user_message'
+            AND json_extract(payload_json, '$.inputIntent') IN ('turn_start', 'queued_turn')
+          ORDER BY ordinal ASC, turn_item_id ASC
+          LIMIT 1
+        `;
+        const firstRunPrompt =
+          firstRunPromptRows[0] === undefined
+            ? []
+            : [yield* decodeTurnItem(firstRunPromptRows[0].payload_json)];
+        const scheduledFresh = isScheduledFreshRun(run, firstRunPrompt);
         return {
           scheduledFresh,
           runId: scheduledFresh ? run.id : undefined,
@@ -158,10 +224,21 @@ export const makeCommitHook = Effect.gen(function* () {
         threadId,
         scheduledFresh: resolved.scheduledFresh,
         runId: resolved.runId,
+        ...(nestedTransaction ? { verifyEventId: event.id } : {}),
       });
     }
-    return records.length === 0 ? Effect.void : publishRecords(records);
+    if (records.length === 0) return Effect.void;
+    return Effect.suspend(() => {
+      const releaseQueued = quiescence.enqueue();
+      return Queue.offer(queue, { records, releaseQueued }).pipe(
+        Effect.tap((offered) => (offered ? Effect.void : Effect.sync(releaseQueued))),
+        Effect.asVoid,
+      );
+    });
   });
 
-  return prepare;
+  return {
+    eventTypes: HANDLED_EVENT_TYPES,
+    prepare,
+  } satisfies StoredEventsCommitHook;
 });
