@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { createLiveVoiceEnvironmentDeps } from "@t3tools/client-runtime/fork/live-voice-environment";
 import {
   LiveVoiceSessionController,
@@ -29,20 +30,17 @@ import { saveUtteranceToDraft, sendVoiceTurn } from "./liveVoiceDelivery.ts";
 import { claimLiveMicrophone } from "./microphone.ts";
 import { globalVoiceSession } from "./voiceSession.ts";
 
-type AutoMuteReason = "background" | "interrupted";
-
-const autoMuteReasons = new Set<AutoMuteReason>();
+let interrupted = false;
 let autoMuted = false;
 
 /** Mutes while something else needs the microphone, then restores what the user had. */
-function setAutoMute(reason: AutoMuteReason, active: boolean) {
-  if (active) autoMuteReasons.add(reason);
-  else autoMuteReasons.delete(reason);
+function setInterrupted(next: boolean) {
+  interrupted = next;
   const muted = controller.getSnapshot().phase === "muted";
-  if (active && !muted) {
+  if (interrupted && !muted) {
     autoMuted = true;
     controller.toggleMute();
-  } else if (!active && autoMuteReasons.size === 0 && autoMuted) {
+  } else if (!interrupted && autoMuted) {
     autoMuted = false;
     if (muted) controller.toggleMute();
   }
@@ -67,9 +65,9 @@ const controller = new LiveVoiceSessionController<LiveVoiceTarget>({
   }),
   randomUUID,
   createVadClient: createSpeechDetector,
-  startCapture: createLiveMicrophone((interrupted) => {
-    if (interrupted) controller.stopAssistantPlayback();
-    setAutoMute("interrupted", interrupted);
+  startCapture: createLiveMicrophone((next) => {
+    if (next) controller.stopAssistantPlayback();
+    setInterrupted(next);
   }),
   dispatchVoiceTurn: sendVoiceTurn,
   attachUtteranceToDraft: saveUtteranceToDraft,
@@ -98,7 +96,7 @@ const controller = new LiveVoiceSessionController<LiveVoiceTarget>({
       environmentId: target.environmentId,
       threadId: target.threadId,
       onPlay: (event) => {
-        if (!autoMuteReasons.has("interrupted")) return onPlay(event);
+        if (!interrupted) return onPlay(event);
         bridge.reportPlayback({
           utteranceId: event.utteranceId,
           outcome: "interrupted",
@@ -114,50 +112,73 @@ const controller = new LiveVoiceSessionController<LiveVoiceTarget>({
 
 let stopActivity: (() => void) | null = null;
 
-/** Keeps the screen lit and follows the app in and out of the background while a session runs. */
+/** Keeps the screen lit while a session runs. */
 function startActivity() {
   getNativeVoice().setKeepAwake(true);
   const stopAppState = onAppStateChange((state) => {
     if (state === "active") {
       // Android keeps the flag on a window it may have replaced.
       getNativeVoice().setKeepAwake(true);
-      setAutoMute("background", false);
-    } else if (state === "background" && controller.getSnapshot().mode === "text") {
-      if (controller.getSnapshot().phase === "preparing") void controller.hangUp();
-      else setAutoMute("background", true);
     }
   });
   return () => {
     stopAppState();
     getNativeVoice().setKeepAwake(false);
-    autoMuteReasons.clear();
+    interrupted = false;
     autoMuted = false;
   };
 }
 
-let activeTarget: LiveVoiceTarget | null = null;
 /** Sending needs the thread's data, also after the user leaves the thread or hangs up. */
-const releaseThreads: Array<() => void> = [];
-controller.subscribe(() => {
+const heldThreads = new Map<string, () => void>();
+let runningMoves = 0;
+
+function holdLiveThread() {
   const { phase, target, pendingSends } = controller.getSnapshot();
-  const next = phase === "idle" || phase === "error" ? null : target;
-  if (next === null && pendingSends === 0) {
-    for (const release of releaseThreads.splice(0)) release();
+  const live = phase === "idle" || phase === "error" ? null : target;
+  const liveKey = live === null ? null : scopedThreadKey(live);
+  if (live !== null && liveKey !== null && !heldThreads.has(liveKey)) {
+    heldThreads.set(liveKey, appAtomRegistry.mount(environmentThreadDetails.threadAtom(live)));
   }
-  if (next === activeTarget) return;
-  activeTarget = next;
-  stopActivity?.();
-  stopActivity = next === null ? null : startActivity();
-  if (next !== null) {
-    releaseThreads.push(appAtomRegistry.mount(environmentThreadDetails.threadAtom(next)));
+  if (pendingSends > 0 || runningMoves > 0) return;
+  for (const [key, release] of heldThreads) {
+    if (key === liveKey) continue;
+    heldThreads.delete(key);
+    release();
   }
+}
+
+controller.subscribe(() => {
+  const { phase } = controller.getSnapshot();
+  const running = phase !== "idle" && phase !== "error";
+  if (running) stopActivity ??= startActivity();
+  else {
+    stopActivity?.();
+    stopActivity = null;
+  }
+  holdLiveThread();
 });
+
+/** Moves live voice to the thread the user turned to; a voice call stays with its own. */
+async function retarget(target: LiveVoiceTarget) {
+  runningMoves += 1;
+  try {
+    await controller.retarget(target);
+  } finally {
+    runningMoves -= 1;
+    holdLiveThread();
+  }
+}
 
 export const liveVoiceSession = {
   subscribe: controller.subscribe,
   getSnapshot: controller.getSnapshot,
-  start: (target: LiveVoiceTarget, mode: LiveVoiceReplyMode) =>
-    void controller.start(target, { mode }),
+  start: (target: LiveVoiceTarget, mode: LiveVoiceReplyMode) => {
+    interrupted = false;
+    autoMuted = false;
+    void controller.start(target, { mode });
+  },
+  retarget: (target: LiveVoiceTarget) => void retarget(target),
   hangUp: () => void controller.hangUp(),
   toggleMute: () => {
     autoMuted = false;

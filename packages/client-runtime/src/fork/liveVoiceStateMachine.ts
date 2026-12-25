@@ -12,6 +12,7 @@ export type LiveVoiceSendReason =
   | "silence_fallback"
   | "max_duration"
   | "mute"
+  | "thread_switch"
   | "hangup";
 
 export interface LiveVoiceSegmenterConfig {
@@ -174,6 +175,7 @@ export class LiveVoiceStateMachine {
   private readonly earlyChunkMinPauseSamples: number;
   private readonly bargeInSilenceResetSamples: number;
 
+  private earlyChunkEnabled: boolean;
   private phase: LiveVoiceSegmenterPhase = "listening";
   private pendingMute: null | "mute" | "unmute" = null;
   private preRollChunks: Float32Array[] = [];
@@ -197,6 +199,7 @@ export class LiveVoiceStateMachine {
       ...DEFAULT_LIVE_VOICE_SEGMENTER_CONFIG,
       ...overrides,
     };
+    this.earlyChunkEnabled = this.config.earlyChunkEnabled;
     const sr = this.config.sampleRate;
     this.preRollMaxSamples = msToSamples(this.config.preRollMs, sr);
     this.minSpeechSamples = msToSamples(this.config.minSpeechMs, sr);
@@ -428,6 +431,18 @@ export class LiveVoiceStateMachine {
     return [];
   }
 
+  setEarlyChunkEnabled(enabled: boolean): void {
+    this.earlyChunkEnabled = enabled;
+  }
+
+  /** Ends the current utterance without changing whether the microphone is muted. */
+  finishUtterance(): ReadonlyArray<LiveVoiceSegmenterAction> {
+    if (this.phase === "muted") return [];
+    const actions = this.finalizeOrDiscard("thread_switch");
+    this.clearPreRoll();
+    return actions;
+  }
+
   hangUp(): ReadonlyArray<LiveVoiceSegmenterAction> {
     this.pendingMute = null;
     const actions = this.finalizeOrDiscard("hangup");
@@ -478,7 +493,7 @@ export class LiveVoiceStateMachine {
   }
 
   private shouldEmitEarlyChunk(isVoiced: boolean): boolean {
-    if (!this.config.earlyChunkEnabled || this.pendingMute !== null || !isVoiced) {
+    if (!this.earlyChunkEnabled || this.pendingMute !== null || !isVoiced) {
       return false;
     }
     if (this.trailingSilenceSamples < this.earlyChunkMinPauseSamples) {

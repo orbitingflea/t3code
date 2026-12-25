@@ -2,7 +2,7 @@ import {
   resolveComposerVoiceMode,
   type ComposerVoiceMode,
 } from "@t3tools/client-runtime/fork/composer-voice-mode";
-import { matchesLiveVoiceTarget } from "@t3tools/client-runtime/fork/live-voice-session";
+import { isLiveVoiceActiveIn } from "@t3tools/client-runtime/fork/live-voice-session";
 import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { AudioLinesIcon, ChevronDownIcon, MicIcon, PhoneIcon } from "lucide-react";
 import { useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
@@ -20,7 +20,7 @@ import {
   MenuTrigger,
 } from "../../components/ui/menu";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
-import { resolveLiveVoiceDisabledReason, useComposerVoiceMode } from "./composerVoiceMode";
+import { resolveLiveVoiceAvailability, useComposerVoiceMode } from "./composerVoiceMode";
 import { liveVoiceSession } from "./liveVoiceSession";
 import { LiveVoiceToggleButton, type LiveVoiceToggleButtonProps } from "./LiveVoiceToggleButton";
 
@@ -105,26 +105,14 @@ export function ComposerVoiceModeButton(props: ComposerVoiceModeButtonProps) {
   const composerMenuProps = useComposerMenuProps();
 
   const dictationActive = dictation.state.phase !== "idle" && dictation.state.phase !== "error";
-  const activeLiveMode =
-    snapshot.phase !== "idle" &&
-    snapshot.phase !== "error" &&
-    matchesLiveVoiceTarget(snapshot.target, liveVoice.environmentId, liveVoice.threadId)
-      ? snapshot.mode === "spoken"
-        ? "voice-call"
-        : "live-voice"
-      : null;
+  const activeLiveMode = isLiveVoiceActiveIn(snapshot, liveVoice.environmentId, liveVoice.threadId)
+    ? snapshot.mode === "spoken"
+      ? "voice-call"
+      : "live-voice"
+    : null;
 
-  const liveVoiceDisabledReason = resolveLiveVoiceDisabledReason({
-    pendingNewWorktree: liveVoice.pendingNewWorktree === true,
-    acceptsAudio: liveVoice.acceptsAudio,
-    sendDisabledReason: liveVoice.sendDisabledReason,
-    disabled: liveVoice.disabled,
-    threadId: liveVoice.threadId,
-  });
-  const liveVoiceAvailable =
-    liveVoice.acceptsAudio &&
-    liveVoice.pendingNewWorktree !== true &&
-    (liveVoiceDisabledReason === null || liveVoice.blockClearsItself);
+  const { disabledReason: liveVoiceDisabledReason, available: liveVoiceAvailable } =
+    resolveLiveVoiceAvailability(liveVoice);
 
   const resolution = resolveComposerVoiceMode({
     preferredMode,

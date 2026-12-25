@@ -1,0 +1,180 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import * as Option from "effect/Option";
+
+import {
+  resolveLiveComposerDraftTarget,
+  useComposerDraftStore,
+  type ComposerThreadTarget,
+} from "../../composerDraftStore";
+import { threadHasStarted } from "../../lib/chatThreadActions";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { readThreadShell } from "../../state/entities";
+import { environmentThreadDetails } from "../../state/threads";
+import { buildThreadRouteParams } from "../../threadRoutes";
+import { buildForkDraftCreateThread, resolveForkComposerSendConfig } from "../draftThreadSend";
+import type { LiveVoiceSendOptions, LiveVoiceTarget } from "./liveVoiceSession";
+
+export interface LiveVoiceDraftSeed {
+  readonly projectId: ProjectId | null;
+  readonly isLocalDraft: boolean;
+  readonly title: string | null | undefined;
+  readonly branch: string | null;
+  readonly worktreePath: string | null;
+  readonly createdAt: string;
+}
+
+export interface LiveVoiceTargetInput {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId | null;
+  readonly ownerKey: string;
+  readonly label: string | null | undefined;
+  readonly draftTarget: ComposerThreadTarget;
+  readonly modelSelection: ModelSelection;
+  readonly lockedProvider?: ProviderDriverKind | null | undefined;
+  readonly runtimeMode: RuntimeMode;
+  readonly draftSeed: LiveVoiceDraftSeed;
+  readonly openDraftRoute: () => void;
+  readonly openServerThread?: (params: ReturnType<typeof buildThreadRouteParams>) => void;
+}
+
+/** What live voice needs to send to and reopen a composer's thread, also once it is off screen. */
+export function createLiveVoiceTarget(input: LiveVoiceTargetInput): LiveVoiceTarget | null {
+  const { environmentId, threadId, ownerKey, draftTarget, draftSeed } = input;
+  if (threadId === null) return null;
+
+  const initialSelection = input.modelSelection;
+  const lockedProvider = input.lockedProvider ?? null;
+  const initialRuntimeMode = input.runtimeMode;
+  const threadLabel = input.label?.trim() || "Untitled thread";
+  const openServerThread = input.openServerThread;
+  const openDraftRoute = input.openDraftRoute;
+  let threadCreated = !draftSeed.isLocalDraft;
+
+  const readSendOptions = (): LiveVoiceSendOptions | null => {
+    const store = useComposerDraftStore.getState();
+    const threadRef = scopeThreadRef(environmentId, threadId);
+    const details = appAtomRegistry.get(
+      environmentThreadDetails.stateAtom({ environmentId, threadId }),
+    );
+    const serverThread = Option.getOrUndefined(details.data)?.thread;
+    const threadShell = readThreadShell(threadRef);
+    const draftSession = store.getDraftThread(draftTarget);
+    const promotedTarget =
+      typeof draftTarget === "string" ? store.getPromotedDraftRedirect(draftTarget) : null;
+    if (
+      promotedTarget &&
+      (promotedTarget.environmentId !== environmentId || promotedTarget.threadId !== threadId)
+    ) {
+      return null;
+    }
+    const isServerBound = Boolean(serverThread || threadShell || threadCreated || promotedTarget);
+    if (
+      !isServerBound &&
+      draftSession &&
+      (draftSession.environmentId !== environmentId || draftSession.threadId !== threadId)
+    ) {
+      return null;
+    }
+
+    const liveTarget = resolveLiveComposerDraftTarget(draftTarget);
+    const composerDraft = store.getComposerDraft(
+      draftSeed.isLocalDraft && isServerBound
+        ? threadRef
+        : (liveTarget ?? (isServerBound ? threadRef : draftTarget)),
+    );
+    const activeProjectId =
+      serverThread?.projectId ??
+      threadShell?.projectId ??
+      draftSession?.projectId ??
+      draftSeed.projectId;
+    const sendConfig = resolveForkComposerSendConfig({
+      environmentId,
+      projectId: activeProjectId,
+      worktreePath:
+        serverThread?.worktreePath ??
+        threadShell?.worktreePath ??
+        draftSession?.worktreePath ??
+        draftSeed.worktreePath,
+      draft: composerDraft,
+      draftSession,
+      threadModelSelection: serverThread?.modelSelection ?? threadShell?.modelSelection,
+      threadProviderInstanceId: threadShell?.providerInstanceId,
+      threadRuntimeMode: serverThread?.runtimeMode ?? threadShell?.runtimeMode,
+      threadInteractionMode: serverThread?.interactionMode ?? threadShell?.interactionMode,
+      threadStarted: threadHasStarted(threadShell),
+      fallbackModelSelection: initialSelection,
+      fallbackRuntimeMode: initialRuntimeMode,
+      lockedProvider,
+    });
+    if (sendConfig === null) {
+      return null;
+    }
+
+    if (isServerBound) {
+      return sendConfig;
+    }
+    const draftCreate = buildForkDraftCreateThread({
+      environmentId,
+      projectId: activeProjectId,
+      title: draftSeed.title,
+      draftSession,
+      fallbackBranch: draftSeed.branch,
+      fallbackWorktreePath: draftSeed.worktreePath,
+      sendConfig,
+    });
+    if (draftCreate.kind !== "ready") {
+      return null;
+    }
+    return {
+      ...sendConfig,
+      titleSeed: threadLabel,
+      onDispatched: () => {
+        threadCreated = true;
+      },
+      bootstrap: {
+        createThread: {
+          ...draftCreate.createThread,
+          createdAt: draftSession?.createdAt ?? draftSeed.createdAt,
+        },
+      },
+    };
+  };
+
+  const open = () => {
+    if (openServerThread) {
+      const threadRef = scopeThreadRef(environmentId, threadId);
+      const details = appAtomRegistry.get(
+        environmentThreadDetails.stateAtom({ environmentId, threadId }),
+      );
+      const promotedTarget =
+        typeof draftTarget === "string"
+          ? useComposerDraftStore.getState().getPromotedDraftRedirect(draftTarget)
+          : null;
+      if (
+        Option.isSome(details.data) ||
+        readThreadShell(threadRef) !== null ||
+        threadCreated ||
+        (promotedTarget?.environmentId === environmentId && promotedTarget.threadId === threadId)
+      ) {
+        openServerThread(buildThreadRouteParams(threadRef));
+        return;
+      }
+    }
+    openDraftRoute();
+  };
+
+  return {
+    environmentId,
+    threadId,
+    ownerKey,
+    label: threadLabel,
+    draftTarget,
+    isLocalDraft: draftSeed.isLocalDraft,
+    open,
+    readSendOptions,
+  };
+}

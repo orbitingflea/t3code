@@ -79,7 +79,7 @@ function isEditableSelectionNode(node: Node | null): boolean {
   return value === "" || value === "true" || value === "plaintext-only";
 }
 
-export function resolveLiveVoicePresentationOwnerKey(
+function resolveLiveVoicePresentationOwnerKey(
   target: LiveVoiceTarget,
   draft: { readonly environmentId: EnvironmentId } | null,
 ): string | null {

@@ -31,7 +31,7 @@ function BarAction(props: {
   );
 }
 
-/** The live voice conversation running in this thread: what it is doing, mute and hang up. */
+/** The live voice conversation running in this thread: what it is doing, and mute. */
 export function LiveVoiceBar(props: { readonly threadRef: ScopedThreadRef }) {
   const theme = useTheme();
   const m = useMessages();
@@ -39,6 +39,7 @@ export function LiveVoiceBar(props: { readonly threadRef: ScopedThreadRef }) {
   const { phase, assistantPlayback } = snapshot;
   if (
     phase === "idle" ||
+    snapshot.hangingUp ||
     !matchesLiveVoiceTarget(
       snapshot.target,
       props.threadRef.environmentId,
@@ -102,16 +103,6 @@ export function LiveVoiceBar(props: { readonly threadRef: ScopedThreadRef }) {
           }
           onPress={liveVoiceSession.toggleMute}
         />
-      )}
-      {failed ? null : (
-        <Pressable
-          onPress={liveVoiceSession.hangUp}
-          layout={{ height: ACTION, justifyContent: "center", paddingLeft: 12, paddingRight: 12 }}
-        >
-          <Text fontSize={15} fontWeight="medium" color={theme.danger}>
-            {m(msg("Hang up"))}
-          </Text>
-        </Pressable>
       )}
     </View>
   );

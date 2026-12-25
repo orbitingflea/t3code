@@ -13,7 +13,7 @@ import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 
-/** Keeps the app, its microphone and its connection running while a call goes on in the background. */
+/** Keeps the app, its microphone and its connection running while live voice or a call goes on in the background. */
 class T3LiveCallService : Service() {
   private var wakeLock: PowerManager.WakeLock? = null
 

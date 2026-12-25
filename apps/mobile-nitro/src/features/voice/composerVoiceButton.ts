@@ -3,17 +3,14 @@ import {
   type ComposerVoiceMode,
   resolveComposerVoiceMode,
 } from "@t3tools/client-runtime/fork/composer-voice-mode";
-import {
-  type LiveVoiceTarget,
-  matchesLiveVoiceTarget,
-} from "@t3tools/client-runtime/fork/live-voice-session";
+import type { LiveVoiceTarget } from "@t3tools/client-runtime/fork/live-voice-session";
 import { msg } from "gt-i18n";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { liveVoiceConnectionAtom } from "../../state/voice.ts";
 import type { MenuItem } from "../../ui/MenuButton.tsx";
-import { liveVoiceSession, useLiveVoiceSession } from "./liveVoiceSession.ts";
+import { liveVoiceSession } from "./liveVoiceSession.ts";
 import { useGlobalVoiceInput } from "./voiceSession.ts";
 
 const MODE_ICON = {
@@ -27,6 +24,8 @@ export function useComposerVoiceButton(input: {
   readonly target: LiveVoiceTarget;
   /** False where a conversation has no thread to talk to yet. */
   readonly liveAllowed: boolean;
+  /** A conversation runs in this thread. */
+  readonly liveHere: boolean;
   readonly acceptsAudio: boolean;
   readonly canSend: boolean;
   /** Sending resumes without the user doing anything, such as after a send in flight. */
@@ -44,11 +43,6 @@ export function useComposerVoiceButton(input: {
     preferencesAtom,
     (preferences) => preferences.composerVoiceMode,
   );
-  const snapshot = useLiveVoiceSession();
-  const liveHere =
-    snapshot.phase !== "idle" &&
-    snapshot.phase !== "error" &&
-    matchesLiveVoiceTarget(snapshot.target, target.environmentId, target.threadId);
   const { isBusy: microphoneBusy } = useGlobalVoiceInput();
   const liveCanStart =
     connection !== null && input.acceptsAudio && input.canSend && !microphoneBusy;
@@ -62,8 +56,8 @@ export function useComposerVoiceButton(input: {
     liveVoiceAvailable: liveAvailable,
     activeLiveMode: null,
   });
-  // The call bar ends the conversation, so a second button for it would only crowd the row.
-  if (effectiveMode === null || liveHere) return null;
+  // The composer shows its hang-up button instead.
+  if (effectiveMode === null || input.liveHere) return null;
   if (!dictation.shown && !dictation.active && !liveAvailable) return null;
 
   const liveUnavailable = liveCanStart

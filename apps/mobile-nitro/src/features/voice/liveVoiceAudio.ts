@@ -106,7 +106,7 @@ export function createLiveMicrophone(
         {
           call: mode === "spoken",
           ...microphone,
-          notificationTitle: mNow(msg("Voice call")),
+          notificationTitle: mode === "spoken" ? mNow(msg("Voice call")) : mNow(msg("Live voice")),
           notificationText: mNow(msg("Listening for your voice")),
         },
         (samples) => {

@@ -24,7 +24,7 @@ Talk with the thread's agent without touching the composer. Speak normally: each
 
 - **Web and desktop**: Open the voice mode menu next to the composer microphone (click the arrow beside it or right-click it), choose a mode, and press the button to start. T3 Code remembers your last choice.
 - **Mobile (Nitro app)**: Hold the composer's microphone button to choose a mode, then tap it to start. T3 Code remembers your last choice. Live voice and voice calls start only in a thread that already has a message. Pick the voice and speed of spoken replies in **Settings → Voice → Voice call**.
-- **Screen**: In the Nitro app the screen stays on while you record or talk. Turn it off during a voice call and the call goes on; live voice mutes until you return.
+- **Screen**: In the Nitro app the screen stays on while you record or talk. Turn it off or switch to another app and T3 Code keeps listening.
 
 A few things to know:
 
@@ -32,7 +32,10 @@ A few things to know:
 - When you talk for a while, the agent gets the first part early so it can start reading. It answers once you finish.
 - On web and desktop, select a passage in the thread before you speak to ask about it.
 - On web and desktop, press `Esc` while speaking to keep what T3 Code has not sent yet in your draft. **Mute** and **Hang up** send what you have said so far.
-- The call stays with its thread when you open another one. On web and desktop, use the bar at the top to mute, hang up, or go back to the thread; on mobile, a small control at the edge of the screen hangs up. Starting a call in another thread ends the first one.
+- To hang up, press the red button where **Send** usually is. If the agent is still working, the button then becomes **Stop**. While your draft has text or attachments it is **Send**, and the voice button beside it hangs up.
+- Live voice follows you. Open another thread and T3 Code sends what you have said so far to the old thread, then listens in the new one. It stays with the old thread when the new one cannot take speech, such as a draft that will create a new worktree. Settings, other apps, and a locked phone do not interrupt it.
+- A voice call stays with its thread when you open another one. Starting a call in another thread ends the first one.
+- Away from the thread you are talking to, use the bar at the top on web and desktop to mute, hang up, or go back to it. On mobile, a small control at the edge of the screen hangs up.
 - In a draft that will create a new worktree, send a first message before you start a call.
 
 ## Choose where audio goes

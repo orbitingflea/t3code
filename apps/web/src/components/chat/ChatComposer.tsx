@@ -182,7 +182,12 @@ import {
 import { ComposerBanner } from "./ComposerBanner";
 import { ReadAloudBar } from "./ReadAloudBar";
 import { DockedLiveVoiceBar } from "../../fork/liveVoice/LiveVoiceCallBar";
-import { ComposerVoiceModeButton } from "../../fork/liveVoice/ComposerVoiceModeButton";
+import { resolveLiveVoiceAvailability } from "../../fork/liveVoice/composerVoiceMode";
+import { useLiveVoiceFollow, useLiveVoiceHangUp } from "../../fork/liveVoice/liveVoiceFollow";
+import {
+  ComposerVoiceModeButton,
+  type ComposerVoiceLiveProps,
+} from "../../fork/liveVoice/ComposerVoiceModeButton";
 import { composerMainSurfaceClassName } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
@@ -2542,9 +2547,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             }),
         })
       : undefined;
-  const acceptsAudio =
-    !isComposerApprovalState &&
-    !activePendingProgress &&
+  const modelAcceptsAudio =
     fileStagingLimit !== null &&
     multipleModelSelections === null &&
     selectedProviderStatus !== null &&
@@ -2553,6 +2556,61 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       { instanceId: selectedProviderStatus.instanceId, model: selectedModel },
       { settings, projectId: activeProjectId },
     );
+  const acceptsAudio = !isComposerApprovalState && !activePendingProgress && modelAcceptsAudio;
+  const liveVoice = {
+    allowed: !isComposerApprovalState && !activePendingProgress,
+    acceptsAudio,
+    environmentId,
+    threadId: activeThreadId,
+    ownerKey: composerDraftTargetKey,
+    label: activeThread?.title ?? null,
+    draftTarget: composerDraftTarget,
+    sendDisabledReason,
+    blockClearsItself:
+      sendBlockClearsItself ||
+      isPreparingWorktree ||
+      (providerSendBlockReason !== null &&
+        selectedProviderStatus !== null &&
+        isProviderCheckPending(selectedProviderStatus)),
+    disabled:
+      dictationDisabled ||
+      isRevertingCheckpoint ||
+      isPreparingWorktree ||
+      environmentUnavailable !== null,
+    pendingNewWorktree: props.pendingNewWorktree,
+    modelSelection: selectedModelSelection,
+    lockedProvider,
+    runtimeMode: compatibleRuntimeMode,
+    draftSeed: {
+      projectId: activeProjectId,
+      isLocalDraft: routeKind === "draft",
+      title: activeThread?.title ?? null,
+      branch: activeThread?.branch ?? null,
+      worktreePath: activeThread?.worktreePath ?? null,
+      createdAt: activeThread?.createdAt ?? new Date().toISOString(),
+    },
+    openDraftRoute,
+    openServerThread: (params) =>
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params,
+      }),
+  } satisfies ComposerVoiceLiveProps;
+  const canFollowLiveVoice =
+    canOperateThread &&
+    environmentUnavailable === null &&
+    !projectSelectionRequired &&
+    resolveLiveVoiceAvailability({
+      ...liveVoice,
+      acceptsAudio: modelAcceptsAudio,
+      disabled: false,
+    }).available;
+  const onLiveVoiceEditorFocus = useLiveVoiceFollow({
+    target: liveVoice,
+    available: canFollowLiveVoice,
+    shown: !hiddenThread,
+  });
+  const onHangUpLiveVoice = useLiveVoiceHangUp(environmentId, activeThreadId);
   const speechInput = useEnvironmentSpeechInput({
     acceptsAudio,
     attachAudio: (wav) => attachLiveAudio(wav, null),
@@ -5181,6 +5239,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           activeElement.closest('[data-testid="composer-editor"]')
         ) {
           onTypingGuardFocus();
+          onLiveVoiceEditorFocus();
         }
         if (composerControlsCollapsed && isInsideRestingComposerControlScope(activeElement)) {
           return;
@@ -5334,6 +5393,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   hasSendableContent={hasMessageToSend}
                   isEditingQueuedMessage={isEditingQueuedMessage}
                   onInterrupt={handleInterruptPrimaryActionStable}
+                  onHangUp={onHangUpLiveVoice}
                   stopRef={collapsedStopRef}
                 >
                   <button
@@ -5595,6 +5655,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       preserveComposerFocusOnPointerDown
                       onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}
                       onInterrupt={handleInterruptPrimaryActionStable}
+                      onHangUp={onHangUpLiveVoice}
                     />
                   </div>
                 ) : null}
@@ -5690,6 +5751,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onResume={onResume}
                     onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}
                     onInterrupt={handleInterruptPrimaryActionStable}
+                    onHangUp={onHangUpLiveVoice}
                     stopRef={footerStopRef}
                     compactBeforeSendTokens={props.resumeCompactionTokens}
                     hideCompactToggle={false}
@@ -5714,45 +5776,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         onCancel: () => speechInput.cancel(),
                         onSkipPostProcessing: () => speechInput.skipPostProcessing(),
                       }}
-                      liveVoice={{
-                        allowed: !isComposerApprovalState && !activePendingProgress,
-                        acceptsAudio,
-                        environmentId,
-                        threadId: activeThreadId,
-                        ownerKey: composerDraftTargetKey,
-                        label: activeThread?.title ?? null,
-                        draftTarget: composerDraftTarget,
-                        sendDisabledReason,
-                        blockClearsItself:
-                          sendBlockClearsItself ||
-                          isPreparingWorktree ||
-                          (providerSendBlockReason !== null &&
-                            selectedProviderStatus !== null &&
-                            isProviderCheckPending(selectedProviderStatus)),
-                        disabled:
-                          dictationDisabled ||
-                          isRevertingCheckpoint ||
-                          isPreparingWorktree ||
-                          environmentUnavailable !== null,
-                        pendingNewWorktree: props.pendingNewWorktree,
-                        modelSelection: selectedModelSelection,
-                        lockedProvider,
-                        runtimeMode: compatibleRuntimeMode,
-                        draftSeed: {
-                          projectId: activeProjectId,
-                          isLocalDraft: routeKind === "draft",
-                          title: activeThread?.title ?? null,
-                          branch: activeThread?.branch ?? null,
-                          worktreePath: activeThread?.worktreePath ?? null,
-                          createdAt: activeThread?.createdAt ?? new Date().toISOString(),
-                        },
-                        openDraftRoute,
-                        openServerThread: (params) =>
-                          void navigate({
-                            to: "/$environmentId/$threadId",
-                            params,
-                          }),
-                      }}
+                      liveVoice={liveVoice}
                     />
                     <VoiceInputSetup
                       environmentId={speechInput.transcriptionEnvironmentId}

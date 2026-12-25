@@ -231,6 +231,39 @@ describe("LiveVoiceSessionController", () => {
     expect(h.vadFlushes()).toBe(3);
   });
 
+  it("moves live voice to another thread with its open microphone", async () => {
+    const h = createHarness();
+    const [a, b, c] = [makeTarget("a"), makeTarget("b"), makeTarget("c")];
+    const sentTo = () => h.sent.map((turn) => turn.target.threadId);
+    const shownThread = () => h.controller.getSnapshot().target?.threadId;
+
+    await h.controller.start(a);
+    h.emitSpeech(20, 0.9);
+    const moved = h.controller.retarget(b);
+    expect(shownThread()).toBe(b.threadId);
+    await moved;
+    await vi.waitFor(() => expect(sentTo()).toEqual([a.threadId]));
+
+    // Passing through a thread sends nothing there, and coming straight back splits nothing.
+    h.emitSpeech(20, 0.9);
+    await Promise.all([h.controller.retarget(c), h.controller.retarget(b)]);
+    expect(h.sent).toHaveLength(1);
+    await Promise.all([h.controller.retarget(a), h.controller.retarget(c)]);
+    await vi.waitFor(() => expect(sentTo()).toEqual([a.threadId, b.threadId]));
+
+    h.controller.toggleMute();
+    await h.controller.retarget(a);
+    expect(h.controller.getSnapshot().phase).toBe("muted");
+    expect(shownThread()).toBe(a.threadId);
+    expect(h.captureStops()).toBe(0);
+
+    h.controller.toggleMute();
+    const ended = h.controller.hangUp();
+    expect(h.controller.getSnapshot().hangingUp).toBe(true);
+    await ended;
+    expect(h.controller.getSnapshot()).toMatchObject({ phase: "idle", hangingUp: false });
+  });
+
   it("drains final audio on hangUp, keeps speech when draft attach fails, and isolates claim tokens", async () => {
     let failDraft = true;
     const h = createHarness({
@@ -671,6 +704,9 @@ describe("LiveVoiceSessionController", () => {
     await h.controller.start(target, { mode: "spoken" });
     expect(h.controller.getSnapshot().mode).toBe("spoken");
     expect(h.captureMode()).toBe("spoken");
+
+    await h.controller.retarget(makeTarget("thread-other"));
+    expect(h.controller.getSnapshot().target?.threadId).toBe(target.threadId);
 
     // Calling stopAssistantPlayback while idle returns false.
     expect(h.controller.stopAssistantPlayback()).toBe(false);
