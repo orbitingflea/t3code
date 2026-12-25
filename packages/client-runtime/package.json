@@ -316,6 +316,9 @@
     "./fork/android-app-update": "./src/fork/androidAppUpdate.ts",
     "./fork/removed-recording": "./src/fork/removedRecording.ts",
     "./fork/sidebar-hidden": "./src/fork/sidebarHidden.ts",
+    "./fork/host-monitor": "./src/fork/hostMonitor.ts",
+    "./fork/host-monitor-state": "./src/fork/hostMonitorState.ts",
+    "./fork/host-monitor-view": "./src/fork/hostMonitorView.ts",
     "./fork/copy": "./src/fork/forkCopy.ts"
   },
   "dependencies": {

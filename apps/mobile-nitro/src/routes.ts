@@ -434,6 +434,7 @@ export type SettingsRoutes = {
   OverflowPullRequests: undefined;
   OverflowIssues: undefined;
   OverflowUsage: undefined;
+  OverflowSystem: undefined;
 };
 
 export type UsageRoutes = {
@@ -443,6 +444,16 @@ export type UsageRoutes = {
     readonly windowId: string;
     readonly windowKind: "session" | "weekly" | "monthly" | "other";
     readonly environmentIds: readonly string[] | null;
+  };
+};
+
+export type SystemRoutes = {
+  System: undefined;
+  SystemProcessTree: {
+    readonly environmentId: EnvironmentId;
+    readonly processKey: string;
+    readonly program: string;
+    readonly pid: number;
   };
 };
 
@@ -458,5 +469,6 @@ export type TabRoutes = {
   PullRequests: undefined;
   IssuesTab: undefined;
   UsageTab: undefined;
+  SystemTab: undefined;
   SettingsTab: undefined;
 };

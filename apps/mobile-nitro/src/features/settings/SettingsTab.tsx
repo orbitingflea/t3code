@@ -1,3 +1,5 @@
+import { SYSTEM_MONITOR_LABEL } from "@t3tools/client-runtime/fork/copy";
+import { PROCESS_TREE_TITLE } from "@t3tools/client-runtime/fork/host-monitor-view";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { msg } from "gt-i18n";
 import type { ComponentType } from "react";
@@ -8,11 +10,13 @@ import { createSheetSplitNavigator } from "../../navigation/createSheetSplitNavi
 import { detailScreens } from "../../navigation/detailScreens.tsx";
 import { routePresentation } from "../../navigation/routePresentations.ts";
 import { SplitEmptyDetail } from "../../navigation/SplitEmptyDetail.tsx";
-import type { DetailRoutes, SettingsRoutes, UsageRoutes } from "../../routes.ts";
+import { SystemMonitorScreen } from "../../fork/hostMonitor/SystemMonitorScreen.tsx";
+import { SystemProcessTreeScreen } from "../../fork/hostMonitor/SystemProcessTreeScreen.tsx";
+import type { DetailRoutes, SettingsRoutes, SystemRoutes, UsageRoutes } from "../../routes.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { ForgeListScreen } from "../forge/forgeList.tsx";
 import { HomeScreen } from "../home/HomeScreen.tsx";
 import { IssuesScreen } from "../issues/IssuesScreen.tsx";
-import { PullRequestsScreen } from "../pull-requests/PullRequestsScreen.tsx";
 import { UsageAccountScreen } from "../usage/UsageAccountScreen.tsx";
 import { UsageScreen } from "../usage/UsageScreen.tsx";
 import {
@@ -82,7 +86,10 @@ import {
 } from "./VoiceScreens.tsx";
 
 const SettingsStack = createSheetSplitNavigator<
-  SettingsRoutes & DetailRoutes & Pick<UsageRoutes, "UsageAccount">
+  SettingsRoutes &
+    DetailRoutes &
+    Pick<UsageRoutes, "UsageAccount"> &
+    Pick<SystemRoutes, "SystemProcessTree">
 >();
 
 /** Matches apps/mobile's pageRoute({ itemStyle: "standard" }) on iOS Settings pages without their own NavigationBar. */
@@ -506,7 +513,7 @@ export function SettingsTab() {
       />
       <SettingsStack.Screen
         name="OverflowPullRequests"
-        component={PullRequestsScreen}
+        component={ForgeListScreen}
         getId={() => "OverflowPullRequests"}
         options={{ title: m(msg("Pull requests")) }}
       />
@@ -526,6 +533,17 @@ export function SettingsTab() {
         name="UsageAccount"
         component={StandardUsageAccountScreen}
         options={{ title: m(msg({ context: "screen title" })`Account`) }}
+      />
+      <SettingsStack.Screen
+        name="OverflowSystem"
+        component={SystemMonitorScreen}
+        getId={() => "OverflowSystem"}
+        options={{ title: SYSTEM_MONITOR_LABEL }}
+      />
+      <SettingsStack.Screen
+        name="SystemProcessTree"
+        component={SystemProcessTreeScreen}
+        options={{ title: PROCESS_TREE_TITLE }}
       />
       {detailScreens(m)}
     </SettingsStack.Navigator>

@@ -13,7 +13,7 @@ import {
   splitCommandDisplay,
   type FocusedTreeOptions,
   type ProcessListOptions,
-} from "./hostMonitor.logic";
+} from "./hostMonitor.ts";
 
 function triplet(live: number | null, ewma30s = live, ewma5m = live) {
   return { live, ewma30s, ewma5m };
@@ -342,7 +342,7 @@ describe("splitCommandDisplay", () => {
       args: "--serve",
     });
     expect(
-      splitCommandDisplay("/home/ubuntu/claude workspace/bin/claude --resume", "claude"),
+      splitCommandDisplay("/home/user/claude workspace/bin/claude --resume", "claude"),
     ).toEqual({
       program: "claude",
       args: "--resume",

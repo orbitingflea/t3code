@@ -1,6 +1,7 @@
 import "~/index.css";
 
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import type { HostMonitorView } from "@t3tools/client-runtime/fork/host-monitor-view";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { HostMonitorProcess, HostMonitorSnapshot } from "@t3tools/contracts/fork/hostMonitor";
 import {
@@ -19,7 +20,6 @@ import { act, fakeTimers, render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { startMainAppLocationTracking } from "../../components/sidebar/mainAppLocation";
 import { dismissContextMenu } from "../../contextMenuFallback";
-import type { HostMonitorView } from "./hostMonitorState";
 
 interface FakeEnvironment {
   readonly environmentId: EnvironmentId;

@@ -11,7 +11,11 @@ export const COMPACT_WHEN_IDLE_LABEL = "Compact when idle";
 export const COMPACT_IDLE_THREADS_DESCRIPTION =
   "When to compact a large idle Claude thread: after you return, just before its prompt cache expires, when idle, or never. Each Claude provider can override this.";
 
-export { AUTO_HIDE_COPY, SIDEBAR_HIDDEN_COPY } from "@t3tools/client-runtime/fork/copy";
+export {
+  AUTO_HIDE_COPY,
+  SIDEBAR_HIDDEN_COPY,
+  SYSTEM_MONITOR_LABEL,
+} from "@t3tools/client-runtime/fork/copy";
 
 export const RIGHT_PANEL_SETTINGS_COPY = {
   intro:
@@ -28,7 +32,6 @@ export const RIGHT_PANEL_SETTINGS_COPY = {
   letterOf: (label: string) => `${label}: menu letter`,
 };
 
-export const SYSTEM_MONITOR_LABEL = "System";
 export const NAVIGATION_ENTRIES_RESET_LABEL = "Reset navigation entries to default";
 export const NAVIGATION_ENTRIES_SEARCH_TERMS =
   "pr prs and buttons links icons hidden system monitor";

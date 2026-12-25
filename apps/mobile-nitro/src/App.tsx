@@ -1,4 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { PROCESS_TREE_TITLE } from "@t3tools/client-runtime/fork/host-monitor-view";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useEffect, useLayoutEffect, useState } from "react";
@@ -14,6 +15,8 @@ import barChartFillIcon from "./ui/icons/pierre/bar-chart-fill.svg";
 import barChartIcon from "./ui/icons/pierre/bar-chart.svg";
 import commentFillIcon from "./ui/icons/pierre/comment-fill.svg";
 import commentIcon from "./ui/icons/pierre/comment.svg";
+import cpuFillIcon from "./ui/icons/pierre/cpu-fill.svg";
+import cpuIcon from "./ui/icons/pierre/cpu.svg";
 import gearFillIcon from "./ui/icons/pierre/gear-fill.svg";
 import gearIcon from "./ui/icons/pierre/gear.svg";
 import pierrePullRequestFillIcon from "./ui/icons/pierre/pull-request-fill.svg";
@@ -32,6 +35,8 @@ import { installIncomingShareRuntime } from "./features/sharing/incomingShareRun
 import { installAgentThreadRowLayout } from "./features/home/agentThreadRowLayout.ts";
 import { installAppShortcuts } from "./features/shortcuts/appShortcutsRuntime.ts";
 import { installForkAndroidUpdateChecks } from "./fork/appUpdate/forkAndroidUpdate.ts";
+import { SystemMonitorScreen } from "./fork/hostMonitor/SystemMonitorScreen.tsx";
+import { SystemProcessTreeScreen } from "./fork/hostMonitor/SystemProcessTreeScreen.tsx";
 import { installAppIntents } from "./features/intents/intentsRuntime.ts";
 import { GlobalVoiceInputControl } from "./features/voice/GlobalVoiceInputControl.tsx";
 import { UsageAccountScreen } from "./features/usage/UsageAccountScreen.tsx";
@@ -56,7 +61,7 @@ import {
 } from "./navigation/rootNavigation.ts";
 import { SplitEmptyDetail } from "./navigation/SplitEmptyDetail.tsx";
 import { subscribeTabSplitLayout } from "./navigation/splitView.ts";
-import type { RootRoutes, TabRoutes, TabStackRoutes, UsageRoutes } from "./routes.ts";
+import type { RootRoutes, SystemRoutes, TabRoutes, TabStackRoutes, UsageRoutes } from "./routes.ts";
 import { beginNewChat, restoreUnsentNewChats } from "./state/newChat.ts";
 import { preferencesAtom, preferencesLoadedAtom } from "./state/preferences.ts";
 import { installIdleThreadPages } from "./state/threads.ts";
@@ -72,13 +77,14 @@ import { installComposeTab, setAlertButtonTitles, setAndroidNavigationStyle } fr
 const Tabs = createBottomTabNavigator<TabRoutes>();
 const RootStack = createStackNavigator<RootRoutes>();
 const UsageStack = createStackNavigator<UsageRoutes>();
+const SystemStack = createStackNavigator<SystemRoutes>();
 // Tab roots sit in native split navigators (collapsing to a single stack on phones and expanding
 // to sidebar + detail columns on iPad, iPhone Duo, foldables, and tablets).
 const TabStack = createSheetSplitNavigator<TabStackRoutes>();
 
 /** Selector-scoped visible tab list so unrelated preference changes never re-render TabsScreen. */
 const visibleTabsKeyAtom = Atom.map(preferencesAtom, (prefs) =>
-  visibleNavigationTabs(prefs.navigationTabOrder, prefs.hiddenNavigationTabs).join(","),
+  visibleNavigationTabs(prefs).join(","),
 ).pipe(Atom.keepAlive);
 
 function ChatsTab() {
@@ -156,11 +162,30 @@ function UsageTab() {
   );
 }
 
+function SystemTab() {
+  const m = useMessages();
+  return (
+    <SystemStack.Navigator initialRouteName="System">
+      <SystemStack.Screen
+        name="System"
+        component={SystemMonitorScreen}
+        options={{ title: m(NAVIGATION_TAB_LABELS.system) }}
+      />
+      <SystemStack.Screen
+        name="SystemProcessTree"
+        component={SystemProcessTreeScreen}
+        options={{ title: PROCESS_TREE_TITLE }}
+      />
+    </SystemStack.Navigator>
+  );
+}
+
 const ROUTE_FOR_TAB: Readonly<Record<NavigationTab, keyof TabRoutes>> = {
   threads: "Chats",
   pullRequests: "PullRequests",
   issues: "IssuesTab",
   usage: "UsageTab",
+  system: "SystemTab",
 };
 
 export function App() {
@@ -363,6 +388,25 @@ function TabsScreen() {
                     tabBarSelectedIcon: Platform.select({
                       ios: undefined,
                       android: barChartFillIcon,
+                    }),
+                  }}
+                />
+              );
+            case "system":
+              return (
+                <Tabs.Screen
+                  key="SystemTab"
+                  name="SystemTab"
+                  component={SystemTab}
+                  options={{
+                    title: m(NAVIGATION_TAB_LABELS.system),
+                    tabBarIcon: Platform.select({
+                      ios: { sfSymbol: "cpu" },
+                      android: cpuIcon,
+                    }),
+                    tabBarSelectedIcon: Platform.select({
+                      ios: undefined,
+                      android: cpuFillIcon,
                     }),
                   }}
                 />
