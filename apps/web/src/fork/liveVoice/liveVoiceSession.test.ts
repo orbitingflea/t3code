@@ -16,7 +16,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
-import { claimVoiceMicrophone, type VoiceMicrophoneOwner } from "../../speech/voiceInputSession";
+import { claimVoiceMicrophone, type VoiceMicrophoneOwner } from "../voiceMicrophone";
 import { startComposerTurn, threadEnvironment } from "../../state/threads";
 import {
   createDefaultLiveVoiceSessionDeps,
@@ -187,8 +187,7 @@ describe("LiveVoiceSessionController", () => {
         priorStopped += 1;
       },
     };
-    const priorRelease = claimVoiceMicrophone(priorOwner);
-    expect(typeof priorRelease).toBe("function");
+    expect(await claimVoiceMicrophone(priorOwner)).not.toBeNull();
 
     await h.controller.start(targetA);
     expect(priorStopped).toBe(1);
@@ -331,11 +330,10 @@ describe("LiveVoiceSessionController", () => {
         stopped += 1;
       },
     };
-    const staleRelease = claimVoiceMicrophone(owner);
-    const activeRelease = claimVoiceMicrophone(owner);
-    expect(typeof staleRelease).toBe("function");
-    expect(typeof activeRelease).toBe("function");
-    if (typeof staleRelease === "function") staleRelease();
+    const staleRelease = await claimVoiceMicrophone(owner);
+    staleRelease?.();
+    expect(await claimVoiceMicrophone(owner)).not.toBeNull();
+    staleRelease?.();
     const takeoverRelease = await claimVoiceMicrophone({ stop: () => {} });
     expect(stopped).toBe(1);
     takeoverRelease?.();

@@ -36,7 +36,6 @@ import { prepareBrowserPcmStream } from "../../speech/browserPcmCapture";
 import { readAloudController } from "../../speech/readAloud";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
 import {
-  claimVoiceMicrophone,
   getPresentedVoiceOwnerWindow,
   isVoiceOwnerPresented,
 } from "../../speech/voiceInputSession";
@@ -47,6 +46,7 @@ import {
   startComposerTurn,
   threadEnvironment,
 } from "../../state/threads";
+import { claimVoiceMicrophone } from "../voiceMicrophone";
 import { createBrowserSpokenCallPlaybackDeps } from "./browserSpokenCallPlayback";
 import type { LiveVoiceTarget } from "./liveVoiceSession";
 import { createSileroVadClient } from "./sileroVadClient";

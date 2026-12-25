@@ -28,7 +28,7 @@ import * as Schema from "effect/Schema";
 import { useEffect, useSyncExternalStore } from "react";
 
 import { toastManager } from "../components/ui/toast";
-import { randomUUID } from "../lib/utils";
+import { claimVoiceMicrophone, type VoiceMicrophoneOwner } from "../fork/voiceMicrophone";
 import { chooseRecordingMicrophone } from "./browserMicrophones";
 import {
   createAppleSpeechVoiceInputPlatform,
@@ -275,11 +275,10 @@ export class VoiceInputSession {
       prepareToRecordAsync: (signal?: AbortSignal) =>
         platform.recorder.prepareToRecordAsync(signal),
       record: () => platform.recorder.record(),
-      stop: () =>
-        platform.recorder.stop().finally(() => {
-          this.releaseMicrophone?.();
-          this.releaseMicrophone = null;
-        }),
+      stop: () => {
+        const release = this.releaseMicrophone;
+        return platform.recorder.stop().finally(() => release?.());
+      },
     };
     this.controller = new VoiceInputController({
       retryFailedRecording: true,
@@ -362,10 +361,7 @@ export class VoiceInputSession {
         }
         if (state.phase !== "recording" && state.phase !== "transcribing")
           this.publishActivity(SILENT_ACTIVITY);
-        if (state.phase === "idle" || state.phase === "error") {
-          this.releaseMicrophone?.();
-          this.releaseMicrophone = null;
-        }
+        if (state.phase === "idle" || state.phase === "error") this.releaseMicrophone?.();
         if (state.phase === "error") {
           this.pendingAction = null;
           return;
@@ -415,50 +411,34 @@ export class VoiceInputSession {
   readonly getLevelHistory = (): Float32Array => this.levelHistory;
 
   /** Starts recording into `target`, or does nothing while another draft holds the microphone. */
-  start(
+  async start(
     target: VoiceInputTarget,
     onSpeechStatus?: (status: EnvironmentSpeechStatus) => void,
   ): Promise<void> {
-    if (this.disposed) return Promise.resolve();
-    const isBusyElsewhere = () =>
-      voiceInputBlocksSubmission(this.controller.currentState) &&
-      this.target?.ownerKey !== target.ownerKey;
-    if (isBusyElsewhere()) return Promise.resolve();
-
+    if (this.disposed || voiceInputBlocksSubmission(this.controller.currentState)) return;
     const serial = ++this.startSerial;
     this.pendingStartTarget = target;
-    const beginStart = (release: () => void): Promise<void> => {
-      if (this.pendingStartTarget === target) this.pendingStartTarget = null;
-      if (this.disposed || serial !== this.startSerial || isBusyElsewhere()) {
-        release();
-        return Promise.resolve();
-      }
-      this.releaseMicrophone?.();
-      this.releaseMicrophone = release;
-      this.pendingAction = null;
-      this.target = target;
-      this.onSpeechStatus = onSpeechStatus;
-      this.levelHistory.fill(0);
-      for (const listener of this.levelListeners) listener();
-      this.publishActivity(SILENT_ACTIVITY);
-      const draftHadText = (target.readDraft()?.text.trim().length ?? 0) > 0;
-      this.publish({ ...this.snapshot, target, draftHadText });
-      return this.controller.start();
-    };
-
-    const claim = claimVoiceMicrophone(this.micOwner);
-    if (typeof claim === "function") return beginStart(claim);
     this.publish({ ...this.snapshot, target });
-    return claim.then((release) => {
-      if (release) return beginStart(release);
-      if (this.pendingStartTarget === target) {
-        this.pendingStartTarget = null;
-        if (this.snapshot.target === target && this.target !== target) {
-          this.publish({ ...this.snapshot, target: this.target });
-        }
-      }
-      return undefined;
-    });
+    const release = await claimVoiceMicrophone(this.micOwner);
+    if (serial !== this.startSerial) {
+      release?.();
+      return;
+    }
+    this.pendingStartTarget = null;
+    if (!release) {
+      this.publish({ ...this.snapshot, target: this.target });
+      return;
+    }
+    this.releaseMicrophone = release;
+    this.pendingAction = null;
+    this.target = target;
+    this.onSpeechStatus = onSpeechStatus;
+    this.levelHistory.fill(0);
+    for (const listener of this.levelListeners) listener();
+    this.publishActivity(SILENT_ACTIVITY);
+    const draftHadText = (target.readDraft()?.text.trim().length ?? 0) > 0;
+    this.publish({ ...this.snapshot, target, draftHadText });
+    return this.controller.start();
   }
 
   /** A newly mounted editor for the recording's draft replaces the target that started it. */
@@ -543,7 +523,6 @@ export class VoiceInputSession {
     this.pendingStartTarget = null;
     this.pendingAction = null;
     this.releaseMicrophone?.();
-    this.releaseMicrophone = null;
     this.controller.dispose();
     this.listeners.clear();
     this.activityListeners.clear();
@@ -705,112 +684,6 @@ export function useVoiceInputSessionActivity<T>(
 // Editors register the owner they show, so the indicator appears only while its draft is off screen.
 const presentedOwners = new Map<string, Array<Window | null>>();
 const presentationListeners = new Set<() => void>();
-
-export interface VoiceMicrophoneOwner {
-  readonly stop: () => Promise<void> | void;
-}
-
-const VOICE_MICROPHONE_CHANNEL_NAME = "t3-voice-microphone";
-
-let activeVoiceMicrophoneClaim: {
-  readonly id: number;
-  readonly owner: VoiceMicrophoneOwner;
-} | null = null;
-let pendingMicrophoneRelease: Promise<void> | null = null;
-let voiceMicrophoneClaimSerial = 0;
-let voiceMicrophoneTabId: string | null = null;
-let voiceMicrophoneChannel: BroadcastChannel | null = null;
-
-function getVoiceMicrophoneTabId(): string {
-  if (voiceMicrophoneTabId === null) {
-    voiceMicrophoneTabId = randomUUID();
-  }
-  return voiceMicrophoneTabId;
-}
-
-function closeVoiceMicrophoneChannel(): void {
-  if (voiceMicrophoneChannel === null) return;
-  try {
-    voiceMicrophoneChannel.close();
-  } catch {
-    // Ignore channel teardown errors.
-  }
-  voiceMicrophoneChannel = null;
-}
-
-function ensureVoiceMicrophoneChannel(): BroadcastChannel | null {
-  if (typeof BroadcastChannel === "undefined") return null;
-  if (voiceMicrophoneChannel !== null) return voiceMicrophoneChannel;
-  try {
-    const channel = new BroadcastChannel(VOICE_MICROPHONE_CHANNEL_NAME);
-    channel.addEventListener("message", (event: MessageEvent) => {
-      const data = event.data as { type?: unknown; tabId?: unknown } | null;
-      if (!data || data.type !== "claim" || data.tabId === getVoiceMicrophoneTabId()) return;
-      voiceMicrophoneClaimSerial += 1;
-      const current = activeVoiceMicrophoneClaim;
-      activeVoiceMicrophoneClaim = null;
-      closeVoiceMicrophoneChannel();
-      if (!current) return;
-      const wait = (pendingMicrophoneRelease ?? Promise.resolve()).then(async () => {
-        await Promise.resolve(current.owner.stop()).catch(() => undefined);
-      });
-      pendingMicrophoneRelease = wait;
-      void wait.finally(() => {
-        if (pendingMicrophoneRelease === wait) pendingMicrophoneRelease = null;
-      });
-    });
-    voiceMicrophoneChannel = channel;
-    return channel;
-  } catch {
-    return null;
-  }
-}
-
-function broadcastVoiceMicrophoneClaim(): void {
-  const channel = ensureVoiceMicrophoneChannel();
-  if (!channel) return;
-  try {
-    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel is scoped to the origin
-    channel.postMessage({ type: "claim", tabId: getVoiceMicrophoneTabId() });
-  } catch {
-    // Ignore cross-tab broadcast errors when channel delivery is unavailable.
-  }
-}
-
-/**
- * Claims exclusive microphone access across voice modes and browser tabs, stopping any previous
- * owner first. Runs synchronously when no other local owner or pending release exists.
- */
-export function claimVoiceMicrophone(
-  owner: VoiceMicrophoneOwner,
-): (() => void) | Promise<(() => void) | null> {
-  const claimId = ++voiceMicrophoneClaimSerial;
-  broadcastVoiceMicrophoneClaim();
-  const previous = activeVoiceMicrophoneClaim?.owner ?? null;
-  const releaseClaim = () => {
-    if (activeVoiceMicrophoneClaim?.id !== claimId) return;
-    activeVoiceMicrophoneClaim = null;
-    closeVoiceMicrophoneChannel();
-  };
-  if (pendingMicrophoneRelease === null && (previous === null || previous === owner)) {
-    activeVoiceMicrophoneClaim = { id: claimId, owner };
-    return releaseClaim;
-  }
-  activeVoiceMicrophoneClaim = null;
-  const wait = (pendingMicrophoneRelease ?? Promise.resolve()).then(async () => {
-    if (previous !== null && previous !== owner) {
-      await Promise.resolve(previous.stop()).catch(() => undefined);
-    }
-  });
-  pendingMicrophoneRelease = wait;
-  return wait.then(() => {
-    if (pendingMicrophoneRelease === wait) pendingMicrophoneRelease = null;
-    if (claimId !== voiceMicrophoneClaimSerial) return null;
-    ensureVoiceMicrophoneChannel();
-    activeVoiceMicrophoneClaim = { id: claimId, owner };
-    return releaseClaim;
-  });
-}
 
 export function isVoiceOwnerPresented(ownerKey: string | null): boolean {
   return ownerKey !== null && (presentedOwners.get(ownerKey)?.length ?? 0) > 0;

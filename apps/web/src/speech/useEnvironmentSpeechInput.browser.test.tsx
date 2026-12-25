@@ -15,6 +15,7 @@ import type {
 import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
 
 import { act, render, stubGlobal } from "../../test/render";
+import { claimVoiceMicrophone } from "../fork/voiceMicrophone";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import { VoiceInputSetup } from "../components/chat/VoiceInputSetup";
 import type { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
@@ -49,6 +50,7 @@ const mocks = vi.hoisted(() => ({
   selectionFails: false,
   platforms: [] as string[],
   microphoneRequests: [] as string[],
+  recorderStop: Promise.resolve(),
   transcribeCalls: [] as string[],
   cleanupCalls: [] as string[],
   cleanupDraft: vi.fn(),
@@ -221,7 +223,7 @@ function mockPlatform(
         mocks.microphoneRequests.push(environmentId);
       },
       record() {},
-      stop: async () => {},
+      stop: () => mocks.recorderStop,
     },
     transcriber: {
       prepare: async () => {
@@ -271,6 +273,7 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.selectionFails = false;
   mocks.platforms = [];
   mocks.microphoneRequests = [];
+  mocks.recorderStop = Promise.resolve();
   mocks.transcribeCalls = [];
   mocks.cleanupCalls = [];
   mocks.cleanupDraft.mockClear();
@@ -743,6 +746,30 @@ it("keeps a raw recording when the transcription connection changes", async () =
   } finally {
     localStorage.removeItem(key);
   }
+});
+
+it("keeps the microphone claim of a recording restarted while the cancelled one still stops", async () => {
+  setup({ destination: "env-a" });
+  await using _screen = await render(<Probe />);
+  await act(() => mocks.voice.start());
+  let finishStop!: () => void;
+  mocks.recorderStop = new Promise((resolve) => {
+    finishStop = resolve;
+  });
+  await act(async () => mocks.voice.cancel());
+  await act(async () => {
+    const restarted = mocks.voice.start();
+    await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("preparing"));
+    finishStop();
+    await restarted;
+  });
+  expect(mocks.voice.state.phase).toBe("recording");
+
+  await act(async () => {
+    const release = await claimVoiceMicrophone({ stop: () => {} });
+    release?.();
+  });
+  expect(mocks.voice.state.phase).toBe("idle");
 });
 
 it("does not re-render the recording editor for microphone levels", async () => {
