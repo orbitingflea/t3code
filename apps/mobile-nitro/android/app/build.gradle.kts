@@ -9,6 +9,11 @@ if (file("google-services.json").exists()) {
   apply(plugin = "com.google.gms.google-services")
 }
 
+val forkUpdateRepository =
+  providers.gradleProperty("forkUpdateRepository").orNull?.trim()
+    ?: System.getenv("T3CODE_FORK_UPDATE_REPOSITORY")?.trim()
+    ?: ""
+
 android {
   namespace = "com.t3tools.nitrotrial"
   compileSdk = 36
@@ -19,10 +24,6 @@ android {
     targetSdk = 36
     versionCode = providers.gradleProperty("nitroVersionCode").orNull?.toInt() ?: 1
     versionName = providers.gradleProperty("nitroVersionName").orNull ?: "1.0"
-    val forkUpdateRepository =
-      providers.gradleProperty("forkUpdateRepository").orNull?.trim()
-        ?: System.getenv("T3CODE_FORK_UPDATE_REPOSITORY")?.trim()
-        ?: ""
     val forkUpdateFeedUrl =
       providers.gradleProperty("forkUpdateFeedUrl").orNull?.trim()
         ?: System.getenv("T3CODE_FORK_UPDATE_FEED_URL")?.trim()
@@ -65,4 +66,18 @@ android {
 dependencies {
   val runtime = project(":runtime")
   implementation(runtime)
+}
+
+val cliReleaseRepository =
+  forkUpdateRepository.ifEmpty {
+    System.getenv("T3CODE_DESKTOP_UPDATE_REPOSITORY")?.trim()?.ifEmpty { null }
+      ?: System.getenv("GITHUB_REPOSITORY")?.trim()?.ifEmpty { null }
+      ?: ""
+  }
+
+rootProject.project(":runtime").tasks.withType<org.gradle.api.tasks.Exec>().configureEach {
+  if (name.startsWith("bundle") && name.endsWith("JavaScript")) {
+    inputs.property("cliReleaseRepository", cliReleaseRepository)
+    environment("T3CODE_FORK_UPDATE_REPOSITORY", cliReleaseRepository)
+  }
 }
