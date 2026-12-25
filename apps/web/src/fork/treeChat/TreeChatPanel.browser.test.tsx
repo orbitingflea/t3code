@@ -576,6 +576,10 @@ describe("TreeChatPanel browser behavior", () => {
     await userEvent.clear(editInput);
     await userEvent.type(editInput, "Compare branching strategies for mobile and desktop");
     await userEvent.click(
+      rootCard.querySelector<HTMLButtonElement>('[data-slot="tree-chat-edit-trigger"]')!,
+    );
+    expect(editInput.value).toBe("Compare branching strategies for mobile and desktop");
+    await userEvent.click(
       rootCard.querySelector<HTMLButtonElement>('[data-slot="tree-chat-composer-submit"]')!,
     );
 

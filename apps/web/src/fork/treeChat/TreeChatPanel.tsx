@@ -965,12 +965,10 @@ export function TreeChatPanel(props: {
     }
     setFocusedNodeId(nodeId);
     setPendingReveal({ nodeId, kind: "composer" });
-    const nextDraft =
-      mode.kind === "edit"
-        ? targetNode.text
-        : composerByNodeId[nodeId]?.kind === "edit"
-          ? ""
-          : undefined;
+    const wasEditing =
+      readTreeChatViewState(threadScopeKey).composerByNodeId[nodeId]?.kind === "edit";
+    if (mode.kind === "edit" && wasEditing) return;
+    const nextDraft = mode.kind === "edit" ? targetNode.text : wasEditing ? "" : undefined;
     openTreeChatComposer(threadScopeKey, nodeId, mode, nextDraft);
   };
 
