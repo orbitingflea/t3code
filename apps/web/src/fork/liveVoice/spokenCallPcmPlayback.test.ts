@@ -33,7 +33,8 @@ function makeStartedStream(token: string, rateValue = 1): StartedWebReadAloud {
 
 function makeFakeAudioContext(initialState: AudioContextState = "running") {
   let state: AudioContextState = initialState;
-  const scheduled: Array<{ finish: () => void }> = [];
+  let currentTime = 0;
+  const scheduled: Array<{ finish: () => void; stop: () => void }> = [];
   const resume = vi.fn(async () => {
     state = "running";
   });
@@ -41,7 +42,9 @@ function makeFakeAudioContext(initialState: AudioContextState = "running") {
     get state() {
       return state;
     },
-    currentTime: 0,
+    get currentTime() {
+      return currentTime;
+    },
     resume,
     createBuffer: (_channels: number, length: number, sampleRate: number) => {
       const channel = new Float32Array(length);
@@ -63,6 +66,7 @@ function makeFakeAudioContext(initialState: AudioContextState = "running") {
         start: vi.fn(() => {
           scheduled.push({
             finish: () => node.onended?.(),
+            stop: node.stop,
           });
         }),
       };
@@ -74,6 +78,9 @@ function makeFakeAudioContext(initialState: AudioContextState = "running") {
     destination: {} as AudioNode,
     scheduled,
     resume,
+    setCurrentTime: (seconds: number) => {
+      currentTime = seconds;
+    },
     setState: (next: AudioContextState) => {
       state = next;
     },
@@ -222,6 +229,86 @@ describe("prepareSpokenCallPcmPlayback", () => {
       spokenSentenceCount: 1,
     });
     expect(controller.getSnapshot().status).toBe("idle");
+    controller.dispose();
+  });
+
+  it("continues the current sentence at a new speed from where it was, once all its audio arrived", async () => {
+    const audio = makeFakeAudioContext("running");
+    let settings = CLOUD_SETTINGS;
+    let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        streamController = controller;
+      },
+    });
+    const audioTarget = new EventTarget();
+    const opened: Array<{ url: string; speed: number }> = [];
+    const setSpeed = vi.fn();
+
+    const controller = new SpokenCallPlaybackController({
+      getSettings: () => settings,
+      preparePlayback: (text, currentSettings, signal) =>
+        prepareSpokenCallPcmPlayback({
+          text,
+          settings: currentSettings,
+          signal,
+          getPcmOutput: () => ({ context: audio.context, destination: audio.destination }),
+          attachAudio: () => null,
+          startStream: async () => makeStartedStream("tok-speed"),
+          createAudioFallback: (speech, { speed }, options) => {
+            options?.attachAudio?.(audioTarget as HTMLAudioElement);
+            opened.push({ url: speech.url, speed });
+            return {
+              play: async () => {},
+              pause: () => {},
+              stop: () => {},
+              setSpeed,
+              getProgress: () => ({ playedSeconds: 0.7, totalSeconds: null }),
+              finished: new Promise<void>(() => {}),
+            };
+          },
+          fetchImpl: (async () =>
+            new Response(body, {
+              status: 200,
+              headers: { "x-audio-sample-rate": "24000" },
+            })) as typeof fetch,
+        }),
+    });
+    const changeSpeed = (speed: number) => {
+      settings = { ...settings, speed };
+      controller.notifySettingsChanged();
+    };
+
+    const utterance = controller.playUtterance(["One long sentence."]);
+    await vi.waitFor(() => {
+      expect(streamController).toBeDefined();
+    });
+    streamController!.enqueue(new Uint8Array(new Int16Array(24_000).buffer));
+    await vi.waitFor(() => {
+      expect(controller.getSnapshot().status).toBe("speaking");
+    });
+
+    changeSpeed(1.25);
+    expect(opened).toEqual([]);
+    audio.setCurrentTime(0.265);
+    streamController!.close();
+    await vi.waitFor(() => {
+      expect(opened).toEqual([
+        { url: expect.stringMatching(/token=tok-speed&at=0\.25\d*$/), speed: 1.25 },
+      ]);
+    });
+    expect(audio.scheduled[0]!.stop).toHaveBeenCalledTimes(1);
+    expect(controller.getSnapshot().status).toBe("synthesizing");
+    audioTarget.dispatchEvent(new Event("playing"));
+    expect(controller.getSnapshot().status).toBe("speaking");
+
+    changeSpeed(1.5);
+    expect(setSpeed).toHaveBeenCalledWith(1.5);
+    expect(opened).toHaveLength(1);
+
+    // 0.25 s of raw audio and 0.7 s after it are most of the 1 s sentence.
+    expect(controller.interrupt("barge_in")).toBe(1);
+    expect((await utterance).spokenSentenceCount).toBe(1);
     controller.dispose();
   });
 

@@ -97,6 +97,8 @@ function createStreamingPcmPlayback(input: {
   readonly sampleRate: number;
   readonly streamAbort: AbortController;
   readonly output: SpokenCallPcmOutput;
+  readonly speed: number;
+  readonly openAudioAt: (seconds: number, speed: number) => SpokenCallSpeechPlayback;
 }): SpokenCallSpeechPlayback {
   const { context, destination } = input.output;
   const pendingChunks: Float32Array[] = [];
@@ -114,6 +116,9 @@ function createStreamingPcmPlayback(input: {
   let streamError: Error | null = null;
   let settled = false;
   let isPlaying = false;
+  let requestedSpeed = input.speed;
+  let continuation: { readonly audio: SpokenCallSpeechPlayback; readonly from: number } | null =
+    null;
 
   const finished = Promise.withResolvers<void>();
   const playingListeners = new Set<(playing: boolean) => void>();
@@ -150,6 +155,44 @@ function createStreamingPcmPlayback(input: {
     if (streamDone && pendingChunks.length === 0 && activeSources.size === 0) {
       resolveFinished();
     }
+  };
+
+  const stopSources = () => {
+    for (const source of activeSources.keys()) {
+      source.onended = null;
+      try {
+        source.stop();
+      } catch {}
+      try {
+        source.disconnect();
+      } catch {}
+    }
+    activeSources.clear();
+  };
+
+  const playedPcmSeconds = () => {
+    const now = context.currentTime;
+    let activePlayed = 0;
+    for (const window of activeSources.values()) {
+      if (now > window.startAt) {
+        activePlayed += Math.min(window.duration, now - window.startAt);
+      }
+    }
+    return Math.min(totalScheduledDuration, completedDuration + activePlayed);
+  };
+
+  // Web Audio changes pitch along with speed, so an audio element plays the rest of the sentence.
+  // Until the sentence has fully arrived, the server may not have its compressed audio there yet.
+  const applyRequestedSpeed = () => {
+    if (requestedSpeed === input.speed || !started || !streamDone || streamError || settled) return;
+    const from = playedPcmSeconds();
+    stopSources();
+    setPlaying(false);
+    const audio = input.openAudioAt(from, requestedSpeed);
+    continuation = { audio, from };
+    audio.playingState?.(setPlaying);
+    audio.finished.then(resolveFinished, rejectFinished);
+    audio.play().catch(rejectFinished);
   };
 
   const flushScheduled = () => {
@@ -194,6 +237,7 @@ function createStreamingPcmPlayback(input: {
         if (done) {
           streamDone = true;
           maybeFinish();
+          applyRequestedSpeed();
           return;
         }
         if (!value || value.byteLength === 0) continue;
@@ -228,6 +272,7 @@ function createStreamingPcmPlayback(input: {
       started = true;
       flushScheduled();
       maybeFinish();
+      applyRequestedSpeed();
     },
     pause: () => {},
     stop: () => {
@@ -237,35 +282,26 @@ function createStreamingPcmPlayback(input: {
       pendingChunks.length = 0;
       input.streamAbort.abort();
       void reader.cancel().catch(() => undefined);
-      for (const source of activeSources.keys()) {
-        source.onended = null;
-        try {
-          source.stop();
-        } catch {}
-        try {
-          source.disconnect();
-        } catch {}
-      }
-      activeSources.clear();
+      stopSources();
+      continuation?.audio.stop();
       resolveFinished();
+    },
+    setSpeed: (speed) => {
+      if (continuation) {
+        continuation.audio.setSpeed?.(speed);
+        return;
+      }
+      requestedSpeed = speed;
+      applyRequestedSpeed();
     },
     getProgress: () => {
       if (totalScheduledDuration <= 0) {
         return { playedSeconds: 0, totalSeconds: null };
       }
-      const now = context.currentTime;
-      let activePlayed = 0;
-      for (const window of activeSources.values()) {
-        if (now > window.startAt) {
-          activePlayed += Math.min(window.duration, now - window.startAt);
-        }
-      }
-      const playedSeconds = Math.max(
-        0,
-        Math.min(totalScheduledDuration, completedDuration + activePlayed),
-      );
       return {
-        playedSeconds,
+        playedSeconds: continuation
+          ? continuation.from + (continuation.audio.getProgress?.()?.playedSeconds ?? 0)
+          : playedPcmSeconds(),
         totalSeconds: streamDone ? totalScheduledDuration : null,
       };
     },
@@ -367,8 +403,14 @@ export async function prepareSpokenCallPcmPlayback(input: {
   const createAudioFallback = input.createAudioFallback ?? createWebReadAloudAudioPlayback;
   const speech: StartedWebReadAloud = await startStream(input.text, input.settings, input.signal);
   input.signal.throwIfAborted();
-  const fallback = () =>
-    createObservedAudioFallback(createAudioFallback, speech, input.settings, input.attachAudio);
+  const openAudio = (url: string, speed: number) =>
+    createObservedAudioFallback(
+      createAudioFallback,
+      { ...speech, url },
+      { ...input.settings, speed },
+      input.attachAudio,
+    );
+  const fallback = () => openAudio(speech.url, input.settings.speed);
 
   const fetchImpl = input.fetchImpl ?? (typeof fetch === "function" ? fetch : undefined);
   const playbackRate = speech.rate(input.settings.speed);
@@ -401,6 +443,8 @@ export async function prepareSpokenCallPcmPlayback(input: {
       sampleRate,
       streamAbort,
       output,
+      speed: input.settings.speed,
+      openAudioAt: (seconds, speed) => openAudio(speech.urlAt(seconds), speed),
     });
   } catch (error) {
     if (input.signal.aborted) throw error;
