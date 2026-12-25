@@ -58,15 +58,16 @@ export const syncAuthorizedKeys = Effect.fn("ForkSshIdentities.syncAuthorizedKey
   const filePath = yield* resolveSymlinkTarget(authorizedKeysPath);
   const directory = path.dirname(filePath);
 
-  // sshd ignores keys that other users could change, and the write keeps an existing file's mode.
   yield* fs.makeDirectory(directory, { recursive: true });
   yield* fs.chmod(directory, 0o700);
-  const existing = yield* fs.chmod(filePath, 0o600).pipe(
-    Effect.andThen(fs.readFileString(filePath)),
+  const existing = yield* fs.readFileString(filePath).pipe(
     Effect.catchIf(
       (error) => error.reason._tag === "NotFound",
       () => Effect.succeed(""),
     ),
   );
   yield* writeFileStringAtomically({ filePath, contents: renderAuthorizedKeys(existing, store) });
+  // sshd ignores keys that other users could change, and the write keeps an existing file's mode.
+  // The keys already landed, so a failure here must not make the caller undo its store.
+  yield* fs.chmod(filePath, 0o600).pipe(Effect.ignore({ log: true }));
 });

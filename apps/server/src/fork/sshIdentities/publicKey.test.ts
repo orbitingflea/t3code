@@ -165,6 +165,7 @@ describe("SSH public key validator", () => {
         // Multiple keys pasted together.
         `${validEd}\n${validRsa}`,
         `${validEd}\ncommand="/bin/sh" ${validRsa}`,
+        `${validEd}\n${validRsa.replace(" ", "\n")}`,
         // Wire-format key type mismatch.
         `ssh-ed25519 ${rsaBase64}`,
         `ssh-rsa ${edBase64}`,

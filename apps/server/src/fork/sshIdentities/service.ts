@@ -4,6 +4,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -68,7 +69,11 @@ export const makeSshIdentitiesService = Effect.fn("ForkSshIdentitiesService.make
     const filePath = yield* storePath;
     const { raw, store } = yield* readStore;
     const [entries, result] = yield* change(store.owners[ownerKey] ?? []);
-    const next = { ...store, owners: { ...store.owners, [ownerKey]: entries } };
+    const owners =
+      entries.length === 0
+        ? Record.remove(store.owners, ownerKey)
+        : { ...store.owners, [ownerKey]: entries };
+    const next = { ...store, owners };
     const { authorizedKeysPath } = yield* readSshIdentitiesConfig();
 
     yield* writeFileStringAtomically({ filePath, contents: `${yield* encodeStore(next)}\n` });
@@ -93,16 +98,17 @@ export const makeSshIdentitiesService = Effect.fn("ForkSshIdentitiesService.make
     rawUsername: string,
   ) {
     const username = yield* normalizeGitHubUsername(rawUsername);
+    const refuseLinked = (entries: Entries) =>
+      entries.some((entry) => entry.kind === "github" && entry.username === username)
+        ? sshIdentityError("duplicate", `GitHub user "${username}" is already linked.`)
+        : Effect.void;
+
+    yield* refuseLinked(yield* list(ownerKey));
     const keys = yield* fetchGitHubSshKeys(username, options?.githubFetch);
     return yield* update(
       ownerKey,
       Effect.fnUntraced(function* (entries) {
-        if (entries.some((entry) => entry.kind === "github" && entry.username === username)) {
-          return yield* sshIdentityError(
-            "duplicate",
-            `GitHub user "${username}" is already linked.`,
-          );
-        }
+        yield* refuseLinked(entries);
         const fields = yield* newEntryFields;
         const entry: SshIdentityEntry = {
           ...fields,
