@@ -42,9 +42,9 @@ import { render, stubGlobal } from "../../../test/render";
 import { ComposerSpeechControls } from "../../components/chat/ComposerSpeechButton";
 import { GlobalVoiceInputIndicator } from "../../components/chat/GlobalVoiceInputIndicator";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
-import { useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { chooseAudioDestination } from "../../speech/voiceConsent";
+import { attachmentEnvironment } from "../../state/attachments";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { environmentSession } from "../../state/session";
@@ -257,7 +257,6 @@ function setupTreeVoiceTestEnvironment(attachmentPrefix: string): Disposable {
   stack.defer(() => {
     resetTreeChatViewStore();
     useRightPanelStore.getState().removeThread(threadRef);
-    useAttachmentUploadStore.setState({ uploadsByImageId: {} });
     if (previousRawAudio === null) {
       window.localStorage.removeItem("t3code:voice-raw-audio:v1");
     } else {
@@ -380,26 +379,63 @@ function setupTreeVoiceTestEnvironment(attachmentPrefix: string): Disposable {
     }),
   );
 
+  const sessionAtom = Atom.make(
+    AsyncResult.success<AuthSessionState>({
+      authenticated: true,
+      auth: {
+        policy: "loopback-browser",
+        bootstrapMethods: ["one-time-token"],
+        sessionMethods: ["browser-session-cookie"],
+        sessionCookieName: "t3_session",
+      },
+      sessionId: AuthSessionId.make("session-tree-voice"),
+      sessionMethod: "browser-session-cookie",
+      scopes: [AuthOrchestrationOperateScope, AuthOrchestrationReadScope],
+      expiresAt: DateTime.makeUnsafe("2026-12-21T00:00:00.000Z"),
+    }),
+  );
+  stack.use(vi.spyOn(environmentSession, "sessionStateAtom").mockReturnValue(sessionAtom));
+
+  const prepared: PreparedConnection = {
+    environmentId: threadRef.environmentId,
+    label: "Tree voice env",
+    httpBaseUrl: "http://127.0.0.1:41234",
+    socketUrl: "ws://127.0.0.1:41234/ws",
+    httpAuthorization: null,
+    target: new PrimaryConnectionTarget({
+      environmentId: threadRef.environmentId,
+      label: "Tree voice env",
+      httpBaseUrl: "http://127.0.0.1:41234",
+      wsBaseUrl: "ws://127.0.0.1:41234",
+    }),
+  };
+  const preparedAtom = Atom.make(Option.some(prepared));
+  const emptyPreparedAtom = Atom.make(Option.none<PreparedConnection>());
+  stack.use(
+    vi
+      .spyOn(environmentSession, "preparedConnectionValueAtom")
+      .mockImplementation((envId) =>
+        envId === threadRef.environmentId ? preparedAtom : emptyPreparedAtom,
+      ),
+  );
+
   let uploadSeq = 0;
   stack.use(
-    vi.spyOn(globalThis.crypto, "getRandomValues").mockImplementation((array) => {
-      if (array instanceof Uint8Array && array.byteLength === 16) {
-        uploadSeq += 1;
-        array.fill(0);
-        array[15] = uploadSeq;
-        const uuid = `00000000-0000-4000-8000-${uploadSeq.toString(16).padStart(12, "0")}`;
-        useAttachmentUploadStore.setState((state) => ({
-          uploadsByImageId: {
-            ...state.uploadsByImageId,
-            [`tree-voice-${uuid}`]: {
-              status: "ready",
-              environmentId: threadRef.environmentId,
-              attachmentId: ChatAttachmentId.make(`${attachmentPrefix}-${uploadSeq}`),
-            },
-          },
-        }));
-      }
-      return array;
+    vi.spyOn(attachmentEnvironment.createUploadUrl, "run").mockImplementation(() =>
+      Effect.sync(() => {
+        const attachmentId = `${attachmentPrefix}-${++uploadSeq}`;
+        return {
+          attachmentId,
+          relativeUrl: `/api/attachments/upload/${attachmentId}`,
+          expiresAt: 0,
+        };
+      }),
+    ),
+  );
+  stack.use(vi.spyOn(XMLHttpRequest.prototype, "status", "get").mockReturnValue(200));
+  stack.use(
+    vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(function (this: XMLHttpRequest) {
+      queueMicrotask(() => this.dispatchEvent(new ProgressEvent("load")));
     }),
   );
 
@@ -819,44 +855,6 @@ it("omits threadId during server-model dictation for a new Tree Chat topic while
       envId === threadRef.environmentId ? presentationAtom : emptyPresentationAtom,
     );
 
-  const sessionAtom = Atom.make(
-    AsyncResult.success<AuthSessionState>({
-      authenticated: true,
-      auth: {
-        policy: "loopback-browser",
-        bootstrapMethods: ["one-time-token"],
-        sessionMethods: ["browser-session-cookie"],
-        sessionCookieName: "t3_session",
-      },
-      sessionId: AuthSessionId.make("session-tree-dictation"),
-      sessionMethod: "browser-session-cookie",
-      scopes: [AuthOrchestrationOperateScope, AuthOrchestrationReadScope],
-      expiresAt: DateTime.makeUnsafe("2026-12-21T00:00:00.000Z"),
-    }),
-  );
-  using _session = vi.spyOn(environmentSession, "sessionStateAtom").mockReturnValue(sessionAtom);
-
-  const prepared: PreparedConnection = {
-    environmentId: threadRef.environmentId,
-    label: "Tree voice env",
-    httpBaseUrl: "http://127.0.0.1:41234",
-    socketUrl: "ws://127.0.0.1:41234/ws",
-    httpAuthorization: null,
-    target: new PrimaryConnectionTarget({
-      environmentId: threadRef.environmentId,
-      label: "Tree voice env",
-      httpBaseUrl: "http://127.0.0.1:41234",
-      wsBaseUrl: "ws://127.0.0.1:41234",
-    }),
-  };
-  const preparedAtom = Atom.make(Option.some(prepared));
-  const emptyPreparedAtom = Atom.make(Option.none<PreparedConnection>());
-  using _prepared = vi
-    .spyOn(environmentSession, "preparedConnectionValueAtom")
-    .mockImplementation((envId) =>
-      envId === threadRef.environmentId ? preparedAtom : emptyPreparedAtom,
-    );
-
   const onDraftChange = vi.fn();
   await using screen = await render(
     <VoiceComposerHarness
@@ -876,11 +874,8 @@ it("omits threadId during server-model dictation for a new Tree Chat topic while
   const stopButton = screen.getByRole("button", { name: "Stop voice input" });
   await expect.element(stopButton).toBeVisible();
   await stopButton.click();
-  await vi.waitFor(() => expect(contexts).toHaveLength(1));
-  expect(contexts[0]).toEqual({
-    projectId: ProjectId.make("project-tree-voice"),
-  });
-  expect(onDraftChange).toHaveBeenCalledWith("dictated text");
+  await vi.waitFor(() => expect(onDraftChange).toHaveBeenCalledWith("dictated text"));
+  expect(contexts).toEqual([{ projectId: ProjectId.make("project-tree-voice") }]);
 
   const scopeKey = scopedThreadKey(threadRef);
   const parentNodeId = TreeNodeId.make("tc-reply-parent");
