@@ -38,7 +38,7 @@ import {
   LaunchHookSessionContext,
   applyLaunchHookCodexEnvironment,
   resolveLaunchHookSpawnCommand,
-  withOptionalEphemeralLaunchHookSession,
+  withEphemeralLaunchHookSession,
 } from "../fork/launchHook/launchHook.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
@@ -325,25 +325,19 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         DEFAULT_TEXT_GENERATION_REASONING_EFFORT;
       const serviceTier =
         resolved || fellBack ? undefined : getCodexServiceTierOptionValue(modelSelection);
-      const launchHookSession = yield* LaunchHookSessionContext;
       const binary = effectiveConfig.binaryPath || "codex";
-      const env =
-        launchHookSession !== undefined
-          ? applyLaunchHookCodexEnvironment(
-              codexAppServerEnvironment(effectiveEnvironment),
-              launchHookSession,
-            )
-          : {
-              ...codexAppServerEnvironment(effectiveEnvironment),
-              ...(effectiveConfig.homePath
-                ? {
-                    CODEX_HOME: expandHomePath(
-                      effectiveConfig.homePath,
-                      yield* HostProcess.HomeDirectory,
-                    ),
-                  }
-                : {}),
-            };
+      const ownEnv = {
+        ...codexAppServerEnvironment(effectiveEnvironment),
+        ...(effectiveConfig.homePath
+          ? {
+              CODEX_HOME: expandHomePath(
+                effectiveConfig.homePath,
+                yield* HostProcess.HomeDirectory,
+              ),
+            }
+          : {}),
+      };
+      const env = applyLaunchHookCodexEnvironment(ownEnv, yield* LaunchHookSessionContext);
       const enabledMcpServers = yield* listEnabledMcpServers({
         operation,
         binary,
@@ -453,28 +447,27 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     }).pipe(Effect.asVoid);
 
     return yield* Effect.gen(function* () {
-      yield* withOptionalEphemeralLaunchHookSession({
-        provider: "codex",
-        cwd,
-        env: resolveRuntime === undefined ? resolvedEnvironment : undefined,
-        model: modelSelection.model,
-        mapHookError: (cause) =>
-          new TextGenerationError({ operation, detail: cause.message, cause }),
-        run: () =>
-          runCodexCommand().pipe(
-            Effect.scoped,
-            Effect.timeoutOption(investigate?.timeoutMs ?? CODEX_TIMEOUT_MS),
-            Effect.flatMap(
-              Option.match({
-                onNone: () =>
-                  Effect.fail(
-                    new TextGenerationError({ operation, detail: "Codex CLI request timed out." }),
-                  ),
-                onSome: () => Effect.void,
-              }),
-            ),
-          ),
-      });
+      yield* runCodexCommand().pipe(
+        Effect.scoped,
+        Effect.timeoutOption(investigate?.timeoutMs ?? CODEX_TIMEOUT_MS),
+        Effect.flatMap(
+          Option.match({
+            onNone: () =>
+              Effect.fail(
+                new TextGenerationError({ operation, detail: "Codex CLI request timed out." }),
+              ),
+            onSome: () => Effect.void,
+          }),
+        ),
+        withEphemeralLaunchHookSession({
+          provider: "codex",
+          cwd,
+          env: resolveRuntime === undefined ? resolvedEnvironment : undefined,
+          model: modelSelection.model,
+          mapHookError: (cause) =>
+            new TextGenerationError({ operation, detail: cause.message, cause }),
+        }),
+      );
 
       const decodeOutput = Schema.decodeEffect(Schema.fromJsonString(outputSchemaJson));
 
