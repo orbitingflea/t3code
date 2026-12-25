@@ -269,6 +269,8 @@ const idleCompactions = (options: {
   readonly mode?: CompactIdleChoice;
   readonly instanceMode?: "default" | "beforeCacheExpires";
   readonly driver?: string;
+  /** Holds back a background copy of the session until it is done. */
+  readonly copyPrepared?: Deferred.Deferred<void>;
   readonly values?: Partial<
     Pick<
       ServerSettingsSchema,
@@ -281,6 +283,7 @@ const idleCompactions = (options: {
     readonly compacted: ReadonlyArray<string>;
     readonly markers: ReadonlyArray<string | undefined>;
     readonly wireMarkers: ReadonlyArray<string | undefined>;
+    readonly historyReads: () => number;
   }) => Effect.Effect<void>;
 }) =>
   Effect.scoped(
@@ -291,6 +294,8 @@ const idleCompactions = (options: {
       const compacted: Array<string> = [];
       const markers: Array<string | undefined> = [];
       const wireMarkers: Array<string | undefined> = [];
+      let historyReads = 0;
+      const copyPrepared = options.copyPrepared;
       const dependencies = Layer.mergeAll(
         Layer.mock(Orchestrator.OrchestratorV2)({
           awaitLatestRunCapture: () => Effect.succeed(false),
@@ -310,7 +315,11 @@ const idleCompactions = (options: {
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getThread: () => Effect.succeed(data.thread),
-          getThreadRecords: () => Effect.succeed(data),
+          getThreadRecords: () =>
+            Effect.sync(() => {
+              historyReads++;
+              return data;
+            }),
           getMessagesById: () =>
             Effect.succeed(new Map(data.messages.map((message) => [message.id, message]))),
         }),
@@ -338,7 +347,16 @@ const idleCompactions = (options: {
           }),
         }),
         noScheduledTasks,
-        BackgroundCompactionService.layer,
+        copyPrepared === undefined
+          ? BackgroundCompactionService.layer
+          : Layer.mock(BackgroundCompactionService.BackgroundCompactions)({
+              settled: () =>
+                Effect.suspend(() =>
+                  Deferred.isDoneUnsafe(copyPrepared)
+                    ? Effect.succeed(false)
+                    : Effect.as(Deferred.await(copyPrepared), true),
+                ),
+            }),
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
           get: () => Effect.succeedNone,
         }),
@@ -363,6 +381,7 @@ const idleCompactions = (options: {
           compacted,
           markers,
           wireMarkers,
+          historyReads: () => historyReads,
         });
       }).pipe(Effect.provide(dependencies));
     }),
@@ -432,6 +451,29 @@ describe("idle compaction levels", () => {
           yield* advanceTo(60 * MINUTE_MS);
           expect(compacted).toEqual([idleCompact("run-1")]);
         }),
+    }),
+  );
+
+  it.effect("waits for a background copy without polling once the prompt cache expired", () =>
+    Effect.gen(function* () {
+      const copyPrepared = yield* Deferred.make<void>();
+      yield* idleCompactions({
+        usedTokens: 450_000,
+        cacheExpiresAtOffset: MINUTE_MS,
+        copyPrepared,
+        values: { compactBeforeCacheExpiresTokens: "9000000" },
+        script: ({ compacted, historyReads }) =>
+          Effect.gen(function* () {
+            yield* advanceTo(15 * MINUTE_MS);
+            const reads = historyReads();
+            yield* advanceTo(60 * MINUTE_MS);
+            expect(historyReads()).toBe(reads);
+            expect(compacted).toEqual([]);
+            yield* Deferred.succeed(copyPrepared, undefined);
+            yield* advanceTo(60 * MINUTE_MS + 1);
+            expect(compacted).toEqual([idleCompact("run-1")]);
+          }),
+      });
     }),
   );
 
