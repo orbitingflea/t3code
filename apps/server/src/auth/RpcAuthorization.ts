@@ -1,22 +1,22 @@
 import { AssetCreateUrlInput } from "@t3tools/contracts/assets";
 import {
+  authScopeRequiredResponse,
   AuthAccessReadScope,
-  AuthDiagnosticsReadScope,
+  AuthSettingsWriteScope,
+  AuthProvidersManageScope,
   AuthEnvironmentMaintainScope,
-  type AuthEnvironmentScope,
   AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
+  AuthDiagnosticsReadScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
-  AuthProvidersManageScope,
   AuthRelayReadScope,
   AuthRelayWriteScope,
-  authScopeRequiredResponse,
-  AuthSettingsWriteScope,
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
   EnvironmentAuthorizationError,
+  type AuthEnvironmentScope,
 } from "@t3tools/contracts/auth";
 import {
   CLIENT_GUARDED_RPC_SCOPES,
@@ -33,9 +33,9 @@ import { ProviderInstanceMutation } from "@t3tools/contracts/providerInstance";
 import { RpcScopeAuthorization, WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import { SecretRequestAnswerInput, SecretStorePastedInput } from "@t3tools/contracts/secretRequest";
 import {
-  requiredScopesForProjectMutation,
-  requiredScopesForServerSettingsPatch,
   ServerSettingsPatch,
+  requiredScopesForServerSettingsPatch,
+  requiredScopesForProjectMutation,
 } from "@t3tools/contracts/settings";
 import { containsSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import * as Effect from "effect/Effect";
@@ -48,7 +48,6 @@ import { HOST_MONITOR_WS_METHODS } from "@t3tools/contracts/fork/hostMonitor";
 import { QUOTA_FORECAST_WS_METHODS } from "@t3tools/contracts/fork/quotaForecast";
 import { SPOKEN_CALL_WS_METHODS } from "@t3tools/contracts/fork/spokenCall";
 import { TREE_CHAT_WS_METHODS } from "@t3tools/contracts/fork/treeChat";
-import { VOICE_TRANSCRIPTION_WS_METHODS } from "@t3tools/contracts/fork/voiceTranscription";
 
 type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
 
@@ -287,14 +286,10 @@ export const RPC_REQUIRED_SCOPES = {
   [ANYTASK_WS_METHODS.readTask]: AuthFilesystemReadScope,
   [SPOKEN_CALL_WS_METHODS.subscribe]: AuthOrchestrationOperateScope,
   [TREE_CHAT_WS_METHODS.getTree]: AuthOrchestrationReadScope,
-  [TREE_CHAT_WS_METHODS.postUserNode]: AuthOrchestrationOperateScope,
-  [TREE_CHAT_WS_METHODS.editUserNode]: AuthOrchestrationOperateScope,
-  [TREE_CHAT_WS_METHODS.setReaction]: AuthOrchestrationOperateScope,
   [TREE_CHAT_WS_METHODS.subscribe]: AuthOrchestrationReadScope,
-  [VOICE_TRANSCRIPTION_WS_METHODS.retryChatMessage]: AuthOrchestrationOperateScope,
   [HOST_MONITOR_WS_METHODS.getSnapshot]: AuthEnvironmentMaintainScope,
   [QUOTA_FORECAST_WS_METHODS.getHistory]: AuthOrchestrationReadScope,
-  [QUOTA_FORECAST_WS_METHODS.getBudgets]: AuthOrchestrationReadScope,
+  [QUOTA_FORECAST_WS_METHODS.getBudgets]: AuthDiagnosticsReadScope,
   [WS_METHODS.subscribeServerConfig]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeServerLifecycle]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeAuthAccess]: AuthAccessReadScope,
