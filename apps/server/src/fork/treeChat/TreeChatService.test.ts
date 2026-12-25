@@ -19,10 +19,12 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../config.ts";
+import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as ThreadLaunchService from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ProcessRunner from "../../processRunner.ts";
@@ -47,13 +49,12 @@ function makeTestLayer(options?: {
   >;
   readonly sends?: Array<RecordedSend>;
   readonly createdThreads?: Set<ThreadId>;
-  readonly acceptedCommands?: Set<CommandId>;
+  readonly readReceipt?: CommandReceiptStore.CommandReceiptStoreV2["Service"]["getByCommandId"];
   readonly launch?: ThreadLaunchService.ThreadLaunchService["Service"]["launch"];
 }) {
   const sends = options?.sends ?? [];
   const compactions = options?.compactions ?? [];
   const createdThreads = options?.createdThreads ?? new Set<ThreadId>();
-  const acceptedCommands = options?.acceptedCommands ?? new Set<CommandId>();
   const now = DateTime.makeUnsafe("2026-12-09T00:00:00.000Z");
 
   const threadManagementLayer = Layer.mock(ThreadManagementService.ThreadManagementService)({
@@ -79,7 +80,6 @@ function makeTestLayer(options?: {
       } as unknown as Effect.Success<
         ReturnType<ThreadManagementService.ThreadManagementService["Service"]["getThreadRecords"]>
       >),
-    hasAcceptedReceipt: (id) => Effect.succeed(acceptedCommands.has(id)),
     dispatchToThread: (input) => {
       sends.push({ input });
       return Effect.succeed({
@@ -133,6 +133,9 @@ function makeTestLayer(options?: {
     Layer.provide(
       Layer.mergeAll(
         threadManagementLayer,
+        Layer.mock(CommandReceiptStore.CommandReceiptStoreV2)({
+          getByCommandId: options?.readReceipt ?? (() => Effect.succeedNone),
+        }),
         threadLaunchLayer,
         ServerConfig.layerTest("/tmp/t3-tree-test", "/tmp/t3-tree-test").pipe(
           Layer.provide(NodeServices.layer),
@@ -830,6 +833,7 @@ it.effect(
 
     const fyiRuntimeLayer = Layer.mergeAll(
       threadManagementLayer,
+      Layer.mock(CommandReceiptStore.CommandReceiptStoreV2)({}),
       NodeCrypto.layer,
       Layer.succeed(ServerConfig.ServerConfig, { baseDir: "/tmp/t3-tree-fyi-test" } as never),
       DocumentText.layer.pipe(Layer.provide(NodeServices.layer)),
@@ -1054,7 +1058,8 @@ it.effect(
     const acceptedCommands = new Set<CommandId>();
     const sends: Array<RecordedSend> = [];
     const launched: Array<ThreadLaunchService.ThreadLaunchInput> = [];
-    let failMode: "none" | "pre-commit" | "lost-race" | "post-commit" = "none";
+    let failMode: "none" | "pre-commit" | "lost-race" | "post-commit" | "receipts-unreadable" =
+      "none";
     const createThread = {
       projectId,
       title: "New thread",
@@ -1163,13 +1168,42 @@ it.effect(
       expect((yield* s.getTree(draftThreadId)).nodes.map((node) => node.id)).toEqual([
         created.node.id,
       ]);
+
+      failMode = "receipts-unreadable";
+      const unreadableInput = {
+        threadId: ThreadId.make("thread-tree-draft-unreadable"),
+        parentIds: [],
+        text: "Sent, but the receipt cannot be read",
+        createThread,
+        clientRequestId: "req-draft-unreadable",
+      };
+      yield* Effect.flip(s.postUserNode(unreadableInput));
+      const kept = (yield* s.getTree(unreadableInput.threadId)).nodes;
+      expect(kept).toHaveLength(1);
+      failMode = "none";
+      expect((yield* s.postUserNode(unreadableInput)).node.id).toBe(kept[0]?.id);
     }).pipe(
       Effect.provide(
         makeTestLayer({
           enabled: true,
           sends,
           createdThreads,
-          acceptedCommands,
+          readReceipt: (commandId) =>
+            failMode === "receipts-unreadable"
+              ? Effect.fail(new CommandReceiptStore.CommandReceiptStoreReadError({ commandId }))
+              : Effect.succeed(
+                  acceptedCommands.has(commandId)
+                    ? Option.some({
+                        commandId,
+                        threadId,
+                        commandType: "thread.launch",
+                        acceptedAt: DateTime.makeUnsafe("2026-12-09T00:00:00.000Z"),
+                        resultSequence: 1,
+                        status: "accepted",
+                        error: null,
+                      })
+                    : Option.none(),
+                ),
           launch: (input) => {
             launched.push(input);
             if (failMode === "lost-race") createdThreads.add(input.threadId!);
@@ -1188,7 +1222,7 @@ it.effect(
               createdThreads.add(input.threadId);
             }
             acceptedCommands.add(input.commandId);
-            if (failMode === "post-commit") {
+            if (failMode === "post-commit" || failMode === "receipts-unreadable") {
               return Effect.fail(
                 new ThreadLaunchService.ThreadLaunchError({
                   operation: "verify-thread",
