@@ -172,7 +172,7 @@ function resetMockState() {
     detail: {
       id: "t-1",
       updatedAt: "2026-11-29T12:00:00.000000Z",
-      body: "Review checklist:\n\n- Check [notes](~/notes.md)\n- Run [~/runbook](~/runbook)\n- Deploy [steps](/work/deploy/runbook)\n- Ignore [readme](README.md)",
+      body: "Review checklist:\n\n- Check [notes](~/notes.md)\n- Run [~/runbook](~/runbook)\n- Deploy [steps](/work/deploy/runbook)",
     },
     message: null,
   });
@@ -243,7 +243,6 @@ describe("TaskboardPanel", () => {
     expect(tray.querySelector('a[href="/home/dev#ops/runbook"]')).not.toBeNull();
     expect(tray.textContent).toContain("Run ~/runbook\nDeploy");
     expect(tray.querySelector('a[href="/work/deploy/runbook"]')?.textContent).toBe("steps");
-    expect(tray.querySelector('a[href="README.md"]')).toBeNull();
   });
 
   it("places the single tray right after the selected pill's wrapped row and keeps one task open", async () => {

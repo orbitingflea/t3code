@@ -514,24 +514,20 @@ describe("VerifiedFileLink in ChatMarkdown", () => {
     expect(screen.container.querySelectorAll("code")).toHaveLength(0);
   });
 
-  it("verifies host file links under the home folder without a workspace", async () => {
+  it("verifies host file links under the home folder and keeps relative links plain without a workspace", async () => {
     using env = setupHarness({ homeDirectory: "/home/dev" });
     env.setMetadata("/home/dev/exists.md", AsyncResult.success({ kind: "file", byteLength: 10 }));
     env.setMetadata("/home/dev/missing.md", AsyncResult.success(null));
+    env.setMetadata("/README.md", AsyncResult.success(null));
     env.setMetadata("/home/dev/exists.ts", AsyncResult.success({ kind: "file", byteLength: 10 }));
     env.setMetadata("/home/dev/missing.ts", AsyncResult.success(null));
 
     const markdown =
-      "See [notes](~/exists.md), [missing notes](~/missing.md), `~/exists.ts`, and `~/missing.ts`.";
+      "See [notes](~/exists.md), [missing notes](~/missing.md), `~/exists.ts`, `~/missing.ts`, and [readme](README.md).";
 
     await using screen = await renderWithRegistry(
       env.registry,
-      <ChatMarkdown
-        text={markdown}
-        cwd={undefined}
-        imageBaseDir="/home/dev"
-        threadRef={THREAD_REF}
-      />,
+      <ChatMarkdown text={markdown} cwd={undefined} imageBaseDir="/" threadRef={THREAD_REF} />,
     );
 
     const linkHrefs = Array.from(
@@ -541,6 +537,7 @@ describe("VerifiedFileLink in ChatMarkdown", () => {
 
     // Missing markdown link stays plain text; missing inline code keeps original ~/ path in <code>.
     expect(screen.container.textContent).toContain("missing notes");
+    expect(screen.container.textContent).toContain("readme");
     expect(screen.container.querySelector('a[href*="missing"]')).toBeNull();
     expect(
       Array.from(screen.container.querySelectorAll("code")).map((el) => el.textContent),

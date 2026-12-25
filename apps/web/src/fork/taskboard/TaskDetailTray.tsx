@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import type { AnytaskSummary } from "@t3tools/contracts/fork/anytaskDashboard";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ChevronRightIcon, XIcon } from "lucide-react";
@@ -8,7 +7,6 @@ import { Button } from "../../components/ui/button";
 import { Spinner } from "../../components/ui/spinner";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
-import { serverEnvironment } from "../../state/server";
 import { taskboardCitationSourceProps } from "../dashboard/dashboardCitation";
 import {
   anytaskTaskDetailAtom,
@@ -27,10 +25,6 @@ function TaskBodyDetail(props: {
   readonly visible: boolean;
 }) {
   const { task, threadRef, visible } = props;
-  const homeDirectory = useAtomValue(
-    serverEnvironment.configValueAtom(threadRef.environmentId),
-    (config) => config?.homeDirectory,
-  );
   const detailQuery = useEnvironmentQuery(
     visible
       ? anytaskTaskDetailAtom({
@@ -98,7 +92,8 @@ function TaskBodyDetail(props: {
       <ChatMarkdown
         text={result.detail.body}
         cwd={undefined}
-        imageBaseDir={homeDirectory}
+        // Task text belongs to no folder; `~/` links still need a base to resolve.
+        imageBaseDir="/"
         threadRef={threadRef}
         assistantReply
         className="text-foreground text-xs leading-relaxed"
