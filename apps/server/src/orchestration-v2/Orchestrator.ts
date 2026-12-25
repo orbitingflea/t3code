@@ -20310,6 +20310,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           now: yield* DateTime.now,
           autoResume: false,
           snooze: false,
+          includePendingResumes: true,
         })
         .pipe(mapDispatchError(command));
       const recovery = candidate?.limitRecovery;
