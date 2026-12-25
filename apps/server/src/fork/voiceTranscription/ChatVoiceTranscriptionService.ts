@@ -68,6 +68,8 @@ function compareChronological(
 }
 
 const MAX_CONCURRENT_RECORDINGS = 4;
+/** A turn waits for its recording without a time limit, so one bad read or write must not end the work. */
+const STORE_RETRY = { times: 3, schedule: Schedule.spaced("1 second") };
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -94,7 +96,7 @@ const make = Effect.gen(function* () {
         .getThreadRecords(threadId, ["messages", "runs"], {
           messageRoles: ["user", "assistant"],
         })
-        .pipe(Effect.option);
+        .pipe(Effect.retry(STORE_RETRY), Effect.option);
       if (Option.isNone(projection) || projection.value.thread.deletedAt !== null) return false;
 
       const cancelledRunIds = new Set(
@@ -157,29 +159,30 @@ const make = Effect.gen(function* () {
         isWanted: isWanted(threadId, message),
       });
 
-      const commandId = CommandId.make(`voice-transcript-apply:${yield* random.uuidV4()}`);
-      const applied = yield* threads
-        .dispatch({
-          type: "thread.voice-transcript.apply",
-          commandId,
-          threadId,
-          messageId: message.id,
-          attachmentId,
-          outcome,
-        })
-        .pipe(
-          // Only this write ends the pending state that a waiting turn watches.
-          Effect.retry({ times: 3, schedule: Schedule.spaced("1 second") }),
-          Effect.as(true),
-          Effect.catch((cause) =>
-            Effect.logWarning("Failed to persist chat voice transcription update", {
-              threadId,
-              messageId: message.id,
-              attachmentId,
-              cause,
-            }).pipe(Effect.as(false)),
-          ),
-        );
+      const applied = yield* random.uuidV4().pipe(
+        // The orchestrator answers a failed command's id with the same failure, so every attempt
+        // needs its own.
+        Effect.flatMap((attemptId) =>
+          threads.dispatch({
+            type: "thread.voice-transcript.apply",
+            commandId: CommandId.make(`voice-transcript-apply:${attemptId}`),
+            threadId,
+            messageId: message.id,
+            attachmentId,
+            outcome,
+          }),
+        ),
+        Effect.retry(STORE_RETRY),
+        Effect.as(true),
+        Effect.catch((cause) =>
+          Effect.logWarning("Failed to persist chat voice transcription update", {
+            threadId,
+            messageId: message.id,
+            attachmentId,
+            cause,
+          }).pipe(Effect.as(false)),
+        ),
+      );
 
       if (applied && outcome.status === "completed" && message.runId !== null) {
         yield* maybeResumeVoiceFailedRun(threadId, message.id, message.runId);
