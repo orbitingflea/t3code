@@ -1981,7 +1981,7 @@ export const Composer = memo(function Composer(props: {
           request={props.run.userInput}
           canOperate={canOperate}
           onStop={onStop}
-          composerShowsStop={showStop}
+          composerShowsStop={showStop && !liveHere}
         />
       ) : null}
       {queuedEdit === null ? null : (
