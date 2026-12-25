@@ -29,17 +29,13 @@ const isUnread = (input: {
 
 /** What the agent's own answer to a steer prompt says about whether it read the steer. */
 export function makeAcpSteerReceipt() {
-  let answered: Deferred.Deferred<void> | undefined;
+  const settled = Deferred.makeUnsafe<void>();
+  let sent = false;
   let hasOutput = false;
   let unread = false;
-  const settle = (value: boolean): boolean => {
-    unread = value;
-    if (answered !== undefined) Deferred.doneUnsafe(answered, Effect.void);
-    return value;
-  };
   return {
     sent(): void {
-      answered = Deferred.makeUnsafe();
+      sent = true;
       unread = false;
     },
     outputArrived(): void {
@@ -47,29 +43,40 @@ export function makeAcpSteerReceipt() {
     },
     failed(): boolean {
       hasOutput = false;
-      return settle(true);
+      return (unread = true);
     },
     /** Returns whether the steer must be sent again. */
     answeredUnread: (input: Omit<Parameters<typeof isUnread>[0], "hasOutput">) =>
-      settle(isUnread({ ...input, hasOutput })),
+      (unread = isUnread({ ...input, hasOutput })),
+    /** The prompt ended, and the steer is pending again if the agent did not read it. */
+    settle: Deferred.succeed(settled, undefined),
+    get awaitsAnswer() {
+      return sent && !Deferred.isDoneUnsafe(settled);
+    },
     get unread() {
       return unread;
     },
-    answer: Effect.suspend(() => (answered === undefined ? Effect.void : Deferred.await(answered))),
+    settled: Deferred.await(settled),
   };
 }
 
 export type AcpSteerReceipt = ReturnType<typeof makeAcpSteerReceipt>;
 
-/** A later steer can end the turn before the agent answers the ones it replaced. */
-export const awaitReplacedSteerAnswers = (
-  steers: ReadonlyArray<{ readonly receipt: AcpSteerReceipt }>,
-) =>
-  Effect.forEach(steers.slice(0, -1), (steer) => steer.receipt.answer, {
-    concurrency: "unbounded",
-    discard: true,
-  }).pipe(
-    Effect.timeoutOption(ANSWER_WAIT),
-    Effect.provideService(Clock.Clock, wallClock),
-    Effect.asVoid,
-  );
+/**
+ * A later steer can end the turn before the agent answers the ones it replaced. Never wait while
+ * holding the runtime callback permit: the agent's messages arrive in order, and a session update
+ * ahead of the answer needs that permit.
+ */
+export const awaitSteerAnswers = (receipts: ReadonlyArray<AcpSteerReceipt>) =>
+  Effect.suspend(() => {
+    const awaited = receipts.filter((receipt) => receipt.awaitsAnswer);
+    if (awaited.length === 0) return Effect.void;
+    return Effect.forEach(awaited, (receipt) => receipt.settled, {
+      concurrency: "unbounded",
+      discard: true,
+    }).pipe(
+      Effect.timeoutOption(ANSWER_WAIT),
+      Effect.provideService(Clock.Clock, wallClock),
+      Effect.asVoid,
+    );
+  });

@@ -180,7 +180,7 @@ import {
   stripAcpPromptDelivery,
 } from "./fork/acpPromptDelivery.ts";
 import {
-  awaitReplacedSteerAnswers,
+  awaitSteerAnswers,
   makeAcpSteerReceipt,
   type AcpSteerReceipt,
 } from "./fork/acpSteerReceipt.ts";
@@ -2236,7 +2236,7 @@ interface ActiveAcpTurn {
   readonly steerBoundary: AcpPromptSteerBoundary | undefined;
   /** Prompt-steers deferred until the agent finishes its prior reply and starts answering them. */
   readonly pendingPromptSteers: Array<PendingPromptSteer>;
-  readonly releasedPromptSteers: Array<PendingPromptSteer>;
+  readonly steerReceipts: Array<AcpSteerReceipt>;
   /**
    * Step completed by `steerBoundary` while deferred steers are pending, with its assistant reply
    * when it wrote one; a tool-only step has none.
@@ -4661,19 +4661,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           settledStatus: "completed" | "interrupted" | "failed" | "cancelled",
         ) {
           context.completedPreSteerStep = null;
-          const pending = context.pendingPromptSteers.splice(0);
-          if (settledStatus === "completed") {
-            const released = context.releasedPromptSteers.splice(0);
-            yield* awaitReplacedSteerAnswers([...released, ...pending]);
-            // Output for a later steer also released the earlier ones; take back those not read.
-            for (const steer of released) {
-              if (!steer.released || !steer.receipt.unread) continue;
-              steer.released = false;
-              steer.pendingEmitted = false;
-              yield* emitPendingSteer(context, steer);
-            }
-          }
-          for (const steer of pending) {
+          for (const steer of context.pendingPromptSteers.splice(0)) {
             const everDispatched = yield* Deferred.isDone(steer.dispatched);
             const inFlight =
               steer.attemptDispatched !== null && (yield* Deferred.isDone(steer.attemptDispatched));
@@ -4710,7 +4698,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           for (const steer of ready) {
             yield* emitPendingSteer(context, steer);
             steer.released = true;
-            context.releasedPromptSteers.push(steer);
             yield* emitSteerStatus(context, steer.messageId, "completed", steer.atPromptStart);
           }
         });
@@ -12015,6 +12002,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               }),
             ),
             Effect.tap((result) => promptSettlement?.onSuccess(result, superseded) ?? Effect.void),
+            Effect.tap((result) =>
+              superseded() || result.stopReason === "cancelled"
+                ? Effect.void
+                : awaitSteerAnswers(context.steerReceipts),
+            ),
             Effect.flatMap((result) =>
               runRuntimeCallbackAtGeneration(
                 settle.generation,
@@ -12654,7 +12646,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               turnOutcomeCheck: undefined,
               steerBoundary: flavor.promptSteerBoundary?.(),
               pendingPromptSteers: [],
-              releasedPromptSteers: [],
+              steerReceipts: [],
               completedPreSteerStep: null,
             };
             const carryover = yield* Ref.getAndSet(carryoverSubagents, null);
@@ -13097,6 +13089,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       receipt: makeAcpSteerReceipt(),
                     };
                     context.pendingPromptSteers.push(pendingSteer);
+                    context.steerReceipts.push(pendingSteer.receipt);
                     if (decision !== "defer") {
                       context.completedPreSteerStep = { reply: null };
                     }
@@ -13235,6 +13228,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                             : Effect.void,
                         ),
                         Effect.tapError(() => (superseded() ? revertUnreadSteer : Effect.void)),
+                        Effect.ensuring(trackedSteer?.receipt.settle ?? Effect.void),
                       ),
                     {
                       generation,
