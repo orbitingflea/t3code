@@ -18,7 +18,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { AGENT_BASE_DIR_ENV } from "@t3tools/shared/agentEnvironment";
+import { AGENT_BASE_DIR_ENV } from "../agentEnvironment.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

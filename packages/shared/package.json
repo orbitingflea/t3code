@@ -216,7 +216,6 @@
     "./hostRequest": "./src/hostRequest.ts",
     "./turnFoldReplies": "./src/turnFoldReplies.ts",
     "./hostFileLinks": "./src/fork/hostFileLinks.ts",
-    "./agentEnvironment": "./src/fork/agentEnvironment.ts",
     "./taskboardCitations": "./src/fork/taskboardCitations.ts",
     "./fork/cjkLinkEnd": "./src/fork/cjkLinkEnd.ts",
     "./fork/voiceTranscription": "./src/fork/voiceTranscription.ts",

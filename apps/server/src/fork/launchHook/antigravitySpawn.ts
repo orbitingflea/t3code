@@ -1,6 +1,6 @@
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import type { AntigravityAuthMethod } from "@t3tools/contracts/settings";
-import { AGENT_BASE_DIR_ENV } from "@t3tools/shared/agentEnvironment";
+import { AGENT_BASE_DIR_ENV } from "../agentEnvironment.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
