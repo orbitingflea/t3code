@@ -1804,6 +1804,8 @@
   "080216bcb7953282": "Vorschau-Browser",
   "cc274ca68179cb42": "Browserzugriff für Agenten",
   "f10b70ce3d236ea6": "Agenten den In-App-Vorschau-Browser nutzen lassen.",
+  "1ad25441a030d246": "Eigenen Browser bevorzugen",
+  "8c100161d174cd74": "Agenten öffnen Seiten in einem von dir gekoppelten Browser statt in der integrierten Vorschau, sobald einer verbunden ist.",
   "053874d81eaeaa89": "Nutzungslimits",
   "0b9bf3c26e587da8": "Nach Nutzungslimits fortsetzen",
   "537b13fd9a0e132a": "Threads automatisch fortsetzen, wenn ihre Nutzungslimits zurückgesetzt werden. Du kannst das automatische Fortsetzen in jedem Thread abbrechen.",

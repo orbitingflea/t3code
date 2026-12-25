@@ -1776,6 +1776,8 @@
   "080216bcb7953282": "Preview browser",
   "cc274ca68179cb42": "Agent browser access",
   "f10b70ce3d236ea6": "Allow agents to use the in-app preview browser.",
+  "1ad25441a030d246": "Prefer your own browser",
+  "8c100161d174cd74": "Agents open pages in a browser you paired instead of the built-in preview, whenever one is connected.",
   "053874d81eaeaa89": "Usage limits",
   "0b9bf3c26e587da8": "Resume after usage limits",
   "537b13fd9a0e132a": "Automatically resume threads when their usage limits reset. You can cancel auto-resume in each thread.",

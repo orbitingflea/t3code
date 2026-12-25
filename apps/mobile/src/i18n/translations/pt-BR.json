@@ -1776,6 +1776,8 @@
   "080216bcb7953282": "Navegador de pré-visualização",
   "cc274ca68179cb42": "Acesso dos agentes ao navegador",
   "f10b70ce3d236ea6": "Permite que os agentes usem o navegador de pré-visualização do app.",
+  "1ad25441a030d246": "Preferir seu próprio navegador",
+  "8c100161d174cd74": "Os agentes abrem páginas em um navegador que você pareou em vez da prévia integrada, sempre que houver um conectado.",
   "053874d81eaeaa89": "Limites de uso",
   "0b9bf3c26e587da8": "Retomar após limites de uso",
   "537b13fd9a0e132a": "Retoma as threads automaticamente quando os limites de uso delas forem redefinidos. Você pode cancelar a retomada automática em cada thread.",

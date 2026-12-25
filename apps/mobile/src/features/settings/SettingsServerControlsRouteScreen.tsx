@@ -441,6 +441,21 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     disabled={disabledFor("enableAgentBrowserAccess")}
                     onValueChange={(value) => write({ enableAgentBrowserAccess: value })}
                   />
+                  <View className="border-t border-border-subtle">
+                    <SettingsSwitchRow
+                      icon="safari"
+                      label={gt`Prefer your own browser`}
+                      subtitle={managedSubtitle(
+                        "preferExternalBrowser",
+                        projectSelected
+                          ? gt`Environment-wide setting. Select All projects to change it.`
+                          : gt`Agents open pages in a browser you paired instead of the built-in preview, whenever one is connected.`,
+                      )}
+                      value={uniform("preferExternalBrowser")}
+                      disabled={disabledFor("preferExternalBrowser")}
+                      onValueChange={(value) => write({ preferExternalBrowser: value })}
+                    />
+                  </View>
                 </SettingsSection>
                 <AutoSettleSettingsRows write={write} pending={pendingWrites > 0} />
                 {rememberedApprovals.length > 0 ? (
