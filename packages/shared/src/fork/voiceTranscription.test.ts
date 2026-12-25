@@ -608,7 +608,7 @@ describe("voiceTranscription shared helpers", () => {
     expect(label([], null)).toBe("Default (Gemini Helium)");
     expect(label([], "gemini-helium")).toBe("Gemini Helium");
     expect(label([], "gemini-3.8-flash")).toBe("gemini-3.8-flash");
-    expect(label([], "gemini-3.8-flash-high")).toBe("gemini-3.8-flash");
+    expect(label([], "gemini-3.8-flash-high")).toBe("gemini-3.8-flash-high");
     expect(label([], "gemini-carbon")).toBeNull();
     expect(label([{ ...flash, supportsAudioInput: false }], null)).toBeNull();
     expect(

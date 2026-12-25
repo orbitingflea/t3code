@@ -145,12 +145,11 @@ function findVoiceTranscriptionModel(
   const models = voiceTranscriptionModels(provider);
   const listed = (slug: string) =>
     models.find((model) => model.slug === slug || model.aliases?.includes(slug) === true);
-  const current = saved.replace(LEGACY_THOUGHT_LEVEL_SUFFIX, "");
   return (
     listed(saved) ??
-    listed(current) ??
-    (provider.models.length === 0 && antigravityModelSupportsAudioInput(current)
-      ? unlistedAudioModel(current, current)
+    listed(saved.replace(LEGACY_THOUGHT_LEVEL_SUFFIX, "")) ??
+    (provider.models.length === 0 && antigravityModelSupportsAudioInput(saved)
+      ? unlistedAudioModel(saved, saved)
       : undefined)
   );
 }
@@ -182,7 +181,7 @@ type VoiceTranscriptionTarget =
   | {
       readonly available: true;
       readonly instanceId: ProviderInstanceId;
-      /** The catalog entry to run, never an alias or a legacy ID. */
+      /** The catalog entry to run, or the saved ID while the catalog is still empty. */
       readonly model: VoiceTranscriptionModel;
       readonly thoughtLevel: string;
     }
@@ -255,9 +254,7 @@ function savedThoughtLevel(saved: ModelSelection, model: VoiceTranscriptionModel
     ({ id }) => id === reasoningId || id === "thought_level" || id === "thinking_level",
   )?.value;
   if (typeof option === "string" && option.trim().length > 0) return option.trim();
-  const legacyLevel =
-    saved.model === model.slug ? undefined : LEGACY_THOUGHT_LEVEL_SUFFIX.exec(saved.model)?.[1];
-  return legacyLevel ?? defaultThoughtLevel(model).id;
+  return LEGACY_THOUGHT_LEVEL_SUFFIX.exec(saved.model)?.[1] ?? defaultThoughtLevel(model).id;
 }
 
 export function defaultVoiceTranscriptionModelOptions(
