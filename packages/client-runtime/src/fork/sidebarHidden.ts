@@ -35,13 +35,21 @@ export const showHidden: ThreadShellUpdate = (thread) =>
         snoozedUntil: null,
       };
 
-/** Hide holds through new activity, so a queued Hide is judged without the thread's work. */
+/** Hide holds through new activity, so a queued Hide is judged without what activity changes. */
 export const judgedThread = (
   action: PendingThreadTriage["action"],
   thread: OrchestrationV2ThreadShell,
 ): OrchestrationV2ThreadShell =>
   action.type === "hide"
-    ? { ...thread, latestRunId: null, status: "idle", itemCount: 0, pendingRuntimeRequest: null }
+    ? {
+        ...thread,
+        latestRunId: null,
+        status: "idle",
+        itemCount: 0,
+        pendingRuntimeRequest: null,
+        settledOverride: null,
+        settledAt: null,
+      }
     : thread;
 
 export const showUnhidden: ThreadShellUpdate = (thread, now) => ({

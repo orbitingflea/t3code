@@ -144,8 +144,8 @@ describe("client-runtime fork/sidebarHidden", () => {
 
 describe("Hide queued offline on a running thread", () => {
   const environmentId = EnvironmentId.make("environment-1");
-  const running = makeShell({ status: "running", itemCount: 1 });
-  const worked = { ...running, status: "completed" as const, itemCount: 3 };
+  const running = makeShell({ status: "running", itemCount: 1, settledOverride: "active" });
+  const worked = makeShell({ status: "completed", itemCount: 3 });
   const shellOf = (
     status: EnvironmentShellState["status"],
     thread: OrchestrationV2ThreadShell,
