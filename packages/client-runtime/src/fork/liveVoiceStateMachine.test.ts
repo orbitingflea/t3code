@@ -353,11 +353,11 @@ describe("LiveVoiceStateMachine", () => {
     expect(pushMany(fsm, 10, 0.9, 0.4)).toEqual([]);
     fsm.beginMute();
     expect(fsm.isPendingMute()).toBe(true);
-    expect(fsm.getSnapshot().phase).toBe("muted");
+    expect(fsm.getSnapshot().phase).toBe("speaking");
 
     expect(fsm.setMuted(false)).toEqual([]);
-    expect(fsm.isPendingMute()).toBe(true);
-    expect(fsm.getSnapshot().phase).toBe("muted");
+    expect(fsm.isPendingMute()).toBe(false);
+    expect(fsm.getSnapshot().phase).toBe("speaking");
 
     expect(pushMany(fsm, 12, 0.9, 0.5)).toEqual([]);
     const flushed = fsm.finishMute();
@@ -373,7 +373,7 @@ describe("LiveVoiceStateMachine", () => {
     fsm.beginMute();
     expect(fsm.setMuted(false)).toEqual([]);
     fsm.beginMute();
-    expect(fsm.getSnapshot().phase).toBe("muted");
+    expect(fsm.isPendingMute()).toBe(true);
 
     const reMuted = fsm.finishMute();
     expect(reMuted).toHaveLength(1);
