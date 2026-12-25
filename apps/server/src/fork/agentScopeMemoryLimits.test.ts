@@ -60,8 +60,6 @@ const withMemoryEnv = <A, E>(
     readonly env?: Readonly<Record<string, string | undefined>>;
     readonly total?: number;
     readonly swapKb?: number;
-    readonly hasOtherLiveOwner?: boolean;
-    readonly sliceActiveState?: string;
     readonly failProbeUntilSliceUpdated?: boolean;
   },
   body: (input: {
@@ -90,7 +88,7 @@ const withMemoryEnv = <A, E>(
       run: ({ args }) =>
         Effect.sync(() => {
           calls.push(args);
-          const [, verb, target, slice] = args;
+          const [, verb, , slice] = args;
           if (verb === "--scope" && options.failProbeUntilSliceUpdated === true && !sliceUpdated) {
             return runOutput("", 1);
           }
@@ -99,11 +97,7 @@ const withMemoryEnv = <A, E>(
             return runOutput("");
           }
           if (verb === "show") {
-            const active =
-              target === "app-t3code-agents.slice"
-                ? (options.sliceActiveState ?? "inactive")
-                : "inactive";
-            return runOutput(`LoadState=not-found\nActiveState=${active}\nResult=success\n`);
+            return runOutput("LoadState=not-found\nActiveState=inactive\nResult=success\n");
           }
           return runOutput("");
         }),
@@ -112,7 +106,7 @@ const withMemoryEnv = <A, E>(
     const fileSystem = yield* FileSystem.FileSystem;
     const scope = yield* make.pipe(
       Effect.provideService(ProviderProcesses.ProviderProcesses, {
-        hasOtherLiveOwner: options.hasOtherLiveOwner ?? false,
+        hasOtherLiveOwner: false,
       }),
       Effect.provideService(ProcessRunner.ProcessRunner, runner),
       Effect.provideService(HostProcess.Platform, "linux"),
@@ -177,7 +171,6 @@ describe("fork/agentScopeMemoryLimits", () => {
       return readAgentScopeMemoryPolicy({ T3CODE_AGENT_SLICE_MEMORY_MAX: raw }).pipe(
         Effect.tap((policy) =>
           Effect.sync(() => {
-            expect(policy.hasSliceOverride).toBe(true);
             expect(policy.resolveSliceLimits(defaultWithSwap, 16 * GiB)).toEqual({
               high: expectedHigh,
               max: expectedMax,
@@ -213,7 +206,6 @@ describe("fork/agentScopeMemoryLimits", () => {
       }).pipe(
         Effect.tap((policy) =>
           Effect.sync(() => {
-            expect(policy.hasSliceOverride).toBe(false);
             expect(policy.resolveSliceLimits(defaultNoSwap, 16 * GiB)).toEqual(defaultNoSwap);
             expect(policy.scopeProperties(16 * GiB)).toEqual(["--property=MemoryMax=infinity"]);
             const warnings = logs.filter((entry) => entry.logLevel === "Warn");
@@ -316,15 +308,14 @@ describe("fork/agentScopeMemoryLimits", () => {
   );
 
   it.effect(
-    "recovers startup probe by applying slice MemoryMax when a previous low cap kills the first probe",
+    "recovers startup probe from a low cap even when unset and continues tracking RAM grow/shrink",
     () =>
       withMemoryEnv(
         {
           swapKb: 0,
           failProbeUntilSliceUpdated: true,
-          env: { T3CODE_AGENT_SLICE_MEMORY_MAX: "12G" },
         },
-        ({ scope, calls }) =>
+        ({ scope, calls, memory }) =>
           Effect.gen(function* () {
             const launch = yield* scope.wrap({
               command: "agent",
@@ -336,24 +327,17 @@ describe("fork/agentScopeMemoryLimits", () => {
             expect(sliceMemoryCalls(calls)).toEqual([
               ["MemoryHigh=infinity", `MemoryMax=${12 * GiB}`],
             ]);
-          }),
-      ),
-  );
 
-  it.effect(
-    "preserves shared agent slice MemoryMax when another instance already owns an active slice and override is unset",
-    () =>
-      withMemoryEnv({ sliceActiveState: "active" }, ({ scope, calls }) =>
-        Effect.gen(function* () {
-          const launch = yield* scope.wrap({
-            command: "agent",
-            args: [],
-            name: "claude",
-            threadId: "a",
-          });
-          expect(launch.unit).toBeDefined();
-          expect(sliceMemoryCalls(calls)).toEqual([]);
-        }),
+            memory.total = 32 * GiB;
+            yield* scope.wrap({ command: "agent", args: [], name: "claude", threadId: "a" });
+            memory.total = 16 * GiB;
+            yield* scope.wrap({ command: "agent", args: [], name: "claude", threadId: "a" });
+            expect(sliceMemoryCalls(calls)).toEqual([
+              ["MemoryHigh=infinity", `MemoryMax=${12 * GiB}`],
+              ["MemoryHigh=infinity", `MemoryMax=${28 * GiB}`],
+              ["MemoryHigh=infinity", `MemoryMax=${12 * GiB}`],
+            ]);
+          }),
       ),
   );
 });
