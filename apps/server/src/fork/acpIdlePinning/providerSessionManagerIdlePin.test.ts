@@ -127,7 +127,7 @@ function makeTestLayer(options: {
               : { accountChanged: options.accountChanged }),
             ensureThread: () => Effect.die("unused"),
             resumeThread: () => Effect.die("unused"),
-            startTurn: () => Effect.die("unused"),
+            startTurn: () => Effect.void,
             steerTurn: () => Effect.die("unused"),
             interruptTurn: () => Effect.void,
             respondToRuntimeRequest: () => Effect.void,
@@ -394,7 +394,11 @@ it.effect(
     }),
 );
 
-it.effect("does not block releaseIfAccountChanged when only idlePinState is active", () =>
+it.effect.each([
+  { name: "an idle session, even while pinned", work: "none", opens: 2 },
+  { name: "no session with pending background work", work: "background", opens: 1 },
+  { name: "no session with a running turn", work: "turn", opens: 1 },
+] as const)("an account change restarts $name", ({ work, opens }) =>
   Effect.gen(function* () {
     const counters = yield* Ref.make({ opens: 0, closes: 0 });
     const accountChanged = yield* Ref.make(false);
@@ -402,6 +406,7 @@ it.effect("does not block releaseIfAccountChanged when only idlePinState is acti
     const program = Effect.gen(function* () {
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const threadA = ThreadId.make("thread-idle-pin-acct-a");
       const threadB = ThreadId.make("thread-idle-pin-acct-b");
       const providerSessionId = idAllocator.derive.providerSession({
@@ -409,12 +414,51 @@ it.effect("does not block releaseIfAccountChanged when only idlePinState is acti
       });
       yield* seedThread(threadA);
       yield* seedThread(threadB);
-      yield* manager.open({
+      const session = yield* manager.open({
         threadId: threadA,
         providerSessionId,
         modelSelection: MODEL_SELECTION,
         runtimePolicy: RUNTIME_POLICY,
       });
+      if (work === "turn") {
+        const appThread = yield* projectionStore.getThread(threadA);
+        const runId = idAllocator.derive.run({ threadId: threadA, ordinal: 1 });
+        yield* session.startTurn({
+          appThread,
+          threadId: threadA,
+          runId,
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+          rootNodeId: idAllocator.derive.rootNode({ runId }),
+          providerThread: {
+            id: appThread.activeProviderThreadId!,
+            driver: DRIVER,
+            providerInstanceId: INSTANCE_ID,
+            providerSessionId,
+            appThreadId: threadA,
+            ownerNodeId: null,
+            nativeThreadRef: null,
+            nativeConversationHeadRef: null,
+            status: "idle",
+            firstRunOrdinal: null,
+            lastRunOrdinal: null,
+            handoffIds: [],
+            forkedFrom: null,
+            createdAt: appThread.createdAt,
+            updatedAt: appThread.createdAt,
+          },
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: yield* idAllocator.allocate.message({ threadId: threadA, ordinal: 1 }),
+            text: "turn",
+            attachments: [],
+          },
+          modelSelection: MODEL_SELECTION,
+          runtimePolicy: RUNTIME_POLICY,
+        });
+      }
 
       yield* Ref.set(accountChanged, true);
       yield* manager.open({
@@ -423,9 +467,7 @@ it.effect("does not block releaseIfAccountChanged when only idlePinState is acti
         modelSelection: MODEL_SELECTION,
         runtimePolicy: RUNTIME_POLICY,
       });
-      const counts = yield* Ref.get(counters);
-      assert.equal(counts.opens, 2);
-      assert.equal(counts.closes, 1);
+      assert.deepEqual(yield* Ref.get(counters), { opens, closes: opens - 1 });
     });
 
     yield* program.pipe(
@@ -434,7 +476,7 @@ it.effect("does not block releaseIfAccountChanged when only idlePinState is acti
           idleTimeoutMs: 60_000,
           maxIdlePinMs: 60_000,
           idlePinState: Effect.succeed({ active: true, lastActivityAtMs: 0 }),
-          hasPendingBackgroundWork: Effect.succeed(false),
+          hasPendingBackgroundWork: Effect.succeed(work === "background"),
           accountChanged: Ref.get(accountChanged),
           counters,
         }),

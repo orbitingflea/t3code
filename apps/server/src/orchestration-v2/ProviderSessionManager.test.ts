@@ -4,7 +4,7 @@ import * as NetAddress from "effect/net/NetAddress";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import type { McpServerProjectOverrides, ThreadToolOverrides } from "@t3tools/contracts/agentTools";
+import type { ThreadToolOverrides, McpServerProjectOverrides } from "@t3tools/contracts/agentTools";
 import {
   EnvironmentId,
   EventId,
@@ -14,16 +14,16 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  missingWorkspaceMessage,
   type OrchestrationV2AppThread,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
+  missingWorkspaceMessage,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  type ServerSettings as ServerSettingsType,
   ServerSettingsError,
+  type ServerSettings as ServerSettingsType,
 } from "@t3tools/contracts/settings";
 import type {
   ThreadPullRequestLink,
@@ -44,6 +44,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpServer from "effect/http/HttpServer";
 import * as SqlClient from "effect/sql/SqlClient";
+
 import { applyOrchestrationV2ProjectionEvent } from "../../../../packages/client-runtime/src/state/orchestrationV2Projection.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -59,8 +60,8 @@ import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
-  CodexProviderCapabilities,
   codexViewedIdlePolicy,
+  CodexProviderCapabilities,
 } from "./Adapters/CodexAdapterSupport.ts";
 import { normalizeCodexThreadLoadModelSelection } from "./Adapters/CodexAdapter.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -480,7 +481,6 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     }) => Effect.Effect<void>;
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
-    readonly accountChanged?: Effect.Effect<boolean>;
     readonly backgroundTasksEndWithProcess?: boolean;
     readonly canResumeAfterRestart?: boolean;
     readonly runtimeIdleTimeoutMs?: number;
@@ -626,9 +626,6 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
             : {
                 hasPendingBackgroundWorkForThread: () => options.hasPendingBackgroundWorkForThread!,
               }),
-          ...(options.accountChanged === undefined
-            ? {}
-            : { accountChanged: options.accountChanged }),
           ensureThread: () => unimplemented("ensureThread unused in test"),
           resumeThread: (threadInput) =>
             Ref.update(state, (current) => ({
@@ -745,7 +742,6 @@ function layerTest(input: {
   };
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
-  readonly accountChanged?: Effect.Effect<boolean>;
   readonly backgroundTasksEndWithProcess?: boolean;
   readonly canResumeAfterRestart?: boolean;
   readonly runtimeIdleTimeoutMs?: number;
@@ -812,7 +808,6 @@ function layerTest(input: {
       ...(input.hasPendingBackgroundWorkForThread === undefined
         ? {}
         : { hasPendingBackgroundWorkForThread: input.hasPendingBackgroundWorkForThread }),
-      ...(input.accountChanged === undefined ? {} : { accountChanged: input.accountChanged }),
       ...(input.backgroundTasksEndWithProcess === undefined
         ? {}
         : { backgroundTasksEndWithProcess: input.backgroundTasksEndWithProcess }),
@@ -2847,97 +2842,6 @@ it.effect("ProviderSessionManagerV2 terminal detach revokes the thread's MCP cre
 
     yield* effect.pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1_000, mcpConfigs })));
   }),
-);
-
-it.effect.each([
-  { name: "idle", running: "none", pendingWork: false, restarted: true },
-  { name: "a turn is running", running: "turn", pendingWork: false, restarted: false },
-  { name: "a compaction is running", running: "compaction", pendingWork: false, restarted: false },
-  { name: "a resumed turn is running", running: "resume", pendingWork: false, restarted: false },
-  { name: "background work is pending", running: "none", pendingWork: true, restarted: false },
-] as const)(
-  "ProviderSessionManagerV2 restarts a session whose account changed only when $name",
-  ({ running, pendingWork, restarted }) =>
-    Effect.gen(function* () {
-      const state = yield* Ref.make(emptyState);
-      const accountChanged = yield* Ref.make(false);
-      const effect = Effect.gen(function* () {
-        const eventSink = yield* EventSink.EventSinkV2;
-        const idAllocator = yield* IdAllocator.IdAllocatorV2;
-        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
-        const now = yield* DateTime.now;
-        const threadA = ThreadId.make("thread-provider-session-manager-account-a");
-        const threadB = ThreadId.make("thread-provider-session-manager-account-b");
-        const providerSessionId = idAllocator.derive.providerSession({
-          providerInstanceId: modelSelection.instanceId,
-        });
-        yield* eventSink.write({
-          events: [
-            yield* makeThreadCreatedEvent({ idAllocator, threadId: threadA, now }),
-            yield* makeThreadCreatedEvent({ idAllocator, threadId: threadB, now }),
-          ],
-        });
-        const open = (threadId: ThreadId) =>
-          manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
-        const first = yield* open(threadA);
-        yield* first.events.pipe(Stream.runDrain, Effect.forkScoped);
-        if (running !== "none") {
-          const runId = idAllocator.derive.run({ threadId: threadA, ordinal: 1 });
-          const start =
-            running === "resume"
-              ? (input: ProviderAdapter.ProviderAdapterTurnInput) =>
-                  first.resumeTurn!({ ...input, messageId: input.message.messageId })
-              : running === "turn"
-                ? first.startTurn
-                : first.compactThread!;
-          yield* start({
-            appThread: (yield* projectionStore.getThreadProjection(threadA)).thread,
-            threadId: threadA,
-            runId,
-            runOrdinal: 1,
-            providerTurnOrdinal: 1,
-            attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
-            rootNodeId: idAllocator.derive.rootNode({ runId }),
-            providerThread: makeProviderThread({
-              idAllocator,
-              threadId: threadA,
-              providerSessionId,
-              now,
-            }),
-            message: {
-              createdBy: "user",
-              creationSource: "web",
-              messageId: yield* idAllocator.allocate.message({ threadId: threadA, ordinal: 1 }),
-              text: "turn",
-              attachments: [],
-            },
-            modelSelection,
-            runtimePolicy,
-          });
-        }
-
-        yield* open(threadB);
-        assert.equal((yield* Ref.get(state)).openCount, 1);
-
-        yield* Ref.set(accountChanged, true);
-        yield* open(threadB);
-        const after = yield* Ref.get(state);
-        assert.equal(after.openCount, restarted ? 2 : 1);
-        assert.equal(after.closeCount, restarted ? 1 : 0);
-      });
-
-      yield* effect.pipe(
-        Effect.provide(
-          layerTest({
-            state,
-            idleTimeoutMs: 60_000,
-            accountChanged: Ref.get(accountChanged),
-            hasPendingBackgroundWork: Effect.succeed(pendingWork),
-          }),
-        ),
-      );
-    }),
 );
 
 it.effect.each([

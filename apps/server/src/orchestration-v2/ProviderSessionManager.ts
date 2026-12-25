@@ -3290,7 +3290,7 @@ export const layerWithOptions = (
               ),
             ),
           );
-        const decorated: ProviderAdapter.ProviderAdapterSessionRuntime = {
+        return {
           ...runtime,
           // Pi replaces its session snapshot as metadata changes.
           get providerSession() {
@@ -3320,23 +3320,13 @@ export const layerWithOptions = (
                     modelSelection: input.modelSelection,
                     runtimePolicy: input.runtimePolicy,
                   }),
-                }).pipe(
-                  Effect.andThen(
-                    launchHook.observeProviderThread(providerSessionId, providerThread),
-                  ),
-                ),
+                }),
               ),
             ),
           resumeThread: (input) => {
             const threadId = input.threadId ?? input.providerThread.appThreadId;
             if (threadId === null || threadId === undefined) {
-              return runtime
-                .resumeThread(input)
-                .pipe(
-                  Effect.tap((providerThread) =>
-                    launchHook.observeProviderThread(providerSessionId, providerThread),
-                  ),
-                );
+              return runtime.resumeThread(input);
             }
             const providerThreadKey = providerThreadLoadKey({
               runtime,
@@ -3381,11 +3371,7 @@ export const layerWithOptions = (
                       ? {}
                       : { runtimePolicy: input.runtimePolicy }),
                   }),
-                }).pipe(
-                  Effect.andThen(
-                    launchHook.observeProviderThread(providerSessionId, providerThread),
-                  ),
-                ),
+                }),
               ),
             );
           },
@@ -3413,11 +3399,7 @@ export const layerWithOptions = (
                       ? {}
                       : { runtimePolicy: input.runtimePolicy }),
                   }),
-                }).pipe(
-                  Effect.andThen(
-                    launchHook.observeProviderThread(providerSessionId, providerThread),
-                  ),
-                ),
+                }),
               ),
             ),
           startTurn: (input) =>
@@ -3425,9 +3407,6 @@ export const layerWithOptions = (
               prepareTextCache(input.message.attachments).pipe(
                 Effect.andThen(agentFeedbackMode),
                 Effect.flatMap((agentFeedback) => runtime.startTurn({ ...input, agentFeedback })),
-                Effect.tap(() =>
-                  launchHook.observeProviderThread(providerSessionId, input.providerThread),
-                ),
                 turnMetrics("send", input.modelSelection.model),
               ),
             ),
@@ -3528,14 +3507,6 @@ export const layerWithOptions = (
               ),
             ),
         };
-        if (runtime.canResumeAfterRestart !== undefined) {
-          Object.defineProperty(decorated, "canResumeAfterRestart", {
-            enumerable: true,
-            configurable: true,
-            get: () => runtime.canResumeAfterRestart === true,
-          });
-        }
-        return decorated;
       };
 
       const persistProviderSessionUpdate = Effect.fn(

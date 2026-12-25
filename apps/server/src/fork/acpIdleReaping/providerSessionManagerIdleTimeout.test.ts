@@ -249,13 +249,12 @@ describe("ProviderSessionManagerV2 resumable ACP idle timeout & dynamic growth g
           const threadId = ThreadId.make("thread-acp-resumable-2m");
           const providerSessionId = yield* seedThread(threadId);
 
-          const exposed = yield* manager.open({
+          yield* manager.open({
             threadId,
             providerSessionId,
             modelSelection: MODEL_SELECTION,
             runtimePolicy: RUNTIME_POLICY,
           });
-          assert.equal(exposed.canResumeAfterRestart, true);
 
           yield* TestClock.adjust("119 seconds");
           assert.equal((yield* Ref.get(counters)).closes, 0);
@@ -275,98 +274,86 @@ describe("ProviderSessionManagerV2 resumable ACP idle timeout & dynamic growth g
       }),
   );
 
-  it.effect(
-    "keeps non-resumable ACP and non-ACP sessions on the 30-minute idle timeout and preserves optionality on decorated runtimes",
-    () =>
-      Effect.gen(function* () {
-        for (const mode of ["acp-false", "undefined"] as const) {
-          const counters = yield* Ref.make({ opens: 0, closes: 0 });
-          yield* Effect.gen(function* () {
-            const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-            const threadId = ThreadId.make(`thread-non-resumable-${mode}`);
-            const providerSessionId = yield* seedThread(threadId);
-
-            const exposed = yield* manager.open({
-              threadId,
-              providerSessionId,
-              modelSelection: MODEL_SELECTION,
-              runtimePolicy: RUNTIME_POLICY,
-            });
-            if (mode === "undefined") {
-              assert.equal("canResumeAfterRestart" in exposed, false);
-              assert.equal(exposed.canResumeAfterRestart, undefined);
-            } else {
-              assert.equal(exposed.canResumeAfterRestart, false);
-            }
-
-            yield* TestClock.adjust("29 minutes");
-            assert.equal((yield* Ref.get(counters)).closes, 0);
-            assert.equal(yield* manager.isLive(providerSessionId), true);
-
-            yield* TestClock.adjust("1 minute");
-            assert.equal((yield* Ref.get(counters)).closes, 1);
-            assert.equal(yield* manager.isLive(providerSessionId), false);
-          }).pipe(
-            Effect.provide(
-              makeTestLayer({
-                supportsNativeResume: false,
-                ...(mode === "acp-false" ? { getCanResumeAfterRestart: () => false } : {}),
-                counters,
-              }),
-            ),
-          );
-        }
-      }),
-  );
-
-  it.effect(
-    "forwards live canResumeAfterRestart via decorateRuntime and extends an armed 2-minute timer to 30 minutes on downgrade",
-    () =>
-      Effect.gen(function* () {
-        let resumable = true;
+  it.effect("keeps non-resumable ACP and non-ACP sessions on the 30-minute idle timeout", () =>
+    Effect.gen(function* () {
+      for (const mode of ["acp-false", "undefined"] as const) {
         const counters = yield* Ref.make({ opens: 0, closes: 0 });
         yield* Effect.gen(function* () {
           const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-          const threadId = ThreadId.make("thread-acp-dynamic-growth");
+          const threadId = ThreadId.make(`thread-non-resumable-${mode}`);
           const providerSessionId = yield* seedThread(threadId);
 
-          const exposed = yield* manager.open({
+          yield* manager.open({
             threadId,
             providerSessionId,
             modelSelection: MODEL_SELECTION,
             runtimePolicy: RUNTIME_POLICY,
           });
-          assert.equal(exposed.canResumeAfterRestart, true);
 
-          // Flip to non-resumable while the 2-minute timer is already armed.
-          yield* TestClock.adjust("1 minute");
-          resumable = false;
-          assert.equal(exposed.canResumeAfterRestart, false);
-
-          // At 2 minutes the armed timer wakes up, sees 30m > 2m, and extends by 28m instead of reaping.
-          yield* TestClock.adjust("1 minute");
+          yield* TestClock.adjust("29 minutes");
           assert.equal((yield* Ref.get(counters)).closes, 0);
           assert.equal(yield* manager.isLive(providerSessionId), true);
 
-          // Still alive at 29m59s.
-          yield* TestClock.adjust("27 minutes");
-          yield* TestClock.adjust("59 seconds");
-          assert.equal((yield* Ref.get(counters)).closes, 0);
-
-          // Released at 30m.
-          yield* TestClock.adjust("1 second");
+          yield* TestClock.adjust("1 minute");
           assert.equal((yield* Ref.get(counters)).closes, 1);
           assert.equal(yield* manager.isLive(providerSessionId), false);
         }).pipe(
           Effect.provide(
             makeTestLayer({
               supportsNativeResume: false,
-              getCanResumeAfterRestart: () => resumable,
+              ...(mode === "acp-false" ? { getCanResumeAfterRestart: () => false } : {}),
               counters,
             }),
           ),
         );
-      }),
+      }
+    }),
+  );
+
+  it.effect("extends an armed 2-minute timer to 30 minutes on downgrade", () =>
+    Effect.gen(function* () {
+      let resumable = true;
+      const counters = yield* Ref.make({ opens: 0, closes: 0 });
+      yield* Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const threadId = ThreadId.make("thread-acp-dynamic-growth");
+        const providerSessionId = yield* seedThread(threadId);
+
+        yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection: MODEL_SELECTION,
+          runtimePolicy: RUNTIME_POLICY,
+        });
+
+        // Flip to non-resumable while the 2-minute timer is already armed.
+        yield* TestClock.adjust("1 minute");
+        resumable = false;
+
+        // At 2 minutes the armed timer wakes up, sees 30m > 2m, and extends by 28m instead of reaping.
+        yield* TestClock.adjust("1 minute");
+        assert.equal((yield* Ref.get(counters)).closes, 0);
+        assert.equal(yield* manager.isLive(providerSessionId), true);
+
+        // Still alive at 29m59s.
+        yield* TestClock.adjust("27 minutes");
+        yield* TestClock.adjust("59 seconds");
+        assert.equal((yield* Ref.get(counters)).closes, 0);
+
+        // Released at 30m.
+        yield* TestClock.adjust("1 second");
+        assert.equal((yield* Ref.get(counters)).closes, 1);
+        assert.equal(yield* manager.isLive(providerSessionId), false);
+      }).pipe(
+        Effect.provide(
+          makeTestLayer({
+            supportsNativeResume: false,
+            getCanResumeAfterRestart: () => resumable,
+            counters,
+          }),
+        ),
+      );
+    }),
   );
 
   it.effect(
