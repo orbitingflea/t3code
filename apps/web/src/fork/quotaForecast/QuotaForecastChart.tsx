@@ -143,7 +143,8 @@ function sampleSeriesAt(
     };
   }
 
-  const isHistory = targetTsMs <= series.nowMs && series.historyPoints.length > 0;
+  const historyEnd = series.historyPoints.at(-1);
+  const isHistory = historyEnd !== undefined && targetTsMs <= historyEnd.tsMs;
   const pts = isHistory ? series.historyPoints : series.forecastPoints;
   if (pts.length === 0) return null;
 
@@ -241,9 +242,7 @@ export function QuotaForecastChart({
   const xTicks = computeXTicks(series.startMs, series.nowMs, series.endMs, plotWidth);
   const resetMarkers = series.forecastPoints.filter((pt) => Boolean(pt.resetEvents?.length));
   const depletionX =
-    series.firstDepletionAtMs !== null &&
-    series.firstDepletionAtMs >= series.nowMs &&
-    series.firstDepletionAtMs <= series.endMs
+    series.firstDepletionAtMs !== null && series.firstDepletionAtMs <= series.endMs
       ? toX(series.firstDepletionAtMs)
       : null;
 
