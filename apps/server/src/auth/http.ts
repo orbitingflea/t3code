@@ -1,13 +1,13 @@
 import {
+  authScopeRequiredResponse,
   AuthAccessTokenType,
   AuthAccessWriteScope,
-  type AuthEnvironmentScope,
-  AuthGrantScope,
   AuthStandardClientScopes,
+  AuthGrantScope,
+  mcpClientScopes,
+  type AuthEnvironmentScope,
   type AuthWebSocketTicketUse,
   authScopeDelegatedBy,
-  authScopeRequiredResponse,
-  mcpClientScopes,
 } from "@t3tools/contracts/auth";
 import type { DpopFailureReason } from "@t3tools/contracts/baseSchemas";
 import {
@@ -15,19 +15,19 @@ import {
   EnvironmentScopeRequiredError,
 } from "@t3tools/contracts/environmentConnectHttp";
 import {
-  type EnvironmentAuthCredentialFailureReason,
   EnvironmentAuthInvalidError,
-  type EnvironmentAuthInvalidReason,
-  EnvironmentAuthenticatedAuth,
-  EnvironmentAuthenticatedPrincipal,
   EnvironmentConnectApprovalPendingError,
   EnvironmentHttpApi,
   EnvironmentInternalError,
-  type EnvironmentInternalErrorReason,
   EnvironmentOperationForbiddenError,
   EnvironmentRequestInvalidError,
-  type EnvironmentRequestInvalidReason,
   EnvironmentResourceNotFoundError,
+  EnvironmentAuthenticatedAuth,
+  EnvironmentAuthenticatedPrincipal,
+  type EnvironmentAuthCredentialFailureReason,
+  type EnvironmentAuthInvalidReason,
+  type EnvironmentInternalErrorReason,
+  type EnvironmentRequestInvalidReason,
   type EnvironmentResourceNotFoundReason,
 } from "@t3tools/contracts/environmentHttp";
 import { parseOAuthScope } from "@t3tools/shared/oauthScope";
@@ -43,7 +43,6 @@ import * as Cookies from "effect/http/Cookies";
 import * as HttpEffect from "effect/http/HttpEffect";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
@@ -66,7 +65,7 @@ const appendDpopChallengeHeader = HttpEffect.appendPreResponseHandler((_request,
   Effect.succeed(HttpServerResponse.setHeader(response, "www-authenticate", "DPoP")),
 );
 
-const appendDpopChallengeOnUnauthorized =
+export const appendDpopChallengeOnUnauthorized =
   /* Request instrumentation already owns the span; keep this helper in that context. */
   Effect.fnUntraced(function* (error: EnvironmentAuthInvalidError) {
     const request = yield* HttpServerRequest.HttpServerRequest;
@@ -268,50 +267,6 @@ export const requireEnvironmentScope = Effect.fn("environment.auth.requireScope"
   return session;
 });
 
-const authenticateRequestSession = (
-  serverAuth: EnvironmentAuth.EnvironmentAuth["Service"],
-  request: HttpServerRequest.HttpServerRequest,
-) =>
-  serverAuth.authenticateHttpRequest(request).pipe(
-    Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
-      failEnvironmentAuthInvalid(
-        EnvironmentAuth.serverAuthCredentialReason(error),
-        EnvironmentAuth.serverAuthDpopFailureReason(error),
-        EnvironmentAuth.serverAuthCredentialFailureReason(error),
-      ),
-    ),
-    Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
-      failEnvironmentInternal("internal_error", error),
-    ),
-  );
-
-const authenticateRawRouteWithScope = Effect.fnUntraced(function* (
-  requiredScope: AuthEnvironmentScope,
-) {
-  const request = yield* HttpServerRequest.HttpServerRequest;
-  const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
-  const session = yield* authenticateRequestSession(serverAuth, request).pipe(
-    Effect.catchTags({ EnvironmentAuthInvalidError: appendDpopChallengeOnUnauthorized }),
-  );
-  if (!session.scopes.includes(requiredScope)) {
-    return yield* failEnvironmentScopeRequired(requiredScope);
-  }
-  return session;
-});
-
-export const withAuthenticatedRawRoute = <E, R>(
-  requiredScope: AuthEnvironmentScope,
-  handler: (
-    session: EnvironmentAuth.AuthenticatedSession,
-  ) => Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>,
-) =>
-  authenticateRawRouteWithScope(requiredScope).pipe(
-    Effect.matchEffect({
-      onFailure: HttpServerRespondable.toResponse,
-      onSuccess: handler,
-    }),
-  );
-
 export const layerAuthenticatedAuth = Layer.effect(
   EnvironmentAuthenticatedAuth,
   Effect.gen(function* () {
@@ -320,7 +275,18 @@ export const layerAuthenticatedAuth = Layer.effect(
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
         const startTime = yield* Clock.currentTimeNanos;
-        const session = yield* authenticateRequestSession(serverAuth, request);
+        const session = yield* serverAuth.authenticateHttpRequest(request).pipe(
+          Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
+            failEnvironmentAuthInvalid(
+              EnvironmentAuth.serverAuthCredentialReason(error),
+              EnvironmentAuth.serverAuthDpopFailureReason(error),
+              EnvironmentAuth.serverAuthCredentialFailureReason(error),
+            ),
+          ),
+          Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
+            failEnvironmentInternal("internal_error", error),
+          ),
+        );
         const endTime = yield* Clock.currentTimeNanos;
         const handler = httpEffect.pipe(
           Effect.provideService(EnvironmentAuthenticatedPrincipal, {

@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
+import type { SessionCredentialError } from "../auth/SessionStore.ts";
 
 const UNSAFE_NO_AUTH_ENV = "T3CODE_UNSAFE_NO_AUTH";
 const UNSAFE_NO_AUTH_REQUIRE_HEADER_ENV = "T3CODE_UNSAFE_NO_AUTH_REQUIRE_HEADER";
@@ -63,6 +64,15 @@ export const readUnsafeNoAuthPolicy = Effect.fn("ForkUnsafeNoAuth.readPolicy")(f
   }
   return policy;
 });
+
+/** The session has no stored row, so its own WebSocket ticket fails as an unknown session. */
+export const isUnsafeNoAuthTicketError = (
+  policy: UnsafeNoAuthPolicy,
+  error: SessionCredentialError,
+) =>
+  policy.mode !== "disabled" &&
+  error._tag === "UnknownWebSocketSessionError" &&
+  isUnsafeNoAuthSession(error.sessionId);
 
 function readPeerRemoteAddress(source: unknown): string | undefined {
   if (!source || typeof source !== "object") {

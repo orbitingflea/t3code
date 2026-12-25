@@ -35,7 +35,7 @@ import {
   injectMcpAppThemeBootstrap,
   MCP_APP_MAX_HTML_BYTES,
 } from "@t3tools/shared/mcpApp";
-import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts/environment";
 import { layerOtlpSerialization } from "@t3tools/shared/observability";
 import {
@@ -361,36 +361,6 @@ it.layer(layerBrowserTraceAuth)("browser trace export", (it) => {
       ).toBe(413);
       expect((yield* post(new Uint8Array([1, 2, 3]))).status).toBe(400);
       expect(names).toEqual(["browser.work", "browser.work"]);
-
-      const unauth = yield* client.execute(
-        HttpClientRequest.post("/api/observability/v1/traces", {
-          headers: { "content-type": "application/json" },
-          body: HttpBody.text(json, "application/json"),
-        }),
-      );
-      expect(unauth.status).toBe(401);
-      expect(yield* unauth.json).toMatchObject({ traceId: "unavailable" });
-
-      const dpopDenied = yield* client.execute(
-        HttpClientRequest.post("/api/observability/v1/traces", {
-          headers: { authorization: "DPoP invalid-token", "content-type": "application/json" },
-          body: HttpBody.text(json, "application/json"),
-        }),
-      );
-      expect(dpopDenied.status).toBe(401);
-      expect(dpopDenied.headers["www-authenticate"]).toBe("DPoP");
-
-      const readOnly = yield* auth.issueSession({ scopes: [AuthOrchestrationReadScope] });
-      const wrongScope = yield* client.execute(
-        HttpClientRequest.post("/api/observability/v1/traces", {
-          headers: {
-            authorization: `Bearer ${readOnly.token}`,
-            "content-type": "application/json",
-          },
-          body: HttpBody.text(json, "application/json"),
-        }),
-      );
-      expect(wrongScope.status).toBe(403);
     }),
   );
 

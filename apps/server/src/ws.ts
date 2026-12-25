@@ -173,9 +173,6 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as RpcServer from "effect/rpc/RpcServer";
-import { ANYTASK_WS_METHODS } from "@t3tools/contracts/fork/anytaskDashboard";
-import { HOST_MONITOR_WS_METHODS } from "@t3tools/contracts/fork/hostMonitor";
-import { QUOTA_FORECAST_WS_METHODS } from "@t3tools/contracts/fork/quotaForecast";
 
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
@@ -287,12 +284,7 @@ import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtoco
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as DeviceService from "./device/DeviceService.ts";
-import * as AnytaskBoard from "./fork/anytask/AnytaskBoard.ts";
-import * as HostMonitor from "./fork/hostMonitor/HostMonitorService.ts";
-import * as QuotaForecast from "./fork/quotaPool/QuotaForecastService.ts";
-import * as SpokenCallService from "./fork/spokenCall/SpokenCallService.ts";
-import * as TreeChatService from "./fork/treeChat/TreeChatService.ts";
-import * as ChatVoiceTranscriptionService from "./fork/voiceTranscription/ChatVoiceTranscriptionService.ts";
+import { type ForkWsRpcHandlers, makeForkWsRpcHandlers } from "./fork/wsRpcHandlers.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
 import * as ExternalBrowserGateway from "./preview/ExternalBrowserGateway.ts";
 import * as ExternalBrowserInstaller from "./preview/ExternalBrowserInstaller.ts";
@@ -3457,6 +3449,7 @@ const layerWsRpc = (
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
   settingsClient: ServerSettings.SettingsClient,
+  forkHandlers: ForkWsRpcHandlers,
   /** A direct connection can upload files above the usual limit. */
   directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"],
 ) =>
@@ -3521,12 +3514,6 @@ const layerWsRpc = (
         const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
         const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
         const deviceService = yield* DeviceService.DeviceService;
-        const anytaskBoard = yield* AnytaskBoard.orUnavailable;
-        const hostMonitor = yield* HostMonitor.orUnavailable;
-        const quotaForecast = yield* QuotaForecast.orUnavailable;
-        const spokenCall = yield* SpokenCallService.orUnavailable;
-        const treeChat = yield* TreeChatService.orUnavailable;
-        const chatVoiceTranscription = yield* ChatVoiceTranscriptionService.orUnavailable;
         const orchestrationEngine = yield* Orchestrator.OrchestratorV2;
         const random = yield* SecureRandom.SecureRandom;
         const serverCommandId = (tag: string) =>
@@ -5148,19 +5135,7 @@ const layerWsRpc = (
           [WS_METHODS.deviceDetail]: (input) => deviceService.detail(input),
           [WS_METHODS.deviceAction]: (input) => deviceService.action(input),
           [WS_METHODS.subscribeDeviceState]: (_input) => DeviceService.stateStream(deviceService),
-          [ANYTASK_WS_METHODS.getBoard]: (input) =>
-            input.rollupOnly
-              ? anytaskBoard.getThreadRollup(input.knownRollupVersion)
-              : anytaskBoard.getBoard,
-          [ANYTASK_WS_METHODS.readTask]: (input) => anytaskBoard.readTask(input.id),
-          ...SpokenCallService.makeSpokenCallWsRpcHandlers(spokenCall),
-          ...TreeChatService.makeTreeChatWsRpcHandlers(treeChat),
-          ...ChatVoiceTranscriptionService.makeVoiceTranscriptionWsRpcHandlers(
-            chatVoiceTranscription,
-          ),
-          [HOST_MONITOR_WS_METHODS.getSnapshot]: (input) => hostMonitor.getSnapshot(input),
-          [QUOTA_FORECAST_WS_METHODS.getHistory]: (input) => quotaForecast.getHistory(input),
-          [QUOTA_FORECAST_WS_METHODS.getBudgets]: (input) => quotaForecast.getBudgets(input),
+          ...forkHandlers,
           [WS_METHODS.previewStopLocalServer]: (input) => portDiscovery.stopServer(input),
           [WS_METHODS.subscribeDiscoveredLocalServers]: (input) =>
             Stream.callback<DiscoveredLocalServerList>((queue) =>
@@ -5358,9 +5333,7 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
-    const spokenCall = yield* SpokenCallService.orUnavailable;
-    const treeChat = yield* TreeChatService.orUnavailable;
-    const chatVoiceTranscription = yield* ChatVoiceTranscriptionService.orUnavailable;
+    const forkHandlers = yield* makeForkWsRpcHandlers;
     const sql = yield* SqlClient.SqlClient;
     return makeWsRoute((connection) =>
       RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
@@ -5375,69 +5348,57 @@ export const layer = Layer.unwrap(
                   serverBrowser,
                   reportProfiles,
                   connection.settingsClient,
+                  forkHandlers,
                   connection.directFileAttachments,
                 ),
               ),
-            )
-              .pipe(
-                // Handler-context reporters see only request defects, not server-wide defects.
-                Layer.provide(DefectReporter.layer),
-                Layer.provide(AcpRegistrySessions.layer),
-                Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
-                // Installs outlive the connection that started them and lock across clients.
-                Layer.provide(
-                  Layer.succeed(
-                    ProviderMaintenanceRunner.ProviderMaintenanceRunner,
-                    providerMaintenanceRunner,
-                  ),
+            ).pipe(
+              // Handler-context reporters see only request defects, not server-wide defects.
+              Layer.provide(DefectReporter.layer),
+              Layer.provide(AcpRegistrySessions.layer),
+              Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
+              // Installs outlive the connection that started them and lock across clients.
+              Layer.provide(
+                Layer.succeed(
+                  ProviderMaintenanceRunner.ProviderMaintenanceRunner,
+                  providerMaintenanceRunner,
                 ),
-                Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),
-                Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
-                // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
-                Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
-                Layer.provide(Layer.succeed(IssueService.IssueService, issues)),
-                Layer.provide(Layer.succeed(ThreadIssueService.ThreadIssueService, threadIssues)),
-                Layer.provide(
-                  Layer.succeed(IssueTrackerConnections.IssueTrackerConnections, issueTrackers),
+              ),
+              Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),
+              Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
+              // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
+              Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
+              Layer.provide(Layer.succeed(IssueService.IssueService, issues)),
+              Layer.provide(Layer.succeed(ThreadIssueService.ThreadIssueService, threadIssues)),
+              Layer.provide(
+                Layer.succeed(IssueTrackerConnections.IssueTrackerConnections, issueTrackers),
+              ),
+              Layer.provide(OtlpEndpointCheck.layer),
+              Layer.provide(
+                Layer.succeed(
+                  PullRequestReviewGuideService.PullRequestReviewGuideService,
+                  reviewGuides,
                 ),
-                Layer.provide(OtlpEndpointCheck.layer),
-                Layer.provide(
-                  Layer.succeed(
-                    PullRequestReviewGuideService.PullRequestReviewGuideService,
-                    reviewGuides,
-                  ),
-                ),
-                Layer.provide(Layer.succeed(PeerLinks.PeerLinks, peerLinks)),
-                Layer.provide(Layer.succeed(PeerLinkRequests.PeerLinkRequests, peerLinkRequests)),
-                Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
-                Layer.provide(
-                  Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing),
-                ),
-                Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
-              )
-              .pipe(
-                Layer.provide(Layer.succeed(SpokenCallService.SpokenCallService, spokenCall)),
-                Layer.provide(Layer.succeed(TreeChatService.TreeChatService, treeChat)),
-                Layer.provide(
-                  Layer.succeed(
-                    ChatVoiceTranscriptionService.ChatVoiceTranscriptionService,
-                    chatVoiceTranscription,
-                  ),
-                ),
-                Layer.provide(
-                  SourceControlDiscovery.layer.pipe(
-                    Layer.provide(
-                      SourceControlProviderRegistry.layer.pipe(
-                        Layer.provide(SourceControlBuiltInDrivers.layer),
-                        Layer.provideMerge(GitVcsDriver.layer),
-                        Layer.provide(
-                          VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer)),
-                        ),
+              ),
+              Layer.provide(Layer.succeed(PeerLinks.PeerLinks, peerLinks)),
+              Layer.provide(Layer.succeed(PeerLinkRequests.PeerLinkRequests, peerLinkRequests)),
+              Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
+              Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
+              Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
+              Layer.provide(
+                SourceControlDiscovery.layer.pipe(
+                  Layer.provide(
+                    SourceControlProviderRegistry.layer.pipe(
+                      Layer.provide(SourceControlBuiltInDrivers.layer),
+                      Layer.provideMerge(GitVcsDriver.layer),
+                      Layer.provide(
+                        VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer)),
                       ),
                     ),
                   ),
                 ),
               ),
+            ),
           ),
         ),
       ),

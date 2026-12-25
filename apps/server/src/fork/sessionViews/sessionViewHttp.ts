@@ -13,13 +13,13 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
-import { withAuthenticatedRawRoute } from "../../auth/http.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as OrchestratorMcpService from "../../mcp/OrchestratorMcpService.ts";
 import * as OrchestratorHandlers from "../../mcp/toolkits/orchestrator/handlers.ts";
 import { requestUrl } from "../../requestUrl.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import { withAuthenticatedRawRoute } from "../authenticatedRoute.ts";
 import { readSessionView, type SessionViewReadRequest } from "./sessionViewReader.ts";
 
 export const SESSION_VIEW_HTTP_PATH = "/api/fork/session-view" as const;

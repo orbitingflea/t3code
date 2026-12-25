@@ -51,6 +51,7 @@ import * as ServerConfig from "../config.ts";
 import {
   UNSAFE_NO_AUTH_SESSION,
   allowsUnsafeNoAuthRequest,
+  isUnsafeNoAuthTicketError,
   readUnsafeNoAuthPolicy,
 } from "../fork/unsafeNoAuth.ts";
 import * as EnvironmentAuthPolicy from "./EnvironmentAuthPolicy.ts";
@@ -1685,10 +1686,7 @@ export const make = Effect.gen(function* () {
         if (websocketTicket && websocketTicket.trim().length > 0) {
           const session = yield* sessions.verifyWebSocketToken(websocketTicket).pipe(
             Effect.catchIf(
-              (error) =>
-                unsafeNoAuthPolicy.mode !== "disabled" &&
-                error._tag === "UnknownWebSocketSessionError" &&
-                error.sessionId === UNSAFE_NO_AUTH_SESSION.sessionId,
+              (error) => isUnsafeNoAuthTicketError(unsafeNoAuthPolicy, error),
               () => Effect.succeed(UNSAFE_NO_AUTH_SESSION),
             ),
             mapSessionVerificationErrors,

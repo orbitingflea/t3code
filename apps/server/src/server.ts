@@ -54,17 +54,10 @@ import {
 } from "./httpResponseErrorGuard.ts";
 import { claimLoopback, needsLoopbackClaim } from "./loopbackClaim.ts";
 import * as Ws from "./ws.ts";
-import * as AnytaskBoard from "./fork/anytask/AnytaskBoard.ts";
 import * as BackgroundJobReactor from "./fork/backgroundJobs/BackgroundJobReactor.ts";
 import * as BackgroundJobService from "./fork/backgroundJobs/BackgroundJobService.ts";
-import * as HostMonitor from "./fork/hostMonitor/HostMonitorService.ts";
-import * as QuotaForecast from "./fork/quotaPool/QuotaForecastService.ts";
-import * as SessionViewHttp from "./fork/sessionViews/sessionViewHttp.ts";
-import * as SpokenCallService from "./fork/spokenCall/SpokenCallService.ts";
-import * as TreeChatService from "./fork/treeChat/TreeChatService.ts";
-import * as ChatVoiceTranscriptionService from "./fork/voiceTranscription/ChatVoiceTranscriptionService.ts";
+import * as ForkServer from "./fork/serverLayers.ts";
 import * as SmartTurnService from "./fork/voiceTurnEndpoint/SmartTurnService.ts";
-import * as VoiceTurnEndpointHttp from "./fork/voiceTurnEndpoint/http.ts";
 import * as AgentScopeLive from "./process/agentScope.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as AsarSafeFileSystem from "./AsarSafeFileSystem.ts";
@@ -160,11 +153,6 @@ import * as DesktopBrowserChannel from "./preview/DesktopBrowserChannel.ts";
 import * as ServerBrowserStream from "./preview/ServerBrowserStream.ts";
 import * as PreviewBrowser from "./preview/PreviewBrowser.ts";
 import * as LastUserInput from "./fork/idleCompaction/lastUserInput.ts";
-import * as BuiltinProxyHttp from "./fork/builtinProxy/http.ts";
-import * as HostFilesHttp from "./fork/hostFiles/http.ts";
-import * as OpenInClientAppHttp from "./fork/openInClientApp/http.ts";
-import * as SshIdentitiesHttp from "./fork/sshIdentities/http.ts";
-import * as TopLevelThreadPruneHttp from "./fork/topLevelThreadPrune/topLevelThreadPruneHttp.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
@@ -966,9 +954,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
 
 const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(layerPtyAdapter),
-  Layer.provideMerge(AnytaskBoard.layer),
-  Layer.provideMerge(HostMonitor.layer),
-  Layer.provideMerge(QuotaForecast.layer),
+  Layer.provideMerge(ForkServer.layerServices),
   Layer.provideMerge(AcpRegistrySupport.layerFromHost.pipe(Layer.provide(ProviderHostLive.layer))),
   Layer.provideMerge(
     Layer.mergeAll(
@@ -1082,20 +1068,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerOtlpTracesProxyRoute,
     ServerHttp.layerDesktopReadinessProofRoute,
     ServerHttp.layerAssetRoute,
-    HostFilesHttp.layer,
-    BuiltinProxyHttp.layer,
-    TopLevelThreadPruneHttp.layer.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          ProjectionStoreV2.layer,
-          RuntimeLayer.layerEventSink,
-          IdAllocator.layer,
-          ThreadCommandExecutor.layer,
-        ),
-      ),
-    ),
-    OpenInClientAppHttp.layer,
-    SshIdentitiesHttp.layer,
+    ForkServer.layerRoutes,
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,
     LinkThreadHttp.layer,
@@ -1108,7 +1081,6 @@ const layerMakeRoutes = Layer.mergeAll(
     Ws.layer,
     speechStreamRouteLayer,
     SpeechSynthesisStreams.speechSynthesisAudioRouteLayer,
-    VoiceTurnEndpointHttp.layer,
   ),
   McpGatewayHttp.layer.pipe(
     Layer.provide(
@@ -1122,13 +1094,11 @@ const layerMakeRoutes = Layer.mergeAll(
       ),
     ),
   ),
-  Layer.merge(
-    McpHttpServer.layer.pipe(
-      Layer.provide(McpOAuth.layerMcpClientAuthenticator),
-      Layer.provide(ProjectionStoreV2.layer),
-    ),
-    SessionViewHttp.layer,
-  ).pipe(Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry)),
+  McpHttpServer.layer.pipe(
+    Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
+    Layer.provide(McpOAuth.layerMcpClientAuthenticator),
+    Layer.provide(ProjectionStoreV2.layer),
+  ),
   // Follows delegated tasks running in linked environments, including after a restart.
   Layer.effectDiscard(
     RemoteDelegation.RemoteDelegation.pipe(Effect.flatMap((remote) => remote.start())),
@@ -1159,13 +1129,7 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(layerPullRequestService),
   Layer.provide(layerThreadIssueService),
   Layer.provide(layerIssueService),
-  Layer.provide(
-    Layer.mergeAll(
-      SpokenCallService.layer,
-      TreeChatService.layer,
-      ChatVoiceTranscriptionService.layer,
-    ),
-  ),
+  Layer.provide(ForkServer.layerRouteServices),
   // The same activity instance RunExecutionService reports to, by layer memoization.
   Layer.provide(
     ServerBrowser.layer.pipe(
