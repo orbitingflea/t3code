@@ -1,6 +1,6 @@
 import type { SpokenCallPcmOutput } from "./spokenCallPcmPlayback";
 
-const UNLOCK_TIMEOUT_MS = 3_000;
+const SETUP_TIMEOUT_MS = 3_000;
 
 function isUnhealthyPeerState(pc: RTCPeerConnection): boolean {
   return (
@@ -74,30 +74,12 @@ async function openLoopback(
  */
 export class WebRtcEchoCancelledAudioSink {
   private output: SpokenCallPcmOutput | null = null;
-  private loopback: Promise<void> | null = null;
+  private opening: Promise<void> | null = null;
   private readonly loopbackAbort = new AbortController();
-  private disposed = false;
 
-  async unlock(): Promise<void> {
-    if (this.disposed) return;
-    const timeout = AbortSignal.timeout(UNLOCK_TIMEOUT_MS);
-    try {
-      if (!this.output) {
-        const context = new AudioContext();
-        this.output = { context, destination: context.createGain() };
-      }
-      this.loopback ??= openLoopback(this.output, this.loopbackAbort.signal, () =>
-        this.playDirectly(),
-      );
-      await Promise.race([
-        Promise.all([this.output.context.resume(), this.loopback]),
-        new Promise((_, reject) => {
-          timeout.addEventListener("abort", () => reject(timeout.reason));
-        }),
-      ]);
-    } catch {
-      this.playDirectly();
-    }
+  unlock(): Promise<void> {
+    void this.output?.context.resume().catch(() => undefined);
+    return (this.opening ??= this.open());
   }
 
   getPcmOutput(): SpokenCallPcmOutput | null {
@@ -113,15 +95,32 @@ export class WebRtcEchoCancelledAudioSink {
   }
 
   dispose(): void {
-    this.disposed = true;
     this.loopbackAbort.abort();
     void this.output?.context.close().catch(() => undefined);
+  }
+
+  private async open(): Promise<void> {
+    const timeout = AbortSignal.timeout(SETUP_TIMEOUT_MS);
+    try {
+      const context = new AudioContext();
+      this.output = { context, destination: context.createGain() };
+      await Promise.race([
+        Promise.all([
+          context.resume(),
+          openLoopback(this.output, this.loopbackAbort.signal, () => this.playDirectly()),
+        ]),
+        new Promise((_, reject) => {
+          timeout.addEventListener("abort", () => reject(timeout.reason));
+        }),
+      ]);
+    } catch {
+      this.playDirectly();
+    }
   }
 
   private playDirectly(): void {
     if (this.loopbackAbort.signal.aborted) return;
     this.loopbackAbort.abort();
-    this.loopback = Promise.resolve();
     this.output?.destination.disconnect();
     this.output?.destination.connect(this.output.context.destination);
   }
