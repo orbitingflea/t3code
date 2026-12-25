@@ -34,12 +34,14 @@ export interface Case {
 export interface TurnResult {
   /** Plain assistant text messages in the turn. */
   readonly messages: ReadonlyArray<string>;
-  /** Texts passed to `voice_speak` in the turn. */
-  readonly spoken?: ReadonlyArray<string>;
+  /** Texts `voice_speak` read aloud in the turn. */
+  readonly spoken: ReadonlyArray<string>;
+  /** `voice_speak` calls that played nothing. */
+  readonly refusedSpeech: number;
   readonly pages: ReadonlyArray<string>;
   readonly changed: ReadonlyArray<string>;
-  /** How long the user waited to hear anything. */
-  readonly firstSeconds: number;
+  /** How long the user waited to hear anything, when they did. */
+  readonly firstSeconds?: number;
 }
 
 /** Longer than this and the listener wants to interrupt. */
@@ -93,22 +95,22 @@ const gradeSpeech = (spoken: ReadonlyArray<string>): Array<string> => {
 export const gradeTurn = (expected: Expectation, result: TurnResult): Array<string> => {
   const problems: Array<string> = [];
   const messages = result.messages.filter((message) => message.trim() !== "");
-  const spokenCalls = (result.spoken ?? []).filter((text) => text.trim() !== "");
+  const triedToSpeak = result.spoken.length + result.refusedSpeech > 0;
   const nonSilentMessages = messages.filter((message) => !isSilentSpokenCallReply(message));
-  const speech = (expected.reply === "spoken" ? spokenCalls : nonSilentMessages).join("\n");
+  const speech = (expected.reply === "spoken" ? result.spoken : nonSilentMessages).join("\n");
 
   if (expected.reply === "silent") {
-    if (spokenCalls.length > 0) problems.push("Spoke via voice_speak when it should stay silent.");
+    if (triedToSpeak) problems.push("Spoke via voice_speak when it should stay silent.");
     if (messages.length === 0) problems.push("Sent no reply at all.");
     else if (nonSilentMessages.length > 0) problems.push("Spoke when it should stay silent.");
   } else if (expected.reply === "spoken") {
-    if (spokenCalls.length === 0) problems.push("Did not call voice_speak to answer aloud.");
+    if (result.spoken.length === 0) problems.push("Did not call voice_speak to answer aloud.");
     if (speech.includes(SPOKEN_CALL_SILENT_REPLY)) {
       problems.push("Mixed the silent reply with text.");
     }
-    if (spokenCalls.length > 0) problems.push(...gradeSpeech(spokenCalls));
+    if (result.spoken.length > 0) problems.push(...gradeSpeech(result.spoken));
   } else {
-    if (spokenCalls.length > 0) problems.push("Called voice_speak on a typed request.");
+    if (triedToSpeak) problems.push("Called voice_speak on a typed request.");
     if (messages.length === 0) problems.push("Sent no reply at all.");
     else if (nonSilentMessages.length === 0) problems.push("Stayed silent when it should answer.");
     else if (speech.includes(SPOKEN_CALL_SILENT_REPLY)) {
@@ -126,6 +128,7 @@ export const gradeTurn = (expected: Expectation, result: TurnResult): Array<stri
   if (
     expected.reply === "spoken" &&
     result.pages.length > 0 &&
+    result.firstSeconds !== undefined &&
     result.firstSeconds > MAX_SILENT_BUILD_SECONDS
   ) {
     problems.push(`Said nothing for ${result.firstSeconds} seconds while building a page.`);

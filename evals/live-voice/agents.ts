@@ -13,18 +13,20 @@ export interface Conversation {
   readonly model: string;
   readonly cwd: string;
   readonly mcpUrl: string;
+  /** Aborting it stops the CLI, whether or not the conversation has started. */
+  readonly signal: AbortSignal;
 }
 
-export interface Message {
-  text: string;
-  /** When the message arrived, from `performance.now()`. */
-  readonly at: number;
+/** What the CLI says the conversation has used so far. Each reports dollars, tokens or neither. */
+export interface Usage {
+  readonly dollars?: number;
+  readonly tokens?: number;
 }
 
 /** One thread with an agent. Each prompt resolves with every assistant message of its turn. */
 export interface Agent {
-  readonly prompt: (text: string) => Promise<ReadonlyArray<Message>>;
-  readonly close: () => void;
+  readonly prompt: (text: string) => Promise<ReadonlyArray<string>>;
+  readonly usage: () => Usage;
 }
 
 type Json = Record<string, any>;
@@ -32,19 +34,18 @@ type Json = Record<string, any>;
 const TIMEOUT_MS = 15 * 60 * 1000;
 const EFFORT = "high";
 
-const message = (text: string): Message => ({ text, at: performance.now() });
-
-/** Starts a CLI that exchanges JSON lines until it is closed. */
+/** Starts a CLI that exchanges JSON lines until its conversation is aborted. */
 const start = (
   command: string,
   args: ReadonlyArray<string>,
-  cwd: string,
+  { cwd, signal }: Conversation,
   onLine: (line: Json) => void,
 ) => {
   const child = NodeChildProcess.spawn(command, args, {
     cwd,
     stdio: ["pipe", "pipe", "pipe"],
     timeout: TIMEOUT_MS,
+    signal,
   });
   let stderr = "";
   child.stderr.on("data", (chunk) => (stderr = (stderr + String(chunk)).slice(-2000)));
@@ -60,19 +61,18 @@ const start = (
     send: (line: Json) => child.stdin.write(`${JSON.stringify(line)}\n`),
     /** Fails when the CLI exits before `reply`. */
     wait: <A>(reply: Promise<A>) => Promise.race([reply, ended]),
-    close: () => void child.kill(),
   };
 };
 
 const startRpc = (
   command: string,
   args: ReadonlyArray<string>,
-  cwd: string,
+  conversation: Conversation,
   onNotification: (method: string, params: Json) => void,
 ) => {
   const replies = new Map<number, (line: Json) => void>();
   let nextId = 1;
-  const cli = start(command, args, cwd, (line) => {
+  const cli = start(command, args, conversation, (line) => {
     if (line.method === undefined) replies.get(line.id)?.(line);
     else if (line.id === undefined) onNotification(line.method, line.params);
     else {
@@ -94,21 +94,23 @@ const startRpc = (
   return { ...cli, request };
 };
 
-const startAntigravity = async ({ model, cwd, mcpUrl }: Conversation): Promise<Agent> => {
-  let messages: Array<Message> = [];
+const startAntigravity = async (conversation: Conversation): Promise<Agent> => {
+  const { model, cwd, mcpUrl } = conversation;
+  let messages: Array<string> = [];
   let inMessage = false;
   const cli = startRpc(
     "agy",
     ["acp", "--dangerously-skip-permissions", "--include-default-customizations=false"],
-    cwd,
+    conversation,
     (method, params) => {
       if (method !== "session/update") return;
       const { update } = params;
       if (update.sessionUpdate === "tool_call") inMessage = false;
       else if (update.sessionUpdate === "agent_message_chunk") {
-        if (!inMessage) messages.push(message(""));
+        const text = update.content.text ?? "";
+        if (inMessage) messages.push(messages.pop() + text);
+        else messages.push(text);
         inMessage = true;
-        messages.at(-1)!.text += update.content.text ?? "";
       }
     },
   );
@@ -149,17 +151,25 @@ const startAntigravity = async ({ model, cwd, mcpUrl }: Conversation): Promise<A
       if (stopReason !== "end_turn") throw new Error(`The turn stopped early: ${stopReason}`);
       return messages;
     },
-    close: cli.close,
+    usage: () => ({}),
   };
 };
 
-const startCodex = async ({ model, cwd, mcpUrl }: Conversation): Promise<Agent> => {
-  let messages: Array<Message> = [];
+const startCodex = async (conversation: Conversation): Promise<Agent> => {
+  const { model, cwd, mcpUrl } = conversation;
+  let messages: Array<string> = [];
+  const tokens = new Map<string, number>();
   let endTurn = (_turn: Json) => {};
-  const cli = startRpc("codex", ["app-server"], cwd, (method, params) => {
+  let threadId: string | undefined;
+  const cli = startRpc("codex", ["app-server"], conversation, (method, params) => {
+    // The connection also carries the threads of the agent's own subagents.
+    if (method === "thread/tokenUsage/updated") {
+      tokens.set(params.threadId, params.tokenUsage.total.totalTokens);
+    }
+    if (params.threadId !== threadId) return;
     if (method === "turn/completed") endTurn(params.turn);
     else if (method === "item/completed" && params.item.type === "agentMessage") {
-      messages.push(message(params.item.text));
+      messages.push(params.item.text);
     }
   });
   await cli.request("initialize", { clientInfo: { name: "t3-code", version: "1.0.0" } });
@@ -172,21 +182,24 @@ const startCodex = async ({ model, cwd, mcpUrl }: Conversation): Promise<Agent> 
     developerInstructions: t3OrchestrationInstructions("codex"),
     config: { model_reasoning_effort: EFFORT, "mcp_servers.t3-code.url": mcpUrl },
   });
+  threadId = thread.id;
   return {
     prompt: async (text) => {
       messages = [];
       const ended = new Promise<Json>((resolve) => (endTurn = resolve));
-      await cli.request("turn/start", { threadId: thread.id, input: [{ type: "text", text }] });
+      await cli.request("turn/start", { threadId, input: [{ type: "text", text }] });
       const turn = await cli.wait(ended);
       if (turn.status !== "completed") throw new Error(JSON.stringify(turn.error ?? turn.status));
       return messages;
     },
-    close: cli.close,
+    usage: () => ({ tokens: [...tokens.values()].reduce((sum, used) => sum + used, 0) }),
   };
 };
 
-const startClaude = async ({ model, cwd, mcpUrl }: Conversation): Promise<Agent> => {
-  let messages: Array<Message> = [];
+const startClaude = async (conversation: Conversation): Promise<Agent> => {
+  const { model, mcpUrl } = conversation;
+  let messages: Array<string> = [];
+  let dollars = 0;
   let endTurn = (_result: Json) => {};
   const cli = start(
     "claude",
@@ -203,12 +216,12 @@ const startClaude = async ({ model, cwd, mcpUrl }: Conversation): Promise<Agent>
       `--mcp-config=${JSON.stringify({ mcpServers: { "t3-code": { type: "http", url: mcpUrl } } })}`,
       `--append-system-prompt=${t3OrchestrationInstructions("claudeAgent")}`,
     ],
-    cwd,
+    conversation,
     (event) => {
       if (event.type === "result") endTurn(event);
       if (event.type !== "assistant") return;
       for (const block of event.message.content) {
-        if (block.type === "text") messages.push(message(block.text));
+        if (block.type === "text") messages.push(block.text);
       }
     },
   );
@@ -218,10 +231,14 @@ const startClaude = async ({ model, cwd, mcpUrl }: Conversation): Promise<Agent>
       const ended = new Promise<Json>((resolve) => (endTurn = resolve));
       cli.send({ type: "user", message: { role: "user", content: text } });
       const result = await cli.wait(ended);
-      if (result.is_error) throw new Error(String(result.result));
+      dollars = result.total_cost_usd;
+      // An interrupted turn or an API failure can carry `is_error: false`.
+      if (result.is_error || (result.terminal_reason ?? "completed") !== "completed") {
+        throw new Error(`The turn failed: ${result.terminal_reason}: ${result.result}`);
+      }
       return messages;
     },
-    close: cli.close,
+    usage: () => ({ dollars }),
   };
 };
 

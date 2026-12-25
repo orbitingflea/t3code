@@ -11,6 +11,7 @@ const grade = (
   gradeTurn(expected, {
     messages: expected.reply === "spoken" ? [] : spoken,
     spoken: expected.reply === "spoken" ? spoken : [],
+    refusedSpeech: 0,
     pages: [],
     changed: [],
     firstSeconds: 5,
@@ -30,8 +31,11 @@ describe("live voice grader", () => {
     expect(grade({ reply: "spoken" }, [], { messages: ["Plain text only."] })).not.toEqual([]);
   });
 
-  it("rejects voice_speak on typed written turns", () => {
+  it("rejects voice_speak on typed written turns, played or refused", () => {
     expect(grade({ reply: "written" }, ["```ts\nconst x = 1;\n```"])).toEqual([]);
+    expect(
+      grade({ reply: "written" }, ["```ts\nconst x = 1;\n```"], { refusedSpeech: 1 }),
+    ).not.toEqual([]);
     expect(
       grade({ reply: "written" }, ["```ts\nconst x = 1;\n```"], { spoken: ["Here it is."] }),
     ).not.toEqual([]);
