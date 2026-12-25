@@ -164,6 +164,7 @@ internal val PIERRE_SYMBOLS: Map<String, String> = mapOf(
   "person.fill.checkmark" to "ic_pierre_person_check_fill",
   "person.fill.xmark" to "ic_pierre_person_x_fill",
   "phone" to "ic_pierre_handset",
+  "phone.down.fill" to "ic_pierre_handset_down_fill",
   "photo" to "ic_pierre_image",
   "pin" to "ic_pierre_pin",
   "pin.slash" to "ic_pierre_pin_slash",

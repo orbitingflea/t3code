@@ -227,6 +227,7 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
   onResume: () => void;
   onPreviousPendingQuestion: () => void;
   onInterrupt: () => void;
+  onHangUp: (() => void) | null;
   stopRef: React.Ref<ComposerStopHandle | null>;
   compactBeforeSendTokens: number | null;
   hideCompactToggle: boolean;
@@ -260,6 +261,7 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
         onResume={props.onResume}
         onPreviousPendingQuestion={props.onPreviousPendingQuestion}
         onInterrupt={props.onInterrupt}
+        onHangUp={props.onHangUp}
         stopRef={props.stopRef}
         compactBeforeSendTokens={props.compactBeforeSendTokens}
         hideCompactToggle={props.hideCompactToggle}

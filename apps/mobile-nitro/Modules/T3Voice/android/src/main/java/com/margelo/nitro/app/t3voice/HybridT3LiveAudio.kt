@@ -53,8 +53,8 @@ class HybridT3LiveAudio : HybridT3LiveAudioSpec() {
           release()
           onEnded.callAndForget()
         }
+        T3LiveCallService.start(context, options.notificationTitle, options.notificationText, end)
         if (options.call) {
-          T3LiveCallService.start(context, options.notificationTitle, options.notificationText, end)
           callAudio = CallAudio(manager, options.allowBluetooth, end) { onInterrupted.callAndForget(it) }
         }
         capture = Capture(options, onPcm, end).also { it.start() }

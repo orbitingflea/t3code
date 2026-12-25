@@ -28,6 +28,8 @@ import { DockedLiveVoiceBar, GlobalLiveVoiceBar } from "./LiveVoiceCallBar";
 import { ComposerVoiceModeButton } from "./ComposerVoiceModeButton";
 import { COMPOSER_VOICE_MODE_STORAGE_KEY } from "./composerVoiceMode";
 import { LiveVoiceToggleButton } from "./LiveVoiceToggleButton";
+import { createLiveVoiceTarget } from "./liveVoiceTarget";
+import { useLiveVoiceFollow } from "./liveVoiceFollow";
 import { createDefaultLiveVoiceSessionDeps } from "./liveVoiceDelivery";
 import type { LiveVoiceSendOptions, LiveVoiceTarget } from "./liveVoiceSession";
 import type { SileroVadFrame } from "./sileroVadClient";
@@ -266,6 +268,65 @@ describe("Live voice UI", () => {
     } finally {
       useComposerDraftStore.getState().setModelSelection({ environmentId, threadId }, null);
     }
+  });
+
+  it("keeps live voice in the thread on screen that was opened or typed in last", async () => {
+    const h = createControllerHarness();
+    const environmentId = EnvironmentId.make("env-ui-follow");
+    const targetInput = (id: string) => {
+      const threadId = ThreadId.make(id);
+      return {
+        environmentId,
+        threadId,
+        ownerKey: `${environmentId}:${threadId}`,
+        label: id,
+        draftTarget: { environmentId, threadId },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.3-codex" },
+        runtimeMode: "full-access" as const,
+        draftSeed: {
+          projectId: null,
+          isLocalDraft: false,
+          title: id,
+          branch: null,
+          worktreePath: null,
+          createdAt: "2026-12-22T00:00:00.000Z",
+        },
+        openDraftRoute: () => {},
+      };
+    };
+    function Pane({ id, available = true }: { id: string; available?: boolean }) {
+      const onFocus = useLiveVoiceFollow({
+        target: targetInput(id),
+        available,
+        shown: true,
+        controller: h.controller,
+      });
+      return <input aria-label={id} onFocus={onFocus} />;
+    }
+    const liveThread = () => h.controller.getSnapshot().target?.threadId;
+
+    await using screen = await render(<Pane id="a" />);
+    const target = createLiveVoiceTarget(targetInput("a"));
+    await h.controller.start(target!);
+
+    await screen.rerender(<Pane id="b" />);
+    expect(liveThread()).toBe("b");
+
+    await screen.rerender([<Pane key="main" id="b" />, <Pane key="side" id="side" />]);
+    expect(liveThread()).toBe("side");
+    await screen.getByRole("textbox", { name: "b" }).click();
+    expect(liveThread()).toBe("b");
+    await screen.getByRole("textbox", { name: "side" }).click();
+    await screen.rerender([<Pane key="main" id="b" />]);
+    expect(liveThread()).toBe("b");
+
+    // Pages without a composer, and threads that cannot take speech, leave it where it was.
+    await screen.rerender(<Pane id="c" available={false} />);
+    expect(liveThread()).toBe("b");
+    await screen.rerender(null);
+    expect(liveThread()).toBe("b");
+    expect(h.controller.getSnapshot().phase).toBe("listening");
+    await h.controller.hangUp();
   });
 
   it("stops an active voice microphone claim when another browser tab claims the microphone", async () => {

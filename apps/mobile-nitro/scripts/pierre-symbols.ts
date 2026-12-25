@@ -187,6 +187,7 @@ const SYMBOLS: Record<string, string> = {
   "person.fill.xmark": "IconPersonX:fill",
   photo: "IconImage",
   phone: "IconHandset",
+  "phone.down.fill": "IconHandsetDown:fill",
   pin: "IconPin",
   "pin.slash": "IconPinSlash",
   "pip.enter": "IconArrowsContract",

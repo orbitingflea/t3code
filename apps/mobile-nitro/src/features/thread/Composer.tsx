@@ -194,6 +194,8 @@ import { ComposerUsageLimits } from "./ComposerUsageLimits.tsx";
 import { useDictation } from "./dictation.ts";
 import { useComposerVoiceButton } from "../voice/composerVoiceButton.ts";
 import { LiveVoiceBar } from "../voice/LiveVoiceBar.tsx";
+import { useLiveVoiceFollow } from "../voice/liveVoiceFollow.ts";
+import { liveVoiceSession } from "../voice/liveVoiceSession.ts";
 import { globalVoiceSession } from "../voice/voiceSession.ts";
 import {
   type ComposerSendPresentation,
@@ -1181,13 +1183,20 @@ export const Composer = memo(function Composer(props: {
     sendOpen && (recording || (transcribing && !dictation.rawAudio)) && !dictation.sendQueued;
   const controls = props.run?.controls;
   const redirectsApproval = (props.run?.approvals.length ?? 0) > 0;
+  const liveVoiceTarget = {
+    ...props.threadRef,
+    ownerKey: composerKey,
+    label: m(msg("Thread")),
+  };
+  const liveAllowed = props.run !== undefined && props.onSend === undefined;
+  const liveHere = useLiveVoiceFollow(
+    liveVoiceTarget,
+    liveAllowed && acceptsAudio && !workspaceBlocked && !operateDenied && !modelUnavailable,
+  );
   const voiceButton = useComposerVoiceButton({
-    target: {
-      ...props.threadRef,
-      ownerKey: composerKey,
-      label: m(msg("Thread")),
-    },
-    liveAllowed: props.run !== undefined && props.onSend === undefined,
+    target: liveVoiceTarget,
+    liveAllowed,
+    liveHere,
     acceptsAudio,
     canSend: sendOpen && queuedEdit === null && !redirectsApproval && props.run?.userInput == null,
     sendBlockClearsItself: sendInFlight || importsPending || savingPaste,
@@ -1219,6 +1228,7 @@ export const Composer = memo(function Composer(props: {
   );
   const empty = !hasContent;
   const onStop = props.run?.controls.interruptibleRunId != null ? props.run.onStop : null;
+  const showHangUp = liveHere && empty && queuedEdit === null && !dictating;
   const showStop = empty && onStop !== null && queuedEdit === null && !dictating;
   const showResume =
     empty && !showStop && !workspaceBlocked && queuedEdit === null && controls?.canResume === true;
@@ -1568,8 +1578,10 @@ export const Composer = memo(function Composer(props: {
     }
   }, [dictation.sendReady, sendOpen, importsPending, attachments, draftKey]);
 
+  const hungUpAt = useRef(0);
   const resume = async () => {
-    if (resuming || props.run === undefined) return;
+    // A double tap on Hang up may reach Stop, but must not start the agent again.
+    if (resuming || props.run === undefined || Date.now() - hungUpAt.current < 500) return;
     setResuming(true);
     await props.run.onResume();
     setResuming(false);
@@ -1859,6 +1871,18 @@ export const Composer = memo(function Composer(props: {
           busy={dictation.sendQueued}
           onSend={sendDictation}
         />
+      ) : showHangUp ? (
+        <RoundButton
+          icon="phone.down.fill"
+          title={m(msg("Hang up"))}
+          onPress={() => {
+            hungUpAt.current = Date.now();
+            liveVoiceSession.hangUp();
+          }}
+          filled
+          large={usesLargeControls}
+          tone="danger"
+        />
       ) : showStop ? (
         <RoundButton
           icon="stop.fill"
@@ -1961,7 +1985,7 @@ export const Composer = memo(function Composer(props: {
           request={props.run.userInput}
           canOperate={canOperate}
           onStop={onStop}
-          composerShowsStop={showStop}
+          composerShowsStop={showStop && !showHangUp}
         />
       ) : null}
       {queuedEdit === null ? null : (

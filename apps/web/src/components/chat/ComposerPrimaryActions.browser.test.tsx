@@ -133,6 +133,40 @@ it("shows a shortcut stop as Stopping without guarding the action that replaces 
   expect(props.onResume).toHaveBeenCalledTimes(1);
 });
 
+it("hangs up a voice conversation first, then lets the next click stop the turn", async () => {
+  const props = { ...setup(), onHangUp: vi.fn() };
+  await using screen = await render(<ComposerPrimaryActions {...props} />);
+  using _timers = fakeTimers();
+  const click = (name: string) =>
+    act(() =>
+      (screen.getByRole("button", { name, exact: true }).element() as HTMLButtonElement).click(),
+    );
+
+  await screen.rerender(<ComposerPrimaryActions {...props} hasSendableContent />);
+  expect(screen.getByRole("button", { name: "Hang up" }).query()).toBeNull();
+  await screen.rerender(<ComposerPrimaryActions {...props} />);
+  await click("Hang up");
+  expect(props.onHangUp).toHaveBeenCalledTimes(1);
+
+  await screen.rerender(<ComposerPrimaryActions {...props} onHangUp={null} />);
+  await click("Stop generation");
+  expect(props.onInterrupt).toHaveBeenCalledTimes(1);
+});
+
+it("does not resume the agent when a double click hangs up", async () => {
+  const props = { ...setup(), isRunning: false, canInterrupt: false, canResume: true };
+  await using screen = await render(<ComposerPrimaryActions {...props} onHangUp={() => {}} />);
+  using _timers = fakeTimers();
+  await act(() =>
+    (screen.getByRole("button", { name: "Hang up" }).element() as HTMLButtonElement).click(),
+  );
+  await screen.rerender(<ComposerPrimaryActions {...props} />);
+  await act(() =>
+    (screen.getByRole("button", { name: "Resume thread" }).element() as HTMLButtonElement).click(),
+  );
+  expect(props.onResume).not.toHaveBeenCalled();
+});
+
 it("allows retry after ten seconds and protects a late stop", async () => {
   const props = setup();
   await using screen = await render(<ComposerPrimaryActions {...props} />);

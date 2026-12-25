@@ -57,7 +57,14 @@ function useLiveVoicePill(): VoicePill | null {
   const { focusedOwners } = useGlobalVoiceInput();
   const m = useMessages();
   const { target, phase } = snapshot;
-  if (phase === "idle" || target === null || focusedOwners.has(target.ownerKey)) return null;
+  if (
+    phase === "idle" ||
+    snapshot.hangingUp ||
+    target === null ||
+    focusedOwners.has(target.ownerKey)
+  ) {
+    return null;
+  }
   const failed = phase === "error";
   return {
     phase: failed ? "error" : "call",

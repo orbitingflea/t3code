@@ -15,7 +15,7 @@ export function useComposerVoiceMode() {
 }
 
 export function resolveLiveVoiceDisabledReason(input: {
-  readonly pendingNewWorktree: boolean;
+  readonly pendingNewWorktree?: boolean | undefined;
   readonly acceptsAudio: boolean;
   readonly sendDisabledReason: string | null;
   readonly disabled: boolean;
@@ -34,4 +34,20 @@ export function resolveLiveVoiceDisabledReason(input: {
     return "Unavailable right now";
   }
   return null;
+}
+
+/** Whether live voice can talk in a composer's thread, now or once a passing block clears. */
+export function resolveLiveVoiceAvailability(
+  input: Parameters<typeof resolveLiveVoiceDisabledReason>[0] & {
+    readonly blockClearsItself: boolean;
+  },
+): { readonly disabledReason: string | null; readonly available: boolean } {
+  const disabledReason = resolveLiveVoiceDisabledReason(input);
+  return {
+    disabledReason,
+    available:
+      input.acceptsAudio &&
+      input.pendingNewWorktree !== true &&
+      (disabledReason === null || input.blockClearsItself),
+  };
 }

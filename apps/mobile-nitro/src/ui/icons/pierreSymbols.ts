@@ -95,6 +95,7 @@ import pierre_grid from "./pierre-android/grid.svg";
 import pierre_hammer from "./pierre-android/hammer.svg";
 import pierre_hand_raised from "./pierre-android/hand_raised.svg";
 import pierre_handset from "./pierre-android/handset.svg";
+import pierre_handset_down_fill from "./pierre-android/handset_down_fill.svg";
 import pierre_hash from "./pierre-android/hash.svg";
 import pierre_headphones from "./pierre-android/headphones.svg";
 import pierre_heart from "./pierre-android/heart.svg";
@@ -346,6 +347,7 @@ export const pierreSymbolIcons: Record<string, ImageLoader> = {
   "person.fill.checkmark": pierre_person_check_fill,
   "person.fill.xmark": pierre_person_x_fill,
   phone: pierre_handset,
+  "phone.down.fill": pierre_handset_down_fill,
   photo: pierre_image,
   pin: pierre_pin,
   "pin.slash": pierre_pin_slash,

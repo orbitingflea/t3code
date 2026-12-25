@@ -13,6 +13,7 @@ import {
   CheckIcon,
   ChevronLeftIcon,
   Minimize2Icon,
+  PhoneOffIcon,
   PlayIcon,
   CornerUpRightIcon,
   ListPlusIcon,
@@ -71,6 +72,8 @@ interface ComposerPrimaryActionsProps {
   onResume?: () => void;
   onPreviousPendingQuestion: () => void;
   onInterrupt: () => void;
+  /** Ends the voice conversation in this thread; null while there is none. */
+  onHangUp?: (() => void) | null;
   stopRef?: Ref<ComposerStopHandle | null>;
   compactBeforeSendTokens?: number | null;
   hideCompactToggle?: boolean;
@@ -158,7 +161,40 @@ function useStopPhase(input: {
     onInterrupt();
   };
   useImperativeHandle(stopRef, () => ({ requestStop: () => requestStop(false) }));
-  return [stopPhase, requestStop] as const;
+  // A repeat click may reach Stop once the call ends, but nothing else.
+  const guardHangUp = () => setStopPhase((current) => current ?? "landed");
+  return [stopPhase, requestStop, guardHangUp] as const;
+}
+
+const dangerActionClassName =
+  "flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 inset-shadow-control-highlight transition-colors duration-150 hover:bg-destructive active:inset-shadow-control-pressed active:shadow-none disabled:cursor-default disabled:opacity-64 disabled:hover:bg-destructive/90 [&_svg]:pointer-events-none";
+
+function HangUpButton({
+  insidePendingAction,
+  preserveComposerFocusOnPointerDown,
+  onHangUp,
+}: {
+  insidePendingAction: boolean;
+  preserveComposerFocusOnPointerDown: boolean;
+  onHangUp: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <SharedTooltipTrigger
+      render={
+        <button
+          type="button"
+          className={cn(dangerActionClassName, insidePendingAction ? "size-8 sm:size-7" : "size-8")}
+          onPointerDown={preserveComposerFocusOnPointerDown ? preventPointerFocus : undefined}
+          onClick={onHangUp}
+          aria-label={gt`Hang up`}
+        />
+      }
+      label={gt`Hang up`}
+    >
+      <PhoneOffIcon className="size-4" aria-hidden="true" />
+    </SharedTooltipTrigger>
+  );
 }
 
 function StopGenerationButton({
@@ -184,7 +220,7 @@ function StopGenerationButton({
         <button
           type="button"
           className={cn(
-            "flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 inset-shadow-control-highlight transition-colors duration-150 hover:bg-destructive active:inset-shadow-control-pressed active:shadow-none disabled:cursor-default disabled:opacity-64 disabled:hover:bg-destructive/90 [&_svg]:pointer-events-none",
+            dangerActionClassName,
             insidePendingAction ? "size-8 sm:size-7" : "size-8 sm:h-8 sm:w-8",
           )}
           onPointerDown={preserveComposerFocusOnPointerDown ? preventPointerFocus : undefined}
@@ -208,7 +244,10 @@ function StopGenerationButton({
   );
 }
 
-/** The collapsed mobile composer's Stop, shown in place of `children` while a turn can be stopped. */
+/**
+ * The collapsed mobile composer's Hang up or Stop, shown in place of `children` during a voice
+ * conversation or while a turn can be stopped.
+ */
 export function CollapsedComposerStopAction({
   children,
   stopShortcutLabel = null,
@@ -218,6 +257,7 @@ export function CollapsedComposerStopAction({
   hasSendableContent,
   isEditingQueuedMessage,
   onInterrupt,
+  onHangUp = null,
   stopRef,
 }: {
   children: ReactNode;
@@ -228,9 +268,10 @@ export function CollapsedComposerStopAction({
   hasSendableContent: boolean;
   isEditingQueuedMessage: boolean;
   onInterrupt: () => void;
+  onHangUp?: (() => void) | null;
   stopRef?: Ref<ComposerStopHandle | null>;
 }) {
-  const [stopPhase, requestStop] = useStopPhase({
+  const [stopPhase, requestStop, guardHangUp] = useStopPhase({
     runId,
     canInterrupt,
     canOperateThread,
@@ -241,7 +282,7 @@ export function CollapsedComposerStopAction({
     if (stopPhase === "landed") event.stopPropagation();
   };
   if (
-    !(canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") ||
+    !(onHangUp !== null || canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") ||
     hasSendableContent ||
     isEditingQueuedMessage
   ) {
@@ -257,14 +298,25 @@ export function CollapsedComposerStopAction({
       data-chat-composer-collapsed-controls="true"
       className="flex shrink-0"
     >
-      <StopGenerationButton
-        stopPhase={stopPhase}
-        canOperateThread={canOperateThread}
-        insidePendingAction={false}
-        stopShortcutLabel={stopShortcutLabel}
-        preserveComposerFocusOnPointerDown
-        onStop={() => requestStop(true)}
-      />
+      {onHangUp !== null ? (
+        <HangUpButton
+          insidePendingAction={false}
+          preserveComposerFocusOnPointerDown
+          onHangUp={() => {
+            guardHangUp();
+            onHangUp();
+          }}
+        />
+      ) : (
+        <StopGenerationButton
+          stopPhase={stopPhase}
+          canOperateThread={canOperateThread}
+          insidePendingAction={false}
+          stopShortcutLabel={stopShortcutLabel}
+          preserveComposerFocusOnPointerDown
+          onStop={() => requestStop(true)}
+        />
+      )}
     </span>
   );
 }
@@ -295,6 +347,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   onResume,
   onPreviousPendingQuestion,
   onInterrupt,
+  onHangUp = null,
   stopRef,
   compactBeforeSendTokens = null,
   hideCompactToggle = false,
@@ -304,7 +357,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const gt = useGT();
   const m = useMessages();
   const formattingLocale = useFormattingLocale();
-  const [stopPhase, requestStop] = useStopPhase({
+  const [stopPhase, requestStop, guardHangUp] = useStopPhase({
     runId,
     canInterrupt,
     canOperateThread,
@@ -357,6 +410,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const isSendDisabled = !canOperateThread || sendDisabledReason !== null;
   const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
 
+  const canStop = canInterrupt || stopPhase === "pending" || stopPhase === "timedOut";
   const renderStopGenerationButton = (insidePendingAction: boolean) => (
     <StopGenerationButton
       key="interrupt"
@@ -368,6 +422,20 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       onStop={() => requestStop(true)}
     />
   );
+  const renderEndButton = (insidePendingAction: boolean) =>
+    onHangUp !== null ? (
+      <HangUpButton
+        key="hang-up"
+        insidePendingAction={insidePendingAction}
+        preserveComposerFocusOnPointerDown={preserveComposerFocusOnPointerDown}
+        onHangUp={() => {
+          guardHangUp();
+          onHangUp();
+        }}
+      />
+    ) : canStop ? (
+      renderStopGenerationButton(insidePendingAction)
+    ) : null;
 
   // Keep the clicked target at the right edge even if typing changes the primary action.
   const withStopButton = (action: ReactNode) => (
@@ -435,15 +503,13 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
             m,
           )}
         </button>
-        {canInterrupt || stopPhase === "pending" || stopPhase === "timedOut"
-          ? renderStopGenerationButton(true)
-          : null}
+        {renderEndButton(true)}
       </div>
     );
   }
 
   if (
-    (canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") &&
+    (onHangUp !== null || canStop) &&
     !hasSendableContent &&
     !isEditingQueuedMessage &&
     !isSendHeld
@@ -451,7 +517,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     return (
       <>
         {children}
-        {renderStopGenerationButton(false)}
+        {renderEndButton(false)}
       </>
     );
   }

@@ -113,6 +113,7 @@ export function DockedLiveVoiceBar(props: {
 
   const matchesHere =
     snapshot.phase !== "idle" &&
+    !snapshot.hangingUp &&
     matchesLiveVoiceTarget(snapshot.target, props.environmentId, props.threadId);
   const isPopoutWindow = typeof window !== "undefined" && ownerWindow !== window;
   useLiveVoiceEscapeListener(
@@ -252,20 +253,6 @@ export function DockedLiveVoiceBar(props: {
                 >
                   {isMuted ? <MicOffIcon /> : <MicIcon />}
                 </SharedTooltipTrigger>
-                <SharedTooltipTrigger
-                  render={
-                    <Button
-                      type="button"
-                      size="icon-xs"
-                      variant="ghost-destructive"
-                      aria-label="Hang up live voice"
-                      onClick={() => void controller.hangUp()}
-                    />
-                  }
-                  label="Hang up"
-                >
-                  <PhoneOffIcon />
-                </SharedTooltipTrigger>
               </>
             )}
           </ComposerBanner.Actions>
@@ -295,7 +282,7 @@ export function GlobalLiveVoiceBar(props: {
     listenEscape,
   );
 
-  if (hidden || snapshot.phase === "idle" || !snapshot.target || presented) {
+  if (hidden || snapshot.phase === "idle" || snapshot.hangingUp || !snapshot.target || presented) {
     return null;
   }
 

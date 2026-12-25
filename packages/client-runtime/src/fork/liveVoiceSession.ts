@@ -74,6 +74,8 @@ export interface LiveVoiceSessionSnapshot<Target extends LiveVoiceTarget = LiveV
   readonly phase: LiveVoiceSessionPhase;
   readonly mode: LiveVoiceReplyMode;
   readonly target: Target | null;
+  /** The user has hung up; what they last said is still being collected and sent. */
+  readonly hangingUp: boolean;
   readonly hasBufferedSpeech: boolean;
   readonly pendingSends: number;
   readonly assistantPlayback: SpokenCallPlaybackStatus;
@@ -162,6 +164,7 @@ const IDLE_SNAPSHOT: LiveVoiceSessionSnapshot<never> = {
   phase: "idle",
   mode: "text",
   target: null,
+  hangingUp: false,
   hasBufferedSpeech: false,
   pendingSends: 0,
   assistantPlayback: "idle",
@@ -181,6 +184,21 @@ export function matchesLiveVoiceTarget(
   );
 }
 
+/** Whether a conversation is on, from the first tap until the user hangs up or it fails. */
+export function isLiveVoiceActive(snapshot: LiveVoiceSessionSnapshot): boolean {
+  return snapshot.phase !== "idle" && snapshot.phase !== "error" && !snapshot.hangingUp;
+}
+
+export function isLiveVoiceActiveIn(
+  snapshot: LiveVoiceSessionSnapshot,
+  environmentId: EnvironmentId,
+  threadId: ThreadId | null,
+): boolean {
+  return (
+    isLiveVoiceActive(snapshot) && matchesLiveVoiceTarget(snapshot.target, environmentId, threadId)
+  );
+}
+
 /** One hands-free voice conversation at a time, with its microphone, pause checks and sends. */
 export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoiceTarget> {
   private readonly deps: LiveVoiceSessionDeps<Target>;
@@ -192,6 +210,9 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
   private snapshot: LiveVoiceSessionSnapshot<Target> = IDLE_SNAPSHOT;
   private mode: LiveVoiceReplyMode = "text";
   private target: Target | null = null;
+  /** Where the session moves once the audio already recorded for `target` is sent there. */
+  private nextTarget: Target | null = null;
+  private pendingMove: Promise<void> | null = null;
   private fsm: LiveVoiceStateMachine | null = null;
   private vadClient: LiveVoiceDetector | null = null;
   private capture: LiveVoiceCapture | null = null;
@@ -199,6 +220,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
   private sessionAbort: AbortController | null = null;
   private pauseCheckAbort: AbortController | null = null;
   private pendingHangUp: Promise<void> | null = null;
+  private hangingUp = false;
   private playback: ReturnType<
     NonNullable<LiveVoiceSessionDeps<Target>["createSpokenPlayback"]>
   > | null = null;
@@ -261,6 +283,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     this.sessionAbort = abort;
     this.mode = mode;
     this.target = target;
+    this.nextTarget = null;
     this.assistantPlayback = "idle";
     this.assistantUsesSystemVoice = false;
     this.micGatedForPlayback = false;
@@ -305,13 +328,11 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
       ]);
       abort.signal.throwIfAborted();
 
-      const earlyChunkEnabled =
-        this.deps.segmenterConfig?.earlyChunkEnabled ?? prepareResult?.earlyChunkSupported === true;
       const bargeInThresholdMs = this.deps.bargeInMinSpeechMs ?? LIVE_VOICE_BARGE_IN_MIN_SPEECH_MS;
       const fsm = new LiveVoiceStateMachine({
         utteranceIdPrefix: `lv_${this.deps.randomUUID().slice(0, 8)}`,
         ...this.deps.segmenterConfig,
-        earlyChunkEnabled,
+        earlyChunkEnabled: this.earlyChunkEnabled(prepareResult),
       });
       const vadClient = await this.deps.createVadClient({
         modelBytes,
@@ -344,6 +365,9 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
 
       this.fsm = fsm;
       this.vadClient = vadClient;
+      if (this.target.environmentId !== target.environmentId) {
+        this.prepareEnvironment(this.target.environmentId, fsm, generation);
+      }
 
       if (mode === "spoken" && playback && this.deps.connectSpokenCall) {
         const activePlayback = playback;
@@ -424,17 +448,89 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
       this.syncActiveSnapshot(generation);
     } catch (error) {
       if (generation !== this.sessionGeneration || abort.signal.aborted) return;
+      const failedTarget = this.nextTarget ?? this.target;
       this.teardownResources();
       this.publish({
         phase: "error",
         mode,
-        target,
+        target: failedTarget,
         hasBufferedSpeech: false,
         pendingSends: this.pendingSends,
         assistantPlayback: "idle",
         error: this.errorText(error, msg("Could not start live voice.")),
       });
     }
+  }
+
+  /**
+   * Moves live voice to another thread. What was said so far is sent to the thread it was said
+   * in, and the microphone stays open. A spoken call stays with its thread. Settles once the
+   * earlier thread's last send is counted in `pendingSends`.
+   */
+  async retarget(next: Target): Promise<void> {
+    const current = this.nextTarget ?? this.target;
+    if (this.mode !== "text" || !current || !isLiveVoiceActive(this.snapshot)) return;
+    if (matchesLiveVoiceTarget(current, next.environmentId, next.threadId)) return;
+
+    const { fsm, vadClient, sessionGeneration: generation } = this;
+    if (!fsm || !vadClient) {
+      this.target = next;
+      this.publish({ ...this.snapshot, target: next });
+      return;
+    }
+
+    this.nextTarget = next;
+    this.publish({ ...this.snapshot, target: next });
+    this.pendingMove ??= vadClient
+      .flush()
+      .catch(() => undefined)
+      .then(() => {
+        const previous = this.target;
+        const target = this.nextTarget;
+        if (generation !== this.sessionGeneration || this.fsm !== fsm || !previous || !target) {
+          return;
+        }
+        this.nextTarget = null;
+        this.pendingMove = null;
+        if (matchesLiveVoiceTarget(previous, target.environmentId, target.threadId)) return;
+        this.abortPauseCheck();
+        this.handleActions(fsm.finishUtterance(), generation);
+        this.target = target;
+        if (this.capture) this.syncActiveSnapshot(generation);
+        if (target.environmentId !== previous.environmentId) {
+          this.prepareEnvironment(target.environmentId, fsm, generation);
+        }
+      });
+    await this.pendingMove;
+  }
+
+  private earlyChunkEnabled(
+    prepared: { readonly earlyChunkSupported?: boolean | undefined } | void,
+  ): boolean {
+    return this.deps.segmenterConfig?.earlyChunkEnabled ?? prepared?.earlyChunkSupported === true;
+  }
+
+  private prepareEnvironment(
+    environmentId: EnvironmentId,
+    fsm: LiveVoiceStateMachine,
+    generation: number,
+  ): void {
+    const signal = this.sessionAbort?.signal;
+    if (!signal) return;
+    const isCurrent = () =>
+      generation === this.sessionGeneration &&
+      this.fsm === fsm &&
+      this.target?.environmentId === environmentId;
+    fsm.setEarlyChunkEnabled(this.earlyChunkEnabled());
+    void this.deps.prepareEndpoint(environmentId, signal).then(
+      (prepared) => {
+        if (isCurrent()) fsm.setEarlyChunkEnabled(this.earlyChunkEnabled(prepared));
+      },
+      (error) => {
+        if (!isCurrent()) return;
+        this.failSession(this.errorText(error, msg("Could not start live voice.")), generation);
+      },
+    );
   }
 
   stopAssistantPlayback(reason: SpokenCallInterruptReason = "manual_stop"): boolean {
@@ -540,6 +636,10 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
       await this.pendingHangUp;
       return;
     }
+    if (isLiveVoiceActive(this.snapshot)) {
+      this.hangingUp = true;
+      this.publish(this.snapshot);
+    }
     const runHangUp = async () => {
       const generation = this.sessionGeneration;
       const fsm = this.fsm;
@@ -605,7 +705,9 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     };
 
     const pending = runHangUp().finally(() => {
-      if (this.pendingHangUp === pending) this.pendingHangUp = null;
+      if (this.pendingHangUp !== pending) return;
+      this.pendingHangUp = null;
+      this.hangingUp = false;
     });
     this.pendingHangUp = pending;
     await pending;
@@ -865,6 +967,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
   private failSession(message: string, generation: number): void {
     if (generation !== this.sessionGeneration || this.pendingHangUp) return;
     const target = this.target;
+    const failedTarget = this.nextTarget ?? target;
     const mode = this.mode;
     const fsm = this.fsm;
     this.sessionGeneration += 1;
@@ -877,7 +980,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     this.publish({
       phase: "error",
       mode,
-      target,
+      target: failedTarget,
       hasBufferedSpeech: false,
       pendingSends: this.pendingSends,
       assistantPlayback: "idle",
@@ -908,6 +1011,8 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     this.capture?.dispose();
     this.capture = null;
     this.fsm = null;
+    this.nextTarget = null;
+    this.pendingMove = null;
     this.releaseMicrophone?.();
     this.releaseMicrophone = null;
   }
@@ -940,7 +1045,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     this.publish({
       phase,
       mode: this.mode,
-      target: this.target,
+      target: this.nextTarget ?? this.target,
       hasBufferedSpeech: seg.hasBufferedSpeech,
       pendingSends: this.pendingSends,
       assistantPlayback: this.assistantPlayback,
@@ -959,8 +1064,8 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     for (const listener of this.levelListeners) listener();
   }
 
-  private publish(next: LiveVoiceSessionSnapshot<Target>): void {
-    this.snapshot = next;
+  private publish(next: Omit<LiveVoiceSessionSnapshot<Target>, "hangingUp">): void {
+    this.snapshot = { ...next, hangingUp: this.hangingUp && next.phase !== "idle" };
     for (const listener of this.listeners) listener();
   }
 }
