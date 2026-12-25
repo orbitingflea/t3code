@@ -45,7 +45,7 @@ vi.mock(import("../../state/server"), async (importOriginal) => {
       ...actual.serverEnvironment,
       configValueAtom: (() =>
         Atom.make(() => ({
-          homeDirectory: "/home/dev",
+          homeDirectory: "/home/dev#ops",
           availableEditors: [],
           environment: {
             capabilities: { issues: false },
@@ -172,7 +172,7 @@ function resetMockState() {
     detail: {
       id: "t-1",
       updatedAt: "2026-11-29T12:00:00.000000Z",
-      body: "Review checklist:\n\n- Check [notes](~/notes.md)\n- Ignore [readme](README.md)",
+      body: "Review checklist:\n\n- Check [notes](~/notes.md)\n- Run [~/runbook](~/runbook)\n- Deploy [steps](/work/deploy/runbook)\n- Ignore [readme](README.md)",
     },
     message: null,
   });
@@ -239,9 +239,10 @@ describe("TaskboardPanel", () => {
     expect(tray.textContent).toContain("Review checklist:");
     expect(tray.textContent).not.toContain("Approve rollout");
     expect(tray.textContent).not.toMatch(/\bAsk\b|Status:/);
-    expect(
-      tray.querySelector('a.chat-markdown-file-link[href="/home/dev/notes.md"]'),
-    ).not.toBeNull();
+    expect(tray.querySelector('a[href="/home/dev#ops/notes.md"]')).not.toBeNull();
+    expect(tray.querySelector('a[href="/home/dev#ops/runbook"]')).not.toBeNull();
+    expect(tray.textContent).toContain("Run ~/runbook\nDeploy");
+    expect(tray.querySelector('a[href="/work/deploy/runbook"]')?.textContent).toBe("steps");
     expect(tray.querySelector('a[href="README.md"]')).toBeNull();
   });
 
