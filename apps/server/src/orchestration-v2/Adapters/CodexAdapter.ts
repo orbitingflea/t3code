@@ -113,7 +113,7 @@ import {
   applyLaunchHookCommand,
   codexCapabilitiesWithLaunchHook,
 } from "../../fork/launchHook/launchHook.ts";
-import { AGENT_BASE_DIR_ENV } from "@t3tools/shared/agentEnvironment";
+import { AGENT_BASE_DIR_ENV } from "../../fork/agentEnvironment.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   COMPUTER_USE_TOOL_SOURCE,

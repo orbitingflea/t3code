@@ -55,16 +55,13 @@ import {
 // Inline wrappers (including Shiki token spans) must not split a search phrase.
 
 function assistantTextProcessor(lineBreaks = false, renderInsights = false) {
-  return (
-    unified()
-      .use(remarkParse)
-      .use(renderInsights ? [remarkAssistantInsights] : [])
-      .use(lineBreaks ? CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS : CHAT_MARKDOWN_REMARK_PLUGINS)
-      // Fork: agent text renders with single tildes kept, so find matches it.
-      .use(CHAT_USER_MARKDOWN_REMARK_PLUGINS)
-      .use(remarkRehype, { allowDangerousHtml: true })
-      .use(CHAT_MARKDOWN_REHYPE_PLUGINS)
-  );
+  return unified()
+    .use(remarkParse)
+    .use(renderInsights ? [remarkAssistantInsights] : [])
+    .use(lineBreaks ? CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS : CHAT_MARKDOWN_REMARK_PLUGINS)
+    .use(CHAT_USER_MARKDOWN_REMARK_PLUGINS)
+    .use(remarkRehype, { allowDangerousHtml: true })
+    .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
 }
 // Tight <li> unwraps child paragraphs; over-indented <li> skips breakLines in wordsHast.ts.
 const listItemHtml = new WeakSet<object>();

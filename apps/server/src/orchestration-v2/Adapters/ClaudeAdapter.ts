@@ -124,7 +124,7 @@ import { CLAUDE_READ_ONLY_TREE_CHAT_MCP_TOOLS } from "../../fork/treeChat/TreeCh
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
-import { AGENT_BASE_DIR_ENV } from "@t3tools/shared/agentEnvironment";
+import { AGENT_BASE_DIR_ENV } from "../../fork/agentEnvironment.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { routineSpan } from "@t3tools/shared/observability";
 import { applyClaudePromptEffortPrefix, SLASH_COMMAND_PATTERN } from "@t3tools/shared/model";
