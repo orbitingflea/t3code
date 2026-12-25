@@ -43,6 +43,7 @@ import { serverEnvironment } from "../../state/server";
 import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../../threadRoutes";
 import {
   buildForkDraftCreateThread,
+  draftCreatesWorktreeAtom,
   findLocalDraftThreadId,
   getForkDraftCreateBlockReason,
   resolveForkComposerSendConfig,
@@ -416,11 +417,9 @@ function TreeChatVoiceComposerFields({
       },
       { settings, projectId: activeProjectId },
     );
-  const draftBlockedReason =
-    threadShell === null && draftThread !== null
-      ? getForkDraftCreateBlockReason(draftThread)
-      : null;
-  const disabled = rest.submitting || draftBlockedReason !== null;
+  const createsWorktree = useAtomValue(draftCreatesWorktreeAtom(draftThread));
+  const disabled =
+    rest.submitting || getForkDraftCreateBlockReason(draftThread, createsWorktree) !== null;
 
   const submitVoice = useStableCallback((attachment: TreeChatVoiceAttachment) =>
     voice.onSubmitVoice(attachment),
