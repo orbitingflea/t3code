@@ -4485,7 +4485,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const { thread, messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
       messageIds: [opening.userMessageId, run.userMessageId],
     });
-    if (messages.some((entry) => isNativeMaintenanceCommand(entry) || isAutomaticMessage(entry)))
+    // Resume sends a notice too, but its reply answers the opening message.
+    const resumed = run.manualContinuationOfRunId !== undefined;
+    if (
+      messages.some(
+        (entry) => isNativeMaintenanceCommand(entry) || (!resumed && isAutomaticMessage(entry)),
+      )
+    )
       return;
     const message = messages.find((entry) => entry.id === opening.userMessageId);
     if (

@@ -4099,6 +4099,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     { name: "chip", text: "chip", settled: false },
     { name: "settled", text: "blank", settled: true },
     { name: "interrupted", text: "blank", settled: true },
+    { name: "resumed", text: "blank", settled: true },
   ] as const)(
     "titles a voice-only thread again on its first completed turn ($name)",
     ({ name, text, settled }) =>
@@ -4179,12 +4180,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           assert.isNull(projection.thread.titleRegeneration);
         }
 
-        if (name === "interrupted") {
+        if (name === "interrupted" || name === "resumed") {
           const now = yield* DateTime.now;
           yield* eventSink.write({
             events: [
               {
-                id: EventId.make("voice-interrupted"),
+                id: EventId.make(`voice-${name}`),
                 type: "run.updated",
                 threadId,
                 runId: run.id,
@@ -4195,10 +4196,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           });
           yield* orchestrator.dispatch({
             type: "message.dispatch",
-            commandId: CommandId.make("voice-continue"),
-            messageId: MessageId.make("voice-continue"),
+            commandId: CommandId.make(`voice-continue-${name}`),
+            messageId: MessageId.make(`voice-continue-${name}`),
             threadId,
-            text: "continue",
+            ...(name === "resumed"
+              ? { text: "", manualContinuationOfRunId: run.id }
+              : { text: "continue" }),
             attachments: [],
             createdBy: "user",
             creationSource: "web",
