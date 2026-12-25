@@ -1,10 +1,10 @@
 import {
   CommandId,
   MessageId,
-  type ProjectId,
-  type RunId,
   ScheduledTaskId,
   ThreadId,
+  type ProjectId,
+  type RunId,
 } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import {
@@ -18,26 +18,26 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import {
   ScheduledTask,
+  ScheduledTaskError,
+  ScheduledTaskWebhookDeliveryId,
+  scheduledTaskEffectiveSendMode,
+  scheduledTaskThreadMode,
   type ScheduledTaskDeleteInput,
   type ScheduledTaskDeleteResult,
-  scheduledTaskEffectiveSendMode,
-  ScheduledTaskError,
   type ScheduledTaskGetWebhookDeliveryInput,
   type ScheduledTaskGetWebhookDeliveryResult,
-  type ScheduledTaskListResult,
   type ScheduledTaskListWebhookDeliveriesInput,
   type ScheduledTaskListWebhookDeliveriesResult,
-  type ScheduledTaskMutationResult,
   type ScheduledTaskRotateWebhookTokenInput,
+  type ScheduledTaskWebhookDeliveryOutcome,
+  type ScheduledTaskWebhookFilter,
+  type ScheduledTaskListResult,
+  type ScheduledTaskMutationResult,
   type ScheduledTaskRunNowInput,
   type ScheduledTaskRunNowResult,
   type ScheduledTaskSetEnabledInput,
-  scheduledTaskThreadMode,
   type ScheduledTaskThreadMode,
   type ScheduledTaskUpsertInput,
-  ScheduledTaskWebhookDeliveryId,
-  type ScheduledTaskWebhookDeliveryOutcome,
-  type ScheduledTaskWebhookFilter,
 } from "@t3tools/contracts/scheduledTask";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -75,13 +75,6 @@ import {
   OrchestratorThreadMovedError,
 } from "../orchestration-v2/Orchestrator.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
-import {
-  isOrchestratorWorkerHistoryPrunedError,
-  precheckScheduledTaskSaveSeal,
-  withScheduledTaskMarkRunningSealGuard,
-  withScheduledTaskSetEnabledSealGuard,
-  withScheduledTaskUpsertSealGuard,
-} from "../fork/workerThreadPrune/sealedWorkerThreads.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
@@ -459,7 +452,6 @@ function errorMessage(error: unknown): string {
 
 function dispatchErrorMessage(cause: Cause.Cause<unknown>): string {
   const failure = Cause.squash(cause);
-  if (isOrchestratorWorkerHistoryPrunedError(failure)) return failure.message;
   // Direct orchestration refusals are user-facing; nested defects can contain private data.
   if (isOrchestratorDispatchError(failure) && typeof failure.cause === "string") {
     return userFacingDispatchErrorMessage(failure.cause) ?? errorMessage(failure);
@@ -925,22 +917,6 @@ export const layer = Layer.effect(
             ? Effect.void
             : taskError("Schedule task not found.", { taskId: task.id }),
         ),
-        withScheduledTaskUpsertSealGuard(
-          sql,
-          {
-            taskId: task.id,
-            projectId: task.projectId,
-            threadId: task.threadId,
-            threadMode: scheduledTaskThreadMode(task),
-            enabled: task.enabled,
-            unboundThreadId,
-          },
-          (message) => taskError(message, { taskId: task.id }),
-          (cause) =>
-            isScheduledTaskError(cause)
-              ? cause
-              : taskError("Could not save schedule task.", { taskId: task.id, cause }),
-        ),
       );
 
     const deleteRow = (id: ScheduledTaskId) =>
@@ -957,7 +933,7 @@ export const layer = Layer.effect(
         );
 
     const markRunning = (id: ScheduledTaskId, startedAtIso: string, webhookDeliveryId?: string) =>
-      sql<ScheduledTaskRow>`
+      sql<{ task_id: string }>`
         UPDATE scheduled_tasks
         SET updated_at = ${startedAtIso},
             last_run_at = ${startedAtIso},
@@ -968,24 +944,13 @@ export const layer = Layer.effect(
             pending_outcome_thread_id = NULL,
             pending_outcome_message_id = NULL
         WHERE task_id = ${id}
-        RETURNING *
+        RETURNING task_id
       `.pipe(
         Effect.mapError((cause) =>
           taskError("Could not mark schedule task as running.", { taskId: id, cause }),
         ),
         Effect.flatMap((rows) =>
-          rows[0] !== undefined
-            ? decodeRow(rows[0], null)
-            : taskError("Schedule task not found.", { taskId: id }),
-        ),
-        withScheduledTaskMarkRunningSealGuard(
-          sql,
-          id,
-          (message) => taskError(message, { taskId: id }),
-          (cause) =>
-            isScheduledTaskError(cause)
-              ? cause
-              : taskError("Could not mark schedule task as running.", { taskId: id, cause }),
+          rows.length > 0 ? Effect.void : taskError("Schedule task not found.", { taskId: id }),
         ),
       );
 
@@ -1560,8 +1525,7 @@ export const layer = Layer.effect(
           }
           return { task, threadId: null, dispatchFailed: false };
         }
-        let { task: active } = found;
-        const { pendingMessageId } = found;
+        const { task: active, pendingMessageId } = found;
         if (
           webhook !== undefined &&
           (yield* sql`SELECT 1 FROM scheduled_task_webhook_pending WHERE delivery_id = ${webhook.deliveryId} AND state = 'completed'`.pipe(
@@ -1693,25 +1657,22 @@ export const layer = Layer.effect(
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
 
-        if (webhook === undefined) active = yield* markRunning(active.id, startedAtIso);
+        if (webhook === undefined) yield* markRunning(active.id, startedAtIso);
         else
-          active = yield* sql
+          yield* sql
             .withTransaction(
               Effect.gen(function* () {
-                const locked = yield* markRunning(active.id, startedAtIso, webhook.deliveryId);
+                yield* markRunning(active.id, startedAtIso, webhook.deliveryId);
                 // Recovery must distinguish this delivery from other windows waiting on the same task.
                 const pending =
                   yield* sql`UPDATE scheduled_task_webhook_pending SET state = 'running'
                   WHERE delivery_id = ${webhook.deliveryId} RETURNING delivery_id`;
                 persistedWebhook = pending.length > 0;
-                return locked;
               }),
             )
             .pipe(
               Effect.mapError((cause) =>
-                isScheduledTaskError(cause)
-                  ? cause
-                  : taskError("Could not start webhook run.", { taskId: task.id, cause }),
+                taskError("Could not start webhook run.", { taskId: task.id, cause }),
               ),
             );
 
@@ -2384,11 +2345,6 @@ export const layer = Layer.effect(
         existingTask.projectId !== input.projectId &&
         keptThreadId === existingTask.threadId;
       const threadId = threadMode === "new_thread" || movedOffThread ? null : keptThreadId;
-      yield* precheckScheduledTaskSaveSeal(sql, {
-        threadId,
-        enabled,
-        existingTask,
-      }).pipe(Effect.mapError((message) => taskError(message, { taskId: id })));
       // Refused on save rather than at run time; a disabled task can still be saved, so one
       // stored above the ceiling can be turned off before its mode is lowered. A task bound to a
       // thread runs in that thread's mode, which the orchestrator checks instead. Checked before
@@ -2557,16 +2513,6 @@ export const layer = Layer.effect(
         `.pipe(
         Effect.mapError((cause) =>
           taskError("Could not update schedule task.", { taskId: input.id, cause }),
-        ),
-        withScheduledTaskSetEnabledSealGuard(
-          sql,
-          input.id,
-          input.enabled,
-          (message) => taskError(message, { taskId: input.id }),
-          (cause) =>
-            isScheduledTaskError(cause)
-              ? cause
-              : taskError("Could not update schedule task.", { taskId: input.id, cause }),
         ),
       );
       if (updated.length === 0) {

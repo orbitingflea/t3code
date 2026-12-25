@@ -1037,7 +1037,12 @@ const make = Effect.gen(function* () {
         threadId: input.threadId,
       });
     }
-    yield* assertSendTargetNotSealed(sql, input, idleOnlyTarget, serverSettings);
+    const skipWorktreeRestore = yield* shouldSkipIdleOnlyWorktreeRestoreEffect(
+      input,
+      idleOnlyTarget,
+      serverSettings,
+    );
+    if (!skipWorktreeRestore) yield* assertSendTargetNotSealed(sql, input.threadId);
     const schemaProblem =
       input.outputSchema === undefined ? null : outputRequestProblem(input.outputSchema, input);
     if (schemaProblem !== null) {
@@ -1078,11 +1083,6 @@ const make = Effect.gen(function* () {
 
     // Turn start would fail on its own after the send reported success; a replay keeps its answer.
     // A live steer, a receipt replay without a target turn and a compaction need no workspace.
-    const skipWorktreeRestore = yield* shouldSkipIdleOnlyWorktreeRestoreEffect(
-      input,
-      idleOnlyTarget,
-      serverSettings,
-    );
     if (
       !missingSteeringTarget &&
       sendMode.dispatchMode.type !== "steer_active" &&
