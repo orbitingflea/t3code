@@ -39,7 +39,6 @@ on:
       - apps/mobile-nitro/android/**
       - apps/mobile-nitro/src/fork/appUpdate/**
       - apps/server/vite.config.ts
-      - packages/client-runtime/android/**
       - packages/client-runtime/src/fork/androidAppUpdate.ts
       - packages/shared/src/cliRelease.ts
       - packages/shared/src/fork/cliReleaseRepository.ts
