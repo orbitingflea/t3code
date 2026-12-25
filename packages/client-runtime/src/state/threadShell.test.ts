@@ -1278,6 +1278,101 @@ describe("v2 thread shell lists", () => {
       harness.registry.dispose();
     }
   });
+
+  it("does not recompute quiet row, list, or tag-filter atoms on quiet streaming ticks", () => {
+    const base = makeHarness();
+    let phaseReads = 0;
+    let hiddenTagReads = 0;
+    const hiddenTags = Atom.make<ReadonlyArray<string> | null>(["hidden"]);
+    const threads = createEnvironmentThreadShellAtoms({
+      catalogValueAtom: base.catalogValueAtom,
+      snapshotAtom: base.snapshotAtom,
+      connectionPhaseAtom: (id) => {
+        phaseReads += 1;
+        return base.connectionPhaseAtom(id);
+      },
+      shellStateAtom: base.shellStateAtom,
+      threadFamilyAtom: base.threadFamilyAtom,
+      hiddenThreadTagsAtom: () => {
+        hiddenTagReads += 1;
+        return hiddenTags;
+      },
+      threadGroupsEnabledAtom: base.threadGroupsEnabledAtom,
+    });
+    const runId = RunId.make("quiet-fanout-run");
+    const rows: ReadonlyArray<OrchestrationV2ThreadShell> = Array.from({ length: 20 }, (_, i) => ({
+      ...v2ThreadShell,
+      id: ThreadId.make(`thread-${i}`),
+      ...(i === 0
+        ? {
+            latestRunId: runId,
+            activeRunId: runId,
+            activityRunStatus: "running" as const,
+            status: "running" as const,
+            itemCount: 1,
+            visibleItemCount: 1,
+            group: { id: "g1", name: "Group" },
+          }
+        : {}),
+    }));
+    let snapshot: OrchestrationV2ShellSnapshot = {
+      ...v2ShellSnapshot,
+      snapshotSequence: 1,
+      threads: rows,
+    };
+    base.registry.set(base.threadGroupsEnabledAtom(environmentId), false);
+    base.registry.set(base.snapshotAtom(environmentId), snapshot);
+
+    const dispose = [
+      base.registry.mount(threads.navigationThreadShellsAtom),
+      base.registry.mount(threads.quietThreadShellsAtom),
+      base.registry.mount(threads.hiddenThreadKeysAtom),
+      ...rows.map((row) =>
+        base.registry.mount(threads.quietThreadShellAtom({ environmentId, threadId: row.id })),
+      ),
+    ];
+    try {
+      phaseReads = 0;
+      hiddenTagReads = 0;
+
+      for (let seq = 2; seq <= 11; seq += 1) {
+        snapshot = applyShellStreamEvent(snapshot, {
+          kind: "thread.updated",
+          location: "active",
+          sequence: seq,
+          thread: {
+            ...snapshot.threads[0]!,
+            itemCount: seq,
+            visibleItemCount: seq,
+            updatedAt: DateTime.add(v2Now, { seconds: seq }),
+          },
+        });
+        base.registry.set(base.snapshotAtom(environmentId), snapshot);
+      }
+
+      expect(phaseReads).toBe(0);
+      expect(hiddenTagReads).toBe(0);
+      expect(
+        base.registry.get(threads.threadShellAtom({ environmentId, threadId: rows[0]!.id }))
+          ?.itemCount,
+      ).toBe(11);
+
+      snapshot = applyShellStreamEvent(snapshot, {
+        kind: "thread.updated",
+        location: "active",
+        sequence: 12,
+        thread: { ...snapshot.threads[0]!, title: "Renamed" },
+      });
+      base.registry.set(base.snapshotAtom(environmentId), snapshot);
+      expect(
+        base.registry.get(threads.quietThreadShellAtom({ environmentId, threadId: rows[0]!.id }))
+          ?.title,
+      ).toBe("Renamed");
+    } finally {
+      for (const unmount of dispose) unmount();
+      base.registry.dispose();
+    }
+  });
 });
 
 describe("filterVisibleThreadListThreads", () => {
