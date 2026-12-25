@@ -28,6 +28,7 @@ import * as ServerConfig from "../../config.ts";
 import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../../mcp/McpToolAccess.testkit.ts";
+import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { TREE_CHAT_PANEL_ENV } from "./treeChatCapability.ts";
@@ -89,7 +90,6 @@ function withTreeChatEnv<A, E, R>(
 
 function makeToolkitLayer(enabled: boolean) {
   const threadManagementLayer = Layer.mock(ThreadManagementService.ThreadManagementService)({
-    hasAcceptedReceipt: () => Effect.succeed(false),
     getThreadShell: () =>
       Effect.succeed(
         McpToolAccessTestkit.liveThreadShell(threadId, {
@@ -126,6 +126,9 @@ function makeToolkitLayer(enabled: boolean) {
   const baseServices = Layer.mergeAll(
     sqliteLayer,
     threadManagementLayer,
+    Layer.mock(CommandReceiptStore.CommandReceiptStoreV2)({
+      getByCommandId: () => Effect.succeedNone,
+    }),
     ServerConfig.layerTest("/tmp/t3-tree-mcp-test", "/tmp/t3-tree-mcp-test").pipe(
       Layer.provide(NodeServices.layer),
     ),
