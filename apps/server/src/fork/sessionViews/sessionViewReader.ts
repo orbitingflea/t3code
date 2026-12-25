@@ -102,15 +102,18 @@ function boundTextBytes(
   };
 }
 
-function fitJsonStringToBytes(text: string, maxJsonBytes: number): string {
-  if (Buffer.byteLength(encodeUnknownJson(text), "utf8") <= maxJsonBytes) return text;
+function fitTextToByteBudget<T extends { readonly bytes: number }>(
+  text: string,
+  maxBytes: number,
+  build: (candidate: string) => T,
+): T {
   let low = 0;
   let high = Buffer.byteLength(text, "utf8");
-  let best = "";
+  let best = build(boundTextBytes(text, 0).text);
   while (low < high) {
     const mid = Math.ceil((low + high) / 2);
-    const candidate = boundTextBytes(text, mid).text;
-    if (Buffer.byteLength(encodeUnknownJson(candidate), "utf8") <= maxJsonBytes) {
+    const candidate = build(boundTextBytes(text, mid).text);
+    if (candidate.bytes <= maxBytes) {
       best = candidate;
       low = mid;
     } else {
@@ -676,13 +679,21 @@ export const readSessionView = Effect.fn("sessionViews.readSessionView")(functio
                 (messages.length > 0 ? 1 : 0));
       return { normalized, messageEntry, bytes };
     };
+    // Conversation messages are always serialized twice (in `items` and `messages`), so text
+    // past half the remaining budget can never fit and chunk fetching can stop there.
+    const fetchCapBytes =
+      remainingBytes === undefined
+        ? undefined
+        : isConversationMessage
+          ? Math.floor(remainingBytes / 2)
+          : remainingBytes;
     const fetched = yield* readFullItemText(
       readThread,
       request.threadId,
       view,
       rawItem,
       environmentId,
-      remainingBytes,
+      fetchCapBytes,
     );
     if (itemBudgetBytes !== undefined && items.length > 0 && fetched.exceededMaxBytes) {
       if (!isLatestMode) hasMore = true;
@@ -698,20 +709,7 @@ export const readSessionView = Effect.fn("sessionViews.readSessionView")(functio
       fetched.text.length > 0
     ) {
       itemCut = true;
-      let low = 0;
-      let high = Buffer.byteLength(fetched.text, "utf8");
-      let best = buildEntries(boundTextBytes(fetched.text, 0).text);
-      while (low < high) {
-        const mid = Math.ceil((low + high) / 2);
-        const candidate = buildEntries(boundTextBytes(fetched.text, mid).text);
-        if (candidate.bytes <= itemBudgetBytes) {
-          best = candidate;
-          low = mid;
-        } else {
-          high = mid - 1;
-        }
-      }
-      built = best;
+      built = fitTextToByteBudget(fetched.text, itemBudgetBytes, buildEntries);
     }
     if (
       itemBudgetBytes !== undefined &&
@@ -769,7 +767,10 @@ export const readSessionView = Effect.fn("sessionViews.readSessionView")(functio
     // Replacing `null` (4 bytes) with a JSON string adds `jsonBytes - 4` bytes.
     const maxErrorJsonBytes = Math.max(4, maxResponseBytes - envelopeBytes - usedBytes + 4);
     if (Buffer.byteLength(encodeUnknownJson(error), "utf8") > maxErrorJsonBytes) {
-      error = fitJsonStringToBytes(error, maxErrorJsonBytes);
+      error = fitTextToByteBudget(error, maxErrorJsonBytes, (text) => ({
+        text,
+        bytes: Buffer.byteLength(encodeUnknownJson(text), "utf8"),
+      })).text;
       truncated = true;
     }
   }

@@ -328,7 +328,7 @@ it.layer(harnessLayer)("session view HTTP route", (it) => {
       assert.strictEqual(body.hasMore, true);
       assert.strictEqual(body.truncated, true);
       assert.include(body.items[0]?.text ?? "", "... [truncated]");
-      assert.isBelow(chunkFetches, 60);
+      assert.isBelow(chunkFetches, 35);
     }),
   );
 });
