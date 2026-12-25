@@ -2,11 +2,7 @@ const { precomputeMessages, lowerTaggedTemplates } = require("@generaltranslatio
 const forkCliReleaseRepository = require("./plugins/forkCliReleaseRepositoryBabel.cjs");
 
 module.exports = function (api) {
-  if (typeof api.cache?.using === "function") {
-    api.cache.using(() => forkCliReleaseRepository.resolveBuildCliReleaseRepository());
-  } else {
-    api.cache(true);
-  }
+  api.cache(true);
   return {
     // GT's plugins run before the preset's compiler. The first hashes each message at build time,
     // which Hermes is slow to do on a phone. The second turns tagged templates into calls: React

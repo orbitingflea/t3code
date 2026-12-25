@@ -6,10 +6,7 @@ interface BuildOptions {
 
 function resolveBuildCliReleaseRepository(): string {
   return (
-    process.env.T3CODE_FORK_UPDATE_REPOSITORY?.trim() ||
-    process.env.T3CODE_DESKTOP_UPDATE_REPOSITORY?.trim() ||
-    process.env.GITHUB_REPOSITORY?.trim() ||
-    ""
+    process.env.T3CODE_FORK_UPDATE_REPOSITORY?.trim() || process.env.GITHUB_REPOSITORY?.trim() || ""
   );
 }
 
