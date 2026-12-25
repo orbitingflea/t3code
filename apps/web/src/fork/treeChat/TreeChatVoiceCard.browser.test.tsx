@@ -4,7 +4,7 @@ import {
   type PreparedConnection,
 } from "@t3tools/client-runtime/connection";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { type EnvironmentProject, presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -46,9 +46,11 @@ import { useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { chooseAudioDestination } from "../../speech/voiceConsent";
 import { environmentPresentations } from "../../state/presentation";
+import { environmentProjects } from "../../state/projects";
 import { serverEnvironment } from "../../state/server";
 import { environmentSession } from "../../state/session";
 import { environmentThreadShells } from "../../state/threads";
+import { vcsEnvironment } from "../../state/vcs";
 import { TreeChatCard } from "./TreeChatCard";
 import {
   submitTreeChatUserNode,
@@ -678,6 +680,7 @@ it("shows the voice button on the first Tree Chat card of a new local draft thre
 
   const settingsAtom = Atom.make<UnifiedSettings | null>({
     ...DEFAULT_UNIFIED_SETTINGS,
+    defaultRuntimeMode: "approval-required",
     providerInstances: {
       [providerInstanceId]: {
         driver: ProviderDriverKind.make("codex"),
@@ -688,6 +691,34 @@ it("shows the voice button on the first Tree Chat card of a new local draft thre
     },
   });
   using _settings = vi.spyOn(serverEnvironment, "settingsValueAtom").mockReturnValue(settingsAtom);
+  using _project = vi.spyOn(environmentProjects, "projectAtom").mockReturnValue(
+    Atom.make<EnvironmentProject | null>({
+      environmentId: draftThreadRef.environmentId,
+      id: projectId,
+      title: "Plain folder",
+      workspaceRoot: "/plain-folder",
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: "2026-12-20T00:00:00.000Z",
+      updatedAt: "2026-12-20T00:00:00.000Z",
+    }),
+  );
+  using _status = vi.spyOn(vcsEnvironment, "status").mockReturnValue(
+    Atom.make(
+      AsyncResult.success({
+        isRepo: false,
+        hasPrimaryRemote: false,
+        isDefaultRef: false,
+        refName: null,
+        hasWorkingTreeChanges: false,
+        workingTree: { files: [], insertions: 0, deletions: 0 },
+        hasUpstream: false,
+        aheadCount: 0,
+        behindCount: 0,
+        pr: null,
+      }),
+    ),
+  );
 
   const postedInputs: TreeChatPostUserNodeInput[] = [];
   using _postNode = vi
@@ -715,7 +746,8 @@ it("shows the voice button on the first Tree Chat card of a new local draft thre
       draftId,
       {
         threadId: draftThreadRef.threadId,
-        runtimeMode: "approval-required",
+        runtimeMode: "full-access",
+        envMode: "worktree",
       },
     );
 
