@@ -52,32 +52,58 @@ const makeTestLayer = (stateDir: string, scope = AgentScope.defaultValue()) =>
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
 
-const waitForJobExit = Effect.fn("BackgroundJobService.test.waitForJobExit")(function* (
-  service: BackgroundJobService["Service"],
-  threadId: ThreadId,
-  jobDir: string,
+const watchUntil = Effect.fn("BackgroundJobService.test.watchUntil")(function* <A, E, R>(
+  dir: string,
+  check: Effect.Effect<A | undefined, E, R>,
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const check = service
-    .list(threadId)
-    .pipe(
-      Effect.map((jobs) => (jobs.length === 1 && jobs[0]!.status !== "running" ? jobs : undefined)),
-    );
   const immediate = yield* check;
   if (immediate !== undefined) return immediate;
-  const fiber = yield* fs.watch(jobDir).pipe(
+  const ready = yield* Deferred.make<void>();
+  const markReady = () => Deferred.doneUnsafe(ready, Exit.void);
+  const fiber = yield* fs.watch(dir, { onReady: markReady }).pipe(
+    Stream.ensuring(Effect.sync(markReady)),
     Stream.mapEffect(() => check),
-    Stream.filter((jobs) => jobs !== undefined),
+    Stream.filter((value): value is A => value !== undefined),
     Stream.runHead,
     Effect.forkChild,
   );
+  yield* Deferred.await(ready);
   const rechecked = yield* check;
   if (rechecked !== undefined) {
     yield* Fiber.interrupt(fiber);
     return rechecked;
   }
   const watched = yield* Fiber.join(fiber);
-  return Option.getOrElse(watched, () => []);
+  return Option.getOrThrow(watched);
+});
+
+const waitForFile = Effect.fn("BackgroundJobService.test.waitForFile")(function* (
+  filePath: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* watchUntil(
+    path.dirname(filePath),
+    fs.exists(filePath).pipe(Effect.map((exists) => (exists ? true : undefined))),
+  );
+});
+
+const waitForJobExit = Effect.fn("BackgroundJobService.test.waitForJobExit")(function* (
+  service: BackgroundJobService["Service"],
+  threadId: ThreadId,
+  jobDir: string,
+) {
+  return yield* watchUntil(
+    jobDir,
+    service
+      .list(threadId)
+      .pipe(
+        Effect.map((jobs) =>
+          jobs.length === 1 && jobs[0]!.status !== "running" ? jobs : undefined,
+        ),
+      ),
+  );
 });
 
 const withTempDir = <A, E, R>(fn: (dir: string) => Effect.Effect<A, E, R>) =>
@@ -369,21 +395,10 @@ it.live("Stop interrupts the waiting command but leaves a handed-off job owned b
       expect(response).toContain(
         "T3 will wake this thread when it exits. If you have no other independent work, end your turn to wait passively; do not run sleep or poll the log. Stop it with t3_background_job_stop if needed.",
       );
-      const fs = yield* FileSystem.FileSystem;
       const fg = yield* jobs
         .bash({ ...input, command: "touch ready; exec sleep 30" })
         .pipe(Effect.forkChild);
-      if (!(yield* fs.exists(dir + "/ready"))) {
-        yield* fs.watch(dir).pipe(
-          Stream.filter((event) => event.path === "ready"),
-          Stream.runHead,
-          Effect.raceFirst(
-            fs
-              .exists(dir + "/ready")
-              .pipe(Effect.flatMap((exists) => (exists ? Effect.void : Effect.never))),
-          ),
-        );
-      }
+      yield* waitForFile(`${dir}/ready`);
       yield* commands.interrupt(threadId, bashCaller.runId);
       expect(Exit.isFailure(yield* Fiber.await(fg))).toBe(true);
       const [done] = yield* waitForJobExit(
@@ -534,13 +549,17 @@ it.live(
         const otherThread = ThreadId.make("thread-stop-other");
         const reapedUnits: Array<string> = [];
         const inFlightStarted = yield* Deferred.make<void>();
+        const releaseInFlight = yield* Deferred.make<void>();
         let unitCounter = 0;
         const scope: AgentScopeShape = {
           ...AgentScope.defaultValue(),
           wrap: ({ command, args, limits }) =>
             Effect.gen(function* () {
               const unit = limits ? `t3code-stop-test-${++unitCounter}.scope` : undefined;
-              if (unitCounter === 2) yield* Deferred.succeed(inFlightStarted, undefined);
+              if (unitCounter === 2) {
+                yield* Deferred.succeed(inFlightStarted, undefined);
+                yield* Deferred.await(releaseInFlight);
+              }
               return {
                 command,
                 args,
@@ -553,22 +572,6 @@ it.live(
               return { reaped: true, hadLiveProcesses: true };
             }),
         };
-
-        const waitForFile = (filePath: string) =>
-          Effect.gen(function* () {
-            if (yield* fs.exists(filePath)) return;
-            const watcher = yield* fs.watch(path.dirname(filePath)).pipe(
-              Stream.mapEffect(() => fs.exists(filePath)),
-              Stream.filter((exists) => exists),
-              Stream.runHead,
-              Effect.forkChild,
-            );
-            if (yield* fs.exists(filePath)) {
-              yield* Fiber.interrupt(watcher);
-              return;
-            }
-            yield* Fiber.join(watcher);
-          });
 
         yield* Effect.gen(function* () {
           const jobsDir = path.join(dir, "userdata", JOBS_DIR_NAME);
@@ -631,6 +634,7 @@ it.live(
           yield* Deferred.await(inFlightStarted);
 
           yield* jobs.stopForThread(targetThread);
+          yield* Deferred.succeed(releaseInFlight, undefined);
 
           const targetJobs = yield* jobs.list(targetThread);
           const byId = new Map(targetJobs.map((job) => [job.id, job]));
