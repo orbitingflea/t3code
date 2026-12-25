@@ -1,3 +1,4 @@
+import { PHONE_HIDE_COPY } from "@t3tools/client-runtime/fork/copy";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { msg, part, plural } from "gt-i18n";
 
@@ -18,7 +19,7 @@ type UndoNotice = {
 };
 
 const MESSAGES: Record<UndoNotice["action"], string> = {
-  Settled: msg("Settled thread"),
+  Settled: PHONE_HIDE_COPY.hidNotice(1),
   Snoozed: msg("Snoozed thread"),
   Unpinned: msg("Unpinned thread"),
 };
@@ -26,15 +27,7 @@ const MESSAGES: Record<UndoNotice["action"], string> = {
 function noticeMessage(action: UndoNotice["action"], count: number): string {
   if (count <= 1) return m(MESSAGES[action]);
   if (action === "Settled") {
-    return m(
-      msg`${plural(
-        { count },
-        {
-          one: part`Settled ${{ count }} thread`,
-          other: part`Settled ${{ count }} threads`,
-        },
-      )}`,
-    );
+    return PHONE_HIDE_COPY.hidNotice(count);
   }
   if (action === "Snoozed") {
     return m(

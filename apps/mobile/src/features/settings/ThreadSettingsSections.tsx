@@ -1,3 +1,4 @@
+import { AUTO_HIDE_COPY, PHONE_HIDE_COPY } from "@t3tools/client-runtime/fork/copy";
 import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
 import { T, useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
@@ -81,7 +82,7 @@ export function SettingsLabsRouteScreen() {
             />
           </SettingsSection>
           <Text className="px-2 text-sm text-foreground-muted">
-            {gt`Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.`}
+            {AUTO_HIDE_COPY.boringSidebarDescription}
           </Text>
         </View>
         <MachineBetaSection
@@ -205,17 +206,17 @@ export function AutoSettleSettingsRows(props: {
           />
         </SettingsSection>
       ) : null}
-      <SettingsSection title={gt`Auto-settle`}>
+      <SettingsSection title={AUTO_HIDE_COPY.section}>
         <SettingsSwitchRow
           icon="arrow.triangle.branch"
-          label={gt`Auto-settle merged threads`}
+          label={AUTO_HIDE_COPY.merged}
           value={referenceSettings.sidebarAutoSettleOnMerge}
           disabled={disabledFor("sidebarAutoSettleOnMerge")}
           onValueChange={(value) => writeToAll({ sidebarAutoSettleOnMerge: value })}
         />
         <SettingsSwitchRow
           icon="clock"
-          label={gt`Auto-settle inactive threads`}
+          label={AUTO_HIDE_COPY.inactive}
           value={afterDays !== null}
           disabled={disabledFor("sidebarAutoSettleAfterDays")}
           onValueChange={(value) =>
@@ -240,13 +241,13 @@ export function AutoSettleSettingsRows(props: {
         <SettingsSection title={gt`Across environments`}>
           <View className="gap-3 p-4">
             <Text className="text-base text-foreground">
-              <T>Auto-settle defaults differ</T>
+              {PHONE_HIDE_COPY.autoHideDefaultsDiffer}
             </Text>
             <Text className="text-sm text-foreground-muted">
               {mismatches.map((mismatch) => mismatch.label).join(", ")}
             </Text>
             <Button
-              label={gt`Apply auto-settle defaults`}
+              label={PHONE_HIDE_COPY.applyAutoHideDefaults}
               tone="secondary"
               disabled={disabledFor("sidebarAutoSettleOnMerge", "sidebarAutoSettleAfterDays")}
               onPress={() => writeToAll(autoSettlePatch)}

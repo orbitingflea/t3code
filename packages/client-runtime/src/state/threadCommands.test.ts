@@ -1,3 +1,4 @@
+import { HIDDEN_THREAD_TAG } from "@t3tools/contracts/fork/sidebarHidden";
 import { describe, expect, it } from "@effect/vitest";
 import {
   CommandId,
@@ -380,6 +381,8 @@ describe("remote thread lifecycle commands", () => {
   const actions = [
     ["settle", {}, { settledOverride: "settled", pinnedAt: null, snoozedUntil: null }],
     ["unsettle", { reason: "user" }, { settledOverride: "active", settledAt: null }],
+    ["hide", {}, { tags: [HIDDEN_THREAD_TAG], pinnedAt: null, snoozedUntil: null }],
+    ["unhide", {}, { tags: [], settledOverride: "active", settledAt: null }],
     ["snooze", { snoozedUntil: "2099-01-01T00:00:00.000Z" }, { snoozedUntil: FUTURE }],
     ["unsnooze", { reason: "user" }, { snoozedUntil: null, snoozedAt: null }],
     ["pin", { orderKey: "a" }, { pinnedAt: expect.any(Object), pinOrderKey: "a" }],
@@ -402,13 +405,17 @@ describe("remote thread lifecycle commands", () => {
           threads: [
             {
               ...SNAPSHOT.threads[0]!,
-              ...(action === "unsettle" || action === "pin"
+              ...(action === "unsettle" || action === "unhide" || action === "pin"
                 ? { settledOverride: "settled" as const, settledAt: NOW }
                 : {}),
-              ...(action === "unsnooze" || action === "settle" || action === "pin"
+              ...(action === "unhide" ? { tags: [HIDDEN_THREAD_TAG] } : {}),
+              ...(action === "unsnooze" ||
+              action === "settle" ||
+              action === "hide" ||
+              action === "pin"
                 ? { snoozedUntil: FUTURE, snoozedAt: NOW }
                 : {}),
-              ...(action === "unpin" || action === "settle"
+              ...(action === "unpin" || action === "settle" || action === "hide"
                 ? { pinnedAt: NOW, pinOrderKey: "a" }
                 : {}),
             },
@@ -592,15 +599,20 @@ describe("settle and snooze while the environment is offline", () => {
   });
 
   it.effect.each([
-    ["settle", { settledOverride: "settled" }],
-    ["snooze", { snoozedUntil: FUTURE }],
-  ] as const)("shows a %s at once and sends it once the shell is live", ([action, shown]) =>
+    ["settle", { settledOverride: "settled" }, { type: "thread.settle" }],
+    [
+      "hide",
+      { tags: [HIDDEN_THREAD_TAG] },
+      { type: "thread.tag.set", tag: HIDDEN_THREAD_TAG, tagged: true },
+    ],
+    ["snooze", { snoozedUntil: FUTURE }, { type: "thread.snooze" }],
+  ] as const)("shows a %s at once and sends it once the shell is live", ([action, shown, sent]) =>
     Effect.gen(function* () {
       const h = yield* makeHarness({ connected: false });
       const run =
-        action === "settle"
-          ? h.commands.settle.run(h.registry, target)
-          : h.commands.snooze.run(h.registry, snooze);
+        action === "snooze"
+          ? h.commands.snooze.run(h.registry, snooze)
+          : h.commands[action].run(h.registry, target);
       expect(Exit.isSuccess(yield* Effect.exit(run))).toBe(true);
       expect(h.registry.get(h.visibleAtom)?.threads[0]).toMatchObject(shown);
       expect([...h.registry.get(h.pendingSyncAtom)]).toEqual([THREAD_ID]);
@@ -610,7 +622,7 @@ describe("settle and snooze while the environment is offline", () => {
       yield* h.reconnect();
       const request = yield* Queue.take(h.requests);
       expect(request.command).toMatchObject({
-        type: `thread.${action}`,
+        ...sent,
         threadId: THREAD_ID,
         commandId: entries[0]!.commandId,
       });
@@ -647,12 +659,15 @@ describe("settle and snooze while the environment is offline", () => {
     }),
   );
 
-  it.effect("un-settling a queued settle cancels it without contacting the server", () =>
+  it.effect.each([
+    ["settle", "unsettle"],
+    ["hide", "unhide"],
+  ] as const)("undoing a queued %s cancels it without contacting the server", ([action, cancel]) =>
     Effect.gen(function* () {
       const h = yield* makeHarness({ connected: false });
-      yield* Effect.exit(h.commands.settle.run(h.registry, target));
+      yield* Effect.exit(h.commands[action].run(h.registry, target));
       // The undo plan stops here: the server never cleared the placement or snooze.
-      expect(yield* h.commands.unsettle.run(h.registry, undo)).toMatchObject({
+      expect(yield* h.commands[cancel].run(h.registry, undo)).toMatchObject({
         cancelledOnDevice: true,
       });
       expect(h.registry.get(h.pendingSyncAtom).size).toBe(0);

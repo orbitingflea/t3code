@@ -12,6 +12,7 @@ export const PendingThreadTriage = Schema.Struct({
   commandId: CommandId,
   action: Schema.Union([
     Schema.Struct({ type: Schema.Literal("settle") }),
+    Schema.Struct({ type: Schema.Literal("hide") }),
     Schema.Struct({ type: Schema.Literal("snooze"), snoozedUntil: Schema.String }),
   ]),
   queuedAt: Schema.DateTimeUtcFromString,
@@ -37,7 +38,7 @@ export class ThreadTriageOutboxStorageError extends Schema.TaggedError<ThreadTri
 }
 
 /**
- * Settle and snooze taken while an environment is offline, kept apart from the environment
+ * Settle, hide and snooze taken while an environment is offline, kept apart from the environment
  * cache so clearing the cache does not drop them. Removing the environment does.
  */
 export interface ThreadTriageOutboxStoreShape {

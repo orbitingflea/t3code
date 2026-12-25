@@ -7,7 +7,7 @@ import * as DateTime from "effect/DateTime";
 
 import { partitionThreadList } from "../state/threadList.ts";
 import { previewThreads } from "../threadRowPreviewThreads.ts";
-import { applyOptimisticThreadTag, stripHiddenTagFromOptimisticPin } from "./sidebarHidden.ts";
+import { showHidden, showUnhidden, stripHiddenTagFromOptimisticPin } from "./sidebarHidden.ts";
 
 const NOW = DateTime.makeUnsafe("2026-12-13T12:00:00.000Z");
 const EARLIER = DateTime.makeUnsafe("2026-12-12T12:00:00.000Z");
@@ -65,9 +65,12 @@ function makeShell(
 }
 
 describe("client-runtime fork/sidebarHidden", () => {
-  it("hides optimistically while clearing pin, snooze, and active order keys", () => {
+  it.each([
+    ["a listed", ["ops"]],
+    ["an already hidden", ["ops", HIDDEN_THREAD_TAG]],
+  ])("hiding %s thread clears pin, snooze, and active order keys at once", (_, tags) => {
     const pinned = makeShell({
-      tags: ["ops"],
+      tags,
       pinnedAt: EARLIER,
       pinOrderKey: "a0",
       activeOrderKey: "b0",
@@ -76,7 +79,7 @@ describe("client-runtime fork/sidebarHidden", () => {
       snoozedUntil: NOW,
     });
 
-    const hidden = applyOptimisticThreadTag(pinned, { tag: HIDDEN_THREAD_TAG, tagged: true }, NOW);
+    const hidden = showHidden(pinned, NOW, false);
 
     assert.deepEqual(hidden.tags, ["ops", HIDDEN_THREAD_TAG]);
     assert.isNull(hidden.pinnedAt);
@@ -95,11 +98,7 @@ describe("client-runtime fork/sidebarHidden", () => {
       settledAt: EARLIER,
     });
 
-    const unhidden = applyOptimisticThreadTag(
-      legacySettled,
-      { tag: HIDDEN_THREAD_TAG, tagged: false },
-      NOW,
-    );
+    const unhidden = showUnhidden(legacySettled, NOW, false);
 
     assert.deepEqual(unhidden.tags, ["ops"]);
     assert.strictEqual(unhidden.settledOverride, "active");

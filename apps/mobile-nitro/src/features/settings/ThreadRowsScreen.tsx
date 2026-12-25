@@ -1,3 +1,4 @@
+import { SIDEBAR_HIDDEN_COPY } from "@t3tools/client-runtime/fork/copy";
 import { useAtomValue } from "@effect/atom-react";
 import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import {
@@ -191,7 +192,7 @@ export function ThreadRowsScreen() {
   const preferences = useAtomValue(preferencesAtom);
   const swipes = preferences.threadSwipes;
   const swipeLabels = {
-    settle: m(msg({ context: "verb, thread action" })`Settle`),
+    settle: SIDEBAR_HIDDEN_COPY.hideAction,
     pin: m(msg({ context: "verb, thread action" })`Pin`),
     "copy-thread": m(msg("Copy thread")),
     "mark-unread": m(msg("Mark unread")),

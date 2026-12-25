@@ -6,52 +6,51 @@ import {
 } from "@t3tools/contracts/fork/sidebarHidden";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import type * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
 
-export function applyOptimisticThreadTag(
-  thread: OrchestrationV2ThreadShell,
-  input: { readonly tag: string; readonly tagged: boolean },
-  now: DateTime.Utc,
-): OrchestrationV2ThreadShell {
-  const current = thread.tags ?? [];
-  const nextTags = input.tagged
-    ? current.includes(input.tag)
-      ? current
-      : [...current, input.tag]
-    : current.filter((tag) => tag !== input.tag);
-  if (input.tag !== HIDDEN_THREAD_TAG) {
-    return { ...thread, tags: nextTags };
-  }
-  if (input.tagged) {
-    return {
-      ...thread,
-      tags: withHiddenThreadTag(thread.tags),
-      pinnedAt: null,
-      pinOrderKey: null,
-      activeOrderKey: null,
-      activeOrderAt: null,
-      snoozedAt: null,
-      snoozedUntil: null,
-    };
-  }
-  const clearsLegacySettled = thread.settledOverride === "settled";
-  return {
-    ...thread,
-    tags: withoutHiddenThreadTag(thread.tags),
-    ...(clearsLegacySettled
-      ? { settledOverride: "active" as const, settledAt: null, unsettledAt: now }
-      : isHiddenThread(thread)
-        ? { unsettledAt: now }
-        : {}),
-    updatedAt: now,
-  };
-}
+import { setThreadTag, type ThreadCommandInput } from "../operations/commands.ts";
+import type { ThreadShellUpdate } from "../state/threadCommandQueue.ts";
+
+export const hideThread = Effect.fn("SidebarHidden.hideThread")((input: ThreadCommandInput) =>
+  setThreadTag({ ...input, tag: HIDDEN_THREAD_TAG, tagged: true }),
+);
+
+export const unhideThread = Effect.fn("SidebarHidden.unhideThread")((input: ThreadCommandInput) =>
+  setThreadTag({ ...input, tag: HIDDEN_THREAD_TAG, tagged: false }),
+);
+
+/** Returning the thread itself tells the offline queue there is nothing to send. */
+export const showHidden: ThreadShellUpdate = (thread) =>
+  isHiddenThread(thread) && thread.snoozedUntil == null
+    ? thread
+    : {
+        ...thread,
+        tags: withHiddenThreadTag(thread.tags),
+        pinnedAt: null,
+        pinOrderKey: null,
+        activeOrderKey: null,
+        activeOrderAt: null,
+        snoozedAt: null,
+        snoozedUntil: null,
+      };
+
+export const showUnhidden: ThreadShellUpdate = (thread, now) => ({
+  ...thread,
+  tags: withoutHiddenThreadTag(thread.tags),
+  ...(thread.settledOverride === "settled"
+    ? { settledOverride: "active" as const, settledAt: null, unsettledAt: now }
+    : isHiddenThread(thread)
+      ? { unsettledAt: now }
+      : {}),
+  updatedAt: now,
+});
 
 export function unhideOptimisticallyUnsettledThread(
   thread: OrchestrationV2ThreadShell,
   now: DateTime.Utc,
 ): OrchestrationV2ThreadShell {
   if (!isHiddenThread(thread)) return thread;
-  return applyOptimisticThreadTag(thread, { tag: HIDDEN_THREAD_TAG, tagged: false }, now);
+  return showUnhidden(thread, now, false);
 }
 
 export function stripHiddenTagFromOptimisticPin(

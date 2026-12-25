@@ -1,3 +1,4 @@
+import { AUTO_HIDE_COPY, PHONE_HIDE_COPY } from "@t3tools/client-runtime/fork/copy";
 import {
   T3_TOOLS_TITLE,
   alwaysAllowedCount,
@@ -218,7 +219,7 @@ function AutoSettleDaysField(props: {
   const enterDays = async () => {
     if (props.disabled) return;
     const raw = await prompt({
-      title: m(msg("Days before auto-settle")),
+      title: PHONE_HIDE_COPY.daysBeforeAutoHide,
       initialValue: String(props.value),
       confirmText: m(msg("Save")),
     });
@@ -769,15 +770,15 @@ export function ServerSettingsScreen() {
               </GroupedSection>
             ) : null}
             {autoSettleRef !== null ? (
-              <GroupedSection title={m(msg("Auto-settle"))}>
+              <GroupedSection title={AUTO_HIDE_COPY.section}>
                 <ToggleRow
-                  title={m(msg("Auto-settle merged threads"))}
+                  title={AUTO_HIDE_COPY.merged}
                   value={autoSettleRef.settings.sidebarAutoSettleOnMerge}
                   disabled={disabledFor("sidebarAutoSettleOnMerge")}
                   onChange={(value) => write({ sidebarAutoSettleOnMerge: value })}
                 />
                 <ToggleRow
-                  title={m(msg("Auto-settle inactive threads"))}
+                  title={AUTO_HIDE_COPY.inactive}
                   value={afterDays !== null}
                   disabled={disabledFor("sidebarAutoSettleAfterDays")}
                   onChange={(value) =>
@@ -813,13 +814,13 @@ export function ServerSettingsScreen() {
               <GroupedSection title={m(msg("Across environments"))}>
                 <View layout={{ gap: 10, padding: 18 }}>
                   <Text fontSize={16} color={theme.foreground}>
-                    {m(msg("Auto-settle defaults differ"))}
+                    {PHONE_HIDE_COPY.autoHideDefaultsDiffer}
                   </Text>
                   <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
                     {autoSettleSync.mismatches.map((mismatch) => mismatch.label).join(", ")}
                   </Text>
                   <Button
-                    label={m(msg("Apply auto-settle defaults"))}
+                    label={PHONE_HIDE_COPY.applyAutoHideDefaults}
                     tone="secondary"
                     disabled={
                       disabledFor("sidebarAutoSettleOnMerge") ||

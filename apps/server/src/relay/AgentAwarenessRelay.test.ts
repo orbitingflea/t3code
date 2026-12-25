@@ -12,6 +12,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import { HIDDEN_THREAD_TAG } from "@t3tools/contracts/fork/sidebarHidden";
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2ThreadShell,
@@ -743,7 +744,14 @@ describe("AgentAwarenessRelay", () => {
       }),
   );
 
-  it.effect("publishes a tombstone when a completed thread is settled through a domain event", () =>
+  it.effect.each([
+    ["settled", "thread.settled", () => ({ settledOverride: "settled" as const })],
+    [
+      "hidden",
+      "thread.tags-updated",
+      (now: DateTime.Utc) => ({ tags: [HIDDEN_THREAD_TAG], lastHiddenAt: now }),
+    ],
+  ] as const)("clears a completed thread's card when it is %s", ([, type, change]) =>
     Effect.gen(function* () {
       const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
       const pulls = yield* Queue.unbounded<void>();
@@ -755,7 +763,7 @@ describe("AgentAwarenessRelay", () => {
       yield* relay.start();
       yield* Queue.take(pulls);
       yield* relay.publishThread(THREAD_ID);
-      const terminal = shell({ status: "completed" });
+      const terminal = shell({ status: "completed", latestRunCompletedAt: yield* DateTime.now });
       yield* Ref.set(currentShell, terminal);
       yield* relay.publishThread(THREAD_ID);
       yield* TestClock.adjust("5 seconds");
@@ -763,19 +771,14 @@ describe("AgentAwarenessRelay", () => {
       assert.equal(publications[1]?.state?.phase, "completed");
 
       const now = yield* DateTime.now;
-      const settled = {
-        ...terminal,
-        settledOverride: "settled" as const,
-        settledAt: now,
-        lastVisitedAt: null,
-      };
-      yield* Ref.set(currentShell, settled);
+      const dismissed = { ...terminal, ...change(now), lastVisitedAt: null };
+      yield* Ref.set(currentShell, dismissed);
       yield* Queue.offer(events, {
-        id: EventId.make("event:settled"),
-        type: "thread.settled",
+        id: EventId.make("event:dismissed"),
+        type,
         threadId: THREAD_ID,
         occurredAt: now,
-        payload: settled,
+        payload: dismissed,
       });
       yield* Queue.take(pulls);
       yield* relay.drain;
@@ -784,6 +787,19 @@ describe("AgentAwarenessRelay", () => {
       yield* relay.drain;
       assert.equal(publications.length, 3);
       assert.equal(publications[2]?.state, null);
+      if (type === "thread.settled") return;
+
+      // A rename keeps the dismissed result cleared. A later run in the hidden thread still alerts.
+      yield* Ref.set(currentShell, { ...dismissed, title: "Renamed" });
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.equal(publications.length, 3);
+      yield* Ref.set(currentShell, { ...dismissed, latestRunCompletedAt: yield* DateTime.now });
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.equal(publications[3]?.state?.phase, "completed");
     }),
   );
 

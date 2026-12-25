@@ -1,3 +1,4 @@
+import { SIDEBAR_HIDDEN_COPY } from "@t3tools/client-runtime/fork/copy";
 import {
   resolveThreadListSnoozeMenuSelection,
   resolveThreadListSnoozePresets,
@@ -74,11 +75,11 @@ export function ThreadListSelectionBar(props: {
     selectedCount > 0 && targetCount > 0 && targetCount < selectedCount;
 
   const settleLabel = isSubset(plan.settle.length)
-    ? m(msg`Settle (${{ count: plan.settle.length }})`)
-    : m(msg({ context: "verb, thread action" })`Settle`);
+    ? SIDEBAR_HIDDEN_COPY.hideCount(plan.settle.length)
+    : SIDEBAR_HIDDEN_COPY.hideAction;
   const unsettleLabel = isSubset(plan.unsettle.length)
-    ? m(msg`Un-settle (${{ count: plan.unsettle.length }})`)
-    : m(msg({ context: "verb, thread action" })`Un-settle`);
+    ? SIDEBAR_HIDDEN_COPY.unhideCount(plan.unsettle.length)
+    : SIDEBAR_HIDDEN_COPY.unhideAction;
   const archiveLabel = isSubset(plan.archive.length)
     ? m(msg`Archive (${{ count: plan.archive.length }})`)
     : m(msg({ context: "verb, thread action" })`Archive`);

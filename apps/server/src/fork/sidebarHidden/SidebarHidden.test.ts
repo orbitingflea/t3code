@@ -307,11 +307,19 @@ describe("fork/sidebarHidden orchestrator transitions", () => {
           assert.isNotNull(p.thread.snoozedUntil);
         }),
 
-        // Hiding clears pin and snooze atomically while preserving updatedAt.
+        // Hiding clears pin and snooze atomically while preserving updatedAt. Only the first of
+        // two Hides dates it, so a later tag change cannot dismiss a newer result.
+        Story.advance("5 minutes"),
+        Story.when(setHiddenTag(t1, true)),
         Story.advance("5 minutes"),
         Story.when(setHiddenTag(t1, true)),
         Story.projection(t1, (p) => {
           assert.isTrue(isHiddenThread(p.thread));
+          assert.strictEqual(
+            DateTime.toEpochMillis(p.thread.lastHiddenAt!) -
+              DateTime.toEpochMillis(p.thread.createdAt),
+            5 * 60_000,
+          );
           assert.isNull(p.thread.pinnedAt);
           assert.isNull(p.thread.pinOrderKey);
           assert.isNull(p.thread.snoozedUntil);

@@ -294,7 +294,8 @@
     "./fork/spoken-call-playback": "./src/fork/spokenCallPlayback.ts",
     "./fork/spoken-call-speech": "./src/fork/spokenCallSpeech.ts",
     "./fork/android-app-update": "./src/fork/androidAppUpdate.ts",
-    "./fork/sidebar-hidden": "./src/fork/sidebarHidden.ts"
+    "./fork/sidebar-hidden": "./src/fork/sidebarHidden.ts",
+    "./fork/copy": "./src/fork/forkCopy.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

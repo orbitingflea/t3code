@@ -1,3 +1,4 @@
+import { PHONE_HIDE_COPY } from "@t3tools/client-runtime/fork/copy";
 import { msg, useMessages } from "gt-react-native";
 import { Platform } from "react-native";
 import type { PullRequestDetail } from "@t3tools/contracts/pullRequest";
@@ -45,7 +46,7 @@ export function usePullRequestAgentActions(
             (item) =>
               item.subactions?.map((child) => ({
                 ...child,
-                title: m(msg`Settled: ${{ title: child.title }}`),
+                title: PHONE_HIDE_COPY.hiddenThreadTitle(child.title),
               })) ?? [item],
           )
         : items;

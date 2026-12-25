@@ -1,3 +1,4 @@
+import { AUTO_HIDE_COPY } from "@t3tools/client-runtime/fork/copy";
 import { languageSearchTerms } from "@t3tools/client-runtime/locales";
 import { foldSearchQuery, rankSearchItems, scoreSearchTerms } from "@t3tools/shared/paletteSearch";
 import { mSource, msg, type Msg } from "gt-react-native";
@@ -185,6 +186,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`autocomplete`,
     msg({ context: "settings search keyword" })`auto-settle`,
     msg({ context: "settings search keyword" })`settle`,
+    AUTO_HIDE_COPY.section,
     msg({ context: "settings search keyword" })`snooze`,
     msg({ context: "settings search keyword" })`usage limits`,
     msg({ context: "settings search keyword" })`auto-resume`,

@@ -1,3 +1,4 @@
+import { PHONE_HIDE_COPY } from "@t3tools/client-runtime/fork/copy";
 import { useAtomValue } from "@effect/atom-react";
 import {
   appendPullRequestAgentPrompt,
@@ -222,7 +223,7 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
             title: thread.archivedAt
               ? mNow(msg`${{ title }} · Archived`)
               : thread.settled
-                ? mNow(msg`${{ title }} · Settled`)
+                ? PHONE_HIDE_COPY.titleHidden(title)
                 : title,
           };
         }),

@@ -54,6 +54,7 @@ export function applyHiddenTagTransition(
   if (command.tagged) {
     return {
       ...next,
+      ...(isHiddenThread(previous) ? {} : { lastHiddenAt: now }),
       pinnedAt: null,
       pinOrderKey: null,
       activeOrderKey: null,

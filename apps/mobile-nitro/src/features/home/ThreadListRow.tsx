@@ -1,3 +1,8 @@
+import {
+  AUTO_HIDE_COPY,
+  PHONE_HIDE_COPY,
+  SIDEBAR_HIDDEN_COPY,
+} from "@t3tools/client-runtime/fork/copy";
 import { ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { issueChoiceLabels } from "@t3tools/client-runtime/issue-presentation";
@@ -2029,14 +2034,14 @@ const SWIPE_BUTTONS = {
     accessibilityLabel: (title: string) => msg`Wake ${{ title }} now`,
   },
   unsettle: {
-    label: msg({ context: "verb, thread action" })`Un-settle`,
+    label: SIDEBAR_HIDDEN_COPY.unhideAction,
     icon: "arrow.uturn.backward",
-    accessibilityLabel: (title: string) => msg`Un-settle ${{ title }}`,
+    accessibilityLabel: (title: string) => PHONE_HIDE_COPY.unhideTitle(title),
   },
   settle: {
-    label: msg({ context: "verb, thread action" })`Settle`,
+    label: SIDEBAR_HIDDEN_COPY.hideAction,
     icon: "checkmark",
-    accessibilityLabel: (title: string) => msg`Settle ${{ title }}`,
+    accessibilityLabel: (title: string) => PHONE_HIDE_COPY.hideTitle(title),
   },
 } as const;
 
@@ -2122,7 +2127,7 @@ function threadRowMenu(input: {
     ? [
         {
           id: "auto-settle",
-          title: m(msg("Auto-settle behavior")),
+          title: AUTO_HIDE_COPY.behavior,
           image: "timer",
           subactions: [
             {
@@ -2274,7 +2279,7 @@ function threadRowMenu(input: {
       direct: [
         {
           id: "unsettle",
-          title: m(msg({ context: "verb, thread action" })`Un-settle`),
+          title: SIDEBAR_HIDDEN_COPY.unhideAction,
           image: "arrow.uturn.backward",
         },
         ...pin,
@@ -2301,7 +2306,7 @@ function threadRowMenu(input: {
     direct: [
       {
         id: "settle",
-        title: m(msg({ context: "verb, thread action" })`Settle`),
+        title: SIDEBAR_HIDDEN_COPY.hideAction,
         image: "checkmark",
       },
       ...snooze,

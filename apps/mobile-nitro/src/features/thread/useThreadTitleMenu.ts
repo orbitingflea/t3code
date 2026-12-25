@@ -1,3 +1,4 @@
+import { SIDEBAR_HIDDEN_COPY } from "@t3tools/client-runtime/fork/copy";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -42,8 +43,8 @@ export function useThreadTitleMenu(
       menu.primary === "unsnoozeThread"
         ? m(msg("Wake thread"))
         : menu.primary === "unsettleThread"
-          ? m(msg({ context: "verb, thread action" })`Un-settle`)
-          : m(msg({ context: "verb, thread action" })`Settle`),
+          ? SIDEBAR_HIDDEN_COPY.unhideAction
+          : SIDEBAR_HIDDEN_COPY.hideAction,
   };
   const snooze = { id: "snooze", title: m(msg("Snooze until")) };
   const items = menu.snooze ? [pin, snooze, primary] : [pin, primary];

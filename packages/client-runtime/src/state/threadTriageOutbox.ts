@@ -24,6 +24,7 @@ import {
 } from "../platform/threadTriageOutboxStore.ts";
 import { EnvironmentRpcUnavailableError, isRpcClientError } from "../rpc/client.ts";
 import { EMPTY_SHELL_STATE, type EnvironmentShells } from "./environmentShells.ts";
+import { showHidden } from "../fork/sidebarHidden.ts";
 import * as ThreadShellUpdates from "./threadShellUpdates.ts";
 
 const isUnavailable = Schema.is(EnvironmentRpcUnavailableError);
@@ -68,11 +69,11 @@ const applyQueuedTriage = (
   action: PendingThreadTriage["action"],
   queuedAt: DateTime.Utc,
 ) =>
-  (action.type === "settle" ? ThreadShellUpdates.settle : ThreadShellUpdates.snooze(action))(
-    thread,
-    queuedAt,
-    false,
-  );
+  (action.type === "settle"
+    ? ThreadShellUpdates.settle
+    : action.type === "hide"
+      ? showHidden
+      : ThreadShellUpdates.snooze(action))(thread, queuedAt, false);
 
 /** The snapshot with the environment's queued changes; the snapshot itself when there are none. */
 export function applyQueuedTriages(
@@ -93,7 +94,7 @@ export function applyQueuedTriages(
 export const CANCELLED_ON_DEVICE = { sequence: 0, cancelledOnDevice: true } as const;
 
 /**
- * Settle and snooze for an environment that is not connected: the change is stored on the
+ * Settle, hide and snooze for an environment that is not connected: the change is stored on the
  * device, shown at once, and sent when the environment's shell is synchronized again.
  */
 export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(function* <
@@ -300,8 +301,9 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
     const stored = yield* update((current) => {
       const sameThread = (entry: PendingThreadTriage) =>
         entry.environmentId === environmentId && entry.threadId === thread.id;
-      // One change per thread. A snooze cannot replace a settle, which online it keeps.
-      return action.type === "snooze" && current.find(sameThread)?.action.type === "settle"
+      // One change per thread. A snooze cannot replace a settle or hide, which online it keeps.
+      const queuedType = current.find(sameThread)?.action.type;
+      return action.type === "snooze" && (queuedType === "settle" || queuedType === "hide")
         ? current
         : [
             ...current.filter((entry) => !sameThread(entry)),

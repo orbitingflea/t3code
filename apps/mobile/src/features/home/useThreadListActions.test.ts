@@ -33,7 +33,7 @@ const state = vi.hoisted(() => ({
     buttons?: { text: string; onPress?: () => void }[];
   }[],
   afterRequest: undefined as (() => void) | undefined,
-  unsettleValue: undefined as unknown,
+  unhideValue: undefined as unknown,
   heldActions: new Map<string, Promise<void>>(),
 }));
 
@@ -163,8 +163,8 @@ vi.mock("../../state/threads", () => ({
         "archive",
         "unarchive",
         "delete",
-        "settle",
-        "unsettle",
+        "hide",
+        "unhide",
         "snooze",
         "unsnooze",
         "pin",
@@ -192,8 +192,8 @@ vi.mock("../../state/threads", () => ({
           return AsyncResult.success(
             action === "regenerateTitle"
               ? state.titleOutcome
-              : action === "unsettle"
-                ? state.unsettleValue
+              : action === "unhide"
+                ? state.unhideValue
                 : undefined,
           );
         },
@@ -223,8 +223,8 @@ function makeThread(input: Partial<EnvironmentThreadShell> = {}): EnvironmentThr
 
 const mutationCases = [
   ["archiveThread", "archive"],
-  ["settleThread", "settle"],
-  ["unsettleThread", "unsettle"],
+  ["settleThread", "hide"],
+  ["unsettleThread", "unhide"],
   ["snoozeThread", "snooze"],
   ["unsnoozeThread", "unsnooze"],
   ["pinThread", "pin"],
@@ -252,7 +252,7 @@ beforeEach(() => {
   state.dialogs = [];
   state.alerts = [];
   state.afterRequest = undefined;
-  state.unsettleValue = undefined;
+  state.unhideValue = undefined;
   state.heldActions = new Map();
 });
 
@@ -388,12 +388,7 @@ describe("thread action undo", () => {
     expect(readThreadUndoNotice()?.action).toBe("Settled");
     await undo();
     await undo();
-    expect(state.requests.map(({ action }) => action)).toEqual([
-      "settle",
-      "unsettle",
-      "pin",
-      "snooze",
-    ]);
+    expect(state.requests.map(({ action }) => action)).toEqual(["hide", "unhide", "pin", "snooze"]);
     expect(state.requests[2]?.input).toEqual({ threadId: thread.id, orderKey: "m" });
     expect(state.requests[3]?.input).toEqual({
       threadId: thread.id,
@@ -447,7 +442,7 @@ describe("thread action undo", () => {
 
   // regression: #21401 restore archive and thread action undo
   it("does not offer undo for a failed action", async () => {
-    state.failedAction = "settle";
+    state.failedAction = "hide";
     expect(await useThreadListActions().settleThread(makeThread())).toBe(false);
     expect(readThreadUndoNotice()).toBeNull();
   });
@@ -513,7 +508,7 @@ describe("bulk thread actions", () => {
     await notice!.undo();
 
     expect(state.requests.map(({ action, input }) => `${action}:${input.threadId}`)).toEqual([
-      "unsettle:t-2",
+      "unhide:t-2",
       "snooze:t-2",
     ]);
     expect(readThreadUndoNotice()).toBeNull();
@@ -729,12 +724,12 @@ describe("bulk thread actions", () => {
     state.shells = [unsettled, liveSettledAndSnoozed];
     expect(await actions.settleThreads([unsettled, staleActive])).toBe(1);
     expect(state.requests.map(({ action, input }) => `${action}:${input.threadId}`)).toEqual([
-      "settle:u-1",
+      "hide:u-1",
     ]);
     state.requests = [];
     await readThreadUndoNotice()!.undo();
     expect(state.requests.map(({ action, input }) => `${action}:${input.threadId}`)).toEqual([
-      "unsettle:u-1",
+      "unhide:u-1",
     ]);
 
     state.requests = [];

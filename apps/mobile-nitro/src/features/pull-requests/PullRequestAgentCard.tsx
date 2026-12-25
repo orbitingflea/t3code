@@ -1,3 +1,4 @@
+import { PHONE_HIDE_COPY } from "@t3tools/client-runtime/fork/copy";
 import type { PullRequestDetail } from "@t3tools/contracts/pullRequest";
 import { msg } from "gt-i18n";
 import { View } from "nitro-ui-renderer";
@@ -56,7 +57,7 @@ export function PullRequestAgentCard(props: {
                 thread.archivedAt
                   ? m(msg("Archived thread"))
                   : thread.settled
-                    ? m(msg("Settled thread"))
+                    ? PHONE_HIDE_COPY.hiddenThread
                     : m(msg("Linked thread"))
               }
               onPress={() => agent.openThread(thread)}

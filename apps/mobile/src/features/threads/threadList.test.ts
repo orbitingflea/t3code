@@ -1,3 +1,4 @@
+import { HIDDEN_THREAD_TAG } from "@t3tools/contracts/fork/sidebarHidden";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
 import {
   areAllVisibleThreadsSelected,
@@ -1136,6 +1137,12 @@ describe("cross-section thread drops", () => {
       unsettle: true,
       unsnooze: true,
     });
+    const hidden = {
+      ...thread,
+      settledOverride: null,
+      source: { ...thread.source, tags: [HIDDEN_THREAD_TAG] },
+    };
+    expect(threadDropLifecycle(hidden, "active", NOW).unsettle).toBe(true);
     expect(threadDropLifecycle(thread, "pinned", NOW)).toEqual({
       pin: true,
       unpin: false,

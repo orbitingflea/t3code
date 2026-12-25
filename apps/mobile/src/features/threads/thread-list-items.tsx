@@ -1,4 +1,9 @@
 import {
+  AUTO_HIDE_COPY,
+  PHONE_HIDE_COPY,
+  SIDEBAR_HIDDEN_COPY,
+} from "@t3tools/client-runtime/fork/copy";
+import {
   threadGroupRowLayout,
   type ThreadGroupRow,
 } from "@t3tools/client-runtime/state/thread-groups";
@@ -402,7 +407,7 @@ export function ThreadRowStatus(props: {
 type UnresolvedMenuAction = Omit<MenuAction, "title"> & { readonly title: string | Msg };
 
 const CARD_MENU_ACTIONS: UnresolvedMenuAction[] = [
-  { id: "settle", title: msg({ context: "verb, thread action" })`Settle`, image: "checkmark" },
+  { id: "settle", title: SIDEBAR_HIDDEN_COPY.hideAction, image: "checkmark" },
   {
     id: "delete",
     title: msg({ context: "verb, thread action" })`Delete`,
@@ -414,7 +419,7 @@ const CARD_MENU_ACTIONS: UnresolvedMenuAction[] = [
 const SLIM_MENU_ACTIONS: UnresolvedMenuAction[] = [
   {
     id: "unsettle",
-    title: msg({ context: "verb, thread action" })`Un-settle`,
+    title: SIDEBAR_HIDDEN_COPY.unhideAction,
     image: "arrow.uturn.backward",
   },
   {
@@ -516,17 +521,10 @@ const SHELF_COPY = {
     expand: msg("Expands the snoozed threads."),
   },
   settled: {
-    label: msg({ context: "thread list section" })`Settled`,
-    count: ({ count }: { count: number }) =>
-      msg`${plural(
-        { count },
-        {
-          one: part`${{ count }} settled thread`,
-          other: part`${{ count }} settled threads`,
-        },
-      )}`,
-    collapse: msg("Collapses the settled threads."),
-    expand: msg("Expands the settled threads."),
+    label: SIDEBAR_HIDDEN_COPY.shelfLabel,
+    count: ({ count }: { count: number }) => PHONE_HIDE_COPY.hiddenThreads(count),
+    collapse: PHONE_HIDE_COPY.collapseHidden,
+    expand: PHONE_HIDE_COPY.expandHidden,
   },
 } as const;
 
@@ -832,7 +830,7 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
       : []),
     {
       id: GROUP_MENU_ACTION_IDS.settle,
-      title: settled ? gt`Reopen group` : gt`Settle group`,
+      title: settled ? SIDEBAR_HIDDEN_COPY.unhideGroupAction : SIDEBAR_HIDDEN_COPY.hideGroupAction,
       image: settled ? "arrow.uturn.backward" : "checkmark",
       attributes: { disabled: !props.canSettle },
     },
@@ -1120,7 +1118,6 @@ export const ThreadListShowMoreRow = memo(function ThreadListShowMoreRow(props: 
   readonly onPress: () => void;
 }) {
   const gt = useGT();
-  const messages = useMessages();
   const sidebarPane = props.pane === "sidebar";
   const nextPageCount = Math.min(props.hiddenCount, THREAD_LIST_SETTLED_PAGE_COUNT);
   const label =
@@ -1139,9 +1136,7 @@ export const ThreadListShowMoreRow = memo(function ThreadListShowMoreRow(props: 
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={
-        props.state === undefined
-          ? threadListShowMoreAccessibilityLabel(props.hiddenCount, messages)
-          : label
+        props.state === undefined ? threadListShowMoreAccessibilityLabel(props.hiddenCount) : label
       }
       disabled={props.state === "loading"}
       onPress={props.onPress}
@@ -1860,7 +1855,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         ? [
             {
               id: "auto-settle",
-              title: gt`Auto-settle behavior`,
+              title: AUTO_HIDE_COPY.behavior,
               image: "timer",
               subactions: [
                 {
@@ -2245,19 +2240,19 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     }
     return swipeActions.primary === "unsettle"
       ? {
-          accessibilityLabel: gt`Un-settle ${{ title: thread.title }}`,
+          accessibilityLabel: PHONE_HIDE_COPY.unhideTitle(thread.title),
           icon: "arrow.uturn.backward" as const,
-          label: gt({ context: "verb, thread action" })`Un-settle`,
-          swipeHint: gt`Opens the thread. Swipe left to un-settle.`,
-          swipeSnoozeHint: gt`Opens the thread. Swipe left for un-settle and snooze actions.`,
+          label: SIDEBAR_HIDDEN_COPY.unhideAction,
+          swipeHint: PHONE_HIDE_COPY.swipeToUnhide,
+          swipeSnoozeHint: PHONE_HIDE_COPY.swipeToUnhideOrSnooze,
           onPress: handleUnsettle,
         }
       : {
-          accessibilityLabel: gt`Settle ${{ title: thread.title }}`,
+          accessibilityLabel: PHONE_HIDE_COPY.hideTitle(thread.title),
           icon: "checkmark" as const,
-          label: gt({ context: "verb, thread action" })`Settle`,
-          swipeHint: gt`Opens the thread. Swipe left to settle.`,
-          swipeSnoozeHint: gt`Opens the thread. Swipe left for settle and snooze actions.`,
+          label: SIDEBAR_HIDDEN_COPY.hideAction,
+          swipeHint: PHONE_HIDE_COPY.swipeToHide,
+          swipeSnoozeHint: PHONE_HIDE_COPY.swipeToHideOrSnooze,
           onPress: handleSettle,
         };
   }, [
