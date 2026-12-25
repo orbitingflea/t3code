@@ -651,3 +651,75 @@ it.live(
       }),
     ),
 );
+
+it.live(
+  "stopForThread preserves limitFailure on exited limited jobs and start refuses a run already interrupted by Stop",
+  () =>
+    withTempDir((dir) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const threadId = ThreadId.make("thread-stop-limits-and-start");
+        let exitReasonCleared = false;
+        const scope: AgentScopeShape = {
+          ...bashTestScope,
+          exitReason: (_unit, clear) =>
+            Effect.sync(() => {
+              if (exitReasonCleared) return undefined;
+              if (clear) exitReasonCleared = true;
+              return "oom-kill";
+            }),
+          reapScope: () => Effect.succeed({ reaped: true, hadLiveProcesses: false }),
+        };
+
+        const store = makeBackgroundJobStore({
+          stateDir: path.join(dir, "userdata"),
+          fileSystem: fs,
+          path,
+        });
+        const jobId = "job_oom_dismissed";
+        const paths = store.jobPaths(jobId)!;
+        yield* fs.makeDirectory(paths.dir, { recursive: true });
+        yield* fs.writeFileString(paths.logPath, "");
+        yield* store.writeRecord({
+          id: jobId,
+          threadId,
+          command: "heavy-build",
+          cwd: dir,
+          unit: "t3code-oom-test.scope",
+          pid: 999_999,
+          limits: {
+            timeoutSeconds: 60,
+            maxTimeoutSeconds: 300,
+            memoryMiB: 512,
+            maxMemoryMiB: 1024,
+          },
+          startedAt: "2020-01-01T00:00:00.000Z",
+        });
+
+        yield* Effect.gen(function* () {
+          const jobs = yield* BackgroundJobService;
+          const commands = yield* ForegroundCommands;
+
+          yield* jobs.stopForThread(threadId);
+          expect(exitReasonCleared).toBe(true);
+          const [dismissed] = yield* jobs.list(threadId);
+          expect(dismissed?.id).toBe(jobId);
+          expect(dismissed?.status).toBe("failed");
+          expect(dismissed?.delivered).toBe(true);
+
+          yield* commands.interrupt(threadId, bashCaller.runId);
+          const lateStartExit = yield* Effect.exit(
+            jobs.start({
+              threadId,
+              cwd: dir,
+              caller: bashCaller,
+              command: "printf should-not-run",
+            }),
+          );
+          expect(Exit.isFailure(lateStartExit)).toBe(true);
+          expect((yield* jobs.list(threadId)).map((job) => job.id)).toEqual([jobId]);
+        }).pipe(Effect.provide(makeTestLayer(dir, scope)));
+      }),
+    ),
+);

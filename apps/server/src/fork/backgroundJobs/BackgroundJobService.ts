@@ -601,11 +601,16 @@ const makeWithPendingWork = Effect.gen(function* () {
 
   const start: BackgroundJobServiceShape["start"] = Effect.fn("BackgroundJobService.start")(
     function* (input) {
-      const job = yield* spawn(input);
-      yield* job.publish;
-      return job.started;
+      const runId = input.caller.runId ?? input.backgroundRunId;
+      const launch = Effect.scoped(
+        Effect.gen(function* () {
+          const job = yield* spawn(input);
+          yield* job.publish;
+          return job.started;
+        }),
+      );
+      return runId == null ? yield* launch : yield* foreground.run(input.threadId, runId, launch);
     },
-    Effect.scoped,
   );
 
   const bash: BackgroundJobServiceShape["bash"] = Effect.fn("BackgroundJobService.bash")(
@@ -812,7 +817,7 @@ const makeWithPendingWork = Effect.gen(function* () {
     const updated: BackgroundJobRecord =
       inspected.state.kind === "exited"
         ? {
-            ...record,
+            ...inspected.record,
             exitCode: inspected.state.exitCode,
             finishedAt: record.finishedAt ?? nowIso,
             deliveredAt: nowIso,
