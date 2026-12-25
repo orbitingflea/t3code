@@ -179,6 +179,7 @@ import {
   type SidebarRowLayout,
   type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
+import { useThreadTaskStatusPrefix } from "../../fork/taskboard/ThreadListTaskStatus";
 
 interface StatusLabel {
   // Null when the icon and timer carry the status on their own.
@@ -1630,6 +1631,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const { snoozeWakeLabelText } = props;
   const liveHostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
   const hostPressure = props.preview ? null : liveHostPressure;
+  const titlePrefix = useThreadTaskStatusPrefix(
+    thread.environmentId,
+    thread.id,
+    props.preview !== true,
+  );
   const firstIssue = thread.issues?.[0];
   const issueCount = thread.issues?.length ?? 0;
   const issueBadgeLabel =
@@ -2340,6 +2346,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const rowItemContent: ThreadRowItemContent = {
     environmentId: thread.environmentId,
     title: thread.title,
+    titlePrefix,
     titleClassName: cn(
       "text-base",
       !recede && "font-t3-medium",
@@ -2733,7 +2740,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
               )}
               numberOfLines={1}
             >
-              {thread.title}
+              {titlePrefix ? `${titlePrefix}${thread.title}` : thread.title}
             </Text>
             {!inFolder && providerNameLabel ? (
               <Text
@@ -2914,6 +2921,7 @@ export function useThreadRowMetrics() {
 export interface ThreadRowItemContent {
   readonly environmentId: EnvironmentId;
   readonly title: string;
+  readonly titlePrefix?: string | null;
   readonly titleClassName: string;
   readonly project:
     | (Pick<
@@ -2998,7 +3006,7 @@ export function threadRowItemNode(
           numberOfLines={token.form === "truncate" ? 1 : 2}
           onTextLayout={metrics.onTitleTextLayout}
         >
-          {content.title}
+          {content.titlePrefix ? `${content.titlePrefix}${content.title}` : content.title}
         </Text>
       );
     case "projectIcon":

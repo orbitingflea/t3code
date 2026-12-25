@@ -84,6 +84,7 @@ export interface AnytaskCliRunner {
 
 export interface AnytaskBoardShape {
   readonly getBoard: Effect.Effect<AnytaskSnapshot>;
+  readonly getThreadRollup: (knownRollupVersion?: string) => Effect.Effect<AnytaskSnapshot>;
   readonly readTask: (id: AnytaskTaskId) => Effect.Effect<AnytaskTaskReadResult>;
 }
 
@@ -367,12 +368,57 @@ function buildReadySnapshot(
   };
 }
 
+function hashThreadRollup(rollup: Readonly<Record<string, AnytaskState>>): string {
+  const serialized = JSON.stringify(rollup);
+  let hash = 0xcbf29ce484222325n;
+  for (let index = 0; index < serialized.length; index += 1) {
+    hash ^= BigInt(serialized.charCodeAt(index));
+    hash = BigInt.asUintN(64, hash * 0x100000001b3n);
+  }
+  return `${serialized.length.toString(36)}-${hash.toString(16).padStart(16, "0")}`;
+}
+
+function buildRollupSnapshot(
+  rawTasks: ReadonlyArray<RawAnytaskTask>,
+  knownRollupVersion?: string,
+): AnytaskSnapshot {
+  const threadRollup = rollupAnytaskThreadStatuses(
+    rawTasks.map((raw) => ({ state: raw.state, threadKey: raw.thread_key })),
+  );
+  const rollupVersion = hashThreadRollup(threadRollup);
+  if (knownRollupVersion !== undefined && knownRollupVersion === rollupVersion) {
+    return {
+      status: "ready",
+      tasks: [],
+      totalDoneCount: null,
+      threadRollup: null,
+      rollupVersion,
+      unchanged: true,
+      message: null,
+    };
+  }
+  return {
+    status: "ready",
+    tasks: [],
+    totalDoneCount: null,
+    threadRollup,
+    rollupVersion,
+    message: null,
+  };
+}
+
 const makeAnytaskBoard = Effect.fn("AnytaskBoard.make")(function* (runner: AnytaskCliRunner) {
   const listSemaphore = yield* Semaphore.make(1);
   const showSemaphore = yield* Semaphore.make(MAX_CONCURRENT_READ_TASKS);
 
-  const getBoard: AnytaskBoardShape["getBoard"] = listSemaphore
-    .withPermits(1)(
+  const listTasks = <A>(
+    buildReady: (
+      rawTasks: ReadonlyArray<RawAnytaskTask>,
+      options: { readonly notice: string | null; readonly doneOmitted: boolean },
+    ) => A,
+    buildNonReady: (snapshot: AnytaskSnapshot) => A,
+  ) =>
+    listSemaphore.withPermits(1)(
       Effect.gen(function* () {
         let result = yield* runner.run(["list", "--all", "--json"], {
           maxBytes: MAX_LIST_STDOUT_BYTES,
@@ -390,37 +436,50 @@ const makeAnytaskBoard = Effect.fn("AnytaskBoard.make")(function* (runner: Anyta
           });
         }
         if (result._tag === "unavailable") {
-          return {
+          return buildNonReady({
             status: "unavailable",
             tasks: [],
             totalDoneCount: 0,
             threadRollup: null,
             message: UNAVAILABLE_MESSAGE,
-          } satisfies AnytaskSnapshot;
+          });
         }
         if (result._tag === "error" || result._tag === "size_limit" || result._tag === "timeout") {
-          return {
+          return buildNonReady({
             status: "error",
             tasks: [],
             totalDoneCount: 0,
             threadRollup: null,
             message: result.message,
-          } satisfies AnytaskSnapshot;
+          });
         }
         const decoded = decodeRawTaskList(result.stdout);
         if (decoded._tag === "Failure") {
-          return {
+          return buildNonReady({
             status: "error",
             tasks: [],
             totalDoneCount: 0,
             threadRollup: null,
             message: "anytask returned invalid JSON.",
-          } satisfies AnytaskSnapshot;
+          });
         }
-        return buildReadySnapshot(decoded.value, { notice: fallbackNotice, doneOmitted });
+        return buildReady(decoded.value, { notice: fallbackNotice, doneOmitted });
       }),
-    )
-    .pipe(Effect.withSpan("AnytaskBoard.getBoard"));
+    );
+
+  const getBoard: AnytaskBoardShape["getBoard"] = listTasks(
+    (rawTasks, options) => buildReadySnapshot(rawTasks, options),
+    (snapshot) => snapshot,
+  ).pipe(Effect.withSpan("AnytaskBoard.getBoard"));
+
+  const getThreadRollup: AnytaskBoardShape["getThreadRollup"] = Effect.fn(
+    "AnytaskBoard.getThreadRollup",
+  )((knownRollupVersion?: string) =>
+    listTasks(
+      (rawTasks) => buildRollupSnapshot(rawTasks, knownRollupVersion),
+      (snapshot) => snapshot,
+    ),
+  );
 
   const readTask: AnytaskBoardShape["readTask"] = Effect.fn("AnytaskBoard.readTask")(function* (
     id: AnytaskTaskId,
@@ -456,7 +515,7 @@ const makeAnytaskBoard = Effect.fn("AnytaskBoard.make")(function* (runner: Anyta
     };
   });
 
-  return AnytaskBoard.of({ getBoard, readTask });
+  return AnytaskBoard.of({ getBoard, getThreadRollup, readTask });
 });
 
 export function layerFromRunner(runner: AnytaskCliRunner): Layer.Layer<AnytaskBoard> {
@@ -479,6 +538,9 @@ const unavailableSnapshot: AnytaskSnapshot = {
 
 const unavailable = AnytaskBoard.of({
   getBoard: Effect.succeed(unavailableSnapshot),
+  getThreadRollup: Effect.fn("AnytaskBoard.getThreadRollupUnavailable")(() =>
+    Effect.succeed(unavailableSnapshot),
+  ),
   readTask: Effect.fn("AnytaskBoard.readTaskUnavailable")(() =>
     Effect.succeed({ status: "error" as const, detail: null, message: UNAVAILABLE_MESSAGE }),
   ),

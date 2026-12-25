@@ -142,6 +142,14 @@ const HIGHLIGHTED_TITLE_LAYOUT = {
 };
 const TITLE_PART_SHRINK_LAYOUT = { flexShrink: 1 } as const;
 const TITLE_PART_KEEP_LAYOUT = { flexShrink: 0 } as const;
+const TITLE_PREFIX_ROW_LAYOUT = {
+  flexDirection: "row" as const,
+  alignItems: "flex-start" as const,
+  gap: 5,
+  flexShrink: 1,
+  minWidth: 0,
+} as const;
+const TITLE_PREFIX_TEXT_LAYOUT = { flexShrink: 1, minWidth: 0 } as const;
 
 /** A title's parts when a search matches it, for {@link HighlightedTitle}; null otherwise. */
 export function searchTitleParts(title: string, query: string | undefined) {
@@ -191,6 +199,7 @@ export interface ThreadRowItemContent {
   readonly tone?: { readonly foreground: string; readonly tertiary: string; readonly time: string };
   readonly environmentId: EnvironmentId;
   readonly title: string;
+  readonly titlePrefix?: ReactNode;
   readonly titleColor?: string;
   readonly titleDimmed?: boolean;
   /** The list's search; the title shows its matches bold. */
@@ -273,28 +282,33 @@ export function renderThreadRowToken(
   switch (token.id) {
     case "title": {
       const parts = searchTitleParts(content.title, content.searchQuery);
-      if (parts !== null) {
-        return (
+      const titleNode =
+        parts !== null ? (
           <HighlightedTitle
             parts={parts}
             color={foreground}
             style={content.titleDimmed || fade ? FADE_STYLE : undefined}
           />
+        ) : (
+          <Text
+            fontSize={16}
+            lineHeight={TITLE_LINE_HEIGHT}
+            fontWeight={content.recede === true ? "regular" : "medium"}
+            color={content.titleColor ?? foreground}
+            numberOfLines={token.form === "truncate" ? 1 : 2}
+            ellipsizeMode="tail"
+            {...(TITLE_TEXT_LAYOUT === undefined ? {} : { layout: TITLE_TEXT_LAYOUT })}
+            style={content.titleDimmed || fade ? FADE_STYLE : undefined}
+          >
+            {content.title}
+          </Text>
         );
-      }
+      if (!content.titlePrefix) return titleNode;
       return (
-        <Text
-          fontSize={16}
-          lineHeight={TITLE_LINE_HEIGHT}
-          fontWeight={content.recede === true ? "regular" : "medium"}
-          color={content.titleColor ?? foreground}
-          numberOfLines={token.form === "truncate" ? 1 : 2}
-          ellipsizeMode="tail"
-          {...(TITLE_TEXT_LAYOUT === undefined ? {} : { layout: TITLE_TEXT_LAYOUT })}
-          style={content.titleDimmed || fade ? FADE_STYLE : undefined}
-        >
-          {content.title}
-        </Text>
+        <View layout={TITLE_PREFIX_ROW_LAYOUT}>
+          {content.titlePrefix}
+          <View layout={TITLE_PREFIX_TEXT_LAYOUT}>{titleNode}</View>
+        </View>
       );
     }
     case "projectIcon":

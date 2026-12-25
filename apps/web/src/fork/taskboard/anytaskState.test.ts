@@ -27,6 +27,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 const runtimeMock = vi.hoisted(() => ({
   getBoardCalls: 0,
+  getBoardInputs: [] as Array<Record<string, unknown>>,
   readTaskCalls: 0,
   boardError: null as Error | null,
   boardGate: null as Deferred.Deferred<void> | null,
@@ -83,9 +84,10 @@ vi.mock(import("../../connection/runtime"), () => {
       });
       const rpcSession = {
         client: {
-          [ANYTASK_WS_METHODS.getBoard]: () =>
+          [ANYTASK_WS_METHODS.getBoard]: (input: Record<string, unknown>) =>
             Effect.gen(function* () {
               runtimeMock.getBoardCalls += 1;
+              runtimeMock.getBoardInputs.push(input);
               if (runtimeMock.boardGate !== null) {
                 yield* Deferred.await(runtimeMock.boardGate);
               }
@@ -135,6 +137,13 @@ vi.mock(import("../../connection/runtime"), () => {
   } as unknown as typeof import("../../connection/runtime");
 });
 
+import {
+  ANYTASK_MOBILE_POLL_INTERVAL_MS,
+  ANYTASK_ROLLUP_ONLY_INPUT,
+  createAnytaskBoardAtoms,
+} from "@t3tools/client-runtime/fork/anytask-thread-status";
+
+import { connectionAtomRuntime } from "../../connection/runtime";
 import {
   anytaskBoardAtom,
   anytaskTaskDetailAtom,
@@ -751,6 +760,74 @@ describe("anytaskState helpers", () => {
       expect(registry.get(rollupAtom)).toEqual({});
 
       unmountBoard();
+    } finally {
+      runtimeMock.boardError = null;
+      runtimeMock.boardGate = null;
+      runtimeMock.snapshot = originalSnapshot;
+      registry.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("polls rollupOnly clients at the mobile cadence and preserves rollup on unchanged responses", async () => {
+    const testEnvId = EnvironmentId.make("env-anytask-mobile-rollup-test");
+    const originalSnapshot = runtimeMock.snapshot;
+    runtimeMock.getBoardCalls = 0;
+    runtimeMock.getBoardInputs = [];
+    runtimeMock.boardError = null;
+    runtimeMock.boardGate = null;
+    runtimeMock.snapshot = {
+      status: "ready",
+      tasks: [],
+      totalDoneCount: null,
+      threadRollup: { "thread-a": "blocked" },
+      rollupVersion: "ver-1",
+      message: null,
+    };
+    const { anytaskBoardAtom: mobileBoardAtom, anytaskThreadRollupAtom: mobileRollupAtom } =
+      createAnytaskBoardAtoms(connectionAtomRuntime, {
+        input: ANYTASK_ROLLUP_ONLY_INPUT,
+        pollIntervalMs: ANYTASK_MOBILE_POLL_INTERVAL_MS,
+      });
+    vi.useFakeTimers();
+    const registry = AtomRegistry.make();
+    const boardAtom = mobileBoardAtom({
+      environmentId: testEnvId,
+      input: ANYTASK_ROLLUP_ONLY_INPUT,
+    });
+    const rollupAtom = mobileRollupAtom(testEnvId);
+    try {
+      const unmount = registry.mount(boardAtom);
+      await vi.advanceTimersByTimeAsync(50);
+
+      expect(runtimeMock.getBoardInputs).toEqual([{ rollupOnly: true }]);
+      const initialRollup = registry.get(rollupAtom);
+      expect(initialRollup).toEqual({ "thread-a": "blocked" });
+
+      // Does not poll again at the 5s web cadence.
+      await vi.advanceTimersByTimeAsync(BOARD_POLL_INTERVAL_MS * 2);
+      expect(runtimeMock.getBoardCalls).toBe(1);
+
+      runtimeMock.snapshot = {
+        status: "ready",
+        tasks: [],
+        totalDoneCount: null,
+        threadRollup: null,
+        rollupVersion: "ver-1",
+        unchanged: true,
+        message: null,
+      };
+      await vi.advanceTimersByTimeAsync(
+        ANYTASK_MOBILE_POLL_INTERVAL_MS - BOARD_POLL_INTERVAL_MS * 2,
+      );
+      expect(runtimeMock.getBoardCalls).toBe(2);
+      expect(runtimeMock.getBoardInputs[1]).toEqual({
+        rollupOnly: true,
+        knownRollupVersion: "ver-1",
+      });
+      expect(registry.get(rollupAtom)).toBe(initialRollup);
+
+      unmount();
     } finally {
       runtimeMock.boardError = null;
       runtimeMock.boardGate = null;

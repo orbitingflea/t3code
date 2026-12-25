@@ -1,17 +1,18 @@
-import { request } from "@t3tools/client-runtime/rpc";
 import {
-  createEnvironmentQueryAtomFamily,
-  createEnvironmentRpcQueryAtomFamily,
-} from "@t3tools/client-runtime/state/runtime";
+  ANYTASK_BOARD_POLL_INTERVAL_MS,
+  ANYTASK_UNAVAILABLE_POLL_INTERVAL_MS,
+  createAnytaskBoardAtoms,
+  EMPTY_ANYTASK_INPUT,
+} from "@t3tools/client-runtime/fork/anytask-thread-status";
+import { request } from "@t3tools/client-runtime/rpc";
+import { createEnvironmentQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
 import {
   ANYTASK_WS_METHODS,
   type AnytaskState,
   type AnytaskSummary,
   AnytaskTaskId,
-  rollupAnytaskThreadStatuses,
 } from "@t3tools/contracts/fork/anytaskDashboard";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -21,10 +22,10 @@ import { create } from "zustand";
 import { connectionAtomRuntime } from "../../connection/runtime";
 
 export const DONE_DISPLAY_LIMIT = 10;
-export const BOARD_POLL_INTERVAL_MS = 5_000;
-export const UNAVAILABLE_POLL_INTERVAL_MS = 30_000;
+export const BOARD_POLL_INTERVAL_MS = ANYTASK_BOARD_POLL_INTERVAL_MS;
+export const UNAVAILABLE_POLL_INTERVAL_MS = ANYTASK_UNAVAILABLE_POLL_INTERVAL_MS;
 
-export const EMPTY_ANYTASK_INPUT = {} as const;
+export { EMPTY_ANYTASK_INPUT };
 
 export const SECTION_DEFAULT_OPEN: Readonly<Record<AnytaskState, boolean>> = {
   blocked: true,
@@ -116,83 +117,9 @@ export const useTaskboardUiStore = create<TaskboardUiState>((set) => ({
     }),
 }));
 
-const EMPTY_THREAD_ROLLUP: Readonly<Record<string, AnytaskState>> = {};
+const sharedAnytaskBoardAtoms = createAnytaskBoardAtoms(connectionAtomRuntime);
 
-function threadRollupEqual(
-  left: Readonly<Record<string, AnytaskState>>,
-  right: Readonly<Record<string, AnytaskState>>,
-): boolean {
-  if (left === right) return true;
-  const leftKeys = Object.keys(left);
-  const rightKeys = Object.keys(right);
-  if (leftKeys.length !== rightKeys.length) return false;
-  for (const key of leftKeys) {
-    if (!Object.hasOwn(right, key) || left[key] !== right[key]) return false;
-  }
-  return true;
-}
-
-const retainedThreadRollupFamily = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make<Readonly<Record<string, AnytaskState>>>(EMPTY_THREAD_ROLLUP).pipe(
-    Atom.keepAlive,
-    Atom.withLabel(`environment-data:anytask-thread-rollup:${environmentId}`),
-  ),
-);
-
-export function anytaskThreadRollupAtom(environmentId: EnvironmentId) {
-  return retainedThreadRollupFamily(environmentId);
-}
-
-const baseAnytaskBoardAtom = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
-  label: "environment-data:anytask-board",
-  tag: ANYTASK_WS_METHODS.getBoard,
-  staleTimeMs: 0,
-  onAnswer: (target, snapshot, registry) =>
-    Effect.sync(() => {
-      const rollupAtom = retainedThreadRollupFamily(target.environmentId);
-      const current = registry.get(rollupAtom);
-      if (snapshot.status === "ready") {
-        const next = snapshot.threadRollup ?? rollupAnytaskThreadStatuses(snapshot.tasks);
-        if (!threadRollupEqual(current, next)) {
-          registry.set(rollupAtom, next);
-        }
-      } else if (snapshot.status === "unavailable" && current !== EMPTY_THREAD_ROLLUP) {
-        registry.set(rollupAtom, EMPTY_THREAD_ROLLUP);
-      }
-    }),
-});
-
-/**
- * Schedules the next poll only after the current request settles so slow CLI calls can finish
- * (or hit the server's active-only fallback) without being interrupted mid-flight.
- */
-const pollingAnytaskBoardFamily = Atom.family((environmentId: EnvironmentId) => {
-  const base = baseAnytaskBoardAtom({ environmentId, input: EMPTY_ANYTASK_INPUT });
-  return Atom.transform(
-    base,
-    (get) => {
-      const value = get(base);
-      if (!value.waiting) {
-        const snapshot = AsyncResult.getOrElse(value, () => null);
-        const delayMs =
-          snapshot?.status === "unavailable"
-            ? UNAVAILABLE_POLL_INTERVAL_MS
-            : BOARD_POLL_INTERVAL_MS;
-        const handle = setTimeout(() => get.refresh(base), delayMs);
-        get.addFinalizer(() => clearTimeout(handle));
-      }
-      return value;
-    },
-    { initialValueTarget: base },
-  ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-data:anytask-board:${environmentId}`));
-});
-
-export function anytaskBoardAtom(target: {
-  readonly environmentId: EnvironmentId;
-  readonly input: typeof EMPTY_ANYTASK_INPUT;
-}) {
-  return pollingAnytaskBoardFamily(target.environmentId);
-}
+export const { anytaskBoardAtom, anytaskThreadRollupAtom } = sharedAnytaskBoardAtoms;
 
 const baseAnytaskTaskDetailAtom = createEnvironmentQueryAtomFamily(connectionAtomRuntime, {
   label: "environment-data:anytask-task-detail",

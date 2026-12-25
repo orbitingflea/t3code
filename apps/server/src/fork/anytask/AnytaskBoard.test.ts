@@ -369,6 +369,36 @@ describe("AnytaskBoard", () => {
           "thread-old-done": "done",
           "thread-todo-done": "todo",
         });
+
+        const rollupOnly = yield* board.getThreadRollup();
+        expect(rollupOnly.status).toBe("ready");
+        expect(rollupOnly.tasks).toEqual([]);
+        expect(rollupOnly.totalDoneCount).toBeNull();
+        expect(rollupOnly.threadRollup).toEqual(snapshot.threadRollup);
+        expect(rollupOnly.rollupVersion).toEqual(expect.any(String));
+
+        const unchanged = yield* board.getThreadRollup(rollupOnly.rollupVersion ?? undefined);
+        expect(unchanged).toEqual({
+          status: "ready",
+          tasks: [],
+          totalDoneCount: null,
+          threadRollup: null,
+          rollupVersion: rollupOnly.rollupVersion,
+          unchanged: true,
+          message: null,
+        });
+
+        fake.setListResult({
+          _tag: "ok",
+          stdout: JSON.stringify([
+            makeRawTask({ id: "t-1", state: "in_progress", thread_key: "thread-old-done" }),
+          ]),
+        });
+        const updated = yield* board.getThreadRollup(rollupOnly.rollupVersion ?? undefined);
+        expect(updated.unchanged).toBeUndefined();
+        expect(updated.tasks).toEqual([]);
+        expect(updated.threadRollup).toEqual({ "thread-old-done": "in_progress" });
+        expect(updated.rollupVersion).not.toBe(rollupOnly.rollupVersion);
       }).pipe(Effect.provide(layerFromRunner(fake.runner)));
     },
   );

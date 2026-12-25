@@ -202,6 +202,7 @@ import {
 } from "./ThreadListRow.tsx";
 import { useBottomInset, useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
+import { ThreadListAnytaskRollupSync } from "../../fork/taskboard/ThreadListTaskStatus.tsx";
 
 type ShelfKind = "working" | "snoozed" | "settled";
 
@@ -1812,6 +1813,7 @@ function ChatsContent() {
 
   return (
     <View layout={{ flex: 1 }} style={{ background: inSidebar ? theme.drawer : theme.screen }}>
+      <ThreadListAnytaskRollupSync visible={focused} />
       {focused ? null : <HiddenInboxObserver searching={searching} />}
       <NavigationBar
         title={{
