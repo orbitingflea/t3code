@@ -158,9 +158,10 @@ export function ChatVoiceMessageBody(props: {
     <View layout={{ gap: 6 }}>
       {splitVoiceMessageSegments(props).map((segment) => {
         if (segment.type === "text") {
-          return segment.text.trim().length === 0 ? null : (
+          const text = segment.text.trim();
+          return text.length === 0 ? null : (
             <View key={`text-${segment.start}`} layout={{ gap: 8 }}>
-              {props.renderText(segment.text)}
+              {props.renderText(text)}
             </View>
           );
         }
