@@ -48,7 +48,6 @@
   "apps/web/src/fork/sidebarLinks/sidebarLinks.browser.test.tsx",
   "apps/web/src/fork/taskboard/TaskboardPanel.browser.test.tsx",
   "apps/web/src/fork/taskboard/anytaskState.test.ts",
-  "apps/web/src/fork/taskboard/taskboardMarkdown.browser.test.tsx",
   "apps/web/src/fork/terminalDrawerButton/terminalDrawerButton.browser.test.tsx",
   "apps/web/src/fork/threadDetails/ThreadDetailsDefaults.browser.test.tsx",
   "apps/web/src/fork/threadDetails/ThreadDetailsQuickOpen.browser.test.tsx",

@@ -1,11 +1,14 @@
+import { useAtomValue } from "@effect/atom-react";
 import type { AnytaskSummary } from "@t3tools/contracts/fork/anytaskDashboard";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ChevronRightIcon, XIcon } from "lucide-react";
 
+import ChatMarkdown from "../../components/ChatMarkdown";
 import { Button } from "../../components/ui/button";
 import { Spinner } from "../../components/ui/spinner";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
 import { taskboardCitationSourceProps } from "../dashboard/dashboardCitation";
 import {
   anytaskTaskDetailAtom,
@@ -13,7 +16,6 @@ import {
   taskIdentityKey,
   useTaskboardUiStore,
 } from "./anytaskState";
-import { TaskboardMarkdown } from "./taskboardMarkdown";
 
 export function taskOverview(task: AnytaskSummary): string | null {
   return task.overview !== null && task.overview.trim().length > 0 ? task.overview : null;
@@ -25,6 +27,10 @@ function TaskBodyDetail(props: {
   readonly visible: boolean;
 }) {
   const { task, threadRef, visible } = props;
+  const homeDirectory = useAtomValue(
+    serverEnvironment.configValueAtom(threadRef.environmentId),
+    (config) => config?.homeDirectory,
+  );
   const detailQuery = useEnvironmentQuery(
     visible
       ? anytaskTaskDetailAtom({
@@ -89,7 +95,14 @@ function TaskBodyDetail(props: {
 
   return (
     <div className="min-w-0 border-border/50 border-t pt-2">
-      <TaskboardMarkdown text={result.detail.body} threadRef={threadRef} />
+      <ChatMarkdown
+        text={result.detail.body}
+        cwd={undefined}
+        imageBaseDir={homeDirectory}
+        threadRef={threadRef}
+        assistantReply
+        className="text-foreground text-xs leading-relaxed"
+      />
     </div>
   );
 }

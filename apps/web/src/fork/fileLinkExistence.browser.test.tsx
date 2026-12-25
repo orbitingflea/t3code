@@ -196,7 +196,6 @@ vi.mock(import("@effect/atom-react"), async (original) => {
 
 import ChatMarkdown from "../components/ChatMarkdown";
 import { WorkspaceMutationIdContext } from "../components/chat/ChatMarkdownMedia";
-import { TaskboardMarkdown } from "./taskboard/taskboardMarkdown";
 
 const ENV_ID = EnvironmentId.make("env-verify-links");
 const THREAD_REF = {
@@ -515,7 +514,7 @@ describe("VerifiedFileLink in ChatMarkdown", () => {
     expect(screen.container.querySelectorAll("code")).toHaveLength(0);
   });
 
-  it("verifies host file links inside TaskboardMarkdown without flashing chips", async () => {
+  it("verifies host file links under the home folder without a workspace", async () => {
     using env = setupHarness({ homeDirectory: "/home/dev" });
     env.setMetadata("/home/dev/exists.md", AsyncResult.success({ kind: "file", byteLength: 10 }));
     env.setMetadata("/home/dev/missing.md", AsyncResult.success(null));
@@ -527,13 +526,18 @@ describe("VerifiedFileLink in ChatMarkdown", () => {
 
     await using screen = await renderWithRegistry(
       env.registry,
-      <TaskboardMarkdown text={markdown} threadRef={THREAD_REF} />,
+      <ChatMarkdown
+        text={markdown}
+        cwd={undefined}
+        imageBaseDir="/home/dev"
+        threadRef={THREAD_REF}
+      />,
     );
 
-    const chipHrefs = Array.from(
-      screen.container.querySelectorAll<HTMLAnchorElement>("a.chat-markdown-file-link"),
+    const linkHrefs = Array.from(
+      screen.container.querySelectorAll<HTMLAnchorElement>("a[href]"),
     ).map((el) => el.getAttribute("href"));
-    expect(chipHrefs).toEqual(["/home/dev/exists.md", "/home/dev/exists.ts"]);
+    expect(linkHrefs).toEqual(["/home/dev/exists.md", "/home/dev/exists.ts"]);
 
     // Missing markdown link stays plain text; missing inline code keeps original ~/ path in <code>.
     expect(screen.container.textContent).toContain("missing notes");
