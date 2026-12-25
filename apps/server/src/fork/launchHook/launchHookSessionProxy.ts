@@ -26,6 +26,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -43,6 +44,7 @@ import type { LaunchHookCoordinator, LaunchHookRestartRequiredEvent } from "./la
 export const MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN = 3;
 const LAUNCH_HOOK_ROLLOVER_SAFEPOINT_POLL_MS = 1_000;
 const LAUNCH_HOOK_ROLLOVER_INTERRUPT_TIMEOUT_MS = 10_000;
+const LAUNCH_HOOK_USER_STOP_GRACE_MS = 500;
 
 const NON_BLOCKING_TURN_ITEM_TYPES = new Set<string>([
   "assistant_message",
@@ -214,6 +216,7 @@ interface ActiveProxyTurn {
     | undefined;
   rolloverCount: number;
   rollover: RolloverPhase;
+  turnStartCompleted: boolean;
   userInterruptRequested: boolean;
   terminalEmitted: boolean;
   safepointWatcherFiber: Fiber.Fiber<void, never> | undefined;
@@ -422,6 +425,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         | {
             readonly status: "failed";
             readonly failure: OrchestrationV2ProviderFailure;
+            readonly threadDisposition?: "reusable" | "broken" | undefined;
           },
     ) {
       if (turn.terminalEmitted) return;
@@ -493,7 +497,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
             failureItemOrdinal,
             status: "failed",
             failure: outcome.failure,
-            threadDisposition: "reusable",
+            threadDisposition: outcome.threadDisposition ?? "reusable",
           });
         }
       }
@@ -555,6 +559,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         if (
           closed ||
           activeTurn !== turn ||
+          !turn.turnStartCompleted ||
           turn.terminalEmitted ||
           turn.rollover._tag !== "idle" ||
           !matchesLease(pendingDeadline, currentPrepared())
@@ -594,7 +599,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       }
       const wakeup = yield* Queue.unbounded<void>();
       turn.safepointWakeup = wakeup;
-      let waitedForTurnStart = false;
+      let deadlineWaitStartMs: number | undefined = undefined;
       const loop = Effect.gen(function* () {
         while (true) {
           if (
@@ -613,9 +618,17 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
             return;
           }
           if (deadlineDue && turn.rollover._tag === "idle") {
-            if (turn.currentInnerProviderTurnId !== undefined || waitedForTurnStart) {
+            if (turn.currentInnerProviderTurnId !== undefined) {
               if (yield* drainPendingDeadline(turn)) return;
+            } else {
+              const nowMs = yield* Clock.currentTimeMillis;
+              deadlineWaitStartMs ??= nowMs;
+              if (nowMs - deadlineWaitStartMs >= interruptTimeoutMs) {
+                if (yield* drainPendingDeadline(turn)) return;
+              }
             }
+          } else {
+            deadlineWaitStartMs = undefined;
           }
           if (hasRestart && turn.rollover._tag === "idle" && (yield* isSafepointReady(turn))) {
             if (currentGen !== generation) continue;
@@ -630,9 +643,6 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
             Effect.ignore,
           );
           yield* Queue.clear(wakeup).pipe(Effect.ignore);
-          if (deadlineDue) {
-            waitedForTurnStart = true;
-          }
         }
       }).pipe(
         Effect.ensuring(
@@ -1004,10 +1014,10 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
               }
               const turn = activeTurn;
               if (
-                turn === null ||
-                turn.terminalEmitted ||
-                turn.isCompact ||
-                turn.rolloverCount + 1 >= MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN
+                turn !== null &&
+                (turn.terminalEmitted ||
+                  turn.isCompact ||
+                  turn.rolloverCount + 1 >= MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN)
               ) {
                 return Effect.succeed(false);
               }
@@ -1175,6 +1185,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
               | {
                   readonly status: "failed";
                   readonly failure: OrchestrationV2ProviderFailure;
+                  readonly threadDisposition?: "reusable" | "broken" | undefined;
                 },
           ) {
             yield* emitSyntheticTerminal(turn, outcome);
@@ -1211,6 +1222,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
 
           let effectiveFailure: OrchestrationV2ProviderFailure | undefined =
             trigger.kind === "usage_limit" ? trigger.failure : undefined;
+          let settledFailure: OrchestrationV2ProviderFailure | undefined = effectiveFailure;
           let promptDropped =
             trigger.kind === "usage_limit"
               ? trigger.promptDropped
@@ -1256,14 +1268,22 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
                 ),
               );
 
-              // Check clean inner terminal outcomes before userInterruptRequested so a clean user
-              // interrupt settles without tearing down the live session.
-              if (
+              // Check clean inner terminal outcomes (including an already-settled Deferred) before
+              // userInterruptRequested so a clean user interrupt keeps the live session.
+              const polled = yield* Deferred.poll(initialPhase.settled);
+              const settledNow =
                 interruptOutcome !== ABORTED &&
                 Exit.isSuccess(interruptOutcome) &&
-                interruptOutcome.value !== "timeout" &&
-                (interruptOutcome.value._tag === "completed" ||
-                  interruptOutcome.value._tag === "user_interrupted")
+                interruptOutcome.value !== "timeout"
+                  ? interruptOutcome.value
+                  : Option.isSome(polled)
+                    ? yield* Effect.exit(polled.value).pipe(
+                        Effect.map((exit) => (Exit.isSuccess(exit) ? exit.value : undefined)),
+                      )
+                    : undefined;
+              if (
+                settledNow !== undefined &&
+                (settledNow._tag === "completed" || settledNow._tag === "user_interrupted")
               ) {
                 return false;
               }
@@ -1287,16 +1307,19 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
                 return false;
               }
               const resolved = interruptOutcome.value;
-              if (resolved._tag === "settled" && resolved.event.status === "failed") {
-                if (
-                  resolved.event.failure.class === "usage_limit" &&
-                  resolved.event.failure.code !== "no_available_account"
-                ) {
-                  effectiveFailure = resolved.event.failure;
-                  releaseReason = "quota_exhausted";
-                }
-                promptDropped = resolved.event.promptDropped === true;
+              if (resolved._tag === "settled") {
+                promptDropped = resolved.event.promptDropped === true || promptDropped;
                 threadDisposition = resolved.event.threadDisposition;
+                if (resolved.event.status === "failed") {
+                  settledFailure = resolved.event.failure;
+                  if (
+                    resolved.event.failure.class === "usage_limit" &&
+                    resolved.event.failure.code !== "no_available_account"
+                  ) {
+                    effectiveFailure = resolved.event.failure;
+                    releaseReason = "quota_exhausted";
+                  }
+                }
               }
             }
           }
@@ -1322,8 +1345,9 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
             yield* tearDownCurrentInner(releaseReason);
             yield* finishWithTerminalAndStop({
               status: "failed",
+              threadDisposition,
               failure:
-                effectiveFailure ??
+                settledFailure ??
                 makeProviderFailure({
                   class: "provider_error",
                   retryable: true,
@@ -1508,10 +1532,20 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
     });
 
     // Open initial generation before returning the proxy runtime.
-    const initial = yield* openGeneration({
+    let initial = yield* openGeneration({
       resumeNativeThreadId: options.initialNativeThreadId,
       resumeItemIdentityVersion: undefined,
     });
+    if (initial.consumeBufferedDeadline() !== undefined) {
+      // Initial lease expired while opening; replace it before any turn (including /compact) starts.
+      generation += 1;
+      options.launchHook.noteReleaseReason(options.providerSessionId, "credentials_changed");
+      yield* closeScope(initial.innerScope, "credentials_changed");
+      initial = yield* openGeneration({
+        resumeNativeThreadId: options.initialNativeThreadId,
+        resumeItemIdentityVersion: undefined,
+      });
+    }
     yield* installGeneration(initial);
 
     yield* Scope.addFinalizer(
@@ -1641,6 +1675,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         heldTerminalProviderTurnEvent: undefined,
         rolloverCount: 0,
         rollover: IDLE_ROLLOVER,
+        turnStartCompleted: false,
         userInterruptRequested: false,
         terminalEmitted: false,
         safepointWatcherFiber: undefined,
@@ -1651,7 +1686,15 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
     };
 
     const maybeArmSafepointForNewTurn = (turn: ActiveProxyTurn) =>
-      hasPendingRestartForCurrentLease() ? ensureSafepointWatcher(turn) : Effect.void;
+      Effect.suspend(() => {
+        turn.turnStartCompleted = true;
+        if (matchesLease(pendingDeadline, currentPrepared())) {
+          return turn.currentInnerProviderTurnId !== undefined
+            ? drainPendingDeadline(turn).pipe(Effect.asVoid)
+            : ensureSafepointWatcher(turn);
+        }
+        return hasPendingRestartForCurrentLease() ? ensureSafepointWatcher(turn) : Effect.void;
+      });
 
     const events: Stream.Stream<
       ProviderAdapter.ProviderAdapterEvent,
@@ -1892,11 +1935,22 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         const isTarget = targetsActiveTurn(turn, input.providerThread, input.providerTurnId);
         if (isTarget) {
           turn.userInterruptRequested = true;
-          if (turn.rollover._tag === "swapping") {
-            Deferred.doneUnsafe(turn.rollover.abort, Exit.void);
-          }
           if (turn.rollover._tag !== "idle") {
-            yield* Deferred.await(turn.rollover.done).pipe(
+            const { _tag, abort, done } = turn.rollover;
+            if (_tag === "swapping") {
+              Deferred.doneUnsafe(abort, Exit.void);
+            } else {
+              // Give an in-flight inner interrupt a short grace to settle cleanly before aborting.
+              const settled = yield* Deferred.await(done).pipe(
+                Effect.timeoutOption(
+                  Duration.millis(Math.min(LAUNCH_HOOK_USER_STOP_GRACE_MS, interruptTimeoutMs)),
+                ),
+              );
+              if (Option.isNone(settled)) {
+                Deferred.doneUnsafe(abort, Exit.void);
+              }
+            }
+            yield* Deferred.await(done).pipe(
               Effect.timeoutOption(Duration.millis(interruptTimeoutMs + 1_000)),
               Effect.ignore,
             );

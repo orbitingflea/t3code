@@ -38,7 +38,6 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import type * as PlatformError from "effect/PlatformError";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -322,13 +321,25 @@ export const makeLaunchHookIsolatedProbeEnvironment = Effect.fn(
 )(function* (
   provider: "claude" | "codex",
   environment: NodeJS.ProcessEnv,
-): Effect.fn.Return<NodeJS.ProcessEnv, PlatformError.PlatformError, Scope.Scope> {
+): Effect.fn.Return<NodeJS.ProcessEnv, LaunchHookCommandError, Scope.Scope> {
   return yield* Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const privateTempDir = yield* fs.makeTempDirectoryScoped({
-      prefix: `t3code-launch-hook-probe-${provider}-`,
-    });
+    const privateTempDir = yield* fs
+      .makeTempDirectoryScoped({
+        prefix: `t3code-launch-hook-probe-${provider}-`,
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new LaunchHookCommandError({
+              subcommand: "probe-env",
+              exitCode: null,
+              detail: `Failed to create isolated ${provider} probe directory: ${cause.message}`,
+              cause,
+            }),
+        ),
+      );
     const probeDir = path.join(privateTempDir, "empty");
     if (provider === "claude") {
       return { ...environment, CLAUDE_CONFIG_DIR: probeDir };
@@ -1051,7 +1062,7 @@ const hostConfigDirRecordPath = Effect.fnUntraced(function* (stateDir: string, k
 export const pruneLaunchHookHostConfigDirs = Effect.fn("launchHook.pruneHostConfigDirs")(
   function* (input: {
     readonly stateDir: string;
-    readonly activeSessionIds?: ReadonlySet<string> | undefined;
+    readonly isSessionActive?: ((providerSessionId: string) => boolean) | undefined;
     readonly maxAgeMs?: number | undefined;
     readonly maxEntries?: number | undefined;
   }): Effect.fn.Return<number, never, FileSystem.FileSystem> {
@@ -1061,13 +1072,43 @@ export const pruneLaunchHookHostConfigDirs = Effect.fn("launchHook.pruneHostConf
       const dir = path.join(input.stateDir, "launch-hook-sessions");
       const maxAgeMs = input.maxAgeMs ?? LAUNCH_HOOK_SESSION_RECORD_MAX_AGE_MS;
       const maxEntries = Math.max(0, input.maxEntries ?? LAUNCH_HOOK_SESSION_RECORD_MAX_ENTRIES);
-      const activeSessionIds = input.activeSessionIds;
+      const isSessionActive = input.isSessionActive;
       const entries = yield* fs.readDirectory(dir).pipe(Effect.option);
       if (Option.isNone(entries)) return 0;
 
+      const statMtimeMs = (info: FileSystem.File.Info): number =>
+        Option.map(info.mtime, (date) => date.getTime()).pipe(Option.getOrElse(() => 0));
+
+      const removeIfUnchanged = Effect.fnUntraced(function* (
+        filePath: string,
+        expectedMtimeMs: number,
+        providerSessionId: string | undefined,
+      ): Effect.fn.Return<boolean> {
+        if (providerSessionId !== undefined && isSessionActive?.(providerSessionId)) {
+          return false;
+        }
+        const latest = yield* fs.stat(filePath).pipe(Effect.option);
+        if (
+          Option.isNone(latest) ||
+          latest.value.type !== "File" ||
+          statMtimeMs(latest.value) !== expectedMtimeMs
+        ) {
+          return false;
+        }
+        const deleted = yield* fs.remove(filePath, { force: true }).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        );
+        return deleted;
+      });
+
       const nowMs = yield* Clock.currentTimeMillis;
       const cutoffMs = nowMs - maxAgeMs;
-      const evictable: Array<{ readonly filePath: string; readonly mtimeMs: number }> = [];
+      const evictable: Array<{
+        readonly filePath: string;
+        readonly mtimeMs: number;
+        readonly providerSessionId: string | undefined;
+      }> = [];
       let removed = 0;
 
       for (const name of entries.value) {
@@ -1075,36 +1116,37 @@ export const pruneLaunchHookHostConfigDirs = Effect.fn("launchHook.pruneHostConf
         const filePath = path.join(dir, name);
         const stat = yield* fs.stat(filePath).pipe(Effect.option);
         if (Option.isNone(stat) || stat.value.type !== "File") continue;
+        const mtimeMs = statMtimeMs(stat.value);
 
+        // Keep the record on any transient/permission read failure; only remove proven malformed files.
         const raw = yield* fs.readFileString(filePath).pipe(Effect.option);
-        const record = Option.flatMap(raw, decodePersistedHostConfigDir);
+        if (Option.isNone(raw)) continue;
+        const record = decodePersistedHostConfigDir(raw.value);
         if (Option.isNone(record)) {
-          yield* fs.remove(filePath, { force: true }).pipe(Effect.ignore);
-          removed += 1;
+          if (yield* removeIfUnchanged(filePath, mtimeMs, undefined)) {
+            removed += 1;
+          }
           continue;
         }
-        if (
-          record.value.providerSessionId !== undefined &&
-          activeSessionIds?.has(record.value.providerSessionId)
-        ) {
+        const sessionId = record.value.providerSessionId;
+        if (sessionId !== undefined && isSessionActive?.(sessionId)) {
           continue;
         }
         const hostDirExists = yield* fs
           .exists(record.value.hostConfigDir)
           .pipe(Effect.orElseSucceed(() => true));
         if (!hostDirExists) {
-          yield* fs.remove(filePath, { force: true }).pipe(Effect.ignore);
-          removed += 1;
+          if (yield* removeIfUnchanged(filePath, mtimeMs, sessionId)) {
+            removed += 1;
+          }
           continue;
         }
-        const mtimeMs = Option.map(stat.value.mtime, (date) => date.getTime()).pipe(
-          Option.getOrElse(() => 0),
-        );
         if (mtimeMs < cutoffMs) {
-          yield* fs.remove(filePath, { force: true }).pipe(Effect.ignore);
-          removed += 1;
+          if (yield* removeIfUnchanged(filePath, mtimeMs, sessionId)) {
+            removed += 1;
+          }
         } else {
-          evictable.push({ filePath, mtimeMs });
+          evictable.push({ filePath, mtimeMs, providerSessionId: sessionId });
         }
       }
 
@@ -1112,8 +1154,10 @@ export const pruneLaunchHookHostConfigDirs = Effect.fn("launchHook.pruneHostConf
         evictable.sort((a, b) => a.mtimeMs - b.mtimeMs);
         const excess = evictable.length - maxEntries;
         for (let i = 0; i < excess; i += 1) {
-          yield* fs.remove(evictable[i]!.filePath, { force: true }).pipe(Effect.ignore);
-          removed += 1;
+          const item = evictable[i]!;
+          if (yield* removeIfUnchanged(item.filePath, item.mtimeMs, item.providerSessionId)) {
+            removed += 1;
+          }
         }
       }
       return removed;

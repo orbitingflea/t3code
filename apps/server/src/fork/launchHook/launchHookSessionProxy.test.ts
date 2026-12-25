@@ -6042,6 +6042,287 @@ rl.on("close", () => process.exit(0));
             assert.strictEqual(factory.handles[0]!.startedTurns.length, 0);
             yield* Scope.close(sessionScope, Exit.void);
           }
+
+          // 4. Initial-open deadline replaces the expired lease before any turn starts;
+          //    startTurn emitting running before delivering the prompt is not interrupted mid-send,
+          //    and spurious wakeups before a replacement turn emits running do not tear it down.
+          {
+            const rig = makeFakeCoordinatorRig();
+            const turn2Id = ProviderTurnId.make("pturn-init-dl-2");
+            const turn3Id = ProviderTurnId.make("pturn-init-dl-3");
+            const attemptId = RunAttemptId.make("attempt-init-dl");
+            const releaseGen3Running = yield* Deferred.make<void>();
+            const gen3ResumeStarted = yield* Deferred.make<void>();
+            let promptOfferFinished = false;
+            const factory = makeFakeInnerFactory({
+              driver,
+              instanceId,
+              providerSessionId,
+              supportsResumeTurn: true,
+              timeline: rig.timeline,
+              onCreated: (handle) => {
+                if (handle.gen === 2) {
+                  // Simulate ClaudeAdapter ordering: emits `running` before delivering the prompt.
+                  handle.onStartTurn = () =>
+                    Effect.gen(function* () {
+                      Queue.offerUnsafe(handle.events, {
+                        type: "provider_turn.updated",
+                        driver,
+                        threadId,
+                        providerTurn: makeRunningProviderTurn({
+                          driver,
+                          providerThreadId,
+                          providerTurnId: turn2Id,
+                          attemptId,
+                          status: "running",
+                        }),
+                      });
+                      yield* Effect.yieldNow;
+                      yield* Effect.yieldNow;
+                      promptOfferFinished = true;
+                    });
+                  handle.onInterrupt = () =>
+                    Effect.sync(() => {
+                      assert.isTrue(promptOfferFinished);
+                      Queue.offerUnsafe(handle.events, {
+                        type: "turn.terminal",
+                        driver,
+                        providerThreadId,
+                        providerTurnId: turn2Id,
+                        runOrdinal: PositiveInt.make(1),
+                        status: "interrupted",
+                        failure: null,
+                        threadDisposition: "reusable",
+                      });
+                    });
+                } else if (handle.gen === 3) {
+                  handle.onResumeTurn = () =>
+                    Deferred.succeed(gen3ResumeStarted, undefined).pipe(
+                      Effect.andThen(
+                        Effect.forkIn(
+                          Deferred.await(releaseGen3Running).pipe(
+                            Effect.andThen(
+                              Effect.sync(() => {
+                                Queue.offerUnsafe(handle.events, {
+                                  type: "provider_turn.updated",
+                                  driver,
+                                  threadId,
+                                  providerTurn: makeRunningProviderTurn({
+                                    driver,
+                                    providerThreadId,
+                                    providerTurnId: turn3Id,
+                                    attemptId,
+                                    status: "running",
+                                  }),
+                                });
+                              }),
+                            ),
+                          ),
+                          sessionScope,
+                        ),
+                      ),
+                      Effect.asVoid,
+                    );
+                  handle.onInterrupt = () =>
+                    Effect.sync(() => {
+                      Queue.offerUnsafe(handle.events, {
+                        type: "turn.terminal",
+                        driver,
+                        providerThreadId,
+                        providerTurnId: turn3Id,
+                        runOrdinal: PositiveInt.make(1),
+                        status: "interrupted",
+                        failure: null,
+                        threadDisposition: "reusable",
+                      });
+                    });
+                } else if (handle.gen === 4) {
+                  handle.onResumeTurn = () =>
+                    Effect.sync(() => {
+                      Queue.offerUnsafe(handle.events, {
+                        type: "turn.terminal",
+                        driver,
+                        providerThreadId,
+                        providerTurnId: ProviderTurnId.make("pturn-init-dl-4"),
+                        runOrdinal: PositiveInt.make(1),
+                        status: "completed",
+                        failure: null,
+                        threadDisposition: "reusable",
+                      });
+                    });
+                }
+              },
+            });
+            const sessionScope = yield* Scope.make();
+            const wrappedOpenInner: typeof factory.openInnerSession = (args) =>
+              factory.openInnerSession(args).pipe(
+                Effect.tap(() =>
+                  args.launchHookSession?.leaseId === "lease-1" ||
+                  args.launchHookSession?.leaseId === "lease-2" ||
+                  args.launchHookSession?.leaseId === "lease-3"
+                    ? rig
+                        .emitRestartDeadline({
+                          event: "restart_required",
+                          leaseId: args.launchHookSession.leaseId,
+                          leaseEpoch: args.launchHookSession.leaseEpoch,
+                          reason: "open_deadline",
+                          deadlineAtMs: 0,
+                        })
+                        .pipe(Effect.tap((handled) => Effect.sync(() => assert.isTrue(handled))))
+                    : Effect.void,
+                ),
+              );
+            const proxy = yield* openSessionWithLaunchHookRollover({
+              launchHook: rig.coordinator,
+              sessionScope,
+              providerSessionId,
+              threadId,
+              driver,
+              modelSelection: { instanceId, model: "test-model" },
+              cwd: "/tmp/workspace",
+              openInnerSession: wrappedOpenInner,
+              safepointPollMs: 15,
+              interruptTimeoutMs: 5_000,
+            });
+            // lease-1 expired during initial open and was replaced with lease-2 before returning.
+            assert.strictEqual(factory.handles.length, 2);
+            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
+            yield* Stream.runForEach(proxy.events, (e) => Queue.offer(observed, e)).pipe(
+              Effect.forkIn(sessionScope),
+            );
+            yield* proxy.startTurn(
+              makeTurnInput({
+                driver,
+                instanceId,
+                threadId,
+                providerThread: pThread,
+                attemptId,
+              }),
+            );
+            yield* Deferred.await(gen3ResumeStarted);
+            // Send spurious restart_required wakeups while gen 3 has not yet emitted running.
+            yield* rig.emitRestartRequired({
+              event: "restart_required",
+              leaseId: "lease-3",
+              leaseEpoch: 3,
+              reason: "spurious_wakeup",
+              deadlineAtMs: 0,
+            });
+            yield* Effect.yieldNow;
+            yield* Effect.yieldNow;
+            assert.strictEqual(factory.handles.length, 3);
+            yield* Deferred.succeed(releaseGen3Running, undefined);
+            yield* collectUntil(observed, (list) =>
+              list.some((e) => e.type === "turn.terminal" && e.status === "completed"),
+            );
+            assert.strictEqual(factory.handles.length, 4);
+            assert.strictEqual(factory.handles[1]!.interruptedTurns.length, 1);
+            assert.strictEqual(factory.handles[2]!.interruptedTurns.length, 1);
+            yield* Scope.close(sessionScope, Exit.void);
+          }
+
+          // 5. resumeTurn settling failed (non-usage-limit) with broken thread during restart
+          //    preserves the original failure message and broken threadDisposition.
+          {
+            const rig = makeFakeCoordinatorRig();
+            const turnId = ProviderTurnId.make("pturn-920-broken-restart");
+            const attemptId = RunAttemptId.make("attempt-920-broken-restart");
+            const factory = makeFakeInnerFactory({
+              driver,
+              instanceId,
+              providerSessionId,
+              supportsResumeTurn: true,
+              timeline: rig.timeline,
+              onCreated: (handle) => {
+                handle.onResumeTurn = () =>
+                  Effect.sync(() => {
+                    Queue.offerUnsafe(handle.events, {
+                      type: "provider_turn.updated",
+                      driver,
+                      threadId,
+                      providerTurn: makeRunningProviderTurn({
+                        driver,
+                        providerThreadId,
+                        providerTurnId: turnId,
+                        attemptId,
+                        status: "running",
+                      }),
+                    });
+                  });
+                handle.onInterrupt = () =>
+                  Effect.sync(() => {
+                    Queue.offerUnsafe(handle.events, {
+                      type: "turn.terminal",
+                      driver,
+                      providerThreadId,
+                      providerTurnId: turnId,
+                      runOrdinal: PositiveInt.make(1),
+                      failureItemOrdinal: PositiveInt.make(101),
+                      status: "failed",
+                      failure: makeProviderFailure({
+                        class: "provider_error",
+                        message: "corrupt native thread state",
+                        retryable: false,
+                      }),
+                      threadDisposition: "broken",
+                    });
+                  });
+              },
+            });
+            const sessionScope = yield* Scope.make();
+            const proxy = yield* openSessionWithLaunchHookRollover({
+              launchHook: rig.coordinator,
+              sessionScope,
+              providerSessionId,
+              threadId,
+              driver,
+              modelSelection: { instanceId, model: "test-model" },
+              cwd: "/tmp/workspace",
+              openInnerSession: factory.openInnerSession,
+              safepointPollMs: 10,
+            });
+            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
+            yield* Stream.runForEach(proxy.events, (e) => Queue.offer(observed, e)).pipe(
+              Effect.forkIn(sessionScope),
+            );
+            const baseInput = makeTurnInput({
+              driver,
+              instanceId,
+              threadId,
+              providerThread: pThread,
+              attemptId,
+            });
+            yield* proxy.resumeTurn!({
+              ...baseInput,
+              messageId: baseInput.message.messageId,
+            });
+            yield* collectUntilMatch(observed, (list) =>
+              list.some((e) => e.type === "provider_turn.updated"),
+            );
+            yield* rig.emitRestartRequired({
+              event: "restart_required",
+              leaseId: "lease-1",
+              leaseEpoch: 1,
+              reason: "rebalance",
+              deadlineAtMs: undefined,
+            });
+            const events = yield* collectUntil(observed, (list) =>
+              list.some((e) => e.type === "turn.terminal"),
+            );
+            const terminal = events.find(
+              (
+                e,
+              ): e is Extract<
+                ProviderAdapter.ProviderAdapterEvent,
+                { type: "turn.terminal"; status: "failed" }
+              > => e.type === "turn.terminal" && e.status === "failed",
+            );
+            assert.isDefined(terminal);
+            assert.strictEqual(terminal.threadDisposition, "broken");
+            assert.strictEqual(terminal.failure.message, "corrupt native thread state");
+            assert.strictEqual(factory.handles.length, 1);
+            yield* Scope.close(sessionScope, Exit.void);
+          }
         }),
       ),
   );

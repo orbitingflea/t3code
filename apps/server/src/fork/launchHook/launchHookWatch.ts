@@ -571,7 +571,7 @@ export const makeLaunchHookCoordinator = Effect.fn("launchHook.makeCoordinator")
   const scheduleSessionRecordPrune = (stateDir: string) =>
     pruneLaunchHookHostConfigDirs({
       stateDir,
-      activeSessionIds: new Set(activeBySessionId.keys()),
+      isSessionActive: (providerSessionId) => activeBySessionId.has(providerSessionId),
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, options.fileSystem),
       Effect.forkIn(options.layerScope),
