@@ -1260,7 +1260,7 @@ describe("launchHook core protocol and command shaping", () => {
           },
         });
       } finally {
-        NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+        NodeFS.rmSync(tempDir, { recursive: true, force: true });
       }
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
@@ -1416,7 +1416,7 @@ describe("launchHook core protocol and command shaping", () => {
             error_kind: "auth_failed",
           });
         } finally {
-          NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+          NodeFS.rmSync(tempDir, { recursive: true, force: true });
         }
       }),
   );
@@ -1585,7 +1585,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
           yield* manager.close(sessionId);
         }).pipe(Effect.provide(layer));
       } finally {
-        NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+        NodeFS.rmSync(tempDir, { recursive: true, force: true });
       }
     }),
   );
@@ -1809,7 +1809,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
             "codex-native-fork-99",
           );
         } finally {
-          NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+          NodeFS.rmSync(tempDir, { recursive: true, force: true });
         }
       }),
   );
@@ -1948,7 +1948,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
               timeline.indexOf("open:lease:psess_watch-1:2"),
           );
         } finally {
-          NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+          NodeFS.rmSync(tempDir, { recursive: true, force: true });
         }
       }),
   );
@@ -2329,7 +2329,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
             rate_limit: { reset_at: Date.parse("2026-12-06T04:00:00.000Z") / 1_000 },
           });
         } finally {
-          NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+          NodeFS.rmSync(tempDir, { recursive: true, force: true });
         }
       }),
   );
@@ -2372,7 +2372,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
             assert.strictEqual(found?.retryAfterSeconds, 60);
           }
         } finally {
-          NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+          NodeFS.rmSync(tempDir, { recursive: true, force: true });
         }
       }),
   );
@@ -2423,8 +2423,9 @@ describe("launchHook mock-hook lifecycle integration", () => {
         yield* waitForCondition(() => restartEvents.length === 1);
         assert.deepStrictEqual(restartEvents, ["lease:reconnect-1:2"]);
         yield* Scope.close(scope, Exit.void);
+        assert.isTrue(mock.readLog().some((e) => e.op === "watch_stop"));
       } finally {
-        NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+        NodeFS.rmSync(tempDir, { recursive: true, force: true });
       }
     }),
   );
@@ -2481,7 +2482,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
             );
           }).pipe(Effect.provide(layer));
         } finally {
-          NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+          NodeFS.rmSync(tempDir, { recursive: true, force: true });
         }
       }),
   );
@@ -2560,7 +2561,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
           assert.strictEqual(releaseCalls[0]?.lease_id, "lease-interrupt-1");
           assert.strictEqual(releaseCalls[0]?.lease_epoch, 1);
         } finally {
-          NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+          NodeFS.rmSync(tempDir, { recursive: true, force: true });
         }
       }).pipe(Effect.provide(NodeServices.layer)),
   );
@@ -2622,7 +2623,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
           false,
         );
       } finally {
-        NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+        NodeFS.rmSync(tempDir, { recursive: true, force: true });
       }
     }).pipe(
       Effect.provide(
@@ -2770,7 +2771,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
         assert.strictEqual(input.resume_id, undefined);
         assert.strictEqual(input.fork_source_dir, undefined);
       } finally {
-        NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+        NodeFS.rmSync(tempDir, { recursive: true, force: true });
       }
     }),
   );
@@ -2871,7 +2872,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
             assert.strictEqual(yield* manager.isLive(sessionId), false);
           }).pipe(Effect.provide(layer));
         } finally {
-          NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+          NodeFS.rmSync(tempDir, { recursive: true, force: true });
         }
       }),
   );
@@ -3027,7 +3028,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
           assert.include(interrupts, "pturn:run:tighten-1");
         }).pipe(Effect.provide(layer));
       } finally {
-        NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+        NodeFS.rmSync(tempDir, { recursive: true, force: true });
       }
     }),
   );
@@ -3197,7 +3198,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
             assert.isUndefined(persistedSubagentDir);
           }).pipe(Effect.provide(layer));
         } finally {
-          NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+          NodeFS.rmSync(tempDir, { recursive: true, force: true });
         }
       }),
   );
@@ -3250,7 +3251,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
         assert.strictEqual(remainingListeners.length, 0);
       } finally {
         yield* Scope.close(scope, Exit.void);
-        NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+        NodeFS.rmSync(tempDir, { recursive: true, force: true });
       }
     }),
   );
@@ -3287,7 +3288,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
         assert.strictEqual(watchStarts.length, 1);
       } finally {
         yield* Scope.close(scope, Exit.void);
-        NodeFS.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+        NodeFS.rmSync(tempDir, { recursive: true, force: true });
       }
     }),
   );

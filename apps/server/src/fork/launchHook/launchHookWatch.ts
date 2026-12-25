@@ -191,6 +191,71 @@ type WatchSignal =
  * Maintains at most one `<hook> watch` child process for the whole server.
  * Restarts with exponential backoff on unexpected exit and replays `track` for every active lease.
  */
+const WATCH_SHUTDOWN_SIGKILL_MS = 2_000;
+const WATCH_SHUTDOWN_AFTER_SIGKILL_MS = 1_000;
+
+const signalWatchChild = (
+  child: NodeChildProcess.ChildProcessWithoutNullStreams,
+  signal: NodeJS.Signals,
+) => {
+  try {
+    child.stdin.end();
+  } catch {}
+  try {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill(signal);
+    }
+  } catch {}
+};
+
+const waitWatchChildExited = (
+  child: NodeChildProcess.ChildProcessWithoutNullStreams,
+): Effect.Effect<void> =>
+  Effect.callback<void>((resume) => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      resume(Effect.void);
+      return;
+    }
+    const finish = () => {
+      child.off("close", finish);
+      child.off("exit", finish);
+      child.off("error", finish);
+      resume(Effect.void);
+    };
+    child.once("close", finish);
+    child.once("exit", finish);
+    child.once("error", finish);
+    if (child.exitCode !== null || child.signalCode !== null) {
+      finish();
+      return;
+    }
+    return Effect.sync(() => {
+      child.off("close", finish);
+      child.off("exit", finish);
+      child.off("error", finish);
+    });
+  });
+
+const awaitWatchChildExit = (
+  child: NodeChildProcess.ChildProcessWithoutNullStreams,
+): Effect.Effect<void> =>
+  waitWatchChildExited(child).pipe(
+    Effect.timeoutOption(Duration.millis(WATCH_SHUTDOWN_SIGKILL_MS)),
+    Effect.flatMap((exited) =>
+      Option.isSome(exited)
+        ? Effect.void
+        : Effect.sync(() => signalWatchChild(child, "SIGKILL")).pipe(
+            Effect.andThen(
+              waitWatchChildExited(child).pipe(
+                Effect.timeoutOption(Duration.millis(WATCH_SHUTDOWN_AFTER_SIGKILL_MS)),
+                Effect.asVoid,
+              ),
+            ),
+          ),
+    ),
+    Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
+  );
+
 export const makeLaunchHookWatch = Effect.fn("launchHookWatch.make")(function* (
   options: MakeLaunchHookWatchOptions,
 ): Effect.fn.Return<LaunchHookWatchClient> {
@@ -214,16 +279,22 @@ export const makeLaunchHookWatch = Effect.fn("launchHookWatch.make")(function* (
   const terminateActiveChild = () => {
     const child = activeChild;
     activeChild = null;
-    if (child === null) return;
-    try {
-      child.stdin.end();
-    } catch {}
-    try {
-      if (child.exitCode === null && child.signalCode === null) {
-        child.kill("SIGTERM");
-      }
-    } catch {}
+    if (child === null) return null;
+    signalWatchChild(child, "SIGTERM");
+    return child;
   };
+
+  const terminateAndAwaitChild = (
+    child: NodeChildProcess.ChildProcessWithoutNullStreams,
+  ): Effect.Effect<void> =>
+    Effect.uninterruptible(
+      Effect.sync(() => {
+        if (activeChild === child) {
+          activeChild = null;
+        }
+        signalWatchChild(child, "SIGTERM");
+      }).pipe(Effect.andThen(awaitWatchChildExit(child))),
+    );
 
   const runSingleWatchProcess = Effect.fn("launchHookWatch.runOnce")(function* () {
     if (isShuttingDown()) {
@@ -242,7 +313,7 @@ export const makeLaunchHookWatch = Effect.fn("launchHookWatch.make")(function* (
     });
     activeChild = child;
     if (isShuttingDown()) {
-      terminateActiveChild();
+      yield* terminateAndAwaitChild(child);
       return { healthy: false };
     }
 
@@ -297,19 +368,7 @@ export const makeLaunchHookWatch = Effect.fn("launchHookWatch.make")(function* (
           );
         }
       }
-    }).pipe(
-      Effect.ensuring(
-        Effect.sync(() => {
-          if (activeChild === child) {
-            terminateActiveChild();
-          } else {
-            try {
-              if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
-            } catch {}
-          }
-        }),
-      ),
-    );
+    }).pipe(Effect.ensuring(terminateAndAwaitChild(child)));
   });
 
   const isShuttingDown = () => shuttingDown;
@@ -351,11 +410,14 @@ export const makeLaunchHookWatch = Effect.fn("launchHookWatch.make")(function* (
     shuttingDown = true;
     process.off("SIGINT", onShutdownSignal);
     process.off("SIGTERM", onShutdownSignal);
-    terminateActiveChild();
+    const child = terminateActiveChild();
     const fiber = supervisorFiber;
     supervisorFiber = null;
     if (fiber !== null) {
       yield* Fiber.interrupt(fiber).pipe(Effect.ignore);
+    }
+    if (child !== null) {
+      yield* awaitWatchChildExit(child);
     }
   });
 
