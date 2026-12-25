@@ -252,7 +252,8 @@ export const previewPositionPersistence = {
       ) {
         return {
           scrollTop: raw.scrollTop,
-          handledRevealKey: raw.handledRevealKey ?? null,
+          // Only a tab restored from storage has request 0; a line click never does.
+          handledRevealKey: raw.handledRevealKey?.replace(/^\d+/, "0") ?? null,
         };
       }
       return undefined;

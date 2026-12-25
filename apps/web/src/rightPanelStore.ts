@@ -536,6 +536,7 @@ export function pullRequestSurface(target: {
 
 /** A pending link belongs to the click that made it, not to a reload or a reopen. */
 const withoutReveal = (surface: RightPanelSurface): RightPanelSurface => {
+  if (surface.kind === "file") return { ...surface, revealRequestId: 0 };
   if (surface.kind !== "pull-request" || surface.revealUrl === undefined) return surface;
   const { revealUrl: _pending, ...rest } = surface;
   return rest;
@@ -1412,9 +1413,9 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             }
             const { tabMode, keepExplorer } = parseOpenFileOptions(options);
             const relativePath = normalizeWorkspaceFilePath(requestedPath);
-            const withoutStandaloneExplorer = keepExplorer
-              ? current.surfaces
-              : current.surfaces.filter((surface) => surface.kind !== "files");
+            const withoutStandaloneExplorer = current.surfaces.filter(
+              (surface) => keepExplorer || surface.kind !== "files",
+            );
             const surfaceId = `file:${relativePath}` as const;
             const existing = withoutStandaloneExplorer.find(
               (surface): surface is FileSurface =>
