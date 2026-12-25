@@ -161,7 +161,7 @@ function createStreamingPcmPlayback(input: {
       if (stopped) return;
       if (streamError && pendingChunks.length === 0) throw streamError;
       if (context.state === "suspended") {
-        await Promise.race([context.resume(), finished.promise]);
+        await context.resume();
       }
       if (stopped) return;
       started = true;
@@ -232,41 +232,11 @@ export async function prepareSpokenCallPcmPlayback(input: {
   const speech: StartedWebReadAloud = await startStream(input.text, input.settings, input.signal);
   input.signal.throwIfAborted();
 
-  const createFallbackPlayback = (): SpeechPlayback => {
-    const attached: { context: AudioContext | null } = { context: null };
-    const playback = createAudioFallback(speech, input.settings, {
-      attachAudio: (audio) => {
-        const context = input.getPcmOutput()?.context ?? null;
-        const detach = input.attachAudio(audio);
-        if (detach !== null) attached.context = context;
-        return detach;
-      },
-    });
-    const context = attached.context;
-    if (!context) return playback;
-    let stopped = false;
-    return {
-      ...playback,
-      play: async () => {
-        if (stopped) return;
-        if (context.state === "suspended") {
-          await Promise.race([context.resume(), playback.finished]);
-        }
-        if (stopped) return;
-        await playback.play();
-      },
-      stop: () => {
-        stopped = true;
-        playback.stop();
-      },
-    };
-  };
-
   const fetchImpl = input.fetchImpl ?? (typeof fetch === "function" ? fetch : undefined);
   const playbackRate = speech.rate(input.settings.speed);
   const output = input.getPcmOutput();
   if (!fetchImpl || Math.abs(playbackRate - 1) >= 1e-6 || !output) {
-    return createFallbackPlayback();
+    return createAudioFallback(speech, input.settings, { attachAudio: input.attachAudio });
   }
 
   const pcmUrl = new URL(speech.url);
@@ -286,7 +256,7 @@ export async function prepareSpokenCallPcmPlayback(input: {
       sampleRate > 96_000
     ) {
       void response.body?.cancel().catch(() => undefined);
-      return createFallbackPlayback();
+      return createAudioFallback(speech, input.settings, { attachAudio: input.attachAudio });
     }
     return createStreamingPcmPlayback({
       body: response.body,
@@ -296,7 +266,7 @@ export async function prepareSpokenCallPcmPlayback(input: {
     });
   } catch (error) {
     if (input.signal.aborted) throw error;
-    return createFallbackPlayback();
+    return createAudioFallback(speech, input.settings, { attachAudio: input.attachAudio });
   } finally {
     input.signal.removeEventListener("abort", onPrepareAbort);
   }
