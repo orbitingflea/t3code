@@ -3212,6 +3212,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         /** Treat the latest executed run as the one that just ended, as its run-end handler would. */
         readonly latestRunEnded?: boolean;
         readonly userStarted?: boolean;
+        /** What the user sent waits for a turn of its own, so it does not hurry the running one. */
+        readonly userQueued?: boolean;
       },
     ) {
       if (!(yield* projectionStore.canStartQueuedRun(threadId))) return;
@@ -4288,7 +4290,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // message does not reach a question the turn waits on.
     const lastSteer = (yield* effectOutbox.lastSteers(threadId, [message.id])).get(message.id);
     if (
-      options?.userStarted !== true &&
+      (options?.userStarted !== true || options.userQueued === true) &&
       ((lastSteer?.request.type === "provider-turn.steer" &&
         lastSteer.request.providerTurnId === turn.id) ||
         (message.creationSource === "mcp" &&
@@ -4483,7 +4485,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const { thread, messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
       messageIds: [opening.userMessageId, run.userMessageId],
     });
-    if (messages.some(isNativeMaintenanceCommand)) return;
+    // Resume sends a notice too, but its reply answers the opening message.
+    const resumed = run.manualContinuationOfRunId !== undefined;
+    if (
+      messages.some(
+        (entry) => isNativeMaintenanceCommand(entry) || (!resumed && isAutomaticMessage(entry)),
+      )
+    )
+      return;
     const message = messages.find((entry) => entry.id === opening.userMessageId);
     if (
       message === undefined ||
@@ -9038,7 +9047,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadId,
       itemId: idAllocator.derive.runSignalTurnItem({ runId, signal: "interrupt-request" }),
     });
-    return item?.type === "run_interrupt_request" ? item : null;
+    return item?.type === "run_interrupt_request" && item.status !== "cancelled" ? item : null;
   });
 
   /** The queue a person just resumed also goes on for a steer the last Stop has yet to give back. */
@@ -16543,11 +16552,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return;
     }
     const stop = yield* interruptRequest(thread.id, run.id).pipe(mapDispatchError(command));
-    if (stop !== null && stop.queueContinues !== true) return;
-    yield* emit(
-      events,
-      command,
-    )({
+    const queueContinues = command.type === "run.interrupt" && command.holdQueue !== true;
+    if (stop !== null && (stop.queueContinues !== true || queueContinues)) return;
+    const stopEvent = {
       type: "turn-item.updated",
       threadId: thread.id,
       runId: run.id,
@@ -16555,6 +16562,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       providerInstanceId: run.providerInstanceId,
       ...(input.cleanup === undefined ? {} : { cleanup: input.cleanup }),
       occurredAt: now,
+    } as const;
+    if (stop !== null) {
+      // The first Stop names who stopped the run; a later one only holds the queue again,
+      // with no provider turn because it interrupts none.
+      const { queueContinues: _, ...held } = stop;
+      yield* emit(
+        events,
+        command,
+      )({ ...stopEvent, payload: { ...held, providerTurnId: null, updatedAt: now } });
+      return;
+    }
+    yield* emit(
+      events,
+      command,
+    )({
+      ...stopEvent,
       payload: {
         id: idAllocator.derive.runSignalTurnItem({ runId: run.id, signal: "interrupt-request" }),
         threadId: thread.id,
@@ -16573,9 +16596,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         type: "run_interrupt_request",
         message: command.reason ?? RUN_STOPPED_BY_USER_REASON,
         ...(command.stoppedBy === undefined ? {} : { stoppedBy: command.stoppedBy }),
-        ...(command.type === "run.interrupt" && command.holdQueue !== true
-          ? { queueContinues: true as const }
-          : {}),
+        ...(queueContinues ? { queueContinues: true as const } : {}),
       },
     });
   });
@@ -20737,7 +20758,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "queued-run.start" ||
           command.type === "queued-message.promote-to-steer" ||
           (command.type === "message.dispatch" && sentByUserFromClient(command))
-          ? { userStarted: true }
+          ? {
+              userStarted: true,
+              userQueued: committed.storedEvents.some(
+                ({ event }) =>
+                  event.type === "run.created" &&
+                  event.payload.status === "queued" &&
+                  event.payload.deliverNow !== true,
+              ),
+            }
           : { latestRunEnded: true },
       ).pipe(
         Effect.catchCause((cause) =>
