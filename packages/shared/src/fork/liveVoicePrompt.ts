@@ -129,7 +129,7 @@ function escapeSelectedTextForPrompt(text: string): string {
       /<(?=\/?(?:live_voice_discussion_mode|spoken_voice_call|optional_selected_text)\b)/gi,
       "&lt;",
     )
-    .replace(/(^|[\s([{'"`])\$(?=[A-Za-z])/g, "$1$\u200b");
+    .replace(/\p{Sc}(?=[\w:-]*[A-Za-z])/gu, "$&\u200b");
 }
 
 export function appendLiveVoicePromptContext(
