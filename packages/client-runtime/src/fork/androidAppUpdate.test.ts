@@ -296,7 +296,7 @@ describe("androidAppUpdate", () => {
     expect(phases).not.toContain("available");
   });
 
-  it("keeps an install requested during a background recheck of a known update", async () => {
+  it("installs the newest release when requested during a background recheck", async () => {
     const recheck = Promise.withResolvers<string>();
     let fetches = 0;
     const controller = makeController({
@@ -308,9 +308,9 @@ describe("androidAppUpdate", () => {
     const install = controller.installUpdate();
     const phases = [controller.getState().phase];
     controller.subscribe(({ phase }) => phases.push(phase));
-    recheck.resolve(makeManifest(12));
+    recheck.resolve(makeManifest(13));
 
-    expect((await install).phase).toBe("installed");
+    expect(await install).toMatchObject({ phase: "installed", update: { versionCode: 13 } });
     expect(phases).not.toContain("available");
   });
 

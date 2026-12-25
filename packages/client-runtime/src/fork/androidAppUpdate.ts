@@ -464,12 +464,12 @@ export function createAndroidSelfUpdateController(
       message: errorMessage(error, "Could not install the update."),
     }));
 
+  const showInstalling = (update: AndroidAppReleaseEntry, cachedPath: string | null) =>
+    setState(makeState(cachedPath ? "installing" : "downloading", { update, cachedPath }));
+
   const runInstall = () => {
     if (pendingInstall) return pendingInstall;
-    if (activeTask && state.update) {
-      const { update, cachedPath } = state;
-      setState(makeState(cachedPath ? "installing" : "downloading", { update, cachedPath }));
-    }
+    if (activeTask && state.update) showInstalling(state.update, state.cachedPath);
     const promise = (async () => {
       if (activeTask) await activeTask;
       return runSerialized(performInstall);
@@ -500,8 +500,6 @@ export function createAndroidSelfUpdateController(
     } catch (error) {
       return fail(errorMessage(error, "Could not check for updates."));
     }
-    if (pendingInstall && state.update) return state;
-
     const manifest = parseAndroidUpdateFeed(rawManifest);
     if (!manifest) return fail("Update feed could not be read.");
 
@@ -510,8 +508,10 @@ export function createAndroidSelfUpdateController(
     if (resolved.kind === "invalid-url") return fail("Update download URL is not allowed.");
     const available = resolved.entry;
 
-    const isBackground = state.phase !== "checking";
     const cachedPath = cachedPathFor(available);
+    if (pendingInstall && state.update) return showInstalling(available, cachedPath);
+
+    const isBackground = state.phase !== "checking";
     setState(makeState("available", { update: available, cachedPath }));
 
     if (
