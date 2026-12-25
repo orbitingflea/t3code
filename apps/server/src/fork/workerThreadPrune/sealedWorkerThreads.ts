@@ -1,132 +1,50 @@
-import {
-  type OrchestrationV2AppThread,
-  OrchestrationV2AppThreadJson,
-  type OrchestrationV2DomainEvent,
-  OrchestrationV2RunJson,
-  type OrchestrationV2ServerCommand,
-  OrchestrationV2SubagentJson,
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2ServerCommand,
 } from "@t3tools/contracts/orchestrationV2";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
-import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import type * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
-import type * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
 import type * as EventSink from "../../orchestration-v2/EventSink.ts";
+import {
+  assertNotPrunedWorker,
+  attachSqlClient,
+  findFirstPrunedWorkerRecord,
+  getAttachedSqlClient,
+  getPrunedWorkerRecord,
+  getPrunedWorkerRecordForService,
+  isPrunedWorkerHistoryError,
+  type OrchestratorWorkerHistoryPrunedError,
+  PrunedWorkerHistoryError,
+  toOrchestratorWorkerHistoryPrunedError,
+} from "./sealedWorkerLedger.ts";
 
-export interface PrunedWorkerRecord {
-  readonly threadId: ThreadId;
-  readonly prunedAt: string;
-}
-
-export class OrchestratorWorkerHistoryPrunedError extends Schema.TaggedError<OrchestratorWorkerHistoryPrunedError>()(
-  "OrchestratorWorkerHistoryPrunedError",
-  {
-    threadId: ThreadId,
-    prunedAt: Schema.String,
-  },
-) {
-  override get message(): string {
-    return `Worker thread ${this.threadId} history was pruned at ${this.prunedAt} and is sealed. Start a new thread instead.`;
-  }
-}
-
-export class PrunedWorkerHistoryError extends Schema.TaggedError<PrunedWorkerHistoryError>()(
-  "PrunedWorkerHistoryError",
-  {
-    threadId: ThreadId,
-    prunedAt: Schema.String,
-  },
-) {
-  override get message(): string {
-    return `Worker thread ${this.threadId} history was pruned at ${this.prunedAt} and is sealed. Start a new thread instead.`;
-  }
-}
-
-export const isOrchestratorWorkerHistoryPrunedError = Schema.is(
+export {
+  attachSqlClient,
+  ensureSealedWorkerThreadsSchema,
+  getAttachedSqlClient,
+  getPrunedWorkerRecord,
+  getPrunedWorkerRecordForService,
+  hasPrunedWorkerLedgerTable,
+  ignorePrunedWorkerHistoryError,
+  isOrchestratorWorkerHistoryPrunedError,
+  isPrunedWorkerReadOnly,
   OrchestratorWorkerHistoryPrunedError,
-);
-const isPrunedWorkerHistoryError = Schema.is(PrunedWorkerHistoryError);
-
-function toOrchestratorWorkerHistoryPrunedError(
-  error: PrunedWorkerRecord,
-): OrchestratorWorkerHistoryPrunedError {
-  return new OrchestratorWorkerHistoryPrunedError({
-    threadId: error.threadId,
-    prunedAt: error.prunedAt,
-  });
-}
-
-export function unwrapPrunedWorkerHistoryError(
-  value: unknown,
-): OrchestratorWorkerHistoryPrunedError | undefined {
-  const seen = new Set<unknown>();
-  let current: unknown = value;
-  while (Predicate.isObject(current) && !seen.has(current)) {
-    seen.add(current);
-    if (isOrchestratorWorkerHistoryPrunedError(current)) {
-      return current;
-    }
-    if (isPrunedWorkerHistoryError(current)) {
-      return toOrchestratorWorkerHistoryPrunedError(current);
-    }
-    current = "cause" in current ? current.cause : undefined;
-  }
-  return undefined;
-}
-
-export const ignorePrunedWorkerHistoryError = <A, E extends { readonly _tag: string }, R>(
-  effect: Effect.Effect<A, E | OrchestratorWorkerHistoryPrunedError, R>,
-) => effect.pipe(Effect.catchTags({ OrchestratorWorkerHistoryPrunedError: () => Effect.void }));
-
-const encodeAppThreadJson = Schema.encodeEffect(
-  Schema.fromJsonString(OrchestrationV2AppThreadJson),
-);
-const encodeRunJson = Schema.encodeEffect(Schema.fromJsonString(OrchestrationV2RunJson));
-const encodeSubagentJson = Schema.encodeEffect(Schema.fromJsonString(OrchestrationV2SubagentJson));
-
-function jsonDeepEqual(left: unknown, right: unknown): boolean {
-  if (Object.is(left, right)) return true;
-  if (typeof left !== typeof right || left === null || right === null) return false;
-  if (Array.isArray(left) || Array.isArray(right)) {
-    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) {
-      return false;
-    }
-    for (let i = 0; i < left.length; i += 1) {
-      if (!jsonDeepEqual(left[i], right[i])) return false;
-    }
-    return true;
-  }
-  if (typeof left === "object" && typeof right === "object") {
-    const leftRecord = left as Record<string, unknown>;
-    const rightRecord = right as Record<string, unknown>;
-    const leftKeys = Object.keys(leftRecord).filter((key) => leftRecord[key] !== undefined);
-    const rightKeys = Object.keys(rightRecord).filter((key) => rightRecord[key] !== undefined);
-    if (leftKeys.length !== rightKeys.length) return false;
-    for (const key of leftKeys) {
-      if (!Object.prototype.hasOwnProperty.call(rightRecord, key)) return false;
-      if (!jsonDeepEqual(leftRecord[key], rightRecord[key])) return false;
-    }
-    return true;
-  }
-  return false;
-}
-
-function parseJsonRecord(raw: string): Record<string, unknown> | null {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return Predicate.isObject(parsed) && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
-  }
-}
+  PrunedWorkerHistoryError,
+  runtimeExcludePrunedBindingFragment,
+  unwrapPrunedWorkerHistoryError,
+  type PrunedWorkerRecord,
+} from "./sealedWorkerLedger.ts";
+export {
+  assertSealedWriteAllowed,
+  isTerminalProviderSessionOnlyReconcile,
+} from "./sealedWorkerWritePolicy.ts";
 
 const SEALED_PROGRESS_TRIGGER_MARKER = "T3_PRUNED_WORKER_HISTORY";
 
@@ -149,229 +67,6 @@ function isSealedProgressTriggerError(value: unknown): boolean {
   }
   return false;
 }
-
-const sqlClientsWithPrunedLedger = new WeakSet<SqlClient.SqlClient>();
-
-export const ensureSealedWorkerThreadsSchema = Effect.fn("SealedWorkerThreads.ensureSchema")(
-  function* (sql: SqlClient.SqlClient) {
-    yield* sql`
-    CREATE TABLE IF NOT EXISTS fork_pruned_worker_threads (
-      thread_id TEXT PRIMARY KEY,
-      pruned_at TEXT NOT NULL
-    ) WITHOUT ROWID
-  `;
-    sqlClientsWithPrunedLedger.add(sql);
-
-    const eventsTable = yield* sql`
-    SELECT 1 FROM sqlite_schema
-    WHERE type = 'table' AND name = 'orchestration_events'
-  `;
-    if (eventsTable.length > 0) {
-      yield* sql`
-      CREATE TRIGGER IF NOT EXISTS fork_block_sealed_progress_events
-      BEFORE INSERT ON orchestration_events
-      WHEN NEW.aggregate_kind = 'thread'
-        AND NEW.event_type IN (
-          'message.updated',
-          'node.updated',
-          'plan.updated',
-          'turn-item.updated',
-          'provider-turn.updated'
-        )
-        AND EXISTS (
-          SELECT 1 FROM fork_pruned_worker_threads WHERE thread_id = NEW.stream_id
-        )
-      BEGIN
-        SELECT RAISE(ABORT, 'T3_PRUNED_WORKER_HISTORY');
-      END
-    `;
-    }
-
-    const threadsTable = yield* sql`
-    SELECT 1 FROM sqlite_schema
-    WHERE type = 'table' AND name = 'orchestration_v2_projection_threads'
-  `;
-    if (threadsTable.length > 0) {
-      yield* sql`
-      CREATE INDEX IF NOT EXISTS fork_threads_parent_idx
-      ON orchestration_v2_projection_threads(json_extract(payload_json, '$.lineage.parentThreadId'))
-      WHERE json_valid(payload_json)
-        AND json_extract(payload_json, '$.lineage.parentThreadId') IS NOT NULL
-    `;
-      yield* sql`
-      CREATE INDEX IF NOT EXISTS fork_threads_fork_source_idx
-      ON orchestration_v2_projection_threads(json_extract(payload_json, '$.forkedFrom.threadId'))
-      WHERE json_valid(payload_json)
-        AND json_extract(payload_json, '$.forkedFrom.threadId') IS NOT NULL
-    `;
-    }
-
-    const scheduledTasksTable = yield* sql`
-    SELECT 1 FROM sqlite_schema
-    WHERE type = 'table' AND name = 'scheduled_tasks'
-  `;
-    if (scheduledTasksTable.length > 0) {
-      yield* sql`
-      CREATE INDEX IF NOT EXISTS idx_fork_scheduled_tasks_thread
-      ON scheduled_tasks(thread_id)
-      WHERE thread_id IS NOT NULL
-    `;
-      const columns = yield* sql<{ readonly name: string }>`
-      SELECT name FROM pragma_table_info('scheduled_tasks')
-    `;
-      if (columns.some((col) => col.name === "pending_outcome_thread_id")) {
-        yield* sql`
-        CREATE INDEX IF NOT EXISTS idx_fork_scheduled_tasks_pending_outcome
-        ON scheduled_tasks(pending_outcome_thread_id)
-        WHERE pending_outcome_thread_id IS NOT NULL
-      `;
-      }
-    }
-  },
-);
-
-export const hasPrunedWorkerLedgerTable = (sql: SqlClient.SqlClient) =>
-  sqlClientsWithPrunedLedger.has(sql)
-    ? Effect.succeed(true)
-    : sql`
-        SELECT 1 FROM sqlite_schema
-        WHERE type = 'table' AND name = 'fork_pruned_worker_threads'
-      `.pipe(
-        Effect.map((rows) => {
-          const exists = rows.length > 0;
-          if (exists) sqlClientsWithPrunedLedger.add(sql);
-          return exists;
-        }),
-      );
-
-export const runtimeExcludePrunedBindingFragment = (sql: SqlClient.SqlClient, kind: string) =>
-  kind === "runtime"
-    ? hasPrunedWorkerLedgerTable(sql).pipe(
-        Effect.map((has) =>
-          has
-            ? sql`AND NOT EXISTS (SELECT 1 FROM fork_pruned_worker_threads AS pruned WHERE pruned.thread_id = bindings.thread_id)`
-            : sql``,
-        ),
-      )
-    : Effect.succeed(sql``);
-
-export const getPrunedWorkerRecord = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
-  threadId: ThreadId | string,
-) {
-  if (!(yield* hasPrunedWorkerLedgerTable(sql))) return null;
-  const rows = yield* sql<{ readonly thread_id: string; readonly pruned_at: string }>`
-    SELECT thread_id, pruned_at
-    FROM fork_pruned_worker_threads
-    WHERE thread_id = ${threadId}
-    LIMIT 1
-  `;
-  const row = rows[0];
-  return row === undefined
-    ? null
-    : { threadId: ThreadId.make(row.thread_id), prunedAt: row.pruned_at };
-});
-
-const getPrunedWorkerRecords = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
-  threadIds: Iterable<ThreadId | string>,
-) {
-  const unique = [...new Set(threadIds)];
-  const result = new Map<string, PrunedWorkerRecord>();
-  if (unique.length === 0) return result;
-  if (!(yield* hasPrunedWorkerLedgerTable(sql))) return result;
-  const rows = yield* sql<{ readonly thread_id: string; readonly pruned_at: string }>`
-    SELECT thread_id, pruned_at
-    FROM fork_pruned_worker_threads
-    WHERE thread_id IN ${sql.in(unique)}
-  `;
-  for (const row of rows) {
-    result.set(row.thread_id, {
-      threadId: ThreadId.make(row.thread_id),
-      prunedAt: row.pruned_at,
-    });
-  }
-  return result;
-});
-
-const findFirstPrunedWorkerRecord = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
-  threadIds: ReadonlyArray<ThreadId | string>,
-) {
-  if (threadIds.length === 0) return null;
-  const map = yield* getPrunedWorkerRecords(sql, threadIds);
-  for (const id of threadIds) {
-    const record = map.get(id);
-    if (record !== undefined) return record;
-  }
-  return null;
-});
-
-const assertNotPrunedWorker = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
-  threadId: ThreadId,
-): Effect.fn.Return<void, OrchestratorWorkerHistoryPrunedError> {
-  const record = yield* getPrunedWorkerRecord(sql, threadId).pipe(Effect.orElseSucceed(() => null));
-  if (record !== null) {
-    return yield* toOrchestratorWorkerHistoryPrunedError(record);
-  }
-});
-
-const attachedSqlClients = new WeakMap<object, SqlClient.SqlClient>();
-
-export function attachSqlClient<T extends object>(
-  service: T,
-  sql: SqlClient.SqlClient | undefined,
-): T {
-  if (sql !== undefined) {
-    attachedSqlClients.set(service, sql);
-  }
-  return service;
-}
-
-export function getAttachedSqlClient(service: object | undefined): SqlClient.SqlClient | undefined {
-  return service === undefined ? undefined : attachedSqlClients.get(service);
-}
-
-export const getPrunedWorkerRecordForService = (
-  service: object | undefined,
-  threadId: ThreadId | string,
-): Effect.Effect<PrunedWorkerRecord | null> => {
-  const attached = getAttachedSqlClient(service);
-  if (attached !== undefined) {
-    return getPrunedWorkerRecord(attached, threadId).pipe(
-      NodeSqliteClient.readOnly,
-      Effect.orElseSucceed(() => null),
-    );
-  }
-  return getPrunedWorkerRecordIfSqlAvailable(threadId);
-};
-
-const getPrunedWorkerRecordIfSqlAvailable = (
-  threadId: ThreadId | string,
-): Effect.Effect<PrunedWorkerRecord | null> =>
-  Effect.serviceOption(SqlClient.SqlClient).pipe(
-    Effect.flatMap((maybeSql) =>
-      Option.isNone(maybeSql)
-        ? Effect.succeed(null)
-        : getPrunedWorkerRecord(maybeSql.value, threadId).pipe(
-            NodeSqliteClient.readOnly,
-            Effect.orElseSucceed(() => null),
-          ),
-    ),
-  );
-
-export const isPrunedWorkerReadOnly = (
-  sql: SqlClient.SqlClient | undefined,
-  threadId: ThreadId | string,
-): Effect.Effect<boolean> =>
-  sql === undefined
-    ? Effect.succeed(false)
-    : getPrunedWorkerRecord(sql, threadId).pipe(
-        NodeSqliteClient.readOnly,
-        Effect.map((record) => record !== null),
-        Effect.orElseSucceed(() => false),
-      );
 
 export const assertThreadNotSealed = <E>(
   service: object | undefined,
@@ -582,106 +277,6 @@ export function isAllowedOnSealedThread(
   }
 }
 
-function isTerminalProviderSessionEvent(event: OrchestrationV2DomainEvent): boolean {
-  return (
-    event.type === "provider-session.updated" &&
-    (event.payload.status === "stopped" || event.payload.status === "error") &&
-    (event.payload.extensionStatuses === undefined || event.payload.extensionStatuses.length === 0)
-  );
-}
-
-export function isTerminalProviderSessionOnlyReconcile(
-  events: ReadonlyArray<OrchestrationV2DomainEvent>,
-): boolean {
-  return events.length > 0 && events.every((event) => isTerminalProviderSessionEvent(event));
-}
-
-function isCleanupEffectAllowedOnSealed(
-  effect: EffectOutbox.PendingOrchestrationEffectV2,
-): boolean {
-  switch (effect.request.type) {
-    case "attachment.cleanup":
-    case "thread-content.purge":
-    case "provider-session.detach":
-    case "provider-session.apply-thread-title":
-    case "scheduled-tasks.cleanup":
-    case "terminal.cleanup":
-    case "preview.cleanup":
-      return true;
-    case "provider-runtime.continue":
-    case "provider-session.apply-model-selection":
-    case "provider-turn.start":
-    case "provider-turn.interrupt":
-    case "provider-turn.steer":
-    case "provider-turn.restart":
-    case "runtime-request.respond":
-    case "provider-thread.rollback":
-    case "checkpoint.capture":
-    case "thread-title.generate":
-    case "delegated-tasks.stop":
-      return false;
-    default: {
-      const exhaustive: never = effect.request;
-      return exhaustive;
-    }
-  }
-}
-
-function isArmedLimitRecoveryJson(value: unknown): boolean {
-  if (!Predicate.isObject(value)) return false;
-  return value.autoResume === true || value.snooze === true;
-}
-
-const checkThreadCreatedAncestry = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
-  event: Extract<OrchestrationV2DomainEvent, { readonly type: "thread.created" }>,
-) {
-  const selfSealed = yield* getPrunedWorkerRecord(sql, event.threadId);
-  if (selfSealed !== null) {
-    return yield* new PrunedWorkerHistoryError(selfSealed);
-  }
-  const queue: Array<string> = [];
-  if (event.payload.lineage.parentThreadId !== null) {
-    queue.push(event.payload.lineage.parentThreadId);
-  }
-  if (event.payload.forkedFrom?.type === "run") {
-    queue.push(event.payload.forkedFrom.threadId);
-  }
-  const visited = new Set<string>();
-  while (queue.length > 0) {
-    const ancestorId = queue.shift()!;
-    if (visited.has(ancestorId)) continue;
-    visited.add(ancestorId);
-    const sealed = yield* getPrunedWorkerRecord(sql, ancestorId);
-    if (sealed !== null) {
-      return yield* new PrunedWorkerHistoryError(sealed);
-    }
-    const rows = yield* sql<{
-      readonly parent_id: string | null;
-      readonly fork_source_id: string | null;
-    }>`
-      SELECT
-        CASE WHEN json_valid(payload_json)
-          THEN json_extract(payload_json, '$.lineage.parentThreadId')
-          ELSE NULL END AS parent_id,
-        CASE WHEN json_valid(payload_json) AND json_extract(payload_json, '$.forkedFrom.type') = 'run'
-          THEN json_extract(payload_json, '$.forkedFrom.threadId')
-          ELSE NULL END AS fork_source_id
-      FROM orchestration_v2_projection_threads
-      WHERE thread_id = ${ancestorId}
-      LIMIT 1
-    `;
-    const row = rows[0];
-    if (row === undefined) continue;
-    if (row.parent_id !== null && !visited.has(row.parent_id)) {
-      queue.push(row.parent_id);
-    }
-    if (row.fork_source_id !== null && !visited.has(row.fork_source_id)) {
-      queue.push(row.fork_source_id);
-    }
-  }
-});
-
 const hasEarlierLifecycleBlock = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   targetThreadIds: ReadonlyArray<ThreadId>,
@@ -806,245 +401,6 @@ export const assertSealedRejectedCommandGate = Effect.fnUntraced(function* (
   return yield* new PrunedWorkerHistoryError(sealed);
 });
 
-/**
- * Exhaustive structural backstop run inside EventSink.commitCommand and all EventSink.write*
- * transactions before appending events or enqueueing effects.
- */
-export const assertSealedWriteAllowed = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
-  events: ReadonlyArray<OrchestrationV2DomainEvent>,
-  effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2> = [],
-) {
-  if (events.length === 0 && effects.length === 0) return;
-  if (!(yield* hasPrunedWorkerLedgerTable(sql))) return;
-
-  for (const event of events) {
-    if (event.type === "thread.created") {
-      yield* checkThreadCreatedAncestry(sql, event);
-    }
-  }
-
-  const candidateThreadIds = new Set<string>();
-  for (const event of events) {
-    candidateThreadIds.add(event.threadId);
-    if (event.type === "provider-thread.updated" && event.payload.appThreadId !== null) {
-      candidateThreadIds.add(event.payload.appThreadId);
-    }
-  }
-  for (const effect of effects) {
-    candidateThreadIds.add(effect.threadId);
-  }
-
-  const sealedMap = yield* getPrunedWorkerRecords(sql, candidateThreadIds);
-  if (sealedMap.size === 0) return;
-
-  for (const effect of effects) {
-    const sealed = sealedMap.get(effect.threadId);
-    if (sealed !== undefined && !isCleanupEffectAllowedOnSealed(effect)) {
-      return yield* new PrunedWorkerHistoryError(sealed);
-    }
-  }
-
-  const stagedRuns = new Map<string, Record<string, unknown>>();
-  const stagedSubagents = new Map<string, Record<string, unknown>>();
-  const stagedThreads = new Map<string, Record<string, unknown>>();
-
-  for (const event of events) {
-    const sealed =
-      sealedMap.get(event.threadId) ??
-      (event.type === "provider-thread.updated" && event.payload.appThreadId !== null
-        ? sealedMap.get(event.payload.appThreadId)
-        : undefined);
-    if (sealed === undefined) continue;
-
-    switch (event.type) {
-      case "thread.archived":
-      case "thread.unarchived":
-      case "thread.deleted":
-      case "thread.settled":
-      case "thread.unsettled":
-      case "thread.snoozed":
-      case "thread.unsnoozed":
-      case "thread.pinned":
-      case "thread.unpinned":
-      case "thread.auto-settle-set":
-      case "thread.pin-reordered":
-      case "thread.active-reordered":
-      case "thread.tags-updated":
-      case "thread.tool-overrides-updated":
-      case "thread.visited":
-      case "thread.visit-recorded":
-      case "thread.marked-unread":
-      case "thread.pull-request-synced":
-      case "thread.pull-request-link-updated":
-      case "thread.issue-synced":
-      case "thread.runtime-mode-updated":
-      case "thread.interaction-mode-updated":
-      case "thread.model-selection-updated":
-      case "provider-session.detached":
-        break;
-
-      case "provider-session.updated": {
-        if (!isTerminalProviderSessionEvent(event)) {
-          return yield* new PrunedWorkerHistoryError(sealed);
-        }
-        break;
-      }
-
-      case "run.updated": {
-        if (
-          event.payload.delegatedCompletion?.disposition !== "disposed" ||
-          event.payload.delegatedCompletion.delivery !== null
-        ) {
-          return yield* new PrunedWorkerHistoryError(sealed);
-        }
-        let existing = stagedRuns.get(event.payload.id);
-        if (existing === undefined) {
-          const rows = yield* sql<{ readonly payload_json: string }>`
-            SELECT payload_json
-            FROM orchestration_v2_projection_runs
-            WHERE run_id = ${event.payload.id}
-              AND thread_id = ${event.threadId}
-            LIMIT 1
-          `;
-          const parsed = rows[0] === undefined ? null : parseJsonRecord(rows[0].payload_json);
-          if (parsed === null) {
-            return yield* new PrunedWorkerHistoryError(sealed);
-          }
-          existing = parsed;
-        }
-        const nextEncoded = yield* encodeRunJson(event.payload);
-        const next = parseJsonRecord(nextEncoded);
-        if (next === null) {
-          return yield* new PrunedWorkerHistoryError(sealed);
-        }
-        const { delegatedCompletion: _a, ...existingRest } = existing;
-        const { delegatedCompletion: _b, ...nextRest } = next;
-        if (!jsonDeepEqual(existingRest, nextRest)) {
-          return yield* new PrunedWorkerHistoryError(sealed);
-        }
-        stagedRuns.set(event.payload.id, next);
-        break;
-      }
-
-      case "subagent.updated": {
-        if (
-          event.payload.completionDelivery?.state !== "disposed" ||
-          event.payload.completionDelivery.observedByRunId !== null
-        ) {
-          return yield* new PrunedWorkerHistoryError(sealed);
-        }
-        let existing = stagedSubagents.get(event.payload.id);
-        if (existing === undefined) {
-          const rows = yield* sql<{ readonly payload_json: string }>`
-            SELECT payload_json
-            FROM orchestration_v2_projection_subagents
-            WHERE subagent_id = ${event.payload.id}
-              AND thread_id = ${event.threadId}
-            LIMIT 1
-          `;
-          const parsed = rows[0] === undefined ? null : parseJsonRecord(rows[0].payload_json);
-          if (parsed === null) {
-            return yield* new PrunedWorkerHistoryError(sealed);
-          }
-          existing = parsed;
-        }
-        const nextEncoded = yield* encodeSubagentJson(event.payload);
-        const next = parseJsonRecord(nextEncoded);
-        if (next === null) {
-          return yield* new PrunedWorkerHistoryError(sealed);
-        }
-        const { completionDelivery: _a, updatedAt: _u1, ...existingRest } = existing;
-        const { completionDelivery: _b, updatedAt: _u2, ...nextRest } = next;
-        if (!jsonDeepEqual(existingRest, nextRest)) {
-          return yield* new PrunedWorkerHistoryError(sealed);
-        }
-        stagedSubagents.set(event.payload.id, next);
-        break;
-      }
-
-      case "thread.guest-share-updated": {
-        if ((event.payload.guestShare ?? null) !== null) {
-          return yield* new PrunedWorkerHistoryError(sealed);
-        }
-        break;
-      }
-
-      case "thread.metadata-updated": {
-        let existing = stagedThreads.get(event.threadId);
-        if (existing === undefined) {
-          const rows = yield* sql<{ readonly payload_json: string }>`
-            SELECT payload_json
-            FROM orchestration_v2_projection_threads
-            WHERE thread_id = ${event.threadId}
-            LIMIT 1
-          `;
-          const parsed = rows[0] === undefined ? null : parseJsonRecord(rows[0].payload_json);
-          if (parsed === null) {
-            return yield* new PrunedWorkerHistoryError(sealed);
-          }
-          existing = parsed;
-        }
-        const nextEncoded = yield* encodeAppThreadJson(event.payload);
-        const next = parseJsonRecord(nextEncoded);
-        if (next === null) {
-          return yield* new PrunedWorkerHistoryError(sealed);
-        }
-        const titleRegenNewlyNonNull =
-          (next.titleRegeneration ?? null) !== null &&
-          !jsonDeepEqual(existing.titleRegeneration ?? null, next.titleRegeneration ?? null);
-        const handoffChanged = !jsonDeepEqual(existing.handoff ?? null, next.handoff ?? null);
-        const limitRecoveryNewlyArmed =
-          isArmedLimitRecoveryJson(next.limitRecovery) &&
-          !jsonDeepEqual(existing.limitRecovery ?? null, next.limitRecovery ?? null);
-        const rollbackMutated =
-          !jsonDeepEqual(existing.rollbackFailure ?? null, next.rollbackFailure ?? null) ||
-          !jsonDeepEqual(existing.rollbackRequestId ?? null, next.rollbackRequestId ?? null);
-        const providerChanged = existing.providerInstanceId !== next.providerInstanceId;
-        if (
-          titleRegenNewlyNonNull ||
-          handoffChanged ||
-          limitRecoveryNewlyArmed ||
-          rollbackMutated ||
-          providerChanged
-        ) {
-          return yield* new PrunedWorkerHistoryError(sealed);
-        }
-        stagedThreads.set(event.threadId, next);
-        break;
-      }
-
-      case "thread.created":
-      case "thread.provider-switched":
-      case "run.created":
-      case "run.background-work-cancelled":
-      case "run.output-submitted":
-      case "run-attempt.created":
-      case "run-attempt.updated":
-      case "node.updated":
-      case "provider-session.attached":
-      case "provider-thread.updated":
-      case "provider-turn.updated":
-      case "runtime-request.updated":
-      case "message.updated":
-      case "turn-item.updated":
-      case "plan.updated":
-      case "checkpoint-scope.created":
-      case "checkpoint.captured":
-      case "checkpoint.rollback-requested":
-      case "context-handoff.updated":
-      case "context-transfer.created":
-      case "context-transfer.updated":
-        return yield* new PrunedWorkerHistoryError(sealed);
-
-      default: {
-        const exhaustive: never = event;
-        return exhaustive;
-      }
-    }
-  }
-});
-
 const readStoredProviderInstanceId = (sql: SqlClient.SqlClient, threadId: ThreadId) =>
   sql<{ readonly provider_instance_id: string | null }>`
     SELECT
@@ -1123,18 +479,11 @@ export const readReceiptWithSealedGuard = Effect.fnUntraced(function* (
     .pipe(NodeSqliteClient.readOnly);
 });
 
-/** Pre-check in ThreadMessageIntake before validating or claiming attachments (deleted/archived stay ahead). */
-export const checkSealedBeforeAttachments = Effect.fnUntraced(function* (
+const assertLiveUnarchivedNotSealed = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
   threadId: ThreadId,
-  idleOnly?: boolean,
-  service?: object,
 ): Effect.fn.Return<void, OrchestratorWorkerHistoryPrunedError> {
-  if (idleOnly === true) return;
-  const attachedSql = getAttachedSqlClient(service);
-  const sql =
-    attachedSql ?? Option.getOrUndefined(yield* Effect.serviceOption(SqlClient.SqlClient));
-  if (sql === undefined) return;
-  const check = Effect.gen(function* () {
+  const sealed = yield* Effect.gen(function* () {
     const rows = yield* sql<{
       readonly deleted_at: string | null;
       readonly archived_at: string | null;
@@ -1153,10 +502,23 @@ export const checkSealedBeforeAttachments = Effect.fnUntraced(function* (
     NodeSqliteClient.readOnly,
     Effect.orElseSucceed(() => null),
   );
-  const sealed = yield* check;
   if (sealed !== null) {
     return yield* toOrchestratorWorkerHistoryPrunedError(sealed);
   }
+});
+
+/** Pre-check in ThreadMessageIntake before validating or claiming attachments (deleted/archived stay ahead). */
+export const checkSealedBeforeAttachments = Effect.fnUntraced(function* (
+  threadId: ThreadId,
+  idleOnly?: boolean,
+  service?: object,
+): Effect.fn.Return<void, OrchestratorWorkerHistoryPrunedError> {
+  if (idleOnly === true) return;
+  const attachedSql = getAttachedSqlClient(service);
+  const sql =
+    attachedSql ?? Option.getOrUndefined(yield* Effect.serviceOption(SqlClient.SqlClient));
+  if (sql === undefined) return;
+  yield* assertLiveUnarchivedNotSealed(sql, threadId);
 });
 
 export const assertDispatchTargetNotSealed = (
@@ -1179,26 +541,7 @@ export const assertDispatchTargetNotSealed = (
         return null;
     }
   })();
-  if (targetThreadId === null) return Effect.void;
-  return Effect.gen(function* () {
-    const rows = yield* sql<{
-      readonly deleted_at: string | null;
-      readonly archived_at: string | null;
-    }>`
-      SELECT deleted_at, archived_at
-      FROM orchestration_v2_projection_threads
-      WHERE thread_id = ${targetThreadId}
-      LIMIT 1
-    `.pipe(
-      NodeSqliteClient.readOnly,
-      Effect.orElseSucceed(() => []),
-    );
-    const row = rows[0];
-    if (row === undefined || row.deleted_at !== null || row.archived_at !== null) {
-      return;
-    }
-    yield* assertNotPrunedWorker(sql, targetThreadId);
-  });
+  return targetThreadId === null ? Effect.void : assertLiveUnarchivedNotSealed(sql, targetThreadId);
 };
 
 export const assertSendTargetNotSealed = (
