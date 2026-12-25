@@ -22,8 +22,9 @@ import { loadColor } from "./HostMonitorVitals.tsx";
 const MAX_INDENT_DEPTH = 4;
 const INDENT = 12;
 const ARROW = 12;
-const EDGE = 8;
 
+/** How far a highlighted row reaches past its text. */
+export const ROW_EDGE = 8;
 export const PROCESS_ROW_HEIGHT = 50;
 export const CPU_COLUMN = { width: 60 } as const;
 export const MEMORY_COLUMN = { width: 68 } as const;
@@ -145,14 +146,12 @@ export function ProcessRow(props: {
           alignItems: "center",
           gap: 8,
           height: PROCESS_ROW_HEIGHT,
-          marginLeft: -EDGE,
-          marginRight: -EDGE,
-          paddingLeft: EDGE + row.depth * INDENT,
-          paddingRight: EDGE,
+          paddingLeft: ROW_EDGE + row.depth * INDENT,
+          paddingRight: ROW_EDGE,
         }}
         style={{
           background: row.highlighted ? colorWithAlpha(theme.foreground, 0.07) : "transparent",
-          cornerRadius: EDGE,
+          cornerRadius: ROW_EDGE,
         }}
       >
         {row.fold === "none" ? null : row.fold === "leaf" ? (

@@ -19,6 +19,7 @@ import {
   CPU_COLUMN,
   MEMORY_COLUMN,
   PROCESS_ROW_HEIGHT,
+  ROW_EDGE,
   ProcessRow,
   type ProcessRowData,
   processRowData,
@@ -91,7 +92,7 @@ export function ProcessList(props: {
   }, [dataSource, items, inTree, memoryTotalBytes]);
 
   const top = (
-    <>
+    <View layout={{ paddingLeft: ROW_EDGE, paddingRight: ROW_EDGE }}>
       {props.top}
       <ColumnTitles nameLabel={props.nameLabel} sort={props.sort} onSort={props.onSort} />
       {items.length > 0 ? null : (
@@ -104,7 +105,7 @@ export function ProcessList(props: {
           {props.emptyText}
         </Text>
       )}
-    </>
+    </View>
   );
   return (
     <RowContext.Provider value={{ top, onToggle: props.onToggle, onShowTree: props.onShowTree }}>
@@ -113,8 +114,8 @@ export function ProcessList(props: {
         renderers={renderers}
         estimatedItemSize={PROCESS_ROW_HEIGHT}
         contentPadding={{
-          left: insets.left + 20,
-          right: insets.right + 20,
+          left: insets.left + 20 - ROW_EDGE,
+          right: insets.right + 20 - ROW_EDGE,
           top: 8,
           bottom,
         }}
