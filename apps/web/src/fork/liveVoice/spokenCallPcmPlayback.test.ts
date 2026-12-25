@@ -1,0 +1,367 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_READ_ALOUD_SETTINGS, type ReadAloudSettings } from "@t3tools/contracts/readAloud";
+import { SpokenCallPlaybackController } from "@t3tools/client-runtime/fork/spoken-call-playback";
+import { describe, expect, it, vi } from "vite-plus/test";
+
+import type { StartedWebReadAloud } from "../../speech/readAloud";
+import { prepareSpokenCallPcmPlayback } from "./spokenCallPcmPlayback";
+
+const CLOUD_SETTINGS: ReadAloudSettings = {
+  ...DEFAULT_READ_ALOUD_SETTINGS,
+  provider: "google-chirp",
+  environmentId: EnvironmentId.make("env-1"),
+  model: "chirp3-hd",
+  voice: "Aoede",
+  speed: 1,
+};
+
+function makeStartedStream(token: string, rateValue = 1): StartedWebReadAloud {
+  return {
+    url: `http://127.0.0.1:3773/api/voice/synthesis/audio?token=${token}`,
+    rate: () => rateValue,
+    urlAt: (seconds) =>
+      `http://127.0.0.1:3773/api/voice/synthesis/audio?token=${token}&at=${seconds}`,
+    timedWords: () => ({
+      subscribe: () => () => {},
+      refresh: () => {},
+      followLevels: () => () => {},
+      secondsAt: () => undefined,
+      stop: () => {},
+    }),
+  };
+}
+
+function makeFakeAudioContext(initialState: AudioContextState = "running") {
+  let state: AudioContextState = initialState;
+  const scheduled: Array<{ finish: () => void }> = [];
+  const resume = vi.fn(async () => {
+    state = "running";
+  });
+  const context = {
+    get state() {
+      return state;
+    },
+    currentTime: 0,
+    resume,
+    createBuffer: (_channels: number, length: number, sampleRate: number) => {
+      const channel = new Float32Array(length);
+      return {
+        length,
+        sampleRate,
+        duration: length / sampleRate,
+        getChannelData: () => channel,
+      };
+    },
+    createBufferSource: () => {
+      const node = {
+        buffer: null as { length: number; sampleRate: number; duration: number } | null,
+        playbackRate: { value: 1 },
+        onended: null as (() => void) | null,
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+        stop: vi.fn(),
+        start: vi.fn(() => {
+          scheduled.push({
+            finish: () => node.onended?.(),
+          });
+        }),
+      };
+      return node;
+    },
+  } as unknown as AudioContext;
+  return {
+    context,
+    destination: {} as AudioNode,
+    scheduled,
+    resume,
+    setState: (next: AudioContextState) => {
+      state = next;
+    },
+  };
+}
+
+describe("prepareSpokenCallPcmPlayback", () => {
+  it("unblocks play() on stop() when AudioContext.resume() stays pending so later replies still play", async () => {
+    const audio = makeFakeAudioContext("suspended");
+    audio.resume.mockImplementationOnce(() => new Promise<void>(() => {}));
+
+    const firstBody = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(Int16Array.of(8192, -8192).buffer));
+        controller.close();
+      },
+    });
+    const secondBody = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(Int16Array.of(4096, -4096).buffer));
+        controller.close();
+      },
+    });
+    const bodies = [firstBody, secondBody];
+    let playCalls = 0;
+    let firstPlayResolved = false;
+
+    const controller = new SpokenCallPlaybackController({
+      getSettings: () => CLOUD_SETTINGS,
+      preparePlayback: async (text, settings, signal) => {
+        playCalls += 1;
+        const body = bodies.shift()!;
+        const playback = await prepareSpokenCallPcmPlayback({
+          text,
+          settings,
+          signal,
+          getPcmOutput: () => ({ context: audio.context, destination: audio.destination }),
+          attachAudio: () => null,
+          startStream: async () => makeStartedStream(`tok-${playCalls}`),
+          fetchImpl: (async () =>
+            new Response(body, {
+              status: 200,
+              headers: { "x-audio-sample-rate": "24000" },
+            })) as typeof fetch,
+        });
+        if (playCalls === 1) {
+          const originalPlay = playback.play;
+          return {
+            ...playback,
+            play: async () => {
+              await originalPlay();
+              firstPlayResolved = true;
+            },
+          };
+        }
+        return playback;
+      },
+    });
+
+    const first = controller.playUtterance(["Blocked reply."]);
+    await vi.waitFor(() => {
+      expect(audio.resume).toHaveBeenCalledTimes(1);
+    });
+    expect(controller.getSnapshot().status).toBe("synthesizing");
+
+    expect(controller.interrupt("barge_in")).toBe(0);
+    expect(await first).toEqual({
+      outcome: "interrupted",
+      spokenSentenceCount: 0,
+      interruptReason: "barge_in",
+    });
+    await vi.waitFor(() => {
+      expect(firstPlayResolved).toBe(true);
+    });
+
+    const second = controller.playUtterance(["Recovered reply."]);
+    await vi.waitFor(() => {
+      expect(audio.scheduled).toHaveLength(1);
+      expect(controller.getSnapshot().status).toBe("speaking");
+    });
+
+    audio.scheduled[0]!.finish();
+    expect(await second).toEqual({
+      outcome: "completed",
+      spokenSentenceCount: 1,
+    });
+    expect(controller.getSnapshot().status).toBe("idle");
+    controller.dispose();
+  });
+
+  it("keeps status synthesizing until PCM audio is scheduled and during mid-stream stalls", async () => {
+    const audio = makeFakeAudioContext("running");
+    let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        streamController = controller;
+      },
+    });
+
+    const controller = new SpokenCallPlaybackController({
+      getSettings: () => CLOUD_SETTINGS,
+      preparePlayback: (text, settings, signal) =>
+        prepareSpokenCallPcmPlayback({
+          text,
+          settings,
+          signal,
+          getPcmOutput: () => ({ context: audio.context, destination: audio.destination }),
+          attachAudio: () => null,
+          startStream: async () => makeStartedStream("tok-slow"),
+          fetchImpl: (async () =>
+            new Response(body, {
+              status: 200,
+              headers: { "x-audio-sample-rate": "24000" },
+            })) as typeof fetch,
+        }),
+    });
+
+    const utterance = controller.playUtterance(["Slow stream."]);
+    await vi.waitFor(() => {
+      expect(streamController).toBeDefined();
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(audio.scheduled).toHaveLength(0);
+    expect(controller.getSnapshot().status).toBe("synthesizing");
+
+    streamController!.enqueue(new Uint8Array(Int16Array.of(12000, -12000).buffer));
+    await vi.waitFor(() => {
+      expect(audio.scheduled).toHaveLength(1);
+      expect(controller.getSnapshot().status).toBe("speaking");
+    });
+
+    audio.scheduled[0]!.finish();
+    expect(controller.getSnapshot().status).toBe("synthesizing");
+
+    streamController!.enqueue(new Uint8Array(Int16Array.of(6000, -6000).buffer));
+    await vi.waitFor(() => {
+      expect(audio.scheduled).toHaveLength(2);
+      expect(controller.getSnapshot().status).toBe("speaking");
+    });
+
+    streamController!.close();
+    audio.scheduled[1]!.finish();
+    expect(await utterance).toEqual({
+      outcome: "completed",
+      spokenSentenceCount: 1,
+    });
+    expect(controller.getSnapshot().status).toBe("idle");
+    controller.dispose();
+  });
+
+  it("tracks waiting and playing events on the HTMLAudioElement fallback", async () => {
+    const audioTarget = new EventTarget();
+    const fakeAudio = Object.assign(audioTarget, {
+      paused: true,
+      ended: false,
+      readyState: 0,
+    }) as unknown as HTMLAudioElement;
+    const finished = Promise.withResolvers<void>();
+    let detachCallback: (() => void) | null = null;
+
+    const controller = new SpokenCallPlaybackController({
+      getSettings: () => CLOUD_SETTINGS,
+      preparePlayback: (text, settings, signal) =>
+        prepareSpokenCallPcmPlayback({
+          text,
+          settings,
+          signal,
+          getPcmOutput: () => null,
+          attachAudio: () => null,
+          startStream: async () => makeStartedStream("tok-audio"),
+          createAudioFallback: (_speech, _settings, options) => {
+            detachCallback = options?.attachAudio?.(fakeAudio) ?? null;
+            return {
+              play: async () => {
+                (fakeAudio as { paused: boolean }).paused = false;
+              },
+              pause: () => {
+                (fakeAudio as { paused: boolean }).paused = true;
+              },
+              stop: () => {
+                detachCallback?.();
+                detachCallback = null;
+                finished.resolve();
+              },
+              finished: finished.promise,
+            };
+          },
+        }),
+    });
+
+    const utterance = controller.playUtterance(["Fallback audio."]);
+    await vi.waitFor(() => {
+      expect(fakeAudio.paused).toBe(false);
+    });
+    expect(controller.getSnapshot().status).toBe("synthesizing");
+
+    (fakeAudio as { readyState: number }).readyState = 3;
+    audioTarget.dispatchEvent(new Event("playing"));
+    expect(controller.getSnapshot().status).toBe("speaking");
+
+    (fakeAudio as { readyState: number }).readyState = 2;
+    audioTarget.dispatchEvent(new Event("waiting"));
+    expect(controller.getSnapshot().status).toBe("synthesizing");
+
+    (fakeAudio as { readyState: number }).readyState = 4;
+    audioTarget.dispatchEvent(new Event("playing"));
+    expect(controller.getSnapshot().status).toBe("speaking");
+
+    finished.resolve();
+    expect(await utterance).toEqual({
+      outcome: "completed",
+      spokenSentenceCount: 1,
+    });
+    expect(controller.getSnapshot().status).toBe("idle");
+    controller.dispose();
+  });
+
+  it("prefetches the next chunk before play() resolves and recovers if an interrupted play() stays pending", async () => {
+    const requests: string[] = [];
+    let firstPlayCalled = false;
+    let firstStopped = false;
+    const secondFinished = Promise.withResolvers<void>();
+
+    const controller = new SpokenCallPlaybackController({
+      getSettings: () => CLOUD_SETTINGS,
+      preparePlayback: async (text) => {
+        requests.push(text);
+        if (text === "Blocked reply.") {
+          const finished = Promise.withResolvers<void>();
+          return {
+            play: () => {
+              firstPlayCalled = true;
+              return new Promise<void>(() => {});
+            },
+            pause: () => {},
+            stop: () => {
+              firstStopped = true;
+              finished.resolve();
+            },
+            finished: finished.promise,
+          };
+        }
+        if (text === "Next reply.") {
+          return {
+            play: async () => {},
+            pause: () => {},
+            stop: () => secondFinished.resolve(),
+            finished: secondFinished.promise,
+          };
+        }
+        const finished = Promise.withResolvers<void>();
+        return {
+          play: async () => {},
+          pause: () => {},
+          stop: () => finished.resolve(),
+          finished: finished.promise,
+        };
+      },
+    });
+
+    const first = controller.playUtterance(["Blocked reply.", "Prefetched chunk."]);
+    await vi.waitFor(() => {
+      expect(firstPlayCalled).toBe(true);
+      expect(requests).toEqual(["Blocked reply.", "Prefetched chunk."]);
+    });
+    expect(controller.getSnapshot().status).toBe("synthesizing");
+
+    expect(controller.interrupt("barge_in")).toBe(0);
+    expect(firstStopped).toBe(true);
+    expect(await first).toEqual({
+      outcome: "interrupted",
+      spokenSentenceCount: 0,
+      interruptReason: "barge_in",
+    });
+
+    const second = controller.playUtterance(["Next reply."]);
+    await vi.waitFor(() => {
+      expect(requests).toEqual(["Blocked reply.", "Prefetched chunk.", "Next reply."]);
+      expect(controller.getSnapshot().status).toBe("speaking");
+    });
+
+    secondFinished.resolve();
+    expect(await second).toEqual({
+      outcome: "completed",
+      spokenSentenceCount: 1,
+    });
+    expect(controller.getSnapshot().status).toBe("idle");
+    controller.dispose();
+  });
+});

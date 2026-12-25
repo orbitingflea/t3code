@@ -1,8 +1,8 @@
+import type { SpokenCallSpeechPlayback } from "@t3tools/client-runtime/fork/spoken-call-playback";
 import {
   selectLocalSystemVoice,
   type SpokenCallSpeechSettings,
 } from "@t3tools/client-runtime/fork/spoken-call-speech";
-import type { SpeechPlayback } from "@t3tools/client-runtime/read-aloud";
 
 import {
   createWebReadAloudAudioPlayback,
@@ -60,6 +60,7 @@ export interface SpokenCallPcmOutput {
 }
 
 const INITIAL_LEAD_SECONDS = 0.015;
+const HAVE_FUTURE_DATA = 3;
 
 function decodeInt16LeToFloat32(
   bytes: Uint8Array,
@@ -96,7 +97,7 @@ function createStreamingPcmPlayback(input: {
   readonly sampleRate: number;
   readonly streamAbort: AbortController;
   readonly output: SpokenCallPcmOutput;
-}): SpeechPlayback {
+}): SpokenCallSpeechPlayback {
   const { context, destination } = input.output;
   const pendingChunks: Float32Array[] = [];
   const activeSources = new Map<
@@ -112,9 +113,17 @@ function createStreamingPcmPlayback(input: {
   let streamDone = false;
   let streamError: Error | null = null;
   let settled = false;
+  let isPlaying = false;
 
   const finished = Promise.withResolvers<void>();
+  const playingListeners = new Set<(playing: boolean) => void>();
   const reader = input.body.getReader();
+
+  const setPlaying = (next: boolean) => {
+    if (isPlaying === next) return;
+    isPlaying = next;
+    for (const listener of playingListeners) listener(next);
+  };
 
   const resolveFinished = () => {
     if (settled) return;
@@ -166,10 +175,14 @@ function createStreamingPcmPlayback(input: {
         try {
           source.disconnect();
         } catch {}
+        if (activeSources.size === 0 && !stopped && !streamDone && !streamError) {
+          setPlaying(false);
+        }
         maybeFinish();
       };
       source.start(startAt);
     }
+    if (activeSources.size > 0) setPlaying(true);
     maybeFinish();
   };
 
@@ -207,7 +220,9 @@ function createStreamingPcmPlayback(input: {
       if (stopped) return;
       if (streamError && pendingChunks.length === 0) throw streamError;
       if (context.state === "suspended") {
-        await context.resume();
+        const resuming = context.resume();
+        void resuming.catch(() => undefined);
+        await Promise.race([resuming, finished.promise]);
       }
       if (stopped) return;
       started = true;
@@ -218,6 +233,7 @@ function createStreamingPcmPlayback(input: {
     stop: () => {
       if (stopped) return;
       stopped = true;
+      playingListeners.clear();
       pendingChunks.length = 0;
       input.streamAbort.abort();
       void reader.cancel().catch(() => undefined);
@@ -253,7 +269,68 @@ function createStreamingPcmPlayback(input: {
         totalSeconds: streamDone ? totalScheduledDuration : null,
       };
     },
+    playingState: (listener) => {
+      playingListeners.add(listener);
+      return () => {
+        playingListeners.delete(listener);
+      };
+    },
     finished: finished.promise,
+  };
+}
+
+function createObservedAudioFallback(
+  createAudioFallback: typeof createWebReadAloudAudioPlayback,
+  speech: StartedWebReadAloud,
+  settings: SpokenCallSpeechSettings,
+  attachAudio: (audio: HTMLAudioElement) => (() => void) | null,
+): SpokenCallSpeechPlayback {
+  const attached: { audio: HTMLAudioElement | null } = { audio: null };
+  let isPlaying = false;
+  const listeners = new Set<(playing: boolean) => void>();
+  const setPlaying = (next: boolean) => {
+    if (isPlaying === next) return;
+    isPlaying = next;
+    for (const listener of listeners) listener(next);
+  };
+  const onPlaying = () => setPlaying(true);
+  const onWaiting = () => setPlaying(false);
+
+  const playback = createAudioFallback(speech, settings, {
+    attachAudio: (audio) => {
+      attached.audio = audio;
+      audio.addEventListener("playing", onPlaying);
+      audio.addEventListener("waiting", onWaiting);
+      const detach = attachAudio(audio);
+      return () => {
+        audio.removeEventListener("playing", onPlaying);
+        audio.removeEventListener("waiting", onWaiting);
+        listeners.clear();
+        detach?.();
+      };
+    },
+  });
+
+  const audioElement = attached.audio;
+  if (!audioElement) return playback;
+  return {
+    ...playback,
+    play: async () => {
+      await playback.play();
+      if (
+        !audioElement.paused &&
+        !audioElement.ended &&
+        audioElement.readyState >= HAVE_FUTURE_DATA
+      ) {
+        setPlaying(true);
+      }
+    },
+    playingState: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
   };
 }
 
@@ -266,7 +343,7 @@ export async function prepareSpokenCallPcmPlayback(input: {
   readonly startStream?: typeof startWebReadAloudStream;
   readonly createAudioFallback?: typeof createWebReadAloudAudioPlayback;
   readonly fetchImpl?: typeof fetch;
-}): Promise<SpeechPlayback> {
+}): Promise<SpokenCallSpeechPlayback> {
   if (input.settings.provider === "system") {
     let effectiveSettings = input.settings;
     if (input.settings.localSystemVoiceOnly) {
@@ -292,12 +369,14 @@ export async function prepareSpokenCallPcmPlayback(input: {
   const createAudioFallback = input.createAudioFallback ?? createWebReadAloudAudioPlayback;
   const speech: StartedWebReadAloud = await startStream(input.text, input.settings, input.signal);
   input.signal.throwIfAborted();
+  const fallback = () =>
+    createObservedAudioFallback(createAudioFallback, speech, input.settings, input.attachAudio);
 
   const fetchImpl = input.fetchImpl ?? (typeof fetch === "function" ? fetch : undefined);
   const playbackRate = speech.rate(input.settings.speed);
   const output = input.getPcmOutput();
   if (!fetchImpl || Math.abs(playbackRate - 1) >= 1e-6 || !output) {
-    return createAudioFallback(speech, input.settings, { attachAudio: input.attachAudio });
+    return fallback();
   }
 
   const pcmUrl = new URL(speech.url);
@@ -317,7 +396,7 @@ export async function prepareSpokenCallPcmPlayback(input: {
       sampleRate > 96_000
     ) {
       void response.body?.cancel().catch(() => undefined);
-      return createAudioFallback(speech, input.settings, { attachAudio: input.attachAudio });
+      return fallback();
     }
     return createStreamingPcmPlayback({
       body: response.body,
@@ -327,7 +406,7 @@ export async function prepareSpokenCallPcmPlayback(input: {
     });
   } catch (error) {
     if (input.signal.aborted) throw error;
-    return createAudioFallback(speech, input.settings, { attachAudio: input.attachAudio });
+    return fallback();
   } finally {
     input.signal.removeEventListener("abort", onPrepareAbort);
   }

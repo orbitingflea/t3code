@@ -28,13 +28,17 @@ export interface SpokenCallPlaybackReport {
   readonly error?: string | undefined;
 }
 
+export interface SpokenCallSpeechPlayback extends SpeechPlayback {
+  readonly playingState?: (listener: (playing: boolean) => void) => () => void;
+}
+
 export interface SpokenCallPlaybackDeps {
   readonly getSettings: () => SpokenCallSpeechSettings;
   readonly preparePlayback: (
     text: string,
     settings: SpokenCallSpeechSettings,
     signal: AbortSignal,
-  ) => Promise<SpeechPlayback>;
+  ) => Promise<SpokenCallSpeechPlayback>;
   readonly onStateChange?: (snapshot: SpokenCallPlaybackSnapshot) => void;
   readonly onError?: (message: string) => void;
   readonly dispose?: () => void;
@@ -52,7 +56,7 @@ interface PrefetchedPlayback {
   readonly settingsKey: string;
   readonly usesSystemVoice: boolean;
   readonly abort: AbortController;
-  readonly promise: Promise<SpeechPlayback>;
+  readonly promise: Promise<SpokenCallSpeechPlayback>;
 }
 
 interface ActiveUtterance {
@@ -91,11 +95,10 @@ export class SpokenCallPlaybackController {
   private snapshot: SpokenCallPlaybackSnapshot = IDLE_PLAYBACK_SNAPSHOT;
   private readonly queue: QueuedChunk[] = [];
   private nextChunkId = 1;
-  private drainRunning = false;
   private epoch = 0;
   private activeAbort: AbortController | null = null;
   private activeChunk: QueuedChunk | null = null;
-  private activePlayback: SpeechPlayback | null = null;
+  private activePlayback: SpokenCallSpeechPlayback | null = null;
   private activeSpeed: number | null = null;
   private activeUtterance: ActiveUtterance | null = null;
   private prefetched: PrefetchedPlayback | null = null;
@@ -148,20 +151,16 @@ export class SpokenCallPlaybackController {
 
     const utteranceEpoch = ++this.epoch;
     return new Promise<SpokenCallPlaybackReport>((resolve) => {
-      this.activeUtterance = {
+      const utterance: ActiveUtterance = {
         epoch: utteranceEpoch,
         totalSentences: sentences.length,
         completedSentences: 0,
         resolved: false,
         resolve,
       };
+      this.activeUtterance = utterance;
       this.queue.push(...chunks);
-      this.publish({ ...this.snapshot, queuedCount: this.queue.length });
-      if (this.drainRunning) {
-        this.maybePrefetchNext();
-      } else {
-        void this.drain();
-      }
+      void this.drain(utterance);
     });
   }
 
@@ -176,7 +175,7 @@ export class SpokenCallPlaybackController {
       this.activeSpeed = nextSettings.speed;
       this.activePlayback.setSpeed?.(nextSettings.speed);
     }
-    if (this.drainRunning && this.snapshot.status === "speaking") {
+    if (this.activePlayback !== null) {
       this.maybePrefetchNext();
     }
   }
@@ -264,11 +263,9 @@ export class SpokenCallPlaybackController {
     };
   }
 
-  private async drain(): Promise<void> {
-    if (this.drainRunning || this.disposed) return;
-    this.drainRunning = true;
-    const runEpoch = this.epoch;
-    const utterance = this.activeUtterance;
+  private async drain(utterance: ActiveUtterance): Promise<void> {
+    const runEpoch = utterance.epoch;
+    if (this.disposed || runEpoch !== this.epoch) return;
     let firstError: string | null = null;
 
     try {
@@ -285,7 +282,7 @@ export class SpokenCallPlaybackController {
           error: null,
         });
 
-        let playback: SpeechPlayback;
+        let playback: SpokenCallSpeechPlayback;
         try {
           if (
             this.prefetched &&
@@ -332,11 +329,18 @@ export class SpokenCallPlaybackController {
         this.activeChunk = current;
         this.activePlayback = playback;
         this.activeSpeed = settings.speed;
-        this.publish({
-          status: "speaking",
-          usesSystemVoice,
-          queuedCount: this.queue.length,
-          error: null,
+
+        let playStarted = false;
+        let reportedPlaying: boolean | null = null;
+        const unsubscribePlaying = playback.playingState?.((playing) => {
+          reportedPlaying = playing;
+          if (this.disposed || runEpoch !== this.epoch || !playStarted) return;
+          this.publish({
+            status: playing ? "speaking" : "synthesizing",
+            usesSystemVoice,
+            queuedCount: this.queue.length,
+            error: null,
+          });
         });
 
         this.maybePrefetchNext();
@@ -344,14 +348,23 @@ export class SpokenCallPlaybackController {
         try {
           void playback.finished.catch(() => undefined);
           await playback.play();
+          if (this.disposed || runEpoch !== this.epoch) return;
+          playStarted = true;
+          if (reportedPlaying === true || !playback.playingState) {
+            this.publish({
+              status: "speaking",
+              usesSystemVoice,
+              queuedCount: this.queue.length,
+              error: null,
+            });
+          }
+          if (this.disposed || runEpoch !== this.epoch) return;
           await playback.finished;
           if (!this.disposed && runEpoch === this.epoch && current.isFinalChunkOfSentence) {
-            if (utterance !== null && utterance.epoch === runEpoch) {
-              utterance.completedSentences = Math.max(
-                utterance.completedSentences,
-                current.sentenceIndex + 1,
-              );
-            }
+            utterance.completedSentences = Math.max(
+              utterance.completedSentences,
+              current.sentenceIndex + 1,
+            );
           }
         } catch (error) {
           if (this.disposed || runEpoch !== this.epoch) return;
@@ -371,6 +384,8 @@ export class SpokenCallPlaybackController {
           });
           break;
         } finally {
+          playStarted = false;
+          unsubscribePlaying?.();
           if (this.activePlayback === playback) {
             this.activePlayback = null;
             this.activeChunk = null;
@@ -380,24 +395,21 @@ export class SpokenCallPlaybackController {
         }
       }
     } finally {
-      this.drainRunning = false;
-      if (utterance !== null && utterance.epoch === runEpoch && !utterance.resolved) {
+      if (utterance.epoch === this.epoch && !utterance.resolved) {
         if (firstError !== null) {
           this.resolveUtterance(utterance, {
             outcome: "error",
             spokenSentenceCount: utterance.completedSentences,
             error: firstError,
           });
-        } else if (!this.disposed && runEpoch === this.epoch && this.queue.length === 0) {
+        } else if (!this.disposed && this.queue.length === 0) {
           this.resolveUtterance(utterance, {
             outcome: "completed",
             spokenSentenceCount: utterance.totalSentences,
           });
         }
       }
-      if (!this.disposed && this.queue.length > 0) {
-        void this.drain();
-      } else if (!this.disposed && runEpoch === this.epoch && this.queue.length === 0) {
+      if (!this.disposed && runEpoch === this.epoch && this.queue.length === 0) {
         this.publish({
           status: "idle",
           usesSystemVoice: false,
