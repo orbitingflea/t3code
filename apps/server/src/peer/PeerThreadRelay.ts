@@ -1,5 +1,3 @@
-import * as NodeZlib from "node:zlib";
-
 import {
   OrchestrationV2GetTurnItemResult,
   OrchestrationV2ThreadHistoryPage,
@@ -40,8 +38,6 @@ import * as PeerLinks from "./PeerLinks.ts";
  * connection without closing it.
  */
 const SILENT_STREAM_TIMEOUT = Duration.seconds(75);
-const PEER_ACCEPT_ENCODING =
-  typeof NodeZlib.createZstdDecompress === "function" ? "zstd, gzip" : "gzip";
 
 /**
  * Relays a linked environment's thread to a client of this environment, over the link this
@@ -186,10 +182,7 @@ const make = Effect.gen(function* () {
     const response = yield* HttpClient.withScope(httpClient)
       .execute(
         HttpClientRequest.get(`${resolved.url}${route}?${query}`).pipe(
-          HttpClientRequest.setHeaders({
-            authorization: `Bearer ${resolved.token}`,
-            "accept-encoding": PEER_ACCEPT_ENCODING,
-          }),
+          HttpClientRequest.setHeaders({ authorization: `Bearer ${resolved.token}` }),
         ),
       )
       .pipe(
