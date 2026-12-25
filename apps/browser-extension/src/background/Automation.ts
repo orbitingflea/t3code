@@ -709,49 +709,54 @@ export const layer = Layer.effect(
       environment: PairedEnvironment,
       request: PreviewAutomationRequest,
     ) {
-      const current = yield* state.get;
       if (request.tabId === undefined) {
-        const own = tabsOf(current, environment.environmentId, request.threadId);
+        const own = tabsOf(yield* state.get, environment.environmentId, request.threadId);
         return own.reduce<AgentTab | undefined>(
           (latest, tab) => (latest === undefined || tab.usedAtMs > latest.usedAtMs ? tab : latest),
           undefined,
         );
       }
-      const tab = current.tabs.find((candidate) => candidate.tabId === request.tabId);
       if (takenBack.has(request.tabId)) return yield* executionFailure(TAKEN_BACK);
-      if (tab === undefined || tab.environmentId !== environment.environmentId) {
-        return yield* tabNotFound(`This browser has no tab ${request.tabId}.`);
-      }
       // The first thread to name a tab the user handed over takes it, with the site it showed.
-      const owner =
-        tab.threadId ??
-        (yield* state.modify((now) => {
-          const offered = now.tabs.find((candidate) => candidate.tabId === tab.tabId);
-          if (offered === undefined || offered.threadId !== null) {
-            return [offered?.threadId ?? null, now] as const;
+      const { tab, taken } = yield* state.modify(
+        (
+          now,
+        ): readonly [{ readonly tab: AgentTab | undefined; readonly taken: boolean }, State] => {
+          const known = now.tabs.find(
+            (candidate) =>
+              candidate.tabId === request.tabId &&
+              candidate.environmentId === environment.environmentId,
+          );
+          if (known === undefined || known.threadId !== null) {
+            return [{ tab: known, taken: false }, now];
           }
-          const { environmentId, handedOrigin: origin } = offered;
+          const { environmentId, handedOrigin: origin } = known;
           const { threadId } = request;
+          const claimed: AgentTab = { ...known, threadId };
           return [
-            threadId,
+            { tab: claimed, taken: true },
             {
               ...now,
-              tabs: now.tabs.map((known) => (known === offered ? { ...known, threadId } : known)),
+              tabs: now.tabs.map((other) => (other === known ? claimed : other)),
               allowances:
                 origin === undefined
                   ? now.allowances
                   : [...now.allowances, { environmentId, threadId, origin }],
             },
-          ] as const;
-        }));
-      if (tab.threadId === null && owner === request.threadId) yield* drawHud(tab.tabId);
-      if (owner !== request.threadId) {
+          ];
+        },
+      );
+      if (tab === undefined) {
+        return yield* tabNotFound(`This browser has no tab ${request.tabId}.`);
+      }
+      if (tab.threadId !== request.threadId) {
         return yield* new AutomationFailure({
           tag: "PreviewAutomationControlInterruptedError",
           message: "That tab belongs to another thread.",
           detail: "agentMismatch",
         });
       }
+      if (taken) yield* drawHud(tab.tabId);
       return tab;
     });
 
@@ -822,7 +827,11 @@ export const layer = Layer.effect(
         input.reuseExistingTab === false ? undefined : yield* findTab(environment, request);
       if (existing !== undefined) {
         if (input.url !== undefined)
-          yield* navigate(environment, request, existing, input.url, true);
+          yield* working(
+            existing,
+            request,
+            navigate(environment, request, existing, input.url, true),
+          );
         if (show) yield* focusTab(existing.tabId);
         return existing;
       }
@@ -864,17 +873,23 @@ export const layer = Layer.effect(
         }),
       );
       const { browserTabId } = tab;
-      // A new tab may still be committing its blank page, and a load sent before that races it.
-      yield* call("tabs.get", () => api.tabs.get(browserTabId)).pipe(
-        Effect.repeat({
-          schedule: Schedule.spaced("50 millis"),
-          until: (created) => created.status !== "loading",
+      yield* working(
+        tab,
+        request,
+        Effect.gen(function* () {
+          // A new tab may still be committing its blank page, and a load sent before that races it.
+          yield* call("tabs.get", () => api.tabs.get(browserTabId)).pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced("50 millis"),
+              until: (created) => created.status !== "loading",
+            }),
+            Effect.timeoutOrElse({ duration: "2 seconds", orElse: () => Effect.void }),
+            Effect.ignore,
+          );
+          if (url !== BLANK_PAGE) yield* load(browserTabId, url, true);
+          yield* unlessStopped(tabId);
         }),
-        Effect.timeoutOrElse({ duration: "2 seconds", orElse: () => Effect.void }),
-        Effect.ignore,
       );
-      if (url !== BLANK_PAGE) yield* load(browserTabId, url, true);
-      yield* unlessStopped(tabId);
       return tab;
     });
 
