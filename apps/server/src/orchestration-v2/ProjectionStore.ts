@@ -140,6 +140,7 @@ import {
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import {
   BackgroundJobPendingWork,
+  mergeBackgroundJobThreadIds,
   waitedBackgroundJobs,
 } from "../fork/backgroundJobs/BackgroundJobPendingWork.ts";
 import * as SessionViewTimeline from "../fork/sessionViews/timelinePage.ts";
@@ -7651,8 +7652,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
                 AND (
                   ${booleanInt(options.includePendingResumes === true)}
-                  OR json_extract(t.payload_json, '$.snoozedUntil') IS NULL
-                  OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${DateTime.formatIso(options.now)})
+                  OR (
+                    julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt')) <= julianday(${DateTime.formatIso(options.now)})
+                    AND (
+                      json_extract(t.payload_json, '$.snoozedUntil') IS NULL
+                      OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${DateTime.formatIso(options.now)})
+                    )
+                  )
                 )
               )
               OR (
@@ -14587,14 +14593,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       AND json_extract(task.value, '$.needsUserAction') = 1
                   )
               `;
-              const candidateIdSet = new Set(candidates.map((row) => ThreadId.make(row.thread_id)));
-              for (const activeJobThreadId of backgroundJobPendingWork.activeThreadIds()) {
-                candidateIdSet.add(activeJobThreadId);
-              }
-              if (candidateIdSet.size === 0) {
+              const candidateIds = mergeBackgroundJobThreadIds(
+                candidates.map((row) => ThreadId.make(row.thread_id)),
+                backgroundJobPendingWork.activeThreadIds(),
+              );
+              if (candidateIds.length === 0) {
                 return { threadRows: [], providerThreadRows: [], pendingTurnItemRows: [] };
               }
-              const candidateIds = Array.from(candidateIdSet);
               const childIds = new Set(
                 candidates.flatMap((row) => (row.is_child === 1 ? [row.thread_id] : [])),
               );
