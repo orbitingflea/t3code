@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { environmentEndpointUrl } from "@t3tools/client-runtime/environment";
+import { isWindowsPlatform } from "@t3tools/client-runtime/state/projects";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AuthAccessWriteScope, AuthPreviewOperateScope } from "@t3tools/contracts/auth";
 import { AuthSessionId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -95,7 +96,8 @@ function InstallSteps({
   inApp,
 }: {
   readonly target: ExternalBrowserTarget;
-  readonly directory: string;
+  /** Null when the browser's user downloads the .zip and unpacks it themselves. */
+  readonly directory: string | null;
   /** The T3 Code app on the environment's machine carries the extension, so Safari lists it. */
   readonly inApp: boolean;
 }) {
@@ -115,13 +117,17 @@ function InstallSteps({
     target === "chromium"
       ? [
           gt`Open chrome://extensions and turn on Developer mode.`,
-          gt`Choose Load unpacked and pick the folder above. If it is already loaded from there, press its reload button instead.`,
+          directory === null
+            ? gt`Choose Load unpacked and pick the unzipped folder.`
+            : gt`Choose Load unpacked and pick the folder above. If it is already loaded from there, press its reload button instead.`,
           pair,
         ]
       : target === "firefox"
         ? [
             gt`Open about:debugging#/runtime/this-firefox.`,
-            gt`Choose Load Temporary Add-on and pick manifest.json in the folder above. Firefox forgets a temporary add-on when it quits, so load it again after a restart.`,
+            directory === null
+              ? gt`Choose Load Temporary Add-on and pick manifest.json in the unzipped folder. Firefox forgets a temporary add-on when it quits, so load it again after a restart.`
+              : gt`Choose Load Temporary Add-on and pick manifest.json in the folder above. Firefox forgets a temporary add-on when it quits, so load it again after a restart.`,
             pair,
           ]
         : [
@@ -130,13 +136,18 @@ function InstallSteps({
             gt`In Safari, allow unsigned extensions in the Develop menu, then turn the extension on in Settings > Extensions.`,
             pair,
           ];
+  if (directory === null) {
+    steps.unshift(gt`Unzip the download into a folder you will keep.`);
+  }
   return (
     <>
-      <p>
-        <T>The extension is in this folder on this machine:</T>{" "}
-        <code className="break-all font-mono text-foreground">{directory}</code>
-      </p>
-      {target === "safari" ? (
+      {directory === null ? null : (
+        <p>
+          <T>The extension is in this folder on this machine:</T>{" "}
+          <code className="break-all font-mono text-foreground">{directory}</code>
+        </p>
+      )}
+      {target === "safari" && directory !== null ? (
         <CommandBlock
           command={`xcrun safari-web-extension-converter "${directory}" --macos-only --app-name "T3 Code for Safari"`}
         />
@@ -152,8 +163,9 @@ function InstallSteps({
 
 /**
  * Installs the extension the environment ships. A browser on the environment's machine gets it
- * unpacked there; any other browser gets a command to run on its own machine. Renders the menu
- * and then its outcome as siblings, so the parent lays them out.
+ * unpacked there; any other browser gets a command to run on its own machine, or on Windows, which
+ * has no shell to run it, the .zip and the steps. Renders the menu and then its outcome as
+ * siblings, so the parent lays them out.
  */
 function ExternalBrowserInstallMenu({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const local = useIsClientHostEnvironment(environmentId);
@@ -205,6 +217,7 @@ export function ExternalBrowserInstallMenuView({
   readonly onInstall: (target: ExternalBrowserTarget) => Promise<InstallOutcome>;
 }) {
   const gt = useGT();
+  const windows = isWindowsPlatform(navigator.platform);
   const [chosen, setChosen] = useState<
     (InstallOutcome & { readonly target: ExternalBrowserTarget }) | null
   >(null);
@@ -236,11 +249,13 @@ export function ExternalBrowserInstallMenuView({
           <ChevronDownIcon className="size-3.5" />
         </MenuTrigger>
         <MenuPopup align="start">
-          {INSTALL_TARGETS.map(({ target, name }) => (
-            <MenuItem key={target} onClick={() => void choose(target)}>
-              {name}
-            </MenuItem>
-          ))}
+          {INSTALL_TARGETS.filter(({ target }) => !windows || target !== "safari").map(
+            ({ target, name }) => (
+              <MenuItem key={target} onClick={() => void choose(target)}>
+                {name}
+              </MenuItem>
+            ),
+          )}
         </MenuPopup>
       </Menu>
       {chosen === null || chosen.status === "installing" ? null : (
@@ -258,7 +273,15 @@ export function ExternalBrowserInstallMenuView({
           ) : httpBaseUrl === null ? null : (
             <>
               {/* Over plain HTTP anyone on the path could change a script piped into a shell. */}
-              {httpBaseUrl.startsWith("https:") ? (
+              {!httpBaseUrl.startsWith("https:") ? (
+                <p>
+                  <T>
+                    The connection to this environment is not encrypted, so the download could be
+                    changed on the way. Download it on a network you trust, or reach the environment
+                    over HTTPS, for example with Tailscale Serve.
+                  </T>
+                </p>
+              ) : windows ? null : (
                 <>
                   <p>
                     <T>
@@ -270,18 +293,10 @@ export function ExternalBrowserInstallMenuView({
                     command={`curl -fsSL ${environmentEndpointUrl(httpBaseUrl, externalBrowserInstallScriptPath(chosen.target))} | sh`}
                   />
                 </>
-              ) : (
-                <p>
-                  <T>
-                    The connection to this environment is not encrypted, so the download could be
-                    changed on the way. Download it on a network you trust, or reach the environment
-                    over HTTPS, for example with Tailscale Serve.
-                  </T>
-                </p>
               )}
               <Button
                 size="xs"
-                variant="link"
+                variant={windows ? "outline" : "link"}
                 render={
                   <a
                     href={environmentEndpointUrl(
@@ -292,12 +307,15 @@ export function ExternalBrowserInstallMenuView({
                   />
                 }
               >
-                {httpBaseUrl.startsWith("https:") ? (
+                {httpBaseUrl.startsWith("https:") && !windows ? (
                   <T>Or download the .zip</T>
                 ) : (
                   <T>Download the .zip</T>
                 )}
               </Button>
+              {windows ? (
+                <InstallSteps target={chosen.target} directory={null} inApp={false} />
+              ) : null}
             </>
           )}
         </div>

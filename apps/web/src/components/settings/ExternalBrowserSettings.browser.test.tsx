@@ -36,6 +36,33 @@ describe("ExternalBrowserInstallMenuView", () => {
     expect(onInstall).not.toHaveBeenCalled();
   });
 
+  it("gives a browser on Windows the .zip and the steps instead of a shell command", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    await using screen = await render(
+      <ExternalBrowserInstallMenuView
+        local={false}
+        httpBaseUrl="https://example.com:3773"
+        canInstall
+        onInstall={vi.fn()}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Install extension" }));
+    await expect.element(screen.getByRole("menuitem", { name: "Firefox" })).toBeVisible();
+    expect(screen.getByRole("menuitem", { name: "Safari" }).query()).toBeNull();
+    await userEvent.click(screen.getByRole("menuitem", { name: "Chromium" }));
+
+    await expect
+      .element(screen.getByRole("link", { name: "Download the .zip" }))
+      .toHaveAttribute(
+        "href",
+        "https://example.com:3773/api/preview/external/extension/chromium.zip",
+      );
+    await expect.element(screen.getByText(/^Unzip the download/)).toBeVisible();
+    await expect.element(screen.getByText(/pick the unzipped folder\.$/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Copy command" }).query()).toBeNull();
+  });
+
   it("sends Safari to its settings when the Mac app carries the extension", async () => {
     await using screen = await render(
       <ExternalBrowserInstallMenuView
