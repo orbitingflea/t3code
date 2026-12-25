@@ -4,7 +4,7 @@ import type {
 } from "@t3tools/client-runtime/fork/spoken-call-playback";
 import type { ReadAloudSettings } from "@t3tools/contracts/readAloud";
 
-import { prepareSpokenCallPcmPlayback, type SpokenCallPcmOutput } from "./spokenCallPcmPlayback";
+import { prepareSpokenCallPcmPlayback } from "./spokenCallPcmPlayback";
 import { WebRtcEchoCancelledAudioSink } from "./webrtcEchoCancelledPlayback";
 
 export function createBrowserSpokenCallPlaybackDeps(input: {
@@ -13,17 +13,6 @@ export function createBrowserSpokenCallPlaybackDeps(input: {
   readonly onError?: (message: string) => void;
 }): SpokenCallPlaybackDeps {
   const echoSink = new WebRtcEchoCancelledAudioSink();
-  let directContext: AudioContext | null = null;
-
-  const resolvePcmOutput = (): SpokenCallPcmOutput | null => {
-    const aecOutput = echoSink.getPcmOutput();
-    if (aecOutput) return aecOutput;
-    if (typeof AudioContext === "undefined") return null;
-    if (!directContext || directContext.state === "closed") {
-      directContext = new AudioContext();
-    }
-    return { context: directContext, destination: directContext.destination };
-  };
 
   if (input.getSettings().provider !== "system") {
     void echoSink.unlock();
@@ -39,18 +28,12 @@ export function createBrowserSpokenCallPlaybackDeps(input: {
         text,
         settings,
         signal,
-        getPcmOutput: resolvePcmOutput,
+        getPcmOutput: () => echoSink.getPcmOutput(),
         attachAudio: (audio) => echoSink.attachAudioElement(audio),
       });
     },
     ...(input.onStateChange ? { onStateChange: input.onStateChange } : {}),
     ...(input.onError ? { onError: input.onError } : {}),
-    dispose: () => {
-      echoSink.dispose();
-      if (directContext && directContext.state !== "closed") {
-        void directContext.close().catch(() => undefined);
-      }
-      directContext = null;
-    },
+    dispose: () => echoSink.dispose(),
   };
 }
