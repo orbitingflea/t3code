@@ -81,8 +81,10 @@ import {
 } from "../antigravityCliRuntime/antigravityCliRuntime.ts";
 import {
   ACCOUNT_SWITCH_RETRY_PREFIX,
+  accountSwitchCandidateThreadsQuery,
   antigravityAccountSwitchRecoveryDecision,
   buildAccountSwitchRetryCommand,
+  loadRecoveryProjection,
   MAX_ACCOUNT_SWITCH_AGE_MS,
   MAX_ACCOUNT_SWITCH_RETRIES,
 } from "./AntigravityAccountSwitchRecovery.ts";
@@ -631,6 +633,7 @@ const withWorker = <A>(
   body: (ctx: {
     readonly dispatched: Queue.Queue<{ readonly commandId: string; readonly messageId: string }>;
     readonly sql: SqlClient.SqlClient;
+    readonly store: ProjectionStore.ProjectionStoreV2["Service"];
     readonly stateDir: string;
     readonly tokenPath: string;
     readonly liveSessionRef: Ref.Ref<
@@ -792,6 +795,7 @@ const withWorker = <A>(
       return yield* body({
         dispatched,
         sql,
+        store,
         stateDir,
         tokenPath,
         liveSessionRef,
@@ -861,22 +865,68 @@ describe("AntigravityAccountSwitchRecoveryWorker", () => {
     withWorker(({ sql }) =>
       Effect.gen(function* () {
         const plan = yield* sql<{ readonly detail: string }>`
-          EXPLAIN QUERY PLAN
-          SELECT t.thread_id FROM orchestration_v2_projection_threads t
-          WHERE t.deleted_at IS NULL AND t.archived_at IS NULL AND t.thread_id IN (
-            SELECT f.thread_id FROM orchestration_v2_projection_turn_items f
-            WHERE f.type = 'error' AND f.status = 'failed'
-              AND CASE WHEN json_valid(f.payload_json)
-                THEN json_extract(f.payload_json, '$.failure.class') = 'usage_limit' ELSE 0 END
-          )`.pipe(Effect.orDie);
+          EXPLAIN QUERY PLAN ${accountSwitchCandidateThreadsQuery(sql, startMs)}`;
+        const details = plan.map((r) => r.detail).join("; ");
         assert.isTrue(
           plan.some((row) =>
             row.detail.includes("orchestration_v2_projection_turn_items_usage_limit_idx"),
           ),
-          `expected usage_limit partial index, got: ${plan.map((r) => r.detail).join("; ")}`,
+          `expected usage_limit partial index, got: ${details}`,
         );
-      }),
+        assert.isTrue(
+          plan.some((row) =>
+            row.detail.includes("orchestration_v2_projection_runs_last_executed_idx"),
+          ),
+          `expected last_executed_idx, got: ${details}`,
+        );
+        assert.isTrue(
+          plan.some((row) =>
+            row.detail.includes("orchestration_v2_projection_turn_items_failed_error_idx"),
+          ),
+          `expected failed_error_idx, got: ${details}`,
+        );
+        const matched = yield* accountSwitchCandidateThreadsQuery(sql, startMs);
+        assert.deepStrictEqual(
+          matched.map((row) => row.thread_id),
+          [threadId],
+        );
+        // Past 24h + clock margin, historical failures are excluded in SQL.
+        const expired = yield* accountSwitchCandidateThreadsQuery(
+          sql,
+          startMs + MAX_ACCOUNT_SWITCH_AGE_MS + 120_000,
+        );
+        assert.deepStrictEqual(expired, []);
+      }).pipe(Effect.orDie),
     ),
+  );
+
+  it.effect(
+    "loadRecoveryProjection matches full projection decisions across consecutive retries and fallback provider threads",
+    () =>
+      withWorker(({ fail, sql, store }) =>
+        Effect.gen(function* () {
+          yield* fail(2, 10, retryId(1));
+          yield* fail(3, 20, retryId(2));
+          yield* fail(4, 30, retryId(3));
+
+          const full = yield* store.getThreadProjection(threadId);
+          const targetedWithSql = yield* loadRecoveryProjection(store, threadId, sql);
+          const targetedStoreOnly = yield* loadRecoveryProjection(store, threadId);
+
+          assert.deepStrictEqual(
+            antigravityAccountSwitchRecoveryDecision(targetedWithSql, startMs + 35_000),
+            antigravityAccountSwitchRecoveryDecision(full, startMs + 35_000),
+          );
+          assert.deepStrictEqual(
+            antigravityAccountSwitchRecoveryDecision(targetedStoreOnly, startMs + 35_000),
+            antigravityAccountSwitchRecoveryDecision(full, startMs + 35_000),
+          );
+          assert.deepStrictEqual(
+            antigravityAccountSwitchRecoveryDecision(targetedWithSql, startMs + 35_000),
+            { kind: "skip" },
+          );
+        }).pipe(Effect.orDie),
+      ),
   );
 
   it.effect("dispatches immediately when a live session reports accountChanged", () =>

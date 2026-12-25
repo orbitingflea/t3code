@@ -73,20 +73,13 @@ export const layer = Layer.effectDiscard(
       if (yield* due.isIdle(nowMs)) return;
       const readVersion = yield* due.version;
       const prefs = yield* settings.getSettings;
-      const rows = yield* sql<{ readonly thread_id: ThreadId }>`
-        SELECT t.thread_id FROM orchestration_v2_projection_threads t
-        WHERE t.deleted_at IS NULL AND t.archived_at IS NULL AND t.thread_id IN (
-          SELECT f.thread_id FROM orchestration_v2_projection_turn_items f
-          WHERE f.type = 'error' AND f.status = 'failed'
-            AND CASE WHEN json_valid(f.payload_json)
-              THEN json_extract(f.payload_json, '$.failure.class') = 'usage_limit' ELSE 0 END
-        )`;
+      const rows = yield* R.accountSwitchCandidateThreadsQuery(sql, nowMs);
       const eligible = new Set<string>();
       let acted = false;
       let hadError = false;
       let nextDueMs = Infinity;
       const check = Effect.fnUntraced(function* (threadId: ThreadId) {
-        const proj = yield* R.loadRecoveryProjection(projections, threadId);
+        const proj = yield* R.loadRecoveryProjection(projections, threadId, sql);
         const { projectId, modelSelection: ms } = proj.thread;
         if (!resolveProjectProviderInstanceEnabled(prefs, projectId, ms.instanceId))
           return Infinity;

@@ -72,6 +72,7 @@ import {
   MAX_FAILURE_AGE_MS,
   SNOOZE_WAKE_MARGIN_MS,
   TRANSIENT_RETRY_PREFIX,
+  transientFailureCandidateThreadsQuery,
   transientFailureRecoveryDecision,
 } from "./TransientFailureRecovery.ts";
 import * as TransientFailureRecoveryWorker from "./TransientFailureRecoveryWorker.ts";
@@ -813,17 +814,27 @@ it.effect("the worker creates and uses a fork partial index for failed-run candi
           "sweep builds the index and dispatches",
         );
         const plan = yield* sql<{ readonly detail: string }>`
-          EXPLAIN QUERY PLAN
-          SELECT run.thread_id
-          FROM orchestration_v2_projection_runs run
-          JOIN orchestration_v2_projection_threads t ON t.thread_id = run.thread_id
-          WHERE run.status = 'failed' AND run.completed_at >= ${DateTime.formatIso(at(0))}
-            AND t.deleted_at IS NULL`.pipe(Effect.orDie);
+          EXPLAIN QUERY PLAN ${transientFailureCandidateThreadsQuery(sql, DateTime.formatIso(at(0)))}`.pipe(
+          Effect.orDie,
+        );
+        const details = plan.map((r) => r.detail).join("; ");
         assert.isTrue(
           plan.some((row) =>
             row.detail.includes("USING COVERING INDEX fork_transient_failure_runs_idx"),
           ),
-          `candidate query should use covering index fork_transient_failure_runs_idx, got: ${plan.map((r) => r.detail).join("; ")}`,
+          `candidate query should use covering index fork_transient_failure_runs_idx, got: ${details}`,
+        );
+        assert.isTrue(
+          plan.some((row) =>
+            row.detail.includes("orchestration_v2_projection_runs_last_executed_idx"),
+          ),
+          `candidate query should use last_executed_idx, got: ${details}`,
+        );
+        assert.isTrue(
+          plan.some((row) =>
+            row.detail.includes("orchestration_v2_projection_turn_items_failed_error_idx"),
+          ),
+          `candidate query should use failed_error_idx, got: ${details}`,
         );
       }),
     {

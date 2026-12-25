@@ -1,13 +1,34 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
-import { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  EventId,
+  MessageId,
+  NodeId,
+  ProjectId,
+  RunId,
+  ScheduledTaskId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
 import { SpokenCallClientId, type SpokenCallStreamEvent } from "@t3tools/contracts/fork/spokenCall";
+import { silentTriggerMessageId } from "@t3tools/contracts/fork/threadSendOptions";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
+import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as SpokenCallService from "./SpokenCallService.ts";
 
 const THREAD_ID = ThreadId.make("thread-spoken-call-1");
@@ -301,4 +322,294 @@ describe("SpokenCallService", () => {
       ),
     ).toBe(msg1.id);
   });
+
+  it.effect(
+    "resolves latest human user message via targeted SQL matching projection semantics across non-human, cancelled, tied, forked, and missing threads",
+    () => {
+      const sqlLayer = Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer);
+      const testLayer = Layer.mergeAll(ProjectionStore.layer, SpokenCallService.layer).pipe(
+        Layer.provideMerge(sqlLayer),
+      );
+
+      return Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const service = yield* SpokenCallService.SpokenCallService;
+        const codex = ProviderInstanceId.make("codex");
+        const projectId = ProjectId.make("project:spoken-sql");
+        let seq = 0;
+        const ts = (second: number) =>
+          DateTime.makeUnsafe(Date.parse("2026-12-24T00:00:00.000Z") + second * 1_000);
+        const apply = (event: Omit<OrchestrationV2DomainEvent, "id">) =>
+          store
+            .apply({ ...event, id: EventId.make(`ev:${seq++}`) } as OrchestrationV2DomainEvent)
+            .pipe(Effect.orDie);
+
+        const seedThread = (
+          id: ThreadId,
+          forkedFrom: {
+            readonly type: "run";
+            readonly threadId: ThreadId;
+            readonly runId: RunId;
+          } | null = null,
+        ) =>
+          apply({
+            type: "thread.created",
+            threadId: id,
+            occurredAt: ts(0),
+            payload: {
+              createdBy: "user",
+              creationSource: "web",
+              id,
+              projectId,
+              title: id,
+              providerInstanceId: codex,
+              modelSelection: { instanceId: codex, model: "model" },
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              activeProviderThreadId: null,
+              lineage: forkedFrom
+                ? {
+                    parentThreadId: forkedFrom.threadId,
+                    relationshipToParent: "fork",
+                    rootThreadId: forkedFrom.threadId,
+                  }
+                : { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
+              forkedFrom,
+              createdAt: ts(0),
+              updatedAt: ts(0),
+              archivedAt: null,
+              settledOverride: null,
+              settledAt: null,
+              lastVisitedAt: null,
+              deletedAt: null,
+            },
+          });
+
+        const makeRun = (
+          tId: ThreadId,
+          ordinal: number,
+          userMessageId: MessageId,
+          status: OrchestrationV2Run["status"],
+          second: number,
+        ): OrchestrationV2Run => ({
+          id: RunId.make(`run:${tId}:${ordinal}`),
+          threadId: tId,
+          ordinal,
+          providerInstanceId: codex,
+          modelSelection: { instanceId: codex, model: "model" },
+          providerThreadId: null,
+          userMessageId,
+          rootNodeId: NodeId.make(`node:${tId}:${ordinal}`),
+          activeAttemptId: null,
+          status,
+          requestedAt: ts(second),
+          startedAt: status === "cancelled" ? null : ts(second),
+          completedAt: status === "running" ? null : ts(second),
+          checkpointId: null,
+          contextHandoffId: null,
+        });
+
+        const makeMessage = (
+          tId: ThreadId,
+          id: MessageId,
+          runId: RunId | null,
+          second: number,
+          overrides: Partial<OrchestrationV2ConversationMessage> = {},
+        ): OrchestrationV2ConversationMessage => ({
+          id,
+          threadId: tId,
+          runId,
+          nodeId: null,
+          role: "user",
+          text: `text ${id}`,
+          attachments: [],
+          streaming: false,
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: ts(second),
+          updatedAt: ts(second),
+          ...overrides,
+        });
+
+        const assertSpeaksOnlyFor = (tId: ThreadId, expectedMessageId: MessageId | undefined) =>
+          Effect.gen(function* () {
+            const projection = yield* store.getThreadProjection(tId).pipe(Effect.orDie);
+            expect(
+              SpokenCallService.selectLatestHumanUserMessageId(
+                projection.messages,
+                projection.runs,
+              ),
+            ).toBe(expectedMessageId);
+
+            const events = yield* Queue.unbounded<SpokenCallStreamEvent>();
+            const subFiber = yield* service.subscribe({ threadId: tId, clientId: CLIENT_ID }).pipe(
+              Stream.runForEach((ev) => Queue.offer(events, ev)),
+              Effect.forkChild,
+            );
+            expect(yield* Queue.take(events)).toEqual({ type: "ready" });
+
+            if (expectedMessageId !== undefined) {
+              const speakFiber = yield* service
+                .speak({ threadId: tId, text: "Hello.", afterMessageId: expectedMessageId })
+                .pipe(Effect.forkChild);
+              const play = yield* Queue.take(events);
+              expect(play.type).toBe("play");
+              if (play.type !== "play") throw new Error("expected play");
+              yield* service.reportPlayback({
+                threadId: tId,
+                clientId: CLIENT_ID,
+                utteranceId: play.utteranceId,
+                outcome: "completed",
+                spokenSentenceCount: 1,
+              });
+              const result = yield* Fiber.join(speakFiber);
+              expect(result.spokenMessage.status).toBe("completed");
+            }
+
+            const mismatch = yield* Effect.exit(
+              service.speak({
+                threadId: tId,
+                text: "Hello.",
+                afterMessageId: MessageId.make("msg:definitely-wrong"),
+              }),
+            );
+            expect(Exit.isFailure(mismatch)).toBe(true);
+            expect(String(mismatch)).toContain("newer user message");
+
+            yield* Fiber.interrupt(subFiber);
+          });
+
+        // 1. Thread with same-ms tie (ordinal decides), cancelled-only, cancelled+delivered, and non-human messages
+        const mainThread = ThreadId.make("thread:spoken-main");
+        yield* seedThread(mainThread);
+        const m1 = MessageId.make("msg:1");
+        const mTieEarly = MessageId.make("msg:tie-z");
+        const mTieLate = MessageId.make("msg:tie-a");
+        const mCancelledOnly = MessageId.make("msg:cancelled-only");
+        const mCancelledAndRetried = MessageId.make("msg:cancelled-and-retried");
+        const mAgent = MessageId.make("msg:agent");
+        const mScheduled = MessageId.make("msg:scheduled");
+        const mSilent = silentTriggerMessageId(MessageId.make("silent-1"));
+
+        const r1 = makeRun(mainThread, 1, m1, "completed", 1);
+        const rTie1 = makeRun(mainThread, 2, mTieEarly, "completed", 5);
+        const rTie2 = makeRun(mainThread, 3, mTieLate, "completed", 5);
+        const rCancelled = makeRun(mainThread, 4, mCancelledOnly, "cancelled", 10);
+        const rRetriedCancelled = makeRun(mainThread, 5, mCancelledAndRetried, "cancelled", 6);
+        const rRetriedActive = makeRun(mainThread, 6, mCancelledAndRetried, "running", 7);
+
+        for (const r of [r1, rTie1, rTie2, rCancelled, rRetriedCancelled, rRetriedActive]) {
+          yield* apply({
+            type: "run.created",
+            threadId: mainThread,
+            occurredAt: r.requestedAt,
+            payload: r,
+          });
+        }
+        // First test same-ms tie before mCancelledAndRetried arrives
+        for (const m of [
+          makeMessage(mainThread, m1, r1.id, 1),
+          makeMessage(mainThread, mTieEarly, rTie1.id, 5),
+          makeMessage(mainThread, mTieLate, rTie2.id, 5),
+          // Cancelled-only message whose runId points at another active run (steer-promoted shape) must still be ignored
+          makeMessage(mainThread, mCancelledOnly, r1.id, 10),
+          makeMessage(mainThread, mAgent, null, 11, { createdBy: "agent" }),
+          makeMessage(mainThread, mScheduled, null, 12, {
+            scheduledTaskId: ScheduledTaskId.make("task:1"),
+          }),
+          makeMessage(mainThread, mSilent, null, 13),
+        ]) {
+          yield* apply({
+            type: "message.updated",
+            threadId: mainThread,
+            occurredAt: m.createdAt,
+            payload: m,
+          });
+        }
+        // Give mTieLate a higher turn-item ordinal than mTieEarly despite alphabetically smaller id
+        for (const [idx, mId, rId] of [
+          [10, mTieEarly, rTie1.id],
+          [20, mTieLate, rTie2.id],
+        ] as const) {
+          yield* apply({
+            type: "turn-item.updated",
+            threadId: mainThread,
+            occurredAt: ts(5),
+            payload: {
+              id: TurnItemId.make(`item:${mId}`),
+              threadId: mainThread,
+              runId: rId,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: idx,
+              title: null,
+              startedAt: ts(5),
+              completedAt: ts(5),
+              updatedAt: ts(5),
+              type: "user_message",
+              status: "completed",
+              messageId: mId,
+              inputIntent: "turn_start",
+              createdBy: "user",
+              creationSource: "web",
+              text: "hi",
+              attachments: [],
+            } as OrchestrationV2TurnItem,
+          });
+        }
+
+        yield* assertSpeaksOnlyFor(mainThread, mTieLate);
+
+        // Adding a message that has both a cancelled and an active run selects it as latest
+        yield* apply({
+          type: "message.updated",
+          threadId: mainThread,
+          occurredAt: ts(7),
+          payload: makeMessage(mainThread, mCancelledAndRetried, rRetriedActive.id, 7),
+        });
+        yield* assertSpeaksOnlyFor(mainThread, mCancelledAndRetried);
+
+        // 2. Forked thread with no local human messages resolves undefined (ignores parent messages)
+        const forkThread = ThreadId.make("thread:spoken-fork");
+        yield* seedThread(forkThread, { type: "run", threadId: mainThread, runId: r1.id });
+        yield* assertSpeaksOnlyFor(forkThread, undefined);
+
+        // Once the fork has its own human message, it selects that local message
+        const forkMsg = MessageId.make("msg:fork-1");
+        yield* apply({
+          type: "message.updated",
+          threadId: forkThread,
+          occurredAt: ts(20),
+          payload: makeMessage(forkThread, forkMsg, null, 20),
+        });
+        yield* assertSpeaksOnlyFor(forkThread, forkMsg);
+
+        // 3. Missing thread fails with unavailable
+        const missingThread = ThreadId.make("thread:spoken-missing");
+        const missingEvents = yield* Queue.unbounded<SpokenCallStreamEvent>();
+        const missingSub = yield* service
+          .subscribe({ threadId: missingThread, clientId: CLIENT_ID })
+          .pipe(
+            Stream.runForEach((ev) => Queue.offer(missingEvents, ev)),
+            Effect.forkChild,
+          );
+        expect(yield* Queue.take(missingEvents)).toEqual({ type: "ready" });
+        const missingExit = yield* Effect.exit(
+          service.speak({
+            threadId: missingThread,
+            text: "Hello.",
+            afterMessageId: MessageId.make("msg:1"),
+          }),
+        );
+        expect(Exit.isFailure(missingExit)).toBe(true);
+        expect(String(missingExit)).toContain("Could not verify latest thread messages");
+        yield* Fiber.interrupt(missingSub);
+      }).pipe(Effect.provide(testLayer));
+    },
+  );
 });

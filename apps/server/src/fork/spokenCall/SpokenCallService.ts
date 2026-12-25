@@ -1,4 +1,4 @@
-import type { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   SPOKEN_CALL_WS_METHODS,
   SpokenCallError,
@@ -13,7 +13,10 @@ import {
   type SpokenCallStreamEvent,
   type SpokenCallSubscribeInput,
 } from "@t3tools/contracts/fork/spokenCall";
-import { isSilentTriggerMessageId } from "@t3tools/contracts/fork/threadSendOptions";
+import {
+  isSilentTriggerMessageId,
+  SILENT_TRIGGER_MESSAGE_ID_PREFIX,
+} from "@t3tools/contracts/fork/threadSendOptions";
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2Run,
@@ -31,6 +34,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
@@ -177,9 +182,168 @@ function formatSpokenSummary(input: {
   return `Interrupted after the user heard ${heardCount} of ${totalSentences} sentences (last heard: "${lastHeard}"; unheard from: "${firstUnheard}").${waitDirective}`;
 }
 
+const HUMAN_USER_MESSAGE_BATCH_SIZE = 16;
+const SILENT_TRIGGER_GLOB = `${SILENT_TRIGGER_MESSAGE_ID_PREFIX}*`;
+const encodeStringArrayJson = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
+const isSpokenCallError = Schema.is(SpokenCallError);
+
+const unavailableMessageReadError = (cause?: unknown) =>
+  new SpokenCallError({
+    code: "unavailable",
+    message: "Could not verify latest thread messages before speaking.",
+    ...(cause === undefined ? {} : { cause }),
+  });
+
+const resolveLatestHumanUserMessageIdFromSql = Effect.fn(
+  "SpokenCallService.resolveLatestHumanUserMessageIdFromSql",
+)(function* (sql: SqlClient.SqlClient, threadId: ThreadId) {
+  return yield* sql
+    .withTransaction(
+      Effect.gen(function* () {
+        const threadRows = yield* sql<{ readonly exists_flag: number }>`
+          SELECT 1 AS exists_flag
+          FROM orchestration_v2_projection_threads
+          WHERE thread_id = ${threadId}
+          LIMIT 1
+        `;
+        if (threadRows.length === 0) {
+          return yield* unavailableMessageReadError();
+        }
+
+        const cancelledRows = yield* sql<{ readonly user_message_id: string | null }>`
+          SELECT DISTINCT json_extract(payload_json, '$.userMessageId') AS user_message_id
+          FROM orchestration_v2_projection_runs
+          WHERE thread_id = ${threadId}
+            AND status = 'cancelled'
+            AND json_valid(payload_json)
+        `;
+        const cancelledOnlyMessageIds = new Set<string>();
+        for (const row of cancelledRows) {
+          if (typeof row.user_message_id === "string") {
+            cancelledOnlyMessageIds.add(row.user_message_id);
+          }
+        }
+        if (cancelledOnlyMessageIds.size > 0) {
+          const cancelledJson = encodeStringArrayJson([...cancelledOnlyMessageIds]);
+          const deliveredRows = yield* sql<{ readonly user_message_id: string | null }>`
+            SELECT DISTINCT json_extract(payload_json, '$.userMessageId') AS user_message_id
+            FROM orchestration_v2_projection_runs
+            WHERE thread_id = ${threadId}
+              AND status <> 'cancelled'
+              AND json_valid(payload_json)
+              AND json_extract(payload_json, '$.userMessageId') IN (
+                SELECT value FROM json_each(${cancelledJson})
+              )
+          `;
+          for (const row of deliveredRows) {
+            if (typeof row.user_message_id === "string") {
+              cancelledOnlyMessageIds.delete(row.user_message_id);
+            }
+          }
+        }
+        const excludedIdsJson =
+          cancelledOnlyMessageIds.size > 0
+            ? encodeStringArrayJson([...cancelledOnlyMessageIds])
+            : null;
+
+        type CandidateRow = {
+          readonly message_id: string;
+          readonly created_at: string;
+        };
+
+        let cursorCreatedAt: string | null = null;
+        let cursorMessageId: string | null = null;
+        let winningCreatedAt: string | null = null;
+        const tiedWinners: Array<CandidateRow> = [];
+
+        while (true) {
+          const batch: ReadonlyArray<CandidateRow> = yield* sql<CandidateRow>`
+            SELECT message_id, created_at
+            FROM orchestration_v2_projection_messages
+            WHERE thread_id = ${threadId}
+              AND role = 'user'
+              AND message_id NOT GLOB ${SILENT_TRIGGER_GLOB}
+              AND json_valid(payload_json)
+              AND json_extract(payload_json, '$.createdBy') = 'user'
+              AND json_extract(payload_json, '$.scheduledTaskId') IS NULL
+              AND json_extract(payload_json, '$.notification') IS NULL
+              AND json_extract(payload_json, '$.delegatedCompletion') IS NULL
+              ${
+                excludedIdsJson === null
+                  ? sql``
+                  : sql`AND message_id NOT IN (SELECT value FROM json_each(${excludedIdsJson}))`
+              }
+              ${
+                cursorCreatedAt === null
+                  ? sql``
+                  : sql`AND (created_at < ${cursorCreatedAt} OR (created_at = ${cursorCreatedAt} AND message_id < ${cursorMessageId}))`
+              }
+            ORDER BY created_at DESC, message_id DESC
+            LIMIT ${HUMAN_USER_MESSAGE_BATCH_SIZE}
+          `;
+          if (batch.length === 0) break;
+
+          for (const row of batch) {
+            if (winningCreatedAt !== null && row.created_at < winningCreatedAt) {
+              break;
+            }
+            if (isSilentTriggerMessageId(row.message_id)) continue;
+            if (winningCreatedAt === null) {
+              winningCreatedAt = row.created_at;
+            }
+            tiedWinners.push(row);
+          }
+
+          const last = batch.at(-1)!;
+          if (
+            batch.length < HUMAN_USER_MESSAGE_BATCH_SIZE ||
+            (winningCreatedAt !== null && last.created_at < winningCreatedAt)
+          ) {
+            break;
+          }
+          cursorCreatedAt = last.created_at;
+          cursorMessageId = last.message_id;
+        }
+
+        if (tiedWinners.length === 0) return undefined;
+        if (tiedWinners.length === 1) return MessageId.make(tiedWinners[0]!.message_id);
+
+        // Same-millisecond ties follow ProjectionStore.sortMessagesByTurnItemOrder (last wins).
+        const idsJson = encodeStringArrayJson(tiedWinners.map((winner) => winner.message_id));
+        const ordinalRows = yield* sql<{ readonly message_id: string; readonly ordinal: number }>`
+          SELECT json_extract(payload_json, '$.messageId') AS message_id, MIN(ordinal) AS ordinal
+          FROM orchestration_v2_projection_turn_items
+          WHERE thread_id = ${threadId}
+            AND type IN ('user_message', 'assistant_message')
+            AND json_valid(payload_json)
+            AND json_extract(payload_json, '$.messageId') IN (SELECT value FROM json_each(${idsJson}))
+          GROUP BY json_extract(payload_json, '$.messageId')
+        `;
+        const ordinalById = new Map(ordinalRows.map((row) => [row.message_id, row.ordinal]));
+        tiedWinners.sort((left, right) => {
+          const leftOrd = ordinalById.get(left.message_id) ?? Number.POSITIVE_INFINITY;
+          const rightOrd = ordinalById.get(right.message_id) ?? Number.POSITIVE_INFINITY;
+          if (leftOrd !== rightOrd) return leftOrd - rightOrd;
+          return left.message_id < right.message_id
+            ? -1
+            : left.message_id > right.message_id
+              ? 1
+              : 0;
+        });
+        return MessageId.make(tiedWinners.at(-1)!.message_id);
+      }),
+    )
+    .pipe(
+      Effect.mapError((cause) =>
+        isSpokenCallError(cause) ? cause : unavailableMessageReadError(cause),
+      ),
+    );
+});
+
 const makeSpokenCallService = Effect.fn("SpokenCallService.make")(function* (
   options?: MakeSpokenCallServiceOptions,
 ) {
+  const sqlOption = yield* Effect.serviceOption(SqlClient.SqlClient);
   const orchestratorOption = yield* Effect.serviceOption(Orchestrator.OrchestratorV2);
   const playbackTimeoutMs = options?.playbackTimeoutMs ?? DEFAULT_PLAYBACK_TIMEOUT_MS;
 
@@ -193,6 +357,9 @@ const makeSpokenCallService = Effect.fn("SpokenCallService.make")(function* (
     if (options?.resolveLatestUserMessageId !== undefined) {
       return options.resolveLatestUserMessageId(threadId);
     }
+    if (Option.isSome(sqlOption)) {
+      return resolveLatestHumanUserMessageIdFromSql(sqlOption.value, threadId);
+    }
     if (Option.isNone(orchestratorOption)) {
       return Effect.undefined;
     }
@@ -200,14 +367,7 @@ const makeSpokenCallService = Effect.fn("SpokenCallService.make")(function* (
       Effect.map((projection) =>
         selectLatestHumanUserMessageId(projection.messages, projection.runs),
       ),
-      Effect.mapError(
-        (cause) =>
-          new SpokenCallError({
-            code: "unavailable",
-            message: "Could not verify latest thread messages before speaking.",
-            cause,
-          }),
-      ),
+      Effect.mapError(unavailableMessageReadError),
     );
   };
 

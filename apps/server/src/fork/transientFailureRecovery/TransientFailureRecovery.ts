@@ -1,4 +1,9 @@
-import { type CommandId, MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  type CommandId,
+  MessageId,
+  type RunId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import {
   idleCompactionOf,
   isDelegatedAppThread,
@@ -11,9 +16,11 @@ import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settin
 import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { isScheduledFreshRun } from "../../orchestration-v2/contextBoundary.ts";
-import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { continuationFailedBeforePrompt } from "../../orchestration-v2/RestartBackgroundNote.ts";
 import type * as ServerSettings from "../../serverSettings.ts";
 
@@ -51,11 +58,215 @@ const ENDED_RUN_STATUSES: ReadonlySet<string> = new Set([
   "interrupted",
   "rolled_back",
 ]);
+const NON_ENDED_RUN_STATUSES = ["preparing", "queued", "starting", "running", "waiting"] as const;
 
-const TRANSIENT_RETRY_PROJECTION_FILTER = {
-  turnItemTypes: ["error", "user_message", "run_interrupt_request"] as const,
-  runtimeRequestStatuses: ["pending"] as const,
-};
+const findLatestExecutedRun = (runs: ReadonlyArray<OrchestrationV2Run>) =>
+  runs
+    .filter(
+      (run) => run.status !== "queued" && !(run.status === "cancelled" && run.startedAt === null),
+    )
+    .toSorted((left, right) =>
+      runRanAfter(right, left) ? 1 : runRanAfter(left, right) ? -1 : 0,
+    )[0];
+
+/** Candidate query driven by fork_transient_failure_runs_idx and narrowed to currently failed threads. */
+export const transientFailureCandidateThreadsQuery = (
+  sql: SqlClient.SqlClient,
+  cutoffIso: string,
+) =>
+  sql<{ readonly thread_id: ThreadId }>`
+    SELECT run.thread_id
+    FROM orchestration_v2_projection_runs run
+    CROSS JOIN orchestration_v2_projection_threads t ON t.thread_id = run.thread_id
+    CROSS JOIN orchestration_v2_projection_runs latest ON latest.run_id = (
+      SELECT r.run_id FROM orchestration_v2_projection_runs r
+      WHERE r.thread_id = t.thread_id
+        AND r.status <> 'queued'
+        AND NOT (
+          r.status = 'cancelled'
+          AND json_extract(r.payload_json, '$.startedAt') IS NULL
+        )
+      ORDER BY (r.completed_at IS NULL) DESC, r.completed_at DESC,
+        r.ordinal DESC, r.run_id DESC
+      LIMIT 1
+    )
+    WHERE run.status = 'failed'
+      AND run.completed_at >= ${cutoffIso}
+      AND t.deleted_at IS NULL
+      AND t.archived_at IS NULL
+      AND latest.status = 'failed'
+      AND latest.provider_instance_id = t.provider_instance_id
+      AND json_extract(t.payload_json, '$.modelSelection.instanceId') = latest.provider_instance_id
+      AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
+      AND (
+        json_extract(t.payload_json, '$.handoff.state') IS NULL
+        OR json_extract(t.payload_json, '$.handoff.state') = 'failed'
+      )
+      AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+      AND json_extract(t.payload_json, '$.delegatedFrom') IS NULL
+      AND json_extract(t.payload_json, '$.workflowRun') IS NULL
+      AND EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_turn_items err
+          INDEXED BY orchestration_v2_projection_turn_items_failed_error_idx
+        WHERE err.thread_id = t.thread_id
+          AND err.run_id = latest.run_id
+          AND err.type = 'error'
+          AND err.status = 'failed'
+          AND err.node_id IS json_extract(latest.payload_json, '$.rootNodeId')
+          AND CASE WHEN json_valid(err.payload_json) THEN
+            json_extract(err.payload_json, '$.failure.class') IN ('provider_error', 'transport_error')
+            AND json_extract(err.payload_json, '$.failure.retryable') = 1
+          ELSE 0 END
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_runs active
+        WHERE active.thread_id = t.thread_id
+          AND active.status IN ('preparing', 'queued', 'starting', 'running', 'waiting')
+          AND (active.status <> 'queued' OR json_extract(active.payload_json, '$.queueHeld') IS NOT 1)
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_runtime_requests req
+        WHERE req.thread_id = t.thread_id
+          AND req.status = 'pending'
+      )
+  `;
+
+export const loadTransientRecoveryProjection = Effect.fn(
+  "fork.transientFailureRecovery.loadProjection",
+)(function* (
+  store: ProjectionStore.ProjectionStoreV2["Service"],
+  threadId: ThreadId,
+  sqlArg?: SqlClient.SqlClient,
+): Effect.fn.Return<TransientFailureRecoveryProjection, ProjectionStore.ProjectionStoreV2Error> {
+  const sql = sqlArg ?? Option.getOrUndefined(yield* Effect.serviceOption(SqlClient.SqlClient));
+  const base = yield* store.getThreadRecords(threadId, ["runs", "runtimeRequests"], {
+    runStatuses: NON_ENDED_RUN_STATUSES,
+    includeLatestExecutedRun: true,
+    runtimeRequestStatuses: ["pending"],
+  });
+  const { thread, runs: baseRuns, runtimeRequests } = base;
+  const latest = findLatestExecutedRun(baseRuns);
+  if (
+    thread.deletedAt !== null ||
+    thread.archivedAt !== null ||
+    thread.settledOverride === "settled" ||
+    (thread.handoff !== undefined && thread.handoff.state !== "failed") ||
+    isDelegatedAppThread(thread) ||
+    thread.workflowRun != null ||
+    baseRuns.some(
+      (run) =>
+        !ENDED_RUN_STATUSES.has(run.status) && !(run.status === "queued" && run.queueHeld === true),
+    ) ||
+    runtimeRequests.some((request) => request.status === "pending") ||
+    latest === undefined ||
+    latest.status !== "failed" ||
+    latest.providerInstanceId !== thread.providerInstanceId ||
+    latest.providerInstanceId !== thread.modelSelection.instanceId
+  ) {
+    return {
+      thread,
+      runs: baseRuns,
+      runtimeRequests,
+      messages: [],
+      turnItems: [],
+      providerTurns: [],
+    };
+  }
+
+  const needsRetryHistory = latest.userMessageId.startsWith(TRANSIENT_RETRY_PREFIX);
+  const needsProviderTurns =
+    latest.restartContinuationOfRunId !== undefined && latest.activeAttemptId !== null;
+  const turnItemTypes =
+    latest.freshContext === true
+      ? (["error", "user_message", "run_interrupt_request"] as const)
+      : (["error", "run_interrupt_request"] as const);
+
+  const loadScheduledFreshPromptFallback = (
+    turnItems: TransientFailureRecoveryProjection["turnItems"],
+  ) =>
+    latest.freshContext === true &&
+    !turnItems.some(
+      (item) =>
+        item.type === "user_message" &&
+        (item.inputIntent === "turn_start" || item.inputIntent === "queued_turn"),
+    )
+      ? store
+          .getThreadRecords(threadId, ["turnItems"], {
+            firstUserMessageItemForMessageId: latest.userMessageId,
+          })
+          .pipe(
+            Effect.map((fallback) =>
+              fallback.turnItems.length > 0 ? [...turnItems, ...fallback.turnItems] : turnItems,
+            ),
+          )
+      : Effect.succeed(turnItems);
+
+  if (sql !== undefined) {
+    const extraRunIds = needsRetryHistory
+      ? (yield* sql<{ readonly run_id: RunId }>`
+          SELECT run_id FROM orchestration_v2_projection_runs
+          WHERE thread_id = ${threadId}
+            AND status <> 'queued'
+            AND NOT (
+              status = 'cancelled'
+              AND json_extract(payload_json, '$.startedAt') IS NULL
+            )
+          ORDER BY (completed_at IS NULL) DESC, completed_at DESC,
+            ordinal DESC, run_id DESC
+          LIMIT ${RETRY_BACKOFF_MS.length + 1}
+        `.pipe(
+          Effect.mapError(
+            (cause) => new ProjectionStore.ProjectionStoreReadError({ threadId, cause }),
+          ),
+        ))
+          .map((row) => row.run_id)
+          .filter((id) => !baseRuns.some((run) => run.id === id))
+      : [];
+
+    const details = yield* store.getThreadRecords(
+      threadId,
+      ["runs", "messages", "turnItems", "providerTurns"],
+      {
+        runIds: extraRunIds,
+        messageIds: [latest.userMessageId],
+        turnItemRunId: latest.id,
+        turnItemTypes,
+        providerTurnAttemptIds: needsProviderTurns ? [latest.activeAttemptId!] : [],
+      },
+    );
+    const turnItems = yield* loadScheduledFreshPromptFallback(details.turnItems);
+    return {
+      thread,
+      runs: extraRunIds.length > 0 ? [...baseRuns, ...details.runs] : baseRuns,
+      runtimeRequests,
+      messages: details.messages,
+      turnItems,
+      providerTurns: details.providerTurns,
+    };
+  }
+
+  const details = yield* store.getThreadRecords(
+    threadId,
+    needsRetryHistory
+      ? ["runs", "messages", "turnItems", "providerTurns"]
+      : ["messages", "turnItems", "providerTurns"],
+    {
+      messageIds: [latest.userMessageId],
+      turnItemRunId: latest.id,
+      turnItemTypes,
+      providerTurnAttemptIds: needsProviderTurns ? [latest.activeAttemptId!] : [],
+    },
+  );
+  const turnItems = yield* loadScheduledFreshPromptFallback(details.turnItems);
+  return {
+    thread,
+    runs: "runs" in details ? details.runs : baseRuns,
+    runtimeRequests,
+    messages: details.messages,
+    turnItems,
+    providerTurns: details.providerTurns,
+  };
+});
 
 /**
  * Retries a thread whose latest run failed with a retryable provider or transport error, after
@@ -183,11 +394,7 @@ const checkStaleTransientRetryUnderLock = Effect.fn(
 ) {
   const existing = yield* deps.projectionStore.findThread(command.threadId);
   if (existing === null) return true;
-  const projection = yield* deps.projectionStore.getThreadRecords(
-    command.threadId,
-    ["runs", "messages", "turnItems", "providerTurns", "runtimeRequests"],
-    TRANSIENT_RETRY_PROJECTION_FILTER,
-  );
+  const projection = yield* loadTransientRecoveryProjection(deps.projectionStore, command.threadId);
   const settings = yield* deps.serverSettings.getSettings.pipe(Effect.orDie);
   if (
     !resolveProjectProviderInstanceEnabled(

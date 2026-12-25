@@ -1,4 +1,4 @@
-import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
 import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import { routineSpan } from "@t3tools/shared/observability";
@@ -18,7 +18,9 @@ import { forkParked } from "../../serverActivation.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import {
   buildTransientRetryCommand,
+  loadTransientRecoveryProjection,
   MAX_FAILURE_AGE_MS,
+  transientFailureCandidateThreadsQuery,
   transientFailureRecoveryDecision,
 } from "./TransientFailureRecovery.ts";
 
@@ -77,17 +79,12 @@ const makeSweep = Effect.gen(function* () {
           milliseconds: MAX_FAILURE_AGE_MS + CLOCK_MARGIN_MS,
         }),
       );
-      const candidates = yield* sql<{ readonly thread_id: ThreadId }>`
-        SELECT run.thread_id
-        FROM orchestration_v2_projection_runs run
-        JOIN orchestration_v2_projection_threads t ON t.thread_id = run.thread_id
-        WHERE run.status = 'failed' AND run.completed_at >= ${cutoffIso}
-          AND t.deleted_at IS NULL`;
+      const candidates = yield* transientFailureCandidateThreadsQuery(sql, cutoffIso);
       let acted = false;
       let nextDueMs = Infinity;
       for (const thread_id of new Set(candidates.map((row) => row.thread_id))) {
         yield* Effect.gen(function* () {
-          const projection = yield* projections.getThreadProjection(thread_id);
+          const projection = yield* loadTransientRecoveryProjection(projections, thread_id, sql);
           if (
             !resolveProjectProviderInstanceEnabled(
               preferences,
