@@ -2721,7 +2721,11 @@ it.effect(
         assert.isTrue((yield* openAs(linkedDelegate)).subagent);
 
         yield* Ref.set(unreadableThread, true);
-        assert.isTrue((yield* openAs(unread)).subagent);
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(openAs(unread))));
+        assert.isUndefined(yield* mcpSessions.read(unread));
+
+        yield* Ref.set(unreadableThread, false);
+        assert.isFalse((yield* openAs(unread)).subagent);
       });
 
       yield* effect.pipe(
