@@ -5,7 +5,7 @@ import type {
   OrchestrationV2Command,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
-import { ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as DateTime from "effect/DateTime";
@@ -83,7 +83,9 @@ type DispatchFailure = "transient" | "rejected";
 interface FakeThreadsHarness {
   readonly dispatched: Array<DispatchedMessage>;
   readonly settled: Array<ThreadId>;
+  readonly recoverAttempts: Array<ThreadId>;
   readonly setFailDispatch: (failure: DispatchFailure | null) => void;
+  readonly setFailRecover: (fail: boolean) => void;
   readonly layer: Layer.Layer<ThreadManagementService.ThreadManagementService>;
 }
 
@@ -92,7 +94,9 @@ function makeFakeThreads(
 ): FakeThreadsHarness {
   const dispatched: Array<DispatchedMessage> = [];
   const settled: Array<ThreadId> = [];
+  const recoverAttempts: Array<ThreadId> = [];
   let dispatchFailure: DispatchFailure | null = null;
+  let failRecover = false;
 
   const service = {
     getThreadShell: (threadId: ThreadId) => Effect.succeed(shells.get(threadId) ?? null),
@@ -117,14 +121,29 @@ function makeFakeThreads(
       }
       return Effect.succeed({ sequence: dispatched.length, storedEvents: [] });
     },
-    recoverDelegatedTask: (threadId: ThreadId) => Effect.sync(() => void settled.push(threadId)),
+    recoverDelegatedTask: (threadId: ThreadId) => {
+      recoverAttempts.push(threadId);
+      return failRecover
+        ? Effect.fail(
+            new OrchestratorDispatchError({
+              commandId: CommandId.make("recover"),
+              commandType: "thread.background-work.settle",
+              cause: "transient recovery failure",
+            }),
+          )
+        : Effect.sync(() => void settled.push(threadId));
+    },
   } as unknown as ThreadManagementService.ThreadManagementService["Service"];
 
   return {
     dispatched,
     settled,
+    recoverAttempts,
     setFailDispatch: (failure) => {
       dispatchFailure = failure;
+    },
+    setFailRecover: (fail) => {
+      failRecover = fail;
     },
     layer: Layer.succeed(ThreadManagementService.ThreadManagementService, service),
   };
@@ -441,4 +460,80 @@ it.effect("skips waking a thread whose pending jobs were stopped by stopForThrea
       }).pipe(Effect.provide(makeReactorTestLayer(dir, threads.layer)));
     }),
   ),
+);
+
+it.effect(
+  "retries delegated task recovery on subsequent sweeps with bounded attempts and skips missing threads",
+  () =>
+    withTempDir((dir) =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.make("thread-recover-retry");
+        const missingThreadId = ThreadId.make("thread-missing");
+        const permanentFailThreadId = ThreadId.make("thread-permanent-fail");
+        const threads = makeFakeThreads(
+          new Map([
+            [threadId, makeThreadShell(threadId)],
+            [permanentFailThreadId, makeThreadShell(permanentFailThreadId)],
+          ]),
+        );
+        threads.setFailRecover(true);
+
+        yield* Effect.gen(function* () {
+          yield* seedJobOnDisk({
+            record: {
+              id: "job_recover_retry",
+              threadId,
+              command: "echo done",
+              cwd: dir,
+              startedAt: "2026-12-12T20:00:00.000Z",
+            },
+            exitFile: "0\n",
+          });
+          yield* seedJobOnDisk({
+            record: {
+              id: "job_missing_thread",
+              threadId: missingThreadId,
+              command: "echo gone",
+              cwd: dir,
+              startedAt: "2026-12-12T20:00:00.000Z",
+            },
+            exitFile: "0\n",
+          });
+
+          const reactor = yield* BackgroundJobReactor;
+          yield* reactor.sweep;
+          expect(threads.dispatched).toHaveLength(1);
+          expect(threads.settled).toEqual([]);
+          expect(threads.recoverAttempts).toEqual([threadId]);
+
+          threads.setFailRecover(false);
+          yield* reactor.sweep;
+          expect(threads.dispatched).toHaveLength(1);
+          expect(threads.settled).toEqual([threadId]);
+          expect(threads.recoverAttempts).toEqual([threadId, threadId]);
+
+          yield* reactor.sweep;
+          expect(threads.recoverAttempts).toEqual([threadId, threadId]);
+
+          threads.setFailRecover(true);
+          yield* seedJobOnDisk({
+            record: {
+              id: "job_perm_fail",
+              threadId: permanentFailThreadId,
+              command: "echo fail",
+              cwd: dir,
+              startedAt: "2026-12-12T20:00:00.000Z",
+            },
+            exitFile: "0\n",
+          });
+          yield* TestClock.adjust("1 hour");
+          for (let i = 0; i < 8; i += 1) {
+            yield* reactor.sweep;
+          }
+          expect(threads.recoverAttempts.filter((id) => id === permanentFailThreadId)).toHaveLength(
+            5,
+          );
+        }).pipe(Effect.provide(makeReactorTestLayer(dir, threads.layer)));
+      }),
+    ),
 );

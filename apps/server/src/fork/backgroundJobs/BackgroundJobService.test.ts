@@ -26,7 +26,12 @@ import {
   BackgroundJobService,
   layerWithPendingWork as backgroundJobServiceLayer,
 } from "./BackgroundJobService.ts";
-import { JOB_LOG_FILE, JOBS_DIR_NAME, makeBackgroundJobStore } from "./BackgroundJobStore.ts";
+import {
+  JOB_EXIT_FILE,
+  JOB_LOG_FILE,
+  JOBS_DIR_NAME,
+  makeBackgroundJobStore,
+} from "./BackgroundJobStore.ts";
 import * as BashOutput from "./BashOutput.ts";
 
 const caller = {
@@ -722,4 +727,71 @@ it.live(
         }).pipe(Effect.provide(makeTestLayer(dir, scope)));
       }),
     ),
+);
+
+it.effect("does not resurrect a job marked delivered while stop is inspecting its exit", () =>
+  withTempDir((dir) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const store = makeBackgroundJobStore({ stateDir, fileSystem, path });
+      const threadId = ThreadId.make("thread-stop-deliver-race");
+      const record = {
+        id: "job_race_1",
+        threadId,
+        command: "true",
+        cwd: dir,
+        unit: "t3code-job-race.scope",
+        limits: {
+          timeoutSeconds: 60,
+          memoryMiB: 512,
+          maxTimeoutSeconds: 86400,
+          maxMemoryMiB: 4096,
+        },
+        startedAt: "2026-12-20T00:00:00.000Z",
+      } as const;
+      const paths = store.jobPaths(record.id)!;
+      yield* fileSystem.makeDirectory(paths.dir, { recursive: true });
+      yield* store.writeRecord(record);
+      yield* fileSystem.writeFileString(path.join(paths.dir, JOB_EXIT_FILE), "0\n");
+
+      const reapStarted = yield* Deferred.make<void>();
+      const releaseReap = yield* Deferred.make<void>();
+      let blockReap = false;
+      const scope: AgentScopeShape = {
+        ...AgentScope.defaultValue(),
+        reapScope: () =>
+          Effect.gen(function* () {
+            if (blockReap) {
+              yield* Deferred.succeed(reapStarted, undefined);
+              yield* Deferred.await(releaseReap);
+            }
+            return { reaped: true, hadLiveProcesses: false };
+          }),
+      };
+
+      yield* Effect.gen(function* () {
+        const service = yield* BackgroundJobService;
+        const pendingWork = yield* BackgroundJobPendingWork;
+        expect(pendingWork.forThread(threadId)).toHaveLength(1);
+
+        blockReap = true;
+        const stopping = yield* Effect.forkChild(service.stop({ threadId, id: record.id }));
+        yield* Deferred.await(reapStarted);
+
+        yield* service.markDelivered({
+          record,
+          exitCode: 0,
+          deliveredAt: "2026-12-20T00:01:00.000Z",
+        });
+        expect(pendingWork.forThread(threadId)).toEqual([]);
+
+        yield* Deferred.succeed(releaseReap, undefined);
+        const stopped = yield* Fiber.join(stopping);
+        expect(stopped.status).toBe("already_exited");
+        expect(pendingWork.forThread(threadId)).toEqual([]);
+      }).pipe(Effect.provide(makeTestLayer(dir, scope)));
+    }).pipe(Effect.provide(ServerConfig.layerTest(dir, dir))),
+  ),
 );
