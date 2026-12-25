@@ -1,10 +1,9 @@
+import { FORK_DIRECT_TOOLS } from "@t3tools/provider-core/server/fork/directTools";
 import type { McpToolExposureMode } from "@t3tools/provider-core/server/mcpSession";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
 import { BASH_PROXY_DIRECT_TOOLS } from "../fork/backgroundJobs/BashAccess.ts";
-import { SPOKEN_CALL_DIRECT_TOOLS } from "../fork/spokenCall/SpokenCallMcpAccess.ts";
-import { TREE_CHAT_DIRECT_TOOLS } from "../fork/treeChat/TreeChatMcpAccess.ts";
 
 export const TOOL_SEARCH = "tool_search";
 export const TOOL_CALL = "tool_call";
@@ -15,8 +14,7 @@ const DIRECT_TOOLS: ReadonlySet<string> = new Set([
   "delegate_task",
   "task_status",
   TOOL_SEARCH,
-  ...SPOKEN_CALL_DIRECT_TOOLS,
-  ...TREE_CHAT_DIRECT_TOOLS,
+  ...FORK_DIRECT_TOOLS,
 ]);
 
 // Listed because output requests name it: an agent with its own `tool_search` only finds listed tools.

@@ -52,6 +52,7 @@
     "./server/threadTitleContext": "./src/server/threadTitleContext.ts",
     "./server/usage": "./src/server/usage.ts",
     "./server/usageLimits": "./src/server/usageLimits.ts",
+    "./server/fork/directTools": "./src/server/fork/directTools.ts",
     "./server/fork/nativeSubagents": "./src/server/fork/nativeSubagents.ts"
   },
   "dependencies": {
