@@ -292,6 +292,7 @@ const make = Effect.gen(function* () {
       JOIN orchestration_v2_projection_threads t ON t.thread_id = m.thread_id
       WHERE t.deleted_at IS NULL
         AND m.role = 'user'
+        AND json_valid(m.payload_json)
         AND json_type(m.payload_json, '$.voiceTranscripts') = 'object'
         AND EXISTS (
           SELECT 1

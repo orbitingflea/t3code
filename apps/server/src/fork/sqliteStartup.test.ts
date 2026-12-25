@@ -717,4 +717,67 @@ describe("fork/sqliteStartup", () => {
       assert.isTrue(scanSearch.matches.some((match) => match.threadId === threadId));
     }).pipe(Effect.provide(makeLayer())),
   );
+
+  it.effect(
+    "creates voice transcript partial index that tolerates malformed payloads and serves startup recovery",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const ts = "2026-12-25T00:00:00.000Z";
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_threads (
+            thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+            active_provider_thread_id, created_at, updated_at, archived_at, deleted_at, payload_json
+          ) VALUES (
+            'thread:voice-idx', 'project:voice-idx', 'Voice idx', 'codex', 'full-access',
+            'default', NULL, ${ts}, ${ts}, NULL, NULL, '{}'
+          )
+        `;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_messages (
+            message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
+          ) VALUES
+            ('msg:voice-malformed', 'thread:voice-idx', NULL, NULL, 'user', 1, ${ts}, ${ts}, '{broken'),
+            ('msg:voice-pending', 'thread:voice-idx', NULL, NULL, 'user', 1, ${ts}, ${ts},
+              '{"voiceTranscripts":{"att-1":{"status":"pending"}}}')
+        `;
+        yield* runForkSqliteStartup();
+
+        const plan = yield* sql<{ readonly detail: string }>`
+          EXPLAIN QUERY PLAN
+          SELECT DISTINCT m.thread_id
+          FROM orchestration_v2_projection_messages m
+          JOIN orchestration_v2_projection_threads t ON t.thread_id = m.thread_id
+          WHERE t.deleted_at IS NULL
+            AND m.role = 'user'
+            AND json_valid(m.payload_json)
+            AND json_type(m.payload_json, '$.voiceTranscripts') = 'object'
+            AND EXISTS (
+              SELECT 1
+              FROM json_each(m.payload_json, '$.voiceTranscripts')
+              WHERE json_extract(value, '$.status') = 'pending'
+            )
+        `;
+        assert.include(
+          plan.map((row) => row.detail).join("\n"),
+          "fork_projection_messages_voice_transcripts_idx",
+        );
+
+        const rows = yield* sql<{ readonly thread_id: string }>`
+          SELECT DISTINCT m.thread_id
+          FROM orchestration_v2_projection_messages m
+          JOIN orchestration_v2_projection_threads t ON t.thread_id = m.thread_id
+          WHERE t.deleted_at IS NULL
+            AND m.role = 'user'
+            AND json_valid(m.payload_json)
+            AND json_type(m.payload_json, '$.voiceTranscripts') = 'object'
+            AND EXISTS (
+              SELECT 1
+              FROM json_each(m.payload_json, '$.voiceTranscripts')
+              WHERE json_extract(value, '$.status') = 'pending'
+            )
+        `;
+        assert.deepEqual(rows, [{ thread_id: "thread:voice-idx" }]);
+      }).pipe(Effect.provide(makeLayer())),
+  );
 });

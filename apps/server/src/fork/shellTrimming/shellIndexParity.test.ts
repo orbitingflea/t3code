@@ -331,7 +331,10 @@ it.effect(
       ))
         .map((row) => row.detail)
         .join("\n");
-      assert.include(plan, "COVERING INDEX orchestration_v2_projection_subagents_settled_idx");
+      assert.include(
+        plan,
+        "COVERING INDEX orchestration_v2_projection_subagents_owed_delivery_idx",
+      );
     }).pipe(Effect.provide(layerTest)),
 );
 

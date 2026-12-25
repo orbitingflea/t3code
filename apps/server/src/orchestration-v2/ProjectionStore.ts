@@ -7793,7 +7793,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       FROM orchestration_v2_projection_provider_threads
       WHERE rowid IN (
         SELECT rowid FROM orchestration_v2_projection_provider_threads
-          INDEXED BY orchestration_v2_projection_provider_threads_instance_status_idx
+          INDEXED BY orchestration_v2_projection_provider_threads_active_idx
         WHERE status = 'active'
         UNION ALL
         SELECT rowid FROM orchestration_v2_projection_provider_threads
@@ -7903,10 +7903,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   FROM orchestration_v2_projection_provider_sessions AS sessions
                   JOIN orchestration_v2_projection_provider_session_bindings AS bindings
                     ON bindings.provider_session_id = sessions.provider_session_id
-                  WHERE sessions.status NOT IN ('stopped', 'error')
+                  WHERE sessions.status <> 'stopped' AND sessions.status <> 'error'
                   UNION ALL
                   SELECT thread_id FROM orchestration_v2_projection_provider_sessions AS sessions
-                  WHERE status NOT IN ('stopped', 'error') AND thread_id IS NOT NULL
+                  WHERE status <> 'stopped' AND status <> 'error' AND thread_id IS NOT NULL
                     AND NOT EXISTS (
                       SELECT 1 FROM orchestration_v2_projection_provider_session_bindings AS bindings
                       WHERE bindings.provider_session_id = sessions.provider_session_id
@@ -7926,11 +7926,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 pending_sessions AS MATERIALIZED (
                   SELECT provider_session_id, thread_id, status
                   FROM orchestration_v2_projection_provider_sessions
-                  WHERE rowid IN (
-                    SELECT rowid FROM orchestration_v2_projection_provider_sessions
-                      INDEXED BY orchestration_v2_projection_provider_sessions_instance_status_idx
-                    WHERE status <> 'stopped'
-                  )
+                    INDEXED BY orchestration_v2_projection_provider_sessions_live_idx
+                  WHERE status <> 'stopped'
                     AND (status <> 'error' OR CASE WHEN json_valid(payload_json)
                       THEN json_array_length(payload_json, '$.extensionStatuses') > 0
                       ELSE 0 END)
@@ -8003,7 +8000,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 UNION ALL
                 -- No native subagent outlives the provider process that ran it.
                 SELECT thread_id FROM orchestration_v2_projection_subagents
-                  INDEXED BY orchestration_v2_projection_subagents_settled_idx
+                  INDEXED BY orchestration_v2_projection_subagents_live_native_idx
                 WHERE origin = 'provider_native'
                   AND status IN ('pending', 'running', 'waiting')
                 UNION ALL
@@ -8055,7 +8052,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       `;
       yield* sql`
         UPDATE orchestration_v2_projection_provider_threads
-          INDEXED BY orchestration_v2_projection_provider_threads_instance_status_idx
+          INDEXED BY orchestration_v2_projection_provider_threads_active_idx
         SET status = 'idle', payload_json = json_set(payload_json, '$.status', 'idle')
         WHERE status = 'active'
           AND ${deletedAt("orchestration_v2_projection_provider_threads")} IS NOT NULL
@@ -8063,9 +8060,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       `;
       yield* sql`
         UPDATE orchestration_v2_projection_provider_sessions
-          INDEXED BY orchestration_v2_projection_provider_sessions_instance_status_idx
+          INDEXED BY orchestration_v2_projection_provider_sessions_live_idx
         SET status = 'stopped', payload_json = json_set(payload_json, '$.status', 'stopped')
-        WHERE status NOT IN ('stopped', 'error')
+        WHERE status <> 'stopped' AND status <> 'error'
           AND ${deletedAt("orchestration_v2_projection_provider_sessions")} IS NOT NULL
           AND json_valid(payload_json)
       `;
@@ -13665,7 +13662,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         1 AS owed_delivery
       -- Pinned: without stats the planner walks every turn item of the thread instead.
       FROM orchestration_v2_projection_subagents task
-        INDEXED BY orchestration_v2_projection_subagents_settled_idx
+        INDEXED BY orchestration_v2_projection_subagents_owed_delivery_idx
       CROSS JOIN orchestration_v2_projection_runs r ON r.run_id = task.run_id
       CROSS JOIN orchestration_v2_projection_turn_items i
         INDEXED BY orchestration_v2_projection_turn_items_node_ordinal_idx
@@ -14303,14 +14300,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       sql<{ readonly thread_id: ThreadId; readonly cwd: string }>`
         SELECT binding.thread_id, json_extract(session.payload_json, '$.cwd') AS cwd
         FROM orchestration_v2_projection_provider_sessions AS session
-        JOIN orchestration_v2_projection_provider_session_bindings AS binding
+          INDEXED BY orchestration_v2_projection_provider_sessions_live_idx
+        CROSS JOIN orchestration_v2_projection_provider_session_bindings AS binding
           ON binding.provider_session_id = session.provider_session_id
-        WHERE session.rowid IN (
-          SELECT rowid FROM orchestration_v2_projection_provider_sessions
-            INDEXED BY orchestration_v2_projection_provider_sessions_instance_status_idx
-          WHERE status <> 'stopped'
-        ) AND json_extract(session.payload_json,
-          '$.capabilities.sessions.supportsMultipleProviderThreadsPerSession') = 0
+        WHERE session.status <> 'stopped'
+          AND json_extract(session.payload_json,
+            '$.capabilities.sessions.supportsMultipleProviderThreadsPerSession') = 0
       `.pipe(
         Effect.map((rows) => Map.groupBy(rows, (row) => row.thread_id)),
         Effect.mapError(shellSnapshotReadError),
@@ -14814,7 +14809,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ${mayBeLiveSql}
             OR t.thread_id IN (
               SELECT task.thread_id FROM orchestration_v2_projection_subagents task
-                INDEXED BY orchestration_v2_projection_subagents_settled_idx
+                INDEXED BY orchestration_v2_projection_subagents_owed_delivery_idx
               WHERE task.status IN ('completed', 'interrupted', 'failed', 'cancelled')
                 AND task.completion_delivery_state IN ('claimed', 'pending')
             )
