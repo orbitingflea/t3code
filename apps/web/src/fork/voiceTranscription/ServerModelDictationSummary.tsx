@@ -14,23 +14,30 @@ import { serverEnvironment } from "~/state/server";
 
 export function ServerModelDictationSummary(props: {
   readonly environmentId: EnvironmentId;
-  readonly projectId: ProjectId | null;
-  readonly projectName: string | null;
+  readonly project: {
+    readonly environmentId: EnvironmentId;
+    readonly id: ProjectId;
+    readonly title: string;
+  } | null;
 }) {
+  const sameEnvironmentProject =
+    props.project?.environmentId === props.environmentId ? props.project : null;
+  const projectId = sameEnvironmentProject?.id ?? null;
+  const projectName = sameEnvironmentProject?.title ?? null;
   const { environments } = useEnvironments();
   const config =
     environments.find((entry) => entry.environmentId === props.environmentId)?.serverConfig ?? null;
   const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId));
   const status = config
-    ? resolveServerModelDictationStatus(config.settings, providers, props.projectId)
+    ? resolveServerModelDictationStatus(config.settings, providers, projectId)
     : null;
   const [transcript, setTranscript] = useState<string | null>(null);
   const [showTranscript, setShowTranscript] = useState(false);
   const speech = useEnvironmentSpeechInput({
     environmentId: props.environmentId,
-    projectId: props.projectId,
-    projectName: props.projectName,
-    ownerKey: JSON.stringify(["server-model-test", props.environmentId]),
+    projectId,
+    projectName,
+    ownerKey: JSON.stringify(["server-model-test", props.environmentId, projectId]),
     cleanup: false,
     readsActivity: false,
     readDraft: () => ({ text: "", selection: { start: 0, end: 0 } }),
