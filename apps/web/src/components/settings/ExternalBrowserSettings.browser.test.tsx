@@ -393,6 +393,50 @@ describe("YourBrowsersView", () => {
       { name: "Chrome", local: false, environments: [cups] },
     ]);
   });
+
+  it("honors a user-chosen browser name over the extension's user-agent guess when process lookup fails", () => {
+    const grouped = groupBrowsers(
+      [source("chrome", "Chrome"), source("helium", "Helium")],
+      [
+        {
+          environmentId: local,
+          local: true,
+          hosts: [
+            host("local-helium", {
+              browserId: "browser-helium",
+              label: "Helium on macOS",
+              browserName: "Helium",
+              appName: "Chrome",
+              loopbackShared: true,
+            }),
+          ],
+        },
+        {
+          environmentId: nucbox,
+          local: false,
+          hosts: [
+            host("remote-helium", {
+              browserId: "browser-helium",
+              label: "Helium on macOS",
+              browserName: "Helium",
+              appName: "Chrome",
+            }),
+          ],
+        },
+      ],
+    );
+
+    expect(
+      grouped.map((entry) => ({
+        name: entry.name,
+        local: entry.source !== null,
+        environments: entry.connections.map((connection) => connection.environmentId),
+      })),
+    ).toEqual([
+      { name: "Chrome", local: true, environments: [] },
+      { name: "Helium", local: true, environments: [local, nucbox] },
+    ]);
+  });
 });
 
 describe("OtherWaysToPair", () => {

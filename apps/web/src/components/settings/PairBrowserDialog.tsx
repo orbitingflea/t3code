@@ -60,13 +60,20 @@ const legacyHostIdentity = (host: ExternalBrowserHostSummary) =>
 const hostIdentity = (host: ExternalBrowserHostSummary) =>
   host.browserId ?? legacyHostIdentity(host);
 
-const isLocalMatch = (source: BrowserImportSource, host: ExternalBrowserHostSummary) =>
-  host.loopbackShared && isSameBrowser(source.name, host.appName ?? host.browserName);
+const matchLocalSource = (
+  sources: ReadonlyArray<BrowserImportSource>,
+  host: ExternalBrowserHostSummary,
+): BrowserImportSource | undefined => {
+  const byName = sources.find((source) => isSameBrowser(source.name, host.browserName));
+  if (byName !== undefined || host.appName === undefined) return byName;
+  const appName = host.appName;
+  return sources.find((source) => isSameBrowser(source.name, appName));
+};
 
 /**
  * Merges this computer's installed browsers with the browsers each environment reports. On this
- * computer's environment a browser matches by app name over loopback; elsewhere it matches only
- * by the identity that local connection carries, never by name alone. Every other host is a
+ * computer's environment a browser matches by name or app name over loopback; elsewhere it matches
+ * only by the identity that local connection carries, never by name alone. Every other host is a
  * browser on another machine, one entry per identity.
  */
 export function groupBrowsers(
@@ -79,31 +86,50 @@ export function groupBrowsers(
   const isClaimed = (environmentId: EnvironmentId, host: ExternalBrowserHostSummary) =>
     claimed.has(`${environmentId}\n${host.clientId}`);
 
-  const installed = sources.map((source): BrowserEntry => {
-    const localHosts = environments.flatMap(({ environmentId, local, hosts }) =>
-      local
-        ? hosts.filter((host) => !isClaimed(environmentId, host) && isLocalMatch(source, host))
-        : [],
-    );
-    const browserIds = new Set(
-      localHosts.flatMap((host) => (host.browserId === undefined ? [] : [host.browserId])),
-    );
-    const legacyIdentities = new Set(localHosts.map(legacyHostIdentity));
+  const localBySource = new Map<BrowserImportSource["id"], Array<BrowserConnection>>();
+  for (const { environmentId, local, hosts } of environments) {
+    if (!local) continue;
+    for (const host of hosts) {
+      if (!host.loopbackShared) continue;
+      const source = matchLocalSource(sources, host);
+      if (source === undefined) continue;
+      claim(environmentId, host);
+      const list = localBySource.get(source.id) ?? [];
+      list.push({ environmentId, host });
+      localBySource.set(source.id, list);
+    }
+  }
 
-    const connections = environments.flatMap(({ environmentId, local, hosts }) =>
-      hosts
-        .filter((host) => {
-          if (isClaimed(environmentId, host)) return false;
-          if (local) return isLocalMatch(source, host);
-          if (host.browserId !== undefined) return browserIds.has(host.browserId);
-          return !host.loopbackShared && legacyIdentities.has(legacyHostIdentity(host));
-        })
-        .map((host) => {
-          claim(environmentId, host);
-          return { environmentId, host };
-        }),
+  const installed = sources.map((source): BrowserEntry => {
+    const localConnections = localBySource.get(source.id) ?? [];
+    const browserIds = new Set(
+      localConnections.flatMap(({ host }) =>
+        host.browserId === undefined ? [] : [host.browserId],
+      ),
     );
-    return { key: `source:${source.id}`, name: source.name, detail: null, source, connections };
+    const legacyIdentities = new Set(localConnections.map(({ host }) => legacyHostIdentity(host)));
+
+    const remoteConnections = environments.flatMap(({ environmentId, local, hosts }) =>
+      local
+        ? []
+        : hosts
+            .filter((host) => {
+              if (isClaimed(environmentId, host)) return false;
+              if (host.browserId !== undefined) return browserIds.has(host.browserId);
+              return !host.loopbackShared && legacyIdentities.has(legacyHostIdentity(host));
+            })
+            .map((host) => {
+              claim(environmentId, host);
+              return { environmentId, host };
+            }),
+    );
+    return {
+      key: `source:${source.id}`,
+      name: source.name,
+      detail: null,
+      source,
+      connections: [...localConnections, ...remoteConnections],
+    };
   });
 
   const others = new Map<string, BrowserEntry>();
