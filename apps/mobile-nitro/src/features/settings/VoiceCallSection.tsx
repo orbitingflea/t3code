@@ -1,13 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
+import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import {
   CloudSpeechSynthesisProvider,
   READ_ALOUD_LABELS,
   READ_ALOUD_SPEEDS,
   type ReadAloudSettings,
+  type SpeechSynthesisCatalog,
 } from "@t3tools/contracts/readAloud";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
+import { useEffect, useRef } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { Preferences } from "../../state/preferences.logic.ts";
@@ -45,13 +48,20 @@ export function VoiceCallSection() {
   const voicesAtom = replyVoicesAtom(engine === "system" ? null : engine);
   const voiceCatalog = useAtomValue(voicesAtom);
   const catalog = AsyncResult.getOrElse(voiceCatalog, () => null);
-  const voiceModel = catalog?.models.find(
-    (candidate) => candidate.id === (readAloud.model || catalog.defaultModel),
-  );
-  const voiceName = (voice: string) =>
-    voice === "" ? m(msg("Default")) : (voiceModel?.voiceNames?.[voice] ?? voice);
+  const modelIn = (from: SpeechSynthesisCatalog | null) =>
+    from?.models.find((candidate) => candidate.id === (readAloud.model || from.defaultModel));
+  const voiceName = (voice: string, model = modelIn(catalog)) =>
+    voice === "" ? m(msg("Default")) : (model?.voiceNames?.[voice] ?? voice);
   const engineLabel = (value: Engine) =>
     value === "system" ? m(msg("This device")) : READ_ALOUD_LABELS[value];
+
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const save = async (patch: Partial<Preferences>) => {
     try {
@@ -92,16 +102,26 @@ export function VoiceCallSection() {
       void showAlert(m(msg("Environment not connected")), "");
       return;
     }
-    if (voiceModel === undefined || voiceModel.voices.length === 0) {
-      appAtomRegistry.refresh(voicesAtom);
-      void showAlert(m(msg("Could not load voices")), catalog?.error ?? "");
-      return;
+    let model = modelIn(catalog);
+    if (!model?.voices.length) {
+      // What was missing, such as an API key, may have been added since.
+      const result = await executeAtomQuery(appAtomRegistry, voicesAtom, {
+        refresh: true,
+        reportFailure: false,
+      });
+      if (!mountedRef.current || readPreferences().readAloud.provider !== engine) return;
+      const fresh = AsyncResult.getOrElse(result, () => null);
+      model = modelIn(fresh);
+      if (!model?.voices.length) {
+        void showAlert(m(msg("Could not load voices")), fresh?.error ?? "");
+        return;
+      }
     }
-    const voices = ["", ...voiceModel.voices];
+    const voices = ["", ...model.voices];
     const index = await chooseOption(
       m(msg({ context: "speech voice" })`Voice`),
       voices.map((voice) => ({
-        title: voiceName(voice),
+        title: voiceName(voice, model),
         selected: voice === readAloud.voice,
       })),
     );
